@@ -1,12 +1,20 @@
 import { Button, Heading, Input, Stack, Text, TextArea } from "@earendil-works/elanor-react";
-import { ErrorLine, type ThingViewProps, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { useEffect, useRef, useState } from "react";
+import {
+	ErrorLine,
+	type ThingViewProps,
+	useAction,
+	useMessages,
+	useNarrowViewport,
+} from "@earendil-works/pi-roam/v1/web";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentChat } from "./agent-chat.tsx";
+import layout from "./agent-list.module.css";
+import { AgentList } from "./agent-list.tsx";
+import { withLive } from "./agent-tree.ts";
 import styles from "./agents-view.module.css";
 import { Approvals } from "./approvals.tsx";
 import type { ConnectionKind, Screen } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { Status } from "./status.tsx";
 
 export type Props = ThingViewProps<
 	typeof ConnectionKind,
@@ -43,35 +51,79 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 	useEvery(LIST_EVERY_MS, String(configured), () => {
 		if (configured && read !== undefined) void poll.overlap((ctx) => read.refresh(ctx));
 	});
+	const narrow = useNarrowViewport();
+	const { t } = useMessages(messages);
+	const [live, setLive] = useState<{ readonly id: string; readonly busy: boolean } | undefined>(undefined);
+	const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+	const onFold = useCallback((id: string, fold: boolean) => {
+		setFolded((now) => {
+			if (now.has(id) === fold) return now;
+			const next = new Set(now);
+			if (fold) next.add(id);
+			else next.delete(id);
+			return next;
+		});
+	}, []);
+	const agents = useMemo(() => withLive(held.data.agents, live), [held.data.agents, live]);
 	if (!configured) return <Setup held={held} />;
 	const screen = route.value;
-	if (screen.kind === "agent") {
-		return (
+	const open = (id: string) => route.go({ kind: "agent", id });
+	const list = (
+		<AgentList
+			agents={agents}
+			selected={screen.kind === "agent" ? screen.id : undefined}
+			folded={folded}
+			detailed={narrow}
+			onFold={onFold}
+			onOpen={open}
+		/>
+	);
+	const back = narrow ? () => route.go({ kind: "list" }) : undefined;
+	const newAgent = <NewAgent held={held} onBack={back} onStarted={(id) => route.replace({ kind: "agent", id })} />;
+	const main =
+		screen.kind === "agent" ? (
 			<AgentChat
 				key={screen.id}
 				held={held}
 				id={screen.id}
 				connection={thing}
 				workspace={workspace}
-				onBack={() => route.go({ kind: "list" })}
+				onBack={back}
+				onBusy={setLive}
 			/>
+		) : (
+			<div className={styles.screen}>
+				{narrow && screen.kind === "new" ? (
+					newAgent
+				) : (
+					<Overview held={held} onOpen={open} onNew={narrow ? () => route.go({ kind: "new" }) : undefined}>
+						{narrow ? agents.length === 0 ? <Text>{t("noAgents")}</Text> : list : newAgent}
+					</Overview>
+				)}
+			</div>
 		);
-	}
+	if (narrow) return main;
 	return (
-		<div className={styles.screen}>
-			{screen.kind === "new" ? (
-				<NewAgent
-					held={held}
-					onBack={() => route.go({ kind: "list" })}
-					onStarted={(id) => route.replace({ kind: "agent", id })}
-				/>
-			) : (
-				<AgentList
-					held={held}
-					onOpen={(id) => route.go({ kind: "agent", id })}
-					onNew={() => route.go({ kind: "new" })}
-				/>
-			)}
+		<div className={layout.split}>
+			<nav className={layout.sidebar} aria-label={t("view")} data-cloud-sidebar="">
+				<div className={layout.top}>
+					<Button density="compact" hierarchy="tertiary" onClick={() => route.go({ kind: "list" })}>
+						{t("kindTitle")}
+					</Button>
+					{held.can.use !== undefined && (
+						<Button
+							data-cloud-new
+							density="compact"
+							hierarchy="secondary"
+							onClick={() => route.go({ kind: "new" })}
+						>
+							{t("newShort")}
+						</Button>
+					)}
+				</div>
+				<div className={layout.agents}>{list}</div>
+			</nav>
+			<div className={layout.main}>{main}</div>
 		</div>
 	);
 }
@@ -138,14 +190,16 @@ function ConfigureForm({ held }: { readonly held: Held }) {
 	);
 }
 
-function AgentList({
+function Overview({
 	held,
 	onOpen,
 	onNew,
+	children,
 }: {
 	readonly held: Held;
 	readonly onOpen: (id: string) => void;
-	readonly onNew: () => void;
+	readonly onNew: (() => void) | undefined;
+	readonly children: ReactNode;
 }) {
 	const { agents, approvals, error, url } = held.data;
 	const { t } = useMessages(messages);
@@ -159,7 +213,7 @@ function AgentList({
 					{t("kindTitle")}
 				</Heading>
 				<div className={styles.actions}>
-					{held.can.use !== undefined && (
+					{held.can.use !== undefined && onNew !== undefined && (
 						<Button data-cloud-new onClick={onNew}>
 							{t("newAgent")}
 						</Button>
@@ -188,33 +242,7 @@ function AgentList({
 			)}
 			<ErrorLine text={action.error ?? (error === "" ? undefined : error)} />
 			{approvals.length > 0 && <Approvals held={held} approvals={approvals} agents={agents} onOpen={onOpen} />}
-			{agents.length === 0 ? (
-				<Text>{t("noAgents")}</Text>
-			) : (
-				<ul className={styles.list} data-cloud-agents={agents.length}>
-					{agents.map((agent) => (
-						<li key={agent.id}>
-							<button
-								type="button"
-								className={styles.row}
-								data-cloud-agent={agent.id}
-								onClick={() => onOpen(agent.id)}
-							>
-								<span className={styles.rowTop}>
-									<strong className={styles.name}>{agent.name}</strong>
-									<Status agent={agent} />
-								</span>
-								<span className={styles.task}>{agent.task}</span>
-								<span className={styles.muted}>
-									{agent.model} · {ago(agent.updatedAt)}
-									{agent.usageCost > 0 ? ` · ${t("cost", agent.usageCost.toFixed(2))}` : ""}
-									{agent.pendingApprovals > 0 ? ` · ${t("approvals", agent.pendingApprovals)}` : ""}
-								</span>
-							</button>
-						</li>
-					))}
-				</ul>
-			)}
+			{children}
 		</Stack>
 	);
 }
@@ -225,7 +253,7 @@ function NewAgent({
 	onStarted,
 }: {
 	readonly held: Held;
-	readonly onBack: () => void;
+	readonly onBack: (() => void) | undefined;
 	readonly onStarted: (id: string) => void;
 }) {
 	const { t } = useMessages(messages);
@@ -249,14 +277,15 @@ function NewAgent({
 		);
 		if (result.kind === "done") onStarted(result.value);
 	};
+	if (use === undefined) return null;
 	return (
 		<Stack gap="medium">
-			<div className={styles.header}>
+			{onBack !== undefined && (
 				<Button hierarchy="tertiary" onClick={onBack}>
 					← {t("back")}
 				</Button>
-			</div>
-			<Heading level={1} size={3}>
+			)}
+			<Heading level={onBack === undefined ? 2 : 1} size={onBack === undefined ? 5 : 3}>
 				{t("newAgent")}
 			</Heading>
 			<form
@@ -307,13 +336,4 @@ function NewAgent({
 			</form>
 		</Stack>
 	);
-}
-
-function ago(ms: number): string {
-	if (ms === 0) return "";
-	const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
-	if (s < 60) return `${s}s ago`;
-	if (s < 3600) return `${Math.round(s / 60)}m ago`;
-	if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-	return `${Math.round(s / 86400)}d ago`;
 }

@@ -9,7 +9,9 @@ approve cloud agents.
 - **Cloud agents** (kind `tmustier.cloud.connection`): one per Pi, at Global. It keeps the Worker's address, the API
   token in Pi's vault, and the last agent and approval lists.
 - **The Cloud agents app** (`?app=tmustier.cloud.agents`) and an **Agents** link in the title bar of every page.
-- **The list:** every agent with its status, model, cost and waiting approvals; refreshed every 5 s while shown.
+- **The agents:** a sidebar beside the open agent on a wide window, the first screen on a phone. Agents stand under
+  the agent that started them, and folding a parent keeps its children's approvals, runs and failures visible on it.
+  Refreshed every 5 s while shown.
 - **New agent:** a task, an optional name and model (the models already in use are offered).
 - **One agent:** a live chat. Answers appear as they are written, tool calls open to their arguments, output and
   diffs, and a running command shows its latest output. Messages sent during a run queue or steer it. Stop ends the run

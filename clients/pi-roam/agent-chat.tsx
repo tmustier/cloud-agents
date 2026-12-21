@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import styles from "./agent-chat.module.css";
+import { withLive } from "./agent-tree.ts";
 import type { Held } from "./agents-view.tsx";
 import { Approvals } from "./approvals.tsx";
 import { joinKnown, type Known, rowsOf, withPage } from "./chat-model.ts";
@@ -31,12 +32,14 @@ export function AgentChat({
 	connection,
 	workspace,
 	onBack,
+	onBusy,
 }: {
 	readonly held: Held;
 	readonly id: string;
 	readonly connection: ConnectionId;
 	readonly workspace: WorkspaceId;
-	readonly onBack: () => void;
+	readonly onBack: (() => void) | undefined;
+	readonly onBusy: (live: { readonly id: string; readonly busy: boolean } | undefined) => void;
 }) {
 	const { t } = useMessages(messages);
 	const feed = useHeld(AgentFeed, { workspace, connection, agent: id }, FEED_READ);
@@ -62,8 +65,12 @@ export function AgentChat({
 		[shown, live],
 	);
 	const busy = live?.busy ?? agent?.status === "running";
-	const followsRun = agent?.status === "running" || agent?.status === "idle";
-	const shownAgent = agent !== undefined && followsRun ? { ...agent, status: busy ? "running" : "idle" } : agent;
+	const shownAgent = agent === undefined ? undefined : withLive([agent], { id, busy })[0];
+	const streamed = live?.busy;
+	useEffect(() => {
+		if (streamed !== undefined) onBusy({ id, busy: streamed });
+	}, [id, streamed, onBusy]);
+	useEffect(() => () => onBusy(undefined), [onBusy]);
 
 	const scroller = useRef<HTMLDivElement>(null);
 	const atEnd = useRef(true);
@@ -101,9 +108,11 @@ export function AgentChat({
 	return (
 		<div className={styles.chat} data-cloud-chat={id}>
 			<header className={styles.header}>
-				<Button density="compact" hierarchy="tertiary" onClick={onBack}>
-					← {t("back")}
-				</Button>
+				{onBack !== undefined && (
+					<Button density="compact" hierarchy="tertiary" onClick={onBack}>
+						← {t("back")}
+					</Button>
+				)}
 				<div className={styles.title}>
 					<Heading level={1} size={5}>
 						{agent?.name ?? id}

@@ -1,3 +1,10 @@
+## [0.3.0]
+
+### Added
+
+- A sidebar of agents beside the open one on a wide window; on a phone the same list is the first screen. Agents stand
+  under the agent that started them and can be folded.
+
 ## [0.2.0]
 
 ### Changed

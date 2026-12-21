@@ -27,66 +27,6 @@
 	font: var(--semantic-typography-ui-secondary);
 }
 
-.list {
-	min-width: 0;
-	list-style: none;
-	margin: 0;
-	padding: 0;
-	display: flex;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-x-small);
-}
-
-.list > li {
-	min-width: 0;
-}
-
-.row {
-	all: unset;
-	box-sizing: border-box;
-	width: 100%;
-	min-width: 0;
-	display: flex;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-xx-small);
-	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
-	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
-	border-radius: var(--semantic-dimension-radius-small);
-	cursor: pointer;
-}
-
-.row:hover {
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-}
-
-.row:focus-visible {
-	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-border-information);
-}
-
-.rowTop {
-	min-width: 0;
-	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
-}
-
-.name {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.task {
-	overflow-wrap: anywhere;
-	color: var(--semantic-color-text-primary);
-	display: -webkit-box;
-	-webkit-line-clamp: 2;
-	-webkit-box-orient: vertical;
-	overflow: hidden;
-}
-
 .pill {
 	flex: none;
 	font: var(--semantic-typography-ui-tertiary);
@@ -134,7 +74,7 @@
 	overflow: auto;
 }
 
-.screen :where(ul, form, pre) {
+.screen :where(form, pre) {
 	align-self: stretch;
 }
 
@@ -145,4 +85,9 @@
 
 .approval {
 	align-self: stretch;
+}
+
+.screen :where(.header, form, form > div, div:has(> form)) {
+	align-self: stretch;
+	inline-size: 100%;
 }
