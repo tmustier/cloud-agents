@@ -62,6 +62,8 @@ export function AgentChat({
 		[shown, live],
 	);
 	const busy = live?.busy ?? agent?.status === "running";
+	const followsRun = agent?.status === "running" || agent?.status === "idle";
+	const shownAgent = agent !== undefined && followsRun ? { ...agent, status: busy ? "running" : "idle" } : agent;
 
 	const scroller = useRef<HTMLDivElement>(null);
 	const atEnd = useRef(true);
@@ -106,9 +108,9 @@ export function AgentChat({
 					<Heading level={1} size={5}>
 						{agent?.name ?? id}
 					</Heading>
-					{agent !== undefined && (
+					{agent !== undefined && shownAgent !== undefined && (
 						<Text className={styles.muted}>
-							<Status agent={agent} /> {agent.model}
+							<Status agent={shownAgent} /> {agent.model}
 							{agent.usageCost > 0 ? ` · ${t("cost", agent.usageCost.toFixed(2))}` : ""}
 						</Text>
 					)}
