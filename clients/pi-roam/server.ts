@@ -21,12 +21,12 @@ import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
 type Context = Ctx<PiRoamPrincipal>;
 
 const Snapshot = cloudPlugin.thingValue(ConnectionKind, "snapshot", {
-	version: 2,
+	version: 3,
 	schema: obj({ agents: arr(AgentRow), approvals: arr(ApprovalRow), refreshedAt: num(), error: str() }),
 	empty: { agents: [], approvals: [], refreshedAt: 0, error: "" },
 	migrate: (old: JsonValue) => ({
-		...(old as { agents: AgentRow[]; refreshedAt: number; error: string }),
 		approvals: [],
+		...(old as { agents: AgentRow[]; approvals?: ApprovalRow[]; refreshedAt: number; error: string }),
 	}),
 });
 
