@@ -1,0 +1,439 @@
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
+import type {
+  ConnectionOptions,
+  Reply,
+  RequestOptions,
+  Transport,
+  TransportEvents,
+} from "@earendil-works/pi-env";
+import type { EgressProps } from "./egress";
+import { formatError } from "./parse";
+
+export const SANDBOX_CWD = "/workspace";
+// agent-default (not a user rule): 2026-12-08 — keep an idle sandbox alive this long after its agent goes quiet.
+const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-08 — close the daemon connection after this long without tool calls so the DO can hibernate.
+const CONNECTION_IDLE_MS = 2 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-09 — 1 vCPU, 6 GiB, 12 GB disk; `lite` could not unpack and index the knowledge base.
+const INSTANCE = "standard-2";
+const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+const READY = "/run/sandbox-ready";
+
+/** Hosts whose HTTPS the Worker intercepts to inject credentials without exposing tokens inside the sandbox. */
+export const CREDENTIAL_HOSTS: ReadonlyArray<string> = ["github.com", "api.github.com"];
+
+export type EgressBinding = (init: { props: EgressProps }) => Fetcher;
+
+export type WorkspaceSnapshotRecord = {
+  image: string;
+  containerSnapshotId?: string;
+  r2Key?: string;
+  savedAt: number;
+};
+
+const KB_OBJECT = "kb-store.tar.zst";
+
+type ConnectionPayload = Parameters<Connection["request"]>[1];
+
+class TrackedConnection extends Connection {
+  readonly #onStart: () => void;
+  readonly #onFinish: () => void;
+
+  constructor(options: ConnectionOptions, onStart: () => void, onFinish: () => void) {
+    super(options);
+    this.#onStart = onStart;
+    this.#onFinish = onFinish;
+  }
+
+  override async request(
+    op: string,
+    json: ConnectionPayload,
+    options?: RequestOptions,
+  ): Promise<Reply> {
+    this.#onStart();
+    try {
+      return await super.request(op, json, options);
+    } finally {
+      this.#onFinish();
+    }
+  }
+}
+
+/**
+ * Per-agent Linux sandbox backed by the Durable Object's container and spoken to over `pi-env` stdio.
+ * Persists `/workspace` via R2 tar+zstd backups with Cloudflare `snapshotContainer` as a fast path.
+ */
+export class Sandbox {
+  readonly #container: Container;
+  readonly #id: string;
+  readonly #agentId: string;
+  readonly #loadOwner: () => Promise<string>;
+  readonly #egress: EgressBinding;
+  readonly #kb: R2Bucket;
+  readonly #files: R2Bucket;
+  readonly #loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
+  readonly #saveWorkspaceRecord: (record: WorkspaceSnapshotRecord) => Promise<void>;
+  readonly #loadAllowedDomains: () => Promise<ReadonlyArray<string> | undefined>;
+  #epoch = 0;
+  #starting: Promise<void> | undefined;
+  #saving: Promise<WorkspaceSnapshotRecord | undefined> | undefined;
+  #current: { gen: number; connection: Connection; env: ExecutionEnv } | undefined;
+  #active = 0;
+  #dirty = false;
+  #idle: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(options: {
+    container: Container;
+    id: string;
+    agentId: string;
+    loadOwner: () => Promise<string>;
+    egress: EgressBinding;
+    kb: R2Bucket;
+    files: R2Bucket;
+    loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
+    saveWorkspaceRecord: (record: WorkspaceSnapshotRecord) => Promise<void>;
+    loadAllowedDomains?: () => Promise<ReadonlyArray<string> | undefined>;
+  }) {
+    this.#container = options.container;
+    this.#kb = options.kb;
+    this.#files = options.files;
+    this.#id = options.id;
+    this.#agentId = options.agentId;
+    this.#loadOwner = options.loadOwner;
+    this.#egress = options.egress;
+    this.#loadWorkspace = options.loadWorkspace;
+    this.#saveWorkspaceRecord = options.saveWorkspaceRecord;
+    this.#loadAllowedDomains = options.loadAllowedDomains ?? (async () => undefined);
+  }
+
+  get running(): boolean {
+    return this.#container.running;
+  }
+
+  get dirty(): boolean {
+    return this.#dirty;
+  }
+
+  env(): ExecutionEnv {
+    if (this.#current === undefined) {
+      const gen = ++this.#epoch;
+      const connection = new TrackedConnection(
+        { transport: (token, events) => this.#open(gen, token, events) },
+        () => {
+          if (this.#current?.gen !== gen) {
+            return;
+          }
+          this.#dirty = true;
+          this.#active++;
+          this.#touch();
+        },
+        () => {
+          if (this.#current?.gen !== gen) {
+            return;
+          }
+          this.#active = Math.max(0, this.#active - 1);
+          this.#touch();
+        },
+      );
+      const env = new RemoteExecutionEnv({
+        connection,
+        id: `sandbox:${this.#id}`,
+        cwd: SANDBOX_CWD,
+        shellEnv: {
+          HOME: "/root",
+          LANG: "C.UTF-8",
+          NODE_EXTRA_CA_CERTS: CA,
+          SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt",
+          REQUESTS_CA_BUNDLE: "/etc/ssl/certs/ca-certificates.crt",
+          // gh refuses to send authenticated API requests without a token; Egress replaces this placeholder.
+          GH_TOKEN: "added-by-egress",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+      });
+      this.#current = { gen, connection, env };
+      this.#active = 0;
+    }
+    this.#touch();
+    return this.#current.env;
+  }
+
+  /**
+   * Persists `/workspace` to R2 (durable fallback across image upgrades) and attempts a Cloudflare container snapshot
+   * (fast path). Coalesces concurrent calls.
+   */
+  async saveWorkspace(): Promise<WorkspaceSnapshotRecord | undefined> {
+    if (!this.#container.running) {
+      return undefined;
+    }
+    if (this.#saving !== undefined) {
+      return this.#saving;
+    }
+    const work = this.#doSaveWorkspace();
+    this.#saving = work;
+    try {
+      return await work;
+    } finally {
+      if (this.#saving === work) {
+        this.#saving = undefined;
+      }
+    }
+  }
+
+  async stop(): Promise<void> {
+    if (this.#container.running) {
+      await this.saveWorkspace().catch(() => {});
+    }
+    this.#epoch++;
+    this.#disconnect();
+    // Wait for any in-flight start to observe the bumped epoch before destroying so a container cannot leak after stop.
+    if (this.#starting !== undefined) {
+      await this.#starting.catch(() => {});
+    }
+    if (this.#container.running) {
+      await this.#container.destroy("stopped by owner");
+    }
+  }
+
+  #touch(): void {
+    clearTimeout(this.#idle);
+    if (this.#active > 0) {
+      return;
+    }
+    this.#idle = setTimeout(() => {
+      this.#disconnect();
+    }, CONNECTION_IDLE_MS);
+  }
+
+  #disconnect(): void {
+    clearTimeout(this.#idle);
+    this.#current?.connection.close();
+    this.#current = undefined;
+    this.#active = 0;
+  }
+
+  async #doSaveWorkspace(): Promise<WorkspaceSnapshotRecord | undefined> {
+    if (!this.#container.running) {
+      return undefined;
+    }
+    const image = this.#container.images.sandbox;
+    if (image === undefined) {
+      return undefined;
+    }
+    const existing = await this.#loadWorkspace();
+    let r2Key = existing?.r2Key;
+    const proc = await this.#container.exec([
+      "sh",
+      "-c",
+      `mkdir -p ${SANDBOX_CWD} && tar -cf - -C ${SANDBOX_CWD} . | zstd -q`,
+    ]);
+    if (proc.stdout !== null) {
+      const archive = await new Response(proc.stdout).arrayBuffer();
+      const exitCode = await proc.exitCode;
+      if (exitCode === 0 && archive.byteLength > 0) {
+        const owner = await this.#loadOwner();
+        const key = `workspaces/${owner}/${this.#agentId}/workspace.tar.zst`;
+        await this.#files.put(key, archive, {
+          httpMetadata: { contentType: "application/zstd" },
+          customMetadata: { owner, agentId: this.#agentId },
+        });
+        r2Key = key;
+      }
+    }
+    let containerSnapshotId: string | undefined;
+    try {
+      const snapshot = await this.#container.snapshotContainer({ name: `ws-${Date.now()}` });
+      containerSnapshotId = snapshot.id;
+    } catch {
+      // Snapshot failure never discards the R2 backup or blocks container shutdown.
+    }
+    const record: WorkspaceSnapshotRecord = { image, savedAt: Date.now() };
+    if (containerSnapshotId !== undefined) {
+      record.containerSnapshotId = containerSnapshotId;
+    }
+    if (r2Key !== undefined) {
+      record.r2Key = r2Key;
+    }
+    await this.#saveWorkspaceRecord(record);
+    this.#dirty = false;
+    return record;
+  }
+
+  async #start(epoch: number): Promise<void> {
+    if (this.#starting !== undefined) {
+      await this.#starting;
+    }
+    if (epoch !== this.#epoch) {
+      throw new Error("Sandbox was stopped while starting");
+    }
+    if (!this.#container.running) {
+      const run = (async () => {
+        const owner = await this.#loadOwner();
+        const allowedDomains = await this.#loadAllowedDomains();
+        const egressProps: EgressProps =
+          allowedDomains !== undefined
+            ? { owner, agentId: this.#agentId, target: "sandbox", allowedDomains }
+            : { owner, agentId: this.#agentId, target: "sandbox" };
+        // Intercept all HTTP/HTTPS through stateless Egress for logging, GitHub auth injection, and optional allowlist enforcement.
+        const egress = this.#egress({ props: egressProps });
+        await this.#container.interceptAllOutboundHttp(egress);
+        await this.#container.interceptOutboundHttps("*", egress);
+        const enableInternet = allowedDomains === undefined;
+        if (epoch !== this.#epoch) {
+          return;
+        }
+        const image = this.#container.images.sandbox;
+        if (image === undefined) {
+          throw new Error("Sandbox container image is not bound");
+        }
+        const entrypoint = [
+          "sh",
+          "-c",
+          `cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && touch ${READY}; exec sleep infinity`,
+        ];
+        const saved = await this.#loadWorkspace();
+        let restoredFromSnapshot = false;
+        if (saved?.containerSnapshotId !== undefined && saved.image === image) {
+          try {
+            this.#container.start({
+              containerSnapshot: { id: saved.containerSnapshotId },
+              instance: INSTANCE,
+              enableInternet,
+              entrypoint,
+            });
+            const probe = await this.#container.exec(["sh", "-c", `test -d ${SANDBOX_CWD}`]);
+            if ((await probe.exitCode) !== 0) {
+              throw new Error("Container snapshot failed readiness probe");
+            }
+            restoredFromSnapshot = true;
+          } catch {
+            // Snapshot expired or unavailable: drop the snapshot handle and fall back to image + R2 restore.
+            if (this.#container.running) {
+              await this.#container.destroy("snapshot restore failed").catch(() => {});
+            }
+            const cleared: WorkspaceSnapshotRecord = { image: saved.image, savedAt: saved.savedAt };
+            if (saved.r2Key !== undefined) {
+              cleared.r2Key = saved.r2Key;
+            }
+            await this.#saveWorkspaceRecord(cleared);
+          }
+        }
+        if (!restoredFromSnapshot) {
+          this.#container.start({
+            image,
+            instance: INSTANCE,
+            enableInternet,
+            entrypoint,
+          });
+          if (saved?.r2Key !== undefined) {
+            await this.#restoreWorkspaceFromR2(saved.r2Key).catch(() => {});
+          }
+        }
+        void this.#loadKb().catch(() => {});
+      })();
+      this.#starting = run;
+      try {
+        await run;
+      } finally {
+        if (this.#starting === run) {
+          this.#starting = undefined;
+        }
+      }
+    }
+    if (epoch !== this.#epoch) {
+      throw new Error("Sandbox was stopped while starting");
+    }
+    await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+  }
+
+  async #restoreWorkspaceFromR2(r2Key: string): Promise<void> {
+    const object = await this.#files.get(r2Key);
+    if (object === null) {
+      return;
+    }
+    const proc = await this.#container.exec(
+      ["sh", "-c", `mkdir -p ${SANDBOX_CWD} && zstd -dc | tar -x -C ${SANDBOX_CWD}`],
+      { stdin: object.body },
+    );
+    await proc.exitCode;
+  }
+
+  async #loadKb(): Promise<void> {
+    const check = await this.#container.exec(["sh", "-c", "test -e /opt/kb/.ready"]);
+    if ((await check.exitCode) === 0) {
+      return;
+    }
+    const object = await this.#kb.get(KB_OBJECT);
+    if (object === null) {
+      const proc = await this.#container.exec(["sh", "-c", failKbScript("no snapshot published")]);
+      await proc.exitCode;
+      return;
+    }
+    const unpack = [
+      "set -e",
+      "rm -rf /opt/kb && mkdir -p /opt/kb/store",
+      "zstd -dc | tar -x -C /opt/kb/store",
+      "mv /opt/kb/store/REVISION /opt/kb/REVISION",
+      "touch /opt/kb/.ready",
+      "HIA_INDEX_CACHE=/opt/kb-index python3 -I /opt/kb/store/scripts/kb/kb find warm up >/dev/null 2>&1 || true",
+    ].join("\n");
+    const process = await this.#container.exec(
+      ["sh", "-c", `(${unpack}) || ${failKbScript("unpack failed")}`],
+      {
+        stdin: object.body,
+      },
+    );
+    await process.exitCode;
+  }
+
+  async #open(epoch: number, token: string, events: TransportEvents): Promise<Transport> {
+    await this.#start(epoch);
+    const serve = `while [ ! -e ${READY} ]; do sleep 0.2; done; exec /usr/local/bin/pi-env serve --token ${token}`;
+    const process = await this.#container.exec(["sh", "-c", serve], {
+      stdin: "pipe",
+      cwd: SANDBOX_CWD,
+      env: { HOME: "/root", LANG: "C.UTF-8" },
+    });
+    if (process.stdin === null || process.stdout === null || process.stderr === null) {
+      throw new Error("Container exec did not expose stdio streams");
+    }
+    const writer = process.stdin.getWriter();
+    // oxlint-disable-next-line typescript/no-unsafe-argument -- @cloudflare/workers-types types Container exec stdout as ReadableStream<any>.
+    void pump(process.stdout, (chunk) => events.data(chunk)).finally(() =>
+      events.end("pi-env stdout closed"),
+    );
+    // oxlint-disable-next-line typescript/no-unsafe-argument -- @cloudflare/workers-types types Container exec stderr as ReadableStream<any>.
+    void pump(process.stderr, (chunk) => events.log(new TextDecoder().decode(chunk)));
+    void process.exitCode.then(
+      (code) => events.end(`pi-env exited with code ${code}`),
+      (error: unknown) => events.end(`pi-env failed: ${formatError(error)}`),
+    );
+    return {
+      write: (bytes) => {
+        void writer.write(bytes).catch(() => events.end("pi-env stdin closed"));
+      },
+      close: () => {
+        void writer.close().catch(() => {});
+        process.kill();
+      },
+    };
+  }
+}
+
+function failKbScript(reason: string): string {
+  return `mkdir -p /opt/kb && echo '${reason}' > /opt/kb/.failed`;
+}
+
+async function pump(
+  stream: ReadableStream<Uint8Array>,
+  onChunk: (chunk: Uint8Array) => void,
+): Promise<void> {
+  const reader = stream.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return;
+    }
+    onChunk(value);
+  }
+}

@@ -1,0 +1,45 @@
+import { existsSync } from "node:fs";
+import { bindings, defineConfig, defineContainer, exports } from "cf/config";
+import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
+
+// Deployment settings live in an untracked .env file; see .env.example.
+if (existsSync(".env")) {
+  process.loadEnvFile(".env");
+}
+
+const workerName = process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
+const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] || undefined;
+const owner = process.env["CLOUD_AGENTS_OWNER"] || "owner";
+
+// Durable Object-managed containers select instance size at runtime in src/sandbox.ts, not per application.
+const sandbox = defineContainer({
+  name: `${workerName}-agent`,
+  schedulingPolicy: "durable-object",
+  images: {
+    sandbox: { dockerfile: "./container/Dockerfile" },
+  },
+});
+
+export default defineConfig({
+  accountId,
+  containers: [sandbox],
+  worker: {
+    name: workerName,
+    compatibilityDate: "2026-12-01",
+    compatibilityFlags: ["nodejs_compat"],
+    entrypoint,
+    observability: { enabled: true },
+    env: {
+      OWNER: bindings.text(owner),
+      API_TOKEN: bindings.secret(),
+      KB: bindings.r2({ name: "cloud-agents-kb" }),
+      FILES: bindings.r2({ name: "cloud-agents-files" }),
+    },
+    exports: {
+      Agent: exports.durableObject({ storage: "sqlite", container: sandbox }),
+      Control: exports.durableObject({ storage: "sqlite" }),
+      Directory: exports.durableObject({ storage: "sqlite" }),
+      Runner: exports.durableObject({ storage: "sqlite" }),
+    },
+  },
+});

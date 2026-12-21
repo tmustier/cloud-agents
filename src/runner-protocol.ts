@@ -1,0 +1,185 @@
+/**
+ * Pure runtime-free protocol types, target parsing, and binary frame encoding for
+ * outbound Mac/Rex runners communicating over WebSockets with a Runner Durable Object.
+ */
+import type { JsonObject } from "@earendil-works/pi-durable";
+
+export type AgentTarget =
+  | { readonly kind: "sandbox" }
+  | { readonly kind: "runner"; readonly runnerId: string };
+
+export type RunnerRecord = {
+  id: string;
+  owner: string;
+  name: string;
+  defaultCwd?: string;
+  hostname?: string;
+  platform?: string;
+  capabilities?: Array<string>;
+  online: boolean;
+  lastSeenAt?: number;
+  createdAt: number;
+  revokedAt?: number;
+};
+
+export type RunnerPresenceUpdate = {
+  online: boolean;
+  hostname?: string;
+  platform?: string;
+  defaultCwd?: string;
+  capabilities?: Array<string>;
+};
+
+export type RunnerControlMessage =
+  | {
+      readonly type: "hello";
+      readonly hostname: string;
+      readonly platform: string;
+      readonly cwd: string;
+      readonly capabilities: Array<string>;
+    }
+  | {
+      readonly type: "open";
+      readonly sessionId: string;
+      readonly token: string;
+      readonly cwd?: string;
+    }
+  | { readonly type: "opened"; readonly sessionId: string }
+  | { readonly type: "log"; readonly sessionId: string; readonly line: string }
+  | { readonly type: "close"; readonly sessionId: string; readonly reason?: string }
+  | { readonly type: "ping"; readonly ts: number }
+  | { readonly type: "pong"; readonly ts: number };
+
+const VALID_RUNNER_ID = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+
+export function normalizeRunnerId(raw: string): string {
+  const cleaned = raw.trim().toLowerCase();
+  if (!VALID_RUNNER_ID.test(cleaned)) {
+    throw new Error(`Invalid runner id: "${raw}"`);
+  }
+  return cleaned;
+}
+
+export function parseAgentTarget(raw?: string): AgentTarget {
+  if (raw === undefined || raw.trim() === "" || raw.trim().toLowerCase() === "sandbox") {
+    return { kind: "sandbox" };
+  }
+  const trimmed = raw.trim();
+  if (trimmed.toLowerCase().startsWith("runner:")) {
+    const runnerId = normalizeRunnerId(trimmed.slice("runner:".length));
+    return { kind: "runner", runnerId };
+  }
+  throw new Error(`Invalid agent target "${raw}" (expected "sandbox" or "runner:<id>")`);
+}
+
+export function formatAgentTarget(target: AgentTarget): string {
+  return target.kind === "sandbox" ? "sandbox" : `runner:${target.runnerId}`;
+}
+
+export function runnerDoName(owner: string, runnerId: string): string {
+  return `${owner}:${runnerId}`;
+}
+
+/**
+ * Encodes a multiplexed binary data frame: `[1 byte sessionId length][UTF-8 sessionId][payload bytes]`.
+ */
+export function encodeRunnerDataFrame(sessionId: string, payload: Uint8Array): Uint8Array {
+  const idBytes = new TextEncoder().encode(sessionId);
+  if (idBytes.byteLength === 0 || idBytes.byteLength > 255) {
+    throw new Error(`Invalid sessionId length: ${idBytes.byteLength}`);
+  }
+  const frame = new Uint8Array(1 + idBytes.byteLength + payload.byteLength);
+  frame[0] = idBytes.byteLength;
+  frame.set(idBytes, 1);
+  frame.set(payload, 1 + idBytes.byteLength);
+  return frame;
+}
+
+export function decodeRunnerDataFrame(
+  frame: Uint8Array,
+): { sessionId: string; payload: Uint8Array } | undefined {
+  if (frame.byteLength < 2) {
+    return undefined;
+  }
+  const idLen = frame[0] ?? 0;
+  if (idLen === 0 || frame.byteLength < 1 + idLen) {
+    return undefined;
+  }
+  const sessionId = new TextDecoder().decode(frame.subarray(1, 1 + idLen));
+  const payload = frame.slice(1 + idLen);
+  return { sessionId, payload };
+}
+
+export function parseRunnerControlMessage(raw: string): RunnerControlMessage | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!isPlainObject(parsed) || typeof parsed["type"] !== "string") {
+    return undefined;
+  }
+  switch (parsed["type"]) {
+    case "hello": {
+      if (
+        typeof parsed["hostname"] !== "string" ||
+        typeof parsed["platform"] !== "string" ||
+        typeof parsed["cwd"] !== "string"
+      ) {
+        return undefined;
+      }
+      const capabilities = Array.isArray(parsed["capabilities"])
+        ? parsed["capabilities"].filter((c): c is string => typeof c === "string")
+        : [];
+      return {
+        type: "hello",
+        hostname: parsed["hostname"],
+        platform: parsed["platform"],
+        cwd: parsed["cwd"],
+        capabilities,
+      };
+    }
+    case "open": {
+      if (typeof parsed["sessionId"] !== "string" || typeof parsed["token"] !== "string") {
+        return undefined;
+      }
+      const msg: RunnerControlMessage =
+        typeof parsed["cwd"] === "string" && parsed["cwd"] !== ""
+          ? {
+              type: "open",
+              sessionId: parsed["sessionId"],
+              token: parsed["token"],
+              cwd: parsed["cwd"],
+            }
+          : { type: "open", sessionId: parsed["sessionId"], token: parsed["token"] };
+      return msg;
+    }
+    case "opened":
+      return typeof parsed["sessionId"] === "string"
+        ? { type: "opened", sessionId: parsed["sessionId"] }
+        : undefined;
+    case "log":
+      return typeof parsed["sessionId"] === "string" && typeof parsed["line"] === "string"
+        ? { type: "log", sessionId: parsed["sessionId"], line: parsed["line"] }
+        : undefined;
+    case "close": {
+      if (typeof parsed["sessionId"] !== "string") {
+        return undefined;
+      }
+      return typeof parsed["reason"] === "string"
+        ? { type: "close", sessionId: parsed["sessionId"], reason: parsed["reason"] }
+        : { type: "close", sessionId: parsed["sessionId"] };
+    }
+    case "ping":
+      return typeof parsed["ts"] === "number" ? { type: "ping", ts: parsed["ts"] } : undefined;
+    case "pong":
+      return typeof parsed["ts"] === "number" ? { type: "pong", ts: parsed["ts"] } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function isPlainObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

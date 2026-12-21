@@ -1,0 +1,135 @@
+/**
+ * Pure domain allowlist parsing, matching, child narrowing, and sandbox egress log types.
+ */
+
+export type EgressLogEntry = {
+  id?: number;
+  owner: string;
+  agentId: string;
+  ts: number;
+  method: string;
+  scheme: string;
+  host: string;
+  path: string;
+  status: number;
+  allowed: boolean;
+  credential?: string;
+  durationMs: number;
+};
+
+const VALID_DOMAIN_PATTERN =
+  /^(\*|(\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)$/;
+
+/**
+ * Validates and normalizes an allowlist of domain patterns (`example.com`, `*.example.com`, or `*`).
+ * Throws an Error if any pattern is malformed.
+ */
+export function normalizeAllowedDomains(domains: ReadonlyArray<string>): Array<string> {
+  const seen = new Set<string>();
+  const result: Array<string> = [];
+  for (const raw of domains) {
+    const cleaned = raw.trim().toLowerCase().replace(/\.+$/, "");
+    if (cleaned === "" || !VALID_DOMAIN_PATTERN.test(cleaned)) {
+      throw new Error(`Invalid egress domain pattern: "${raw}"`);
+    }
+    if (!seen.has(cleaned)) {
+      seen.add(cleaned);
+      result.push(cleaned);
+    }
+  }
+  return result;
+}
+
+/**
+ * Matches a hostname against a single normalized allowlist pattern.
+ * - `*` matches any host
+ * - `*.example.com` matches subdomains (`api.example.com`, `a.b.example.com`) but not apex `example.com`
+ * - `example.com` matches exact host `example.com`
+ */
+export function matchDomainPattern(host: string, pattern: string): boolean {
+  const normalizedHost = host.trim().toLowerCase().replace(/\.+$/, "");
+  if (normalizedHost === "") {
+    return false;
+  }
+  if (pattern === "*") {
+    return true;
+  }
+  if (pattern.startsWith("*.")) {
+    const suffix = pattern.slice(1); // ".example.com"
+    return normalizedHost.length > suffix.length && normalizedHost.endsWith(suffix);
+  }
+  return normalizedHost === pattern;
+}
+
+/**
+ * Evaluates whether `host` is permitted under an optional allowlist.
+ * `undefined` means unrestricted (logging only); an empty array `[]` denies all HTTP/HTTPS egress.
+ */
+export function isDomainAllowed(
+  host: string,
+  allowedDomains: ReadonlyArray<string> | undefined,
+): boolean {
+  if (allowedDomains === undefined) {
+    return true;
+  }
+  for (const pattern of allowedDomains) {
+    if (matchDomainPattern(host, pattern)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Ensures a child agent cannot widen its parent's egress allowlist.
+ * - If parent is unrestricted (`undefined`), returns normalized child domains (or `undefined`).
+ * - If parent has an allowlist and child omits `allowedDomains`, inherits the parent's allowlist.
+ * - If both are specified, every child pattern must be permitted by the parent's allowlist.
+ */
+export function resolveChildAllowedDomains(
+  parentAllowed: ReadonlyArray<string> | undefined,
+  requested: ReadonlyArray<string> | undefined,
+): Array<string> | undefined {
+  if (parentAllowed === undefined) {
+    return requested === undefined ? undefined : normalizeAllowedDomains(requested);
+  }
+  if (requested === undefined) {
+    return [...parentAllowed];
+  }
+  const normalized = normalizeAllowedDomains(requested);
+  for (const pattern of normalized) {
+    if (!isPatternSubsetOf(pattern, parentAllowed)) {
+      throw new Error(
+        `Child allowlist domain "${pattern}" is not permitted by parent egress policy`,
+      );
+    }
+  }
+  return normalized;
+}
+
+function isPatternSubsetOf(pattern: string, parentAllowed: ReadonlyArray<string>): boolean {
+  for (const parent of parentAllowed) {
+    if (parent === "*" || parent === pattern) {
+      return true;
+    }
+    if (parent.startsWith("*.")) {
+      const suffix = parent.slice(1);
+      if (pattern.startsWith("*.")) {
+        const childBase = pattern.slice(2);
+        if (childBase.endsWith(suffix)) {
+          return true;
+        }
+      } else if (matchDomainPattern(pattern, parent)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Strips query parameters and truncates long paths so secrets in query strings are never logged.
+ */
+export function sanitizeEgressPath(url: URL): string {
+  return url.pathname.slice(0, 256) || "/";
+}

@@ -1,0 +1,760 @@
+#!/usr/bin/env node
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { formatError, isJsonObject, isJsonValue } from "../src/parse.ts";
+import type { JsonValue } from "../src/parse.ts";
+import { formatFleetTree } from "../src/protocol.ts";
+import type { AgentRecord, AgentRunState } from "../src/protocol.ts";
+import { runOutboundRunner } from "./runner.ts";
+
+const CONFIG_DIR = join(homedir(), ".config", "cloud-agents");
+const CONFIG = join(CONFIG_DIR, "config.json");
+const RUNNERS_DIR = join(CONFIG_DIR, "runners");
+
+type Config = { url: string; token: string };
+type StartAgentPayload = {
+  task: string;
+  name?: string;
+  model?: string;
+  target?: string;
+  cwd?: string;
+  allowedDomains?: Array<string>;
+};
+type RegisterRunnerPayload = {
+  id: string;
+  name?: string;
+  defaultCwd?: string;
+};
+type CreateUserPayload = {
+  owner: string;
+  displayName?: string;
+  slackUserId?: string;
+  role?: "admin" | "member";
+};
+type CreateTokenPayload = {
+  owner?: string;
+  label?: string;
+};
+
+const USAGE = `cloud-agents <command>
+
+  config <url> <token>          Save the Worker URL and API token
+  whoami                        Show the authenticated owner, role, and linked Slack ID
+  users                         List users (admin only)
+  users add <owner> [--name N] [--slack U...|""] [--admin]
+                                Create or update a user (admin only); --slack "" clears the Slack ID
+  users disable <owner>         Disable a user and revoke their tokens (admin only)
+  tokens [--owner O]            List API tokens (hashes only, never raw secrets)
+  tokens create [--owner O] [--label L]
+                                Create a bearer token (raw token printed once)
+  tokens revoke <id>            Revoke a bearer token
+  creds                         List stored provider credentials (no secrets)
+  creds push <provider> [--from <auth.json>]
+                                Upload one provider's credential from a pi-ai auth.json
+                                (default ~/.config/cloud-agents/auth.json, from \`pi-ai login\`)
+  creds github                  Upload the GitHub token from \`gh auth token\`
+  creds rm <provider>           Delete a stored provider credential
+  connectors                    List connectors, their state and tool counts
+  approvals [--all]             Tool calls waiting for your approval
+  approve <key>                 Let a waiting call run (key prefix is enough)
+  refuse <key> [reason...]      Refuse it; the agent sees the reason
+  connector-tools               Tools agents are offered (after the read-only filter)
+  connect <id> [--key-cmd "<command>"]
+                                Connect a connector. OAuth ones print a sign-in link;
+                                bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
+  disconnect <id>               Remove a connector, its sign-in tokens and its stored key
+  start [--name N] [--model provider/model] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--wait] <task...>
+                                Start an agent; prints its id
+  runners                       List your paired outbound runners (online/offline)
+  runners add <id> [--name N] [--cwd dir] [--save]
+                                Register a paired runner and print its one-time token
+  runners revoke <id>           Revoke a runner and sever its connection
+  runner start <id> [--token rnr_...] [--cwd dir]
+                                Run the outbound Mac/Rex runner daemon on this machine
+  egress [agentId] [--limit N]  Show sandbox outbound HTTP/HTTPS egress log
+  ls                            List agents as a fleet tree (status, sandbox, spend)
+  status <id>                   Busy state, sandbox, failures and spend
+  log <id>                      The transcript
+  send [--steer] [--wait] <id> <text...>
+                                Message an agent (steer joins the current run)
+  wait <id> <operationId>       Wait for one operation to settle
+  abort <id>                    Stop the agent's current work
+  stop [--tree] <id>            Abort an agent and stop its sandbox (--tree includes children)
+  checkpoint-sandbox <id>       Save the agent's /workspace to R2 and container snapshot now
+  stop-sandbox <id>             Save and stop the agent's container now
+  files                         List files stored in R2
+  download <fileId> [outPath]   Download a file from R2 (prints to stdout if outPath omitted)
+  slack-config --bot-token <xoxb-...> --signing-secret <hex>
+                                Store Slack Bot token & signing secret for Slack front end + approval buttons
+`;
+
+async function main(argv: Array<string>): Promise<void> {
+  const [command, ...rest] = argv;
+  switch (command) {
+    case "config": {
+      const [url, token] = rest;
+      if (!url || !token) {
+        throw new Error("usage: cloud-agents config <url> <token>");
+      }
+      mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+      writeFileSync(CONFIG, JSON.stringify({ url: url.replace(/\/$/, ""), token }, null, 2));
+      chmodSync(CONFIG, 0o600);
+      console.log(`Saved ${CONFIG}`);
+      return;
+    }
+    case "whoami": {
+      const me = await apiObject("GET", "/whoami");
+      console.log(
+        `${String(me["owner"])}\trole=${String(me["role"])}\tname=${String(me["displayName"])}\tslack=${String(me["slackUserId"] ?? "-")}`,
+      );
+      return;
+    }
+    case "users": {
+      if (rest[0] === "add") {
+        const name = option(rest, "--name");
+        const slackUserId = option(rest, "--slack");
+        const admin = flag(rest, "--admin");
+        const owner = need(positional(rest)[1]);
+        const payload: CreateUserPayload = { owner };
+        if (name) {
+          payload.displayName = name;
+        }
+        if (slackUserId !== undefined) {
+          payload.slackUserId = slackUserId;
+        }
+        if (admin) {
+          payload.role = "admin";
+        }
+        const created = await apiObject("POST", "/users", payload);
+        console.log(
+          `${String(created["owner"])}\t${String(created["role"])}\t${String(created["displayName"])}\tslack=${String(created["slackUserId"] ?? "-")}`,
+        );
+        return;
+      }
+      if (rest[0] === "disable") {
+        const owner = need(rest[1]);
+        const updated = await apiObject("DELETE", `/users/${encodeURIComponent(owner)}`);
+        console.log(`Disabled ${String(updated["owner"])}`);
+        return;
+      }
+      for (const u of await apiArray("GET", "/users")) {
+        const state = typeof u["disabledAt"] === "number" ? "disabled" : "active";
+        console.log(
+          `${String(u["owner"])}\t[${state} ${String(u["role"])}]\t${String(u["displayName"])}\tslack=${String(u["slackUserId"] ?? "-")}`,
+        );
+      }
+      return;
+    }
+    case "tokens": {
+      if (rest[0] === "create") {
+        const owner = option(rest, "--owner");
+        const label = option(rest, "--label");
+        const payload: CreateTokenPayload = {};
+        if (owner) {
+          payload.owner = owner;
+        }
+        if (label) {
+          payload.label = label;
+        }
+        const created = await apiObject("POST", "/tokens", payload);
+        const rec = isJsonObject(created["record"]) ? created["record"] : {};
+        console.log(
+          `id=${String(rec["id"])}\towner=${String(rec["owner"])}\tlabel=${String(rec["label"])}`,
+        );
+        console.log(`token=${String(created["token"])}`);
+        console.log("(save this token now; it will not be shown again)");
+        return;
+      }
+      if (rest[0] === "revoke") {
+        const id = need(rest[1]);
+        await apiObject("DELETE", `/tokens/${encodeURIComponent(id)}`);
+        console.log(`Revoked token ${id}`);
+        return;
+      }
+      const owner = option(rest, "--owner");
+      const query = owner ? `?owner=${encodeURIComponent(owner)}` : "";
+      for (const t of await apiArray("GET", `/tokens${query}`)) {
+        const state = typeof t["revokedAt"] === "number" ? "revoked" : "active";
+        const lastUsed =
+          typeof t["lastUsedAt"] === "number"
+            ? new Date(t["lastUsedAt"]).toISOString().slice(0, 16)
+            : "never";
+        console.log(
+          `${String(t["id"])}\t[${state}]\towner=${String(t["owner"])}\tlabel=${String(t["label"])}\tlastUsed=${lastUsed}`,
+        );
+      }
+      return;
+    }
+    case "creds": {
+      if (rest[0] === "push") {
+        const provider = rest[1];
+        if (!provider) {
+          throw new Error("usage: cloud-agents creds push <provider> [--from <auth.json>]");
+        }
+        const from = option(rest, "--from") ?? join(CONFIG_DIR, "auth.json");
+        const parsed: unknown = JSON.parse(readFileSync(from, "utf8"));
+        if (!isJsonObject(parsed)) {
+          throw new Error(`Invalid auth file ${from}`);
+        }
+        const credential = parsed[provider];
+        if (!isJsonObject(credential)) {
+          throw new Error(`No ${provider} credential in ${from}`);
+        }
+        await api("PUT", `/credentials/${provider}`, credential);
+        console.log(`Uploaded ${provider} (${String(credential["type"])})`);
+        return;
+      }
+      if (rest[0] === "rm") {
+        const provider = need(rest[1]);
+        await api("DELETE", `/credentials/${provider}`);
+        console.log(`Deleted ${provider}`);
+        return;
+      }
+      if (rest[0] === "github") {
+        const { execFileSync } = await import("node:child_process");
+        const key = execFileSync("gh", ["auth", "token"], { encoding: "utf8" }).trim();
+        await api("PUT", "/credentials/github", { type: "api_key", key });
+        console.log("Uploaded github (api_key)");
+        return;
+      }
+      const rows = await apiArray("GET", "/credentials");
+      for (const c of rows) {
+        const expiry =
+          typeof c["expires"] === "number"
+            ? `, expires ${new Date(c["expires"]).toISOString()}`
+            : "";
+        console.log(`${String(c["provider"])}\t${String(c["type"])}${expiry}`);
+      }
+      return;
+    }
+    case "connectors": {
+      for (const c of await apiArray("GET", "/connectors")) {
+        const authSuffix = typeof c["authUrl"] === "string" ? `\tsign in: ${c["authUrl"]}` : "";
+        console.log(
+          `${String(c["id"])}\t${String(c["state"])}\t${String(c["offered"])}/${String(c["tools"])} tools offered, ${String(c["approval"])} need approval${authSuffix}`,
+        );
+      }
+      return;
+    }
+    case "approvals": {
+      const rows = await apiArray("GET", `/approvals${flag(rest, "--all") ? "?all=1" : ""}`);
+      if (rows.length === 0) {
+        console.log("Nothing waiting.");
+      }
+      for (const a of rows) {
+        const decision = isJsonObject(a["decision"]) ? a["decision"] : undefined;
+        const until =
+          typeof a["until"] === "number" ? new Date(a["until"]).toISOString() : "unknown";
+        const state = decision
+          ? decision["allow"] === true
+            ? "approved"
+            : "refused"
+          : `waiting until ${until}`;
+        console.log(
+          `${String(a["key"]).slice(0, 8)}\t${String(a["tool"])}\tagent ${String(a["agentId"])}\t${state}\n${JSON.stringify(a["arguments"], null, 2)}\n`,
+        );
+      }
+      return;
+    }
+    case "approve":
+    case "refuse": {
+      const [key, ...reason] = rest;
+      const result = await apiObject("POST", `/approvals/${need(key)}`, {
+        allow: command === "approve",
+        reason: reason.join(" "),
+      });
+      console.log(
+        `${String(result["tool"])}: ${command === "approve" ? "approved" : "refused"} (${String(result["delivered"])})`,
+      );
+      return;
+    }
+    case "connector-tools": {
+      const tools = await api("GET", "/connectors/tools");
+      if (Array.isArray(tools)) {
+        for (const t of tools) {
+          console.log(String(t));
+        }
+      }
+      return;
+    }
+    case "connect": {
+      const keyCommand = option(rest, "--key-cmd");
+      const id = need(rest[0]);
+      let key: string | undefined;
+      if (keyCommand) {
+        const { execSync } = await import("node:child_process");
+        key = execSync(keyCommand, { encoding: "utf8" }).trim();
+      }
+      const result = await apiObject("POST", `/connectors/${id}`, key ? { key } : {});
+      const errorSuffix = typeof result["error"] === "string" ? ` (${result["error"]})` : "";
+      console.log(`${id}: ${String(result["state"])}${errorSuffix}`);
+      if (typeof result["authUrl"] === "string") {
+        console.log(`Sign in: ${result["authUrl"]}`);
+      }
+      return;
+    }
+    case "disconnect": {
+      const id = need(rest[0]);
+      const result = await apiObject("DELETE", `/connectors/${id}`);
+      console.log(`${id}: ${result["removed"] === true ? "disconnected" : "was not connected"}`);
+      return;
+    }
+    case "start": {
+      const name = option(rest, "--name");
+      const model = option(rest, "--model");
+      const target = option(rest, "--target");
+      const cwd = option(rest, "--cwd");
+      const allowDomains = repeatedOption(rest, "--allow-domain");
+      const noInternet = flag(rest, "--no-internet");
+      const wait = flag(rest, "--wait");
+      const task = positional(rest).join(" ");
+      if (task === "") {
+        throw new Error(
+          "usage: cloud-agents start [--name N] [--model M] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--wait] <task...>",
+        );
+      }
+      const payload: StartAgentPayload = { task };
+      if (name) {
+        payload.name = name;
+      }
+      if (model) {
+        payload.model = model;
+      }
+      if (target) {
+        payload.target = target;
+      }
+      if (cwd) {
+        payload.cwd = cwd;
+      }
+      if (noInternet) {
+        payload.allowedDomains = [];
+      } else if (allowDomains.length > 0) {
+        payload.allowedDomains = allowDomains;
+      }
+      const agent = await apiObject("POST", "/agents", payload);
+      const id = String(agent["id"]);
+      console.log(`${id}\t${String(agent["name"])}\t${String(agent["model"])}`);
+      if (wait) {
+        await waitFor(id, String(agent["operationId"]));
+      }
+      return;
+    }
+    case "runners": {
+      if (rest[0] === "add") {
+        const name = option(rest, "--name");
+        const cwd = option(rest, "--cwd");
+        const save = flag(rest, "--save");
+        const id = need(positional(rest)[1]);
+        const payload: RegisterRunnerPayload = { id };
+        if (name) {
+          payload.name = name;
+        }
+        if (cwd) {
+          payload.defaultCwd = cwd;
+        }
+        const res = await apiObject("POST", "/runners", payload);
+        const runner = isJsonObject(res["runner"]) ? res["runner"] : {};
+        const token = String(res["token"] ?? "");
+        const runnerId = String(runner["id"] ?? id);
+        if (save) {
+          mkdirSync(RUNNERS_DIR, { recursive: true, mode: 0o700 });
+          const runnerFile = join(RUNNERS_DIR, `${runnerId}.json`);
+          const cfg = loadConfig();
+          writeFileSync(
+            runnerFile,
+            JSON.stringify(
+              { url: cfg.url, id: runnerId, token, cwd: cwd ?? process.cwd() },
+              null,
+              2,
+            ),
+          );
+          chmodSync(runnerFile, 0o600);
+          console.log(`Registered runner ${runnerId} and saved credentials to ${runnerFile}`);
+        } else {
+          console.log(`id=${runnerId}\tname=${String(runner["name"] ?? runnerId)}`);
+          console.log(`token=${token}`);
+          console.log(
+            "(save this token now; pass --save to store in ~/.config/cloud-agents/runners/)",
+          );
+        }
+        return;
+      }
+      if (rest[0] === "revoke") {
+        const id = need(rest[1]);
+        await apiObject("DELETE", `/runners/${encodeURIComponent(id)}`);
+        console.log(`Revoked runner ${id}`);
+        return;
+      }
+      const rows = await apiArray("GET", "/runners");
+      if (rows.length === 0) {
+        console.log("No runners paired.");
+        return;
+      }
+      for (const r of rows) {
+        const state =
+          typeof r["revokedAt"] === "number"
+            ? "revoked"
+            : r["online"] === true
+              ? "online"
+              : "offline";
+        const host = typeof r["hostname"] === "string" ? r["hostname"] : "-";
+        const platform = typeof r["platform"] === "string" ? r["platform"] : "-";
+        const caps = Array.isArray(r["capabilities"]) ? r["capabilities"].join(",") : "";
+        console.log(
+          `${String(r["id"])}\t[${state}]\t${host}\t${platform}${caps ? `\t(${caps})` : ""}\t${String(r["name"])}`,
+        );
+      }
+      return;
+    }
+    case "runner": {
+      if (rest[0] !== "start") {
+        throw new Error("usage: cloud-agents runner start <id> [--token rnr_...] [--cwd dir]");
+      }
+      const tokenOpt = option(rest, "--token");
+      const cwdOpt = option(rest, "--cwd");
+      const id = need(positional(rest)[1]);
+      const savedPath = join(RUNNERS_DIR, `${id}.json`);
+      let workerUrl = process.env["CLOUD_AGENTS_URL"];
+      let token = tokenOpt ?? process.env["CLOUD_AGENTS_RUNNER_TOKEN"];
+      let cwd = cwdOpt;
+      if (existsSync(savedPath)) {
+        const saved: unknown = JSON.parse(readFileSync(savedPath, "utf8"));
+        if (isJsonObject(saved)) {
+          if (!workerUrl && typeof saved["url"] === "string") {
+            workerUrl = saved["url"];
+          }
+          if (!token && typeof saved["token"] === "string") {
+            token = saved["token"];
+          }
+          if (!cwd && typeof saved["cwd"] === "string") {
+            cwd = saved["cwd"];
+          }
+        }
+      }
+      if (!workerUrl) {
+        workerUrl = loadConfig().url;
+      }
+      if (!token) {
+        throw new Error(
+          `No runner token found for "${id}". Pass --token or run \`cloud-agents runners add ${id} --save\`.`,
+        );
+      }
+      await runOutboundRunner({
+        workerUrl,
+        runnerId: id,
+        token,
+        cwd: cwd ?? process.cwd(),
+      });
+      return;
+    }
+    case "ls": {
+      const rows = (await apiArray("GET", "/agents")).map(toCliAgentRecord);
+      for (const { agent: a, depth } of formatFleetTree(rows)) {
+        const indent = "  ".repeat(depth);
+        const created = new Date(a.createdAt).toISOString().slice(0, 16);
+        const sandbox = a.sandbox ? " sandbox" : "";
+        const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
+        console.log(
+          `${indent}${a.id}\t[${a.status}${sandbox}${cost}]\t${created}\t${a.model}\t${a.name}`,
+        );
+      }
+      return;
+    }
+    case "status":
+      console.log(JSON.stringify(await api("GET", `/agents/${need(rest[0])}`), null, 2));
+      return;
+    case "log": {
+      for (const line of await apiArray("GET", `/agents/${need(rest[0])}/transcript`)) {
+        console.log(`\n[${String(line["role"])}]\n${String(line["text"])}`);
+      }
+      return;
+    }
+    case "send": {
+      const steer = flag(rest, "--steer");
+      const wait = flag(rest, "--wait");
+      const [id, ...words] = positional(rest);
+      const agentId = need(id);
+      const result = await apiObject("POST", `/agents/${agentId}/messages`, {
+        text: words.join(" "),
+        steer,
+      });
+      const operationId = String(result["operationId"]);
+      console.log(operationId);
+      if (wait) {
+        await waitFor(agentId, operationId);
+      }
+      return;
+    }
+    case "wait":
+      await waitFor(need(rest[0]), need(rest[1]));
+      return;
+    case "abort":
+      console.log(JSON.stringify(await api("POST", `/agents/${need(rest[0])}/abort`)));
+      return;
+    case "stop": {
+      const tree = flag(rest, "--tree");
+      const [id] = positional(rest);
+      console.log(JSON.stringify(await api("POST", `/agents/${need(id)}/stop`, { tree })));
+      return;
+    }
+    case "checkpoint-sandbox":
+      console.log(
+        JSON.stringify(await api("POST", `/agents/${need(rest[0])}/checkpoint-sandbox`), null, 2),
+      );
+      return;
+    case "stop-sandbox":
+      console.log(JSON.stringify(await api("POST", `/agents/${need(rest[0])}/stop-sandbox`)));
+      return;
+    case "egress": {
+      const limit = option(rest, "--limit") ?? "100";
+      const [agentId] = positional(rest);
+      const path =
+        agentId !== undefined
+          ? `/agents/${agentId}/egress?limit=${encodeURIComponent(limit)}`
+          : `/egress?limit=${encodeURIComponent(limit)}`;
+      const rows = await apiArray("GET", path);
+      if (rows.length === 0) {
+        console.log("No egress events logged.");
+        return;
+      }
+      for (const e of rows) {
+        const ts =
+          typeof e["ts"] === "number" ? new Date(e["ts"]).toISOString().slice(11, 19) : "??:??:??";
+        const verdict = e["allowed"] === true ? "ALLOW" : "BLOCK";
+        const cred = typeof e["credential"] === "string" ? ` [auth:${e["credential"]}]` : "";
+        console.log(
+          `${ts}\t${verdict}\t${String(e["status"])}\t${String(e["method"])}\t${String(e["scheme"])}://${String(e["host"])}${String(e["path"])}${cred}\t(${String(e["durationMs"])}ms)\tagent:${String(e["agentId"]).slice(0, 8)}`,
+        );
+      }
+      return;
+    }
+    case "slack-config": {
+      const botToken = option(rest, "--bot-token");
+      const signingSecret = option(rest, "--signing-secret");
+      if (!botToken && !signingSecret) {
+        throw new Error(
+          "usage: cloud-agents slack-config --bot-token <xoxb-...> --signing-secret <hex>",
+        );
+      }
+      if (botToken) {
+        await api("PUT", "/credentials/slack-bot", { type: "api_key", key: botToken });
+        console.log("Uploaded slack-bot token");
+      }
+      if (signingSecret) {
+        await api("PUT", "/credentials/slack-signing-secret", {
+          type: "api_key",
+          key: signingSecret,
+        });
+        console.log("Uploaded slack-signing-secret");
+      }
+      return;
+    }
+    case "files": {
+      const rows = await apiArray("GET", "/files");
+      if (rows.length === 0) {
+        console.log("No files.");
+        return;
+      }
+      for (const f of rows) {
+        const created =
+          typeof f["createdAt"] === "number"
+            ? new Date(f["createdAt"]).toISOString().slice(0, 16)
+            : "unknown";
+        console.log(
+          `${String(f["id"])}\t${created}\t${String(f["size"])}B\t${String(f["name"])}\tfrom ${String(f["agentId"])}`,
+        );
+      }
+      return;
+    }
+    case "download": {
+      const [fileId, outPath] = rest;
+      const config = loadConfig();
+      const response = await fetch(`${config.url}/files/${need(fileId)}`, {
+        headers: { authorization: `Bearer ${config.token}` },
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!response.ok) {
+        throw new Error(`GET /files/${fileId}: ${response.status} ${await response.text()}`);
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (outPath) {
+        writeFileSync(outPath, bytes);
+        console.log(`Saved ${bytes.byteLength} bytes to ${outPath}`);
+      } else {
+        process.stdout.write(bytes);
+      }
+      return;
+    }
+    default:
+      process.stdout.write(USAGE);
+      if (command !== undefined && command !== "help" && command !== "--help") {
+        process.exitCode = 1;
+      }
+  }
+}
+
+async function waitFor(id: string, operationId: string): Promise<void> {
+  for (;;) {
+    const result = await apiObject(
+      "GET",
+      `/agents/${id}/wait/${encodeURIComponent(operationId)}?timeout=25000`,
+    );
+    if (result["status"] === "running") {
+      continue;
+    }
+    if (result["status"] === "done") {
+      console.log(`\n${typeof result["text"] === "string" ? result["text"] : ""}`);
+    } else {
+      console.log(
+        `\nunanswered: ${String(result["reason"] ?? "unknown")} (see \`cloud-agents status ${id}\`)`,
+      );
+    }
+    return;
+  }
+}
+
+async function api(method: string, path: string, body?: unknown): Promise<JsonValue | undefined> {
+  const config = loadConfig();
+  const headers = new Headers({ authorization: `Bearer ${config.token}` });
+  const init: RequestInit = { method, headers, signal: AbortSignal.timeout(60_000) };
+  if (body !== undefined) {
+    headers.set("content-type", "application/json");
+    init.body = JSON.stringify(body);
+  }
+  const response = await fetch(`${config.url}${path}`, init);
+  const text = await response.text();
+  const parsed: unknown = text === "" ? undefined : JSON.parse(text);
+  if (!response.ok && response.status !== 202) {
+    const errorText =
+      isJsonObject(parsed) && typeof parsed["error"] === "string" ? parsed["error"] : text;
+    throw new Error(`${method} ${path}: ${response.status} ${errorText}`);
+  }
+  if (parsed === undefined) {
+    return undefined;
+  }
+  if (!isJsonValue(parsed)) {
+    throw new Error(`${method} ${path}: invalid JSON response`);
+  }
+  return parsed;
+}
+
+async function apiObject(method: string, path: string, body?: unknown): Promise<JsonObject> {
+  const value = await api(method, path, body);
+  if (!isJsonObject(value)) {
+    throw new Error(`${method} ${path}: expected JSON object`);
+  }
+  return value;
+}
+
+async function apiArray(method: string, path: string): Promise<Array<JsonObject>> {
+  const value = await api(method, path);
+  if (!Array.isArray(value)) {
+    throw new Error(`${method} ${path}: expected JSON array`);
+  }
+  return value.filter(isJsonObject);
+}
+
+function loadConfig(): Config {
+  const url = process.env["CLOUD_AGENTS_URL"];
+  const token = process.env["CLOUD_AGENTS_TOKEN"];
+  if (url && token) {
+    return { url: url.replace(/\/$/, ""), token };
+  }
+  if (!existsSync(CONFIG)) {
+    throw new Error("Not configured: run `cloud-agents config <url> <token>`");
+  }
+  const parsed: unknown = JSON.parse(readFileSync(CONFIG, "utf8"));
+  if (
+    !isJsonObject(parsed) ||
+    typeof parsed["url"] !== "string" ||
+    typeof parsed["token"] !== "string"
+  ) {
+    throw new Error(`Invalid config in ${CONFIG}`);
+  }
+  return { url: parsed["url"], token: parsed["token"] };
+}
+
+function option(args: Array<string>, name: string): string | undefined {
+  const index = args.indexOf(name);
+  if (index === -1) {
+    return undefined;
+  }
+  const value = args[index + 1];
+  args.splice(index, 2);
+  return value;
+}
+
+function repeatedOption(args: Array<string>, name: string): Array<string> {
+  const values: Array<string> = [];
+  for (;;) {
+    const value = option(args, name);
+    if (value === undefined) {
+      return values;
+    }
+    values.push(value);
+  }
+}
+
+function flag(args: Array<string>, name: string): boolean {
+  const index = args.indexOf(name);
+  if (index === -1) {
+    return false;
+  }
+  args.splice(index, 1);
+  return true;
+}
+
+function positional(args: Array<string>): Array<string> {
+  return args.filter((arg) => !arg.startsWith("--"));
+}
+
+function toCliAgentRecord(row: JsonObject): AgentRecord {
+  const status = row["status"];
+  const parsedStatus: AgentRunState =
+    status === "running" ||
+    status === "waiting_approval" ||
+    status === "idle" ||
+    status === "failed" ||
+    status === "stopped"
+      ? status
+      : "idle";
+  const record: AgentRecord = {
+    id: String(row["id"] ?? ""),
+    owner: String(row["owner"] ?? ""),
+    requester: String(row["requester"] ?? row["owner"] ?? ""),
+    name: String(row["name"] ?? ""),
+    task: String(row["task"] ?? ""),
+    model: String(row["model"] ?? ""),
+    createdAt: typeof row["createdAt"] === "number" ? row["createdAt"] : 0,
+    status: parsedStatus,
+    sandbox: row["sandbox"] === true,
+    pendingApprovals: typeof row["pendingApprovals"] === "number" ? row["pendingApprovals"] : 0,
+    usageInput: typeof row["usageInput"] === "number" ? row["usageInput"] : 0,
+    usageOutput: typeof row["usageOutput"] === "number" ? row["usageOutput"] : 0,
+    usageCost: typeof row["usageCost"] === "number" ? row["usageCost"] : 0,
+    updatedAt: typeof row["updatedAt"] === "number" ? row["updatedAt"] : 0,
+  };
+  if (typeof row["parentId"] === "string") {
+    record.parentId = row["parentId"];
+  }
+  if (typeof row["activity"] === "string") {
+    record.activity = row["activity"];
+  }
+  return record;
+}
+
+function need(value: string | undefined): string {
+  if (!value) {
+    throw new Error("missing argument");
+  }
+  return value;
+}
+
+try {
+  await main(process.argv.slice(2));
+} catch (error: unknown) {
+  console.error(formatError(error));
+  process.exit(1);
+}

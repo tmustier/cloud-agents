@@ -1,0 +1,254 @@
+/**
+ * Pure runtime-free protocol types and formatting helpers for unified message delivery,
+ * parent/child orchestration, R2 file hand-offs, and fleet status.
+ */
+
+export const MESSAGE_SOURCES = [
+  "user",
+  "agent",
+  "child_result",
+  "approval",
+  "schedule",
+  "webhook",
+] as const;
+
+export type MessageSource = (typeof MESSAGE_SOURCES)[number];
+
+export type AgentRunState = "running" | "waiting_approval" | "idle" | "failed" | "stopped";
+
+export type FileRef = {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  fromAgent?: string;
+  note?: string;
+};
+
+export type FileRecord = {
+  id: string;
+  owner: string;
+  requester: string;
+  agentId: string;
+  targetAgentId?: string;
+  name: string;
+  contentType: string;
+  size: number;
+  r2Key: string;
+  note?: string;
+  createdAt: number;
+};
+
+export type SlackThreadTarget = {
+  channel: string;
+  threadTs: string;
+};
+
+export type ReplyTarget = {
+  agentId?: string;
+  taskId?: string;
+  signalKey?: string;
+  slack?: SlackThreadTarget;
+};
+
+export type MessageEnvelope = {
+  id?: string;
+  owner: string;
+  requester: string;
+  author: string;
+  source: MessageSource;
+  text: string;
+  steer?: boolean;
+  keepOnAbort?: boolean;
+  replyTo?: ReplyTarget;
+  files?: Array<FileRef>;
+};
+
+export type AgentFleetReport = {
+  status: AgentRunState;
+  activity?: string;
+  sandbox: boolean;
+  pendingApprovals: number;
+  usageInput: number;
+  usageOutput: number;
+  usageCost: number;
+  updatedAt: number;
+};
+
+export type AgentRecord = {
+  id: string;
+  owner: string;
+  requester: string;
+  parentId?: string;
+  requestId?: string;
+  name: string;
+  task: string;
+  model: string;
+  target?: string;
+  cwd?: string;
+  allowedDomains?: Array<string>;
+  createdAt: number;
+  status: AgentRunState;
+  activity?: string;
+  sandbox: boolean;
+  pendingApprovals: number;
+  usageInput: number;
+  usageOutput: number;
+  usageCost: number;
+  updatedAt: number;
+};
+
+export type ChildResultPayload = {
+  childId: string;
+  childName: string;
+  operationId: string;
+  status: "done" | "unanswered";
+  text?: string;
+  reason?: string;
+};
+
+export function isMessageSource(value: unknown): value is MessageSource {
+  return typeof value === "string" && (MESSAGE_SOURCES as ReadonlyArray<string>).includes(value);
+}
+
+export function deriveChildRequestId(parentId: string, callId: string): string {
+  return `start:${parentId}:${callId}`;
+}
+
+export function deriveSendOperationId(senderId: string, callId: string): string {
+  return `msg:${senderId}:${callId}`;
+}
+
+export function deriveChildResultOperationId(childId: string, operationId: string): string {
+  return `result:${childId}:${operationId}`;
+}
+
+export function deriveAgentRunState(input: {
+  busy: boolean;
+  waitingApproval: boolean;
+  failed: boolean;
+  stopped: boolean;
+}): AgentRunState {
+  if (input.waitingApproval) {
+    return "waiting_approval";
+  }
+  if (input.busy) {
+    return "running";
+  }
+  if (input.stopped) {
+    return "stopped";
+  }
+  if (input.failed) {
+    return "failed";
+  }
+  return "idle";
+}
+
+export function formatDeliveredMessage(envelope: MessageEnvelope): string {
+  const parts: Array<string> = [];
+  if (envelope.source !== "user") {
+    parts.push(
+      `[source=${envelope.source} author=${envelope.author} requester=${envelope.requester}]`,
+    );
+  }
+  parts.push(envelope.text);
+  if (envelope.files !== undefined && envelope.files.length > 0) {
+    const fileLines = envelope.files.map((file) => {
+      const note = file.note ? ` — ${file.note}` : "";
+      return `- fileId=${file.id} name=${file.name} (${file.contentType}, ${file.size} bytes)${note}`;
+    });
+    parts.push(
+      `Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):\n${fileLines.join("\n")}`,
+    );
+  }
+  return parts.join("\n\n");
+}
+
+export function formatChildResultMessage(result: ChildResultPayload): string {
+  if (result.status === "done") {
+    const body = result.text?.trim() || "(no text answer)";
+    return `Child agent "${result.childName}" (${result.childId}) finished operation ${result.operationId}:\n\n${body}`;
+  }
+  const reason = result.reason ?? "unknown";
+  return `Child agent "${result.childName}" (${result.childId}) ended unanswered (${reason}) on operation ${result.operationId}. Use agent_transcript for details.`;
+}
+
+export type FleetTreeEntry = {
+  agent: AgentRecord;
+  depth: number;
+};
+
+/**
+ * Orders agents into a parent/child forest (newest roots first; children oldest-first under each parent).
+ * Cycle-safe: any agent whose parent is absent or forms a cycle is promoted to a root.
+ */
+export function formatFleetTree(agents: ReadonlyArray<AgentRecord>): Array<FleetTreeEntry> {
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  const childrenByParent = new Map<string, Array<AgentRecord>>();
+  const roots: Array<AgentRecord> = [];
+  for (const agent of agents) {
+    if (agent.parentId !== undefined && agent.parentId !== agent.id && byId.has(agent.parentId)) {
+      const list = childrenByParent.get(agent.parentId) ?? [];
+      list.push(agent);
+      childrenByParent.set(agent.parentId, list);
+    } else {
+      roots.push(agent);
+    }
+  }
+  roots.sort((a, b) => b.createdAt - a.createdAt);
+  for (const list of childrenByParent.values()) {
+    list.sort((a, b) => a.createdAt - b.createdAt);
+  }
+  const out: Array<FleetTreeEntry> = [];
+  const visited = new Set<string>();
+  const visit = (agent: AgentRecord, depth: number): void => {
+    if (visited.has(agent.id)) {
+      return;
+    }
+    visited.add(agent.id);
+    out.push({ agent, depth });
+    for (const child of childrenByParent.get(agent.id) ?? []) {
+      visit(child, depth + 1);
+    }
+  };
+  for (const root of roots) {
+    visit(root, 0);
+  }
+  for (const agent of agents) {
+    if (!visited.has(agent.id)) {
+      visit(agent, 0);
+    }
+  }
+  return out;
+}
+
+/**
+ * Collects all descendants of `rootId` plus `rootId` itself, deepest children first (post-order), cycle-safe.
+ */
+export function collectDescendants(
+  agents: ReadonlyArray<Pick<AgentRecord, "id" | "parentId">>,
+  rootId: string,
+): Array<string> {
+  const childrenByParent = new Map<string, Array<string>>();
+  for (const agent of agents) {
+    if (agent.parentId !== undefined && agent.parentId !== agent.id) {
+      const list = childrenByParent.get(agent.parentId) ?? [];
+      list.push(agent.id);
+      childrenByParent.set(agent.parentId, list);
+    }
+  }
+  const visited = new Set<string>();
+  const order: Array<string> = [];
+  const walk = (id: string): void => {
+    if (visited.has(id)) {
+      return;
+    }
+    visited.add(id);
+    for (const childId of childrenByParent.get(id) ?? []) {
+      walk(childId);
+    }
+    order.push(id);
+  };
+  walk(rootId);
+  return order;
+}

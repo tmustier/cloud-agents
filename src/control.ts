@@ -1,0 +1,1220 @@
+import { DurableObject, exports } from "cloudflare:workers";
+import { createModels } from "@earendil-works/pi-ai";
+import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
+import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { Lifecycle } from "agents/lifecycle";
+import type { ApprovalAsk, ApprovalDecision } from "./approvals";
+import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
+import { CONNECTORS, Connectors, connectorById } from "./connectors";
+import type { CatalogTool } from "./connectors";
+import type { EgressLogEntry } from "./egress-policy";
+import { isJsonObject, parseStoredCredential } from "./parse";
+import { collectDescendants } from "./protocol";
+import type { AgentFleetReport, AgentRecord, AgentRunState, FileRecord } from "./protocol";
+import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
+import type { RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
+import { buildApprovalBlocks, chunkSlackText, slackPostMessage } from "./slack";
+import type { SlackBlock } from "./slack";
+
+registerLazyOAuthFlows();
+
+export type { ApprovalDecision };
+
+export type ApprovalRecord = ApprovalAsk & {
+  agentId: string;
+  createdAt: number;
+  decision?: ApprovalDecision;
+  deliveredAt?: number;
+};
+
+export type DecidedApproval = {
+  agentId: string;
+  taskId: string;
+  key: string;
+  tool: string;
+  argumentsJson: string;
+};
+
+export type CredentialSummary = {
+  provider: string;
+  type: Credential["type"];
+  expires?: number;
+  updatedAt: number;
+};
+
+export type { AgentFleetReport, AgentRecord, AgentRunState, FileRecord };
+
+export type SpawnAgentInput = {
+  id?: string;
+  owner: string;
+  requester: string;
+  parentId?: string;
+  requestId?: string;
+  name: string;
+  task: string;
+  model: string;
+  target?: string;
+  cwd?: string;
+  allowedDomains?: Array<string>;
+};
+
+export type RegisteredRunnerResult = {
+  runner: RunnerRecord;
+  token: string;
+};
+
+// agent-default (not a user rule): 2026-12-09 — cap retained egress log entries per owner in Control SQLite.
+const MAX_EGRESS_LOG_ROWS = 2000;
+
+export type SpawnAgentResult = {
+  record: AgentRecord;
+  created: boolean;
+};
+
+/**
+ * Per-owner control plane holding that owner's credentials, OAuth grants, agent registry, approvals,
+ * R2 file index, Slack thread bindings, and sandbox egress logs.
+ */
+export class Control extends DurableObject<Env> {
+  #locks = new Map<string, Promise<unknown>>();
+  readonly connectors: Connectors;
+  readonly lifecycle: Lifecycle<Env>;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.connectors = new Connectors(
+      ctx.storage,
+      () => this.#origin(),
+      (id) => this.secret(this.#owner(), `connector:${id}`),
+    );
+    this.connectors.mcp.configureOAuthCallback({
+      customHandler: (result) =>
+        new Response(
+          result.authSuccess
+            ? `<p>${result.serverId} connected. You can close this tab.</p>`
+            : `<p>${result.serverId} failed: ${result.authError ?? "unknown error"}</p>`,
+          { status: result.authSuccess ? 200 : 400, headers: { "content-type": "text/html" } },
+        ),
+    });
+    this.lifecycle = Lifecycle.install(this).use(this.connectors.mcp);
+    void ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
+				owner TEXT NOT NULL, provider TEXT NOT NULL, credential TEXT NOT NULL, updated_at INTEGER NOT NULL,
+				PRIMARY KEY (owner, provider))`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS agents (
+				id TEXT PRIMARY KEY, owner TEXT NOT NULL, requester TEXT, parent_id TEXT, request_id TEXT,
+				name TEXT NOT NULL, task TEXT NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL,
+				status TEXT, activity TEXT, sandbox INTEGER, pending_approvals INTEGER,
+				usage_input INTEGER, usage_output INTEGER, usage_cost REAL, updated_at INTEGER)`);
+      ensureColumn(this.ctx.storage.sql, "agents", "requester", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "parent_id", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "request_id", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "status", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "activity", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "sandbox", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "pending_approvals", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "usage_input", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "usage_output", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "usage_cost", "REAL");
+      ensureColumn(this.ctx.storage.sql, "agents", "updated_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "allowed_domains", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "target", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "cwd", "TEXT");
+      this.ctx.storage.sql.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
+      );
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS approvals (
+				key TEXT NOT NULL, agent_id TEXT NOT NULL, task_id TEXT NOT NULL, tool TEXT NOT NULL, arguments TEXT NOT NULL,
+				until INTEGER NOT NULL, created_at INTEGER NOT NULL, decision TEXT, delivered_at INTEGER,
+				owner TEXT, requester TEXT,
+				PRIMARY KEY (agent_id, task_id, key))`);
+      ensureColumn(this.ctx.storage.sql, "approvals", "delivered_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS files (
+				id TEXT PRIMARY KEY, owner TEXT NOT NULL, requester TEXT NOT NULL, agent_id TEXT NOT NULL,
+				target_agent_id TEXT, name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL,
+				r2_key TEXT NOT NULL, note TEXT, created_at INTEGER NOT NULL)`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS slack_threads (
+				channel TEXT NOT NULL, thread_ts TEXT NOT NULL, owner TEXT NOT NULL, agent_id TEXT NOT NULL,
+				created_at INTEGER NOT NULL,
+				PRIMARY KEY (channel, thread_ts))`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS egress_logs (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				owner TEXT NOT NULL, agent_id TEXT NOT NULL, ts INTEGER NOT NULL,
+				method TEXT NOT NULL, scheme TEXT NOT NULL, host TEXT NOT NULL, path TEXT NOT NULL,
+				status INTEGER NOT NULL, allowed INTEGER NOT NULL, credential TEXT, duration_ms INTEGER NOT NULL)`);
+      this.ctx.storage.sql.exec(
+        "CREATE INDEX IF NOT EXISTS idx_egress_owner_agent_ts ON egress_logs (owner, agent_id, ts DESC)",
+      );
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS runners (
+				id TEXT PRIMARY KEY,
+				owner TEXT NOT NULL,
+				name TEXT NOT NULL,
+				token_hash TEXT NOT NULL,
+				default_cwd TEXT,
+				hostname TEXT,
+				platform TEXT,
+				capabilities TEXT,
+				online INTEGER NOT NULL DEFAULT 0,
+				last_seen_at INTEGER,
+				created_at INTEGER NOT NULL,
+				revoked_at INTEGER)`);
+    });
+  }
+
+  putCredential(owner: string, provider: string, credential: Credential): void {
+    this.#write(owner, provider, credential);
+  }
+
+  credentialInfo(owner: string): Array<CredentialSummary> {
+    return this.ctx.storage.sql
+      .exec<{ provider: string; credential: string; updated_at: number }>(
+        "SELECT provider, credential, updated_at FROM credentials WHERE owner = ? ORDER BY provider",
+        owner,
+      )
+      .toArray()
+      .map((row) => {
+        const credential = parseStoredCredential(row.credential);
+        const summary: CredentialSummary = {
+          provider: row.provider,
+          type: credential.type,
+          updatedAt: row.updated_at,
+        };
+        if (credential.type === "oauth") {
+          summary.expires = credential.expires;
+        }
+        return summary;
+      });
+  }
+
+  /** Returns the provider's credential, serialising OAuth refresh per (owner, provider). */
+  async credential(owner: string, provider: string): Promise<Credential | undefined> {
+    const models = createModels({ credentials: this.#store(owner) });
+    if (provider === "anthropic") {
+      models.setProvider(anthropicProvider());
+    }
+    if (provider === "openrouter") {
+      models.setProvider(openrouterProvider());
+    }
+    if (provider === "opencode-go") {
+      models.setProvider(opencodeGoProvider());
+    }
+    if (models.getProvider(provider) !== undefined) {
+      await models.getAuth(provider);
+    }
+    return this.#read(owner, provider);
+  }
+
+  /** Raw secret string for stateless Egress injection. */
+  secret(owner: string, provider: string): string | undefined {
+    const credential = this.#read(owner, provider);
+    if (credential === undefined) {
+      return undefined;
+    }
+    return credential.type === "api_key" ? credential.key : credential.access;
+  }
+
+  /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */
+  async connectorBearer(owner: string, id: string): Promise<string | undefined> {
+    const connector = connectorById(id);
+    if (connector === undefined) {
+      return undefined;
+    }
+    if (connector.auth === "bearer") {
+      const stored = this.secret(owner, `connector:${id}`);
+      if (stored !== undefined) {
+        return stored;
+      }
+      await this.lifecycle.start();
+      await this.connectors.mcp.waitForConnections({ timeout: 10_000 });
+      return this.connectors.storedBearer(id);
+    }
+    await this.lifecycle.start();
+    await this.connectors.mcp.waitForConnections({ timeout: 10_000 });
+    return this.connectors.oauthAccessToken(id);
+  }
+
+  /** Serialises OAuth refresh per connector after an upstream 401 from Egress, skipping duplicate rotations. */
+  async refreshConnectorBearer(
+    owner: string,
+    id: string,
+    staleToken?: string,
+  ): Promise<string | undefined> {
+    const connector = connectorById(id);
+    if (connector === undefined || connector.auth === "bearer") {
+      return this.connectorBearer(owner, id);
+    }
+    return this.#locked(`connector/${id}`, async () => {
+      await this.lifecycle.start();
+      await this.connectors.mcp.waitForConnections({ timeout: 10_000 });
+      const current = await this.connectors.oauthAccessToken(id);
+      if (staleToken !== undefined && current !== undefined && current !== staleToken) {
+        return current;
+      }
+      return this.connectors.refreshOAuth(connector);
+    });
+  }
+
+  #store(owner: string): CredentialStore {
+    return {
+      read: async (provider) => this.#read(owner, provider),
+      list: async () =>
+        this.credentialInfo(owner).map(({ provider, type }) => ({
+          providerId: provider,
+          type,
+        })),
+      modify: (provider, fn) =>
+        this.#locked(`${owner}/${provider}`, async () => {
+          const next = await fn(this.#read(owner, provider));
+          if (next !== undefined) {
+            this.#write(owner, provider, next);
+          }
+          return this.#read(owner, provider);
+        }),
+      delete: async (provider) => {
+        this.ctx.storage.sql.exec(
+          "DELETE FROM credentials WHERE owner = ? AND provider = ?",
+          owner,
+          provider,
+        );
+      },
+    };
+  }
+
+  #read(owner: string, provider: string): Credential | undefined {
+    const row = this.ctx.storage.sql
+      .exec<{ credential: string }>(
+        "SELECT credential FROM credentials WHERE owner = ? AND provider = ?",
+        owner,
+        provider,
+      )
+      .toArray()[0];
+    return row === undefined ? undefined : parseStoredCredential(row.credential);
+  }
+
+  #write(owner: string, provider: string, credential: Credential): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO credentials (owner, provider, credential, updated_at) VALUES (?, ?, ?, ?)
+			 ON CONFLICT (owner, provider) DO UPDATE SET credential = excluded.credential, updated_at = excluded.updated_at`,
+      owner,
+      provider,
+      JSON.stringify(credential),
+      Date.now(),
+    );
+  }
+
+  async #locked<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.#locks.get(key) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(work);
+    this.#locks.set(key, next);
+    try {
+      return await next;
+    } finally {
+      if (this.#locks.get(key) === next) {
+        this.#locks.delete(key);
+      }
+    }
+  }
+
+  #owner(): string {
+    return controlOwnerFromName(this.ctx.id.name, this.env.OWNER);
+  }
+
+  #origin(): string {
+    const origin = this.ctx.storage.kv.get<string>("origin");
+    if (origin === undefined) {
+      throw new Error("Control has no public origin yet");
+    }
+    return origin;
+  }
+
+  async connectConnector(origin: string, id: string, key?: string) {
+    this.ctx.storage.kv.put("origin", origin);
+    await this.lifecycle.start();
+    const owner = this.#owner();
+    const connector = connectorById(id);
+    if (connector === undefined) {
+      throw new Error(`Unknown connector ${id}; known: ${CONNECTORS.map((c) => c.id).join(", ")}`);
+    }
+    let resolvedKey = key;
+    if (
+      connector.auth === "client" &&
+      !resolvedKey &&
+      this.secret(owner, `connector:${id}`) === undefined &&
+      owner !== this.env.OWNER
+    ) {
+      resolvedKey = await exports.Control.getByName("control").secret(
+        this.env.OWNER,
+        `connector:${id}`,
+      );
+    }
+    if (
+      connector.auth !== "oauth" &&
+      !resolvedKey &&
+      this.secret(owner, `connector:${id}`) === undefined
+    ) {
+      throw new Error(
+        `${id} needs ${connector.auth === "bearer" ? "an API key" : "its OAuth client secret"} (--key-cmd)`,
+      );
+    }
+    if ((connector.auth === "client" || connector.auth === "bearer") && resolvedKey) {
+      this.#write(owner, `connector:${id}`, { type: "api_key", key: resolvedKey });
+    }
+    const bearer =
+      connector.auth === "bearer"
+        ? (resolvedKey ?? this.secret(owner, `connector:${id}`))
+        : undefined;
+    return this.connectors.connect(connector, bearer);
+  }
+
+  async disconnectConnector(id: string): Promise<{ removed: boolean }> {
+    await this.lifecycle.start();
+    const owner = this.#owner();
+    const registered = this.connectors.mcp.listServers().some((row) => row.id === id);
+    if (registered) {
+      await this.connectors.mcp.removeServer(id);
+    }
+    const stored = this.secret(owner, `connector:${id}`) !== undefined;
+    this.deleteCredential(owner, `connector:${id}`);
+    return { removed: registered || stored };
+  }
+
+  deleteCredential(owner: string, provider: string): void {
+    this.ctx.storage.sql.exec(
+      "DELETE FROM credentials WHERE owner = ? AND provider = ?",
+      owner,
+      provider,
+    );
+  }
+
+  async connectorStatus() {
+    await this.lifecycle.start();
+    return this.connectors.status();
+  }
+
+  async connectorCatalog(): Promise<Array<CatalogTool>> {
+    await this.lifecycle.start();
+    return this.connectors.catalog();
+  }
+
+  async requestApproval(agentId: string, ask: ApprovalAsk): Promise<ApprovalDecision | undefined> {
+    const inserted = this.ctx.storage.sql.exec(
+      `INSERT OR IGNORE INTO approvals (key, agent_id, task_id, tool, arguments, until, created_at, owner, requester) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ask.key,
+      agentId,
+      ask.taskId,
+      ask.tool,
+      ask.argumentsJson,
+      ask.until,
+      Date.now(),
+      ask.owner,
+      ask.requester,
+    ).rowsWritten;
+    this.#syncAgentApprovalCount(agentId);
+    if (inserted > 0) {
+      await this.#notify(agentId, ask).catch(() => {});
+      return undefined;
+    }
+    const existing = this.ctx.storage.sql
+      .exec<{ decision: string | null }>(
+        "SELECT decision FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ?",
+        agentId,
+        ask.taskId,
+        ask.key,
+      )
+      .toArray()[0];
+    if (existing?.decision) {
+      const decision = parseDecision(existing.decision);
+      if (decision !== undefined) {
+        this.markApprovalDelivered(agentId, ask.taskId, ask.key);
+        return decision;
+      }
+    }
+    return undefined;
+  }
+
+  approvals(pendingOnly: boolean): Array<ApprovalRecord> {
+    return this.ctx.storage.sql
+      .exec<{
+        key: string;
+        agent_id: string;
+        task_id: string;
+        tool: string;
+        arguments: string;
+        until: number;
+        created_at: number;
+        decision: string | null;
+        delivered_at: number | null;
+        owner: string | null;
+        requester: string | null;
+      }>(
+        `SELECT * FROM approvals ${pendingOnly ? "WHERE decision IS NULL AND until > ?" : "WHERE ? IS NOT NULL"} ORDER BY created_at DESC LIMIT 100`,
+        Date.now(),
+      )
+      .toArray()
+      .map((row) => {
+        const owner = this.#owner();
+        const record: ApprovalRecord = {
+          owner: row.owner ?? owner,
+          requester: row.requester ?? row.owner ?? owner,
+          key: row.key,
+          agentId: row.agent_id,
+          taskId: row.task_id,
+          tool: row.tool,
+          argumentsJson: row.arguments,
+          until: row.until,
+          createdAt: row.created_at,
+        };
+        if (row.decision !== null) {
+          const decision = parseDecision(row.decision);
+          if (decision !== undefined) {
+            record.decision = decision;
+          }
+        }
+        if (row.delivered_at !== null) {
+          record.deliveredAt = row.delivered_at;
+        }
+        return record;
+      });
+  }
+
+  decide(prefix: string, allow: boolean, reason?: string): DecidedApproval {
+    const now = Date.now();
+    const pending = this.approvals(true).filter((a) => a.key.startsWith(prefix));
+    if (pending.length === 1 && pending[0] !== undefined) {
+      const approval = pending[0];
+      const decision: ApprovalDecision = { allow, at: now };
+      if (reason) {
+        decision.reason = reason;
+      }
+      this.ctx.storage.sql.exec(
+        "UPDATE approvals SET decision = ? WHERE agent_id = ? AND task_id = ? AND key = ?",
+        JSON.stringify(decision),
+        approval.agentId,
+        approval.taskId,
+        approval.key,
+      );
+      this.#syncAgentApprovalCount(approval.agentId);
+      return {
+        agentId: approval.agentId,
+        taskId: approval.taskId,
+        key: approval.key,
+        tool: approval.tool,
+        argumentsJson: approval.argumentsJson,
+      };
+    }
+    if (pending.length > 1) {
+      throw new Error(`${prefix} matches ${pending.length} approvals`);
+    }
+    const undelivered = this.approvals(false).filter(
+      (a) =>
+        a.key.startsWith(prefix) &&
+        a.decision !== undefined &&
+        a.deliveredAt === undefined &&
+        a.until > now,
+    );
+    const firstUndelivered = undelivered[0];
+    if (undelivered.length === 1 && firstUndelivered?.decision !== undefined) {
+      if (firstUndelivered.decision.allow !== allow) {
+        throw new Error(
+          `Approval ${prefix} was already ${firstUndelivered.decision.allow ? "approved" : "refused"}`,
+        );
+      }
+      return {
+        agentId: firstUndelivered.agentId,
+        taskId: firstUndelivered.taskId,
+        key: firstUndelivered.key,
+        tool: firstUndelivered.tool,
+        argumentsJson: firstUndelivered.argumentsJson,
+      };
+    }
+    throw new Error(`No pending approval ${prefix}`);
+  }
+
+  markApprovalDelivered(agentId: string, taskId: string, key: string): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE approvals SET delivered_at = COALESCE(delivered_at, ?) WHERE agent_id = ? AND task_id = ? AND key = ?",
+      Date.now(),
+      agentId,
+      taskId,
+      key,
+    );
+  }
+
+  async #resolveSlackBotToken(owner: string): Promise<string | undefined> {
+    const own = this.slackBotToken(owner);
+    if (own !== undefined) {
+      return own;
+    }
+    if (owner !== this.env.OWNER) {
+      return exports.Control.getByName("control").slackBotToken(this.env.OWNER);
+    }
+    return undefined;
+  }
+
+  async #resolveSlackUserId(owner: string): Promise<string | undefined> {
+    const user = await exports.Directory.getByName("directory")
+      .user(owner)
+      .catch(() => undefined);
+    return user?.slackUserId || undefined;
+  }
+
+  async #notify(agentId: string, ask: ApprovalAsk): Promise<void> {
+    const owner = this.#owner();
+    const name = this.agent(owner, agentId)?.name ?? agentId;
+    const short = ask.key.slice(0, 8);
+    const botToken = await this.#resolveSlackBotToken(owner);
+    const slackUserId = await this.#resolveSlackUserId(owner);
+    if (botToken !== undefined) {
+      const bound = this.agentSlackThread(agentId);
+      const targetChannel = bound?.channel ?? slackUserId;
+      if (targetChannel !== undefined) {
+        const blocks = buildApprovalBlocks({
+          agentName: name,
+          agentId,
+          tool: ask.tool,
+          argumentsJson: ask.argumentsJson,
+          key: ask.key,
+        });
+        const fallback = `Cloud agent "${name}" wants to run ${ask.tool} (key ${short})`;
+        const postInput: Parameters<typeof slackPostMessage>[0] = {
+          botToken,
+          channel: targetChannel,
+          text: fallback,
+          blocks,
+        };
+        if (bound !== undefined) {
+          postInput.threadTs = bound.threadTs;
+        }
+        await slackPostMessage(postInput);
+      }
+    }
+  }
+
+  slackBotToken(owner: string): string | undefined {
+    return this.secret(owner, "slack-bot");
+  }
+
+  slackSigningSecret(owner: string): string | undefined {
+    return this.secret(owner, "slack-signing-secret");
+  }
+
+  bindSlackThread(channel: string, threadTs: string, owner: string, agentId: string): void {
+    this.ctx.storage.sql.exec(
+      `INSERT OR IGNORE INTO slack_threads (channel, thread_ts, owner, agent_id, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      channel,
+      threadTs,
+      owner,
+      agentId,
+      Date.now(),
+    );
+  }
+
+  slackThreadAgent(channel: string, threadTs: string): string | undefined {
+    const row = this.ctx.storage.sql
+      .exec<{ agent_id: string }>(
+        "SELECT agent_id FROM slack_threads WHERE channel = ? AND thread_ts = ?",
+        channel,
+        threadTs,
+      )
+      .toArray()[0];
+    return row?.agent_id;
+  }
+
+  agentSlackThread(agentId: string): { channel: string; threadTs: string } | undefined {
+    const row = this.ctx.storage.sql
+      .exec<{ channel: string; thread_ts: string }>(
+        "SELECT channel, thread_ts FROM slack_threads WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1",
+        agentId,
+      )
+      .toArray()[0];
+    return row === undefined ? undefined : { channel: row.channel, threadTs: row.thread_ts };
+  }
+
+  async postSlackReply(
+    owner: string,
+    channel: string,
+    threadTs: string,
+    text: string,
+    blocksJson?: string,
+  ): Promise<boolean> {
+    const botToken = await this.#resolveSlackBotToken(owner);
+    if (botToken === undefined) {
+      return false;
+    }
+    if (blocksJson !== undefined) {
+      const parsed: unknown = JSON.parse(blocksJson);
+      const blocks: Array<SlackBlock> = Array.isArray(parsed) ? parsed.filter(isJsonObject) : [];
+      const result = await slackPostMessage({ botToken, channel, threadTs, text, blocks });
+      if (!result.ok) {
+        throw new Error(`Slack chat.postMessage failed: ${result.error ?? "unknown"}`);
+      }
+      return true;
+    }
+    for (const chunk of chunkSlackText(text)) {
+      const result = await slackPostMessage({ botToken, channel, threadTs, text: chunk });
+      if (!result.ok) {
+        throw new Error(`Slack chat.postMessage failed: ${result.error ?? "unknown"}`);
+      }
+    }
+    return true;
+  }
+
+  #syncAgentApprovalCount(agentId: string): void {
+    const row = this.ctx.storage.sql
+      .exec<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND until > ?",
+        agentId,
+        Date.now(),
+      )
+      .toArray()[0];
+    const count = row?.count ?? 0;
+    this.ctx.storage.sql.exec(
+      "UPDATE agents SET pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN 'running' ELSE status END, updated_at = ? WHERE id = ?",
+      count,
+      count,
+      Date.now(),
+      agentId,
+    );
+  }
+
+  /** Idempotently registers a new agent. Replaying with the same `(owner, requestId)` returns the existing record. */
+  spawnAgent(input: SpawnAgentInput): SpawnAgentResult {
+    if (input.requestId !== undefined) {
+      const existing = this.ctx.storage.sql
+        .exec<AgentSqlRow>(
+          "SELECT * FROM agents WHERE owner = ? AND request_id = ?",
+          input.owner,
+          input.requestId,
+        )
+        .toArray()[0];
+      if (existing !== undefined) {
+        return { record: toAgentRecord(existing), created: false };
+      }
+    }
+    const now = Date.now();
+    const record: AgentRecord = {
+      id: input.id ?? crypto.randomUUID(),
+      owner: input.owner,
+      requester: input.requester,
+      name: input.name,
+      task: input.task,
+      model: input.model,
+      createdAt: now,
+      status: "running",
+      sandbox: false,
+      pendingApprovals: 0,
+      usageInput: 0,
+      usageOutput: 0,
+      usageCost: 0,
+      updatedAt: now,
+    };
+    if (input.parentId !== undefined) {
+      record.parentId = input.parentId;
+    }
+    if (input.requestId !== undefined) {
+      record.requestId = input.requestId;
+    }
+    if (input.allowedDomains !== undefined) {
+      record.allowedDomains = [...input.allowedDomains];
+    }
+    if (input.target !== undefined) {
+      record.target = input.target;
+    }
+    if (input.cwd !== undefined) {
+      record.cwd = input.cwd;
+    }
+    this.ctx.storage.sql.exec(
+      `INSERT OR IGNORE INTO agents (
+				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
+				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      record.id,
+      record.owner,
+      record.requester,
+      record.parentId ?? null,
+      record.requestId ?? null,
+      record.name,
+      record.task,
+      record.model,
+      record.target ?? null,
+      record.cwd ?? null,
+      record.allowedDomains !== undefined ? JSON.stringify(record.allowedDomains) : null,
+      record.createdAt,
+      record.status,
+      null,
+      0,
+      0,
+      0,
+      0,
+      0,
+      record.updatedAt,
+    );
+    return { record, created: true };
+  }
+
+  reportAgentState(owner: string, id: string, report: AgentFleetReport): void {
+    const pendingRow = this.ctx.storage.sql
+      .exec<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND until > ?",
+        id,
+        Date.now(),
+      )
+      .toArray()[0];
+    const pendingApprovals = Math.max(report.pendingApprovals, pendingRow?.count ?? 0);
+    const status: AgentRunState =
+      pendingApprovals > 0 && report.status !== "stopped" ? "waiting_approval" : report.status;
+    this.ctx.storage.sql.exec(
+      `UPDATE agents
+       SET status = ?, activity = ?, sandbox = ?, pending_approvals = ?,
+           usage_input = ?, usage_output = ?, usage_cost = ?, updated_at = ?
+       WHERE owner = ? AND id = ?`,
+      status,
+      report.activity ?? null,
+      report.sandbox ? 1 : 0,
+      pendingApprovals,
+      report.usageInput,
+      report.usageOutput,
+      report.usageCost,
+      report.updatedAt,
+      owner,
+      id,
+    );
+  }
+
+  listAgents(owner: string): Array<AgentRecord> {
+    return this.ctx.storage.sql
+      .exec<AgentSqlRow>("SELECT * FROM agents WHERE owner = ? ORDER BY created_at DESC", owner)
+      .toArray()
+      .map(toAgentRecord);
+  }
+
+  agent(owner: string, id: string): AgentRecord | undefined {
+    const row = this.ctx.storage.sql
+      .exec<AgentSqlRow>("SELECT * FROM agents WHERE owner = ? AND id = ?", owner, id)
+      .toArray()[0];
+    return row === undefined ? undefined : toAgentRecord(row);
+  }
+
+  agentTree(owner: string, rootId: string): Array<string> {
+    return collectDescendants(this.listAgents(owner), rootId);
+  }
+
+  registerFile(record: FileRecord): void {
+    this.ctx.storage.sql.exec(
+      `INSERT OR IGNORE INTO files (
+				id, owner, requester, agent_id, target_agent_id, name, content_type, size, r2_key, note, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      record.id,
+      record.owner,
+      record.requester,
+      record.agentId,
+      record.targetAgentId ?? null,
+      record.name,
+      record.contentType,
+      record.size,
+      record.r2Key,
+      record.note ?? null,
+      record.createdAt,
+    );
+  }
+
+  getFile(owner: string, id: string): FileRecord | undefined {
+    const row = this.ctx.storage.sql
+      .exec<FileSqlRow>("SELECT * FROM files WHERE owner = ? AND id = ?", owner, id)
+      .toArray()[0];
+    return row === undefined ? undefined : toFileRecord(row);
+  }
+
+  listFiles(owner: string, agentId?: string): Array<FileRecord> {
+    const rows =
+      agentId !== undefined
+        ? this.ctx.storage.sql
+            .exec<FileSqlRow>(
+              "SELECT * FROM files WHERE owner = ? AND (agent_id = ? OR target_agent_id = ?) ORDER BY created_at DESC LIMIT 100",
+              owner,
+              agentId,
+              agentId,
+            )
+            .toArray()
+        : this.ctx.storage.sql
+            .exec<FileSqlRow>(
+              "SELECT * FROM files WHERE owner = ? ORDER BY created_at DESC LIMIT 100",
+              owner,
+            )
+            .toArray();
+    return rows.map(toFileRecord);
+  }
+
+  deleteFile(owner: string, id: string): FileRecord | undefined {
+    const existing = this.getFile(owner, id);
+    if (existing === undefined) {
+      return undefined;
+    }
+    this.ctx.storage.sql.exec("DELETE FROM files WHERE owner = ? AND id = ?", owner, id);
+    return existing;
+  }
+
+  recordEgress(entry: EgressLogEntry): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO egress_logs (
+				owner, agent_id, ts, method, scheme, host, path, status, allowed, credential, duration_ms
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      entry.owner,
+      entry.agentId,
+      entry.ts,
+      entry.method,
+      entry.scheme,
+      entry.host,
+      entry.path,
+      entry.status,
+      entry.allowed ? 1 : 0,
+      entry.credential ?? null,
+      entry.durationMs,
+    );
+    this.ctx.storage.sql.exec(
+      `DELETE FROM egress_logs WHERE owner = ? AND id NOT IN (
+				SELECT id FROM egress_logs WHERE owner = ? ORDER BY id DESC LIMIT ?
+			)`,
+      entry.owner,
+      entry.owner,
+      MAX_EGRESS_LOG_ROWS,
+    );
+  }
+
+  listEgress(owner: string, agentId?: string, limit = 100): Array<EgressLogEntry> {
+    const capped = Math.max(1, Math.min(limit, 500));
+    const rows =
+      agentId !== undefined
+        ? this.ctx.storage.sql
+            .exec<EgressSqlRow>(
+              "SELECT * FROM egress_logs WHERE owner = ? AND agent_id = ? ORDER BY id DESC LIMIT ?",
+              owner,
+              agentId,
+              capped,
+            )
+            .toArray()
+        : this.ctx.storage.sql
+            .exec<EgressSqlRow>(
+              "SELECT * FROM egress_logs WHERE owner = ? ORDER BY id DESC LIMIT ?",
+              owner,
+              capped,
+            )
+            .toArray();
+    return rows.map(toEgressLogEntry);
+  }
+
+  async registerRunner(
+    owner: string,
+    rawId: string,
+    name?: string,
+    defaultCwd?: string,
+  ): Promise<RegisteredRunnerResult> {
+    const id = normalizeRunnerId(rawId);
+    const token = generateBearerToken("rnr");
+    const tokenHash = await hashToken(token);
+    const now = Date.now();
+    const cleanName = name && name.trim() !== "" ? name.trim() : id;
+    const cleanCwd = defaultCwd && defaultCwd.trim() !== "" ? defaultCwd.trim() : null;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO runners (id, owner, name, token_hash, default_cwd, online, created_at, revoked_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, NULL)
+       ON CONFLICT (id) DO UPDATE SET
+         name = excluded.name,
+         token_hash = excluded.token_hash,
+         default_cwd = COALESCE(excluded.default_cwd, runners.default_cwd),
+         revoked_at = NULL`,
+      id,
+      owner,
+      cleanName,
+      tokenHash,
+      cleanCwd,
+      now,
+    );
+    await exports.Directory.getByName("directory").registerRunnerToken(owner, id, tokenHash);
+    const saved = this.getRunner(owner, id);
+    if (saved === undefined) {
+      throw new Error(`Failed to save runner ${id}`);
+    }
+    return { runner: saved, token };
+  }
+
+  getRunner(owner: string, id: string): RunnerRecord | undefined {
+    const row = this.ctx.storage.sql
+      .exec<RunnerSqlRow>("SELECT * FROM runners WHERE owner = ? AND id = ?", owner, id)
+      .toArray()[0];
+    return row === undefined ? undefined : toRunnerRecord(row);
+  }
+
+  listRunners(owner: string): Array<RunnerRecord> {
+    return this.ctx.storage.sql
+      .exec<RunnerSqlRow>("SELECT * FROM runners WHERE owner = ? ORDER BY created_at DESC", owner)
+      .toArray()
+      .map(toRunnerRecord);
+  }
+
+  async revokeRunner(owner: string, id: string): Promise<RunnerRecord> {
+    const existing = this.getRunner(owner, id);
+    if (existing === undefined) {
+      throw new Error(`No runner ${id}`);
+    }
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      "UPDATE runners SET revoked_at = COALESCE(revoked_at, ?), online = 0 WHERE owner = ? AND id = ?",
+      now,
+      owner,
+      id,
+    );
+    await exports.Directory.getByName("directory").revokeRunnerToken(owner, id);
+    await exports.Runner.getByName(runnerDoName(owner, id))
+      .disconnect("runner revoked")
+      .catch(() => {});
+    return this.getRunner(owner, id) ?? existing;
+  }
+
+  updateRunnerPresence(owner: string, id: string, update: RunnerPresenceUpdate): void {
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      `UPDATE runners
+       SET online = ?,
+           hostname = COALESCE(?, hostname),
+           platform = COALESCE(?, platform),
+           default_cwd = COALESCE(?, default_cwd),
+           capabilities = COALESCE(?, capabilities),
+           last_seen_at = ?
+       WHERE owner = ? AND id = ? AND revoked_at IS NULL`,
+      update.online ? 1 : 0,
+      update.hostname ?? null,
+      update.platform ?? null,
+      update.defaultCwd ?? null,
+      update.capabilities !== undefined ? JSON.stringify(update.capabilities) : null,
+      now,
+      owner,
+      id,
+    );
+  }
+}
+
+type AgentSqlRow = {
+  id: string;
+  owner: string;
+  requester: string | null;
+  parent_id: string | null;
+  request_id: string | null;
+  name: string;
+  task: string;
+  model: string;
+  target: string | null;
+  cwd: string | null;
+  allowed_domains: string | null;
+  created_at: number;
+  status: string | null;
+  activity: string | null;
+  sandbox: number | null;
+  pending_approvals: number | null;
+  usage_input: number | null;
+  usage_output: number | null;
+  usage_cost: number | null;
+  updated_at: number | null;
+};
+
+type FileSqlRow = {
+  id: string;
+  owner: string;
+  requester: string;
+  agent_id: string;
+  target_agent_id: string | null;
+  name: string;
+  content_type: string;
+  size: number;
+  r2_key: string;
+  note: string | null;
+  created_at: number;
+};
+
+type EgressSqlRow = {
+  id: number;
+  owner: string;
+  agent_id: string;
+  ts: number;
+  method: string;
+  scheme: string;
+  host: string;
+  path: string;
+  status: number;
+  allowed: number;
+  credential: string | null;
+  duration_ms: number;
+};
+
+type RunnerSqlRow = {
+  id: string;
+  owner: string;
+  name: string;
+  default_cwd: string | null;
+  hostname: string | null;
+  platform: string | null;
+  capabilities: string | null;
+  online: number;
+  last_seen_at: number | null;
+  created_at: number;
+  revoked_at: number | null;
+};
+
+function parseRunState(value: string | null): AgentRunState {
+  switch (value) {
+    case "running":
+    case "waiting_approval":
+    case "idle":
+    case "failed":
+    case "stopped":
+      return value;
+    default:
+      return "idle";
+  }
+}
+
+function toAgentRecord(row: AgentSqlRow): AgentRecord {
+  const record: AgentRecord = {
+    id: row.id,
+    owner: row.owner,
+    requester: row.requester ?? row.owner,
+    name: row.name,
+    task: row.task,
+    model: row.model,
+    createdAt: row.created_at,
+    status: parseRunState(row.status),
+    sandbox: row.sandbox === 1,
+    pendingApprovals: row.pending_approvals ?? 0,
+    usageInput: row.usage_input ?? 0,
+    usageOutput: row.usage_output ?? 0,
+    usageCost: row.usage_cost ?? 0,
+    updatedAt: row.updated_at ?? row.created_at,
+  };
+  if (row.parent_id !== null) {
+    record.parentId = row.parent_id;
+  }
+  if (row.request_id !== null) {
+    record.requestId = row.request_id;
+  }
+  if (row.activity !== null) {
+    record.activity = row.activity;
+  }
+  if (row.target !== null) {
+    record.target = row.target;
+  }
+  if (row.cwd !== null) {
+    record.cwd = row.cwd;
+  }
+  if (row.allowed_domains !== null) {
+    const parsed: unknown = JSON.parse(row.allowed_domains);
+    if (Array.isArray(parsed)) {
+      record.allowedDomains = parsed.filter((d): d is string => typeof d === "string");
+    }
+  }
+  return record;
+}
+
+function toEgressLogEntry(row: EgressSqlRow): EgressLogEntry {
+  const entry: EgressLogEntry = {
+    id: row.id,
+    owner: row.owner,
+    agentId: row.agent_id,
+    ts: row.ts,
+    method: row.method,
+    scheme: row.scheme,
+    host: row.host,
+    path: row.path,
+    status: row.status,
+    allowed: row.allowed === 1,
+    durationMs: row.duration_ms,
+  };
+  if (row.credential !== null) {
+    entry.credential = row.credential;
+  }
+  return entry;
+}
+
+function toRunnerRecord(row: RunnerSqlRow): RunnerRecord {
+  const record: RunnerRecord = {
+    id: row.id,
+    owner: row.owner,
+    name: row.name,
+    online: row.online === 1 && row.revoked_at === null,
+    createdAt: row.created_at,
+  };
+  if (row.default_cwd !== null) {
+    record.defaultCwd = row.default_cwd;
+  }
+  if (row.hostname !== null) {
+    record.hostname = row.hostname;
+  }
+  if (row.platform !== null) {
+    record.platform = row.platform;
+  }
+  if (row.capabilities !== null) {
+    const parsed: unknown = JSON.parse(row.capabilities);
+    if (Array.isArray(parsed)) {
+      record.capabilities = parsed.filter((c): c is string => typeof c === "string");
+    }
+  }
+  if (row.last_seen_at !== null) {
+    record.lastSeenAt = row.last_seen_at;
+  }
+  if (row.revoked_at !== null) {
+    record.revokedAt = row.revoked_at;
+  }
+  return record;
+}
+
+function toFileRecord(row: FileSqlRow): FileRecord {
+  const record: FileRecord = {
+    id: row.id,
+    owner: row.owner,
+    requester: row.requester,
+    agentId: row.agent_id,
+    name: row.name,
+    contentType: row.content_type,
+    size: row.size,
+    r2Key: row.r2_key,
+    createdAt: row.created_at,
+  };
+  if (row.target_agent_id !== null) {
+    record.targetAgentId = row.target_agent_id;
+  }
+  if (row.note !== null) {
+    record.note = row.note;
+  }
+  return record;
+}
+
+function ensureColumn(sql: SqlStorage, table: string, column: string, definition: string): void {
+  const columns = sql
+    .exec<{ name: string }>(`PRAGMA table_info(${table})`)
+    .toArray()
+    .map((row) => row.name);
+  if (!columns.includes(column)) {
+    sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+function parseDecision(raw: string): ApprovalDecision | undefined {
+  const parsed: unknown = JSON.parse(raw);
+  if (
+    !isJsonObject(parsed) ||
+    typeof parsed["allow"] !== "boolean" ||
+    typeof parsed["at"] !== "number"
+  ) {
+    return undefined;
+  }
+  const decision: ApprovalDecision = { allow: parsed["allow"], at: parsed["at"] };
+  if (typeof parsed["reason"] === "string") {
+    decision.reason = parsed["reason"];
+  }
+  return decision;
+}

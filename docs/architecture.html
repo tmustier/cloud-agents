@@ -1,0 +1,2283 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cloud-agents — Interactive Architecture &amp; Linked Statechart</title>
+    <style>
+      :root {
+        --bg: #0b0f17;
+        --panel: #111827;
+        --panel-2: #161f32;
+        --border: #253047;
+        --border-strong: #3b4b6b;
+        --text: #e5ecf6;
+        --muted: #94a3b8;
+        --dim: #64748b;
+
+        --c-entry: #818cf8;
+        --c-entry-bg: rgba(99, 102, 241, 0.14);
+        --c-tenant: #34d399;
+        --c-tenant-bg: rgba(16, 185, 129, 0.14);
+        --c-control: #fbbf24;
+        --c-control-bg: rgba(245, 158, 11, 0.14);
+        --c-agent: #22d3ee;
+        --c-agent-bg: rgba(6, 182, 212, 0.14);
+        --c-exec: #a78bfa;
+        --c-exec-bg: rgba(139, 92, 246, 0.14);
+        --c-egress: #fb7185;
+        --c-egress-bg: rgba(244, 63, 94, 0.14);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          "Inter",
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+
+      code,
+      .mono {
+        font-family:
+          ui-monospace,
+          "SFMono-Regular",
+          "JetBrains Mono",
+          Menlo,
+          Consolas,
+          monospace;
+      }
+
+      .app {
+        display: grid;
+        grid-template-rows: auto auto 1fr;
+        height: 100vh;
+        overflow: hidden;
+      }
+
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 12px 18px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .brand {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+      }
+
+      .brand h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+      }
+
+      .brand .subtitle {
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .segmented {
+        display: inline-flex;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 2px;
+      }
+
+      .segmented button {
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        padding: 5px 11px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition:
+          background 120ms ease,
+          color 120ms ease;
+      }
+
+      .segmented button:hover {
+        color: var(--text);
+      }
+
+      .segmented button.active {
+        background: var(--panel-2);
+        color: var(--text);
+        box-shadow: inset 0 0 0 1px var(--border-strong);
+      }
+
+      button.btn {
+        border: 1px solid var(--border);
+        background: var(--panel-2);
+        color: var(--text);
+        padding: 5px 10px;
+        border-radius: 7px;
+        font-size: 12px;
+        cursor: pointer;
+        transition:
+          border-color 120ms ease,
+          background 120ms ease;
+      }
+
+      button.btn:hover {
+        border-color: var(--border-strong);
+        background: #1d2940;
+      }
+
+      button:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--c-agent);
+        outline-offset: 2px;
+      }
+
+      .toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 18px;
+        background: #0e1422;
+        border-bottom: 1px solid var(--border);
+        flex-wrap: wrap;
+      }
+
+      .legend {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--panel);
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        transition:
+          border-color 120ms ease,
+          color 120ms ease,
+          background 120ms ease;
+      }
+
+      .pill:hover {
+        color: var(--text);
+        border-color: var(--border-strong);
+      }
+
+      .pill.active {
+        color: var(--text);
+        border-color: currentColor;
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        flex: none;
+      }
+
+      .flow-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .flow-bar label {
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+
+      select {
+        background: var(--panel);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 4px 10px;
+        font-size: 12px;
+      }
+
+      .workspace {
+        display: grid;
+        grid-template-columns: 1fr 340px;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .canvas-area {
+        display: grid;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .canvas-area.mode-split {
+        grid-template-columns: 1.08fr 0.92fr;
+      }
+
+      .canvas-area.mode-arch {
+        grid-template-columns: 1fr;
+      }
+
+      .canvas-area.mode-arch .pane-state {
+        display: none;
+      }
+
+      .canvas-area.mode-state {
+        grid-template-columns: 1fr;
+      }
+
+      .canvas-area.mode-state .pane-arch {
+        display: none;
+      }
+
+      .pane {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        border-right: 1px solid var(--border);
+        position: relative;
+      }
+
+      .pane-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 14px;
+        background: rgba(17, 24, 39, 0.72);
+        border-bottom: 1px solid var(--border);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .pane-head span.hint {
+        font-weight: 400;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .svg-wrap {
+        flex: 1;
+        overflow: auto;
+        background:
+          radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.11) 1px, transparent 0) 0 0 / 22px
+            22px,
+          var(--bg);
+        padding: 12px;
+      }
+
+      svg.diagram {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+
+      .state-scroll {
+        flex: 1;
+        overflow: auto;
+        padding: 12px;
+        background: var(--bg);
+      }
+
+      .flow-banner {
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 9px 14px;
+        background: #132038;
+        border-bottom: 1px solid #2b4470;
+        font-size: 12px;
+      }
+
+      .flow-banner.visible {
+        display: flex;
+      }
+
+      .flow-banner .step-badge {
+        display: inline-block;
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: rgba(34, 211, 238, 0.18);
+        color: var(--c-agent);
+        font-weight: 600;
+        margin-right: 8px;
+      }
+
+      .flow-nav {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+      }
+
+      /* Architecture SVG styling */
+      .zone-rect {
+        fill: rgba(15, 23, 42, 0.45);
+        stroke: #2c3a56;
+        stroke-width: 1.2;
+        stroke-dasharray: 5 4;
+        rx: 12;
+      }
+
+      .zone-label {
+        fill: #7f92b0;
+        font-size: 10px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+
+      .node {
+        cursor: pointer;
+        transition: opacity 150ms ease;
+      }
+
+      .node rect.box {
+        fill: #121a2b;
+        stroke-width: 1.5;
+        rx: 10;
+        transition:
+          filter 140ms ease,
+          stroke-width 140ms ease,
+          fill 140ms ease;
+      }
+
+      .node:hover rect.box {
+        fill: #182338;
+        stroke-width: 2.2;
+      }
+
+      .node.selected rect.box {
+        fill: #1b2842;
+        stroke-width: 2.8;
+        filter: drop-shadow(0 0 10px rgba(34, 211, 238, 0.35));
+      }
+
+      .node.dimmed {
+        opacity: 0.28;
+      }
+
+      .node text.title {
+        fill: #f1f5f9;
+        font-size: 12px;
+        font-weight: 650;
+      }
+
+      .node text.sub {
+        fill: #9fb0c7;
+        font-size: 10.2px;
+      }
+
+      .node text.badge {
+        font-size: 9.5px;
+        font-weight: 600;
+      }
+
+      .edge {
+        fill: none;
+        stroke: #465878;
+        stroke-width: 1.5;
+        transition:
+          stroke 150ms ease,
+          stroke-width 150ms ease,
+          opacity 150ms ease;
+      }
+
+      .edge.dashed {
+        stroke-dasharray: 5 4;
+      }
+
+      .edge.dimmed {
+        opacity: 0.14;
+      }
+
+      .edge.highlighted {
+        stroke: #38bdf8;
+        stroke-width: 2.4;
+        opacity: 1;
+      }
+
+      .edge-pill {
+        fill: #0b0f17;
+        stroke: #24314a;
+        stroke-width: 0.9;
+        rx: 4;
+        transition:
+          opacity 150ms ease,
+          stroke 150ms ease;
+      }
+
+      .edge-pill.dimmed {
+        opacity: 0.14;
+      }
+
+      .edge-pill.highlighted {
+        fill: #0f1f38;
+        stroke: #38bdf8;
+      }
+
+      .edge-label {
+        fill: #9bb0cb;
+        font-size: 9.8px;
+        font-weight: 500;
+        text-anchor: middle;
+        dominant-baseline: central;
+        pointer-events: none;
+        transition:
+          fill 150ms ease,
+          opacity 150ms ease;
+      }
+
+      .edge-label.dimmed {
+        opacity: 0.14;
+      }
+
+      .edge-label.highlighted {
+        fill: #e0f2fe;
+        font-weight: 650;
+      }
+
+      /* Linked Statechart Grid */
+      .sc-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+        gap: 9px;
+      }
+
+      .sc-region {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+        transition:
+          border-color 150ms ease,
+          opacity 150ms ease,
+          box-shadow 150ms ease;
+      }
+
+      .sc-region.dimmed {
+        opacity: 0.3;
+      }
+
+      .sc-region.highlighted {
+        border-color: var(--region-color, var(--c-agent));
+        box-shadow: 0 0 0 1px var(--region-color, var(--c-agent));
+      }
+
+      .sc-region-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 11px;
+        background: rgba(255, 255, 255, 0.025);
+        border-bottom: 1px solid var(--border);
+        cursor: pointer;
+      }
+
+      .sc-region-title {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-weight: 650;
+        font-size: 12px;
+      }
+
+      .sc-region-tag {
+        font-size: 10px;
+        color: var(--muted);
+        padding: 1px 6px;
+        border-radius: 4px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+      }
+
+      .sc-body {
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .sc-states {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .sc-state {
+        border: 1px solid var(--border-strong);
+        background: #0e1626;
+        color: var(--text);
+        border-radius: 8px;
+        padding: 5px 8px;
+        font-size: 11px;
+        cursor: pointer;
+        text-align: left;
+        transition:
+          border-color 120ms ease,
+          background 120ms ease,
+          transform 120ms ease;
+      }
+
+      .sc-state:hover {
+        background: #17233a;
+        border-color: var(--region-color, var(--c-agent));
+      }
+
+      .sc-state.active {
+        background: #1a2a47;
+        border-color: var(--region-color, var(--c-agent));
+        box-shadow: 0 0 0 1px var(--region-color, var(--c-agent));
+      }
+
+      .sc-state .st-name {
+        font-weight: 650;
+        display: block;
+      }
+
+      .sc-state .st-sub {
+        color: var(--muted);
+        font-size: 10px;
+        display: block;
+      }
+
+      .sc-transitions {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .sc-transitions li {
+        font-size: 11px;
+        color: var(--muted);
+        padding: 4px 7px;
+        border-radius: 6px;
+        background: rgba(15, 23, 42, 0.7);
+        border: 1px solid transparent;
+        cursor: pointer;
+      }
+
+      .sc-transitions li:hover {
+        border-color: var(--border-strong);
+        color: var(--text);
+      }
+
+      .sc-transitions li.active {
+        background: #172947;
+        border-color: var(--region-color, var(--c-agent));
+        color: var(--text);
+      }
+
+      .sc-transitions .arrow {
+        color: var(--region-color, var(--c-agent));
+        font-weight: 650;
+      }
+
+      /* Inspector sidebar */
+      aside.inspector {
+        background: var(--panel);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .inspector-head {
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .inspector-head h2 {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 650;
+      }
+
+      .inspector-body {
+        flex: 1;
+        overflow: auto;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .ins-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        align-self: flex-start;
+      }
+
+      .ins-title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 650;
+      }
+
+      .ins-desc {
+        margin: 0;
+        color: #cbd5e1;
+        font-size: 12.5px;
+      }
+
+      .ins-section h3 {
+        margin: 0 0 6px 0;
+        font-size: 10.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--muted);
+      }
+
+      .ins-list {
+        margin: 0;
+        padding-left: 16px;
+        color: #cbd5e1;
+        font-size: 12px;
+      }
+
+      .ins-list li {
+        margin-bottom: 4px;
+      }
+
+      .chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+
+      .chip {
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        color: #cbd5e1;
+        font-size: 11px;
+      }
+
+      .chip.clickable {
+        cursor: pointer;
+      }
+
+      .chip.clickable:hover {
+        border-color: var(--c-agent);
+        color: #fff;
+      }
+
+      .spec-box {
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(16, 185, 129, 0.08);
+        border: 1px solid rgba(16, 185, 129, 0.3);
+        font-size: 11.5px;
+      }
+
+      .spec-box strong {
+        color: var(--c-tenant);
+      }
+
+      .security-box {
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(244, 63, 94, 0.08);
+        border: 1px solid rgba(244, 63, 94, 0.3);
+        font-size: 11.5px;
+      }
+
+      .security-box strong {
+        color: var(--c-egress);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header>
+        <div class="brand">
+          <h1>cloud-agents</h1>
+          <span class="subtitle"
+            >Interactive Boxes &amp; Lines Architecture ↔ Linked Statechart (9 TLA+ specs)</span
+          >
+        </div>
+        <div class="controls">
+          <div class="segmented" role="tablist" aria-label="View mode">
+            <button id="mode-split" class="active" role="tab" aria-selected="true">
+              Split (Linked)
+            </button>
+            <button id="mode-arch" role="tab" aria-selected="false">Boxes &amp; Lines</button>
+            <button id="mode-state" role="tab" aria-selected="false">Statechart</button>
+          </div>
+          <button id="btn-reset" class="btn">Reset Selection</button>
+        </div>
+      </header>
+
+      <div class="toolbar">
+        <div class="legend" id="domain-filters" aria-label="Filter by layer"></div>
+        <div class="flow-bar">
+          <label for="flow-select">Walk a Flow</label>
+          <select id="flow-select">
+            <option value="">— Explore freely —</option>
+            <option value="slack-approval">1. Slack DM → Sandbox → Approval Button</option>
+            <option value="egress-allowlist">2. Sandbox Egress Allowlist + GitHub Auth</option>
+            <option value="multi-user">3. Multi-User Member Token → Isolated Control</option>
+            <option value="orchestration">4. Parent → Child Agent (wait) + R2 File</option>
+            <option value="mac-runner">5. Cloud Agent → Outbound Mac/Rex Runner</option>
+            <option value="oauth-refresh">6. MCP 401 → Serialized OAuth Refresh</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="workspace">
+        <div class="canvas-area mode-split" id="canvas-area">
+          <!-- PANE 1: BOXES & LINES -->
+          <section class="pane pane-arch" aria-label="Boxes and lines architecture diagram">
+            <div class="pane-head">
+              <span>1. Boxes &amp; Lines — Runtime Topology</span>
+              <span class="hint">Click any box to highlight its edges &amp; statechart region</span>
+            </div>
+            <div class="flow-banner" id="flow-banner">
+              <div>
+                <span class="step-badge" id="flow-step-badge">Step 1/4</span>
+                <span id="flow-step-text"></span>
+              </div>
+              <div class="flow-nav">
+                <button class="btn" id="flow-prev">Prev</button>
+                <button class="btn" id="flow-next">Next</button>
+                <button class="btn" id="flow-exit">Exit</button>
+              </div>
+            </div>
+            <div class="svg-wrap">
+              <svg
+                id="arch-svg"
+                class="diagram"
+                viewBox="0 0 1160 710"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <defs>
+                  <marker
+                    id="arrow"
+                    viewBox="0 0 10 10"
+                    refX="8.5"
+                    refY="5"
+                    markerWidth="6.5"
+                    markerHeight="6.5"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#64748b" />
+                  </marker>
+                  <marker
+                    id="arrow-hi"
+                    viewBox="0 0 10 10"
+                    refX="8.5"
+                    refY="5"
+                    markerWidth="7"
+                    markerHeight="7"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#38bdf8" />
+                  </marker>
+                </defs>
+
+                <!-- Trust boundary zones -->
+                <rect class="zone-rect" x="14" y="14" width="214" height="476" />
+                <text class="zone-label" x="26" y="34">Entry Surfaces</text>
+
+                <rect class="zone-rect" x="282" y="14" width="548" height="504" />
+                <text class="zone-label" x="294" y="34">
+                  Cloudflare Worker + Durable Objects (Tenant Isolated)
+                </text>
+
+                <rect
+                  class="zone-rect"
+                  x="298"
+                  y="162"
+                  width="516"
+                  height="340"
+                  style="stroke: rgba(251, 191, 36, 0.38)"
+                />
+                <text class="zone-label" x="312" y="182" style="fill: #fbbf24">
+                  Per-Owner Boundary (control | owner:&lt;id&gt;)
+                </text>
+
+                <rect class="zone-rect" x="896" y="14" width="250" height="504" />
+                <text class="zone-label" x="908" y="34">Execution &amp; Local Machine</text>
+
+                <rect class="zone-rect" x="14" y="544" width="1132" height="150" />
+                <text class="zone-label" x="26" y="564">
+                  Stateless Egress Proxy + Durable R2 Storage + External APIs
+                </text>
+
+                <g id="edges-layer"></g>
+                <g id="nodes-layer"></g>
+              </svg>
+            </div>
+          </section>
+
+          <!-- PANE 2: LINKED STATECHART -->
+          <section class="pane pane-state" aria-label="Linked hierarchical statechart">
+            <div class="pane-head">
+              <span>2. Linked Statechart — Orthogonal Regions</span>
+              <span class="hint">Same colors map 1:1 to boxes on the left</span>
+            </div>
+            <div class="state-scroll">
+              <div class="sc-grid" id="statechart-grid"></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- INSPECTOR -->
+        <aside class="inspector" aria-label="Component and state inspector">
+          <div class="inspector-head">
+            <h2>Inspector</h2>
+            <span class="mono" style="color: var(--muted); font-size: 11px" id="ins-id"
+              >overview</span
+            >
+          </div>
+          <div class="inspector-body" id="inspector-body"></div>
+        </aside>
+      </div>
+    </div>
+
+    <script>
+      const DOMAINS = {
+        entry: { label: "Entry & Edge", color: "#818cf8", bg: "rgba(99,102,241,0.16)" },
+        tenant: { label: "Directory & Auth", color: "#34d399", bg: "rgba(16,185,129,0.16)" },
+        control: { label: "Per-Owner Control", color: "#fbbf24", bg: "rgba(245,158,11,0.16)" },
+        agent: { label: "Agent Runtime", color: "#22d3ee", bg: "rgba(6,182,212,0.16)" },
+        exec: { label: "Execution Targets", color: "#a78bfa", bg: "rgba(139,92,246,0.16)" },
+        egress: { label: "Egress & Storage", color: "#fb7185", bg: "rgba(244,63,94,0.16)" },
+      };
+
+      const NODES = [
+        {
+          id: "cli",
+          domain: "entry",
+          x: 28,
+          y: 58,
+          w: 186,
+          h: 72,
+          title: "CLI (cloud-agents)",
+          sub: "start, ls, egress, users, runners",
+          badge: "Bearer API token",
+          files: ["cli/cloud-agents.ts"],
+          regions: ["tenant-auth", "agent-life"],
+          summary:
+            "Local command-line client for starting agents, inspecting fleet trees, approving gated calls, reviewing egress logs, managing team users/tokens, and pairing Mac runners.",
+          responsibilities: [
+            "Authenticates with bootstrap admin API_TOKEN or per-user ca_... bearer token.",
+            "Supports --allow-domain / --no-internet and --target sandbox|runner:<id>.",
+            "Downloads R2 hand-off files and uploads credentials/Slack secrets to Control.",
+          ],
+          security: "Config saved at ~/.config/cloud-agents/config.json (0600). Never echoes raw secrets.",
+        },
+        {
+          id: "slack",
+          domain: "entry",
+          x: 28,
+          y: 174,
+          w: 186,
+          h: 72,
+          title: "Slack App & Buttons",
+          sub: "DMs, @mentions, Block Kit cards",
+          badge: "HMAC-SHA256 + 5m",
+          files: ["src/slack.ts", "slack-app-manifest.yaml"],
+          regions: ["orchestration", "approval-gate"],
+          summary:
+            "Slack front end for Cloud Agents. Maps each Slack thread to one agent, posts replies back to the thread, and renders Approve/Refuse Block Kit buttons for gated tools.",
+          responsibilities: [
+            "Verifies v0=<hmac-sha256> signature and 5-minute replay window.",
+            "Resolves Slack user ID via Directory; ignores unregistered users.",
+            "Supports !ls, !approvals, !status, !stop [--tree], and !steer.",
+          ],
+          security:
+            "Thread ownership is enforced in Directory so another user cannot hijack an existing thread's agent.",
+          spec: {
+            name: "specs/SlackBridge.tla",
+            stats: "19 states / 6 distinct · 0 errors",
+            invariants: ["AtMostOneAgentPerThread", "DuplicateEventIdempotent"],
+          },
+        },
+        {
+          id: "worker",
+          domain: "entry",
+          x: 312,
+          y: 58,
+          w: 214,
+          h: 74,
+          title: "Worker Edge Router",
+          sub: "HTTP API, OAuth CB, WS upgrade",
+          badge: "src/index.ts",
+          files: ["src/index.ts", "cloudflare.config.ts"],
+          regions: ["tenant-auth", "orchestration"],
+          summary:
+            "Stateless Cloudflare Worker entrypoint routing authenticated API calls, Slack webhooks, OAuth callbacks, and runner WebSocket upgrades to the right Durable Object.",
+          responsibilities: [
+            "Verifies API tokens, runner tokens (rnr_...), and Slack HMAC signatures.",
+            "Routes /connectors/callback by consuming one-time OAuth state from Directory.",
+            "Never stores state or secrets locally.",
+          ],
+          security:
+            "Zero IP-based trust; every endpoint enforces cryptographic tokens or HMAC signatures inside the Worker.",
+        },
+        {
+          id: "directory",
+          domain: "tenant",
+          x: 590,
+          y: 58,
+          w: 214,
+          h: 74,
+          title: "Directory DO",
+          sub: "users, SHA-256 tokens, routing",
+          badge: "Singleton DO",
+          files: ["src/directory.ts", "src/auth.ts"],
+          regions: ["tenant-auth"],
+          summary:
+            "Lightweight multi-user identity directory. Maps API tokens, runner tokens, Slack user IDs, Slack thread owners, and short-lived OAuth callback states to owners.",
+          responsibilities: [
+            "Stores SHA-256 token hashes only (raw ca_.../rnr_... tokens shown once).",
+            "Disabling a user atomically revokes all of their tokens.",
+            "Single /connectors/callback URL routes OAuth completions to the initiating owner.",
+          ],
+          security:
+            "Holds zero user API keys, zero OAuth grants, and zero agent transcripts—only routing & hashed auth.",
+          spec: {
+            name: "specs/TenantIsolation.tla",
+            stats: "23,926 states / 3,798 distinct · 0 errors",
+            invariants: [
+              "NoCrossTenantAccess",
+              "DisabledUsersHaveNoActiveTokens",
+              "OAuthDeliveredToInitiator",
+            ],
+          },
+        },
+        {
+          id: "control",
+          domain: "control",
+          x: 314,
+          y: 204,
+          w: 210,
+          h: 118,
+          title: "Per-Owner Control DO",
+          sub: "creds, OAuth, fleet, approvals",
+          badge: "control | owner:<id>",
+          files: ["src/control.ts", "src/connectors.ts", "src/connector-policy.ts"],
+          regions: ["approval-gate", "oauth-refresh"],
+          summary:
+            "Isolated per-owner control plane. Holds that user's LLM/GitHub/connector credentials, MCP OAuth grants, agent fleet index, approvals, R2 file metadata, egress logs, and paired runners.",
+          responsibilities: [
+            "Primary owner stays on 'control' (zero-downtime); team members get 'owner:<id>'.",
+            "Serialises rotating OAuth refresh per connector under a per-key lock.",
+            "Renders fleet tree without waking idle Agent DOs.",
+            "Stores bounded sandbox egress log ring buffer (egress_logs).",
+          ],
+          security:
+            "All credentials and OAuth tokens stay here; Agent DOs and sandboxes never see GitHub, Slack bot, or MCP tokens.",
+          spec: {
+            name: "specs/ApprovalDelivery.tla + OAuthRefresh.tla",
+            stats: "10 + 953 distinct states · 0 errors",
+            invariants: ["EventuallyDelivered (liveness)", "NoDoubleRefreshSpend"],
+          },
+        },
+        {
+          id: "agent",
+          domain: "agent",
+          x: 590,
+          y: 204,
+          w: 210,
+          h: 118,
+          title: "Agent DO (PiHarness)",
+          sub: "transcript, tools, signals, sync",
+          badge: "1 DO per agent",
+          files: ["src/agent.ts", "src/protocol.ts", "src/approvals.ts"],
+          regions: ["agent-life", "orchestration", "approval-gate"],
+          summary:
+            "One durable Pi agent backed by SQLite. Persists every message, tool call, and signal before acting so runs survive evictions, restarts, and day-long approval waits.",
+          responsibilities: [
+            "Unified Agent.deliver() with author, source, owner, requester provenance.",
+            "AgentSyncCapability coalesces fleet reports and durable child/Slack reply delivery.",
+            "beforeTool hook parks gated calls on Approval signal; agent_start wait=true parks on ChildResult.",
+            "Swaps ExecutionEnv cleanly between Sandbox container and RunnerTarget.",
+          ],
+          security:
+            "Resolves owner dynamically from persisted AgentRecord; child agents cannot widen a parent's egress allowlist.",
+          spec: {
+            name: "specs/AgentOrchestration.tla (wait + async)",
+            stats: "15 + 18 distinct states · 0 errors",
+            invariants: ["NoDuplicateChildSpawn", "ReplyEventuallyDelivered"],
+          },
+        },
+        {
+          id: "runner-do",
+          domain: "exec",
+          x: 590,
+          y: 374,
+          w: 210,
+          h: 108,
+          title: "Runner DO Bridge",
+          sub: "WS hibernation + epoch fence",
+          badge: "<owner>:<runnerId>",
+          files: ["src/runner.ts", "src/runner-env.ts", "src/runner-protocol.ts"],
+          regions: ["runner-bridge"],
+          summary:
+            "Durable Object WebSocket bridge per paired runner. Holds one hibernating outbound daemon socket and multiplexes concurrent Agent pi-env binary sessions with epoch fencing.",
+          responsibilities: [
+            "Bumps epoch on daemon reconnect and closes all prior-epoch agent sessions.",
+            "Frames binary pi-env stdio chunks with [len][sessionId][payload].",
+            "Revoking a runner severs daemon and agent sockets immediately.",
+          ],
+          security:
+            "Scoped strictly to <owner>:<runnerId>; authenticated by hashed rnr_... token verified in Directory + Control.",
+          spec: {
+            name: "specs/RunnerBridge.tla",
+            stats: "74 states / 20 distinct · 0 errors",
+            invariants: [
+              "NoSessionSurvivesDisconnect",
+              "SessionEpochMatchesDaemon",
+              "RevokedRunnerCannotConnect",
+            ],
+          },
+        },
+        {
+          id: "sandbox",
+          domain: "exec",
+          x: 912,
+          y: 190,
+          w: 220,
+          h: 132,
+          title: "Cloud Sandbox Container",
+          sub: "Debian, pi-env, /workspace, kb",
+          badge: "standard-2 · persistent",
+          files: ["src/sandbox.ts", "container/Dockerfile", "scripts/publish-kb.sh"],
+          regions: ["sandbox-life"],
+          summary:
+            "Per-agent Linux container spoken to over pi-env stdio. Checkpoints /workspace to R2 tar+zstd + Cloudflare snapshotContainer on idle/stop; streams KB snapshot from R2.",
+          responsibilities: [
+            "Serialises #start() with #epoch fencing so stop() never leaks containers.",
+            "Restores containerSnapshot when image matches; auto-falls back to R2 archive.",
+            "Intercepts ALL outbound HTTP & HTTPS through stateless Egress.",
+            "Sets enableInternet: false when allowedDomains is configured.",
+          ],
+          security: "No GitHub token, no LLM key, no MCP tokens inside container.",
+          spec: {
+            name: "specs/SandboxLifecycle.tla + WorkspacePersistence.tla",
+            stats: "202 + 36 distinct states · 0 errors",
+            invariants: ["NoLeakedContainerAfterStop", "WorkspaceSurvivesSnapshotExpiry"],
+          },
+        },
+        {
+          id: "mac-runner",
+          domain: "exec",
+          x: 912,
+          y: 374,
+          w: 220,
+          h: 108,
+          title: "Mac / Rex Outbound Daemon",
+          sub: "wss:// connect, local pi-env + rex",
+          badge: "Zero inbound ports",
+          files: ["cli/runner.ts", "scripts/install-mac-runner.sh"],
+          regions: ["runner-bridge"],
+          summary:
+            "Lightweight Node daemon running on your Mac (or LaunchAgent). Opens an outbound WebSocket to Runner DO and spawns native darwin-arm64 pi-env serve per session.",
+          responsibilities: [
+            "Zero inbound ports, no SSH, no Tailscale required.",
+            "Detects capabilities (pi-env, rex) and reports presence in hello handshake.",
+            "25s heartbeat + exponential backoff reconnect across laptop sleep/wake.",
+          ],
+          security: "Kills local pi-env child immediately when an agent session closes or drops.",
+        },
+        {
+          id: "egress",
+          domain: "egress",
+          x: 298,
+          y: 586,
+          w: 274,
+          h: 88,
+          title: "Stateless Egress Proxy",
+          sub: "Allowlist, logging, GitHub & MCP auth",
+          badge: "WorkerEntrypoint",
+          files: ["src/egress.ts", "src/egress-policy.ts"],
+          regions: ["oauth-refresh"],
+          summary:
+            "Stateless WorkerEntrypoint handling two paths: (1) all sandbox HTTP/HTTPS (allowlist + logging + HTTPS GitHub auth) and (2) Agent MCP calls (origin-pinned bearer/OAuth + 401 refresh).",
+          responsibilities: [
+            "Checks allowedDomains before forwarding; logs allowed & 403-blocked requests via waitUntil.",
+            "Injects GitHub token ONLY over HTTPS to github.com / api.github.com with redirect: manual.",
+            "Pins MCP auth strictly to connector.url origin; retries idempotent reads on 401 refresh.",
+          ],
+          security:
+            "Strips query params from egress logs; redirect: manual stops credential leakage or allowlist bypass.",
+        },
+        {
+          id: "r2",
+          domain: "egress",
+          x: 616,
+          y: 586,
+          w: 226,
+          h: 88,
+          title: "R2 Buckets",
+          sub: "cloud-agents-files & -kb",
+          badge: "Durable blobs",
+          files: ["scripts/publish-kb.sh", "scripts/install-kb-publisher.sh"],
+          regions: ["sandbox-life", "orchestration"],
+          summary:
+            "Two private R2 buckets: cloud-agents-files (agent send_file artifacts + per-agent workspace.tar.zst backups) and cloud-agents-kb (hourly knowledge base snapshot).",
+          responsibilities: [
+            "Keys workspace backups under workspaces/<owner>/<agentId>/workspace.tar.zst.",
+            "Keys agent hand-off files under files/<owner>/<fileId>.",
+            "Mac LaunchAgent publishes kb-store.tar.zst only when the knowledge base's origin/main advances.",
+          ],
+          security: "Buckets are private; sandboxes never receive R2 credentials (streamed by Agent DO).",
+        },
+        {
+          id: "external",
+          domain: "egress",
+          x: 896,
+          y: 586,
+          w: 236,
+          h: 88,
+          title: "LLMs, GitHub & MCP APIs",
+          sub: "Anthropic, Linear, Notion, Slack...",
+          badge: "HTTPS upstreams",
+          files: ["src/connectors.ts", "src/connector-policy.ts"],
+          regions: ["oauth-refresh"],
+          summary:
+            "External SaaS and model endpoints: Anthropic/OpenRouter/OpenCode-Go for inference, GitHub for git/gh, and 6 MCP servers (Linear, Notion, Granola, Monaco, Slack, Superhuman).",
+          responsibilities: [
+            "Linear, Notion, Granola, Monaco are read-only.",
+            "Slack is open as the owner.",
+            "Superhuman reads & drafts freely; sends/deletes require approval.",
+          ],
+          security: "Superhuman account admin tools are completely stripped from the catalog.",
+        },
+      ];
+
+      const EDGES = [
+        {
+          id: "e-cli-worker",
+          from: "cli",
+          to: "worker",
+          label: "HTTPS + Bearer",
+          path: "M 214 94 L 312 94",
+          lx: 263,
+          ly: 78,
+        },
+        {
+          id: "e-slack-worker",
+          from: "slack",
+          to: "worker",
+          label: "HMAC Webhooks",
+          path: "M 214 210 C 266 210, 266 112, 312 112",
+          lx: 256,
+          ly: 162,
+        },
+        {
+          id: "e-worker-dir",
+          from: "worker",
+          to: "directory",
+          label: "Auth / OAuth",
+          path: "M 526 95 L 590 95",
+          lx: 558,
+          ly: 76,
+        },
+        {
+          id: "e-worker-ctrl",
+          from: "worker",
+          to: "control",
+          label: "Owner RPC",
+          path: "M 419 132 L 419 204",
+          lx: 419,
+          ly: 151,
+        },
+        {
+          id: "e-worker-agent",
+          from: "worker",
+          to: "agent",
+          label: "deliver / decide",
+          path: "M 490 132 C 520 166, 650 166, 678 204",
+          lx: 604,
+          ly: 151,
+        },
+        {
+          id: "e-ctrl-agent",
+          from: "control",
+          to: "agent",
+          label: "Creds / Fleet",
+          path: "M 524 263 L 590 263",
+          lx: 557,
+          ly: 244,
+        },
+        {
+          id: "e-agent-sandbox",
+          from: "agent",
+          to: "sandbox",
+          label: "pi-env stdio",
+          path: "M 800 256 L 912 256",
+          lx: 856,
+          ly: 238,
+        },
+        {
+          id: "e-agent-runnerdo",
+          from: "agent",
+          to: "runner-do",
+          label: "DO WS /session",
+          path: "M 695 322 L 695 374",
+          lx: 695,
+          ly: 348,
+        },
+        {
+          id: "e-mac-runnerdo",
+          from: "mac-runner",
+          to: "runner-do",
+          label: "WSS (rnr_)",
+          path: "M 912 428 L 800 428",
+          lx: 856,
+          ly: 410,
+        },
+        {
+          id: "e-sandbox-egress",
+          from: "sandbox",
+          to: "egress",
+          label: "Intercept * HTTP/S",
+          path: "M 1022 322 C 1022 356, 864 352, 856 520 C 852 558, 496 520, 496 586",
+          lx: 534,
+          ly: 530,
+          dashed: true,
+        },
+        {
+          id: "e-agent-egress",
+          from: "agent",
+          to: "egress",
+          label: "MCP via Egress",
+          path: "M 590 302 C 516 364, 434 452, 434 586",
+          lx: 486,
+          ly: 432,
+        },
+        {
+          id: "e-egress-ctrl",
+          from: "egress",
+          to: "control",
+          label: "Secrets / 401 / log",
+          path: "M 366 586 L 366 322",
+          lx: 366,
+          ly: 454,
+          dashed: true,
+        },
+        {
+          id: "e-egress-ext",
+          from: "egress",
+          to: "external",
+          label: "Auth-injected HTTPS",
+          path: "M 572 652 C 680 688, 790 688, 896 652",
+          lx: 734,
+          ly: 682,
+        },
+        {
+          id: "e-agent-r2",
+          from: "agent",
+          to: "r2",
+          label: "Files + /workspace + KB",
+          path: "M 642 322 C 562 414, 560 510, 704 586",
+          lx: 716,
+          ly: 530,
+          dashed: true,
+        },
+      ];
+
+      const STATECHART = [
+        {
+          id: "agent-life",
+          title: "Agent Run Lifecycle",
+          domain: "agent",
+          nodes: ["agent", "cli"],
+          spec: "AgentOrchestration.tla",
+          states: [
+            { id: "ag-idle", name: "idle", sub: "Hibernated in SQLite" },
+            { id: "ag-running", name: "running", sub: "LLM + tool rounds" },
+            { id: "ag-wait-app", name: "waiting_approval", sub: "Parked on Approval signal" },
+            { id: "ag-wait-child", name: "waiting_child", sub: "Parked on ChildResult" },
+            { id: "ag-failed", name: "failed", sub: "runFailure recorded" },
+            { id: "ag-stopped", name: "stopped", sub: "Aborted + target stopped" },
+          ],
+          transitions: [
+            {
+              id: "tr-deliver",
+              text: "idle -> running : Agent.deliver(envelope) wakes PiHarness",
+              nodes: ["worker", "agent"],
+              edges: ["e-worker-agent"],
+            },
+            {
+              id: "tr-gate",
+              text: "running -> waiting_approval : beforeTool returns { kind: 'sleep' }",
+              nodes: ["agent", "control"],
+              edges: ["e-ctrl-agent"],
+            },
+            {
+              id: "tr-settle",
+              text: "running -> idle : AgentSyncCapability checkpoints + reports fleet",
+              nodes: ["agent", "control", "r2"],
+              edges: ["e-ctrl-agent", "e-agent-r2"],
+            },
+          ],
+        },
+        {
+          id: "approval-gate",
+          title: "Approval Delivery",
+          domain: "control",
+          nodes: ["control", "agent", "slack"],
+          spec: "ApprovalDelivery.tla",
+          states: [
+            { id: "ap-pending", name: "pending", sub: "Card sent to Slack DM/thread" },
+            { id: "ap-decided", name: "decided (undelivered)", sub: "Saved in Control SQLite" },
+            { id: "ap-delivered", name: "delivered", sub: "delivered_at stamped" },
+            { id: "ap-expired", name: "expired (24h)", sub: "Auto-refused" },
+          ],
+          transitions: [
+            {
+              id: "tr-ap-click",
+              text: "pending -> decided : User clicks Slack Approve/Refuse or CLI",
+              nodes: ["slack", "worker", "control"],
+              edges: ["e-slack-worker", "e-worker-ctrl"],
+            },
+            {
+              id: "tr-ap-retry",
+              text: "decided -> delivered : Agent.decide() signal + wake-time recovery",
+              nodes: ["control", "agent"],
+              edges: ["e-ctrl-agent"],
+            },
+          ],
+        },
+        {
+          id: "sandbox-life",
+          title: "Sandbox & Workspace Persistence",
+          domain: "exec",
+          nodes: ["sandbox", "r2", "agent"],
+          spec: "SandboxLifecycle + WorkspacePersistence",
+          states: [
+            { id: "sb-cold", name: "stopped", sub: "R2 backup + snapshotId" },
+            { id: "sb-starting", name: "starting (epoch N)", sub: "Intercepts + restore" },
+            { id: "sb-ready", name: "running", sub: "pi-env stdio + KB warm" },
+            { id: "sb-saving", name: "checkpointing", sub: "tar+zstd → R2 + snapshot" },
+          ],
+          transitions: [
+            {
+              id: "tr-sb-fast",
+              text: "stopped -> running : snapshotContainer fast path (probe /workspace)",
+              nodes: ["agent", "sandbox"],
+              edges: ["e-agent-sandbox"],
+            },
+            {
+              id: "tr-sb-r2",
+              text: "snapshot expired/upgraded -> image + R2 workspace.tar.zst restore",
+              nodes: ["sandbox", "r2", "agent"],
+              edges: ["e-agent-r2", "e-agent-sandbox"],
+            },
+            {
+              id: "tr-sb-stop",
+              text: "running -> stopped : saveWorkspace() → epoch++ → await #starting → destroy",
+              nodes: ["sandbox", "r2"],
+              edges: ["e-agent-r2"],
+            },
+          ],
+        },
+        {
+          id: "runner-bridge",
+          title: "Outbound Mac/Rex Runner",
+          domain: "exec",
+          nodes: ["runner-do", "mac-runner", "agent"],
+          spec: "RunnerBridge.tla",
+          states: [
+            { id: "rn-offline", name: "offline", sub: "Returns 503 on /session" },
+            { id: "rn-online", name: "online (epoch E)", sub: "Hibernated daemon WS" },
+            { id: "rn-session", name: "sessions active", sub: "Multiplexed pi-env frames" },
+            { id: "rn-revoked", name: "revoked", sub: "Token invalidated + severed" },
+          ],
+          transitions: [
+            {
+              id: "tr-rn-conn",
+              text: "offline -> online : Mac WSS /runners/:id/connect bumps epoch",
+              nodes: ["mac-runner", "runner-do", "directory"],
+              edges: ["e-mac-runnerdo"],
+            },
+            {
+              id: "tr-rn-open",
+              text: "online -> sessions active : Agent DO WS /session → local pi-env serve",
+              nodes: ["agent", "runner-do", "mac-runner"],
+              edges: ["e-agent-runnerdo", "e-mac-runnerdo"],
+            },
+            {
+              id: "tr-rn-drop",
+              text: "disconnect/revoke : closes all epoch-E agent sessions cleanly",
+              nodes: ["runner-do", "control"],
+              edges: ["e-mac-runnerdo", "e-agent-runnerdo"],
+            },
+          ],
+        },
+        {
+          id: "oauth-refresh",
+          title: "Egress Policy & OAuth Refresh",
+          domain: "egress",
+          nodes: ["egress", "control", "external"],
+          spec: "OAuthRefresh.tla",
+          states: [
+            { id: "eg-eval", name: "policy check", sub: "allowedDomains + protocol" },
+            { id: "eg-block", name: "403 blocked", sub: "Logged to egress_logs" },
+            { id: "eg-fwd", name: "forwarded", sub: "GitHub/MCP auth injected" },
+            { id: "eg-refresh", name: "refreshing (locked)", sub: "1 refresh per connector" },
+          ],
+          transitions: [
+            {
+              id: "tr-eg-deny",
+              text: "policy check -> 403 blocked : host not in allowedDomains",
+              nodes: ["sandbox", "egress", "control"],
+              edges: ["e-sandbox-egress", "e-egress-ctrl"],
+            },
+            {
+              id: "tr-eg-401",
+              text: "MCP 401 -> Control.refreshConnectorBearer(staleToken) -> retry read",
+              nodes: ["agent", "egress", "control", "external"],
+              edges: ["e-agent-egress", "e-egress-ctrl", "e-egress-ext"],
+            },
+          ],
+        },
+        {
+          id: "tenant-auth",
+          title: "Multi-User Tenant Isolation",
+          domain: "tenant",
+          nodes: ["directory", "worker", "control"],
+          spec: "TenantIsolation.tla",
+          states: [
+            { id: "tn-unauth", name: "unauthenticated", sub: "401 unless valid token" },
+            { id: "tn-active", name: "owner scoped", sub: "Routed to own Control DO" },
+            { id: "tn-oauth", name: "oauth_state pending", sub: "30m one-time routing" },
+            { id: "tn-disabled", name: "disabled", sub: "All tokens revoked" },
+          ],
+          transitions: [
+            {
+              id: "tr-tn-tok",
+              text: "Bearer ca_... -> SHA-256 lookup -> Control.getByName(owner)",
+              nodes: ["cli", "worker", "directory", "control"],
+              edges: ["e-cli-worker", "e-worker-dir", "e-worker-ctrl"],
+            },
+            {
+              id: "tr-tn-cb",
+              text: "/connectors/callback?state -> consume state -> initiator's Control",
+              nodes: ["worker", "directory", "control"],
+              edges: ["e-worker-dir", "e-worker-ctrl"],
+            },
+          ],
+        },
+        {
+          id: "orchestration",
+          title: "Parent/Child & Slack Replies",
+          domain: "agent",
+          nodes: ["agent", "r2", "slack"],
+          spec: "AgentOrchestration + SlackBridge",
+          states: [
+            { id: "or-spawn", name: "spawned (idempotent)", sub: "Unique (owner, requestId)" },
+            { id: "or-pending", name: "pending_reply", sub: "Saved in child SQLite" },
+            { id: "or-retry", name: "retry (5s)", sub: "Transient RPC backoff" },
+            { id: "or-done", name: "delivered", sub: "Parent woken / Slack posted" },
+          ],
+          transitions: [
+            {
+              id: "tr-or-wait",
+              text: "wait=true : child signals parent ChildResult; async : child delivers message",
+              nodes: ["agent", "control"],
+              edges: ["e-ctrl-agent"],
+            },
+            {
+              id: "tr-or-file",
+              text: "send_file → R2 put + Control.registerFile → read_file_ref",
+              nodes: ["agent", "r2", "control"],
+              edges: ["e-agent-r2", "e-ctrl-agent"],
+            },
+          ],
+        },
+      ];
+
+      const FLOWS = {
+        "slack-approval": {
+          name: "Slack DM → Sandbox → Superhuman Approval",
+          steps: [
+            {
+              text: "You DM Cloud Agents in Slack. Worker verifies HMAC-SHA256 and resolves your Slack ID in Directory.",
+              nodes: ["slack", "worker", "directory"],
+              edges: ["e-slack-worker", "e-worker-dir"],
+              regions: ["orchestration", "tenant-auth"],
+              states: ["tn-active"],
+            },
+            {
+              text: "Control spawns an idempotent Agent bound to the Slack thread and wakes PiHarness with replyTo.slack.",
+              nodes: ["worker", "control", "agent"],
+              edges: ["e-worker-ctrl", "e-worker-agent", "e-ctrl-agent"],
+              regions: ["agent-life", "orchestration"],
+              states: ["ag-running", "or-pending"],
+            },
+            {
+              text: "Agent calls a gated Superhuman send tool; beforeTool parks on Approval signal and Control posts Approve/Refuse buttons to your Slack thread.",
+              nodes: ["agent", "control", "slack"],
+              edges: ["e-ctrl-agent"],
+              regions: ["agent-life", "approval-gate"],
+              states: ["ag-wait-app", "ap-pending"],
+            },
+            {
+              text: "You click Approve; Worker routes to your Control DO, records decision, signals Agent, and stamps delivered_at. Agent calls Superhuman via stateless Egress and replies to Slack.",
+              nodes: ["slack", "worker", "control", "agent", "egress", "external"],
+              edges: [
+                "e-slack-worker",
+                "e-worker-ctrl",
+                "e-ctrl-agent",
+                "e-agent-egress",
+                "e-egress-ext",
+              ],
+              regions: ["approval-gate", "agent-life", "oauth-refresh"],
+              states: ["ap-delivered", "ag-idle", "eg-fwd"],
+            },
+          ],
+        },
+        "egress-allowlist": {
+          name: "Sandbox Egress Allowlist + GitHub Auth",
+          steps: [
+            {
+              text: "CLI starts an agent with --allow-domain github.com --allow-domain api.github.com. Sandbox boots with enableInternet: false and intercepts * HTTP/HTTPS.",
+              nodes: ["cli", "worker", "agent", "sandbox"],
+              edges: ["e-cli-worker", "e-worker-agent", "e-agent-sandbox"],
+              regions: ["sandbox-life"],
+              states: ["sb-starting", "sb-ready"],
+            },
+            {
+              text: "Sandbox runs `git clone https://github.com/...`. Egress allows github.com, reads your GitHub token from Control, injects Basic auth over HTTPS (redirect: manual), and logs ALLOW.",
+              nodes: ["sandbox", "egress", "control", "external"],
+              edges: ["e-sandbox-egress", "e-egress-ctrl", "e-egress-ext"],
+              regions: ["oauth-refresh"],
+              states: ["eg-eval", "eg-fwd"],
+            },
+            {
+              text: "Sandbox runs `curl https://other.example`. Egress rejects with 403, records allowed=false in Control's egress_logs via waitUntil, and raw sockets are dropped at the container boundary.",
+              nodes: ["sandbox", "egress", "control"],
+              edges: ["e-sandbox-egress", "e-egress-ctrl"],
+              regions: ["oauth-refresh"],
+              states: ["eg-block"],
+            },
+          ],
+        },
+        "multi-user": {
+          name: "Multi-User Member Token → Isolated Control",
+          steps: [
+            {
+              text: "Admin registers user `alice` with her Slack ID and issues a one-time `ca_...` token; Directory stores only its SHA-256 hash.",
+              nodes: ["cli", "worker", "directory"],
+              edges: ["e-cli-worker", "e-worker-dir"],
+              regions: ["tenant-auth"],
+              states: ["tn-active"],
+            },
+            {
+              text: "Alice authenticates with her token. Worker resolves owner='alice' and routes exclusively to Control.getByName('owner:alice').",
+              nodes: ["cli", "worker", "directory", "control"],
+              edges: ["e-cli-worker", "e-worker-dir", "e-worker-ctrl"],
+              regions: ["tenant-auth"],
+              states: ["tn-active"],
+            },
+            {
+              text: "Alice connects Notion via OAuth; Directory maps the one-time state parameter to 'alice' so /connectors/callback delivers tokens strictly into owner:alice's Control DO.",
+              nodes: ["worker", "directory", "control", "external"],
+              edges: ["e-worker-dir", "e-worker-ctrl"],
+              regions: ["tenant-auth", "oauth-refresh"],
+              states: ["tn-oauth"],
+            },
+          ],
+        },
+        orchestration: {
+          name: "Parent → Child Agent (wait) + R2 File Hand-off",
+          steps: [
+            {
+              text: "Parent calls agent_start(wait=true). Control spawns child idempotently by (owner, requestId); parent parks on ChildResult signal.",
+              nodes: ["agent", "control"],
+              edges: ["e-ctrl-agent"],
+              regions: ["agent-life", "orchestration"],
+              states: ["ag-wait-child", "or-spawn"],
+            },
+            {
+              text: "Child runs in its sandbox and calls send_file, uploading bytes to cloud-agents-files R2 and registering metadata in Control.",
+              nodes: ["agent", "sandbox", "r2", "control"],
+              edges: ["e-agent-sandbox", "e-agent-r2", "e-ctrl-agent"],
+              regions: ["orchestration"],
+              states: ["or-pending"],
+            },
+            {
+              text: "Child settles; AgentSyncCapability delivers ChildResult signal (retrying every 5s on transient error) and parent wakes to call read_file_ref from R2.",
+              nodes: ["agent", "r2"],
+              edges: ["e-agent-r2"],
+              regions: ["orchestration", "agent-life"],
+              states: ["or-done", "ag-running"],
+            },
+          ],
+        },
+        "mac-runner": {
+          name: "Cloud Agent → Outbound Mac/Rex Runner",
+          steps: [
+            {
+              text: "On your Mac, `cloud-agents runner start mac` opens an outbound WSS connection with `rnr_...` token. Runner DO bumps epoch and marks mac online in Control.",
+              nodes: ["mac-runner", "worker", "directory", "runner-do", "control"],
+              edges: ["e-mac-runnerdo", "e-worker-dir"],
+              regions: ["runner-bridge"],
+              states: ["rn-online"],
+            },
+            {
+              text: "An agent starts with `--target runner:mac`. Instead of booting a Linux container, Agent opens a DO WebSocket `/session` to Runner DO.",
+              nodes: ["agent", "runner-do", "mac-runner"],
+              edges: ["e-agent-runnerdo", "e-mac-runnerdo"],
+              regions: ["runner-bridge", "agent-life"],
+              states: ["rn-session", "ag-running"],
+            },
+            {
+              text: "The Mac daemon spawns native `pi-env serve` in your local repo with `rex` in PATH and streams framed binary stdio over the tunnel. Revoking or disconnecting fences the epoch and closes all active sessions.",
+              nodes: ["mac-runner", "runner-do", "agent"],
+              edges: ["e-mac-runnerdo", "e-agent-runnerdo"],
+              regions: ["runner-bridge"],
+              states: ["rn-session", "rn-revoked"],
+            },
+          ],
+        },
+        "oauth-refresh": {
+          name: "MCP 401 → Serialized OAuth Refresh",
+          steps: [
+            {
+              text: "Agent calls an MCP tool (e.g. Notion or Granola). ConnectorProxyPool routes HTTPS through stateless Egress pinned to the connector's exact origin.",
+              nodes: ["agent", "egress", "external"],
+              edges: ["e-agent-egress", "e-egress-ext"],
+              regions: ["oauth-refresh"],
+              states: ["eg-fwd"],
+            },
+            {
+              text: "Upstream returns 401. Egress cancels the body and calls Control.refreshConnectorBearer(staleToken).",
+              nodes: ["egress", "control"],
+              edges: ["e-egress-ctrl"],
+              regions: ["oauth-refresh"],
+              states: ["eg-refresh"],
+            },
+            {
+              text: "Control acquires its per-connector lock, skips duplicate refresh if another call already rotated the token, rediscovers AS metadata, saves new tokens, and Egress retries idempotent reads.",
+              nodes: ["control", "egress", "external", "agent"],
+              edges: ["e-egress-ctrl", "e-egress-ext", "e-agent-egress"],
+              regions: ["oauth-refresh"],
+              states: ["eg-refresh", "eg-fwd"],
+            },
+          ],
+        },
+      };
+
+      let state = {
+        mode: "split",
+        domainFilter: null,
+        selectedNode: null,
+        selectedRegion: null,
+        selectedState: null,
+        flowId: "",
+        flowStep: 0,
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function initLegend() {
+        const host = $("domain-filters");
+        Object.entries(DOMAINS).forEach(([key, d]) => {
+          const btn = document.createElement("button");
+          btn.className = "pill";
+          btn.dataset.domain = key;
+          btn.innerHTML = `<span class="dot" style="background:${d.color}"></span>${d.label}`;
+          btn.addEventListener("click", () => {
+            state.flowId = "";
+            $("flow-select").value = "";
+            state.domainFilter = state.domainFilter === key ? null : key;
+            state.selectedNode = null;
+            state.selectedRegion = null;
+            state.selectedState = null;
+            render();
+          });
+          host.appendChild(btn);
+        });
+      }
+
+      function initArchitectureSvg() {
+        const edgesLayer = $("edges-layer");
+        const nodesLayer = $("nodes-layer");
+
+        EDGES.forEach((e) => {
+          const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("id", `edge-${e.id}`);
+          path.setAttribute("d", e.path);
+          path.setAttribute("class", `edge${e.dashed ? " dashed" : ""}`);
+          path.setAttribute("marker-end", "url(#arrow)");
+          edgesLayer.appendChild(path);
+
+          const pillW = Math.max(54, e.label.length * 6.1 + 12);
+          const pill = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+          pill.setAttribute("id", `epill-${e.id}`);
+          pill.setAttribute("x", String(e.lx - pillW / 2));
+          pill.setAttribute("y", String(e.ly - 9));
+          pill.setAttribute("width", String(pillW));
+          pill.setAttribute("height", "18");
+          pill.setAttribute("class", "edge-pill");
+          edgesLayer.appendChild(pill);
+
+          const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          label.setAttribute("id", `elabel-${e.id}`);
+          label.setAttribute("x", String(e.lx));
+          label.setAttribute("y", String(e.ly));
+          label.setAttribute("class", "edge-label");
+          label.textContent = e.label;
+          edgesLayer.appendChild(label);
+        });
+
+        NODES.forEach((n) => {
+          const d = DOMAINS[n.domain];
+          const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+          g.setAttribute("id", `node-${n.id}`);
+          g.setAttribute("class", "node");
+          g.setAttribute("tabindex", "0");
+          g.setAttribute("role", "button");
+          g.setAttribute("aria-label", `${n.title}: ${n.sub}`);
+
+          const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+          rect.setAttribute("class", "box");
+          rect.setAttribute("x", String(n.x));
+          rect.setAttribute("y", String(n.y));
+          rect.setAttribute("width", String(n.w));
+          rect.setAttribute("height", String(n.h));
+          rect.setAttribute("stroke", d.color);
+          g.appendChild(rect);
+
+          const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+          bar.setAttribute("x", String(n.x + 1));
+          bar.setAttribute("y", String(n.y + 1));
+          bar.setAttribute("width", String(n.w - 2));
+          bar.setAttribute("height", "5");
+          bar.setAttribute("rx", "4");
+          bar.setAttribute("fill", d.color);
+          bar.setAttribute("opacity", "0.7");
+          g.appendChild(bar);
+
+          const title = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          title.setAttribute("class", "title");
+          title.setAttribute("x", String(n.x + 12));
+          title.setAttribute("y", String(n.y + 26));
+          title.textContent = n.title;
+          g.appendChild(title);
+
+          const sub = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          sub.setAttribute("class", "sub");
+          sub.setAttribute("x", String(n.x + 12));
+          sub.setAttribute("y", String(n.y + 44));
+          sub.textContent = n.sub;
+          g.appendChild(sub);
+
+          const badge = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          badge.setAttribute("class", "badge mono");
+          badge.setAttribute("x", String(n.x + 12));
+          badge.setAttribute("y", String(n.y + n.h - 11));
+          badge.setAttribute("fill", d.color);
+          badge.textContent = n.badge;
+          g.appendChild(badge);
+
+          const select = () => {
+            state.flowId = "";
+            $("flow-select").value = "";
+            state.domainFilter = null;
+            state.selectedNode = state.selectedNode === n.id ? null : n.id;
+            state.selectedRegion = null;
+            state.selectedState = null;
+            render();
+          };
+          g.addEventListener("click", select);
+          g.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              select();
+            }
+          });
+          nodesLayer.appendChild(g);
+        });
+      }
+
+      function initStatechart() {
+        const grid = $("statechart-grid");
+        STATECHART.forEach((r) => {
+          const d = DOMAINS[r.domain];
+          const card = document.createElement("article");
+          card.className = "sc-region";
+          card.id = `region-${r.id}`;
+          card.style.setProperty("--region-color", d.color);
+
+          const head = document.createElement("div");
+          head.className = "sc-region-head";
+          head.innerHTML = `
+            <span class="sc-region-title">
+              <span class="dot" style="background:${d.color}"></span>
+              ${r.title}
+            </span>
+            <span class="sc-region-tag mono">${r.spec}</span>
+          `;
+          head.addEventListener("click", () => {
+            state.flowId = "";
+            $("flow-select").value = "";
+            state.domainFilter = null;
+            state.selectedNode = null;
+            state.selectedState = null;
+            state.selectedRegion = state.selectedRegion === r.id ? null : r.id;
+            render();
+          });
+          card.appendChild(head);
+
+          const body = document.createElement("div");
+          body.className = "sc-body";
+
+          const statesWrap = document.createElement("div");
+          statesWrap.className = "sc-states";
+          r.states.forEach((st) => {
+            const btn = document.createElement("button");
+            btn.className = "sc-state";
+            btn.id = `state-${st.id}`;
+            btn.innerHTML = `<span class="st-name mono">${st.name}</span><span class="st-sub">${st.sub}</span>`;
+            btn.addEventListener("click", () => {
+              state.flowId = "";
+              $("flow-select").value = "";
+              state.domainFilter = null;
+              state.selectedNode = null;
+              state.selectedRegion = r.id;
+              state.selectedState = state.selectedState === st.id ? null : st.id;
+              render();
+            });
+            statesWrap.appendChild(btn);
+          });
+          body.appendChild(statesWrap);
+
+          const list = document.createElement("ul");
+          list.className = "sc-transitions";
+          r.transitions.forEach((tr) => {
+            const li = document.createElement("li");
+            li.id = `tr-${tr.id}`;
+            li.innerHTML = `<span class="arrow">↳</span> ${tr.text}`;
+            li.addEventListener("click", () => {
+              state.flowId = "";
+              $("flow-select").value = "";
+              state.domainFilter = null;
+              state.selectedNode = null;
+              state.selectedRegion = r.id;
+              state.selectedState = tr.id;
+              render();
+            });
+            list.appendChild(li);
+          });
+          body.appendChild(list);
+
+          card.appendChild(body);
+          grid.appendChild(card);
+        });
+      }
+
+      function computeActiveSets() {
+        const activeNodes = new Set();
+        const activeEdges = new Set();
+        const activeRegions = new Set();
+        const activeStates = new Set();
+
+        if (state.flowId && FLOWS[state.flowId]) {
+          const step = FLOWS[state.flowId].steps[state.flowStep];
+          step.nodes.forEach((n) => activeNodes.add(n));
+          step.edges.forEach((e) => activeEdges.add(e));
+          step.regions.forEach((r) => activeRegions.add(r));
+          (step.states || []).forEach((s) => activeStates.add(s));
+          return { activeNodes, activeEdges, activeRegions, activeStates, filtering: true };
+        }
+
+        if (state.domainFilter) {
+          NODES.filter((n) => n.domain === state.domainFilter).forEach((n) =>
+            activeNodes.add(n.id),
+          );
+          EDGES.filter((e) => activeNodes.has(e.from) || activeNodes.has(e.to)).forEach((e) =>
+            activeEdges.add(e.id),
+          );
+          STATECHART.filter((r) => r.domain === state.domainFilter).forEach((r) =>
+            activeRegions.add(r.id),
+          );
+          return { activeNodes, activeEdges, activeRegions, activeStates, filtering: true };
+        }
+
+        if (state.selectedNode) {
+          const node = NODES.find((n) => n.id === state.selectedNode);
+          if (node) {
+            activeNodes.add(node.id);
+            EDGES.forEach((e) => {
+              if (e.from === node.id || e.to === node.id) {
+                activeEdges.add(e.id);
+                activeNodes.add(e.from);
+                activeNodes.add(e.to);
+              }
+            });
+            node.regions.forEach((r) => activeRegions.add(r));
+          }
+          return { activeNodes, activeEdges, activeRegions, activeStates, filtering: true };
+        }
+
+        if (state.selectedRegion) {
+          const region = STATECHART.find((r) => r.id === state.selectedRegion);
+          if (region) {
+            activeRegions.add(region.id);
+            const tr = region.transitions.find((t) => t.id === state.selectedState);
+            if (tr) {
+              activeStates.add(tr.id);
+              tr.nodes.forEach((n) => activeNodes.add(n));
+              tr.edges.forEach((e) => activeEdges.add(e));
+            } else {
+              if (state.selectedState) activeStates.add(state.selectedState);
+              region.nodes.forEach((n) => activeNodes.add(n));
+              EDGES.forEach((e) => {
+                if (activeNodes.has(e.from) && activeNodes.has(e.to)) activeEdges.add(e.id);
+              });
+            }
+          }
+          return { activeNodes, activeEdges, activeRegions, activeStates, filtering: true };
+        }
+
+        return { activeNodes, activeEdges, activeRegions, activeStates, filtering: false };
+      }
+
+      function renderInspector() {
+        const body = $("inspector-body");
+        const idTag = $("ins-id");
+
+        if (state.flowId && FLOWS[state.flowId]) {
+          const flow = FLOWS[state.flowId];
+          const step = flow.steps[state.flowStep];
+          idTag.textContent = `flow ${state.flowStep + 1}/${flow.steps.length}`;
+          body.innerHTML = `
+            <span class="ins-tag" style="background:var(--c-agent-bg);color:var(--c-agent)">Flow Walkthrough</span>
+            <h3 class="ins-title">${flow.name}</h3>
+            <p class="ins-desc">${step.text}</p>
+            <div class="ins-section">
+              <h3>Active Architecture Boxes</h3>
+              <div class="chip-row">
+                ${step.nodes
+                  .map((nid) => {
+                    const n = NODES.find((x) => x.id === nid);
+                    return `<span class="chip clickable" data-jump-node="${nid}">${n ? n.title : nid}</span>`;
+                  })
+                  .join("")}
+              </div>
+            </div>
+            <div class="ins-section">
+              <h3>Mapped Statechart Regions</h3>
+              <div class="chip-row">
+                ${step.regions
+                  .map((rid) => {
+                    const r = STATECHART.find((x) => x.id === rid);
+                    return `<span class="chip clickable" data-jump-region="${rid}">${r ? r.title : rid}</span>`;
+                  })
+                  .join("")}
+              </div>
+            </div>
+          `;
+          bindInspectorJumps();
+          return;
+        }
+
+        if (state.selectedNode) {
+          const n = NODES.find((x) => x.id === state.selectedNode);
+          const d = DOMAINS[n.domain];
+          idTag.textContent = n.id;
+          body.innerHTML = `
+            <span class="ins-tag" style="background:${d.bg};color:${d.color}">${d.label}</span>
+            <h3 class="ins-title">${n.title}</h3>
+            <p class="ins-desc">${n.summary}</p>
+            <div class="ins-section">
+              <h3>Source Files</h3>
+              <div class="chip-row">${n.files.map((f) => `<span class="chip mono">${f}</span>`).join("")}</div>
+            </div>
+            <div class="ins-section">
+              <h3>Responsibilities</h3>
+              <ul class="ins-list">${n.responsibilities.map((r) => `<li>${r}</li>`).join("")}</ul>
+            </div>
+            <div class="security-box"><strong>Trust &amp; Isolation:</strong> ${n.security}</div>
+            ${
+              n.spec
+                ? `<div class="spec-box"><strong>TLA+ Spec:</strong> <span class="mono">${n.spec.name}</span><br/>${n.spec.stats}<br/>Invariants: <span class="mono">${n.spec.invariants.join(", ")}</span></div>`
+                : ""
+            }
+            <div class="ins-section">
+              <h3>Mapped Statechart Regions</h3>
+              <div class="chip-row">
+                ${n.regions
+                  .map((rid) => {
+                    const r = STATECHART.find((x) => x.id === rid);
+                    return `<span class="chip clickable" data-jump-region="${rid}">${r ? r.title : rid}</span>`;
+                  })
+                  .join("")}
+              </div>
+            </div>
+          `;
+          bindInspectorJumps();
+          return;
+        }
+
+        if (state.selectedRegion) {
+          const r = STATECHART.find((x) => x.id === state.selectedRegion);
+          const d = DOMAINS[r.domain];
+          const st = r.states.find((s) => s.id === state.selectedState);
+          const tr = r.transitions.find((t) => t.id === state.selectedState);
+          idTag.textContent = st ? st.name : tr ? tr.id : r.id;
+          body.innerHTML = `
+            <span class="ins-tag" style="background:${d.bg};color:${d.color}">${d.label} · Statechart</span>
+            <h3 class="ins-title">${r.title}</h3>
+            ${
+              st
+                ? `<p class="ins-desc">State <code class="mono">${st.name}</code>: ${st.sub}</p>`
+                : tr
+                  ? `<p class="ins-desc">Transition: <code class="mono">${tr.text}</code></p>`
+                  : `<p class="ins-desc">Orthogonal statechart region verified by <code class="mono">${r.spec}</code>.</p>`
+            }
+            <div class="ins-section">
+              <h3>Mapped Architecture Boxes</h3>
+              <div class="chip-row">
+                ${r.nodes
+                  .map((nid) => {
+                    const n = NODES.find((x) => x.id === nid);
+                    return `<span class="chip clickable" data-jump-node="${nid}">${n ? n.title : nid}</span>`;
+                  })
+                  .join("")}
+              </div>
+            </div>
+            <div class="ins-section">
+              <h3>States in This Region</h3>
+              <ul class="ins-list">${r.states.map((s) => `<li><code class="mono">${s.name}</code> — ${s.sub}</li>`).join("")}</ul>
+            </div>
+          `;
+          bindInspectorJumps();
+          return;
+        }
+
+        idTag.textContent = "overview";
+        body.innerHTML = `
+          <span class="ins-tag" style="background:var(--c-agent-bg);color:var(--c-agent)">System Overview</span>
+          <h3 class="ins-title">How Boxes Map to the Statechart</h3>
+          <p class="ins-desc">
+            Every layer shares one color across both views. Click any box on the left, any state or transition on the right, or pick one of the 6 guided flows in the toolbar to watch both diagrams highlight in lockstep.
+          </p>
+          <div class="ins-section">
+            <h3>Core Security Invariants</h3>
+            <ul class="ins-list">
+              <li><strong>Zero secrets in Agent DOs or Sandboxes:</strong> API keys, OAuth tokens, and GitHub tokens live strictly in per-owner Control DOs and are injected only inside stateless Egress.</li>
+              <li><strong>Per-owner isolation:</strong> Directory hashes tokens and maps each user to their own Control DO (<code>control</code> or <code>owner:&lt;id&gt;</code>) and paired Runner DOs (<code>&lt;owner&gt;:&lt;runnerId&gt;</code>).</li>
+              <li><strong>Verified state machines:</strong> All 9 TLA+ specs in <code>specs/</code> pass in <code>everystate</code> (including temporal liveness for approval &amp; child reply delivery).</li>
+            </ul>
+          </div>
+          <div class="spec-box">
+            <strong>9 TLA+ Specs Checked:</strong><br/>
+            <span class="mono">OAuthRefresh · SandboxLifecycle · ApprovalDelivery · AgentOrchestration (wait &amp; async) · WorkspacePersistence · SlackBridge · TenantIsolation · RunnerBridge</span>
+          </div>
+        `;
+      }
+
+      function bindInspectorJumps() {
+        document.querySelectorAll("[data-jump-node]").forEach((el) => {
+          el.addEventListener("click", () => {
+            state.flowId = "";
+            $("flow-select").value = "";
+            state.selectedNode = el.dataset.jumpNode;
+            state.selectedRegion = null;
+            state.selectedState = null;
+            render();
+          });
+        });
+        document.querySelectorAll("[data-jump-region]").forEach((el) => {
+          el.addEventListener("click", () => {
+            state.flowId = "";
+            $("flow-select").value = "";
+            state.selectedNode = null;
+            state.selectedRegion = el.dataset.jumpRegion;
+            state.selectedState = null;
+            render();
+          });
+        });
+      }
+
+      function render() {
+        const canvas = $("canvas-area");
+        canvas.className = `canvas-area mode-${state.mode}`;
+        ["split", "arch", "state"].forEach((m) => {
+          const btn = $(`mode-${m}`);
+          btn.classList.toggle("active", state.mode === m);
+          btn.setAttribute("aria-selected", String(state.mode === m));
+        });
+
+        document.querySelectorAll("#domain-filters .pill").forEach((pill) => {
+          const active = state.domainFilter === pill.dataset.domain;
+          pill.classList.toggle("active", active);
+          pill.style.color = active ? DOMAINS[pill.dataset.domain].color : "";
+        });
+
+        const { activeNodes, activeEdges, activeRegions, activeStates, filtering } =
+          computeActiveSets();
+
+        NODES.forEach((n) => {
+          const el = $(`node-${n.id}`);
+          const selected =
+            state.selectedNode === n.id ||
+            (state.flowId && activeNodes.has(n.id));
+          const dimmed = filtering && !activeNodes.has(n.id);
+          el.classList.toggle("selected", Boolean(selected));
+          el.classList.toggle("dimmed", dimmed);
+        });
+
+        EDGES.forEach((e) => {
+          const path = $(`edge-${e.id}`);
+          const pill = $(`epill-${e.id}`);
+          const label = $(`elabel-${e.id}`);
+          const hi = filtering && activeEdges.has(e.id);
+          const dim = filtering && !activeEdges.has(e.id);
+          path.classList.toggle("highlighted", hi);
+          path.classList.toggle("dimmed", dim);
+          path.setAttribute("marker-end", hi ? "url(#arrow-hi)" : "url(#arrow)");
+          pill.classList.toggle("highlighted", hi);
+          pill.classList.toggle("dimmed", dim);
+          label.classList.toggle("highlighted", hi);
+          label.classList.toggle("dimmed", dim);
+        });
+
+        STATECHART.forEach((r) => {
+          const card = $(`region-${r.id}`);
+          const hi = filtering && activeRegions.has(r.id);
+          const dim = filtering && !activeRegions.has(r.id);
+          card.classList.toggle("highlighted", hi);
+          card.classList.toggle("dimmed", dim);
+
+          r.states.forEach((st) => {
+            $(`state-${st.id}`).classList.toggle("active", activeStates.has(st.id));
+          });
+          r.transitions.forEach((tr) => {
+            $(`tr-${tr.id}`).classList.toggle("active", activeStates.has(tr.id));
+          });
+        });
+
+        const banner = $("flow-banner");
+        if (state.flowId && FLOWS[state.flowId]) {
+          const flow = FLOWS[state.flowId];
+          const step = flow.steps[state.flowStep];
+          banner.classList.add("visible");
+          $("flow-step-badge").textContent = `Step ${state.flowStep + 1}/${flow.steps.length}`;
+          $("flow-step-text").textContent = step.text;
+        } else {
+          banner.classList.remove("visible");
+        }
+
+        renderInspector();
+      }
+
+      $("mode-split").addEventListener("click", () => {
+        state.mode = "split";
+        render();
+      });
+      $("mode-arch").addEventListener("click", () => {
+        state.mode = "arch";
+        render();
+      });
+      $("mode-state").addEventListener("click", () => {
+        state.mode = "state";
+        render();
+      });
+      $("btn-reset").addEventListener("click", () => {
+        state.domainFilter = null;
+        state.selectedNode = null;
+        state.selectedRegion = null;
+        state.selectedState = null;
+        state.flowId = "";
+        state.flowStep = 0;
+        $("flow-select").value = "";
+        render();
+      });
+      $("flow-select").addEventListener("change", (ev) => {
+        state.flowId = ev.target.value;
+        state.flowStep = 0;
+        state.domainFilter = null;
+        state.selectedNode = null;
+        state.selectedRegion = null;
+        state.selectedState = null;
+        render();
+      });
+      $("flow-prev").addEventListener("click", () => {
+        if (!state.flowId) return;
+        const len = FLOWS[state.flowId].steps.length;
+        state.flowStep = (state.flowStep - 1 + len) % len;
+        render();
+      });
+      $("flow-next").addEventListener("click", () => {
+        if (!state.flowId) return;
+        const len = FLOWS[state.flowId].steps.length;
+        state.flowStep = (state.flowStep + 1) % len;
+        render();
+      });
+      $("flow-exit").addEventListener("click", () => {
+        state.flowId = "";
+        state.flowStep = 0;
+        $("flow-select").value = "";
+        render();
+      });
+
+      initLegend();
+      initArchitectureSvg();
+      initStatechart();
+      render();
+    </script>
+  </body>
+</html>

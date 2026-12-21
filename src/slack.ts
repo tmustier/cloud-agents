@@ -1,0 +1,407 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { isJsonObject } from "./parse";
+
+const SLACK_MAX_DRIFT_SECONDS = 300;
+const SLACK_MAX_CHUNK_CHARS = 3800;
+
+export type SlackEvent =
+  | { readonly kind: "challenge"; readonly challenge: string }
+  | {
+      readonly kind: "message";
+      readonly eventId: string;
+      readonly channel: string;
+      readonly threadTs: string;
+      readonly messageTs: string;
+      readonly user: string;
+      readonly text: string;
+    }
+  | { readonly kind: "ignore" };
+
+export type SlackCommand =
+  | { readonly kind: "fleet" }
+  | { readonly kind: "approvals" }
+  | { readonly kind: "status" }
+  | { readonly kind: "stop"; readonly tree: boolean }
+  | { readonly kind: "message"; readonly text: string; readonly steer: boolean };
+
+export type SlackApprovalAction = {
+  userId: string;
+  action: "allow" | "refuse";
+  key: string;
+  responseUrl?: string;
+  channel?: string;
+  messageTs?: string;
+};
+
+export type SlackBlock = JsonObject;
+
+export type SlackPostResult = {
+  ok: boolean;
+  ts?: string;
+  error?: string;
+};
+
+type SlackPostBody = {
+  channel: string;
+  text: string;
+  thread_ts?: string;
+  blocks?: Array<SlackBlock>;
+};
+
+type SlackInteractionReplyBody = {
+  replace_original: boolean;
+  text: string;
+  blocks?: Array<SlackBlock>;
+};
+
+/**
+ * Verifies Slack's `v0=<hmac-sha256>` signature with a 5-minute replay window and constant-time comparison.
+ */
+export async function verifySlackSignature(input: {
+  signingSecret: string;
+  timestamp: string | null;
+  signature: string | null;
+  rawBody: string;
+  nowSeconds?: number;
+}): Promise<boolean> {
+  if (!input.signingSecret || !input.timestamp || !input.signature) {
+    return false;
+  }
+  const ts = Number(input.timestamp);
+  if (!Number.isFinite(ts)) {
+    return false;
+  }
+  const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
+  if (Math.abs(now - ts) > SLACK_MAX_DRIFT_SECONDS) {
+    return false;
+  }
+  const expected = await signSlackRequest(input.signingSecret, input.timestamp, input.rawBody);
+  return timingSafeEqualStrings(expected, input.signature);
+}
+
+export async function signSlackRequest(
+  signingSecret: string,
+  timestamp: string,
+  rawBody: string,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(signingSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sigBytes = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`v0:${timestamp}:${rawBody}`)),
+  );
+  const hex = [...sigBytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `v0=${hex}`;
+}
+
+function timingSafeEqualStrings(a: string, b: string): boolean {
+  const bytesA = new TextEncoder().encode(a);
+  const bytesB = new TextEncoder().encode(b);
+  if (bytesA.byteLength !== bytesB.byteLength) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < bytesA.byteLength; i++) {
+    diff |= (bytesA[i] ?? 0) ^ (bytesB[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+export function stripBotMention(text: string): string {
+  return text.replace(/^\s*<@[A-Z0-9]+>\s*/i, "").trim();
+}
+
+export function parseSlackEventPayload(payload: unknown): SlackEvent {
+  if (!isJsonObject(payload)) {
+    return { kind: "ignore" };
+  }
+  if (payload["type"] === "url_verification" && typeof payload["challenge"] === "string") {
+    return { kind: "challenge", challenge: payload["challenge"] };
+  }
+  if (payload["type"] !== "event_callback" || !isJsonObject(payload["event"])) {
+    return { kind: "ignore" };
+  }
+  const event = payload["event"];
+  const eventType = event["type"];
+  const isDm = eventType === "message" && event["channel_type"] === "im";
+  const isMention = eventType === "app_mention";
+  if (!isDm && !isMention) {
+    return { kind: "ignore" };
+  }
+  if (event["bot_id"] !== undefined || event["subtype"] !== undefined) {
+    return { kind: "ignore" };
+  }
+  const channel = event["channel"];
+  const messageTs = event["ts"];
+  const user = event["user"];
+  const rawText = event["text"];
+  if (
+    typeof channel !== "string" ||
+    typeof messageTs !== "string" ||
+    typeof user !== "string" ||
+    typeof rawText !== "string"
+  ) {
+    return { kind: "ignore" };
+  }
+  const text = isMention ? stripBotMention(rawText) : rawText.trim();
+  if (text === "") {
+    return { kind: "ignore" };
+  }
+  const threadTs =
+    typeof event["thread_ts"] === "string" && event["thread_ts"] !== ""
+      ? event["thread_ts"]
+      : messageTs;
+  const eventId =
+    typeof payload["event_id"] === "string" && payload["event_id"] !== ""
+      ? payload["event_id"]
+      : messageTs;
+  return { kind: "message", eventId, channel, threadTs, messageTs, user, text };
+}
+
+export function parseSlackCommand(text: string): SlackCommand {
+  const trimmed = text.trim();
+  if (trimmed === "!ls" || trimmed === "!fleet") {
+    return { kind: "fleet" };
+  }
+  if (trimmed === "!approvals") {
+    return { kind: "approvals" };
+  }
+  if (trimmed === "!status") {
+    return { kind: "status" };
+  }
+  if (trimmed === "!stop") {
+    return { kind: "stop", tree: false };
+  }
+  if (trimmed === "!stop --tree") {
+    return { kind: "stop", tree: true };
+  }
+  const steerMatch = /^(?:!steer|steer:)\s+([\s\S]+)$/i.exec(trimmed);
+  if (steerMatch?.[1]) {
+    return { kind: "message", text: steerMatch[1].trim(), steer: true };
+  }
+  return { kind: "message", text: trimmed, steer: false };
+}
+
+export function parseSlackInteractionPayload(rawFormBody: string): SlackApprovalAction | undefined {
+  const params = new URLSearchParams(rawFormBody);
+  const rawPayload = params.get("payload");
+  if (!rawPayload) {
+    return undefined;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawPayload);
+  } catch {
+    return undefined;
+  }
+  if (!isJsonObject(parsed) || parsed["type"] !== "block_actions") {
+    return undefined;
+  }
+  const userObj = parsed["user"];
+  const userId =
+    isJsonObject(userObj) && typeof userObj["id"] === "string" ? userObj["id"] : undefined;
+  const actions = Array.isArray(parsed["actions"]) ? parsed["actions"] : [];
+  const firstAction = actions[0];
+  if (userId === undefined || !isJsonObject(firstAction)) {
+    return undefined;
+  }
+  const actionId = firstAction["action_id"];
+  const value = firstAction["value"];
+  if (
+    (actionId !== "approval_allow" && actionId !== "approval_refuse") ||
+    typeof value !== "string" ||
+    value === ""
+  ) {
+    return undefined;
+  }
+  const channelObj = parsed["channel"];
+  const messageObj = parsed["message"];
+  const result: SlackApprovalAction = {
+    userId,
+    action: actionId === "approval_allow" ? "allow" : "refuse",
+    key: value,
+  };
+  if (typeof parsed["response_url"] === "string" && parsed["response_url"] !== "") {
+    result.responseUrl = parsed["response_url"];
+  }
+  if (isJsonObject(channelObj) && typeof channelObj["id"] === "string") {
+    result.channel = channelObj["id"];
+  }
+  if (isJsonObject(messageObj) && typeof messageObj["ts"] === "string") {
+    result.messageTs = messageObj["ts"];
+  }
+  return result;
+}
+
+export function buildApprovalBlocks(input: {
+  agentName: string;
+  agentId: string;
+  tool: string;
+  argumentsJson: string;
+  key: string;
+}): Array<SlackBlock> {
+  const formattedArgs = formatArgsPreview(input.argumentsJson);
+  const short = input.key.slice(0, 8);
+  return [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*Cloud agent "${input.agentName}" wants to run \`${input.tool}\`*\n\`\`\`\n${formattedArgs}\n\`\`\``,
+      },
+    },
+    {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: `Agent \`${input.agentId}\` · Key \`${short}\``,
+        },
+      ],
+    },
+    {
+      type: "actions",
+      block_id: `approval_${short}`,
+      elements: [
+        {
+          type: "button",
+          text: { type: "plain_text", text: "Approve" },
+          style: "primary",
+          action_id: "approval_allow",
+          value: input.key,
+        },
+        {
+          type: "button",
+          text: { type: "plain_text", text: "Refuse" },
+          style: "danger",
+          action_id: "approval_refuse",
+          value: input.key,
+        },
+      ],
+    },
+  ];
+}
+
+export function buildApprovalResolvedBlocks(input: {
+  agentName: string;
+  tool: string;
+  argumentsJson: string;
+  allow: boolean;
+  actor: string;
+  reason?: string;
+}): Array<SlackBlock> {
+  const formattedArgs = formatArgsPreview(input.argumentsJson);
+  const verdict = input.allow ? "Approved" : "Refused";
+  const reasonSuffix = input.reason ? ` (${input.reason})` : "";
+  return [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*Cloud agent "${input.agentName}" — \`${input.tool}\`*\n\`\`\`\n${formattedArgs}\n\`\`\``,
+      },
+    },
+    {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: `*${verdict}* by <@${input.actor}>${reasonSuffix}`,
+        },
+      ],
+    },
+  ];
+}
+
+export function chunkSlackText(text: string, maxChars = SLACK_MAX_CHUNK_CHARS): Array<string> {
+  const trimmed = text.trim();
+  if (trimmed === "") {
+    return ["(empty response)"];
+  }
+  const chunks: Array<string> = [];
+  let remaining = trimmed;
+  while (remaining.length > maxChars) {
+    let split = remaining.lastIndexOf("\n", maxChars);
+    if (split < Math.floor(maxChars * 0.5)) {
+      split = maxChars;
+    }
+    chunks.push(remaining.slice(0, split));
+    remaining = remaining.slice(split).replace(/^\n+/, "");
+  }
+  if (remaining.length > 0) {
+    chunks.push(remaining);
+  }
+  return chunks;
+}
+
+export async function slackPostMessage(input: {
+  botToken: string;
+  channel: string;
+  text: string;
+  threadTs?: string;
+  blocks?: Array<SlackBlock>;
+}): Promise<SlackPostResult> {
+  const body: SlackPostBody = {
+    channel: input.channel,
+    text: input.text,
+  };
+  if (input.threadTs !== undefined) {
+    body.thread_ts = input.threadTs;
+  }
+  if (input.blocks !== undefined) {
+    body.blocks = input.blocks;
+  }
+  const response = await fetch("https://slack.com/api/chat.postMessage", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${input.botToken}`,
+      "content-type": "application/json; charset=utf-8",
+    },
+    body: JSON.stringify(body),
+  });
+  const parsed: unknown = await response.json();
+  if (!isJsonObject(parsed)) {
+    return { ok: false, error: `HTTP ${response.status}` };
+  }
+  const result: SlackPostResult = {
+    ok: parsed["ok"] === true,
+  };
+  if (typeof parsed["ts"] === "string") {
+    result.ts = parsed["ts"];
+  }
+  if (typeof parsed["error"] === "string") {
+    result.error = parsed["error"];
+  }
+  return result;
+}
+
+export async function slackRespondToInteraction(input: {
+  responseUrl: string;
+  text: string;
+  blocks?: Array<SlackBlock>;
+}): Promise<void> {
+  const body: SlackInteractionReplyBody = {
+    replace_original: true,
+    text: input.text,
+  };
+  if (input.blocks !== undefined) {
+    body.blocks = input.blocks;
+  }
+  await fetch(input.responseUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json; charset=utf-8" },
+    body: JSON.stringify(body),
+  });
+}
+
+function formatArgsPreview(argumentsJson: string): string {
+  try {
+    return JSON.stringify(JSON.parse(argumentsJson), null, 2).slice(0, 2400);
+  } catch {
+    return argumentsJson.slice(0, 2400);
+  }
+}

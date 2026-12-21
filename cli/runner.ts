@@ -1,0 +1,288 @@
+import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { hostname } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  decodeRunnerDataFrame,
+  encodeRunnerDataFrame,
+  parseRunnerControlMessage,
+} from "../src/runner-protocol.ts";
+
+// agent-default (not a user rule): 2026-12-09 — heartbeat interval and reconnect backoff caps for the outbound runner daemon.
+const PING_INTERVAL_MS = 25_000;
+const INITIAL_BACKOFF_MS = 1000;
+const MAX_BACKOFF_MS = 30_000;
+
+export type StartRunnerOptions = {
+  workerUrl: string;
+  runnerId: string;
+  token: string;
+  cwd: string;
+};
+
+/**
+ * Resolves the prebuilt native `pi-env` daemon binary shipped with `@earendil-works/pi-env` for this OS/arch.
+ */
+export function resolveLocalPiEnvBinary(): string {
+  const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-env"));
+  const pkgDir = join(dirname(entry), "..");
+  const platform =
+    process.platform === "darwin"
+      ? "darwin"
+      : process.platform === "linux"
+        ? "linux"
+        : process.platform === "win32"
+          ? "windows"
+          : process.platform;
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  const exe = platform === "windows" ? "pi-env.exe" : "pi-env";
+  const candidate = join(pkgDir, "bin", `pi-env-${platform}-${arch}`, exe);
+  if (!existsSync(candidate)) {
+    throw new Error(`No prebuilt pi-env binary found at ${candidate}`);
+  }
+  return candidate;
+}
+
+function detectCapabilities(): Array<string> {
+  const caps = ["pi-env"];
+  try {
+    execFileSync("which", ["rex"], { stdio: "ignore" });
+    caps.push("rex");
+  } catch {
+    // rex is optional on non-Rex hosts.
+  }
+  return caps;
+}
+
+function toWebSocketUrl(httpUrl: string, runnerId: string): string {
+  const url = new URL(httpUrl);
+  url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
+  url.pathname = `/runners/${encodeURIComponent(runnerId)}/connect`;
+  url.search = "";
+  return url.toString();
+}
+
+/**
+ * Runs a long-lived outbound runner daemon that connects to the Worker's `Runner` Durable Object,
+ * multiplexes `pi-env serve` child processes per session, and reconnects automatically with backoff.
+ */
+export async function runOutboundRunner(options: StartRunnerOptions): Promise<void> {
+  const piEnvBin = resolveLocalPiEnvBinary();
+  const capabilities = detectCapabilities();
+  const wsUrl = toWebSocketUrl(options.workerUrl, options.runnerId);
+  let stopping = false;
+  let activeWs: WebSocket | undefined;
+  let backoffMs = INITIAL_BACKOFF_MS;
+
+  const stop = () => {
+    stopping = true;
+    activeWs?.close(1000, "runner shutting down");
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+
+  console.log(
+    `[runner:${options.runnerId}] starting (cwd=${options.cwd}, capabilities=${capabilities.join(",")})`,
+  );
+
+  while (!stopping) {
+    const connected = await connectOnce({
+      wsUrl,
+      piEnvBin,
+      capabilities,
+      options,
+      onSocket: (ws) => {
+        activeWs = ws;
+      },
+    });
+    activeWs = undefined;
+    if (stopping) {
+      return;
+    }
+    if (connected) {
+      backoffMs = INITIAL_BACKOFF_MS;
+    }
+    console.log(`[runner:${options.runnerId}] reconnecting in ${backoffMs}ms...`);
+    await sleep(backoffMs);
+    backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+  }
+}
+
+async function connectOnce(input: {
+  wsUrl: string;
+  piEnvBin: string;
+  capabilities: Array<string>;
+  options: StartRunnerOptions;
+  onSocket: (ws: WebSocket) => void;
+}): Promise<boolean> {
+  const sessions = new Map<string, ChildProcess>();
+  let wasOpen = false;
+
+  const cleanupSessions = () => {
+    for (const child of sessions.values()) {
+      child.kill();
+    }
+    sessions.clear();
+  };
+
+  return new Promise<boolean>((resolve) => {
+    const ws = openAuthenticatedWebSocket(input.wsUrl, input.options.token);
+    ws.binaryType = "arraybuffer";
+    input.onSocket(ws);
+
+    let pingTimer: ReturnType<typeof setInterval> | undefined;
+    let settled = false;
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (pingTimer !== undefined) {
+        clearInterval(pingTimer);
+      }
+      cleanupSessions();
+      resolve(wasOpen);
+    };
+
+    ws.addEventListener("open", () => {
+      wasOpen = true;
+      console.log(`[runner:${input.options.runnerId}] connected to ${input.wsUrl}`);
+      ws.send(
+        JSON.stringify({
+          type: "hello",
+          hostname: hostname(),
+          platform: `${process.platform}-${process.arch}`,
+          cwd: input.options.cwd,
+          capabilities: input.capabilities,
+        }),
+      );
+      pingTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+        }
+      }, PING_INTERVAL_MS);
+    });
+
+    ws.addEventListener("message", (event) => {
+      if (typeof event.data === "string") {
+        const msg = parseRunnerControlMessage(event.data);
+        if (msg === undefined) {
+          return;
+        }
+        if (msg.type === "open") {
+          const cwd = msg.cwd ?? input.options.cwd;
+          const child = spawn(input.piEnvBin, ["serve", "--token", msg.token], {
+            cwd,
+            stdio: ["pipe", "pipe", "pipe"],
+            env: process.env,
+          });
+          sessions.set(msg.sessionId, child);
+          ws.send(JSON.stringify({ type: "opened", sessionId: msg.sessionId }));
+
+          child.stdout?.on("data", (chunk: Buffer) => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(encodeRunnerDataFrame(msg.sessionId, new Uint8Array(chunk)));
+            }
+          });
+          child.stderr?.on("data", (chunk: Buffer) => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: "log",
+                  sessionId: msg.sessionId,
+                  line: chunk.toString("utf8"),
+                }),
+              );
+            }
+          });
+          child.on("close", (code) => {
+            sessions.delete(msg.sessionId);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: "close",
+                  sessionId: msg.sessionId,
+                  reason: `pi-env exited (${code ?? "signal"})`,
+                }),
+              );
+            }
+          });
+          child.on("error", (err) => {
+            sessions.delete(msg.sessionId);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: "close",
+                  sessionId: msg.sessionId,
+                  reason: `pi-env error: ${err.message}`,
+                }),
+              );
+            }
+          });
+          return;
+        }
+        if (msg.type === "close") {
+          const child = sessions.get(msg.sessionId);
+          if (child !== undefined) {
+            sessions.delete(msg.sessionId);
+            child.kill();
+          }
+          return;
+        }
+        return;
+      }
+
+      const bytes = toUint8Array(event.data);
+      if (bytes !== undefined) {
+        const decoded = decodeRunnerDataFrame(bytes);
+        if (decoded === undefined) {
+          return;
+        }
+        const child = sessions.get(decoded.sessionId);
+        if (child?.stdin && !child.stdin.destroyed) {
+          child.stdin.write(decoded.payload);
+        }
+      }
+    });
+
+    ws.addEventListener("close", (event) => {
+      console.log(
+        `[runner:${input.options.runnerId}] disconnected (${event.code}${event.reason ? `: ${event.reason}` : ""})`,
+      );
+      finish();
+    });
+
+    ws.addEventListener("error", () => {
+      finish();
+    });
+  });
+}
+
+function openAuthenticatedWebSocket(url: string, token: string): WebSocket {
+  const init = {
+    headers: { authorization: `Bearer ${token}` },
+  };
+  // Node 22+ undici WebSocket accepts `{ headers }` as the second constructor argument (shadowed by workers-types).
+  const constructed: unknown = Reflect.construct(WebSocket, [url, init]);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Reflect.construct(WebSocket, ...) returns a WebSocket instance.
+  return constructed as WebSocket;
+}
+
+function toUint8Array(value: unknown): Uint8Array | undefined {
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice();
+  }
+  if (Object.prototype.toString.call(value) === "[object ArrayBuffer]") {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Object.prototype.toString verified ArrayBuffer tag.
+    return new Uint8Array(value as ArrayBuffer);
+  }
+  return undefined;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}

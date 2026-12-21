@@ -1,0 +1,148 @@
+# cloud-agents
+
+Durable Pi agents on Cloudflare. Start as many as you like from the command line. Each one keeps working when your Mac is closed, and each has its own Linux sandbox for running code.
+
+## How it works
+
+- **Each agent is a Durable Object** (`src/agent.ts`) running [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable) through the Agents SDK's `PiHarness`. The transcript, tool calls and queued messages are stored in the object's SQLite before anything happens, so an agent survives restarts and evictions and carries on where it stopped. Agents scale out because each one is its own object.
+- **Each agent owns a persistent sandbox container** (`src/sandbox.ts`, image in `container/Dockerfile`). It starts the first time the agent uses a tool. pi-durable's `read`, `write`, `edit` and `bash` tools act inside it through the pi-env daemon, which runs over the container's stdio. The model, the transcript and every credential stay in the Worker. An idle sandbox stops after 30 minutes. Whenever a run finishes idle or the sandbox stops, `/workspace` is backed up to R2 (`workspaces/<owner>/<agentId>/workspace.tar.zst`) and a Cloudflare container snapshot (`snapshotContainer`) is saved as a fast path; the next start restores the snapshot (or falls back to R2 automatically on image upgrades or expired snapshots).
+- **Credentials live in one place.** `Control` (`src/control.ts`) is a single Durable Object holding the owner's provider credentials and the list of agents. Agents ask it for a credential when they call a model. Anthropic OAuth tokens are refreshed there, one at a time, so concurrent agents never spend the same refresh token twice.
+- **GitHub, egress logging and domain allowlists without tokens in the sandbox.** Every outbound HTTP and HTTPS request from a sandbox is intercepted by the stateless `Egress` entrypoint (`src/egress.ts`), logged to Workers Observability and Control SQLite (`egress_logs`, queryable via `cloud-agents egress`), and checked against an optional per-agent `allowedDomains` policy (`--allow-domain` / `--no-internet`, enforced with `enableInternet: false` so raw sockets are also blocked). For `github.com` and `api.github.com` over HTTPS, `Egress` adds the owner's GitHub token so `git` and `gh` work without the token ever entering the sandbox.
+- **Swappable outbound Mac/Rex runner backend** (`src/runner.ts`, `src/runner-env.ts`, `cli/runner.ts`). Each user can pair local machines (`cloud-agents runners add mac --save && cloud-agents runner start mac`). The runner daemon opens a single outbound WebSocket to an isolated `Runner` Durable Object (`<owner>:<runnerId>`) using WebSocket Hibernation and epoch fencing, and multiplexes `pi-env serve` sessions over it. Starting an agent with `--target runner:mac` swaps its `ExecutionEnv` from a Linux container to the paired Mac (including local files and `rex`), with zero inbound ports.
+- **Multi-user auth and per-owner Control isolation** (`src/directory.ts`, `src/auth.ts`, `src/control.ts`). A lightweight `Directory` DO stores users, SHA-256 hashed bearer tokens, runner tokens, Slack user/thread routing, and short-lived OAuth callback state routing. Every user gets their own isolated `Control` DO (the primary owner stays on `"control"` for zero-downtime compatibility; additional users get `"owner:<id>"`), isolating credentials, OAuth grants, agents, approvals, files, runners and egress logs.
+- **Connectors over MCP** (`src/connectors.ts`, `src/connector-policy.ts`, `src/egress.ts`). Control owns OAuth sign-in callbacks, token storage, explicit OAuth 2.1 refresh (rediscovering AS metadata and deduplicating concurrent refreshes against rotating refresh tokens), and tool catalog discovery for Linear, Notion, Granola, Monaco and Superhuman. Each agent connects lazily to MCP servers through the stateless `Egress` entrypoint, which injects the bearer or OAuth token only for the connector's exact origin so credentials never enter the agent and tool calls do not bottleneck on Control. Tools are deferred, so an agent loads only the ones it needs with `tool_search`. Linear, Notion, Granola and Monaco are read-only. Superhuman can read and draft freely; sending and anything else that reaches other people waits for approval; account administration is not offered.
+- **Approvals** (`src/approvals.ts`). A `beforeTool` hook in the harness parks a gated call until the owner approves or refuses those exact arguments, or a day passes (then it is refused). Each approval records `owner` and `requester`, tracks signal delivery so retries or wakes never strand a decision, is sent to the owner in Slack when a Slack bot is configured, and is listed by `cloud-agents approvals`.
+- **Unified delivery, multi-agent orchestration and fleet view** (`src/protocol.ts`, `src/agent.ts`, `src/control.ts`). Every message (user, peer agent, child result, schedule, webhook) enters through `Agent.deliver()` with `author`, `source`, `owner` and `requester` provenance recorded in the transcript. Agents can start child agents (`agent_start`, returning immediately with async completion wakeups or `wait: true` parked on a durable signal), message peers (`agent_send`), stop subtrees (`agent_stop` / `cloud-agents stop --tree`), and inspect the fleet tree (`agents_list` / `cloud-agents ls`) from Control without waking idle agents. Task-derived request IDs prevent duplicate spawns or sends on replay.
+- **File hand-offs through R2** (`send_file`, `read_file_ref`, `cloud-agents files`, `cloud-agents download`). Agents upload sandbox files or inline content to the `cloud-agents-files` R2 bucket, receiving durable file IDs they can pass to other agents or download from the CLI.
+- **Slack front end and approval buttons** (`src/slack.ts`, `slack-app-manifest.yaml`). `POST /slack/events` and `POST /slack/interactions` verify Slack HMAC signatures and accept DMs, `@mentions`, thread replies, `!ls`, `!approvals`, `!status`, `!stop [--tree]`, and `!steer` from users whose Slack ID is linked with `cloud-agents users add --slack`. Each Slack thread binds to one agent in Control, replies post back into that thread when a run finishes, and approvals render Block Kit cards with **Approve** / **Refuse** buttons.
+- **Knowledge base** (`container/kb`, `scripts/publish-kb.sh`, `scripts/install-kb-publisher.sh`). A snapshot of the searchable part of a knowledge base repository (`KB_REPO_DIR`) sits in R2. Each sandbox streams it in when it starts, with no network or credential inside the sandbox, so `kb find` and `kb show` work in bash. `publish-kb.sh` checks `origin/main` and uploads only when the revision advances; `install-kb-publisher.sh` installs an hourly macOS LaunchAgent (`<LAUNCHD_LABEL_PREFIX>.cloud-agents-publish-kb`) to keep it current automatically. Images and recordings (`kb media`) are not included.
+- **Owners from the start.** Every agent, credential, file, egress log, approval and runner is isolated inside its owner's `Control` DO (`control` for the primary owner, `owner:<id>` for team members). Add users with `cloud-agents users add` and issue per-user tokens with `cloud-agents tokens create`.
+
+## Use it
+
+```sh
+npm install
+node cli/cloud-agents.ts config https://cloud-agents.<your-subdomain>.workers.dev <API_TOKEN>
+
+node cli/cloud-agents.ts start --wait "Clone <owner>/<repo> and count its files"
+node cli/cloud-agents.ts ls
+node cli/cloud-agents.ts status <id>
+node cli/cloud-agents.ts log <id>
+node cli/cloud-agents.ts send --wait <id> "Now do the same for works/"
+node cli/cloud-agents.ts send --steer <id> "Stop after the count; no summary"
+node cli/cloud-agents.ts abort <id>
+```
+
+`--model provider/model` picks the model. The default is `anthropic/claude-opus-5-5` on the owner's Claude subscription. `opencode-go/...` and `openrouter/...` also work once their credentials are uploaded.
+
+## Connectors
+
+```sh
+cloud-agents connectors                     # state and tool counts
+cloud-agents connector-tools                # exactly what agents are offered
+cloud-agents connect notion                 # OAuth: prints a sign-in link
+cloud-agents connect linear --key-cmd "<command that prints your Linear API key>"
+cloud-agents connect monaco --key-cmd "security find-generic-password -s pi-mcp-monaco-token -w"
+cloud-agents connect superhuman             # OAuth
+```
+
+`cloud-agents disconnect <id>` removes a connector with its sign-in tokens and stored key. There is no Slack connector; approvals wait for `cloud-agents approvals` / `approve` / `refuse` unless a Slack bot and a user Slack ID are configured.
+
+## Approvals
+
+```sh
+cloud-agents approvals                      # calls waiting, with their exact arguments
+cloud-agents approve <key>                  # a key prefix is enough
+cloud-agents refuse <key> "reason"          # the agent sees the reason
+```
+
+## Slack front end
+
+Create a Slack app from `slack-app-manifest.yaml` (replace `YOUR-SUBDOMAIN` in its `/slack/events` and `/slack/interactions` URLs with your workers.dev subdomain), install it to the workspace, then upload the Bot User OAuth Token and Signing Secret once (no redeploy needed):
+
+```sh
+node cli/cloud-agents.ts slack-config --bot-token xoxb-... --signing-secret ...
+```
+
+## Knowledge base
+
+```sh
+scripts/publish-kb.sh                       # publish origin/main of KB_REPO_DIR to R2 (no-op if unchanged)
+scripts/publish-kb.sh --force               # force republish
+scripts/install-kb-publisher.sh             # install hourly macOS LaunchAgent
+```
+
+Sandboxes started after a publish get the new snapshot; `/opt/kb/REVISION` says which.
+
+The cloud has its own OAuth grants, separate from Pi's on the Mac. To add a connector, add it to `CONNECTORS` in `src/connectors.ts`, deploy and connect it.
+
+## Credentials
+
+The cloud agents need their own Anthropic sign-in. Anthropic refresh tokens rotate, so sharing Pi's token on the Mac would sign one side out.
+
+```sh
+cd ~/.config/cloud-agents
+npx @earendil-works/pi-ai@1.8.0 login anthropic     # choose "Copy code login"; writes ./auth.json
+node ~/projects/cloud-agents/cli/cloud-agents.ts creds push anthropic
+node ~/projects/cloud-agents/cli/cloud-agents.ts creds github    # from `gh auth token`
+node ~/projects/cloud-agents/cli/cloud-agents.ts creds           # lists providers, never secrets
+```
+
+## Multi-user & paired runners
+
+```sh
+cloud-agents whoami
+cloud-agents users add alice --name "Alice" --slack U01234567
+cloud-agents tokens create --owner alice --label laptop
+
+cloud-agents runners add mac --cwd ~/projects --save
+cloud-agents runner start mac                     # or scripts/install-mac-runner.sh mac ~/projects
+cloud-agents start --target runner:mac --wait "Check git status across ~/projects"
+
+cloud-agents start --allow-domain github.com --allow-domain api.github.com --wait "Check GitHub access"
+cloud-agents egress                               # inspect allowed/blocked sandbox egress
+```
+
+## Checks and tests
+
+```sh
+npm run check                                   # cf workers types + Vite+ fmt, type-aware oxlint, tsc
+npm run check:specs                             # model-check TLA+ state machines in specs/ via everystate
+npm test                                        # fast unit tests (Vitest via Vite+)
+npm run test:e2e                                # deploys a disposable test Worker, runs real agents, deletes it
+```
+
+The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.json` and the GitHub token from `gh auth token`. Set `LINEAR_API_KEY` to include the Linear connector test; without it that test is skipped. It deletes the test Worker and its sandbox images afterwards.
+
+## Settings
+
+Copy `.env.example` to `.env` (untracked) and fill it in. `CLOUDFLARE_ACCOUNT_ID` and `CLOUD_AGENTS_OWNER` are required: deploys refuse to run without them, and the e2e test reads them to find the account and its workers.dev subdomain. `KB_REPO_DIR`, `LAUNCHD_LABEL_PREFIX` and `LINEAR_API_KEY` are optional.
+
+## Deploy
+
+Docker must be running, because the sandbox image is built locally.
+
+With Colima on Apple silicon, start it with `--vz-rosetta`, because the image is amd64 and package installs crash under plain emulation. Also set `docker.features.containerd-snapshotter: false` in `~/.colima/default/colima.yaml`. The containerd image store does not retry a layer upload whose connection drops ([moby/moby#48214](https://github.com/moby/moby/issues/48214)), so one reset fails the whole deploy. The classic store retries each layer.
+
+```sh
+npm run deploy                                  # scripts/deploy.sh: copies the pi-env daemon into container/, then cf deploy
+printf '%s' "$TOKEN" | npx wrangler secret put API_TOKEN --name cloud-agents
+```
+
+Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and deployed with the Cloudflare CLI (`cf`). Set `CLOUD_AGENTS_WORKER` to deploy an isolated test copy without touching production. `cf` keeps its own sign-in; `scripts/deploy.sh` passes it Wrangler's sign-in instead, so both tools use the same account. The config pins the account ID, so a deploy elsewhere fails. Durable Objects are reached through typed `exports` from `cloudflare:workers`, not bindings.
+
+For local development, put `API_TOKEN=...` in `.dev.vars` and run `npx cf dev`. Containers run in local Docker.
+
+## Defaults the user did not set
+
+These are marked `agent-default` in the code and are free to change: 30-minute sandbox idle timeout, `standard-2` sandboxes (1 vCPU, 6 GiB), a one-day approval wait, the Superhuman free and blocked tool lists, 2-minute daemon connection idle, 5 model retries, 200 tool rounds per run, 25-second longest wait per request, and medium thinking.
+
+## Interactive architecture & statechart
+
+Open [docs/architecture.html](docs/architecture.html) in a browser to explore the interactive boxes-and-lines system map and linked statechart across all Durable Objects, stateless `Egress`, sandboxes, outbound Mac/Rex runners, and TLA+ specs.
+
+- Sign-in and per-user credentials for a team version.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

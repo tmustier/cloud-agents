@@ -1,0 +1,186 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  buildApprovalBlocks,
+  buildApprovalResolvedBlocks,
+  chunkSlackText,
+  parseSlackCommand,
+  parseSlackEventPayload,
+  parseSlackInteractionPayload,
+  signSlackRequest,
+  stripBotMention,
+  verifySlackSignature,
+} from "../src/slack";
+
+const OWNER_SLACK_ID = "U0OWNER01";
+
+describe("slack helpers", () => {
+  it("signs and verifies Slack requests with replay protection", async () => {
+    const secret = "test-signing-secret";
+    const body = JSON.stringify({ type: "url_verification", challenge: "abc123" });
+    const now = 1_765_313_000;
+    const ts = String(now);
+    const sig = await signSlackRequest(secret, ts, body);
+
+    expect(
+      await verifySlackSignature({
+        signingSecret: secret,
+        timestamp: ts,
+        signature: sig,
+        rawBody: body,
+        nowSeconds: now,
+      }),
+    ).toBe(true);
+
+    expect(
+      await verifySlackSignature({
+        signingSecret: secret,
+        timestamp: ts,
+        signature: `${sig.slice(0, -1)}0`,
+        rawBody: body,
+        nowSeconds: now,
+      }),
+    ).toBe(false);
+
+    expect(
+      await verifySlackSignature({
+        signingSecret: secret,
+        timestamp: String(now - 301),
+        signature: await signSlackRequest(secret, String(now - 301), body),
+        rawBody: body,
+        nowSeconds: now,
+      }),
+    ).toBe(false);
+  });
+
+  it("parses url_verification, DMs, mentions, and ignores bots", () => {
+    expect(parseSlackEventPayload({ type: "url_verification", challenge: "xyz" })).toEqual({
+      kind: "challenge",
+      challenge: "xyz",
+    });
+
+    expect(
+      parseSlackEventPayload({
+        type: "event_callback",
+        event_id: "Ev123",
+        event: {
+          type: "app_mention",
+          channel: "C123",
+          ts: "1700.001",
+          user: OWNER_SLACK_ID,
+          text: "<@U999BOT>   Check Linear issues",
+        },
+      }),
+    ).toEqual({
+      kind: "message",
+      eventId: "Ev123",
+      channel: "C123",
+      threadTs: "1700.001",
+      messageTs: "1700.001",
+      user: OWNER_SLACK_ID,
+      text: "Check Linear issues",
+    });
+
+    expect(
+      parseSlackEventPayload({
+        type: "event_callback",
+        event: {
+          type: "message",
+          channel_type: "im",
+          channel: "D123",
+          ts: "1700.002",
+          thread_ts: "1700.001",
+          user: OWNER_SLACK_ID,
+          text: "Follow up",
+        },
+      }),
+    ).toMatchObject({ kind: "message", threadTs: "1700.001", messageTs: "1700.002" });
+
+    expect(
+      parseSlackEventPayload({
+        type: "event_callback",
+        event: {
+          type: "message",
+          channel_type: "im",
+          bot_id: "B123",
+          channel: "D123",
+          ts: "1700.003",
+          text: "bot echo",
+        },
+      }),
+    ).toEqual({ kind: "ignore" });
+
+    expect(stripBotMention("<@U0123ABC> hello")).toBe("hello");
+  });
+
+  it("parses Slack slash-like commands and steer prefixes", () => {
+    expect(parseSlackCommand("!ls")).toEqual({ kind: "fleet" });
+    expect(parseSlackCommand("!fleet")).toEqual({ kind: "fleet" });
+    expect(parseSlackCommand("!approvals")).toEqual({ kind: "approvals" });
+    expect(parseSlackCommand("!status")).toEqual({ kind: "status" });
+    expect(parseSlackCommand("!stop")).toEqual({ kind: "stop", tree: false });
+    expect(parseSlackCommand("!stop --tree")).toEqual({ kind: "stop", tree: true });
+    expect(parseSlackCommand("!steer stop after step 1")).toEqual({
+      kind: "message",
+      text: "stop after step 1",
+      steer: true,
+    });
+    expect(parseSlackCommand("steer: change plan")).toEqual({
+      kind: "message",
+      text: "change plan",
+      steer: true,
+    });
+    expect(parseSlackCommand("Draft the reply")).toEqual({
+      kind: "message",
+      text: "Draft the reply",
+      steer: false,
+    });
+  });
+
+  it("parses approval button interactions and builds Block Kit cards", () => {
+    const payload = JSON.stringify({
+      type: "block_actions",
+      user: { id: OWNER_SLACK_ID },
+      response_url: "https://hooks.slack.com/actions/T1/123",
+      channel: { id: "D123" },
+      message: { ts: "1700.1" },
+      actions: [{ action_id: "approval_allow", value: "deadbeef1234" }],
+    });
+    const parsed = parseSlackInteractionPayload(`payload=${encodeURIComponent(payload)}`);
+    expect(parsed).toEqual({
+      userId: OWNER_SLACK_ID,
+      action: "allow",
+      key: "deadbeef1234",
+      responseUrl: "https://hooks.slack.com/actions/T1/123",
+      channel: "D123",
+      messageTs: "1700.1",
+    });
+
+    const blocks = buildApprovalBlocks({
+      agentName: "inbox-helper",
+      agentId: "agent-1",
+      tool: "superhuman__send_draft",
+      argumentsJson: '{"draft_id":"d1"}',
+      key: "deadbeef12345678",
+    });
+    expect(blocks).toHaveLength(3);
+    expect(blocks[2]?.["type"]).toBe("actions");
+
+    const resolved = buildApprovalResolvedBlocks({
+      agentName: "inbox-helper",
+      tool: "superhuman__send_draft",
+      argumentsJson: '{"draft_id":"d1"}',
+      allow: true,
+      actor: OWNER_SLACK_ID,
+    });
+    expect(resolved).toHaveLength(2);
+    expect(resolved[1]?.["type"]).toBe("context");
+  });
+
+  it("chunks long Slack replies cleanly on newline boundaries", () => {
+    const longText = `${"a".repeat(2500)}\n${"b".repeat(2500)}`;
+    const chunks = chunkSlackText(longText, 3000);
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]).toBe("a".repeat(2500));
+    expect(chunks[1]).toBe("b".repeat(2500));
+  });
+});

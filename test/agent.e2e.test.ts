@@ -1,0 +1,802 @@
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { isJsonObject } from "../src/parse.ts";
+import { signSlackRequest } from "../src/slack.ts";
+
+const OWNER_SLACK_ID = "U0E2EOWNER";
+
+const ROOT = join(import.meta.dirname, "..");
+if (existsSync(join(ROOT, ".env"))) {
+  process.loadEnvFile(join(ROOT, ".env"));
+}
+
+function requiredSetting(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`Set ${name} in .env (see .env.example) to run the e2e test`);
+  }
+  return value;
+}
+
+const ACCOUNT_ID = requiredSetting("CLOUDFLARE_ACCOUNT_ID");
+const OWNER = requiredSetting("CLOUD_AGENTS_OWNER");
+/** Optional: enables the Linear connector test. */
+const LINEAR_API_KEY = process.env["LINEAR_API_KEY"] || undefined;
+
+async function workersSubdomain(cfToken: string): Promise<string> {
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/workers/subdomain`,
+    { headers: { authorization: `Bearer ${cfToken}` } },
+  );
+  const body: unknown = await response.json();
+  const subdomain =
+    isJsonObject(body) && isJsonObject(body["result"]) ? body["result"]["subdomain"] : undefined;
+  if (typeof subdomain !== "string") {
+    throw new Error(`Could not read the account's workers.dev subdomain (${response.status})`);
+  }
+  return subdomain;
+}
+
+function resolveCloudflareToken(): string {
+  const fromEnv = process.env["CLOUDFLARE_API_TOKEN"];
+  if (fromEnv) {
+    return fromEnv;
+  }
+  const raw = execFileSync("npx", ["wrangler", "auth", "token", "--json"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  const parsed: unknown = JSON.parse(raw);
+  if (!isJsonObject(parsed) || typeof parsed["token"] !== "string") {
+    throw new Error("Could not read Wrangler auth token");
+  }
+  return parsed["token"];
+}
+
+function readAnthropicTrialCredential(): JsonObject {
+  const path = join(homedir(), ".config", "cloud-agents", "trial-auth.json");
+  const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+  if (!isJsonObject(parsed) || !isJsonObject(parsed["anthropic"])) {
+    throw new Error(`Missing anthropic credential in ${path}`);
+  }
+  return parsed["anthropic"];
+}
+
+function readLocalKey(command: string, args: Array<string>): string {
+  return execFileSync(command, args, { encoding: "utf8" }).trim();
+}
+
+async function waitUntilStatus(
+  url: string,
+  expectedStatus: number,
+  timeoutMs = 120_000,
+  // agent-default (not a user rule): 2026-12-21. A new workers.dev route can answer once, then
+  // fall back to a 404 page from other edge locations, so require several answers in a row.
+  consecutive = 5,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let streak = 0;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      streak = response.status === expectedStatus ? streak + 1 : 0;
+      if (streak >= consecutive) {
+        return;
+      }
+    } catch {
+      // Newly deployed Workers can briefly fail DNS or TLS handshake before routing converges.
+      streak = 0;
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 2000);
+    });
+  }
+  throw new Error(`${url} did not return ${expectedStatus} within ${timeoutMs}ms`);
+}
+
+/** Deleting the Worker leaves its sandbox images in the registry, so remove them too. */
+function deleteTestImages(workerName: string, cfToken: string): void {
+  const env = { ...process.env, CLOUDFLARE_API_TOKEN: cfToken, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID };
+  const listed: unknown = JSON.parse(
+    execFileSync(
+      "npx",
+      ["wrangler", "containers", "images", "list", "--json", "--filter", `${workerName}-`],
+      { cwd: ROOT, env, encoding: "utf8" },
+    ),
+  );
+  const images = Array.isArray(listed) ? listed.filter(isJsonObject) : [];
+  for (const image of images) {
+    const name = image["name"];
+    const tags = Array.isArray(image["tags"]) ? image["tags"] : [];
+    if (typeof name !== "string" || !name.includes(`${workerName}-`)) {
+      continue;
+    }
+    for (const tag of tags) {
+      if (typeof tag === "string") {
+        execFileSync("npx", ["wrangler", "containers", "images", "delete", `${name}:${tag}`], {
+          cwd: ROOT,
+          env,
+          stdio: "ignore",
+        });
+      }
+    }
+  }
+}
+
+describe("ephemeral deployment e2e", () => {
+  const workerName = `cloud-agents-test-${Date.now().toString(36)}`;
+  let workerUrl = "";
+  const apiToken = randomBytes(24).toString("hex");
+  const secretDir = mkdtempSync(join(tmpdir(), "cloud-agents-e2e-"));
+  const secretsFile = join(secretDir, "secrets.env");
+  let cfToken = "";
+  let deployed = false;
+  const createdFileIds: Array<string> = [];
+  const createdWorkspaceKeys: Array<string> = [];
+
+  async function api(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; json: unknown }> {
+    const headers = new Headers({ authorization: `Bearer ${apiToken}` });
+    const init: RequestInit = { method, headers, signal: AbortSignal.timeout(60_000) };
+    if (body !== undefined) {
+      headers.set("content-type", "application/json");
+      init.body = JSON.stringify(body);
+    }
+    const response = await fetch(`${workerUrl}${path}`, init);
+    const text = await response.text();
+    if (text === "") {
+      return { status: response.status, json: undefined };
+    }
+    try {
+      return { status: response.status, json: JSON.parse(text) };
+    } catch {
+      const title = /<title>([^<]*)<\/title>/i.exec(text)?.[1] ?? text.slice(0, 200);
+      throw new Error(`${method} ${path} returned ${response.status} non-JSON: ${title}`);
+    }
+  }
+
+  async function runAgent(task: string): Promise<{ agentId: string; status: string | undefined }> {
+    const started = await api("POST", "/agents", { task, model: "anthropic/claude-sonnet-5-5" });
+    expect(started.status).toBe(201);
+    if (
+      !isJsonObject(started.json) ||
+      typeof started.json["id"] !== "string" ||
+      typeof started.json["operationId"] !== "string"
+    ) {
+      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
+    }
+    const agentId = started.json["id"];
+    const operationId = started.json["operationId"];
+    const deadline = Date.now() + 300_000;
+    while (Date.now() < deadline) {
+      const wait = await api(
+        "GET",
+        `/agents/${agentId}/wait/${encodeURIComponent(operationId)}?timeout=25000`,
+      );
+      if (wait.status === 202) {
+        continue;
+      }
+      expect(wait.status).toBe(200);
+      const status =
+        isJsonObject(wait.json) && typeof wait.json["status"] === "string"
+          ? wait.json["status"]
+          : undefined;
+      return { agentId, status };
+    }
+    return { agentId, status: undefined };
+  }
+
+  async function transcript(agentId: string): Promise<Array<JsonObject>> {
+    const res = await api("GET", `/agents/${agentId}/transcript`);
+    expect(res.status).toBe(200);
+    return Array.isArray(res.json) ? res.json.filter(isJsonObject) : [];
+  }
+
+  beforeAll(async () => {
+    cfToken = resolveCloudflareToken();
+    workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
+    writeFileSync(secretsFile, `API_TOKEN=${apiToken}\n`, { mode: 0o600 });
+    execFileSync(join(ROOT, "scripts", "deploy.sh"), ["--secrets-file", secretsFile], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        VITEST: "",
+        CLOUD_AGENTS_WORKER: workerName,
+        CLOUDFLARE_API_TOKEN: cfToken,
+        CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+      },
+      stdio: "inherit",
+    });
+    deployed = true;
+    await waitUntilStatus(`${workerUrl}/agents`, 401);
+
+    // Every agent test needs these, so upload them once rather than inside the first test.
+    const anthropic = readAnthropicTrialCredential();
+    const github = readLocalKey("gh", ["auth", "token"]);
+    expect((await api("PUT", "/credentials/anthropic", anthropic)).status).toBe(200);
+    expect((await api("PUT", "/credentials/github", { type: "api_key", key: github })).status).toBe(
+      200,
+    );
+  });
+
+  afterAll(async () => {
+    try {
+      if (deployed) {
+        for (const fileId of createdFileIds) {
+          await api("DELETE", `/files/${fileId}`).catch(() => {});
+        }
+        for (const key of createdWorkspaceKeys) {
+          execFileSync(
+            "npx",
+            ["wrangler", "r2", "object", "delete", `cloud-agents-files/${key}`, "--remote"],
+            { cwd: ROOT, stdio: "ignore" },
+          );
+        }
+        execFileSync(
+          "npx",
+          ["cf", "workers", "delete", workerName, "--delete-containers", "--force"],
+          {
+            cwd: ROOT,
+            env: {
+              ...process.env,
+              CLOUDFLARE_API_TOKEN: cfToken,
+              CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+            },
+            stdio: "inherit",
+          },
+        );
+        await waitUntilStatus(`${workerUrl}/agents`, 404, 30_000);
+        deleteTestImages(workerName, cfToken);
+      }
+    } finally {
+      rmSync(secretDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects unauthenticated requests", async () => {
+    const unauthed = await fetch(`${workerUrl}/agents`);
+    expect(unauthed.status).toBe(401);
+  });
+
+  it("runs a real agent that uses bash in its sandbox", async () => {
+    const { agentId, status } = await runAgent(
+      "Run `cat /etc/hostname > /workspace/host && echo ok` in bash. Reply with the bash output only.",
+    );
+    expect(status).toBe("done");
+    const lines = await transcript(agentId);
+    expect(
+      lines.some(
+        (line) =>
+          line["role"] === "tool call" &&
+          typeof line["text"] === "string" &&
+          line["text"].startsWith("bash"),
+      ),
+    ).toBe(true);
+    expect(
+      lines.some(
+        (line) =>
+          line["role"] === "tool result" &&
+          typeof line["text"] === "string" &&
+          line["text"].trim() === "ok",
+      ),
+    ).toBe(true);
+  });
+
+  it.skipIf(LINEAR_API_KEY === undefined)(
+    "calls Linear through the stateless Egress proxy (needs LINEAR_API_KEY)",
+    async () => {
+      const linear = LINEAR_API_KEY ?? "";
+      const connected = await api("POST", "/connectors/linear", { key: linear });
+      expect(connected.status).toBe(200);
+      expect(isJsonObject(connected.json) ? connected.json["state"] : undefined).toBe("ready");
+
+      const { agentId, status } = await runAgent(
+        "Use tool_search to load Linear tools and list one Linear team key. Reply with the team key only.",
+      );
+      expect(status).toBe("done");
+      const lines = await transcript(agentId);
+      expect(
+        lines.some(
+          (line) =>
+            line["role"] === "tool call" &&
+            typeof line["text"] === "string" &&
+            line["text"].startsWith("linear__"),
+        ),
+      ).toBe(true);
+      const teamsRes = await fetch("https://api.linear.app/graphql", {
+        method: "POST",
+        headers: { authorization: linear, "content-type": "application/json" },
+        body: JSON.stringify({ query: "{ teams { nodes { key } } }" }),
+      });
+      const teamsJson: unknown = await teamsRes.json();
+      const teamKeys =
+        isJsonObject(teamsJson) &&
+        isJsonObject(teamsJson["data"]) &&
+        isJsonObject(teamsJson["data"]["teams"]) &&
+        Array.isArray(teamsJson["data"]["teams"]["nodes"])
+          ? teamsJson["data"]["teams"]["nodes"]
+              .filter(isJsonObject)
+              .map((team) => team["key"])
+              .filter((key): key is string => typeof key === "string")
+          : [];
+      expect(teamKeys.length).toBeGreaterThan(0);
+      const lastText = lines.at(-1)?.["text"];
+      expect(typeof lastText === "string" && teamKeys.some((key) => lastText.includes(key))).toBe(
+        true,
+      );
+      expect((await api("DELETE", "/connectors/linear")).status).toBe(200);
+    },
+  );
+
+  it("spawns a child agent with wait:true, transfers a file through R2, and stops the tree", async () => {
+    const marker = `e2e-artifact-${Date.now().toString(36)}`;
+    const started = await api("POST", "/agents", {
+      name: "parent-e2e",
+      model: "anthropic/claude-sonnet-5-5",
+      task: [
+        `Use agent_start with wait=true, name="child-e2e", model="anthropic/claude-sonnet-5-5",`,
+        `and task="Call send_file with content='${marker}' and name='hello.txt', then reply with ONLY the fileId."`,
+        `Once the child finishes, call read_file_ref on that fileId and reply with the exact file content you read.`,
+      ].join(" "),
+    });
+    expect(started.status).toBe(201);
+    if (
+      !isJsonObject(started.json) ||
+      typeof started.json["id"] !== "string" ||
+      typeof started.json["operationId"] !== "string"
+    ) {
+      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
+    }
+    const parentId = started.json["id"];
+    const operationId = started.json["operationId"];
+
+    let finalStatus: string | undefined;
+    let finalText: string | undefined;
+    const deadline = Date.now() + 300_000;
+    while (Date.now() < deadline) {
+      const wait = await api(
+        "GET",
+        `/agents/${parentId}/wait/${encodeURIComponent(operationId)}?timeout=25000`,
+      );
+      if (wait.status === 202) {
+        continue;
+      }
+      expect(wait.status).toBe(200);
+      if (isJsonObject(wait.json)) {
+        finalStatus = typeof wait.json["status"] === "string" ? wait.json["status"] : undefined;
+        finalText = typeof wait.json["text"] === "string" ? wait.json["text"] : undefined;
+      }
+      break;
+    }
+    expect(finalStatus).toBe("done");
+    expect(finalText?.includes(marker)).toBe(true);
+
+    // Verify fleet tree in Control without waking agents.
+    const fleetRes = await api("GET", "/agents");
+    expect(fleetRes.status).toBe(200);
+    const fleet = Array.isArray(fleetRes.json) ? fleetRes.json.filter(isJsonObject) : [];
+    const child = fleet.find((a) => a["parentId"] === parentId);
+    expect(child).toBeDefined();
+    expect(child?.["requester"]).toBe(parentId);
+    expect(typeof child?.["usageCost"] === "number" && child["usageCost"] > 0).toBe(true);
+
+    // Verify R2 file metadata and raw bytes download.
+    const filesRes = await api("GET", "/files");
+    expect(filesRes.status).toBe(200);
+    const files = Array.isArray(filesRes.json) ? filesRes.json.filter(isJsonObject) : [];
+    const uploaded = files.find((f) => f["name"] === "hello.txt");
+    expect(uploaded).toBeDefined();
+    const fileId = typeof uploaded?.["id"] === "string" ? uploaded["id"] : undefined;
+    expect(fileId).toBeDefined();
+    if (fileId !== undefined) {
+      createdFileIds.push(fileId);
+      const raw = await fetch(`${workerUrl}/files/${fileId}`, {
+        headers: { authorization: `Bearer ${apiToken}` },
+      });
+      expect(raw.status).toBe(200);
+      expect((await raw.text()).trim()).toBe(marker);
+    }
+
+    // Verify tree stop stops both child and parent.
+    const stoppedRes = await api("POST", `/agents/${parentId}/stop`, { tree: true });
+    expect(stoppedRes.status).toBe(200);
+    const stoppedIds =
+      isJsonObject(stoppedRes.json) && Array.isArray(stoppedRes.json["stopped"])
+        ? stoppedRes.json["stopped"]
+        : [];
+    expect(stoppedIds).toContain(parentId);
+    expect(stoppedIds).toContain(child?.["id"]);
+  });
+
+  it("persists /workspace files and git commits across stop-sandbox and container restart", async () => {
+    const marker = `persist-${Date.now().toString(36)}`;
+    const started = await api("POST", "/agents", {
+      name: "persist-e2e",
+      model: "anthropic/claude-sonnet-5-5",
+      task: `In bash, write "${marker}" to /workspace/persist.txt, initialize a git repo at /workspace/repo with a committed file note.txt containing "${marker}", and reply with "written".`,
+    });
+    expect(started.status).toBe(201);
+    if (
+      !isJsonObject(started.json) ||
+      typeof started.json["id"] !== "string" ||
+      typeof started.json["operationId"] !== "string"
+    ) {
+      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
+    }
+    const agentId = started.json["id"];
+    createdWorkspaceKeys.push(`workspaces/${OWNER}/${agentId}/workspace.tar.zst`);
+    const firstOp = started.json["operationId"];
+
+    const waitOp = async (opId: string): Promise<{ status?: string; text?: string }> => {
+      const deadline = Date.now() + 300_000;
+      while (Date.now() < deadline) {
+        const res = await api(
+          "GET",
+          `/agents/${agentId}/wait/${encodeURIComponent(opId)}?timeout=25000`,
+        );
+        if (res.status === 202) {
+          continue;
+        }
+        expect(res.status).toBe(200);
+        if (isJsonObject(res.json)) {
+          return {
+            status: typeof res.json["status"] === "string" ? res.json["status"] : undefined,
+            text: typeof res.json["text"] === "string" ? res.json["text"] : undefined,
+          };
+        }
+        return {};
+      }
+      throw new Error(`Timed out waiting for ${opId}`);
+    };
+
+    expect((await waitOp(firstOp)).status).toBe("done");
+
+    // Stop the sandbox (saves /workspace to R2 + snapshotContainer, then destroys the container).
+    expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
+    const statusAfterStop = await api("GET", `/agents/${agentId}`);
+    expect(statusAfterStop.status).toBe(200);
+    expect(isJsonObject(statusAfterStop.json) ? statusAfterStop.json["sandbox"] : undefined).toBe(
+      false,
+    );
+    expect(
+      isJsonObject(statusAfterStop.json) &&
+        typeof statusAfterStop.json["workspaceSavedAt"] === "number",
+    ).toBe(true);
+
+    // Send a follow-up that boots a fresh container and reads /workspace/persist.txt + git log.
+    const followUp = await api("POST", `/agents/${agentId}/messages`, {
+      text: "In bash, run `cat /workspace/persist.txt && git -C /workspace/repo log -1 --oneline` and reply with the exact output.",
+    });
+    expect(followUp.status).toBe(200);
+    if (!isJsonObject(followUp.json) || typeof followUp.json["operationId"] !== "string") {
+      throw new Error(`Unexpected follow-up response: ${JSON.stringify(followUp.json)}`);
+    }
+    const resumed = await waitOp(followUp.json["operationId"]);
+    expect(resumed.status).toBe("done");
+    expect(resumed.text?.includes(marker)).toBe(true);
+  });
+
+  it("verifies signed Slack Events API and interaction webhooks idempotently", async () => {
+    const signingSecret = `e2e-slack-secret-${Date.now().toString(36)}`;
+    expect(
+      (await api("POST", "/users", { owner: OWNER, slackUserId: OWNER_SLACK_ID })).status,
+    ).toBe(201);
+    expect(
+      (
+        await api("PUT", "/credentials/slack-signing-secret", {
+          type: "api_key",
+          key: signingSecret,
+        })
+      ).status,
+    ).toBe(200);
+
+    // Unsigned event must be rejected.
+    const unsigned = await fetch(`${workerUrl}/slack/events`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "url_verification", challenge: "nope" }),
+    });
+    expect(unsigned.status).toBe(401);
+
+    const postSigned = async (path: string, rawBody: string, contentType: string) => {
+      const ts = String(Math.floor(Date.now() / 1000));
+      const sig = await signSlackRequest(signingSecret, ts, rawBody);
+      return fetch(`${workerUrl}${path}`, {
+        method: "POST",
+        headers: {
+          "content-type": contentType,
+          "x-slack-request-timestamp": ts,
+          "x-slack-signature": sig,
+        },
+        body: rawBody,
+      });
+    };
+
+    // Validly signed url_verification challenge succeeds.
+    const challengeBody = JSON.stringify({ type: "url_verification", challenge: "verify-ok" });
+    const challengeRes = await postSigned("/slack/events", challengeBody, "application/json");
+    expect(challengeRes.status).toBe(200);
+    expect(await challengeRes.json()).toEqual({ challenge: "verify-ok" });
+
+    // Deliver the same DM event twice (simulating a Slack retry); only one agent may be spawned.
+    const threadTs = `${Math.floor(Date.now() / 1000)}.123456`;
+    const dmBody = JSON.stringify({
+      type: "event_callback",
+      event_id: `Ev-${Date.now().toString(36)}`,
+      event: {
+        type: "message",
+        channel_type: "im",
+        channel: "D_E2E_TEST",
+        ts: threadTs,
+        user: OWNER_SLACK_ID,
+        text: "Reply with the single word pong.",
+      },
+    });
+    expect((await postSigned("/slack/events", dmBody, "application/json")).status).toBe(200);
+    expect((await postSigned("/slack/events", dmBody, "application/json")).status).toBe(200);
+
+    let slackAgents: Array<JsonObject> = [];
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      const fleetRes = await api("GET", "/agents");
+      const fleet = Array.isArray(fleetRes.json) ? fleetRes.json.filter(isJsonObject) : [];
+      slackAgents = fleet.filter((a) => a["requestId"] === `slack:D_E2E_TEST:${threadTs}`);
+      if (slackAgents.length > 0) {
+        break;
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 500);
+      });
+    }
+    expect(slackAgents).toHaveLength(1);
+
+    // Unsigned interaction rejected; signed interaction for unknown key returns 409 cleanly.
+    const unsignedAction = await fetch(`${workerUrl}/slack/interactions`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "payload=%7B%7D",
+    });
+    expect(unsignedAction.status).toBe(401);
+
+    const interactionForm = `payload=${encodeURIComponent(
+      JSON.stringify({
+        type: "block_actions",
+        user: { id: OWNER_SLACK_ID },
+        actions: [{ action_id: "approval_allow", value: "nonexistent-key" }],
+      }),
+    )}`;
+    const interactionRes = await postSigned(
+      "/slack/interactions",
+      interactionForm,
+      "application/x-www-form-urlencoded",
+    );
+    expect(interactionRes.status).toBe(409);
+  });
+
+  it("enforces sandbox domain allowlist and logs allowed/blocked egress", async () => {
+    const start = await api("POST", "/agents", {
+      name: "e2e-egress-allowlist",
+      model: "anthropic/claude-sonnet-5-5",
+      allowedDomains: ["example.com"],
+      task: "Run two curl commands in bash: first `curl -sS -o /dev/null -w '%{http_code}' https://example.com` and second `curl -sS -o /dev/null -w '%{http_code}' https://cloudflare.com || true`. Report both HTTP status codes clearly.",
+    });
+    expect(start.status).toBe(201);
+    if (
+      !isJsonObject(start.json) ||
+      typeof start.json["id"] !== "string" ||
+      typeof start.json["operationId"] !== "string"
+    ) {
+      throw new Error(`Unexpected start response: ${JSON.stringify(start.json)}`);
+    }
+    const agentId = start.json["id"];
+    createdWorkspaceKeys.push(`workspaces/${OWNER}/${agentId}/workspace.tar.zst`);
+
+    let settled: { status: string; text?: string } | undefined;
+    const deadline = Date.now() + 180_000;
+    while (Date.now() < deadline) {
+      const wait = await api(
+        "GET",
+        `/agents/${agentId}/wait/${encodeURIComponent(start.json["operationId"])}?timeout=25000`,
+      );
+      if (wait.status === 202) {
+        continue;
+      }
+      expect(wait.status).toBe(200);
+      if (isJsonObject(wait.json) && typeof wait.json["status"] === "string") {
+        settled = {
+          status: wait.json["status"],
+          text: typeof wait.json["text"] === "string" ? wait.json["text"] : undefined,
+        };
+        break;
+      }
+    }
+    expect(settled?.status).toBe("done");
+
+    const egressRes = await api("GET", `/agents/${agentId}/egress`);
+    expect(egressRes.status).toBe(200);
+    const entries = Array.isArray(egressRes.json) ? egressRes.json.filter(isJsonObject) : [];
+    const allowedHit = entries.find((e) => e["host"] === "example.com" && e["allowed"] === true);
+    const blockedHit = entries.find(
+      (e) => e["host"] === "cloudflare.com" && e["allowed"] === false && e["status"] === 403,
+    );
+    expect(allowedHit).toBeDefined();
+    expect(blockedHit).toBeDefined();
+  });
+
+  it("isolates multi-user tenants and revokes user tokens cleanly", async () => {
+    const me = await api("GET", "/whoami");
+    expect(me.status).toBe(200);
+    expect(isJsonObject(me.json) ? me.json["owner"] : undefined).toBe(OWNER);
+    expect(isJsonObject(me.json) ? me.json["role"] : undefined).toBe("admin");
+
+    const createdUser = await api("POST", "/users", {
+      owner: "alice",
+      displayName: "Alice E2E",
+      slackUserId: "U_ALICE_E2E",
+      role: "member",
+    });
+    expect(createdUser.status).toBe(201);
+
+    const createdTok = await api("POST", "/tokens", { owner: "alice", label: "e2e" });
+    expect(createdTok.status).toBe(201);
+    if (
+      !isJsonObject(createdTok.json) ||
+      typeof createdTok.json["token"] !== "string" ||
+      !isJsonObject(createdTok.json["record"]) ||
+      typeof createdTok.json["record"]["id"] !== "string"
+    ) {
+      throw new Error(`Unexpected token response: ${JSON.stringify(createdTok.json)}`);
+    }
+    const aliceToken = createdTok.json["token"];
+    const aliceTokenId = createdTok.json["record"]["id"];
+
+    const apiAsAlice = async (method: string, path: string, body?: unknown) => {
+      const headers = new Headers({ authorization: `Bearer ${aliceToken}` });
+      const init: RequestInit = { method, headers, signal: AbortSignal.timeout(30_000) };
+      if (body !== undefined) {
+        headers.set("content-type", "application/json");
+        init.body = JSON.stringify(body);
+      }
+      const res = await fetch(`${workerUrl}${path}`, init);
+      const text = await res.text();
+      return { status: res.status, json: text === "" ? undefined : JSON.parse(text) };
+    };
+
+    const aliceMe = await apiAsAlice("GET", "/whoami");
+    expect(aliceMe.status).toBe(200);
+    expect(isJsonObject(aliceMe.json) ? aliceMe.json["owner"] : undefined).toBe("alice");
+
+    // Member cannot access admin routes or see the owner's agents/egress.
+    expect((await apiAsAlice("GET", "/users")).status).toBe(403);
+    const aliceAgents = await apiAsAlice("GET", "/agents");
+    expect(aliceAgents.status).toBe(200);
+    expect(Array.isArray(aliceAgents.json) ? aliceAgents.json : null).toEqual([]);
+
+    // Revoking Alice's token immediately cuts off access.
+    expect((await api("DELETE", `/tokens/${aliceTokenId}`)).status).toBe(200);
+    expect((await apiAsAlice("GET", "/whoami")).status).toBe(401);
+
+    expect((await api("DELETE", "/users/alice")).status).toBe(200);
+  });
+
+  it("executes a real agent on an outbound local runner over WebSocket", async () => {
+    const runnerDir = mkdtempSync(join(tmpdir(), "cloud-agents-runner-e2e-"));
+    const marker = `runner-ok-${Date.now().toString(36)}`;
+    writeFileSync(join(runnerDir, "seed.txt"), `${marker}\n`, "utf8");
+
+    const reg = await api("POST", "/runners", {
+      id: "e2e-mac",
+      name: "E2E Local Runner",
+      defaultCwd: runnerDir,
+    });
+    expect(reg.status).toBe(201);
+    if (!isJsonObject(reg.json) || typeof reg.json["token"] !== "string") {
+      throw new Error(`Unexpected runner register response: ${JSON.stringify(reg.json)}`);
+    }
+    const runnerToken = reg.json["token"];
+
+    const daemon = spawn(
+      process.execPath,
+      [
+        join(ROOT, "cli", "cloud-agents.ts"),
+        "runner",
+        "start",
+        "e2e-mac",
+        "--token",
+        runnerToken,
+        "--cwd",
+        runnerDir,
+      ],
+      {
+        cwd: ROOT,
+        env: { ...process.env, CLOUD_AGENTS_URL: workerUrl },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+
+    const daemonLogs: Array<string> = [];
+    daemon.stdout?.on("data", (chunk: Buffer) => daemonLogs.push(chunk.toString("utf8")));
+    daemon.stderr?.on("data", (chunk: Buffer) => daemonLogs.push(chunk.toString("utf8")));
+
+    try {
+      // Wait for runner to report online in Control.
+      const onlineDeadline = Date.now() + 20_000;
+      let online = false;
+      while (Date.now() < onlineDeadline) {
+        const list = await api("GET", "/runners");
+        const rows = Array.isArray(list.json) ? list.json.filter(isJsonObject) : [];
+        const match = rows.find((r) => r["id"] === "e2e-mac" && r["online"] === true);
+        if (match !== undefined) {
+          online = true;
+          break;
+        }
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 500);
+        });
+      }
+      if (!online) {
+        throw new Error(`Runner did not come online. Logs:\n${daemonLogs.join("")}`);
+      }
+      expect(online).toBe(true);
+
+      const start = await api("POST", "/agents", {
+        name: "e2e-runner-agent",
+        model: "anthropic/claude-sonnet-5-5",
+        target: "runner:e2e-mac",
+        cwd: runnerDir,
+        task: `Read seed.txt in your working directory, write "ack:${marker}" to output.txt, and reply with the exact contents of seed.txt.`,
+      });
+      expect(start.status).toBe(201);
+      if (
+        !isJsonObject(start.json) ||
+        typeof start.json["id"] !== "string" ||
+        typeof start.json["operationId"] !== "string"
+      ) {
+        throw new Error(`Unexpected runner agent start: ${JSON.stringify(start.json)}`);
+      }
+      const agentId = start.json["id"];
+
+      let settled: { status: string; text?: string } | undefined;
+      const deadline = Date.now() + 180_000;
+      while (Date.now() < deadline) {
+        const wait = await api(
+          "GET",
+          `/agents/${agentId}/wait/${encodeURIComponent(start.json["operationId"])}?timeout=25000`,
+        );
+        if (wait.status === 202) {
+          continue;
+        }
+        expect(wait.status).toBe(200);
+        if (isJsonObject(wait.json) && typeof wait.json["status"] === "string") {
+          settled = {
+            status: wait.json["status"],
+            text: typeof wait.json["text"] === "string" ? wait.json["text"] : undefined,
+          };
+          break;
+        }
+      }
+      expect(settled?.status).toBe("done");
+      expect(
+        settled?.text?.includes(marker),
+        `Expected marker ${marker} in reply: ${settled?.text ?? "(empty)"}\nDaemon logs:\n${daemonLogs.join("")}`,
+      ).toBe(true);
+      expect(readFileSync(join(runnerDir, "output.txt"), "utf8").includes(`ack:${marker}`)).toBe(
+        true,
+      );
+
+      // Revoking the runner marks it revoked and severs the WebSocket.
+      expect((await api("DELETE", "/runners/e2e-mac")).status).toBe(200);
+    } finally {
+      daemon.kill("SIGTERM");
+      rmSync(runnerDir, { recursive: true, force: true });
+    }
+  });
+});

@@ -1,0 +1,41 @@
+import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { defineConfig } from "vite-plus";
+
+export default defineConfig({
+  plugins: process.env["VITEST"] ? [] : [cloudflare()],
+  fmt: {
+    ignorePatterns: [".cloudflare/**", ".wrangler/**", "container/**", "docs/**"],
+  },
+  lint: {
+    extends: [cloudflareLint],
+    env: cloudflareLint.env,
+    ignorePatterns: [
+      ...cloudflareLint.ignorePatterns,
+      ".cloudflare/**",
+      ".wrangler/**",
+      "container/**",
+      "docs/**",
+    ],
+    overrides: [
+      {
+        files: ["cloudflare.config.ts"],
+        rules: {
+          // cf 1.0 requires a namespace import with `{ type: "cf-worker" }` for the Worker entrypoint.
+          "import/no-namespace": "off",
+        },
+      },
+      {
+        files: ["cli/**/*.ts", "scripts/**/*.mjs"],
+        rules: {
+          "eslint/no-console": "off",
+        },
+      },
+    ],
+    options: { typeAware: true, typeCheck: true },
+  },
+  test: {
+    include: process.env["E2E"] === "1" ? ["test/**/*.e2e.test.ts"] : ["test/**/*.test.ts"],
+    exclude: process.env["E2E"] === "1" ? [] : ["test/**/*.e2e.test.ts"],
+  },
+});

@@ -1,0 +1,1343 @@
+import { DurableObject, exports } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai";
+import type { AssistantMessage, CredentialStore } from "@earendil-works/pi-ai";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import {
+  createRegistry,
+  defineExtension,
+  defineSignal,
+  Harness,
+  LiveDoc,
+  ROOT_CONVERSATION_ID,
+  section,
+} from "@earendil-works/pi-durable";
+import type {
+  EntryRecord,
+  JsonObject,
+  SignalState,
+  TaskId,
+  ToolRegistration,
+  Wake,
+} from "@earendil-works/pi-durable";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
+import { createCodingTools } from "@earendil-works/pi-durable/tools";
+import { obj, opt, str } from "@earendil-works/pi-schema";
+import { PiHarness } from "agents/harness/pi";
+import type { PiSubmitOptions } from "agents/harness/pi";
+import { Lifecycle, LifecycleCapability } from "agents/lifecycle";
+import type { LifecycleJobOutcome } from "agents/lifecycle";
+import { Approval, approvalExtension } from "./approvals";
+import { controlNameForOwner } from "./auth";
+import { ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
+import type { SpawnAgentInput } from "./control";
+import { resolveChildAllowedDomains } from "./egress-policy";
+import { formatError, isJsonObject } from "./parse";
+import {
+  deriveAgentRunState,
+  deriveChildRequestId,
+  deriveChildResultOperationId,
+  deriveSendOperationId,
+  formatChildResultMessage,
+  formatDeliveredMessage,
+  formatFleetTree,
+} from "./protocol";
+import type {
+  AgentFleetReport,
+  AgentRecord,
+  ChildResultPayload,
+  FileRecord,
+  FileRef,
+  MessageEnvelope,
+  ReplyTarget,
+} from "./protocol";
+import { RunnerTarget } from "./runner-env";
+import type { RunnerTargetOptions } from "./runner-env";
+import { formatAgentTarget, parseAgentTarget } from "./runner-protocol";
+import type { AgentTarget } from "./runner-protocol";
+import { SANDBOX_CWD, Sandbox } from "./sandbox";
+import type { WorkspaceSnapshotRecord } from "./sandbox";
+
+export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
+
+// agent-default (not a user rule): 2026-12-09 — max wait when a parent parks on wait:true for a child operation.
+const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-09 — retry delay when delivering a settled child result hits a transient RPC error.
+const REPLY_RETRY_MS = 5000;
+// agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.
+const MAX_INLINE_FILE_CHARS = 32_000;
+
+export const ChildResult = defineSignal({
+  name: "agent.child_result",
+  version: 1,
+  schema: obj({
+    childId: str(),
+    childName: str(),
+    operationId: str(),
+    status: str(),
+    text: opt(str()),
+    reason: opt(str()),
+  }),
+});
+
+export type ModelRef = { provider: string; modelId: string };
+
+export function parseModel(model: string): ModelRef {
+  const slash = model.indexOf("/");
+  if (slash === -1) {
+    return { provider: "anthropic", modelId: model };
+  }
+  return { provider: model.slice(0, slash), modelId: model.slice(slash + 1) };
+}
+
+function buildPreamble(owner: string, target: AgentTarget, cwd?: string): string {
+  const machineParagraph =
+    target.kind === "runner"
+      ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine—including local files, git, and interactive terminal tools like \`rex\` (use \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` for long-running interactive tasks). Be extra careful with local files and never delete or overwrite user work unexpectedly.`
+      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${SANDBOX_CWD}. Files persist while the sandbox stays up and are checkpointed to R2 when idle or stopped, so push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token.
+
+Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The store loads when the sandbox starts, so the first call may wait a minute; \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`;
+  return `You are a cloud agent working for ${owner}. You run on Cloudflare and keep working when nobody is watching, so finish the task end to end and report what you did, what you checked, and anything left open.
+
+${machineParagraph}
+
+Connectors: you can access any MCP connectors your owner has connected (such as Linear, Notion, Granola, Monaco and Superhuman). Their tools are not loaded by default: call tool_search (for example "linear issues" or "superhuman draft") to load the ones you need. Linear, Notion, Granola and Monaco are read-only. In Superhuman you can read and write drafts freely; sending an email and other actions that reach people wait for your owner's approval. The call pauses until they answer, and you get their decision as the tool result. Ask only for what the task needs, and show them the exact text you want to send.
+
+Other agents and files:
+- agents_list shows your owner's fleet tree (status, parent, target, sandbox, spend) without waking other agents.
+- agent_transcript reads any of your owner's agent transcripts (omit id for your own).
+- agent_start starts a child agent (on a cloud sandbox or on a paired \`runner:<id>\`). By default it returns immediately and the child's reply arrives later as a message that wakes you; pass wait=true to park until it finishes and receive the result inline.
+- agent_send messages an existing agent (with optional steer=true or wait=true).
+- agent_stop stops an agent (pass tree=true to stop it and all of its descendants).
+- send_file uploads a file from your execution environment or inline content to R2, returning a fileId and optionally notifying another agent; read_file_ref reads a fileId or saves it locally.
+
+Write plain English. Do not send email, post publicly, or take destructive actions on shared systems without explicit instruction in the task.`;
+}
+
+export type AgentStatus = {
+  id: string;
+  owner?: string;
+  requester?: string;
+  parentId?: string;
+  name?: string;
+  target: string;
+  cwd?: string;
+  busy: boolean;
+  sandbox: boolean;
+  allowedDomains?: Array<string>;
+  workspaceSavedAt?: number;
+  pending: Array<{ operationId: string; status: string }>;
+  runFailure?: { reason: string; detail?: string };
+  usage: { input: number; output: number; cost: number };
+};
+
+export type TranscriptLine = { role: string; text: string };
+
+type PendingReplyRow = {
+  operation_id: string;
+  parent_id: string | null;
+  task_id: string | null;
+  signal_key: string | null;
+  slack_channel: string | null;
+  slack_thread_ts: string | null;
+};
+
+/**
+ * Coalesced Lifecycle capability that reports fleet state to Control and durably delivers settled child replies.
+ */
+class AgentSyncCapability extends LifecycleCapability {
+  readonly #reconcile: () => Promise<boolean>;
+
+  constructor(reconcile: () => Promise<boolean>) {
+    super("cloud-agent-sync");
+    this.#reconcile = reconcile;
+  }
+
+  trigger(): void {
+    const jobs = this.lifecycleServices?.jobs;
+    if (jobs === undefined) {
+      return;
+    }
+    void jobs
+      .push({
+        id: "sync",
+        fn: "sync",
+        time: Date.now(),
+        singleflight: true,
+      })
+      .catch(() => {});
+  }
+
+  override onStart(): void {
+    this.trigger();
+  }
+
+  async onJob(): Promise<LifecycleJobOutcome> {
+    const needsRetry = await this.#reconcile();
+    if (needsRetry) {
+      return { rescheduleAt: Date.now() + REPLY_RETRY_MS };
+    }
+    return undefined;
+  }
+}
+
+/**
+ * One durable cloud agent backed by SQLite storage, PiHarness, a per-agent container sandbox, and stateless Egress
+ * proxies for GitHub and MCP connectors.
+ */
+export class Agent extends DurableObject<Env> {
+  readonly registry = createRegistry();
+  readonly sandbox: Sandbox;
+  readonly connectors: ConnectorProxyPool;
+  readonly harness: PiHarness;
+  readonly sync: AgentSyncCapability;
+  readonly lifecycle: Lifecycle<Env>;
+  #ownerCache: string | undefined;
+  #runnerTarget: RunnerTarget | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    if (ctx.container === undefined) {
+      throw new Error("Agent Durable Object requires a bound container");
+    }
+    this.sandbox = new Sandbox({
+      container: ctx.container,
+      id: ctx.id.toString(),
+      agentId: ctx.id.name ?? ctx.id.toString(),
+      loadOwner: () => this.#owner(),
+      egress: ctx.exports.Egress,
+      kb: env.KB,
+      files: env.FILES,
+      loadWorkspace: () => this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace"),
+      saveWorkspaceRecord: (record) => this.ctx.storage.put("workspace", record),
+      loadAllowedDomains: async () =>
+        (await this.ctx.storage.get<AgentRecord>("record"))?.allowedDomains,
+    });
+    this.connectors = new ConnectorProxyPool(async (connectorId) =>
+      ctx.exports.Egress({
+        props: { owner: await this.#owner(), agentId: this.#selfId(), target: connectorId },
+      }),
+    );
+    this.sync = new AgentSyncCapability(() => this.#reconcile());
+    this.harness = new PiHarness({
+      harness: async ({ storage, context, instrument }) => {
+        this.registry.install(createCodingTools());
+        this.registry.install(createToolSearchExtension());
+        const record = await this.ctx.storage.get<AgentRecord>("record");
+        const owner = record?.owner ?? (await this.#owner());
+        const target = this.#configureTarget(record);
+        const control = this.#controlFor(owner);
+        const catalog = await control.connectorCatalog().catch(() => []);
+        for (const extension of connectorExtensions(catalog, (tool, args) =>
+          this.connectors.call(tool.connector, tool.name, args, { retryable: tool.read }),
+        )) {
+          this.registry.install(extension);
+        }
+        const gated = new Set(catalog.filter((tool) => tool.gate === "approve").map(toolName));
+        const agentId = this.#selfId();
+        this.registry.install(
+          approvalExtension(
+            gated,
+            async () => {
+              const latest = await this.ctx.storage.get<AgentRecord>("record");
+              const resolvedOwner = latest?.owner ?? owner;
+              return {
+                owner: resolvedOwner,
+                requester: latest?.requester ?? resolvedOwner,
+              };
+            },
+            async (ask) => {
+              const ctrl = await this.#control();
+              return ctrl.requestApproval(agentId, ask);
+            },
+          ),
+        );
+        this.registry.install(
+          defineExtension({
+            name: "cloud-agent",
+            sections: [
+              section("preamble", () => buildPreamble(owner, target, record?.cwd), { tag: false }),
+            ],
+            tools: this.#agentTools(agentId),
+          }),
+        );
+        const models = createModels({ credentials: this.#credentials() });
+        models.setProvider(anthropicProvider());
+        models.setProvider(openrouterProvider());
+        models.setProvider(opencodeGoProvider());
+        const instrumented = instrument({
+          models,
+          registry: this.registry,
+          env: () => this.#executionEnv(),
+          settings: {
+            // agent-default (not a user rule): 2026-12-08 — retries before a run gives up on the model.
+            retry: { enabled: true, maxRetries: 5, baseDelayMs: 2000 },
+          },
+        });
+        const baseOnWake = instrumented.onWake;
+        return Harness.open(
+          storage,
+          {
+            ...instrumented,
+            onWake: (wake: Wake) => {
+              baseOnWake?.(wake);
+              this.sync.trigger();
+            },
+          },
+          context,
+        );
+      },
+      agentName: "cloud-agent",
+      defaults: {
+        model: { provider: "anthropic", id: parseModel(DEFAULT_MODEL).modelId },
+        thinkingLevel: "medium",
+        // agent-default (not a user rule): 2026-12-08 — tool rounds one run may take.
+        maxTurns: 200,
+      },
+    });
+    this.lifecycle = Lifecycle.install(this).use(this.harness).use(this.sync);
+    void ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS pending_replies (
+				operation_id TEXT PRIMARY KEY,
+				parent_id TEXT,
+				task_id TEXT,
+				signal_key TEXT,
+				slack_channel TEXT,
+				slack_thread_ts TEXT,
+				created_at INTEGER NOT NULL,
+				delivered_at INTEGER)`);
+      const columns = new Set(
+        this.ctx.storage.sql
+          .exec<{ name: string }>("PRAGMA table_info(pending_replies)")
+          .toArray()
+          .map((row) => row.name),
+      );
+      if (!columns.has("slack_channel")) {
+        this.ctx.storage.sql.exec("ALTER TABLE pending_replies ADD COLUMN slack_channel TEXT");
+      }
+      if (!columns.has("slack_thread_ts")) {
+        this.ctx.storage.sql.exec("ALTER TABLE pending_replies ADD COLUMN slack_thread_ts TEXT");
+      }
+    });
+  }
+
+  #selfId(): string {
+    return this.ctx.id.name ?? this.ctx.id.toString();
+  }
+
+  async #owner(): Promise<string> {
+    if (this.#ownerCache !== undefined) {
+      return this.#ownerCache;
+    }
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record !== undefined) {
+      this.#ownerCache = record.owner;
+      return record.owner;
+    }
+    return this.env.OWNER;
+  }
+
+  #controlFor(owner: string) {
+    return exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
+  }
+
+  async #control() {
+    return this.#controlFor(await this.#owner());
+  }
+
+  #configureTarget(record: AgentRecord | undefined): AgentTarget {
+    const target = parseAgentTarget(record?.target);
+    if (target.kind === "runner") {
+      if (this.#runnerTarget === undefined) {
+        const runnerOptions: RunnerTargetOptions = {
+          loadOwner: () => this.#owner(),
+          runnerId: target.runnerId,
+        };
+        if (record?.cwd !== undefined) {
+          runnerOptions.cwd = record.cwd;
+        }
+        this.#runnerTarget = new RunnerTarget(runnerOptions);
+      }
+    } else {
+      this.#runnerTarget = undefined;
+    }
+    return target;
+  }
+
+  #executionEnv(): ExecutionEnv {
+    return this.#runnerTarget !== undefined ? this.#runnerTarget.env() : this.sandbox.env();
+  }
+
+  #agentTools(self: string): Array<ToolRegistration> {
+    return [
+      {
+        name: "agents_list",
+        description:
+          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, task) without waking other agents. Your own id is marked.",
+        parameters: { type: "object", properties: {} },
+        replay: "safe",
+        execute: async () => {
+          const owner = await this.#owner();
+          const rows = await this.#controlFor(owner).listAgents(owner);
+          const tree = formatFleetTree(rows);
+          const text = tree
+            .map(({ agent: a, depth }) => {
+              const indent = "  ".repeat(depth);
+              const sandboxTag = a.sandbox ? " sandbox:on" : "";
+              const costTag = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
+              const selfTag = a.id === self ? " (you)" : "";
+              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  task: ${a.task.slice(0, 300)}`;
+            })
+            .join("\n");
+          return { output: [{ type: "text", text: text || "No agents." }] };
+        },
+      },
+      {
+        name: "agent_transcript",
+        description:
+          "Read a cloud agent's transcript: user messages, replies, tool calls and results, numbered. Omit `id` for your own. Long transcripts come in pages: pass `from` (a line number) and `limit`; negative `from` counts from the end.",
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "Agent id from agents_list; omit for your own." },
+            from: {
+              type: "integer",
+              description: "First line number (0-based); negative counts from the end. Default 0.",
+            },
+            limit: { type: "integer", description: "Lines to return. Default 200." },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const id = typeof args["id"] === "string" ? args["id"] : self;
+          const fromArg = typeof args["from"] === "number" ? args["from"] : undefined;
+          const limitArg = typeof args["limit"] === "number" ? args["limit"] : undefined;
+          const owner = await this.#owner();
+          if (id !== self && (await this.#controlFor(owner).agent(owner, id)) === undefined) {
+            return {
+              output: [{ type: "text", text: `No agent ${id}. Use agents_list.` }],
+              isError: true,
+            };
+          }
+          const lines =
+            id === self ? await this.transcript() : await exports.Agent.getByName(id).transcript();
+          // agent-default (not a user rule): 2026-12-09 — page size and per-line cap for transcript reads.
+          const limit = Math.max(1, limitArg ?? 200);
+          const start =
+            fromArg === undefined ? 0 : fromArg < 0 ? Math.max(0, lines.length + fromArg) : fromArg;
+          const page = lines.slice(start, start + limit);
+          const body = page.map(
+            (l, i) =>
+              `[${start + i}] ${l.role}: ${l.text.length > 4000 ? `${l.text.slice(0, 4000)}… (${l.text.length} chars)` : l.text}`,
+          );
+          const more =
+            start + page.length < lines.length
+              ? `\n(${lines.length - start - page.length} more lines; next from=${start + page.length})`
+              : "";
+          return {
+            output: [
+              {
+                type: "text",
+                text: `Agent ${id}: ${lines.length} lines; showing ${start}–${start + page.length - 1}.\n${body.join("\n")}${more}`,
+              },
+            ],
+          };
+        },
+      },
+      {
+        name: "agent_start",
+        description:
+          "Start a child cloud agent on a task. Returns straight away by default and delivers the child's reply back as a message when it finishes. Pass wait=true to park until the child finishes and get its answer as this tool's result.",
+        parameters: {
+          type: "object",
+          required: ["task"],
+          properties: {
+            task: { type: "string", description: "Clear task brief for the child agent." },
+            name: { type: "string", description: "Short human-readable name for the child agent." },
+            model: {
+              type: "string",
+              description: "Optional provider/model override (defaults to your own model).",
+            },
+            wait: {
+              type: "boolean",
+              description: "If true, park until the child finishes and return its answer directly.",
+            },
+            allowedDomains: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                "Optional sandbox egress domain allowlist (e.g. ['github.com', '*.npmjs.org']; empty array blocks all internet). Cannot widen your own allowlist.",
+            },
+            target: {
+              type: "string",
+              description:
+                "Execution target: 'sandbox' (default Cloudflare container) or 'runner:<id>' (one of your owner's paired runners).",
+            },
+            cwd: {
+              type: "string",
+              description: "Optional working directory (primarily for runner:<id> targets).",
+            },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs, api, context) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const task = typeof args["task"] === "string" ? args["task"].trim() : "";
+          if (task === "") {
+            return { output: [{ type: "text", text: "task is required." }], isError: true };
+          }
+          const wait = args["wait"] === true;
+          const requestId = deriveChildRequestId(self, api.callId);
+          if (wait) {
+            const existingSignal = await api.readSignal(ChildResult, requestId, context);
+            if (existingSignal !== undefined) {
+              return renderChildSignal(existingSignal);
+            }
+          }
+          const selfRecord = await this.ctx.storage.get<AgentRecord>("record");
+          const model =
+            typeof args["model"] === "string" && args["model"].trim() !== ""
+              ? args["model"].trim()
+              : (selfRecord?.model ?? DEFAULT_MODEL);
+          const name =
+            typeof args["name"] === "string" && args["name"].trim() !== ""
+              ? args["name"].trim()
+              : task.slice(0, 60);
+          let childAllowedDomains: Array<string> | undefined;
+          try {
+            const rawAllowed = Array.isArray(args["allowedDomains"])
+              ? args["allowedDomains"].filter((v): v is string => typeof v === "string")
+              : undefined;
+            childAllowedDomains = resolveChildAllowedDomains(
+              selfRecord?.allowedDomains,
+              rawAllowed,
+            );
+          } catch (error: unknown) {
+            return { output: [{ type: "text", text: formatError(error) }], isError: true };
+          }
+          const owner = await this.#owner();
+          const ctrl = this.#controlFor(owner);
+          let resolvedTarget: string | undefined;
+          if (typeof args["target"] === "string" && args["target"].trim() !== "") {
+            try {
+              const parsedTarget = parseAgentTarget(args["target"]);
+              if (parsedTarget.kind === "runner") {
+                const runner = await ctrl.getRunner(owner, parsedTarget.runnerId);
+                if (runner === undefined || runner.revokedAt !== undefined) {
+                  return {
+                    output: [
+                      { type: "text", text: `No active runner "${parsedTarget.runnerId}".` },
+                    ],
+                    isError: true,
+                  };
+                }
+              }
+              resolvedTarget = formatAgentTarget(parsedTarget);
+            } catch (error: unknown) {
+              return { output: [{ type: "text", text: formatError(error) }], isError: true };
+            }
+          }
+          const spawnInput: SpawnAgentInput = {
+            owner,
+            requester: self,
+            parentId: self,
+            requestId,
+            name,
+            task,
+            model,
+          };
+          if (resolvedTarget !== undefined) {
+            spawnInput.target = resolvedTarget;
+          }
+          if (typeof args["cwd"] === "string" && args["cwd"].trim() !== "") {
+            spawnInput.cwd = args["cwd"].trim();
+          }
+          if (childAllowedDomains !== undefined) {
+            spawnInput.allowedDomains = childAllowedDomains;
+          }
+          const { record } = await ctrl.spawnAgent(spawnInput);
+          const replyTo: ReplyTarget = wait
+            ? { agentId: self, taskId: String(api.taskId), signalKey: requestId }
+            : { agentId: self };
+          await exports.Agent.getByName(record.id).start(record, replyTo);
+          if (wait) {
+            const state = await api.readSignal(ChildResult, requestId, context);
+            if (state !== undefined) {
+              return renderChildSignal(state);
+            }
+            const until = await api.memo(
+              `child.wait.${requestId}`,
+              api.now() + CHILD_WAIT_MS,
+              context,
+            );
+            return { kind: "sleep", signals: [ChildResult.key(requestId)], until };
+          }
+          return {
+            output: [
+              {
+                type: "text",
+                text: `Started child agent ${record.id} ("${record.name}", model ${record.model}). Its result will arrive as a message when it finishes.`,
+              },
+            ],
+          };
+        },
+      },
+      {
+        name: "agent_send",
+        description:
+          "Send a message to another cloud agent. Returns immediately by default and delivers its reply back as a message when it settles; pass wait=true to park until it answers.",
+        parameters: {
+          type: "object",
+          required: ["id", "text"],
+          properties: {
+            id: { type: "string", description: "Target agent id from agents_list." },
+            text: { type: "string", description: "Message to deliver." },
+            steer: {
+              type: "boolean",
+              description: "If true, join a running agent after its current tool round.",
+            },
+            wait: {
+              type: "boolean",
+              description: "If true, park until this message settles and return its answer.",
+            },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs, api, context) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const id = typeof args["id"] === "string" ? args["id"].trim() : "";
+          const text = typeof args["text"] === "string" ? args["text"] : "";
+          if (id === "" || text.trim() === "") {
+            return {
+              output: [{ type: "text", text: "id and text are required." }],
+              isError: true,
+            };
+          }
+          if (id === self) {
+            return {
+              output: [{ type: "text", text: "Cannot send an agent_send message to yourself." }],
+              isError: true,
+            };
+          }
+          const owner = await this.#owner();
+          const target = await this.#controlFor(owner).agent(owner, id);
+          if (target === undefined) {
+            return {
+              output: [{ type: "text", text: `No agent ${id}. Use agents_list.` }],
+              isError: true,
+            };
+          }
+          const wait = args["wait"] === true;
+          const operationId = deriveSendOperationId(self, api.callId);
+          if (wait) {
+            const existingSignal = await api.readSignal(ChildResult, operationId, context);
+            if (existingSignal !== undefined) {
+              return renderChildSignal(existingSignal);
+            }
+          }
+          const selfRecord = await this.ctx.storage.get<AgentRecord>("record");
+          const replyTo: ReplyTarget = wait
+            ? { agentId: self, taskId: String(api.taskId), signalKey: operationId }
+            : { agentId: self };
+          await exports.Agent.getByName(id).deliver({
+            id: operationId,
+            owner,
+            requester: self,
+            author: selfRecord?.name ?? self,
+            source: "agent",
+            text,
+            steer: args["steer"] === true,
+            keepOnAbort: true,
+            replyTo,
+          });
+          if (wait) {
+            const state = await api.readSignal(ChildResult, operationId, context);
+            if (state !== undefined) {
+              return renderChildSignal(state);
+            }
+            const until = await api.memo(
+              `send.wait.${operationId}`,
+              api.now() + CHILD_WAIT_MS,
+              context,
+            );
+            return { kind: "sleep", signals: [ChildResult.key(operationId)], until };
+          }
+          return {
+            output: [
+              {
+                type: "text",
+                text: `Delivered message ${operationId} to agent ${id} ("${target.name}"). Its reply will arrive as a message when it finishes.`,
+              },
+            ],
+          };
+        },
+      },
+      {
+        name: "agent_stop",
+        description:
+          "Stop another cloud agent (aborts its run and stops its sandbox). Pass tree=true to stop it and every descendant it started.",
+        parameters: {
+          type: "object",
+          required: ["id"],
+          properties: {
+            id: { type: "string", description: "Agent id to stop." },
+            tree: {
+              type: "boolean",
+              description: "If true, also stop all descendant agents spawned under this agent.",
+            },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const id = typeof args["id"] === "string" ? args["id"].trim() : "";
+          if (id === "") {
+            return { output: [{ type: "text", text: "id is required." }], isError: true };
+          }
+          const owner = await this.#owner();
+          const ctrl = this.#controlFor(owner);
+          if ((await ctrl.agent(owner, id)) === undefined) {
+            return {
+              output: [{ type: "text", text: `No agent ${id}. Use agents_list.` }],
+              isError: true,
+            };
+          }
+          const ids = args["tree"] === true ? await ctrl.agentTree(owner, id) : [id];
+          const stopped: Array<string> = [];
+          for (const targetId of ids) {
+            if (targetId === self) {
+              continue;
+            }
+            await exports.Agent.getByName(targetId).stop(`stopped by ${self}`);
+            stopped.push(targetId);
+          }
+          return {
+            output: [
+              {
+                type: "text",
+                text: `Stopped ${stopped.length} agent(s): ${stopped.join(", ") || "none"}`,
+              },
+            ],
+          };
+        },
+      },
+      {
+        name: "send_file",
+        description:
+          "Upload a file from your sandbox (`path`) or inline UTF-8 text (`content`) to R2, returning a durable fileId. Optionally deliver a notification with the fileId to another agent (`toAgent`).",
+        parameters: {
+          type: "object",
+          properties: {
+            path: {
+              type: "string",
+              description: "Path inside your sandbox to upload (mutually exclusive with content).",
+            },
+            content: {
+              type: "string",
+              description: "Inline UTF-8 text content to upload (mutually exclusive with path).",
+            },
+            name: {
+              type: "string",
+              description:
+                "Filename for the artifact (defaults to basename of path or artifact.txt).",
+            },
+            contentType: {
+              type: "string",
+              description:
+                "MIME type (default text/plain; charset=utf-8 or application/octet-stream).",
+            },
+            toAgent: {
+              type: "string",
+              description: "Optional recipient agent id to wake with this fileId.",
+            },
+            note: { type: "string", description: "Optional short description of the file." },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs, api, context) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const path = typeof args["path"] === "string" ? args["path"].trim() : undefined;
+          const content = typeof args["content"] === "string" ? args["content"] : undefined;
+          if ((path === undefined || path === "") && content === undefined) {
+            return {
+              output: [{ type: "text", text: "Provide either `path` or `content`." }],
+              isError: true,
+            };
+          }
+          const toAgent =
+            typeof args["toAgent"] === "string" && args["toAgent"].trim() !== ""
+              ? args["toAgent"].trim()
+              : undefined;
+          const owner = await this.#owner();
+          const ctrl = this.#controlFor(owner);
+          if (toAgent !== undefined && (await ctrl.agent(owner, toAgent)) === undefined) {
+            return {
+              output: [{ type: "text", text: `No agent ${toAgent}. Use agents_list.` }],
+              isError: true,
+            };
+          }
+          let bytes: Uint8Array;
+          let defaultName = "artifact.txt";
+          let defaultContentType = "text/plain; charset=utf-8";
+          if (path !== undefined && path !== "") {
+            const read = await this.#executionEnv().readBinaryFile(path, context);
+            if (!read.ok) {
+              return {
+                output: [{ type: "text", text: `Could not read ${path}: ${read.error.message}` }],
+                isError: true,
+              };
+            }
+            bytes = read.value;
+            const segments = path.split("/").filter(Boolean);
+            defaultName = segments.at(-1) ?? "artifact.bin";
+            defaultContentType = "application/octet-stream";
+          } else {
+            bytes = new TextEncoder().encode(content ?? "");
+          }
+          const name =
+            typeof args["name"] === "string" && args["name"].trim() !== ""
+              ? args["name"].trim()
+              : defaultName;
+          const contentType =
+            typeof args["contentType"] === "string" && args["contentType"].trim() !== ""
+              ? args["contentType"].trim()
+              : defaultContentType;
+          const note =
+            typeof args["note"] === "string" && args["note"].trim() !== ""
+              ? args["note"].trim()
+              : undefined;
+          const fileId = await api.memo(`file.id.${api.callId}`, crypto.randomUUID(), context);
+          const r2Key = `files/${owner}/${fileId}`;
+          await this.env.FILES.put(r2Key, bytes, {
+            httpMetadata: { contentType },
+            customMetadata: { owner, requester: self, agentId: self, name },
+          });
+          const record: FileRecord = {
+            id: fileId,
+            owner,
+            requester: self,
+            agentId: self,
+            name,
+            contentType,
+            size: bytes.byteLength,
+            r2Key,
+            createdAt: Date.now(),
+          };
+          if (toAgent !== undefined) {
+            record.targetAgentId = toAgent;
+          }
+          if (note !== undefined) {
+            record.note = note;
+          }
+          await ctrl.registerFile(record);
+          if (toAgent !== undefined) {
+            const selfRecord = await this.ctx.storage.get<AgentRecord>("record");
+            const fileRef: FileRef = {
+              id: fileId,
+              name,
+              contentType,
+              size: bytes.byteLength,
+              fromAgent: self,
+            };
+            if (note !== undefined) {
+              fileRef.note = note;
+            }
+            await exports.Agent.getByName(toAgent).deliver({
+              id: `file:${self}:${api.callId}`,
+              owner,
+              requester: self,
+              author: selfRecord?.name ?? self,
+              source: "agent",
+              text: note ? `Sent file "${name}": ${note}` : `Sent file "${name}".`,
+              keepOnAbort: true,
+              files: [fileRef],
+            });
+          }
+          return {
+            output: [
+              {
+                type: "text",
+                text: `Uploaded file "${name}" (${bytes.byteLength} bytes, ${contentType}). fileId=${fileId}${toAgent ? ` (notified agent ${toAgent})` : ""}`,
+              },
+            ],
+          };
+        },
+      },
+      {
+        name: "read_file_ref",
+        description:
+          "Read a file stored in R2 by its fileId (from send_file). Pass saveTo to write the bytes into your sandbox; omit saveTo to read UTF-8 text inline.",
+        parameters: {
+          type: "object",
+          required: ["fileId"],
+          properties: {
+            fileId: { type: "string", description: "The fileId returned by send_file." },
+            saveTo: {
+              type: "string",
+              description: "Optional sandbox path to save the file bytes to.",
+            },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs, _api, context) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const fileId = typeof args["fileId"] === "string" ? args["fileId"].trim() : "";
+          if (fileId === "") {
+            return { output: [{ type: "text", text: "fileId is required." }], isError: true };
+          }
+          const owner = await this.#owner();
+          const meta = await this.#controlFor(owner).getFile(owner, fileId);
+          if (meta === undefined) {
+            return { output: [{ type: "text", text: `No file ${fileId}.` }], isError: true };
+          }
+          const object = await this.env.FILES.get(meta.r2Key);
+          if (object === null) {
+            return {
+              output: [{ type: "text", text: `File ${fileId} is missing from R2 storage.` }],
+              isError: true,
+            };
+          }
+          const bytes = new Uint8Array(await object.arrayBuffer());
+          const saveTo =
+            typeof args["saveTo"] === "string" && args["saveTo"].trim() !== ""
+              ? args["saveTo"].trim()
+              : undefined;
+          if (saveTo !== undefined) {
+            const written = await this.#executionEnv().writeFile(saveTo, bytes, context);
+            if (!written.ok) {
+              return {
+                output: [
+                  { type: "text", text: `Could not save to ${saveTo}: ${written.error.message}` },
+                ],
+                isError: true,
+              };
+            }
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: `Saved file ${fileId} ("${meta.name}", ${bytes.byteLength} bytes) to ${saveTo}.`,
+                },
+              ],
+            };
+          }
+          const decoded = new TextDecoder().decode(bytes);
+          const preview =
+            decoded.length > MAX_INLINE_FILE_CHARS
+              ? `${decoded.slice(0, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${decoded.length} chars total; pass saveTo to read full file in sandbox)`
+              : decoded;
+          return {
+            output: [
+              {
+                type: "text",
+                text: `File ${fileId} ("${meta.name}", ${meta.contentType}, ${bytes.byteLength} bytes):\n\n${preview}`,
+              },
+            ],
+          };
+        },
+      },
+    ];
+  }
+
+  #credentials(): CredentialStore {
+    return {
+      read: async (provider) => {
+        const owner = await this.#owner();
+        return this.#controlFor(owner).credential(owner, provider);
+      },
+      list: async () => [],
+      modify: async (provider) => {
+        const owner = await this.#owner();
+        return this.#controlFor(owner).credential(owner, provider);
+      },
+      delete: async () => {},
+    };
+  }
+
+  /**
+   * Idempotently initializes the agent's root session and delivers its initial task through the unified delivery path.
+   */
+  async start(record: AgentRecord, replyTo?: ReplyTarget): Promise<{ operationId: string }> {
+    const existing = await this.ctx.storage.get<AgentRecord>("record");
+    const activeRecord = existing ?? record;
+    if (existing === undefined) {
+      await this.ctx.storage.put("record", record);
+    }
+    this.#ownerCache = activeRecord.owner;
+    const target = this.#configureTarget(activeRecord);
+    const cwd = target.kind === "runner" ? (activeRecord.cwd ?? ".") : SANDBOX_CWD;
+    await this.harness.root({
+      agent: { model: parseModel(activeRecord.model), cwd },
+    });
+    const envelope: MessageEnvelope = {
+      id: `task:${record.id}`,
+      owner: record.owner,
+      requester: record.requester,
+      author: record.parentId !== undefined ? record.requester : record.owner,
+      source: record.parentId !== undefined ? "agent" : "user",
+      text: record.task,
+      keepOnAbort: record.parentId !== undefined,
+    };
+    if (replyTo !== undefined) {
+      envelope.replyTo = replyTo;
+    }
+    const receipt = await this.deliver(envelope);
+    return { operationId: receipt.operationId };
+  }
+
+  /**
+   * Single unified message delivery path that wakes the agent (user, peer agent, child result, approval, schedule, webhook).
+   */
+  async deliver(envelope: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
+    await this.ctx.storage.delete("stopped");
+    const entryData: JsonObject = {
+      owner: envelope.owner,
+      requester: envelope.requester,
+      author: envelope.author,
+      source: envelope.source,
+    };
+    if (envelope.files !== undefined && envelope.files.length > 0) {
+      entryData["files"] = envelope.files.map((f) => ({
+        id: f.id,
+        name: f.name,
+        contentType: f.contentType,
+        size: f.size,
+      }));
+    }
+    const baseSubmitOptions: PiSubmitOptions = {
+      whenBusy: envelope.steer ? "steer" : "followUp",
+      onAbort: envelope.keepOnAbort ? "keep" : "withdraw",
+      entry: { kind: "cloud.message", data: entryData },
+    };
+    const submitOptions: PiSubmitOptions =
+      envelope.id !== undefined && envelope.id !== ""
+        ? { ...baseSubmitOptions, operationId: envelope.id }
+        : baseSubmitOptions;
+    if (envelope.replyTo !== undefined && submitOptions.operationId !== undefined) {
+      this.#recordPendingReply(submitOptions.operationId, envelope.replyTo);
+    }
+    const receipt = await this.harness.submit(formatDeliveredMessage(envelope), submitOptions);
+    if (envelope.replyTo !== undefined && submitOptions.operationId === undefined) {
+      this.#recordPendingReply(receipt.operationId, envelope.replyTo);
+    }
+    this.sync.trigger();
+    return { operationId: receipt.operationId, accepted: receipt.accepted };
+  }
+
+  /** Backwards-compatible wrapper for simple CLI/user sends. */
+  async send(text: string, steer: boolean): Promise<{ operationId: string }> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    const owner = record?.owner ?? this.env.OWNER;
+    const receipt = await this.deliver({
+      owner,
+      requester: owner,
+      author: owner,
+      source: "user",
+      text,
+      steer,
+    });
+    return { operationId: receipt.operationId };
+  }
+
+  async wait(operationId: string, timeoutMs: number) {
+    return this.harness.wait(operationId, { signal: AbortSignal.timeout(timeoutMs) });
+  }
+
+  async decide(taskId: string, key: string, allow: boolean, reason?: string) {
+    const payload = reason ? { allow, reason } : { allow };
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no TaskId parser; Control stores the numeric id emitted by ToolTask.
+    const result = await this.harness.signal(Number(taskId) as TaskId, Approval, key, payload);
+    this.sync.trigger();
+    return result;
+  }
+
+  async signalChildResult(taskId: string, key: string, payload: ChildResultPayload) {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no TaskId parser; numeric id emitted by ToolTask.
+    const result = await this.harness.signal(Number(taskId) as TaskId, ChildResult, key, payload);
+    this.sync.trigger();
+    return result;
+  }
+
+  async abort(): Promise<boolean> {
+    const aborted = await this.harness.abort();
+    this.sync.trigger();
+    return aborted;
+  }
+
+  async stop(_reason?: string): Promise<void> {
+    await this.ctx.storage.put("stopped", true);
+    await this.harness.abort();
+    await this.#runnerTarget?.stop();
+    await this.sandbox.stop();
+    await this.#reconcile();
+  }
+
+  async checkpointSandbox(): Promise<WorkspaceSnapshotRecord | undefined> {
+    return this.sandbox.saveWorkspace();
+  }
+
+  async stopSandbox(): Promise<void> {
+    await this.sandbox.stop();
+    this.sync.trigger();
+  }
+
+  async status(): Promise<AgentStatus> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    const workspace = await this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace");
+    const pi = await this.harness.pi();
+    const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
+    const usage = await pi.usage(BACKGROUND_CONTEXT);
+    const totals = sumUsage(usage.models);
+    const result: AgentStatus = {
+      id: this.#selfId(),
+      target: record?.target ?? "sandbox",
+      busy: live?.run !== undefined,
+      sandbox: this.#runnerTarget !== undefined ? this.#runnerTarget.running : this.sandbox.running,
+      pending: (await this.harness.pending()).map(({ operationId, status }) => ({
+        operationId,
+        status,
+      })),
+      usage: totals,
+    };
+    if (record?.cwd !== undefined) {
+      result.cwd = record.cwd;
+    }
+    if (workspace !== undefined) {
+      result.workspaceSavedAt = workspace.savedAt;
+    }
+    if (record) {
+      result.owner = record.owner;
+      result.requester = record.requester;
+      result.name = record.name;
+      if (record.parentId !== undefined) {
+        result.parentId = record.parentId;
+      }
+      if (record.allowedDomains !== undefined) {
+        result.allowedDomains = record.allowedDomains;
+      }
+    }
+    if (live?.runFailure) {
+      const failure: NonNullable<AgentStatus["runFailure"]> = { reason: live.runFailure.reason };
+      if (live.runFailure.detail) {
+        failure.detail = live.runFailure.detail;
+      }
+      result.runFailure = failure;
+    }
+    return result;
+  }
+
+  async transcript(): Promise<Array<TranscriptLine>> {
+    return (await this.harness.messages()).flatMap(render);
+  }
+
+  #recordPendingReply(operationId: string, replyTo: ReplyTarget): void {
+    this.ctx.storage.sql.exec(
+      `INSERT OR IGNORE INTO pending_replies (
+         operation_id, parent_id, task_id, signal_key, slack_channel, slack_thread_ts, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      operationId,
+      replyTo.agentId ?? null,
+      replyTo.taskId ?? null,
+      replyTo.signalKey ?? null,
+      replyTo.slack?.channel ?? null,
+      replyTo.slack?.threadTs ?? null,
+      Date.now(),
+    );
+  }
+
+  async #reconcile(): Promise<boolean> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record === undefined) {
+      return false;
+    }
+    const pi = await this.harness.pi();
+    const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
+    const usage = await pi.usage(BACKGROUND_CONTEXT);
+    const totals = sumUsage(usage.models);
+    const stopped = (await this.ctx.storage.get<boolean>("stopped")) === true;
+    const busy = live?.run !== undefined;
+    const failed = !busy && live?.runFailure !== undefined;
+    if (!busy && this.#runnerTarget === undefined && this.sandbox.running && this.sandbox.dirty) {
+      await this.sandbox.saveWorkspace().catch(() => {});
+    }
+    const report: AgentFleetReport = {
+      status: deriveAgentRunState({ busy, waitingApproval: false, failed, stopped }),
+      sandbox: this.#runnerTarget !== undefined ? this.#runnerTarget.running : this.sandbox.running,
+      pendingApprovals: 0,
+      usageInput: totals.input,
+      usageOutput: totals.output,
+      usageCost: totals.cost,
+      updatedAt: Date.now(),
+    };
+    if (live?.runFailure) {
+      report.activity = live.runFailure.detail ?? live.runFailure.reason;
+    }
+    const control = this.#controlFor(record.owner);
+    await control.reportAgentState(record.owner, record.id, report).catch(() => {});
+
+    const undelivered = this.ctx.storage.sql
+      .exec<PendingReplyRow>(
+        `SELECT operation_id, parent_id, task_id, signal_key, slack_channel, slack_thread_ts
+         FROM pending_replies WHERE delivered_at IS NULL`,
+      )
+      .toArray();
+    if (undelivered.length === 0) {
+      return false;
+    }
+    const pendingOps = new Set((await this.harness.pending()).map((op) => op.operationId));
+    let needsRetry = false;
+    for (const row of undelivered) {
+      if (pendingOps.has(row.operation_id)) {
+        continue;
+      }
+      try {
+        const settled = await this.harness.wait(row.operation_id, {
+          signal: AbortSignal.timeout(5000),
+        });
+        const payload: ChildResultPayload = {
+          childId: record.id,
+          childName: record.name,
+          operationId: row.operation_id,
+          status: settled.status,
+        };
+        if (settled.text !== undefined) {
+          payload.text = settled.text;
+        }
+        if (settled.reason !== undefined) {
+          payload.reason = settled.reason;
+        }
+        if (row.parent_id !== null && row.parent_id !== "") {
+          const parent = exports.Agent.getByName(row.parent_id);
+          if (row.task_id !== null && row.signal_key !== null) {
+            await parent.signalChildResult(row.task_id, row.signal_key, payload);
+          } else {
+            await parent.deliver({
+              id: deriveChildResultOperationId(record.id, row.operation_id),
+              owner: record.owner,
+              requester: record.id,
+              author: record.name,
+              source: "child_result",
+              text: formatChildResultMessage(payload),
+              keepOnAbort: true,
+            });
+          }
+        }
+        if (row.slack_channel !== null && row.slack_thread_ts !== null) {
+          const slackText =
+            settled.status === "done"
+              ? settled.text?.trim() || "(finished with no text answer)"
+              : `Agent ended unanswered (${settled.reason ?? "unknown"}). Run \`!status\` for details.`;
+          await control.postSlackReply(
+            record.owner,
+            row.slack_channel,
+            row.slack_thread_ts,
+            slackText,
+          );
+        }
+        this.ctx.storage.sql.exec(
+          "UPDATE pending_replies SET delivered_at = ? WHERE operation_id = ?",
+          Date.now(),
+          row.operation_id,
+        );
+      } catch (error: unknown) {
+        if (!/timeout|aborted/i.test(formatError(error))) {
+          needsRetry = true;
+        }
+      }
+    }
+    return needsRetry;
+  }
+}
+
+function sumUsage(
+  models: Record<string, { input: number; output: number; cost: { total: number } }>,
+): { input: number; output: number; cost: number } {
+  return Object.values(models).reduce(
+    (sum, u) => ({
+      input: sum.input + u.input,
+      output: sum.output + u.output,
+      cost: sum.cost + u.cost.total,
+    }),
+    { input: 0, output: 0, cost: 0 },
+  );
+}
+
+function renderChildSignal(
+  state: SignalState<{
+    readonly childId: string;
+    readonly childName: string;
+    readonly operationId: string;
+    readonly status: string;
+    readonly text?: string | undefined;
+    readonly reason?: string | undefined;
+  }>,
+) {
+  if (state.kind === "expired") {
+    return {
+      output: [{ type: "text" as const, text: "Timed out waiting for child agent to finish." }],
+      isError: true,
+    };
+  }
+  const payload: ChildResultPayload = {
+    childId: state.value.childId,
+    childName: state.value.childName,
+    operationId: state.value.operationId,
+    status: state.value.status === "done" ? "done" : "unanswered",
+  };
+  if (state.value.text !== undefined) {
+    payload.text = state.value.text;
+  }
+  if (state.value.reason !== undefined) {
+    payload.reason = state.value.reason;
+  }
+  return {
+    output: [{ type: "text" as const, text: formatChildResultMessage(payload) }],
+    isError: payload.status !== "done",
+  };
+}
+
+function render(entry: EntryRecord): Array<TranscriptLine> {
+  const header =
+    entry.kind === "cloud.message" && isJsonObject(entry.data)
+      ? `${String(entry.data["source"] ?? "user")}:${String(entry.data["author"] ?? "")}`
+      : undefined;
+  return (entry.model ?? []).flatMap((message): Array<TranscriptLine> => {
+    switch (message.role) {
+      case "user":
+        return [
+          {
+            role: header && !header.startsWith("user:") ? `message (${header})` : "user",
+            text: typeof message.content === "string" ? message.content : textOf(message.content),
+          },
+        ];
+      case "assistant":
+        return renderAssistant(message);
+      case "toolResult":
+        return [
+          { role: message.isError ? "tool error" : "tool result", text: textOf(message.content) },
+        ];
+      default:
+        return [];
+    }
+  });
+}
+
+function renderAssistant(message: AssistantMessage): Array<TranscriptLine> {
+  return message.content.flatMap((part): Array<TranscriptLine> => {
+    if (part.type === "text" && part.text.trim() !== "") {
+      return [{ role: "assistant", text: part.text }];
+    }
+    if (part.type === "toolCall") {
+      return [{ role: "tool call", text: `${part.name} ${JSON.stringify(part.arguments)}` }];
+    }
+    return [];
+  });
+}
+
+function textOf(content: ReadonlyArray<{ type: string; text?: string }>): string {
+  return content.map((part) => (part.type === "text" ? part.text : `[${part.type}]`)).join("\n");
+}

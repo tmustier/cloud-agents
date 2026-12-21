@@ -1,0 +1,35 @@
+# cloud-agents
+
+Durable Pi agents on Cloudflare Workers, Durable Objects and Containers (`cf 1.0` + plain TypeScript + Cloudflare `agents` SDK).
+
+## Coding standards
+
+- Stay in plain TypeScript. Do not introduce Effect or Alchemy unless the underlying runtime or multi-cloud infra explicitly requires it.
+- Validate untrusted input once at the HTTP or RPC boundary and pass typed values inside.
+- Avoid `any`, `as unknown as`, and non-null assertions where narrowing works. Handle errors explicitly instead of swallowing them.
+- Keep credentials out of `Agent` Durable Objects and sandboxes. Provider keys and OAuth grants live in `Control`; outbound requests from sandboxes and MCP clients get their credentials injected in the stateless `Egress` entrypoint.
+- Deploy only to the Cloudflare account named by `CLOUDFLARE_ACCOUNT_ID` in the untracked `.env`; never override it or deploy elsewhere.
+
+## Comments
+
+Delete narration, banners, commented-out code, and prose explaining our own code. Keep comments only for:
+
+- legal or licence headers;
+- non-obvious behaviour forced by an external dependency, platform, vendor or protocol we cannot reshape;
+- doc comments defining a public API contract;
+- links to an issue or spec;
+- `# agent-default` / `// agent-default (not a user rule): YYYY-MM-DD` markers for unrequested defaults.
+
+If our own code needs a comment to explain something surprising, rename or restructure the code instead. Do not silence real lint or type errors with suppressions; only suppress a rule when it is pedantic or style-only and explain why.
+
+## Checks and tests
+
+```sh
+npm run check       # regenerates cf types, runs oxfmt check + type-aware oxlint + tsc via Vite+
+npm run check:specs # model-checks TLA+ specs under specs/ with everystate
+npm test            # fast unit tests (Vitest via Vite+)
+npm run test:e2e    # deploys a disposable test Worker, runs real agents, and deletes the Worker
+npm run fmt         # formats code with oxfmt via Vite+
+```
+
+Run `npm run check` and `npm test` after every change. Run `npm run test:e2e` before deploying changes to production.

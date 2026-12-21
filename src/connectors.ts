@@ -1,0 +1,433 @@
+import type { Extension, JsonObject, ToolRegistration } from "@earendil-works/pi-durable";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+  discoverOAuthServerInfo,
+  refreshAuthorization,
+} from "@modelcontextprotocol/client";
+import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
+import { DurableObjectOAuthClientProvider } from "agents";
+import { MCPClientManager } from "agents/mcp/client";
+import {
+  CONNECTORS,
+  connectorById,
+  gate,
+  isRead,
+  normalizeCallResult,
+  toolName,
+} from "./connector-policy";
+import type { CallResult, CatalogTool, Connector, McpTool } from "./connector-policy";
+import { isJsonObject, parseJsonObject } from "./parse";
+
+export {
+  CONNECTORS,
+  connectorById,
+  gate,
+  isRead,
+  normalizeCallResult,
+  toolName,
+} from "./connector-policy";
+export type { CallResult, CatalogTool, Connector, Gate, McpTool } from "./connector-policy";
+
+type StaticClient = { client_id: string; client_secret: string; scope: string };
+
+class ConnectorAuthProvider extends DurableObjectOAuthClientProvider {
+  readonly #lookup: (serverId: string) => StaticClient | undefined;
+
+  constructor(
+    storage: DurableObjectStorage,
+    callbackUrl: string,
+    lookup: (serverId: string) => StaticClient | undefined,
+  ) {
+    super(storage, "cloud-agents", callbackUrl);
+    this.#lookup = lookup;
+  }
+
+  override get serverId(): string {
+    return super.serverId;
+  }
+
+  override set serverId(serverId: string) {
+    super.serverId = serverId;
+    const client = this.#lookup(serverId);
+    if (client !== undefined) {
+      this.clientId = client.client_id;
+    }
+  }
+
+  override async clientInformation(
+    context?: Parameters<DurableObjectOAuthClientProvider["clientInformation"]>[0],
+  ) {
+    const client = this.#lookup(this.serverId);
+    if (client === undefined) {
+      return super.clientInformation(context);
+    }
+    const stored = await super.clientInformation(context);
+    return {
+      ...stored,
+      client_id: client.client_id,
+      client_secret: client.client_secret,
+      token_endpoint_auth_method: "client_secret_post",
+    };
+  }
+
+  override async redirectToAuthorization(url: URL): Promise<void> {
+    const client = this.#lookup(this.serverId);
+    if (client !== undefined) {
+      // Slack's OAuth endpoint requests every app scope unless `scope` is set explicitly.
+      url.searchParams.set("scope", client.scope);
+    }
+    return super.redirectToAuthorization(url);
+  }
+}
+
+function toMcpTools(rawTools: ReadonlyArray<unknown>): Array<McpTool> {
+  const tools: Array<McpTool> = [];
+  for (const item of rawTools) {
+    if (!isJsonObject(item)) {
+      continue;
+    }
+    const name = item["name"];
+    const serverId = item["serverId"];
+    const inputSchema = item["inputSchema"];
+    if (typeof name !== "string" || typeof serverId !== "string" || !isJsonObject(inputSchema)) {
+      continue;
+    }
+    const tool: McpTool = { name, serverId, inputSchema };
+    if (typeof item["description"] === "string") {
+      tool.description = item["description"];
+    }
+    const rawAnnotations = item["annotations"];
+    if (isJsonObject(rawAnnotations)) {
+      const annotations: NonNullable<McpTool["annotations"]> = {};
+      if (typeof rawAnnotations["readOnlyHint"] === "boolean") {
+        annotations.readOnlyHint = rawAnnotations["readOnlyHint"];
+      }
+      if (typeof rawAnnotations["destructiveHint"] === "boolean") {
+        annotations.destructiveHint = rawAnnotations["destructiveHint"];
+      }
+      tool.annotations = annotations;
+    }
+    tools.push(tool);
+  }
+  return tools;
+}
+
+export type ConnectResult = { state: string; authUrl?: string; error?: string };
+
+export type ConnectorStatusRow = {
+  id: string;
+  state: string;
+  tools: number;
+  offered: number;
+  approval: number;
+  authUrl?: string;
+};
+
+/**
+ * Control-side connector registry: owns OAuth sign-in callbacks, token storage, refresh, and tool catalog discovery.
+ */
+export class Connectors {
+  readonly mcp: MCPClientManager;
+  readonly #origin: () => string;
+
+  constructor(
+    storage: DurableObjectStorage,
+    origin: () => string,
+    clientSecret: (connector: string) => string | undefined,
+  ) {
+    this.#origin = origin;
+    const lookup = (serverId: string): StaticClient | undefined => {
+      const connector = connectorById(serverId);
+      if (connector?.client === undefined) {
+        return undefined;
+      }
+      const secret = clientSecret(serverId);
+      if (secret === undefined) {
+        throw new Error(
+          `${serverId} needs its OAuth client secret: cloud-agents connect ${serverId} --key-cmd ...`,
+        );
+      }
+      return {
+        client_id: connector.client.id,
+        client_secret: secret,
+        scope: connector.client.scope,
+      };
+    };
+    this.mcp = new MCPClientManager("cloud-agents", "0.1.0", {
+      createAuthProvider: (callbackUrl) => new ConnectorAuthProvider(storage, callbackUrl, lookup),
+    });
+  }
+
+  callbackUrl(): string {
+    return `${this.#origin()}/connectors/callback`;
+  }
+
+  /** Register and connect one connector. Returns a sign-in link when the server requires OAuth. */
+  async connect(connector: Connector, bearer?: string): Promise<ConnectResult> {
+    if (this.mcp.listServers().some((row) => row.id === connector.id)) {
+      await this.mcp.removeServer(connector.id);
+    }
+    const transport =
+      connector.auth === "bearer" && bearer
+        ? { type: "auto" as const, headers: { Authorization: `Bearer ${bearer}` } }
+        : { type: "auto" as const };
+    await this.mcp.registerServer(connector.id, {
+      url: connector.url,
+      name: connector.id,
+      callbackUrl: this.callbackUrl(),
+      transport,
+    });
+    const settled = await this.mcp.connectAndDiscover(connector.id);
+    const result: ConnectResult = { state: settled.state };
+    if (settled.state === "authenticating" && settled.authUrl) {
+      result.authUrl = settled.authUrl;
+    }
+    if (settled.state === "failed" && settled.error) {
+      result.error = settled.error;
+    }
+    return result;
+  }
+
+  async status(): Promise<Array<ConnectorStatusRow>> {
+    await this.mcp.waitForConnections({ timeout: 10_000 });
+    const rows = new Map(this.mcp.listServers().map((row) => [row.id, row]));
+    const tools = toMcpTools(this.mcp.listTools());
+    return CONNECTORS.map((connector) => {
+      const row = rows.get(connector.id);
+      const own = tools.filter((tool) => tool.serverId === connector.id);
+      const gates = own.map((tool) => gate(connector, tool));
+      const statusRow: ConnectorStatusRow = {
+        id: connector.id,
+        state:
+          this.mcp.mcpConnections[connector.id]?.connectionState ??
+          (row ? "registered" : "not connected"),
+        tools: own.length,
+        offered: gates.filter((g) => g !== undefined).length,
+        approval: gates.filter((g) => g === "approve").length,
+      };
+      if (row?.auth_url) {
+        statusRow.authUrl = row.auth_url;
+      }
+      return statusRow;
+    });
+  }
+
+  async catalog(): Promise<Array<CatalogTool>> {
+    await this.mcp.waitForConnections({ timeout: 10_000 });
+    return toMcpTools(this.mcp.listTools()).flatMap((tool) => {
+      const connector = connectorById(tool.serverId);
+      const g = connector && gate(connector, tool);
+      if (connector === undefined || g === undefined) {
+        return [];
+      }
+      const read = isRead(connector, tool);
+      return [
+        {
+          connector: connector.id,
+          name: tool.name,
+          description: tool.description ?? "",
+          inputSchemaJson: JSON.stringify(tool.inputSchema),
+          gate: g,
+          read,
+        },
+      ];
+    });
+  }
+
+  /** Read a bearer token stored in MCPClientManager transport headers (for servers connected before Vault storage). */
+  storedBearer(id: string): string | undefined {
+    const headers: unknown = this.mcp.mcpConnections[id]?.options.transport.headers;
+    if (!isJsonObject(headers)) {
+      return undefined;
+    }
+    const auth = Object.entries(headers).find(
+      ([key]) => key.toLowerCase() === "authorization",
+    )?.[1];
+    if (typeof auth !== "string") {
+      return undefined;
+    }
+    const match = /^Bearer\s+(.+)$/i.exec(auth);
+    return match?.[1];
+  }
+
+  async oauthAccessToken(id: string): Promise<string | undefined> {
+    const authProvider = this.mcp.mcpConnections[id]?.options.transport.authProvider;
+    if (authProvider === undefined) {
+      return undefined;
+    }
+    const tokens = await authProvider.tokens();
+    return tokens?.access_token;
+  }
+
+  /**
+   * Explicitly refreshes an OAuth connector's access token using `@modelcontextprotocol/client`.
+   * Rediscovers AS metadata because `DurableObjectOAuthClientProvider.saveTokens` deletes cached discovery after sign-in.
+   */
+  async refreshOAuth(connector: Connector): Promise<string | undefined> {
+    const authProvider = this.mcp.mcpConnections[connector.id]?.options.transport.authProvider;
+    if (authProvider === undefined) {
+      return undefined;
+    }
+    const tokens = await authProvider.tokens();
+    if (tokens === undefined) {
+      return undefined;
+    }
+    if (!tokens.refresh_token) {
+      return tokens.access_token;
+    }
+    const clientInformation = await authProvider.clientInformation();
+    if (clientInformation === undefined) {
+      throw new Error(`Connector ${connector.id} has no stored OAuth client information`);
+    }
+    const serverInfo = await discoverOAuthServerInfo(connector.url);
+    const refreshOptions: Parameters<typeof refreshAuthorization>[1] = {
+      clientInformation,
+      refreshToken: tokens.refresh_token,
+    };
+    if (serverInfo.authorizationServerMetadata !== undefined) {
+      refreshOptions.metadata = serverInfo.authorizationServerMetadata;
+    }
+    if (serverInfo.resourceMetadata?.resource) {
+      refreshOptions.resource = new URL(serverInfo.resourceMetadata.resource);
+    }
+    if (authProvider.addClientAuthentication !== undefined) {
+      refreshOptions.addClientAuthentication = authProvider.addClientAuthentication;
+    }
+    const newTokens = await refreshAuthorization(serverInfo.authorizationServerUrl, refreshOptions);
+    await authProvider.saveTokens(newTokens);
+    return newTokens.access_token;
+  }
+}
+
+/**
+ * Per-agent MCP client pool that routes every HTTP request through the stateless Egress entrypoint so credentials never
+ * enter the Agent Durable Object and tool calls do not bottleneck on Control.
+ */
+export class ConnectorProxyPool {
+  readonly #clients = new Map<string, Promise<Client>>();
+  readonly #proxyFor: (connectorId: string) => Fetcher | Promise<Fetcher>;
+
+  constructor(proxyFor: (connectorId: string) => Fetcher | Promise<Fetcher>) {
+    this.#proxyFor = proxyFor;
+  }
+
+  async call(
+    connectorId: string,
+    name: string,
+    args: JsonObject,
+    options?: { retryable?: boolean },
+  ): Promise<CallResult> {
+    const connector = connectorById(connectorId);
+    if (connector === undefined) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: `Unknown connector ${connectorId}` }],
+      };
+    }
+    const invoke = async (): Promise<{ result: CallResult; clientPromise: Promise<Client> }> => {
+      const clientPromise = this.#clientFor(connector);
+      const client = await clientPromise;
+      return {
+        result: normalizeCallResult(await client.callTool({ name, arguments: args })),
+        clientPromise,
+      };
+    };
+    const firstClient = this.#clientFor(connector);
+    try {
+      const client = await firstClient;
+      return normalizeCallResult(await client.callTool({ name, arguments: args }));
+    } catch (error) {
+      this.#evict(connector.id, firstClient);
+      if (options?.retryable !== true) {
+        throw error;
+      }
+      const { result } = await invoke();
+      return result;
+    }
+  }
+
+  #evict(id: string, expected: Promise<Client>): void {
+    if (this.#clients.get(id) !== expected) {
+      return;
+    }
+    this.#clients.delete(id);
+    void expected.then(
+      (client) => client.close().catch(() => {}),
+      () => {},
+    );
+  }
+
+  #clientFor(connector: Connector): Promise<Client> {
+    const existing = this.#clients.get(connector.id);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const connecting = this.#connect(connector).catch((error: unknown) => {
+      if (this.#clients.get(connector.id) === connecting) {
+        this.#clients.delete(connector.id);
+      }
+      throw error;
+    });
+    this.#clients.set(connector.id, connecting);
+    return connecting;
+  }
+
+  async #connect(connector: Connector): Promise<Client> {
+    const proxy = await this.#proxyFor(connector.id);
+    // Standard AJV fails under Workers' CSP (no runtime code generation); CfWorkerJsonSchemaValidator avoids eval.
+    const client = new Client(
+      { name: "cloud-agents", version: "0.2.0" },
+      { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
+    );
+    const transport = new StreamableHTTPClientTransport(new URL(connector.url), {
+      fetch: (input, init) => {
+        const request = new Request(input, init);
+        return proxy.fetch(request);
+      },
+    });
+    await client.connect(transport);
+    return client;
+  }
+}
+
+/**
+ * Builds one deferred pi-durable extension per connector so `tool_search` loads tools on demand.
+ */
+export function connectorExtensions(
+  catalog: ReadonlyArray<CatalogTool>,
+  call: (tool: CatalogTool, args: JsonObject) => Promise<CallResult>,
+): Array<Extension> {
+  return CONNECTORS.map((connector) => ({
+    name: `connector.${connector.id}`,
+    namespace: { name: connector.id, description: connector.description },
+    tools: catalog.flatMap((tool): Array<ToolRegistration> => {
+      if (tool.connector !== connector.id) {
+        return [];
+      }
+      return [
+        {
+          name: toolName(tool),
+          description:
+            `[${connector.id}${tool.gate === "approve" ? ", needs owner approval" : ""}] ${tool.description}`.slice(
+              0,
+              1024,
+            ),
+          parameters: parseJsonObject(tool.inputSchemaJson),
+          deferred: true,
+          replay: tool.read ? "safe" : "unsafe",
+          async execute(args) {
+            if (!isJsonObject(args)) {
+              return {
+                output: [{ type: "text", text: "Arguments must be a JSON object." }],
+                isError: true,
+              };
+            }
+            const result = await call(tool, args);
+            return { output: result.content, isError: result.isError };
+          },
+        },
+      ];
+    }),
+  }));
+}

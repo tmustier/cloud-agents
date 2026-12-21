@@ -1,0 +1,14 @@
+#!/bin/sh
+# The owner's knowledge base. The platform unpacks a snapshot into /opt/kb when the sandbox starts;
+# wait for it on first use, then run the store's own kb command.
+i=0
+while [ ! -e /opt/kb/.ready ]; do
+  if [ -e /opt/kb/.failed ]; then echo "kb: the knowledge base snapshot failed to load: $(cat /opt/kb/.failed)" >&2; exit 1; fi
+  [ $i -eq 0 ] && echo "kb: waiting for the knowledge base to finish loading…" >&2
+  i=$((i + 1))
+  # agent-default (not a user rule): 2026-12-09 — give up after five minutes.
+  [ $i -gt 300 ] && { echo "kb: the knowledge base did not load within five minutes" >&2; exit 1; }
+  sleep 1
+done
+export HIA_INDEX_CACHE=/opt/kb-index
+exec python3 -I /opt/kb/store/scripts/kb/kb "$@"
