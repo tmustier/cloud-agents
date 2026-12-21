@@ -62,7 +62,11 @@ export function trimmed(timeline: Timeline, most: number, chars: number): Timeli
 		: { ...timeline, entries: timeline.entries.slice(from), earlier: dropped.id };
 }
 
-export function rowsOf(entries: readonly TimelineEntry[], live: Timeline["live"]): Row[] {
+export function rowsOf(
+	entries: readonly TimelineEntry[],
+	live: Timeline["live"],
+	names: ReadonlyMap<string, string> = new Map(),
+): Row[] {
 	const results = new Map<string, { result: Result; entry: TimelineEntry }>();
 	const called = new Set<string>();
 	for (const entry of entries) {
@@ -83,8 +87,8 @@ export function rowsOf(entries: readonly TimelineEntry[], live: Timeline["live"]
 			rows.push({
 				kind: "message",
 				key: `${entry.id}`,
-				text: textOf(entry.parts),
-				from: entry.author ?? (own ? undefined : entry.source),
+				text: own ? textOf(entry.parts) : withoutEnvelope(textOf(entry.parts)),
+				from: names.get(entry.author ?? "") ?? entry.author ?? (own ? undefined : entry.source),
 				at: entry.at,
 			});
 			continue;
@@ -185,4 +189,9 @@ function textOf(parts: readonly TimelinePart[]): string {
 		.map((part) => (part.type === "text" || part.type === "thinking" ? part.text : part.type === "image" ? "🖼" : ""))
 		.filter((text) => text !== "")
 		.join("\n\n");
+}
+
+/** A message without the routing line the Worker's `formatDeliveredMessage` puts above it for the model. */
+export function withoutEnvelope(text: string): string {
+	return text.replace(/^\[source=[^\n]* author=[^\n]* requester=[^\n]*\]\n\n/, "");
 }

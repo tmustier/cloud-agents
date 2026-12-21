@@ -72,3 +72,14 @@ it("trims a timeline to its newest entries, by count and by size", () => {
 	assert.deepEqual(ids(9, 10), [[4], 3]);
 	assert.deepEqual(ids(9, 10_000), [[1, 2, 3, 4], undefined]);
 });
+
+it("names the agent a message came from, without the routing line above it", () => {
+	const text = "[source=agent author=a1 requester=a1]\n\ncheck the docs";
+	const from = (entry: Partial<TimelineEntry>) => {
+		const row = rowsOf([{ ...said(1, "user", text), ...entry }], IDLE, new Map([["a1", "Release"]]))[0];
+		assert.ok(row?.kind === "message");
+		return [row.from, row.text];
+	};
+	assert.deepEqual(from({ source: "agent", author: "a1" }), ["Release", "check the docs"]);
+	assert.deepEqual(from({ source: "user", author: "tmustier" }), ["tmustier", text]);
+});

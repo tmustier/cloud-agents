@@ -45,6 +45,9 @@ npm test        # the connection against a stand-in Worker and vault
 pi-roam apply   # load a change into the running Pi
 ```
 
+After a change to `package.json`, its version included, Pi asks for an install and a restart. Removing the plugin
+source and installing it again does the same without a restart; the connection stays.
+
 `timeline.ts` is a copy of the Worker's `src/timeline.ts`; change that one, then copy it here. From the repository's
 root, `npm run check:clients` compares them and runs both commands above.
 

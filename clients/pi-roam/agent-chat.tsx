@@ -14,7 +14,7 @@ import styles from "./agent-chat.module.css";
 import { withLive } from "./agent-tree.ts";
 import type { Held } from "./agents-view.tsx";
 import { Approvals } from "./approvals.tsx";
-import { joinKnown, type Known, rowsOf, withPage } from "./chat-model.ts";
+import { joinKnown, type Known, rowsOf, withoutEnvelope, withPage } from "./chat-model.ts";
 import { ChatRow } from "./chat-rows.tsx";
 import { AgentFeed, type ConnectionId } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -60,9 +60,11 @@ export function AgentChat({
 		if (fed !== undefined) setKnown((now) => joinKnown(now, fed));
 	}, [fed]);
 	const live = timeline?.live;
+	const agents = held.data.agents;
+	const names = useMemo(() => new Map(agents.map((one) => [one.id, one.name])), [agents]);
 	const rows = useMemo(
-		() => (shown === undefined || live === undefined ? [] : rowsOf(shown.entries, live)),
-		[shown, live],
+		() => (shown === undefined || live === undefined ? [] : rowsOf(shown.entries, live, names)),
+		[shown, live, names],
 	);
 	const busy = live?.busy ?? agent?.status === "running";
 	const shownAgent = agent === undefined ? undefined : withLive([agent], { id, busy })[0];
@@ -167,7 +169,7 @@ export function AgentChat({
 								row={{
 									kind: "message",
 									key: `queued-${message.id}`,
-									text: message.text,
+									text: withoutEnvelope(message.text),
 									from: t(message.steer ? "steering" : "queued"),
 									at: undefined,
 								}}
