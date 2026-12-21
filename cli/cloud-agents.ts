@@ -74,7 +74,7 @@ const USAGE = `cloud-agents <command>
   runner start <id> [--token rnr_...] [--cwd dir]
                                 Run the outbound Mac/Rex runner daemon on this machine
   egress [agentId] [--limit N]  Show sandbox outbound HTTP/HTTPS egress log
-  ls                            List agents as a fleet tree (status, sandbox, spend)
+  ls [--all]                    List agents as a fleet tree (--all includes archived ones)
   status <id>                   Busy state, sandbox, failures and spend
   log <id>                      The transcript
   send [--steer] [--wait] <id> <text...>
@@ -82,6 +82,8 @@ const USAGE = `cloud-agents <command>
   wait <id> <operationId>       Wait for one operation to settle
   abort <id>                    Stop the agent's current work
   stop [--tree] <id>            Abort an agent and stop its sandbox (--tree includes children)
+  archive <id>                  Hide an agent and its children; a new message brings one back
+  restore <id>                  Bring an archived agent and its children back
   checkpoint-sandbox <id>       Save the agent's /workspace to R2 and container snapshot now
   stop-sandbox <id>             Save and stop the agent's container now
   files                         List files stored in R2
@@ -450,14 +452,17 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "ls": {
-      const rows = (await apiArray("GET", "/agents")).map(toCliAgentRecord);
+      const rows = (await apiArray("GET", flag(rest, "--all") ? "/agents?all=1" : "/agents")).map(
+        toCliAgentRecord,
+      );
       for (const { agent: a, depth } of formatFleetTree(rows)) {
         const indent = "  ".repeat(depth);
         const created = new Date(a.createdAt).toISOString().slice(0, 16);
         const sandbox = a.sandbox ? " sandbox" : "";
         const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
+        const archived = a.archivedAt !== undefined ? " archived" : "";
         console.log(
-          `${indent}${a.id}\t[${a.status}${sandbox}${cost}]\t${created}\t${a.model}\t${a.name}`,
+          `${indent}${a.id}\t[${a.status}${archived}${sandbox}${cost}]\t${created}\t${a.model}\t${a.name}`,
         );
       }
       return;
@@ -499,6 +504,10 @@ async function main(argv: Array<string>): Promise<void> {
       console.log(JSON.stringify(await api("POST", `/agents/${need(id)}/stop`, { tree })));
       return;
     }
+    case "archive":
+    case "restore":
+      console.log(JSON.stringify(await api("POST", `/agents/${need(rest[0])}/${command}`)));
+      return;
     case "checkpoint-sandbox":
       console.log(
         JSON.stringify(await api("POST", `/agents/${need(rest[0])}/checkpoint-sandbox`), null, 2),
@@ -741,6 +750,9 @@ function toCliAgentRecord(row: JsonObject): AgentRecord {
   }
   if (typeof row["activity"] === "string") {
     record.activity = row["activity"];
+  }
+  if (typeof row["archivedAt"] === "number") {
+    record.archivedAt = row["archivedAt"];
   }
   return record;
 }

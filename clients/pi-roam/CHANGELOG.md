@@ -1,3 +1,10 @@
+## [0.4.0]
+
+### Added
+
+- Archive and restore agents, from their row or their chat.
+- The name of the agent a message came from, in place of its id and routing line.
+
 ## [0.3.0]
 
 ### Added

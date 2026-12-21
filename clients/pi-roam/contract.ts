@@ -36,6 +36,7 @@ export const AgentRow = obj({
 	usageCost: num(),
 	createdAt: num(),
 	updatedAt: num(),
+	archivedAt: opt(num()),
 });
 export type AgentRow = Static<typeof AgentRow>;
 
@@ -91,6 +92,8 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		),
 		send: method(obj({ agent: str({ max: 100 }), text: str({ max: 20000 }), steer: bool() })),
 		abort: method(AgentArg),
+		archive: method(AgentArg),
+		restore: method(AgentArg),
 		stop: method(obj({ agent: str({ max: 100 }), tree: bool() })),
 		decide: method(obj({ key: str({ max: 200 }), allow: bool(), reason: opt(str({ max: 2000 })) })),
 		configure: method(obj({ url: str({ max: 500 }), token: str({ max: 4000 }) })),
@@ -104,7 +107,7 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		},
 		use: {
 			label: messages.message("tickUse"),
-			gives: ["read", "start", "send", "abort", "stop", "decide"],
+			gives: ["read", "start", "send", "abort", "stop", "archive", "restore", "decide"],
 			atLeast: participant,
 		},
 		setup: {

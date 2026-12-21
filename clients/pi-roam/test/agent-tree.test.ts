@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { type AgentNode, ancestorsOf, markOf, treeOf, withLive } from "../agent-tree.ts";
+import { type AgentNode, ancestorsOf, canArchive, markOf, treeOf, withLive } from "../agent-tree.ts";
 import type { AgentRow } from "../contract.ts";
 
 const row = (id: string, createdAt: number, more: Partial<AgentRow> = {}): AgentRow => ({
@@ -56,4 +56,17 @@ it("takes a run's state from the live stream, but not a stopped agent's", () => 
 	const agents = [row("a", 1), row("b", 2, { status: "stopped" })];
 	assert.equal(withLive(agents, { id: "a", busy: true })[0]?.status, "running");
 	assert.equal(withLive(agents, { id: "b", busy: true })[1]?.status, "stopped");
+});
+
+it("lets a group be archived once nothing in it is busy", () => {
+	const agents = (status: string) => [
+		row("p", 1),
+		row("c", 2, { parentId: "p" }),
+		row("g", 3, { parentId: "c", status }),
+		row("other", 4, { status: "running" }),
+	];
+	assert.equal(canArchive(agents("idle"), "p"), true);
+	assert.equal(canArchive(agents("running"), "p"), false);
+	assert.equal(canArchive(agents("waiting_approval"), "c"), false);
+	assert.equal(canArchive(agents("idle"), "other"), false);
 });

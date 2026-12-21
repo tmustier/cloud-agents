@@ -47,6 +47,7 @@
 }
 
 .row {
+	position: relative;
 	display: flex;
 	align-items: stretch;
 	border-radius: var(--semantic-dimension-radius-small);
@@ -166,6 +167,90 @@ button.fold,
 	border-radius: 9px;
 	font: var(--semantic-typography-ui-tertiary);
 	text-align: center;
+}
+
+.row[data-moving="true"] {
+	opacity: 0.45;
+}
+
+.end {
+	display: flex;
+	flex: none;
+	align-items: center;
+}
+
+.move {
+	all: unset;
+	position: absolute;
+	inset-block: 0;
+	inset-inline-end: 0;
+	display: grid;
+	place-items: center;
+	inline-size: 32px;
+	border-radius: var(--semantic-dimension-radius-small);
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+	opacity: 0;
+}
+
+.move svg {
+	inline-size: 16px;
+	block-size: 16px;
+}
+
+.move:hover {
+	color: var(--semantic-color-text-primary);
+}
+
+.move:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-border-information);
+	outline-offset: -2px;
+	opacity: 1;
+}
+
+@media (hover: hover) {
+	.row:hover .move {
+		opacity: 1;
+	}
+
+	.row[data-movable="true"]:hover .end {
+		opacity: 0;
+	}
+}
+
+.row[data-movable="true"]:has(.move:focus-visible) .end {
+	opacity: 0;
+}
+
+.archived {
+	all: unset;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	inline-size: 100%;
+	min-block-size: 32px;
+	margin-block-start: 8px;
+	border-radius: var(--semantic-dimension-radius-small);
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+}
+
+.archived:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-border-information);
+	outline-offset: -2px;
+}
+
+.chevron {
+	flex: none;
+	inline-size: 14px;
+	margin-inline: 5px;
+	fill: none;
+	stroke: currentcolor;
+	stroke-width: 1.5;
+}
+
+.archived[aria-expanded="true"] .chevron {
+	rotate: 90deg;
 }
 
 @keyframes breathe {

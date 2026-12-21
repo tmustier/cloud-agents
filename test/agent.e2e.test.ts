@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
@@ -466,6 +466,33 @@ describe("ephemeral deployment e2e", () => {
         : [];
     expect(stoppedIds).toContain(parentId);
     expect(stoppedIds).toContain(child?.["id"]);
+
+    const listed = async (path: string) => {
+      const rows = (await api("GET", path)).json;
+      return Array.isArray(rows) ? rows.filter(isJsonObject).map((row) => row["id"]) : [];
+    };
+    expect((await api("POST", `/agents/${parentId}/archive`)).status).toBe(200);
+    expect(await listed("/agents")).not.toContain(parentId);
+    expect(await listed("/agents")).not.toContain(child?.["id"]);
+    expect(await listed("/agents?all=1")).toEqual(
+      expect.arrayContaining([parentId, child?.["id"]]),
+    );
+
+    await api("POST", `/agents/${parentId}/messages`, {
+      text: "Run `sleep 20` in bash, then reply with ok.",
+    });
+    await vi.waitFor(async () => expect(await listed("/agents")).toContain(parentId), {
+      timeout: 30_000,
+      interval: 500,
+    });
+    expect(await listed("/agents")).not.toContain(child?.["id"]);
+    await vi.waitFor(
+      async () => expect((await api("POST", `/agents/${parentId}/archive`)).status).toBe(409),
+      { timeout: 15_000, interval: 500 },
+    );
+
+    await api("POST", `/agents/${parentId}/restore`);
+    expect(await listed("/agents")).toContain(child?.["id"]);
   });
 
   it("persists /workspace files and git commits across stop-sandbox and container restart", async () => {

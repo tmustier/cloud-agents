@@ -383,7 +383,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, task) without waking other agents. Your own id is marked.",
+          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, task) without waking other agents. Archived agents are left out. Your own id is marked.",
         parameters: { type: "object", properties: {} },
         replay: "safe",
         execute: async () => {
@@ -1030,6 +1030,11 @@ export class Agent extends DurableObject<Env> {
     const receipt = await this.harness.submit(formatDeliveredMessage(envelope), submitOptions);
     if (envelope.replyTo !== undefined && submitOptions.operationId === undefined) {
       this.#recordPendingReply(receipt.operationId, envelope.replyTo);
+    }
+    if (receipt.accepted) {
+      this.ctx.waitUntil(
+        this.#controlFor(envelope.owner).restoreAgents(envelope.owner, [this.#selfId()]),
+      );
     }
     this.sync.trigger();
     return { operationId: receipt.operationId, accepted: receipt.accepted };

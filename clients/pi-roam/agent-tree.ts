@@ -54,6 +54,14 @@ function family(node: AgentNode): AgentRow[] {
 	return [node.agent, ...node.children.flatMap(family)];
 }
 
+/** Whether `id` and every agent below it have finished, so the Worker lets them be archived. */
+export function canArchive(agents: readonly AgentRow[], id: string): boolean {
+	return agents.every((agent) => {
+		const busy = agent.status === "running" || agent.status === "waiting_approval" || agent.pendingApprovals > 0;
+		return !busy || (agent.id !== id && !ancestorsOf(agents, agent.id).includes(id));
+	});
+}
+
 /** `agents` with `live` telling whether one of them runs, ahead of the list's next refresh. */
 export function withLive(
 	agents: readonly AgentRow[],

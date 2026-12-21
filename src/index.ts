@@ -272,7 +272,7 @@ export default {
       }
       if (parts[0] === "agents") {
         if (request.method === "GET" && parts.length === 1) {
-          return json(await control.listAgents(owner));
+          return json(await control.listAgents(owner, url.searchParams.get("all") === "1"));
         }
         if (request.method === "POST" && parts.length === 1) {
           const body = await readJsonObject(request);
@@ -416,6 +416,17 @@ export default {
             await exports.Agent.getByName(targetId).stop(`stopped by ${owner}`);
           }
           return json({ stopped: ids });
+        }
+        if (request.method === "POST" && action === "archive") {
+          const result = await control.archiveAgentTree(owner, id);
+          return result.busy.length > 0
+            ? json({ error: `still running: ${result.busy.join(", ")}` }, 409)
+            : json({ archived: result.archived });
+        }
+        if (request.method === "POST" && action === "restore") {
+          const ids = await control.agentTree(owner, id);
+          await control.restoreAgents(owner, ids);
+          return json({ restored: ids });
         }
         if (request.method === "POST" && action === "checkpoint-sandbox") {
           return json({ workspace: (await agent.checkpointSandbox()) ?? null });

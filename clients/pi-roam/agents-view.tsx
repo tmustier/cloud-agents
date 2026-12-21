@@ -10,10 +10,10 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AgentChat } from "./agent-chat.tsx";
 import layout from "./agent-list.module.css";
 import { AgentList } from "./agent-list.tsx";
-import { withLive } from "./agent-tree.ts";
+import { ancestorsOf, withLive } from "./agent-tree.ts";
 import styles from "./agents-view.module.css";
 import { Approvals } from "./approvals.tsx";
-import type { ConnectionKind, Screen } from "./contract.ts";
+import type { AgentRow, ConnectionKind, Screen } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 export type Props = ThingViewProps<
@@ -64,14 +64,39 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 			return next;
 		});
 	}, []);
+	const [showArchived, setShowArchived] = useState(false);
+	const [moving, setMoving] = useState<ReadonlySet<string>>(new Set());
+	const move = useAction(held);
 	const agents = useMemo(() => withLive(held.data.agents, live), [held.data.agents, live]);
 	if (!configured) return <Setup held={held} />;
 	const screen = route.value;
 	const open = (id: string) => route.go({ kind: "agent", id });
+	const selected = screen.kind === "agent" ? screen.id : undefined;
+	const leaveArchived = (id: string) => {
+		const gone = selected === id || (selected !== undefined && ancestorsOf(agents, selected).includes(id));
+		if (gone) route.go({ kind: "list" });
+	};
+	const use = held.can.use;
+	const onMove =
+		use === undefined
+			? undefined
+			: async ({ id, archivedAt }: AgentRow) => {
+					setMoving((now) => new Set(now).add(id));
+					const archive = archivedAt === undefined;
+					const result = await move.overlap((ctx) =>
+						archive ? use.archive({ agent: id }, ctx) : use.restore({ agent: id }, ctx),
+					);
+					setMoving((now) => new Set([...now].filter((one) => one !== id)));
+					if (archive && result.kind === "done") leaveArchived(id);
+				};
 	const list = (
 		<AgentList
 			agents={agents}
-			selected={screen.kind === "agent" ? screen.id : undefined}
+			selected={selected}
+			showArchived={showArchived}
+			onShowArchived={setShowArchived}
+			moving={moving}
+			onMove={onMove}
 			folded={folded}
 			detailed={narrow}
 			onFold={onFold}
@@ -90,6 +115,7 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 				workspace={workspace}
 				onBack={back}
 				onBusy={setLive}
+				onArchived={leaveArchived}
 			/>
 		) : (
 			<div className={styles.screen}>
@@ -97,7 +123,7 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 					newAgent
 				) : (
 					<Overview held={held} onOpen={open} onNew={narrow ? () => route.go({ kind: "new" }) : undefined}>
-						{narrow ? agents.length === 0 ? <Text>{t("noAgents")}</Text> : list : newAgent}
+						{narrow ? list : newAgent}
 					</Overview>
 				)}
 			</div>
@@ -121,7 +147,10 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 						</Button>
 					)}
 				</div>
-				<div className={layout.agents}>{list}</div>
+				<div className={layout.agents}>
+					<ErrorLine text={move.error} />
+					{list}
+				</div>
 			</nav>
 			<div className={layout.main}>{main}</div>
 		</div>

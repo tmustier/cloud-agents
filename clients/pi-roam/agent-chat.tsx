@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import styles from "./agent-chat.module.css";
-import { withLive } from "./agent-tree.ts";
+import { canArchive, withLive } from "./agent-tree.ts";
 import type { Held } from "./agents-view.tsx";
 import { Approvals } from "./approvals.tsx";
 import { joinKnown, type Known, rowsOf, withoutEnvelope, withPage } from "./chat-model.ts";
@@ -33,12 +33,14 @@ export function AgentChat({
 	workspace,
 	onBack,
 	onBusy,
+	onArchived,
 }: {
 	readonly held: Held;
 	readonly id: string;
 	readonly connection: ConnectionId;
 	readonly workspace: WorkspaceId;
 	readonly onBack: (() => void) | undefined;
+	readonly onArchived: (id: string) => void;
 	readonly onBusy: (live: { readonly id: string; readonly busy: boolean } | undefined) => void;
 }) {
 	const { t } = useMessages(messages);
@@ -107,6 +109,13 @@ export function AgentChat({
 		await use.send({ agent: id, text: text.trim(), steer: how.whenBusy === "steer" }, ctx);
 	};
 
+	const archived = agent?.archivedAt !== undefined;
+	const archive = async () => {
+		if (use === undefined) return;
+		const result = await action.run((ctx) => use.archive({ agent: id }, ctx));
+		if (result.kind === "done") onArchived(id);
+	};
+
 	return (
 		<div className={styles.chat} data-cloud-chat={id}>
 			<header className={styles.header}>
@@ -121,12 +130,35 @@ export function AgentChat({
 					</Heading>
 					{agent !== undefined && shownAgent !== undefined && (
 						<Text className={styles.muted}>
-							<Status agent={shownAgent} /> {agent.model}
+							<Status agent={shownAgent} /> {archived ? `${t("archived")} · ` : ""}
+							{agent.model}
 							{agent.usageCost > 0 ? ` · ${t("cost", agent.usageCost.toFixed(2))}` : ""}
 						</Text>
 					)}
 				</div>
-				{use !== undefined && agent !== undefined && agent.status !== "stopped" && (
+				{use !== undefined && archived && (
+					<Button
+						data-cloud-restore=""
+						density="compact"
+						hierarchy="secondary"
+						pending={action.pending}
+						onClick={() => void action.run((ctx) => use.restore({ agent: id }, ctx))}
+					>
+						{t("restore")}
+					</Button>
+				)}
+				{use !== undefined && !archived && !busy && canArchive(agents, id) && (
+					<Button
+						data-cloud-archive=""
+						density="compact"
+						hierarchy="tertiary"
+						pending={action.pending}
+						onClick={() => void archive()}
+					>
+						{t("archive")}
+					</Button>
+				)}
+				{use !== undefined && !archived && agent !== undefined && agent.status !== "stopped" && (
 					<Button
 						density="compact"
 						hierarchy="tertiary"

@@ -37,7 +37,7 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 	const id = (agent: string) => encodeURIComponent(agent);
 	return {
 		agents: async (): Promise<AgentRow[]> =>
-			list(await call("GET", "/agents"))
+			list(await call("GET", "/agents?all=1"))
 				.map(toAgent)
 				.filter((row): row is AgentRow => row !== undefined)
 				.sort((a, b) => b.createdAt - a.createdAt),
@@ -71,6 +71,8 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 			call("POST", `/agents/${id(agent)}/messages`, { text, steer }),
 		abort: (agent: string) => call("POST", `/agents/${id(agent)}/abort`, {}),
 		stop: (agent: string, tree: boolean) => call("POST", `/agents/${id(agent)}/stop`, { tree }),
+		archive: (agent: string) => call("POST", `/agents/${id(agent)}/archive`),
+		restore: (agent: string) => call("POST", `/agents/${id(agent)}/restore`),
 		decide: (key: string, allow: boolean, reason?: string) =>
 			call("POST", `/approvals/${encodeURIComponent(key)}`, reason ? { allow, reason } : { allow }),
 	};
@@ -102,6 +104,7 @@ function toAgent(value: unknown): AgentRow | undefined {
 		usageCost: number(r.usageCost),
 		createdAt: number(r.createdAt),
 		updatedAt: number(r.updatedAt),
+		...(typeof r.archivedAt === "number" ? { archivedAt: r.archivedAt } : {}),
 	};
 }
 

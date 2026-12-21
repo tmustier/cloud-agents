@@ -12,7 +12,7 @@ import { CONNECTORS, Connectors, connectorById } from "./connectors";
 import type { CatalogTool } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { isJsonObject, parseStoredCredential } from "./parse";
-import { collectDescendants } from "./protocol";
+import { collectDescendants, isAgentBusy } from "./protocol";
 import type { AgentFleetReport, AgentRecord, AgentRunState, FileRecord } from "./protocol";
 import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import type { RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
@@ -123,6 +123,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "allowed_domains", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "target", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "cwd", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "archived_at", "INTEGER");
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -772,7 +773,8 @@ export class Control extends DurableObject<Env> {
     this.ctx.storage.sql.exec(
       `UPDATE agents
        SET status = ?, activity = ?, sandbox = ?, pending_approvals = ?,
-           usage_input = ?, usage_output = ?, usage_cost = ?, updated_at = ?
+           usage_input = ?, usage_output = ?, usage_cost = ?, updated_at = ?,
+           archived_at = CASE WHEN ? THEN NULL ELSE archived_at END
        WHERE owner = ? AND id = ?`,
       status,
       report.activity ?? null,
@@ -782,16 +784,53 @@ export class Control extends DurableObject<Env> {
       report.usageOutput,
       report.usageCost,
       report.updatedAt,
+      isAgentBusy(status) ? 1 : 0,
       owner,
       id,
     );
   }
 
-  listAgents(owner: string): Array<AgentRecord> {
+  /** Newest first; archived agents only when asked for. */
+  listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
     return this.ctx.storage.sql
-      .exec<AgentSqlRow>("SELECT * FROM agents WHERE owner = ? ORDER BY created_at DESC", owner)
+      .exec<AgentSqlRow>(
+        "SELECT * FROM agents WHERE owner = ? AND (? OR archived_at IS NULL) ORDER BY created_at DESC",
+        owner,
+        includeArchived ? 1 : 0,
+      )
       .toArray()
       .map(toAgentRecord);
+  }
+
+  /** Archives `rootId` and every agent below it, or none of them while one is busy. */
+  archiveAgentTree(owner: string, rootId: string): ArchiveResult {
+    const tree = new Set(this.agentTree(owner, rootId));
+    const busy = this.listAgents(owner, true).filter(
+      (agent) => tree.has(agent.id) && isAgentBusy(agent.status),
+    );
+    if (busy.length > 0) {
+      return { archived: [], busy: busy.map((agent) => agent.name) };
+    }
+    const now = Date.now();
+    for (const id of tree) {
+      this.ctx.storage.sql.exec(
+        "UPDATE agents SET archived_at = COALESCE(archived_at, ?) WHERE owner = ? AND id = ?",
+        now,
+        owner,
+        id,
+      );
+    }
+    return { archived: [...tree], busy: [] };
+  }
+
+  restoreAgents(owner: string, ids: ReadonlyArray<string>): void {
+    for (const id of ids) {
+      this.ctx.storage.sql.exec(
+        "UPDATE agents SET archived_at = NULL WHERE owner = ? AND id = ?",
+        owner,
+        id,
+      );
+    }
   }
 
   agent(owner: string, id: string): AgentRecord | undefined {
@@ -802,7 +841,7 @@ export class Control extends DurableObject<Env> {
   }
 
   agentTree(owner: string, rootId: string): Array<string> {
-    return collectDescendants(this.listAgents(owner), rootId);
+    return collectDescendants(this.listAgents(owner, true), rootId);
   }
 
   registerFile(record: FileRecord): void {
@@ -1000,6 +1039,8 @@ export class Control extends DurableObject<Env> {
   }
 }
 
+export type ArchiveResult = { archived: Array<string>; busy: Array<string> };
+
 type AgentSqlRow = {
   id: string;
   owner: string;
@@ -1021,6 +1062,7 @@ type AgentSqlRow = {
   usage_output: number | null;
   usage_cost: number | null;
   updated_at: number | null;
+  archived_at: number | null;
 };
 
 type FileSqlRow = {
@@ -1110,6 +1152,9 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.cwd !== null) {
     record.cwd = row.cwd;
+  }
+  if (row.archived_at !== null) {
+    record.archivedAt = row.archived_at;
   }
   if (row.allowed_domains !== null) {
     const parsed: unknown = JSON.parse(row.allowed_domains);

@@ -103,6 +103,10 @@ cloud-agents start --allow-domain github.com --allow-domain api.github.com --wai
 cloud-agents egress                               # inspect allowed/blocked sandbox egress
 ```
 
+## Archive
+
+`cloud-agents archive <id>` (`POST /agents/:id/archive`) hides an agent and the agents it started. Nothing is deleted. It is refused while one of them is running or waiting for an approval. A new message brings that agent back by itself, and `cloud-agents restore <id>` brings the whole group back. `cloud-agents ls --all` (`GET /agents?all=1`) includes archived agents.
+
 ## Checks and tests
 
 ```sh

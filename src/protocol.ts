@@ -96,6 +96,7 @@ export type AgentRecord = {
   usageOutput: number;
   usageCost: number;
   updatedAt: number;
+  archivedAt?: number;
 };
 
 export type ChildResultPayload = {
@@ -121,6 +122,10 @@ export function deriveSendOperationId(senderId: string, callId: string): string 
 
 export function deriveChildResultOperationId(childId: string, operationId: string): string {
   return `result:${childId}:${operationId}`;
+}
+
+export function isAgentBusy(status: AgentRunState): boolean {
+  return status === "running" || status === "waiting_approval";
 }
 
 export function deriveAgentRunState(input: {

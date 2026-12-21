@@ -157,6 +157,8 @@ it("lets a Participant start, prompt, steer, stop and decide, each followed by a
 		await ref.send!({ agent: id, text: "faster", steer: true }, ctx);
 		await ref.abort!({ agent: id }, ctx);
 		await ref.stop!({ agent: id, tree: true }, ctx);
+		await ref.archive!({ agent: id }, ctx);
+		await ref.restore!({ agent: id }, ctx);
 		await ref.decide!({ key: "k1", allow: false, reason: "no" }, ctx);
 		await until(ref.approvals!, (approvals) => approvals.length === 0, within("the decided approval", ctx));
 		const writes = worker.calls.filter((c) => c.startsWith("POST"));
@@ -165,6 +167,8 @@ it("lets a Participant start, prompt, steer, stop and decide, each followed by a
 			'POST /agents/new-2/messages {"text":"faster","steer":true}',
 			"POST /agents/new-2/abort {}",
 			'POST /agents/new-2/stop {"tree":true}',
+			"POST /agents/new-2/archive",
+			"POST /agents/new-2/restore",
 			'POST /approvals/k1 {"allow":false,"reason":"no"}',
 		]);
 	});
@@ -177,6 +181,7 @@ it("lets a Viewer read and refresh, not run agents or configure", async () => {
 		assert.equal(ref.configure, undefined);
 		assert.equal(ref.start, undefined);
 		assert.equal(ref.send, undefined);
+		assert.equal(ref.archive, undefined);
 		assert.equal(ref.decide, undefined);
 		await ref.refresh!(ctx);
 		await until(ref.agents!, (agents) => agents.length === 2, within("the agents", ctx));

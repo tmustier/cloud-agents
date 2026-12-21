@@ -95,6 +95,8 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					send: ({ agent, text, steer }, ctx) => change(ctx, (api) => api.send(agent, text, steer)),
 					abort: ({ agent }, ctx) => change(ctx, (api) => api.abort(agent)),
 					stop: ({ agent, tree }, ctx) => change(ctx, (api) => api.stop(agent, tree)),
+					archive: ({ agent }, ctx) => change(ctx, (api) => api.archive(agent)),
+					restore: ({ agent }, ctx) => change(ctx, (api) => api.restore(agent)),
 					decide: ({ key, allow, reason }, ctx) => change(ctx, (api) => api.decide(key, allow, reason)),
 					configure: (args, ctx) => configure(args, ctx),
 					importFromCli: async (ctx) => {
