@@ -538,6 +538,19 @@ describe("ephemeral deployment e2e", () => {
 
     expect((await waitOp(firstOp)).status).toBe("done");
 
+    const expectedChanges = [
+      expect.objectContaining({
+        path: "repo",
+        files: [expect.objectContaining({ path: "note.txt", status: "added", additions: 1 })],
+      }),
+      expect.objectContaining({
+        path: "",
+        files: [expect.objectContaining({ path: "persist.txt", status: "added" })],
+      }),
+    ];
+    const live = await api("GET", `/agents/${agentId}/changes`);
+    expect(live.json).toMatchObject({ state: "live", more: 0, repos: expectedChanges });
+
     // Stop the sandbox (saves /workspace to R2 + snapshotContainer, then destroys the container).
     expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
     const statusAfterStop = await api("GET", `/agents/${agentId}`);
@@ -549,6 +562,10 @@ describe("ephemeral deployment e2e", () => {
       isJsonObject(statusAfterStop.json) &&
         typeof statusAfterStop.json["workspaceSavedAt"] === "number",
     ).toBe(true);
+
+    const saved = await api("GET", `/agents/${agentId}/changes`);
+    expect(saved.json).toMatchObject({ state: "saved", more: 0, repos: expectedChanges });
+    expect((await api("GET", `/agents/${agentId}`)).json).toMatchObject({ sandbox: false });
 
     // Send a follow-up that boots a fresh container and reads /workspace/persist.txt + git log.
     const followUp = await api("POST", `/agents/${agentId}/messages`, {

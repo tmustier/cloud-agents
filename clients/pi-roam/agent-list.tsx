@@ -196,7 +196,7 @@ function countBelow(node: AgentNode): number {
 	return node.children.reduce((sum, child) => sum + 1 + countBelow(child), 0);
 }
 
-function age(ms: number): string {
+export function age(ms: number): string {
 	if (ms === 0) return "";
 	const minutes = Math.max(0, Math.floor((Date.now() - ms) / 60_000));
 	if (minutes < 60) return `${Math.max(1, minutes)}m`;

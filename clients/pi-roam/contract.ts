@@ -59,7 +59,7 @@ export const CloudApp = cloudPlugin.app("agents");
 export type Screen =
 	| { readonly kind: "list" }
 	| { readonly kind: "new" }
-	| { readonly kind: "agent"; readonly id: string };
+	| { readonly kind: "agent"; readonly id: string; readonly changes?: boolean };
 
 export const screenRoute: RouteShape<Screen> = {
 	parse: (segments) => {
@@ -67,11 +67,17 @@ export const screenRoute: RouteShape<Screen> = {
 		if (first === undefined) return { value: { kind: "list" }, inner: [] };
 		if (first === "new") return { value: { kind: "new" }, inner: segments.slice(1) };
 		if (first === "a" && second !== undefined && /^[\w-]{1,100}$/.test(second)) {
-			return { value: { kind: "agent", id: second }, inner: rest };
+			return rest[0] === "changes"
+				? { value: { kind: "agent", id: second, changes: true }, inner: rest.slice(1) }
+				: { value: { kind: "agent", id: second }, inner: rest };
 		}
 		return undefined;
 	},
-	format: (screen) => (screen.kind === "list" ? [] : screen.kind === "new" ? ["new"] : ["a", screen.id]),
+	format: (screen) => {
+		if (screen.kind === "list") return [];
+		if (screen.kind === "new") return ["new"];
+		return screen.changes === true ? ["a", screen.id, "changes"] : ["a", screen.id];
+	},
 };
 
 export const ConnectionKind = cloudPlugin.thing("connection", {
@@ -167,8 +173,29 @@ export const AgentTimeline = obj({ entries: arr(Entry), earlier: opt(int()), liv
 
 export const EntryPage = obj({ entries: arr(Entry), earlier: opt(int()) });
 
+const ChangedFile = obj({
+	path: str(),
+	from: opt(str()),
+	status: oneOf("added", "modified", "deleted", "renamed"),
+	additions: num(),
+	deletions: num(),
+	patch: opt(str()),
+	binary: opt(bool()),
+	omitted: opt(bool()),
+});
+export type ChangedFile = Static<typeof ChangedFile>;
+
+/** `live` was read from the running sandbox, `saved` after its last run. */
+export const AgentChanges = obj({
+	state: oneOf("live", "saved", "none", "runner"),
+	repos: arr(obj({ path: str(), branch: opt(str()), files: arr(ChangedFile) })),
+	more: num(),
+	capturedAt: num(),
+});
+export type AgentChanges = Static<typeof AgentChanges>;
+
 export const AgentFeed = cloudPlugin.remote("agent-feed", {
-	version: 1,
+	version: 2,
 	params: { workspace: WorkspaceId, connection: ConnectionId, agent: str({ max: 100 }) },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -179,5 +206,6 @@ export const AgentFeed = cloudPlugin.remote("agent-feed", {
 	methods: {
 		earlier: method(obj({ through: int() }), EntryPage),
 		entry: method(obj({ id: int() }), Entry),
+		changes: method(obj({}), AgentChanges),
 	},
 });

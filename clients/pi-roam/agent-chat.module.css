@@ -6,9 +6,32 @@
 	overflow-y: auto;
 }
 
-.chat {
+.work {
+	position: relative;
 	display: flex;
 	flex: 1;
+	align-self: stretch;
+	min-block-size: 0;
+	min-inline-size: 0;
+	container: work / inline-size;
+}
+
+/* Too narrow for both: the changes cover the chat, which keeps its place. */
+@container work (inline-size < 48rem) {
+	.work[data-changes="true"] > .chat {
+		visibility: hidden;
+	}
+
+	.work > section {
+		position: absolute;
+		inset: 0;
+		border: 0;
+	}
+}
+
+.chat {
+	display: flex;
+	flex: 1 1 0;
 	flex-direction: column;
 	align-self: stretch;
 	min-block-size: 0;

@@ -20,7 +20,7 @@ import {
 import { callerKey, Gives, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { trimmed } from "./chat-model.ts";
 import { apiOf, TokenRef, type TokenVault, Url } from "./connection.ts";
-import { AgentFeed, AgentTimeline, ConnectionId, ConnectionKind, Entry, EntryPage } from "./contract.ts";
+import { AgentChanges, AgentFeed, AgentTimeline, ConnectionId, ConnectionKind, Entry, EntryPage } from "./contract.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { applyTimelineEvent, readTimelineEvents, type Timeline } from "./timeline.ts";
 import type { FetchLike } from "./worker-api.ts";
@@ -41,6 +41,7 @@ const AgentStream = cloudPlugin.local("agent-stream", {
 		problem: str(),
 		earlier: method(obj({ through: int() }), EntryPage),
 		entry: method(obj({ id: int() }), Entry),
+		changes: method(obj({}), AgentChanges),
 	},
 });
 
@@ -143,6 +144,7 @@ export function serveAgentFeed(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fetc
 			problem: self.derive([problem], ([value]) => value),
 			earlier: async ({ through }, ctx) => withApi(ctx, (api) => api.entries(agent, through)),
 			entry: async ({ id }, ctx) => withApi(ctx, (api) => api.entry(agent, id)),
+			changes: async (_args, ctx) => withApi(ctx, (api) => api.changes(agent)),
 		};
 	});
 
@@ -155,6 +157,7 @@ export function serveAgentFeed(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fetc
 				problem: stream.problem,
 				earlier: (args, ctx) => stream.earlier(args, ctx),
 				entry: (args, ctx) => stream.entry(args, ctx),
+				changes: (args, ctx) => stream.changes(args, ctx),
 			};
 		},
 		{ admit: reader },

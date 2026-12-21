@@ -16,6 +16,7 @@ const worker = {
 	calls: [] as string[],
 	agents: [] as Record<string, unknown>[],
 	approvals: [] as Record<string, unknown>[],
+	changes: {} as Record<string, unknown>,
 };
 const agent = (id: string, createdAt: number) => ({
 	id,
@@ -71,6 +72,7 @@ const fakeFetch = async (input: string, init?: RequestInit) => {
 	}
 	const one = /^\/agents\/([^/]+)(?:\/(\w+))?$/.exec(path);
 	if (one && method === "GET" && one[2] === "stream") return openStream(init?.signal ?? undefined);
+	if (one && method === "GET" && one[2] === "changes") return Response.json(worker.changes);
 	if (one && method === "GET" && one[2] === "entries") {
 		return Response.json({ entries: [{ id: 1, role: "user", parts: [{ type: "text", text: "earlier" }] }] });
 	}
@@ -224,6 +226,11 @@ it("streams an agent's timeline to a Viewer, connects again after a break, and c
 				within("the appended words", ctx),
 			);
 			assert.equal((await feed.earlier({ through: 1 }, ctx)).entries.length, 1);
+			worker.changes = { state: "none" };
+			assert.deepEqual(await feed.changes({}, ctx), { state: "none", repos: [], more: 0, capturedAt: 0 });
+			const file = { path: "a", status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1,1 @@\n+a" };
+			worker.changes = { state: "saved", repos: [{ path: "app", files: [file] }], more: 2, capturedAt: 5 };
+			assert.deepEqual(await feed.changes({}, ctx), worker.changes);
 			streams[0]?.send({
 				type: "update",
 				entries: [{ id: 3, role: "assistant", parts: [{ type: "text", text: "hello" }] }],

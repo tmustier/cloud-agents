@@ -1,4 +1,4 @@
-import type { AgentRow, ApprovalRow } from "./contract.ts";
+import type { AgentChanges, AgentRow, ApprovalRow } from "./contract.ts";
 import type { TimelineEntry, TimelinePage } from "./timeline.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -59,6 +59,13 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 			(await call("GET", `/agents/${id(agent)}/entries?through=${through}`)) as TimelinePage,
 		entry: async (agent: string, entry: number) =>
 			(await call("GET", `/agents/${id(agent)}/entries/${entry}`)) as TimelineEntry,
+		changes: async (agent: string): Promise<AgentChanges> => ({
+			repos: [],
+			more: 0,
+			capturedAt: 0,
+			...((await call("GET", `/agents/${id(agent)}/changes`)) as Pick<AgentChanges, "state"> &
+				Partial<AgentChanges>),
+		}),
 		start: async (input: { task: string; name?: string | undefined; model?: string | undefined }) => {
 			const body: Record<string, string> = { task: input.task };
 			if (input.name) body.name = input.name;

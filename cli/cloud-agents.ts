@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { parseWorkspaceChanges } from "../src/changes.ts";
 import { formatError, isJsonObject, isJsonValue } from "../src/parse.ts";
 import type { JsonValue } from "../src/parse.ts";
 import { formatFleetTree } from "../src/protocol.ts";
@@ -77,6 +78,7 @@ const USAGE = `cloud-agents <command>
   ls [--all]                    List agents as a fleet tree (--all includes archived ones)
   status <id>                   Busy state, sandbox, failures and spend
   log <id>                      The transcript
+  diff <id>                     What the agent changed in its workspace; never wakes its sandbox
   send [--steer] [--wait] <id> <text...>
                                 Message an agent (steer joins the current run)
   wait <id> <operationId>       Wait for one operation to settle
@@ -473,6 +475,36 @@ async function main(argv: Array<string>): Promise<void> {
     case "log": {
       for (const line of await apiArray("GET", `/agents/${need(rest[0])}/transcript`)) {
         console.log(`\n[${String(line["role"])}]\n${String(line["text"])}`);
+      }
+      return;
+    }
+    case "diff": {
+      const changes = await apiObject("GET", `/agents/${need(rest[0])}/changes`);
+      if (changes["state"] === "none" || changes["state"] === "runner") {
+        console.log(
+          changes["state"] === "none"
+            ? "Nothing recorded yet."
+            : "This agent works on a runner; look at its files there.",
+        );
+        return;
+      }
+      const { repos, more } = parseWorkspaceChanges(JSON.stringify(changes), 0);
+      for (const repo of repos) {
+        for (const file of repo.files) {
+          const path = repo.path === "" ? file.path : `${repo.path}/${file.path}`;
+          console.log(`\n${file.status} ${path}  +${file.additions} -${file.deletions}`);
+          console.log(
+            file.patch ??
+              (file.binary
+                ? "(binary)"
+                : file.omitted
+                  ? "(too long to show)"
+                  : "(no text changes)"),
+          );
+        }
+      }
+      if (more > 0) {
+        console.log(`\n${more} more changed files are not listed.`);
       }
       return;
     }

@@ -103,6 +103,10 @@ cloud-agents start --allow-domain github.com --allow-domain api.github.com --wai
 cloud-agents egress                               # inspect allowed/blocked sandbox egress
 ```
 
+## Changes
+
+`cloud-agents diff <id>` (`GET /agents/:id/changes`) shows what an agent changed in `/workspace`. For each Git repository that is everything since the agent's first own commit, together with uncommitted and untracked files, so it still shows work the agent has pushed. Files outside any repository are listed too. The changes are recorded after every run and whenever the sandbox stops, so reading them never wakes a sandbox; a running sandbox is read directly. Long diffs are left out, and work outside `/workspace` or on a runner is not covered.
+
 ## Archive
 
 `cloud-agents archive <id>` (`POST /agents/:id/archive`) hides an agent and the agents it started. Nothing is deleted. It is refused while one of them is running or waiting for an approval. A new message brings that agent back by itself, and `cloud-agents restore <id>` brings the whole group back. `cloud-agents ls --all` (`GET /agents?all=1`) includes archived agents.

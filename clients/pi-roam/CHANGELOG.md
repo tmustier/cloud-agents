@@ -1,3 +1,9 @@
+## [0.5.0]
+
+### Added
+
+- The files an agent changed, with their diffs, beside its chat.
+
 ## [0.4.0]
 
 ### Added

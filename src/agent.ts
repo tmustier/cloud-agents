@@ -34,6 +34,7 @@ import type { LifecycleJobOutcome } from "agents/lifecycle";
 import { Approval, approvalExtension } from "./approvals";
 import { controlNameForOwner } from "./auth";
 import { ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
+import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
 import { resolveChildAllowedDomains } from "./egress-policy";
 import { formatError, isJsonObject } from "./parse";
@@ -220,6 +221,7 @@ export class Agent extends DurableObject<Env> {
       files: env.FILES,
       loadWorkspace: () => this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace"),
       saveWorkspaceRecord: (record) => this.ctx.storage.put("workspace", record),
+      saveChanges: (changes) => this.ctx.storage.put("changes", changes),
       loadAllowedDomains: async () =>
         (await this.ctx.storage.get<AgentRecord>("record"))?.allowedDomains,
     });
@@ -1086,6 +1088,19 @@ export class Agent extends DurableObject<Env> {
     await this.#runnerTarget?.stop();
     await this.sandbox.stop();
     await this.#reconcile();
+  }
+
+  /** What this agent changed in its workspace. Reads a running sandbox; never wakes one. */
+  async changes(): Promise<AgentChanges> {
+    if (this.#runnerTarget !== undefined) {
+      return { state: "runner" };
+    }
+    const live = await this.sandbox.readChanges();
+    if (live !== undefined) {
+      return { state: "live", ...live };
+    }
+    const saved = await this.ctx.storage.get<WorkspaceChanges>("changes");
+    return saved === undefined ? { state: "none" } : { state: "saved", ...saved };
   }
 
   async checkpointSandbox(): Promise<WorkspaceSnapshotRecord | undefined> {

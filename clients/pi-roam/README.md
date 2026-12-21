@@ -16,6 +16,8 @@ approve cloud agents.
 - **One agent:** a live chat. Answers appear as they are written, tool calls open to their arguments, output and
   diffs, and a running command shows its latest output. Messages sent during a run queue or steer it. Stop ends the run
   from the message box, or the agent and the agents it started from the header. Its approvals are in the chat.
+- **Changes:** a bar above the message box counts the files the agent changed in its workspace and opens their diffs,
+  beside the chat or over it on a phone. They follow the agent while it works and stay readable while its sandbox sleeps.
 - **Archive:** hides an agent and the agents it started, once none of them is running. They wait under **Archived** at
   the end of the list; Restore, or a new message, brings them back.
 - **Approvals:** gated tool calls with their arguments, Approve or Refuse.
@@ -53,4 +55,5 @@ source and installing it again does the same without a restart; the connection s
 `timeline.ts` is a copy of the Worker's `src/timeline.ts`; change that one, then copy it here. From the repository's
 root, `npm run check:clients` compares them and runs both commands above.
 
-The Worker needs `GET /agents/:id/stream`, `GET /agents/:id/entries` and `POST /agents/:id/archive`, so deploy it before updating this plugin.
+The Worker needs `GET /agents/:id/stream`, `GET /agents/:id/entries`, `GET /agents/:id/changes` and
+`POST /agents/:id/archive`, so deploy it before updating this plugin.

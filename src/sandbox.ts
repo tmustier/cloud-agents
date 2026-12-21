@@ -7,6 +7,9 @@ import type {
   Transport,
   TransportEvents,
 } from "@earendil-works/pi-env";
+import script from "../container/changes.py?raw";
+import { parseWorkspaceChanges } from "./changes";
+import type { WorkspaceChanges } from "./changes";
 import type { EgressProps } from "./egress";
 import { formatError } from "./parse";
 
@@ -31,6 +34,9 @@ export type WorkspaceSnapshotRecord = {
   r2Key?: string;
   savedAt: number;
 };
+
+// agent-default (not a user rule): 2026-12-21 — longest to look for changes in the workspace.
+const CHANGES_TIMEOUT_S = 15;
 
 const KB_OBJECT = "kb-store.tar.zst";
 
@@ -74,6 +80,7 @@ export class Sandbox {
   readonly #files: R2Bucket;
   readonly #loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
   readonly #saveWorkspaceRecord: (record: WorkspaceSnapshotRecord) => Promise<void>;
+  readonly #saveChanges: (changes: WorkspaceChanges) => Promise<void>;
   readonly #loadAllowedDomains: () => Promise<ReadonlyArray<string> | undefined>;
   #epoch = 0;
   #starting: Promise<void> | undefined;
@@ -93,6 +100,7 @@ export class Sandbox {
     files: R2Bucket;
     loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
     saveWorkspaceRecord: (record: WorkspaceSnapshotRecord) => Promise<void>;
+    saveChanges: (changes: WorkspaceChanges) => Promise<void>;
     loadAllowedDomains?: () => Promise<ReadonlyArray<string> | undefined>;
   }) {
     this.#container = options.container;
@@ -104,6 +112,7 @@ export class Sandbox {
     this.#egress = options.egress;
     this.#loadWorkspace = options.loadWorkspace;
     this.#saveWorkspaceRecord = options.saveWorkspaceRecord;
+    this.#saveChanges = options.saveChanges;
     this.#loadAllowedDomains = options.loadAllowedDomains ?? (async () => undefined);
   }
 
@@ -180,6 +189,32 @@ export class Sandbox {
     }
   }
 
+  /** What the agent changed in `/workspace`, from the running container; never starts one. */
+  async readChanges(): Promise<WorkspaceChanges | undefined> {
+    if (!this.#container.running) {
+      return undefined;
+    }
+    const proc = await this.#container.exec(
+      ["timeout", String(CHANGES_TIMEOUT_S), "python3", "-I", "-", SANDBOX_CWD],
+      { stdin: new Blob([script]).stream() },
+    );
+    if (proc.stdout === null || proc.stderr === null) {
+      throw new Error("Container exec did not expose stdio streams");
+    }
+    const [text, errors, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exitCode,
+    ]);
+    if (exitCode !== 0) {
+      const reason = exitCode === 124 ? "it took too long" : errors.trim().split("\n").at(-1);
+      throw new Error(`Could not read the sandbox's changes: ${reason}`);
+    }
+    const changes = parseWorkspaceChanges(text, Date.now());
+    await this.#saveChanges(changes);
+    return changes;
+  }
+
   async stop(): Promise<void> {
     if (this.#container.running) {
       await this.saveWorkspace().catch(() => {});
@@ -220,6 +255,11 @@ export class Sandbox {
     if (image === undefined) {
       return undefined;
     }
+    // A failure to list the changes must not cost the backup; the next read tries again.
+    await this.readChanges().catch((error: unknown) => {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "changes_failed", error: formatError(error) }));
+    });
     const existing = await this.#loadWorkspace();
     let r2Key = existing?.r2Key;
     const proc = await this.#container.exec([
