@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
+import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
+import type { TokenVault } from "../connection.ts";
+import { AgentFeed, ConnectionKind } from "../contract.ts";
+import { cloudPlugin } from "../plugin.ts";
+import { connectionServer } from "../server.ts";
+import { IDLE, type TimelineEvent } from "../timeline.ts";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+
+const worker = {
+	failing: false,
+	calls: [] as string[],
+	agents: [] as Record<string, unknown>[],
+	approvals: [] as Record<string, unknown>[],
+};
+const agent = (id: string, createdAt: number) => ({
+	id,
+	name: id,
+	task: `task ${id}`,
+	model: "m",
+	status: "idle",
+	pendingApprovals: 0,
+	usageCost: 0,
+	createdAt,
+	updatedAt: createdAt,
+});
+const streams: { send(event: TimelineEvent): void; end(): void; closed: boolean }[] = [];
+function openStream(signal: AbortSignal | undefined): Response {
+	const encoder = new TextEncoder();
+	return new Response(
+		new ReadableStream<Uint8Array>({
+			start(controller) {
+				const stream = {
+					send: (event: TimelineEvent) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)),
+					end: () => controller.close(),
+					closed: false,
+				};
+				signal?.addEventListener("abort", () => {
+					stream.closed = true;
+					controller.error(signal.reason);
+				});
+				streams.push(stream);
+				stream.send({
+					type: "snapshot",
+					entries: [{ id: 2, role: "user", parts: [{ type: "text", text: "hi" }] }],
+					live: { ...IDLE, busy: true, partial: [{ type: "text", text: "hel" }] },
+					earlier: 1,
+				});
+			},
+		}),
+	);
+}
+const fakeFetch = async (input: string, init?: RequestInit) => {
+	const auth = new Headers(init?.headers).get("authorization") ?? "";
+	const method = init?.method ?? "GET";
+	const path = new URL(input).pathname;
+	const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+	worker.calls.push(`${method} ${path}${body ? ` ${JSON.stringify(body)}` : ""}`);
+	if (worker.failing) return new Response("boom", { status: 500, statusText: "Internal Server Error" });
+	if (auth !== "Bearer secret-token") return Response.json({ error: "unauthorised" }, { status: 401 });
+	if (method === "GET" && path === "/agents") return Response.json(worker.agents);
+	if (method === "GET" && path === "/approvals") return Response.json(worker.approvals);
+	if (method === "POST" && path === "/agents") {
+		const made = { ...agent(`new-${worker.agents.length}`, 100), task: body.task, name: body.name ?? body.task };
+		worker.agents.push(made);
+		return Response.json(made, { status: 201 });
+	}
+	const one = /^\/agents\/([^/]+)(?:\/(\w+))?$/.exec(path);
+	if (one && method === "GET" && one[2] === "stream") return openStream(init?.signal ?? undefined);
+	if (one && method === "GET" && one[2] === "entries") {
+		return Response.json({ entries: [{ id: 1, role: "user", parts: [{ type: "text", text: "earlier" }] }] });
+	}
+	if (one && method === "POST") return Response.json({ ok: true });
+	const decide = /^\/approvals\/(\w+)$/.exec(path);
+	if (decide && method === "POST") {
+		worker.approvals = worker.approvals.filter((a) => a.key !== decide[1]);
+		return Response.json({ ok: true });
+	}
+	return Response.json({ error: "not found" }, { status: 404 });
+};
+
+const kept = new Map<string, Uint8Array>();
+const memoryVault: TokenVault = {
+	put: async (_thing, value) => {
+		const token = `t${kept.size}`;
+		kept.set(token, value.slice());
+		return token;
+	},
+	replace: async (_thing, token, value) => kept.set(token, value.slice()),
+	use: async (_thing, token, fn) => fn(kept.get(token)?.slice() ?? new Uint8Array()),
+};
+
+let k: KindServer<typeof ConnectionKind>;
+beforeEach(async () => {
+	worker.failing = false;
+	worker.calls = [];
+	streams.length = 0;
+	worker.agents = [agent("a1", 1), agent("a2", 2)];
+	worker.approvals = [
+		{ key: "k1", agentId: "a2", tool: "slack__send", arguments: { text: "hi" }, createdAt: 5, until: 9 },
+		{ key: "k0", agentId: "a1", tool: "old", arguments: {}, createdAt: 1, until: 2, decision: { allow: true } },
+	];
+	k = await kindServer(
+		{ name: cloudPlugin.name, root: ROOT, server: connectionServer(fakeFetch, memoryVault) },
+		ConnectionKind,
+		context,
+	);
+});
+afterEach(() => k.close());
+
+async function as(role: "viewer" | "participant" | "admin") {
+	const ann = await k.person("Ann");
+	const connection = await k.thingIn(k.pi);
+	await k.role(k.pi, connection, { kind: "person", person: ann.person }, role);
+	if (role !== "admin") {
+		const bob = await k.person("Bob");
+		await k.role(k.pi, connection, { kind: "person", person: bob.person }, "admin");
+		await k.holding(bob, k.pi, connection, (ref, ctx) =>
+			ref.configure!({ url: "https://worker.example", token: "secret-token" }, ctx),
+		);
+	}
+	return { ann, connection };
+}
+
+it("lists the Worker's agents, newest first, and the approvals still waiting, once an Admin configures it", async () => {
+	const { ann, connection } = await as("admin");
+	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
+		await ref.configure!({ url: "https://worker.example/", token: "secret-token" }, ctx);
+		await until(ref.agents!, (agents) => agents.length === 2, within("the agents", ctx));
+		assert.deepEqual(
+			ref.agents!.value.map((a: { id: string }) => a.id),
+			["a2", "a1"],
+		);
+		assert.deepEqual(
+			ref.approvals!.value.map((a: { key: string }) => a.key),
+			["k1"],
+		);
+		assert.equal(ref.url!.value, "https://worker.example");
+		assert.equal(ref.hasToken!.value, true);
+		assert.equal(ref.error!.value, "");
+	});
+});
+
+it("lets a Participant start, prompt, steer, stop and decide, each followed by a refresh", async () => {
+	const { ann, connection } = await as("participant");
+	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
+		assert.equal(ref.configure, undefined);
+		const id = await ref.start!({ task: "count files", model: "anthropic/x" }, ctx);
+		assert.equal(id, "new-2");
+		await until(ref.agents!, (agents) => agents.length === 3, within("the new agent", ctx));
+		worker.calls = [];
+		await ref.send!({ agent: id, text: "and folders", steer: false }, ctx);
+		await ref.send!({ agent: id, text: "faster", steer: true }, ctx);
+		await ref.abort!({ agent: id }, ctx);
+		await ref.stop!({ agent: id, tree: true }, ctx);
+		await ref.decide!({ key: "k1", allow: false, reason: "no" }, ctx);
+		await until(ref.approvals!, (approvals) => approvals.length === 0, within("the decided approval", ctx));
+		const writes = worker.calls.filter((c) => c.startsWith("POST"));
+		assert.deepEqual(writes, [
+			'POST /agents/new-2/messages {"text":"and folders","steer":false}',
+			'POST /agents/new-2/messages {"text":"faster","steer":true}',
+			"POST /agents/new-2/abort {}",
+			'POST /agents/new-2/stop {"tree":true}',
+			'POST /approvals/k1 {"allow":false,"reason":"no"}',
+		]);
+	});
+	assert.ok(worker.calls.filter((c) => c === "GET /agents").length >= 5, "a refresh after each change");
+});
+
+it("lets a Viewer read and refresh, not run agents or configure", async () => {
+	const { ann, connection } = await as("viewer");
+	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
+		assert.equal(ref.configure, undefined);
+		assert.equal(ref.start, undefined);
+		assert.equal(ref.send, undefined);
+		assert.equal(ref.decide, undefined);
+		await ref.refresh!(ctx);
+		await until(ref.agents!, (agents) => agents.length === 2, within("the agents", ctx));
+	});
+});
+
+it("shows a failing Worker's answer and keeps the last list", async () => {
+	const { ann, connection } = await as("admin");
+	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
+		await ref.configure!({ url: "https://worker.example", token: "secret-token" }, ctx);
+		await until(ref.agents!, (agents) => agents.length === 2, within("the agents", ctx));
+		worker.failing = true;
+		await ref.refresh!(ctx);
+		await until(ref.error!, (error) => error.includes("500"), within("the error", ctx));
+		assert.equal(ref.agents!.value.length, 2);
+	});
+});
+
+it("says it isn't connected before it is", async () => {
+	const ann = await k.person("Ann");
+	const connection = await k.thingIn(k.pi);
+	await k.role(k.pi, connection, { kind: "person", person: ann.person }, "admin");
+	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
+		await ref.refresh!(ctx);
+		await until(ref.error!, (error) => error.startsWith("Not connected"), within("the error", ctx));
+		await assert.rejects(ref.start!({ task: "x" }, ctx), /Not connected/);
+	});
+});
+
+it("streams an agent's timeline to a Viewer, connects again after a break, and closes with its last holder", async () => {
+	const { ann, connection } = await as("viewer");
+	await k.host.root(
+		async (ctx) => {
+			const feed = await ctx.get(AgentFeed, { workspace: k.pi, connection, agent: "a1" });
+			await until(feed.timeline, (t) => t?.live.partial.length === 1, within("the snapshot", ctx));
+			streams[0]?.send({ type: "update", append: [{ to: "partial", index: 0, text: "lo" }] });
+			await until(
+				feed.timeline,
+				(t) => t?.live.partial[0]?.type === "text" && t.live.partial[0].text === "hello",
+				within("the appended words", ctx),
+			);
+			assert.equal((await feed.earlier({ through: 1 }, ctx)).entries.length, 1);
+			streams[0]?.send({
+				type: "update",
+				entries: [{ id: 3, role: "assistant", parts: [{ type: "text", text: "hello" }] }],
+				live: IDLE,
+			});
+			await until(feed.timeline, (t) => t?.entries.length === 2, within("the answer", ctx));
+			streams[0]?.end();
+			await until(feed.timeline, (t) => t?.entries.length === 1, within("the next stream's snapshot", ctx));
+			assert.equal(streams.length, 2);
+		},
+		context,
+		{ principal: ann },
+	);
+	while (streams[1]?.closed !== true) await new Promise((resolve) => setImmediate(resolve));
+});
+
+it("refuses the feed to someone who may not read the connection", async () => {
+	const { connection } = await as("viewer");
+	const eve = await k.person("Eve");
+	await k.role(k.pi, connection, { kind: "person", person: eve.person }, "none");
+	await k.host.root(
+		(ctx) => assert.rejects(ctx.get(AgentFeed, { workspace: k.pi, connection, agent: "a1" })),
+		context,
+		{ principal: eve },
+	);
+	assert.equal(streams.length, 0);
+});

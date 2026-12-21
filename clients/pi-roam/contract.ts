@@ -1,0 +1,180 @@
+import {
+	admin,
+	arr,
+	bool,
+	type IdOf,
+	int,
+	lit,
+	map,
+	method,
+	nul,
+	num,
+	obj,
+	oneOf,
+	opt,
+	participant,
+	Server,
+	type Static,
+	str,
+	union,
+	viewer,
+	WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import type { RouteShape } from "@earendil-works/pi-roam/v1/web";
+import { messages } from "./messages.ts";
+import { cloudPlugin } from "./plugin.ts";
+
+export const AgentRow = obj({
+	id: str(),
+	name: str(),
+	task: str(),
+	model: str(),
+	status: str(),
+	activity: opt(str()),
+	parentId: opt(str()),
+	pendingApprovals: num(),
+	usageCost: num(),
+	createdAt: num(),
+	updatedAt: num(),
+});
+export type AgentRow = Static<typeof AgentRow>;
+
+export const ApprovalRow = obj({
+	key: str(),
+	agentId: str(),
+	tool: str(),
+	arguments: str(),
+	createdAt: num(),
+	until: num(),
+});
+export type ApprovalRow = Static<typeof ApprovalRow>;
+
+const AgentArg = obj({ agent: str({ max: 100 }) });
+
+export const ConnectionView = cloudPlugin.view("connection");
+
+export const CloudApp = cloudPlugin.app("agents");
+
+export type Screen =
+	| { readonly kind: "list" }
+	| { readonly kind: "new" }
+	| { readonly kind: "agent"; readonly id: string };
+
+export const screenRoute: RouteShape<Screen> = {
+	parse: (segments) => {
+		const [first, second, ...rest] = segments;
+		if (first === undefined) return { value: { kind: "list" }, inner: [] };
+		if (first === "new") return { value: { kind: "new" }, inner: segments.slice(1) };
+		if (first === "a" && second !== undefined && /^[\w-]{1,100}$/.test(second)) {
+			return { value: { kind: "agent", id: second }, inner: rest };
+		}
+		return undefined;
+	},
+	format: (screen) => (screen.kind === "list" ? [] : screen.kind === "new" ? ["new"] : ["a", screen.id]),
+};
+
+export const ConnectionKind = cloudPlugin.thing("connection", {
+	version: 1,
+	state: {
+		url: str(),
+		hasToken: bool(),
+		error: str(),
+		agents: arr(AgentRow),
+		approvals: arr(ApprovalRow),
+		refreshedAt: num(),
+	},
+	methods: {
+		refresh: method(),
+		start: method(
+			obj({ task: str({ max: 20000 }), name: opt(str({ max: 200 })), model: opt(str({ max: 200 })) }),
+			str(),
+		),
+		send: method(obj({ agent: str({ max: 100 }), text: str({ max: 20000 }), steer: bool() })),
+		abort: method(AgentArg),
+		stop: method(obj({ agent: str({ max: 100 }), tree: bool() })),
+		decide: method(obj({ key: str({ max: 200 }), allow: bool(), reason: opt(str({ max: 2000 })) })),
+		configure: method(obj({ url: str({ max: 500 }), token: str({ max: 4000 }) })),
+		importFromCli: method(),
+	},
+	ticks: {
+		read: {
+			label: messages.message("tickRead"),
+			gives: ["url", "hasToken", "error", "agents", "approvals", "refreshedAt", "refresh"],
+			atLeast: viewer,
+		},
+		use: {
+			label: messages.message("tickUse"),
+			gives: ["read", "start", "send", "abort", "stop", "decide"],
+			atLeast: participant,
+		},
+		setup: {
+			label: messages.message("tickConfigure"),
+			for: "people",
+			gives: ["use", "configure", "importFromCli"],
+			atLeast: admin,
+		},
+	},
+	seed: { name: "Cloud agents", input: {} },
+});
+
+export type ConnectionId = IdOf<typeof ConnectionKind>;
+export const ConnectionId = str<ConnectionId>();
+
+const Part = union([
+	obj({ type: lit("text"), text: str() }),
+	obj({ type: lit("thinking"), text: str() }),
+	obj({ type: lit("image"), mimeType: str() }),
+	obj({ type: lit("tool_call"), callId: str(), name: str(), arguments: map(str()) }),
+	obj({
+		type: lit("tool_result"),
+		callId: str(),
+		name: str(),
+		text: str(),
+		isError: bool(),
+		patch: opt(str()),
+		durationMs: opt(num()),
+	}),
+]);
+
+export const Entry = obj({
+	id: int(),
+	role: oneOf("user", "assistant", "tool", "summary", "reset"),
+	parts: arr(Part),
+	source: opt(str()),
+	author: opt(str()),
+	at: opt(num()),
+	model: opt(str()),
+	error: opt(str()),
+	clipped: opt(bool()),
+});
+
+const Live = obj({
+	busy: bool(),
+	partial: arr(Part),
+	tools: arr(
+		obj({ callId: str(), name: str(), status: oneOf("pending", "running", "parked", "done"), output: str() }),
+	),
+	queued: arr(obj({ id: int(), text: str(), steer: bool() })),
+	compacting: bool(),
+	retry: opt(obj({ at: num(), error: str() })),
+	failure: opt(obj({ reason: str(), detail: opt(str()) })),
+});
+
+export const AgentTimeline = obj({ entries: arr(Entry), earlier: opt(int()), live: Live });
+
+export const EntryPage = obj({ entries: arr(Entry), earlier: opt(int()) });
+
+export const AgentFeed = cloudPlugin.remote("agent-feed", {
+	version: 1,
+	params: { workspace: WorkspaceId, connection: ConnectionId, agent: str({ max: 100 }) },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: {
+		timeline: union([AgentTimeline, nul()]),
+		problem: str(),
+	},
+	methods: {
+		earlier: method(obj({ through: int() }), EntryPage),
+		entry: method(obj({ id: int() }), Entry),
+	},
+});

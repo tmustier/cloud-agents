@@ -14,6 +14,7 @@
     "fmt": "vp fmt",
     "check": "cf workers types >/dev/null && vp check",
     "check:specs": "npx -y everystate specs/OAuthRefresh.tla && npx -y everystate specs/SandboxLifecycle.tla && npx -y everystate specs/ApprovalDelivery.tla && npx -y everystate specs/AgentOrchestration.tla && npx -y everystate -config specs/AgentOrchestrationAsync.cfg specs/AgentOrchestration.tla && npx -y everystate specs/WorkspacePersistence.tla && npx -y everystate specs/SlackBridge.tla && npx -y everystate specs/TenantIsolation.tla && npx -y everystate specs/RunnerBridge.tla",
+    "check:clients": "cmp src/timeline.ts clients/pi-roam/timeline.ts && cd clients/pi-roam && npm run check && npm test",
     "test": "vp test run",
     "test:e2e": "E2E=1 vp test run --test-timeout=900000 --hook-timeout=900000"
   },

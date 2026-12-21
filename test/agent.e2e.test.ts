@@ -7,6 +7,8 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
+import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
+import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 
 const OWNER_SLACK_ID = "U0E2EOWNER";
 
@@ -288,6 +290,56 @@ describe("ephemeral deployment e2e", () => {
           line["text"].trim() === "ok",
       ),
     ).toBe(true);
+  });
+
+  it("streams a run as it happens, and serves the same entries afterwards", async () => {
+    const started = await api("POST", "/agents", {
+      model: "anthropic/claude-sonnet-5-5",
+      task: "Run `for i in 1 2 3; do echo line-$i; sleep 1; done` in bash, then write about 800 words on rivers.",
+    });
+    expect(started.status).toBe(201);
+    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
+    }
+    const agentId = started.json["id"];
+    const response = await fetch(`${workerUrl}/agents/${agentId}/stream`, {
+      headers: { authorization: `Bearer ${apiToken}` },
+      signal: AbortSignal.timeout(300_000),
+    });
+    expect(response.status).toBe(200);
+    if (response.body === null) {
+      throw new Error("The stream has no body");
+    }
+    const events: Array<TimelineEvent> = [];
+    let timeline: Timeline | undefined;
+    for await (const event of readTimelineEvents(response.body)) {
+      events.push(event);
+      timeline = applyTimelineEvent(timeline, event);
+      const last = timeline?.entries.at(-1);
+      if (
+        timeline?.live.busy === false &&
+        last?.role === "assistant" &&
+        last.parts.every((part) => part.type !== "tool_call")
+      ) {
+        break;
+      }
+    }
+    const appends = events.flatMap((event) =>
+      event.type === "update" ? (event.append ?? []) : [],
+    );
+    expect(events[0]?.type).toBe("snapshot");
+    expect(appends.some((append) => append.to === "partial")).toBe(true);
+    const parts = timeline?.entries.flatMap((entry) => entry.parts) ?? [];
+    const result = parts.find((part) => part.type === "tool_result");
+    expect(result?.type === "tool_result" && result.text).toContain("line-3");
+
+    const newest = timeline?.entries.at(-1)?.id ?? 0;
+    const page = await api("GET", `/agents/${agentId}/entries?through=${newest}`);
+    expect(page.status).toBe(200);
+    expect(isJsonObject(page.json) ? page.json["entries"] : undefined).toEqual(timeline?.entries);
+    const one = await api("GET", `/agents/${agentId}/entries/${newest}`);
+    expect(one.json).toEqual(timeline?.entries.at(-1));
+    expect((await api("GET", `/agents/${agentId}/entries/999999`)).status).toBe(404);
   });
 
   it.skipIf(LINEAR_API_KEY === undefined)(

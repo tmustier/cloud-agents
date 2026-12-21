@@ -1,0 +1,161 @@
+import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
+import { describe, expect, it } from "vite-plus/test";
+import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline";
+import type { Timeline, TimelineEntry, TimelineEvent } from "../src/timeline";
+import { TimelineFeed, toTimelineEntry } from "../src/timeline-view";
+
+type Source = Pick<EntryRecord, "kind" | "model" | "data"> & { id: number };
+
+function user(id: number, text: string): Source {
+  return {
+    id,
+    kind: "cloud.message",
+    data: { source: "user", author: "ada" },
+    model: [{ role: "user", content: text, timestamp: id }],
+  };
+}
+
+function toolResult(id: number, text: string, details: JsonObject = {}): Source {
+  return {
+    id,
+    kind: "pi.tool_result",
+    model: [
+      {
+        role: "toolResult",
+        toolCallId: "c1",
+        toolName: "edit",
+        content: [{ type: "text", text }],
+        isError: false,
+        timestamp: id,
+        details,
+      },
+    ],
+  };
+}
+
+function view(entries: Array<Source>, docs: Record<string, JsonObject> = {}, before?: number) {
+  return before === undefined ? { entries, docs } : { entries, docs, before };
+}
+
+function writing(text: string, output = "") {
+  return {
+    "pi.live": {
+      run: {},
+      generation: { message: { role: "assistant", content: [{ type: "text", text }] } },
+      tools: [{ callId: "c1", name: "bash", status: "running", output }],
+    },
+  };
+}
+
+function entry(id: number): TimelineEntry {
+  return { id, role: "user", parts: [{ type: "text", text: `m${id}` }] };
+}
+
+function follow(events: Array<TimelineEvent | undefined>): Timeline | undefined {
+  return events.reduce<Timeline | undefined>(
+    (state, event) => (event === undefined ? state : applyTimelineEvent(state, event)),
+    undefined,
+  );
+}
+
+describe("timeline entries", () => {
+  it("keeps who sent a message", () => {
+    expect(toTimelineEntry(user(3, "hi"))).toEqual({
+      id: 3,
+      role: "user",
+      parts: [{ type: "text", text: "hi" }],
+      source: "user",
+      author: "ada",
+      at: 3,
+    });
+  });
+
+  it("carries an edit's patch and shortens long output unless asked for all of it", () => {
+    const long = "x".repeat(20_000);
+    const short = toTimelineEntry(toolResult(4, long, { patch: "--- a\n+++ b" }));
+    const part = short?.parts[0];
+    expect(short?.clipped).toBe(true);
+    expect(part?.type === "tool_result" && part.patch).toBe("--- a\n+++ b");
+    expect(part?.type === "tool_result" && part.text.length < 9000).toBe(true);
+
+    const full = toTimelineEntry(toolResult(4, long), true);
+    expect(full?.clipped).toBeUndefined();
+    expect(full?.parts[0]).toMatchObject({ text: long });
+  });
+
+  it("leaves out bookkeeping entries", () => {
+    expect(toTimelineEntry({ id: 1, kind: "pi.system" })).toBeUndefined();
+  });
+});
+
+describe("timeline feed", () => {
+  it("sends only the text added while an answer is written", () => {
+    const feed = new TimelineFeed();
+    const events = [
+      feed.snapshot(view([user(1, "hi")], writing("Hel"))),
+      feed.next(view([user(1, "hi")], writing("Hello", "a"))),
+      feed.next(view([user(1, "hi")], writing("Hello", "a"))),
+      feed.next(view([user(1, "hi"), toolResult(2, "done")])),
+    ];
+    expect(events[1]).toEqual({
+      type: "update",
+      append: [
+        { to: "partial", index: 0, text: "lo" },
+        { to: "tool", callId: "c1", text: "a" },
+      ],
+    });
+    expect(events[2]).toBeUndefined();
+    const streamed = follow(events.slice(0, 3));
+    expect(streamed?.live.partial).toEqual([{ type: "text", text: "Hello" }]);
+    expect(streamed?.live.tools[0]?.output).toBe("a");
+    const done = follow(events);
+    expect(done?.live).toEqual(IDLE);
+    expect(done?.entries.map((item) => item.id)).toEqual([1, 2]);
+  });
+
+  it("starts over with a snapshot when the window moved past what was sent", () => {
+    const feed = new TimelineFeed();
+    feed.snapshot(view([user(1, "a")]));
+    expect(feed.next(view([user(9, "b")], {}, 8))).toMatchObject({ type: "snapshot", earlier: 8 });
+  });
+});
+
+describe("following a timeline", () => {
+  it("keeps loaded history over a reconnect that connects to it, and drops it otherwise", () => {
+    const start: Timeline = { entries: [entry(1), entry(2), entry(3)], live: IDLE };
+    const connected = applyTimelineEvent(start, {
+      type: "snapshot",
+      entries: [entry(3), entry(4)],
+      earlier: 2,
+      live: IDLE,
+    });
+    expect(connected?.entries.map((item) => item.id)).toEqual([1, 2, 3, 4]);
+    expect(connected?.earlier).toBeUndefined();
+
+    const gap = applyTimelineEvent(start, {
+      type: "snapshot",
+      entries: [entry(8)],
+      earlier: 7,
+      live: IDLE,
+    });
+    expect(gap).toEqual({ entries: [entry(8)], earlier: 7, live: IDLE });
+  });
+
+  it("reads events split anywhere, skips pings, and rejects unknown ones", async () => {
+    const event: TimelineEvent = { type: "snapshot", entries: [entry(1)], live: IDLE };
+    const bytes = new TextEncoder().encode(
+      `: ping\n\ndata: ${JSON.stringify(event)}\n\ndata: {"type":"other"}\n\n`,
+    );
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of bytes) {
+          controller.enqueue(new Uint8Array([byte]));
+        }
+        controller.close();
+      },
+    });
+    const events = readTimelineEvents(body);
+    expect((await events.next()).value).toEqual(event);
+    await expect(events.next()).rejects.toThrow("unknown timeline event");
+  });
+});

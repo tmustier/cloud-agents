@@ -1,0 +1,182 @@
+.app {
+	flex: 1;
+	min-block-size: 0;
+	display: flex;
+	flex-direction: column;
+	overflow-y: auto;
+}
+
+.chat {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-self: stretch;
+	min-block-size: 0;
+	min-inline-size: 0;
+	inline-size: 100%;
+}
+
+.header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 16px;
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.title {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.title > * {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.scroller {
+	flex: 1;
+	min-block-size: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.rows {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding-block: 16px 24px;
+	min-inline-size: 0;
+}
+
+.rows > * {
+	min-inline-size: 0;
+}
+
+.said {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.answer {
+	overflow-wrap: anywhere;
+}
+
+.muted,
+.label,
+.note {
+	opacity: 0.65;
+}
+
+.fold,
+.marker {
+	font-size: 0.925em;
+}
+
+.fold > summary {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	cursor: pointer;
+	list-style: none;
+	opacity: 0.8;
+}
+
+.fold > summary:hover,
+.fold[open] > summary {
+	opacity: 1;
+}
+
+.marker > summary {
+	cursor: pointer;
+	text-align: center;
+	opacity: 0.65;
+}
+
+.tool {
+	font-weight: 600;
+}
+
+.tool[data-going] {
+	animation: breathe 1.6s ease-in-out infinite;
+}
+
+.gist {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: ui-monospace, monospace;
+	font-size: 0.9em;
+}
+
+.note {
+	flex: none;
+}
+
+.thought {
+	padding: 8px 0 0 12px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	opacity: 0.75;
+}
+
+.call {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 8px 0 4px 12px;
+}
+
+.code {
+	margin: 0;
+	padding: 8px 10px;
+	max-block-size: 360px;
+	overflow: auto;
+	border-radius: 8px;
+	background: color-mix(in srgb, currentcolor 6%, transparent);
+	font-family: ui-monospace, monospace;
+	font-size: 12px;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.tail {
+	max-block-size: 9lh;
+	margin: 6px 0 0 12px;
+}
+
+.patch {
+	display: block;
+	min-block-size: 1lh;
+}
+
+.patch[data-change="+"] {
+	background: var(--semantic-color-background-fill-ghost-positive-active);
+}
+
+.patch[data-change="-"] {
+	background: var(--semantic-color-background-fill-ghost-negative-active);
+}
+
+.working {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	opacity: 0.75;
+}
+
+@keyframes breathe {
+	50% {
+		opacity: 0.45;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tool[data-going] {
+		animation: none;
+	}
+}

@@ -5,7 +5,7 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   plugins: process.env["VITEST"] ? [] : [cloudflare()],
   fmt: {
-    ignorePatterns: [".cloudflare/**", ".wrangler/**", "container/**", "docs/**"],
+    ignorePatterns: [".cloudflare/**", ".wrangler/**", "clients/**", "container/**", "docs/**"],
   },
   lint: {
     extends: [cloudflareLint],
@@ -14,6 +14,7 @@ export default defineConfig({
       ...cloudflareLint.ignorePatterns,
       ".cloudflare/**",
       ".wrangler/**",
+      "clients/**",
       "container/**",
       "docs/**",
     ],

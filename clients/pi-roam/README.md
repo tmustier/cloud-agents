@@ -1,0 +1,49 @@
+# Cloud agents
+
+A Pi Roam plugin that fronts a [cloud-agents](https://github.com/tmustier/cloud-agents) Worker: durable Pi agents on
+Cloudflare. Open your Pi on this Mac or from your phone (Radius remote access) and start, prompt, steer, stop and
+approve cloud agents.
+
+## What it adds
+
+- **Cloud agents** (kind `tmustier.cloud.connection`): one per Pi, at Global. It keeps the Worker's address, the API
+  token in Pi's vault, and the last agent and approval lists.
+- **The Cloud agents app** (`?app=tmustier.cloud.agents`) and an **Agents** link in the title bar of every page.
+- **The list:** every agent with its status, model, cost and waiting approvals; refreshed every 5 s while shown.
+- **New agent:** a task, an optional name and model (the models already in use are offered).
+- **One agent:** a live chat. Answers appear as they are written, tool calls open to their arguments, output and
+  diffs, and a running command shows its latest output. Messages sent during a run queue or steer it. Stop ends the run
+  from the message box, or the agent and the agents it started from the header. Its approvals are in the chat.
+- **Approvals:** gated tool calls with their arguments, Approve or Refuse.
+
+## Who may do what
+
+| Role at the connection | Can |
+| --- | --- |
+| Viewer | see agents, transcripts and approvals; refresh |
+| Participant | also start, prompt, steer, abort, stop and decide approvals |
+| Admin (people) | also set the Worker address and token |
+
+## Set up
+
+1. Install into a running Pi: `pi-roam plugin install ~/projects/cloud-agents/clients/pi-roam`.
+2. Open **Agents** in the title bar, then **Use the cloud-agents CLI's sign-in** (reads
+   `~/.config/cloud-agents/config.json` on the Pi's machine) or type the Worker address and an API token.
+
+## Develop
+
+Pi Roam is not on npm yet: `package.json` points `@earendil-works/pi-roam` and its workspace packages at tarballs in
+`pi-roam-release`, a folder beside this repository, packed from the installed Pi Roam
+(`~/Library/Application Support/Pi/Install/current/node_modules/@earendil-works/*`). After a Pi Roam upgrade, pack
+them again, `npm install --ignore-scripts`, then `pi-roam restart`.
+
+```sh
+npm run check   # tsc, Biome, pi-roam plugin check
+npm test        # the connection against a stand-in Worker and vault
+pi-roam apply   # load a change into the running Pi
+```
+
+`timeline.ts` is a copy of the Worker's `src/timeline.ts`; change that one, then copy it here. From the repository's
+root, `npm run check:clients` compares them and runs both commands above.
+
+The Worker needs `GET /agents/:id/stream` and `GET /agents/:id/entries`, so deploy it before updating this plugin.

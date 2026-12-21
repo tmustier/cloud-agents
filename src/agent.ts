@@ -15,6 +15,7 @@ import {
   section,
 } from "@earendil-works/pi-durable";
 import type {
+  EntryId,
   EntryRecord,
   JsonObject,
   SignalState,
@@ -54,6 +55,8 @@ import type {
   MessageEnvelope,
   ReplyTarget,
 } from "./protocol";
+import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-view";
+import type { TimelineEntry, TimelineEvent, TimelinePage } from "./timeline";
 import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
 import { formatAgentTarget, parseAgentTarget } from "./runner-protocol";
@@ -69,6 +72,10 @@ const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
 const REPLY_RETRY_MS = 5000;
 // agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.
 const MAX_INLINE_FILE_CHARS = 32_000;
+// agent-default (not a user rule): 2026-12-21 — how often a quiet timeline stream proves its reader is still there.
+const STREAM_PING_MS = 15_000;
+// agent-default (not a user rule): 2026-12-21 — transcript entries per page of older history.
+const TIMELINE_PAGE = 50;
 
 export const ChildResult = defineSignal({
   name: "agent.child_result",
@@ -1132,6 +1139,64 @@ export class Agent extends DurableObject<Env> {
 
   async transcript(): Promise<Array<TranscriptLine>> {
     return (await this.harness.messages()).flatMap(render);
+  }
+
+  /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
+  async timelineStream(): Promise<ReadableStream<Uint8Array>> {
+    const watch = await this.harness.session().watch();
+    const { readable, writable } = new IdentityTransformStream();
+    const writer = writable.getWriter();
+    const encoder = new TextEncoder();
+    const feed = new TimelineFeed();
+    const send = (event: TimelineEvent) =>
+      writer.write(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+    const ping = setInterval(() => {
+      writer.write(encoder.encode(": ping\n\n")).catch(() => {});
+    }, STREAM_PING_MS);
+    void writer.closed.catch(() => {}).then(() => watch.stop());
+    void watch.closed.then(() => {
+      clearInterval(ping);
+      return writer.close().catch(() => {});
+    });
+    send(feed.snapshot(watch.value)).catch(() => {});
+    watch.start(async (call) => {
+      if (call.kind !== "value") {
+        return;
+      }
+      const event = feed.next(call.value);
+      if (event !== undefined) {
+        await send(event).catch(() => {});
+      }
+    });
+    return readable;
+  }
+
+  /** A page of transcript entries, oldest first, ending at entry `through`. */
+  async timelinePage(through: number): Promise<TimelinePage> {
+    const { items } = await this.harness.session().entries(
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no EntryId parser; ids are the numbers TimelineEntry carries.
+      { maxEntryId: through as EntryId },
+      TIMELINE_PAGE + 1,
+    );
+    const page: TimelinePage = {
+      entries: toTimelineEntries(items.slice(0, TIMELINE_PAGE).reverse()),
+    };
+    const next = items[TIMELINE_PAGE];
+    if (next !== undefined) {
+      page.earlier = Number(next.id);
+    }
+    return page;
+  }
+
+  /** One entry with nothing left out. */
+  async timelineEntry(id: number): Promise<TimelineEntry | undefined> {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+    const entryId = id as EntryId;
+    const { items } = await this.harness
+      .session()
+      .entries({ minEntryId: entryId, maxEntryId: entryId }, 1);
+    const entry = items[0];
+    return entry === undefined ? undefined : toTimelineEntry(entry, true);
   }
 
   #recordPendingReply(operationId: string, replyTo: ReplyTarget): void {

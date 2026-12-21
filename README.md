@@ -114,6 +114,12 @@ npm run test:e2e                                # deploys a disposable test Work
 
 The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.json` and the GitHub token from `gh auth token`. Set `LINEAR_API_KEY` to include the Linear connector test; without it that test is skipped. It deletes the test Worker and its sandbox images afterwards.
 
+## Pi Roam client
+
+`clients/pi-roam` is a [Pi Roam](https://pi.dev) plugin that lists agents and shows each one as a live chat, on this Mac or a phone. It has its own dependencies and checks; see its [README](clients/pi-roam/README.md).
+
+It follows `GET /agents/:id/stream`: server-sent events that start with a snapshot of the newest entries and then send each change. `GET /agents/:id/entries?through=N` pages back through older entries, and `GET /agents/:id/entries/:entryId` returns one entry without shortened tool text. The event types are in `src/timeline.ts`, which the plugin keeps a copy of because Pi Roam plugins cannot import files outside their folder. `npm run check:clients` fails when the two differ.
+
 ## Settings
 
 Copy `.env.example` to `.env` (untracked) and fill it in. `CLOUDFLARE_ACCOUNT_ID` and `CLOUD_AGENTS_OWNER` are required: deploys refuse to run without them, and the e2e test reads them to find the account and its workers.dev subdomain. `KB_REPO_DIR`, `LAUNCHD_LABEL_PREFIX` and `LINEAR_API_KEY` are optional.

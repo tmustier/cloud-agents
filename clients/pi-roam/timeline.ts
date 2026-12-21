@@ -1,0 +1,207 @@
+/**
+ * Wire format of an agent's timeline (`GET /agents/:id/stream` and `/entries`) and the client half that reads it.
+ * No imports: `clients/pi-roam/timeline.ts` is a byte-for-byte copy, because Pi Roam plugins cannot import files
+ * outside their own folder (`npm run check:clients` compares the two).
+ */
+
+export type TimelinePart =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "image"; mimeType: string }
+  | {
+      type: "tool_call";
+      callId: string;
+      name: string;
+      /** Text arguments as they are, any other value as JSON. */
+      arguments: { [key: string]: string };
+    }
+  | {
+      type: "tool_result";
+      callId: string;
+      name: string;
+      text: string;
+      isError: boolean;
+      /** Unified patch of a file edit. */
+      patch?: string;
+      durationMs?: number;
+    };
+
+/** One committed transcript entry. Entries never change; ids ascend. */
+export type TimelineEntry = {
+  id: number;
+  role: "user" | "assistant" | "tool" | "summary" | "reset";
+  parts: Array<TimelinePart>;
+  /** Who sent a `user` entry, such as `user`, `agent` or `child_result`. */
+  source?: string;
+  author?: string;
+  at?: number;
+  model?: string;
+  /** Why an `assistant` entry failed. */
+  error?: string;
+  /** Some text was shortened; `GET /agents/:id/entries/:entryId` has all of it. */
+  clipped?: boolean;
+};
+
+export type LiveTool = {
+  callId: string;
+  name: string;
+  /** `parked`: asleep until an approval, a child agent or a timer. */
+  status: "pending" | "running" | "parked" | "done";
+  output: string;
+};
+
+export type QueuedMessage = { id: number; text: string; steer: boolean };
+
+/** What is happening now and is not in an entry yet. */
+export type TimelineLive = {
+  busy: boolean;
+  /** The answer being written. */
+  partial: Array<TimelinePart>;
+  tools: Array<LiveTool>;
+  queued: Array<QueuedMessage>;
+  compacting: boolean;
+  retry?: { at: number; error: string };
+  /** Why the last run ended without an answer. */
+  failure?: { reason: string; detail?: string };
+};
+
+/** Text added to the end of a streamed part or a running tool's output. */
+export type TimelineAppend =
+  | { to: "partial"; index: number; text: string }
+  | { to: "tool"; callId: string; text: string };
+
+export type TimelineEvent =
+  | {
+      type: "snapshot";
+      entries: Array<TimelineEntry>;
+      /** Newest entry older than `entries`; pass it as `through` to `GET /agents/:id/entries`. */
+      earlier?: number;
+      live: TimelineLive;
+    }
+  | {
+      type: "update";
+      entries?: Array<TimelineEntry>;
+      live?: TimelineLive;
+      append?: Array<TimelineAppend>;
+    };
+
+export type TimelinePage = { entries: Array<TimelineEntry>; earlier?: number };
+
+export type Timeline = {
+  entries: ReadonlyArray<TimelineEntry>;
+  earlier?: number;
+  live: TimelineLive;
+};
+
+export const IDLE: TimelineLive = {
+  busy: false,
+  partial: [],
+  tools: [],
+  queued: [],
+  compacting: false,
+};
+
+/** Applies one event. A snapshot after a reconnect keeps older entries it connects to. */
+export function applyTimelineEvent(
+  current: Timeline | undefined,
+  event: TimelineEvent,
+): Timeline | undefined {
+  if (event.type === "snapshot") {
+    const first = event.earlier;
+    const connects =
+      current !== undefined &&
+      first !== undefined &&
+      current.entries.some((entry) => entry.id === first);
+    if (connects) {
+      const older = current.entries.filter((entry) => entry.id <= first);
+      return withEarlier([...older, ...event.entries], current.earlier, event.live);
+    }
+    return withEarlier(event.entries, event.earlier, event.live);
+  }
+  if (current === undefined) {
+    return undefined;
+  }
+  const newest = current.entries.at(-1)?.id ?? -1;
+  const added = (event.entries ?? []).filter((entry) => entry.id > newest);
+  const live = (event.append ?? []).reduce(appendToLive, event.live ?? current.live);
+  return withEarlier(
+    added.length === 0 ? current.entries : [...current.entries, ...added],
+    current.earlier,
+    live,
+  );
+}
+
+function withEarlier(
+  entries: ReadonlyArray<TimelineEntry>,
+  earlier: number | undefined,
+  live: TimelineLive,
+): Timeline {
+  return earlier === undefined ? { entries, live } : { entries, earlier, live };
+}
+
+function appendToLive(live: TimelineLive, append: TimelineAppend): TimelineLive {
+  if (append.to === "tool") {
+    return {
+      ...live,
+      tools: live.tools.map((tool) =>
+        tool.callId === append.callId ? { ...tool, output: tool.output + append.text } : tool,
+      ),
+    };
+  }
+  return {
+    ...live,
+    partial: live.partial.map((part, index) =>
+      index === append.index && (part.type === "text" || part.type === "thinking")
+        ? { ...part, text: part.text + append.text }
+        : part,
+    ),
+  };
+}
+
+/** Reads a server-sent event stream of timeline events until it ends. */
+export async function* readTimelineEvents(
+  body: ReadableStream<Uint8Array>,
+): AsyncGenerator<TimelineEvent, void, undefined> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        return;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let end = buffer.indexOf("\n\n");
+      while (end !== -1) {
+        const data = buffer
+          .slice(0, end)
+          .split("\n")
+          .filter((line) => line.startsWith("data: "))
+          .map((line) => line.slice("data: ".length))
+          .join("\n");
+        buffer = buffer.slice(end + 2);
+        if (data !== "") {
+          const event: unknown = JSON.parse(data);
+          if (!isTimelineEvent(event)) {
+            throw new Error("The Worker sent an unknown timeline event");
+          }
+          yield event;
+        }
+        end = buffer.indexOf("\n\n");
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+function isTimelineEvent(value: unknown): value is TimelineEvent {
+  if (typeof value !== "object" || value === null || !("type" in value)) {
+    return false;
+  }
+  if (value.type === "snapshot") {
+    return "entries" in value && Array.isArray(value.entries) && "live" in value;
+  }
+  return value.type === "update";
+}

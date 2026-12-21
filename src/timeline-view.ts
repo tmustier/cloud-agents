@@ -1,0 +1,301 @@
+import type {
+  ConversationView,
+  EntryRecord,
+  InboxState,
+  LiveState,
+} from "@earendil-works/pi-durable";
+import { isJsonObject } from "./parse";
+import { IDLE } from "./timeline";
+import type {
+  LiveTool,
+  QueuedMessage,
+  TimelineAppend,
+  TimelineEntry,
+  TimelineEvent,
+  TimelineLive,
+  TimelinePart,
+} from "./timeline";
+
+// agent-default (not a user rule): 2026-12-21 — longest text or tool argument sent before its middle is left out.
+const MAX_TEXT = 8000;
+
+/** The parts of pi-durable's `EntryRecord` and `ConversationView` a timeline is made from. */
+type SourceEntry = Pick<EntryRecord, "kind" | "model" | "data"> & { readonly id: number };
+type SourceView = Pick<ConversationView, "docs"> & {
+  readonly entries: ReadonlyArray<SourceEntry>;
+  readonly before?: number;
+};
+
+type Content = ReadonlyArray<
+  | { type: "text"; text: string }
+  | { type: "thinking"; thinking: string }
+  | { type: "image"; mimeType: string }
+  | { type: "toolCall"; id: string; name: string; arguments: unknown }
+>;
+
+type Clip = (text: string) => string;
+
+const whole: Clip = (text) => text;
+
+function shorten(text: string): string {
+  if (text.length <= MAX_TEXT) {
+    return text;
+  }
+  const half = MAX_TEXT / 2;
+  return `${text.slice(0, half)}\n… ${text.length - MAX_TEXT} characters left out …\n${text.slice(-half)}`;
+}
+
+/** `full` keeps every character; otherwise long tool text is shortened and the entry marked `clipped`. */
+export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry | undefined {
+  let clipped = false;
+  const clip: Clip = full
+    ? whole
+    : (text) => {
+        const short = shorten(text);
+        clipped ||= short !== text;
+        return short;
+      };
+  const result: TimelineEntry = { id: entry.id, role: "user", parts: [] };
+  for (const message of entry.model ?? []) {
+    if (message.role === "user") {
+      result.at = message.timestamp;
+      result.parts.push(...userParts(message.content));
+    } else if (message.role === "assistant") {
+      result.role = "assistant";
+      result.at = message.timestamp;
+      result.model = `${message.provider}/${message.model}`;
+      if (message.errorMessage !== undefined) {
+        result.error = message.errorMessage;
+      }
+      result.parts.push(...contentParts(message.content, clip));
+    } else if (message.role === "toolResult") {
+      result.role = "tool";
+      result.at = message.timestamp;
+      const part: Extract<TimelinePart, { type: "tool_result" }> = {
+        type: "tool_result",
+        callId: message.toolCallId,
+        name: message.toolName,
+        text: clip(plainText(message.content)),
+        isError: message.isError,
+      };
+      const details: unknown = message.details;
+      if (isJsonObject(details) && typeof details["patch"] === "string") {
+        part.patch = clip(details["patch"]);
+      }
+      if (message.durationMs !== undefined) {
+        part.durationMs = message.durationMs;
+      }
+      result.parts.push(part);
+    }
+  }
+  if (entry.kind === "pi.compaction") {
+    result.role = "summary";
+  } else if (entry.kind === "pi.reset") {
+    result.role = "reset";
+  } else if (result.parts.length === 0 && result.error === undefined) {
+    return undefined;
+  }
+  if (entry.kind === "cloud.message" && isJsonObject(entry.data)) {
+    if (typeof entry.data["source"] === "string") {
+      result.source = entry.data["source"];
+    }
+    if (typeof entry.data["author"] === "string") {
+      result.author = entry.data["author"];
+    }
+  }
+  if (clipped) {
+    result.clipped = true;
+  }
+  return result;
+}
+
+export function toTimelineEntries(entries: ReadonlyArray<SourceEntry>): Array<TimelineEntry> {
+  return entries.flatMap((entry) => toTimelineEntry(entry) ?? []);
+}
+
+export function toTimelineLive(
+  live: LiveState | undefined,
+  inbox: InboxState | undefined,
+): TimelineLive {
+  const result: TimelineLive = {
+    ...IDLE,
+    busy: live?.run !== undefined,
+    partial: contentParts(live?.generation?.message?.content ?? [], shorten),
+    tools: (live?.tools ?? []).map(toLiveTool),
+    queued: (inbox?.items ?? []).flatMap((item): Array<QueuedMessage> =>
+      item.mode === "write"
+        ? []
+        : [
+            {
+              id: Number(item.id),
+              text: plainText(userParts(item.content)),
+              steer: item.mode === "steer",
+            },
+          ],
+    ),
+    compacting: (live?.compactions ?? []).length > 0,
+  };
+  if (live?.generation?.retry !== undefined) {
+    result.retry = { at: live.generation.retry.at, error: live.generation.retry.error };
+  }
+  if (live?.runFailure !== undefined) {
+    const { reason, detail } = live.runFailure;
+    result.failure = detail === undefined ? { reason } : { reason, detail };
+  }
+  return result;
+}
+
+function toLiveTool(slot: NonNullable<LiveState["tools"]>[number]): LiveTool {
+  return {
+    callId: slot.callId,
+    name: slot.name,
+    status: slot.status === "sleeping" || slot.status === "waiting" ? "parked" : slot.status,
+    output: shorten(slot.output ?? ""),
+  };
+}
+
+function readView(view: SourceView) {
+  const { "pi.live": live, "pi.inbox": inbox } = view.docs;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable types a view's documents as JSON objects; this one is its InboxDoc.
+  return toTimelineLive(live, inbox as InboxState | undefined);
+}
+
+/** Turns successive views of one conversation into the events a client needs to follow it. */
+export class TimelineFeed {
+  #newest = -1;
+  #live: TimelineLive = IDLE;
+
+  snapshot(view: SourceView): TimelineEvent {
+    this.#newest = newestId(view);
+    this.#live = readView(view);
+    const event: TimelineEvent = {
+      type: "snapshot",
+      entries: toTimelineEntries(view.entries),
+      live: this.#live,
+    };
+    if (view.before !== undefined) {
+      event.earlier = view.before;
+    }
+    return event;
+  }
+
+  next(view: SourceView): TimelineEvent | undefined {
+    if (view.before !== undefined && view.before > this.#newest) {
+      return this.snapshot(view);
+    }
+    const entries = toTimelineEntries(view.entries.filter((entry) => entry.id > this.#newest));
+    this.#newest = newestId(view);
+    const live = readView(view);
+    const appends = liveAppends(this.#live, live);
+    this.#live = live;
+    const event: Extract<TimelineEvent, { type: "update" }> = { type: "update" };
+    if (entries.length > 0) {
+      event.entries = entries;
+    }
+    if (appends === undefined) {
+      event.live = live;
+    } else if (appends.length > 0) {
+      event.append = appends;
+    }
+    return entries.length > 0 || event.live !== undefined || event.append !== undefined
+      ? event
+      : undefined;
+  }
+}
+
+function newestId(view: SourceView): number {
+  return view.entries.at(-1)?.id ?? view.before ?? -1;
+}
+
+/** The text added between two live states, or `undefined` when anything else changed too. */
+export function liveAppends(
+  before: TimelineLive,
+  after: TimelineLive,
+): Array<TimelineAppend> | undefined {
+  if (
+    before.partial.length !== after.partial.length ||
+    before.tools.length !== after.tools.length ||
+    JSON.stringify({ ...before, partial: [], tools: [] }) !==
+      JSON.stringify({ ...after, partial: [], tools: [] })
+  ) {
+    return undefined;
+  }
+  const appends: Array<TimelineAppend> = [];
+  for (const [index, part] of after.partial.entries()) {
+    const old = before.partial[index];
+    if (part.type === "text" || part.type === "thinking") {
+      if (old?.type !== part.type || !part.text.startsWith(old.text)) {
+        return undefined;
+      }
+      if (part.text.length > old.text.length) {
+        appends.push({ to: "partial", index, text: part.text.slice(old.text.length) });
+      }
+    } else if (JSON.stringify(old) !== JSON.stringify(part)) {
+      return undefined;
+    }
+  }
+  for (const [index, tool] of after.tools.entries()) {
+    const old = before.tools[index];
+    if (
+      old?.callId !== tool.callId ||
+      old.status !== tool.status ||
+      !tool.output.startsWith(old.output)
+    ) {
+      return undefined;
+    }
+    if (tool.output.length > old.output.length) {
+      appends.push({
+        to: "tool",
+        callId: tool.callId,
+        text: tool.output.slice(old.output.length),
+      });
+    }
+  }
+  return appends;
+}
+
+function userParts(
+  content:
+    | string
+    | ReadonlyArray<{ type: "text"; text: string } | { type: "image"; mimeType: string }>,
+): Array<TimelinePart> {
+  return typeof content === "string"
+    ? [{ type: "text", text: content }]
+    : contentParts(content, whole);
+}
+
+function contentParts(content: Content, clip: Clip): Array<TimelinePart> {
+  return content.map((part): TimelinePart => {
+    if (part.type === "text") {
+      return { type: "text", text: part.text };
+    }
+    if (part.type === "thinking") {
+      return { type: "thinking", text: part.thinking };
+    }
+    if (part.type === "image") {
+      return { type: "image", mimeType: part.mimeType };
+    }
+    return {
+      type: "tool_call",
+      callId: part.id,
+      name: part.name,
+      arguments: clipArguments(part.arguments, clip),
+    };
+  });
+}
+
+function clipArguments(value: unknown, clip: Clip): { [key: string]: string } {
+  if (!isJsonObject(value)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      clip(typeof item === "string" ? item : JSON.stringify(item)),
+    ]),
+  );
+}
+
+function plainText(content: ReadonlyArray<{ type: string; text?: string }>): string {
+  return content.map((part) => (part.text === undefined ? `[${part.type}]` : part.text)).join("\n");
+}

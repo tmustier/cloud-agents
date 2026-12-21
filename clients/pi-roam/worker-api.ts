@@ -1,0 +1,119 @@
+import type { AgentRow, ApprovalRow } from "./contract.ts";
+import type { TimelineEntry, TimelinePage } from "./timeline.ts";
+
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+const TIMEOUT_MS = 20_000; // agent-default (not a user rule): 2026-12-21
+
+export function normalUrl(url: string): string {
+	const parsed = new URL(url.trim());
+	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("The address must be http(s)");
+	return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+}
+
+async function refusal(response: Response): Promise<Error> {
+	let why = "";
+	try {
+		const answer = (await response.json()) as { error?: unknown };
+		if (typeof answer.error === "string") why = `: ${answer.error}`;
+	} catch {}
+	return new Error(`The Worker answered ${response.status} ${response.statusText}${why}`.trim());
+}
+
+export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
+	const call = async (method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> => {
+		const response = await fetchImpl(`${base}${path}`, {
+			method,
+			headers: {
+				authorization: `Bearer ${token}`,
+				...(body === undefined ? {} : { "content-type": "application/json" }),
+			},
+			...(body === undefined ? {} : { body: JSON.stringify(body) }),
+			signal: AbortSignal.timeout(TIMEOUT_MS),
+		});
+		if (!response.ok) throw await refusal(response);
+		return response.json();
+	};
+	const id = (agent: string) => encodeURIComponent(agent);
+	return {
+		agents: async (): Promise<AgentRow[]> =>
+			list(await call("GET", "/agents"))
+				.map(toAgent)
+				.filter((row): row is AgentRow => row !== undefined)
+				.sort((a, b) => b.createdAt - a.createdAt),
+		approvals: async (): Promise<ApprovalRow[]> =>
+			list(await call("GET", "/approvals"))
+				.map(toApproval)
+				.filter((row): row is ApprovalRow => row !== undefined)
+				.sort((a, b) => a.createdAt - b.createdAt),
+		stream: async (agent: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
+			const response = await fetchImpl(`${base}/agents/${id(agent)}/stream`, {
+				headers: { authorization: `Bearer ${token}`, accept: "text/event-stream" },
+				signal,
+			});
+			if (!response.ok) throw await refusal(response);
+			if (response.body === null) throw new Error("The Worker answered an empty stream");
+			return response.body;
+		},
+		entries: async (agent: string, through: number) =>
+			(await call("GET", `/agents/${id(agent)}/entries?through=${through}`)) as TimelinePage,
+		entry: async (agent: string, entry: number) =>
+			(await call("GET", `/agents/${id(agent)}/entries/${entry}`)) as TimelineEntry,
+		start: async (input: { task: string; name?: string | undefined; model?: string | undefined }) => {
+			const body: Record<string, string> = { task: input.task };
+			if (input.name) body.name = input.name;
+			if (input.model) body.model = input.model;
+			const record = (await call("POST", "/agents", body)) as { id?: unknown };
+			if (typeof record.id !== "string") throw new Error("The Worker started no agent");
+			return record.id;
+		},
+		send: (agent: string, text: string, steer: boolean) =>
+			call("POST", `/agents/${id(agent)}/messages`, { text, steer }),
+		abort: (agent: string) => call("POST", `/agents/${id(agent)}/abort`, {}),
+		stop: (agent: string, tree: boolean) => call("POST", `/agents/${id(agent)}/stop`, { tree }),
+		decide: (key: string, allow: boolean, reason?: string) =>
+			call("POST", `/approvals/${encodeURIComponent(key)}`, reason ? { allow, reason } : { allow }),
+	};
+}
+
+export type WorkerApi = ReturnType<typeof workerApi>;
+
+const list = (value: unknown): unknown[] => {
+	if (!Array.isArray(value)) throw new Error("The Worker's answer is not a list");
+	return value;
+};
+const text = (v: unknown) => (typeof v === "string" ? v : "");
+const number = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const record = (v: unknown): Record<string, unknown> | undefined =>
+	typeof v === "object" && v !== null ? (v as Record<string, unknown>) : undefined;
+
+function toAgent(value: unknown): AgentRow | undefined {
+	const r = record(value);
+	if (r === undefined || typeof r.id !== "string") return undefined;
+	return {
+		id: r.id,
+		name: text(r.name) || r.id.slice(0, 8),
+		task: text(r.task),
+		model: text(r.model),
+		status: text(r.status),
+		...(typeof r.activity === "string" ? { activity: r.activity } : {}),
+		...(typeof r.parentId === "string" ? { parentId: r.parentId } : {}),
+		pendingApprovals: number(r.pendingApprovals),
+		usageCost: number(r.usageCost),
+		createdAt: number(r.createdAt),
+		updatedAt: number(r.updatedAt),
+	};
+}
+
+function toApproval(value: unknown): ApprovalRow | undefined {
+	const r = record(value);
+	if (r === undefined || typeof r.key !== "string" || r.decision !== undefined) return undefined;
+	return {
+		key: r.key,
+		agentId: text(r.agentId),
+		tool: text(r.tool),
+		arguments: JSON.stringify(r.arguments ?? {}, null, 2),
+		createdAt: number(r.createdAt),
+		until: number(r.until),
+	};
+}

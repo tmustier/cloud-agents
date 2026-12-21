@@ -349,6 +349,22 @@ export default {
         if (request.method === "GET" && action === "transcript") {
           return json(await agent.transcript());
         }
+        if (request.method === "GET" && action === "stream") {
+          return new Response(await agent.timelineStream(), {
+            headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+          });
+        }
+        if (request.method === "GET" && action === "entries") {
+          const raw = parts[3] ?? url.searchParams.get("through") ?? "";
+          if (!/^\d+$/.test(raw)) {
+            return json({ error: "an entry id is required" }, 400);
+          }
+          if (parts[3] === undefined) {
+            return json(await agent.timelinePage(Number(raw)));
+          }
+          const entry = await agent.timelineEntry(Number(raw));
+          return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
+        }
         if (request.method === "POST" && action === "messages") {
           const body = await readJsonObject(request);
           if (body === undefined || typeof body["text"] !== "string") {
