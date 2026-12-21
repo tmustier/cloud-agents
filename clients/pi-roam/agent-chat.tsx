@@ -87,6 +87,15 @@ export function AgentChat({
 		const element = scroller.current;
 		if (element !== null && atEnd.current && timeline !== null) element.scrollTop = element.scrollHeight;
 	}, [timeline]);
+	useEffect(() => {
+		const element = scroller.current;
+		if (element === null) return;
+		const resized = new ResizeObserver(() => {
+			if (atEnd.current) element.scrollTop = element.scrollHeight;
+		});
+		resized.observe(element);
+		return () => resized.disconnect();
+	}, []);
 
 	const loadEarlier = async () => {
 		const through = shown?.earlier;

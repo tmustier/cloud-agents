@@ -4,6 +4,10 @@
 
 - The files an agent changed, with their diffs, beside its chat.
 
+### Fixed
+
+- The end of the chat stays in view when the space for it changes.
+
 ## [0.4.0]
 
 ### Added
