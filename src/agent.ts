@@ -1477,7 +1477,7 @@ export class Agent extends DurableObject<Env> {
     const totals = sumUsage(usage.models);
     const stopped = (await this.ctx.storage.get<boolean>("stopped")) === true;
     const busy = live?.run !== undefined;
-    const failed = !busy && live?.runFailure !== undefined;
+    const failed = !busy && live?.runFailure !== undefined && live.runFailure.reason !== "aborted";
     if (!busy && this.#runnerTarget === undefined && this.sandbox.running && this.sandbox.dirty) {
       await this.sandbox.saveWorkspace().catch(() => {});
     }

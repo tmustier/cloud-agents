@@ -1,0 +1,131 @@
+import { parse } from "@earendil-works/elanor-markdown/core";
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
+import { describe, expect, it } from "vite-plus/test";
+import { accessEmail, accessSettings } from "../src/access.ts";
+import { assetAnswer, webRefusal, webRequest } from "../src/web.ts";
+
+const SETTINGS = {
+  teamDomain: "team.cloudflareaccess.com",
+  audience: "the-app",
+  emails: new Set(["ada@example.com"]),
+};
+
+const ours = await generateKeyPair("RS256");
+const theirs = await generateKeyPair("RS256");
+const keys = createLocalJWKSet({
+  keys: [{ ...(await exportJWK(ours.publicKey)), kid: "k1", alg: "RS256" }],
+});
+
+type Claims = { email?: string; issuer?: string; audience?: string; expires?: string };
+
+async function requestWith(
+  { email = "ada@example.com", issuer, audience, expires = "1h" }: Claims,
+  key = ours.privateKey,
+): Promise<Request> {
+  const token = await new SignJWT({ email })
+    .setProtectedHeader({ alg: "RS256", kid: "k1" })
+    .setIssuer(issuer ?? `https://${SETTINGS.teamDomain}`)
+    .setAudience(audience ?? SETTINGS.audience)
+    .setIssuedAt()
+    .setExpirationTime(expires)
+    .sign(key);
+  return new Request("https://agents.example/", { headers: { "cf-access-jwt-assertion": token } });
+}
+
+describe("the page's login", () => {
+  it("lets in an allowed person whom Access signed in", async () => {
+    expect(await accessEmail(await requestWith({}), SETTINGS, keys)).toBe("ada@example.com");
+    expect(await accessEmail(await requestWith({ email: "Ada@Example.com" }), SETTINGS, keys)).toBe(
+      "ada@example.com",
+    );
+  });
+
+  it("refuses anyone else, and tokens for other apps, teams, times or keys", async () => {
+    const refused = [
+      new Request("https://agents.example/"),
+      new Request("https://agents.example/", {
+        headers: { "cf-access-authenticated-user-email": "ada@example.com" },
+      }),
+      new Request("https://agents.example/", { headers: { "cf-access-jwt-assertion": "a.b.c" } }),
+      await requestWith({ email: "eve@example.com" }),
+      await requestWith({ audience: "another-app" }),
+      await requestWith({ issuer: "https://other.cloudflareaccess.com" }),
+      await requestWith({ expires: "-1m" }),
+      await requestWith({}, theirs.privateKey),
+    ];
+    for (const request of refused) {
+      expect(await accessEmail(request, SETTINGS, keys)).toBeUndefined();
+    }
+  });
+
+  it("is off until every setting is there", () => {
+    const all = { teamDomain: "t", audience: "a", emails: " Ada@example.com, " };
+    expect(accessSettings(all)?.emails).toEqual(new Set(["ada@example.com"]));
+    for (const missing of ["teamDomain", "audience", "emails"]) {
+      expect(accessSettings({ ...all, [missing]: "" })).toBeUndefined();
+    }
+  });
+});
+
+function ask(method: string, path: string, headers: Record<string, string> = {}) {
+  const url = new URL(`https://agents.example${path}`);
+  const web = webRequest(url);
+  if (web?.kind !== "api") {
+    throw new Error(`${path} is no call of the page`);
+  }
+  return webRefusal(new Request(url, { method, headers }), web.url);
+}
+
+describe("what the page may ask for", () => {
+  const own = { origin: "https://agents.example" };
+
+  it("reads and works agents", () => {
+    for (const path of ["", "/a1", "/a1/stream", "/a1/entries", "/a1/entries/4", "/a1/changes"]) {
+      expect(ask("GET", `/api/agents${path}`)).toBeUndefined();
+    }
+    for (const path of ["", "/a1/messages", "/a1/abort", "/a1/stop", "/a1/archive"]) {
+      expect(ask("POST", `/api/agents${path}`, own)).toBeUndefined();
+    }
+  });
+
+  it("reaches nothing else", () => {
+    const paths = ["users", "tokens", "credentials", "connectors", "runners", "egress", "files"];
+    for (const path of [...paths, "agents/a1/terminal", "agents/a1/machine", "agents/a1/../../x"]) {
+      expect(ask("GET", `/api/${path}`)).toBe("not available here");
+      expect(ask("POST", `/api/${path}`, own)).toBe("not available here");
+    }
+    expect(ask("DELETE", "/api/agents/a1", own)).toBe("not available here");
+    expect(ask("GET", "/api/agents/a1/stream", { upgrade: "websocket" })).toBe(
+      "not available here",
+    );
+  });
+
+  it("takes changes from its own origin only", () => {
+    expect(ask("POST", "/api/agents")).toBe("sent from another site");
+    expect(ask("POST", "/api/agents", { origin: "https://evil.example" })).toBe(
+      "sent from another site",
+    );
+  });
+
+  it("leaves the token API's addresses alone", () => {
+    for (const path of ["/agents", "/agents/a1", "/whoami", "/a", "/newer", "/assets/../agents"]) {
+      expect(webRequest(new URL(`https://agents.example${path}`))).toBeUndefined();
+    }
+  });
+});
+
+it("reads bold and italics, which marked-cjk-friendly 0.1.4 breaks", () => {
+  expect(parse("**b** *i*")).toMatchObject([
+    { children: [{ type: "strong" }, { type: "text" }, { type: "emphasis" }] },
+  ]);
+});
+
+const page = () => new Response("<html>", { headers: { "content-type": "text/html" } });
+
+it("never lets a browser keep the page in place of a missing file", () => {
+  const missing = assetAnswer(page(), "file", true);
+  expect([missing.status, missing.headers.get("cache-control")]).toEqual([404, "no-store"]);
+  expect(assetAnswer(page(), "page").headers.get("cache-control")).toBe("no-store");
+  const script = new Response("1", { headers: { "content-type": "text/javascript" } });
+  expect(assetAnswer(script, "file", true).headers.get("cache-control")).toContain("immutable");
+});

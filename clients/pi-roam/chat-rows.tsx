@@ -188,11 +188,13 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 	const note =
 		call.status === "failed"
 			? t("failed")
-			: call.status === "parked"
-				? t("parked")
-				: call.durationMs !== undefined && call.durationMs >= 1000
-					? t("seconds", (call.durationMs / 1000).toFixed(1))
-					: "";
+			: call.status === "stopped"
+				? t("stopped")
+				: call.status === "parked"
+					? t("parked")
+					: call.durationMs !== undefined && call.durationMs >= 1000
+						? t("seconds", (call.durationMs / 1000).toFixed(1))
+						: "";
 	const path = shown.arguments.path ?? shown.arguments.file_path;
 	const showAll = async () => {
 		const result = await action.run((ctx) => whole(call.clippedIn, ctx));

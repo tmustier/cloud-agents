@@ -9,6 +9,11 @@ if (existsSync(".env")) {
 
 const workerName = process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
 const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] || undefined;
+// Only the real Worker takes the address; test Workers read the same .env.
+const domains =
+  workerName === "cloud-agents" && process.env["CLOUD_AGENTS_DOMAIN"]
+    ? [process.env["CLOUD_AGENTS_DOMAIN"]]
+    : [];
 const owner = process.env["CLOUD_AGENTS_OWNER"] || "owner";
 
 // Durable Object-managed containers select instance size at runtime in src/sandbox.ts, not per application.
@@ -28,10 +33,17 @@ export default defineConfig({
     compatibilityDate: "2026-12-01",
     compatibilityFlags: ["nodejs_compat"],
     entrypoint,
+    // Nothing is served before the Worker has checked who asks.
+    assets: { notFoundHandling: "single-page-application", runWorkerFirst: true },
+    domains,
     observability: { enabled: true },
     env: {
       OWNER: bindings.text(owner),
       API_TOKEN: bindings.secret(),
+      ASSETS: bindings.assets(),
+      ACCESS_TEAM_DOMAIN: bindings.text(process.env["ACCESS_TEAM_DOMAIN"] ?? ""),
+      ACCESS_AUD: bindings.text(process.env["ACCESS_AUD"] ?? ""),
+      ACCESS_EMAILS: bindings.text(process.env["ACCESS_EMAILS"] ?? ""),
       KB: bindings.r2({ name: "cloud-agents-kb" }),
       FILES: bindings.r2({ name: "cloud-agents-files" }),
     },

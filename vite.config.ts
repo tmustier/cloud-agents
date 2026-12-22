@@ -6,6 +6,7 @@ import { defineConfig } from "vite-plus";
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 
 export default defineConfig({
+  publicDir: "web/public",
   resolve: {
     alias: [
       { find: /^pi-roam-plugins\//, replacement: `${piRoam}/plugins/` },

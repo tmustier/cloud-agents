@@ -1,0 +1,276 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
+import type { Known } from "../clients/pi-roam/chat-model.ts";
+import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
+import type { Timeline } from "../src/timeline.ts";
+import { api } from "./api.ts";
+
+// agent-default (not a user rule): 2026-12-22 — how often the list is read while the page shows.
+const LIST_MS = 5000;
+// agent-default (not a user rule): 2026-12-22 — how often a streaming answer is drawn.
+const DRAW_MS = 80;
+// agent-default (not a user rule): 2026-12-22 — the server pings a quiet stream, so this long without one is a dead link.
+const SILENT_MS = 45_000;
+// agent-default (not a user rule): 2026-12-22 — a stream this quiet when the phone wakes is opened again at once.
+const STALE_MS = 5000;
+// agent-default (not a user rule): 2026-12-22
+const RETRY_MOST_MS = 15_000;
+
+export type Route = { path: string; id?: string; changes: boolean; fresh: boolean };
+
+const moved = new EventTarget();
+
+export function go(path: string, replace = false): void {
+  if (replace) {
+    history.replaceState(null, "", path);
+  } else {
+    history.pushState({ inside: true }, "", path);
+  }
+  moved.dispatchEvent(new Event("move"));
+}
+
+/** Back to where the page came from, or to `path` when it was opened here. */
+export function back(path: string): void {
+  const state: unknown = history.state;
+  if (state !== null && typeof state === "object" && "inside" in state) {
+    history.back();
+  } else {
+    go(path, true);
+  }
+}
+
+function onMove(listener: () => void) {
+  moved.addEventListener("move", listener);
+  window.addEventListener("popstate", listener);
+  return () => {
+    moved.removeEventListener("move", listener);
+    window.removeEventListener("popstate", listener);
+  };
+}
+
+export function useRoute(): Route {
+  const path = useSyncExternalStore(onMove, () => location.pathname);
+  const found = /^\/a\/([\w-]+)(\/changes)?$/.exec(path);
+  const route = { path, changes: found?.[2] !== undefined, fresh: path === "/new" };
+  return found?.[1] === undefined ? route : { ...route, id: found[1] };
+}
+
+function useShown(onShown: () => void): void {
+  const latest = useRef(onShown);
+  useEffect(() => {
+    latest.current = onShown;
+  }, [onShown]);
+  useEffect(() => {
+    const changed = () => {
+      if (document.visibilityState === "visible") {
+        latest.current();
+      }
+    };
+    document.addEventListener("visibilitychange", changed);
+    window.addEventListener("online", changed);
+    window.addEventListener("pageshow", changed);
+    return () => {
+      document.removeEventListener("visibilitychange", changed);
+      window.removeEventListener("online", changed);
+      window.removeEventListener("pageshow", changed);
+    };
+  }, []);
+}
+
+export type Problem = { text: string; signedOut: boolean };
+
+export function problemOf(error: unknown): Problem {
+  if (error instanceof Error && error.name === "SignedOut") {
+    return { text: error.message, signedOut: true };
+  }
+  if (error instanceof TypeError) {
+    return { text: "Can't reach the server.", signedOut: false };
+  }
+  return { text: error instanceof Error ? error.message : String(error), signedOut: false };
+}
+
+/** Every agent, read again while the page shows. */
+export function useAgents() {
+  const [agents, setAgents] = useState<ReadonlyArray<AgentRow>>();
+  const [problem, setProblem] = useState<Problem>();
+  const refresh = useCallback(async () => {
+    try {
+      setAgents(await api.agents());
+      setProblem(undefined);
+    } catch (error) {
+      setProblem(problemOf(error));
+    }
+  }, []);
+  useShown(() => void refresh());
+  useEffect(() => {
+    const first = setTimeout(() => void refresh());
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refresh();
+      }
+    }, LIST_MS);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [refresh]);
+  return { agents, problem, refresh };
+}
+
+/** An agent's chat as it happens; opened again whenever the link is lost. */
+export function useTimeline(id: string) {
+  const [timeline, setTimeline] = useState<Timeline>();
+  const [known, setKnown] = useState<Known>();
+  const [problem, setProblem] = useState<Problem>();
+  const link = useRef<{ heard: number; reopen: () => void }>(undefined);
+
+  useEffect(() => {
+    const ended = new AbortController();
+    let attempt = new AbortController();
+    let current: Timeline | undefined;
+    let due: ReturnType<typeof setTimeout> | undefined;
+    let wake = () => {};
+    const draw = () => {
+      clearTimeout(due);
+      due = undefined;
+      if (current !== undefined && !ended.signal.aborted) {
+        const { entries, earlier } = current;
+        setTimeline(current);
+        setKnown((before) => joinKnown(before, { entries, earlier }));
+      }
+    };
+    const state = {
+      heard: 0,
+      reopen: () => {
+        attempt.abort(new Error("The link was stale"));
+        wake();
+      },
+    };
+    link.current = state;
+
+    const follow = async () => {
+      attempt = new AbortController();
+      const signal = AbortSignal.any([ended.signal, attempt.signal]);
+      state.heard = Date.now();
+      const silent = setInterval(() => {
+        if (Date.now() - state.heard > SILENT_MS) {
+          attempt.abort(new Error("The server went silent"));
+        }
+      }, LIST_MS);
+      try {
+        const body = await api.stream(id, signal);
+        const heard = body.pipeThrough(
+          new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, controller) {
+              state.heard = Date.now();
+              controller.enqueue(chunk);
+            },
+          }),
+        );
+        for await (const event of readTimelineEvents(heard)) {
+          current = applyTimelineEvent(current, event);
+          setProblem(undefined);
+          if (event.type === "snapshot") {
+            draw();
+          } else {
+            due ??= setTimeout(draw, DRAW_MS);
+          }
+        }
+      } finally {
+        clearInterval(silent);
+      }
+    };
+
+    void (async () => {
+      let wait = 500;
+      while (!ended.signal.aborted) {
+        const from = Date.now();
+        try {
+          await follow();
+        } catch (error) {
+          if (ended.signal.aborted) {
+            return;
+          }
+          if (!attempt.signal.aborted) {
+            setProblem(problemOf(error));
+          }
+        }
+        wait = Date.now() - from > RETRY_MOST_MS ? 500 : Math.min(wait * 2, RETRY_MOST_MS);
+        if (!attempt.signal.aborted) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, wait);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+        }
+      }
+    })();
+    return () => {
+      ended.abort();
+      clearTimeout(due);
+      wake();
+    };
+  }, [id]);
+
+  useShown(() => {
+    if (link.current !== undefined && Date.now() - link.current.heard > STALE_MS) {
+      link.current.reopen();
+    }
+  });
+
+  const earlier = useCallback(
+    async (through: number) => {
+      const page = await api.earlier(id, through);
+      setKnown((now) => (now?.earlier === through ? withPage(now, page) : now));
+    },
+    [id],
+  );
+  return { live: timeline?.live, known, problem, earlier };
+}
+
+/** Text kept on this device until it is sent. */
+export function useDraft(key: string): [string, (text: string) => void] {
+  const name = `draft/${key}`;
+  const [text, setText] = useState(() => localStorage.getItem(name) ?? "");
+  const change = useCallback(
+    (next: string) => {
+      setText(next);
+      if (next === "") {
+        localStorage.removeItem(name);
+      } else {
+        localStorage.setItem(name, next);
+      }
+    },
+    [name],
+  );
+  return [text, change];
+}
+
+/** Runs one thing at a time and keeps why the last one failed. */
+export function useAction() {
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<Problem>();
+  const running = useRef(false);
+  const run = useCallback(async (work: () => Promise<void>): Promise<boolean> => {
+    if (running.current) {
+      return false;
+    }
+    running.current = true;
+    setPending(true);
+    setProblem(undefined);
+    try {
+      await work();
+      return true;
+    } catch (error) {
+      setProblem(problemOf(error));
+      return false;
+    } finally {
+      running.current = false;
+      setPending(false);
+    }
+  }, []);
+  return { pending, problem, run };
+}

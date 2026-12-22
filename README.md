@@ -129,6 +129,14 @@ npm run test:e2e                                # deploys a disposable test Work
 
 The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.json`, renewing it there when it is about to expire, and the GitHub token from `gh auth token`. Set `LINEAR_API_KEY` to include the Linear connector test; without it that test is skipped. It deletes the test Worker and its sandbox images afterwards.
 
+## Web page
+
+The Worker serves a page for phones and browsers (`web/`): every agent, its live chat, sending and stopping, starting, archiving and changed files. It needs neither Pi nor a Mac that is awake.
+
+Put it on your own domain behind a [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) application, then set `CLOUD_AGENTS_DOMAIN`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ACCESS_EMAILS` in `.env` and deploy. The Worker checks the token Access signed on every request. Everyone in `ACCESS_EMAILS` acts as `OWNER`, but only on agents: that login cannot reach users, tokens, credentials, connectors or terminals. Without these settings nobody can sign in to the page.
+
+`marked-cjk-friendly` is held at 0.1.3 because 0.1.4 breaks bold and italics in `@earendil-works/elanor-markdown` 0.3.0.
+
 ## Pi Roam client
 
 `clients/pi-roam` is a [Pi Roam](https://pi.dev) plugin that lists agents and shows each one as a live chat, on this Mac or a phone. It has its own dependencies and checks; see its [README](clients/pi-roam/README.md).

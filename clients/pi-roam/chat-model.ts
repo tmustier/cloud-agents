@@ -2,13 +2,16 @@ import type { LiveTool, Timeline, TimelineEntry, TimelinePage, TimelinePart } fr
 
 type Result = Extract<TimelinePart, { type: "tool_result" }>;
 
+/** How Pi ends the result of a tool that was running when its agent was stopped. */
+const ABORTED = /\[error\] Tool \S+ was aborted\s*(?:<\/harness>)?\s*$/;
+
 export type Call = {
 	readonly kind: "call";
 	readonly key: string;
 	readonly callId: string;
 	readonly name: string;
 	readonly arguments: Readonly<Record<string, string>>;
-	readonly status: LiveTool["status"] | "failed" | "writing";
+	readonly status: LiveTool["status"] | "failed" | "stopped" | "writing";
 	readonly output: string;
 	readonly patch?: string | undefined;
 	readonly durationMs?: number | undefined;
@@ -247,7 +250,7 @@ function callRow(
 		callId,
 		name,
 		arguments: args,
-		status: result.isError ? "failed" : "done",
+		status: !result.isError ? "done" : ABORTED.test(result.text) ? "stopped" : "failed",
 		output: result.text,
 		patch: result.patch,
 		durationMs: result.durationMs,

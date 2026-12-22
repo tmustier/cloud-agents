@@ -1,0 +1,113 @@
+import { useCallback, useEffect, useState } from "react";
+import type { AgentChanges, ChangedFile } from "../src/changes.ts";
+import { ago } from "./agent-list.tsx";
+import { api } from "./api.ts";
+import { Diff } from "./diff.tsx";
+import { back, useAction } from "./hooks.ts";
+import { BackIcon } from "./icons.tsx";
+import { Notice } from "./notice.tsx";
+
+// agent-default (not a user rule): 2026-12-22 — a longer diff starts closed.
+const OPEN_CHARS = 8000;
+
+const EMPTY = {
+  live: "It hasn't changed any files.",
+  saved: "It hasn't changed any files.",
+  none: "Nothing recorded yet. Changes are recorded after its next run.",
+  runner: "This agent works on one of your own machines, so its files are there.",
+};
+
+/** Read again whenever `when` changes. */
+export function useChanges(id: string, when: string) {
+  const [changes, setChanges] = useState<AgentChanges>();
+  const { problem, run } = useAction();
+  const refresh = useCallback(() => run(async () => setChanges(await api.changes(id))), [id, run]);
+  useEffect(() => void refresh(), [refresh, when]);
+  return { changes, problem };
+}
+
+function filesOf(changes: AgentChanges | undefined): Array<ChangedFile> {
+  return changes !== undefined && "repos" in changes
+    ? changes.repos.flatMap((repo) => repo.files)
+    : [];
+}
+
+export function changedCount(changes: AgentChanges | undefined): number {
+  return filesOf(changes).length + (changes !== undefined && "more" in changes ? changes.more : 0);
+}
+
+export function Changes({ id, read }: { id: string; read: ReturnType<typeof useChanges> }) {
+  const { changes, problem } = read;
+  return (
+    <section className="changes" aria-label="Changes">
+      <header className="bar">
+        <button
+          type="button"
+          className="icon"
+          aria-label="Back to the chat"
+          onClick={() => back(`/a/${id}`)}
+        >
+          <BackIcon />
+        </button>
+        <h1>Changes</h1>
+        {changes?.state === "saved" && (
+          <span className="quiet">as of {ago(changes.capturedAt)} ago</span>
+        )}
+      </header>
+      <div className="scroll files">
+        <Notice problem={problem} />
+        {changes === undefined && problem === undefined && <p className="quiet">Loading…</p>}
+        {changes !== undefined && changedCount(changes) === 0 && (
+          <p className="quiet">{EMPTY[changes.state]}</p>
+        )}
+        {changes !== undefined &&
+          "repos" in changes &&
+          changes.repos.map((repo) => (
+            <div key={repo.path}>
+              <h2>
+                {repo.path === ""
+                  ? "Files outside a repository"
+                  : repo.path.replace(/^\.$/, "Workspace")}
+                {repo.branch !== undefined && ` · ${repo.branch}`}
+              </h2>
+              {repo.files.map((file) => (
+                <File key={file.path} file={file} />
+              ))}
+            </div>
+          ))}
+        {changes !== undefined && "more" in changes && changes.more > 0 && (
+          <p className="quiet">{changes.more} more changed files are not shown.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function noDiff(file: ChangedFile): string {
+  if (file.binary === true) {
+    return "Not a text file.";
+  }
+  return file.omitted === true ? "This diff is too long to show here." : "No change to its text.";
+}
+
+function File({ file }: { file: ChangedFile }) {
+  const [open, setOpen] = useState(file.patch !== undefined && file.patch.length <= OPEN_CHARS);
+  return (
+    <details className="file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        <span className="path">{file.path}</span>
+        {file.status !== "modified" && (
+          <span className="quiet">{file.status === "added" ? "new" : file.status}</span>
+        )}
+        <span className="added">{file.additions > 0 && `+${file.additions}`}</span>
+        <span className="removed">{file.deletions > 0 && `−${file.deletions}`}</span>
+      </summary>
+      {open &&
+        (file.patch === undefined ? (
+          <p className="quiet pad">{noDiff(file)}</p>
+        ) : (
+          <Diff patch={file.patch} />
+        ))}
+    </details>
+  );
+}

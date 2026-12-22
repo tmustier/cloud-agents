@@ -1,3 +1,7 @@
+## 0.10.1
+
+- A command that was running when its agent was stopped now says stopped, not failed.
+
 ## [0.10.0]
 
 ### Added

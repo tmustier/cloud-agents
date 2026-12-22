@@ -1,4 +1,4 @@
-import type { AgentRow } from "./contract.ts";
+import type { AgentRow } from "./agent-row.ts";
 
 export type AgentNode = { readonly agent: AgentRow; readonly children: readonly AgentNode[] };
 

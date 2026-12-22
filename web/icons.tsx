@@ -1,0 +1,31 @@
+import type { ReactNode } from "react";
+
+function icon(paths: ReactNode) {
+  return function Icon() {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        width="24"
+        height="24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        {paths}
+      </svg>
+    );
+  };
+}
+
+export const BackIcon = icon(<path d="M15 5l-7 7 7 7" />);
+export const NewIcon = icon(<path d="M12 5v14M5 12h14" />);
+export const SendIcon = icon(<path d="M12 19V5M6 11l6-6 6 6" />);
+export const StopIcon = icon(
+  <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />,
+);
+export const MoreIcon = icon(<path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="2.75" />);
+export const ChevronIcon = icon(<path d="M9 6l6 6-6 6" />);
+export const CloseIcon = icon(<path d="M6 6l12 12M18 6L6 18" />);

@@ -1,5 +1,5 @@
+import type { AgentRow } from "./agent-row.ts";
 import { type AgentNode, markOf, treeOf } from "./agent-tree.ts";
-import type { AgentRow } from "./contract.ts";
 
 export type GroupKey = "needsYou" | "atWork" | "today" | "yesterday" | "thisWeek" | "older";
 export type AgentGroup = { readonly key: GroupKey; readonly nodes: readonly AgentNode[] };

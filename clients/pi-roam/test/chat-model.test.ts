@@ -122,3 +122,24 @@ it("tells a child's report from a message, and names a person only among several
 	const [first] = rowsOf([entry(1, "me", "go"), entry(3, "you", "wait")], IDLE);
 	assert.ok(first?.kind === "message" && first.from === "me");
 });
+
+it("a tool its agent's stop interrupted did not fail", () => {
+	const statuses = [
+		"line 1\n\n<harness>\n[error] Tool bash was aborted\n</harness>",
+		"no such file\n\n<harness>\n[error] Command exited with code 1\n</harness>",
+	].map((text) => {
+		const [row] = rowsOf(
+			[
+				{
+					id: 1,
+					role: "assistant",
+					parts: [{ type: "tool_call", callId: "c", name: "bash", arguments: { command: "ls" } }],
+				},
+				{ id: 2, role: "tool", parts: [{ type: "tool_result", callId: "c", name: "bash", text, isError: true }] },
+			],
+			IDLE,
+		);
+		return row?.kind === "call" ? row.status : undefined;
+	});
+	assert.deepEqual(statuses, ["stopped", "failed"]);
+});

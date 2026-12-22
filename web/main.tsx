@@ -1,0 +1,66 @@
+import "./page.css";
+import "@earendil-works/elanor-fonts/niphra-sans.css";
+import "@earendil-works/elanor-fonts/niphra-mono.css";
+import "@earendil-works/design-tokens/pi.css";
+import "@earendil-works/elanor-react/elanor.min.css";
+import "@earendil-works/elanor-markdown/markdown.css";
+import { StrictMode, useEffect } from "react";
+import { createRoot } from "react-dom/client";
+import { AgentList } from "./agent-list.tsx";
+import { Chat } from "./chat.tsx";
+import { useAgents, useRoute } from "./hooks.ts";
+import { NewAgent } from "./new-agent.tsx";
+
+function Page() {
+  const route = useRoute();
+  const { agents, problem, refresh } = useAgents();
+  const name = agents?.find((agent) => agent.id === route.id)?.name;
+  useEffect(() => {
+    document.title = name ?? "Agents";
+  }, [name]);
+  return (
+    <main data-inside={route.id !== undefined || route.fresh ? "" : undefined}>
+      <AgentList agents={agents} problem={problem} selected={route.id} />
+      {route.id !== undefined ? (
+        <Chat
+          key={route.id}
+          id={route.id}
+          agents={agents ?? []}
+          showChanges={route.changes}
+          refresh={refresh}
+        />
+      ) : (
+        <NewAgent key={String(route.fresh)} agents={agents ?? []} onStarted={refresh} />
+      )}
+    </main>
+  );
+}
+
+/** iOS lays the page out under its keyboard; only the visual viewport knows what is left. */
+function followKeyboard(viewport: VisualViewport) {
+  const fit = () => {
+    document.documentElement.style.setProperty(
+      "--page-height",
+      `${viewport.height * viewport.scale}px`,
+    );
+    if (viewport.scale === 1) {
+      window.scrollTo(0, 0);
+    }
+  };
+  viewport.addEventListener("resize", fit);
+  viewport.addEventListener("scroll", fit);
+  fit();
+}
+
+if (window.visualViewport !== null) {
+  followKeyboard(window.visualViewport);
+}
+
+const root = document.querySelector("#root");
+if (root !== null) {
+  createRoot(root).render(
+    <StrictMode>
+      <Page />
+    </StrictMode>,
+  );
+}
