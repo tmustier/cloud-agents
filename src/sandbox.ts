@@ -45,6 +45,8 @@ export type UnsavedMark = { get(): boolean; set(unsaved: boolean): void };
 const ARCHIVE = "/tmp/.workspace.tar.zst";
 
 // agent-default (not a user rule): 2026-12-21 — longest to look for changes in the workspace.
+// agent-default (not a user rule): 2026-12-22 — how many files a message can be completed from.
+const MAX_LISTED = 5000;
 const CHANGES_TIMEOUT_S = 15;
 
 const SHELL_PATH = "/run/terminal-shell";
@@ -296,6 +298,18 @@ export class Sandbox {
   }
 
   /** What the agent changed in `/workspace`, from the running container; never starts one. */
+  /** The workspace's files by path, without those git ignores. Wakes the sandbox. */
+  async listFiles(): Promise<Array<string>> {
+    await this.#start(this.#epoch);
+    const list = `${AWAIT_READY}; rg --files --hidden --glob '!.git' --sort path | head -n ${MAX_LISTED}`;
+    const proc = await this.#container.exec(["sh", "-c", list], { cwd: this.#folder() });
+    if (proc.stdout === null) {
+      throw new Error("Container exec did not expose stdout");
+    }
+    const [text] = await Promise.all([new Response(proc.stdout).text(), proc.exitCode]);
+    return text.split("\n").filter((path) => path !== "");
+  }
+
   async readChanges(): Promise<WorkspaceChanges | undefined> {
     if (!this.#container.running) {
       return undefined;

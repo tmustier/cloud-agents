@@ -77,6 +77,10 @@ export const api = {
   earlier: (id: string, through: number) =>
     read<TimelinePage>(`/agents/${id}/entries?through=${through}`),
   entry: (id: string, entry: number) => read<TimelineEntry>(`/agents/${id}/entries/${entry}`),
+  files: async (id: string): Promise<Array<string>> => {
+    // No time limit: the agent's machine may have to start.
+    return answerOf<Array<string>>(await call(`/agents/${id}/files`));
+  },
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
   /** `requestId` makes a retry after a lost answer start the same agent. */
   start: (of: {

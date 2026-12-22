@@ -1,10 +1,11 @@
 import type { ComposerValue } from "@earendil-works/elanor-react";
 import type { TimelineFile } from "../src/timeline.ts";
 
-/** A chip in a message: an attached file, on its way until it has `file`, or an answer quoted whole. */
+/** A chip in a message: an attached file, on its way until it has `file`, an answer quoted whole, or a file the agent has. */
 export type MessageChip =
   | { kind: "file"; id: string; label: string; file?: TimelineFile }
-  | { kind: "quote"; id: string; label: string; text: string };
+  | { kind: "quote"; id: string; label: string; text: string }
+  | { kind: "path"; id: string; label: string; path: string };
 
 export type Message = ComposerValue<MessageChip>;
 
@@ -20,6 +21,9 @@ export function toSend(message: Message): Written {
       }
       if (part.kind === "quote") {
         return `\n\n${part.text.replaceAll(/^/gm, "> ")}\n\n`;
+      }
+      if (part.kind === "path") {
+        return `\`${part.path}\``;
       }
       if (part.file !== undefined) {
         files.push(part.file.id);
@@ -40,7 +44,7 @@ export const uploading = (message: Message): boolean =>
 /** Kept on this device until it is sent, without files still on their way. */
 export function storeDraft(key: string, message: Message): void {
   const kept = message.filter(
-    (part) => typeof part === "string" || part.kind === "quote" || part.file !== undefined,
+    (part) => typeof part === "string" || part.kind !== "file" || part.file !== undefined,
   );
   if (kept.length === 0) {
     localStorage.removeItem(`draft/${key}`);

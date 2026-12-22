@@ -133,7 +133,19 @@ export function Chat({
     composer.current?.focus();
   }, []);
 
+  const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
+  const items = [
+    { name: "rename", label: "Rename", run: async () => setRenaming(true) },
+    ...(busy
+      ? [{ name: "stop", label: "Stop it and its agents", run: () => api.stopTree(id) }]
+      : [{ name: "compact", label: "Compact the conversation", run: () => api.compact(id) }]),
+    ...(archived ? [{ name: "restore", label: "Restore", run: () => api.restore(id) }] : []),
+    ...(!archived && !busy && canArchive(agents, id)
+      ? [{ name: "archive", label: "Archive", run: () => api.archive(id) }]
+      : []),
+  ];
+  const commands = items.map((item) => ({ ...item, run: () => act(item.run) }));
   const parent = agents.find((one) => one.id === agent?.parentId);
   const lastKind = rows.at(-1)?.kind;
   return (
@@ -161,18 +173,7 @@ export function Chat({
               {count === 1 ? "1 file" : `${count} files`}
             </button>
           )}
-          <Menu
-            items={[
-              { label: "Rename", run: async () => setRenaming(true) },
-              ...(busy ? [] : [{ label: "Compact the conversation", run: () => api.compact(id) }]),
-              ...(busy ? [{ label: "Stop it and its agents", run: () => api.stopTree(id) }] : []),
-              ...(archived ? [{ label: "Restore", run: () => api.restore(id) }] : []),
-              ...(!archived && !busy && canArchive(agents, id)
-                ? [{ label: "Archive", run: () => api.archive(id) }]
-                : []),
-            ]}
-            act={act}
-          />
+          <Menu items={items} act={act} />
         </header>
         <div
           ref={scroller}
@@ -253,6 +254,8 @@ export function Chat({
             key={id}
             draft={id}
             placeholder="Message this agent"
+            files={files}
+            commands={commands}
             actionsRef={composer}
             send={async ({ text, files, key }) => {
               atEnd.current = true;
@@ -266,6 +269,7 @@ export function Chat({
                   <ModelPicker models={models.models} value={choice} onChange={configure} />
                   <Figures
                     context={measured?.context}
+                    cached={measured?.cached}
                     size={models.models.find((one) => one.id === choice.model)?.contextWindow}
                     spent={agent?.usageCost ?? 0}
                   />

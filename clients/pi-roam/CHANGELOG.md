@@ -1,3 +1,17 @@
+## [0.11.0]
+
+### Changed
+
+- Agents opens every agent as a Pi session, with Pi's own message box and views, wherever the agent was started. It
+  keeps its model, history and files. An archived agent, or one on your own machine, still opens in the earlier chat.
+- A new agent starts as a Pi session too, with attachments and Pi's model and thinking pickers.
+
+### Fixed
+
+- Pi shows the model an agent was switched to elsewhere. Whoever chose last wins.
+- A file attached to the first message of a new cloud session uploads.
+- A message sent from the web page, the CLI or Slack no longer shows as from "Someone".
+
 ## 0.10.1
 
 - A command that was running when its agent was stopped now says stopped, not failed.

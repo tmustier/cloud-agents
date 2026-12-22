@@ -9,27 +9,36 @@ const cost = (spent: number) => (spent > 0 && spent < 0.005 ? "<$0.01" : dollars
 export function Figures({
   context,
   size,
+  cached,
   spent,
 }: {
   context: number | undefined;
   size: number | undefined;
+  /** The share of the last prompt read from the cache. */
+  cached: number | undefined;
   spent: number;
 }) {
   const share = context === undefined || size === undefined ? 0 : Math.min(context / size, 1);
   const semantic = share < 0.8 ? "neutral" : share < 0.95 ? "warning" : "negative";
   const percent = `${share > 0 && share < 0.01 ? "<1" : Math.round(share * 100)}%`;
+  const rate = cached === undefined ? "–" : `${Math.round(cached * 100)}%`;
   return (
     <Popover.Root>
       <Popover.Trigger
         className="figures"
         aria-label={`Context ${percent} full, cost ${cost(spent)}`}
       >
-        <Meter.Root aria-hidden className="meter" semantic={semantic} value={share * 100}>
+        <Meter.Root aria-hidden className="meter only-wide" semantic={semantic} value={share * 100}>
           <Meter.Track>
             <Meter.Indicator />
           </Meter.Track>
         </Meter.Root>
-        {cost(spent)}
+        <span>
+          {context === undefined ? "–" : count.format(context)}
+          {size !== undefined && `/${count.format(size)}`}
+        </span>
+        <span className="only-wide">CH {rate}</span>
+        <span>{cost(spent)}</span>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={4}>
@@ -40,6 +49,8 @@ export function Figures({
                 {context === undefined ? "–" : count.format(context)}
                 {size !== undefined && ` of ${count.format(size)} tokens (${percent})`}
               </dd>
+              <dt>Read from cache</dt>
+              <dd>{rate}</dd>
               <dt>Cost so far</dt>
               <dd>{cost(spent)}</dd>
             </dl>

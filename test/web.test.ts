@@ -80,7 +80,15 @@ describe("what the page may ask for", () => {
   const own = { origin: "https://agents.example" };
 
   it("reads and works agents", () => {
-    for (const path of ["", "/a1", "/a1/stream", "/a1/entries", "/a1/entries/4", "/a1/changes"]) {
+    for (const path of [
+      "",
+      "/a1",
+      "/a1/stream",
+      "/a1/entries",
+      "/a1/entries/4",
+      "/a1/changes",
+      "/a1/files",
+    ]) {
       expect(ask("GET", `/api/agents${path}`)).toBeUndefined();
     }
     for (const path of ["", "/a1/messages", "/a1/abort", "/a1/stop", "/a1/archive"]) {

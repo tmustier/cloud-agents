@@ -472,6 +472,9 @@ async function answerApi(
           }),
         );
       }
+      if (request.method === "GET" && action === "files") {
+        return json(await agent.files());
+      }
       if (request.method === "GET" && action === "changes") {
         return json(await agent.changes());
       }

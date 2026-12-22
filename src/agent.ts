@@ -1301,6 +1301,10 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** What this agent changed in its workspace. Reads a running sandbox; never wakes one. */
+  async files(): Promise<Array<string>> {
+    return this.#runnerTarget === undefined ? this.sandbox.listFiles() : [];
+  }
+
   async changes(): Promise<AgentChanges> {
     if (this.#runnerTarget !== undefined) {
       return { state: "runner" };

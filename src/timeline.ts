@@ -42,6 +42,8 @@ export type TimelineEntry = {
   model?: string;
   /** Tokens in the context after an `assistant` entry, as its provider counted them. */
   context?: number;
+  /** The share of an `assistant` entry's prompt that came from its provider's cache, 0 to 1. */
+  cached?: number;
   /** Why an `assistant` entry failed. */
   error?: string;
   /** Some text was shortened; `GET /agents/:id/entries/:entryId` has all of it. */

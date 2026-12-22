@@ -147,7 +147,9 @@ It follows `GET /agents/:id/stream`: server-sent events that start with a snapsh
 
 A Pi session started on the plugin's Cloud machine is an ordinary agent with the session's id. `GET /sessions/:id/connect` (WebSocket) makes the agent on first use and serves Pi Roam's own session protocol from it (`src/pi-session/`), so Pi's coding chat follows and steers it. The agent keeps working when Pi disconnects. It uses the model picked in Pi, through the credentials stored here; a model whose provider is not set up here is refused.
 
-`GET /agents/:id/machine?token=<32 hex characters>` (WebSocket) wakes the agent's sandbox and connects to a `pi-env` server in it, which Pi's Files, Changes and Terminals views use. `src/machine.ts` relays it. The session works in `/cloud/scratch/<session id>`, and `/workspace` links there.
+A session can also show an agent started elsewhere: `GET /sessions/:id/connect?agent=<agent id>`. The agent keeps its model, history and files. Its folder becomes `/cloud/agents/<agent id>`: a link to `/workspace` at first, and the real folder from the next fresh sandbox. The model can be changed in Pi or through `POST /agents/:id/settings`; the last change counts, and Pi is told of one made elsewhere.
+
+`GET /agents/:id/machine?token=<32 hex characters>` (WebSocket), or `/sessions/:id/machine` for a session whose agent may not exist yet, wakes the agent's sandbox and connects to a `pi-env` server in it, which Pi's Files, Changes and Terminals views use. `src/machine.ts` relays it. The session works in `/cloud/scratch/<session id>`, and `/workspace` links there.
 
 This runs parts of Pi Roam that it does not export: `vite.config.ts` resolves `pi-roam-plugins/*` to the source files in the `@earendil-works/pi-roam` package, which is why its version is exact. Test a session after changing it.
 

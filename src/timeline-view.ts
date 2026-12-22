@@ -70,6 +70,11 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
       result.model = `${message.provider}/${message.model}`;
       if (message.usage.totalTokens > 0 && message.errorMessage === undefined) {
         result.context = message.usage.totalTokens;
+        const { input, cacheRead, cacheWrite } = message.usage;
+        const prompt = input + cacheRead + cacheWrite;
+        if (prompt > 0) {
+          result.cached = cacheRead / prompt;
+        }
       }
       if (message.errorMessage !== undefined) {
         result.error = message.errorMessage;

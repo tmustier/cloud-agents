@@ -493,6 +493,10 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+.suggestion {
+  overflow-wrap: anywhere;
+}
+
 .figures .meter {
   inline-size: 48px;
 }
@@ -693,6 +697,12 @@ dialog form {
   min-inline-size: 0;
   min-block-size: 1lh;
   padding-inline-end: 8px;
+}
+
+@media (width < 860px) {
+  .figures .only-wide {
+    display: none;
+  }
 }
 
 @media (width >= 860px) {

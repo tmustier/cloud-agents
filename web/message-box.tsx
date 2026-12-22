@@ -8,9 +8,13 @@ import type { Message, MessageChip, Written } from "./draft.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
+import { Suggestions } from "./suggestions.tsx";
+import type { Command } from "./suggestions.tsx";
 import { upload } from "./uploads.ts";
 
 const touch = window.matchMedia("(pointer: coarse)");
+
+const NO_COMMANDS: ReadonlyArray<Command> = [];
 
 export type Sent = Written & { key: string };
 
@@ -23,6 +27,8 @@ export function MessageBox({
   footer,
   actionsRef,
   focused = false,
+  files: listFiles,
+  commands = NO_COMMANDS,
 }: {
   draft: string;
   placeholder: string;
@@ -32,6 +38,10 @@ export function MessageBox({
   footer: ReactNode;
   actionsRef: RefObject<ComposerActions<MessageChip> | null>;
   focused?: boolean;
+  /** The agent's files, for `@`. */
+  files?: () => Promise<Array<string>>;
+  /** What `/` offers at the start of a message. */
+  commands?: ReadonlyArray<Command>;
 }) {
   const [message, setMessage] = useState<Message>(() => storedDraft(draft));
   const { pending, problem, run } = useAction();
@@ -123,6 +133,7 @@ export function MessageBox({
           <Notice problem={problem ?? failed} />
         </Composer.Header>
         <Composer.InputGroup>
+          <Suggestions listFiles={listFiles} commands={commands} actionsRef={actionsRef} />
           <Composer.Prompt aria-label={placeholder} placeholder={placeholder} maxRows={12} />
           <Composer.Controls className="controls">
             <Composer.Attach multiple />
@@ -162,7 +173,7 @@ function MessageChipView({ chip }: { chip: MessageChip }) {
         <AttachFileIcon />
       </Chip.Icon>
       <Chip.Label>{chip.label}</Chip.Label>
-      {chip.file === undefined && (
+      {chip.kind === "file" && chip.file === undefined && (
         <Chip.Progress value={null} aria-label={`Uploading ${chip.label}`} />
       )}
     </Chip.Root>
