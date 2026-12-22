@@ -1,15 +1,21 @@
 import { configure } from "@earendil-works/pi-durable";
 import type { AgentChange, Harness, Wake } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { imageLimits } from "@earendil-works/pi-durable/tools";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import {
   BACKGROUND_CONTEXT,
+  collectedByKey,
   contribute,
   createHost,
   defineFacet,
+  epochNow,
   epochOf,
+  epochPlus,
   Session,
   until,
   webSocketLink,
+  Workspace,
 } from "@earendil-works/pi-roam/v1";
 import type {
   Context,
@@ -29,22 +35,33 @@ import {
   SessionSettings,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { Deadline, KnownSettings } from "@earendil-works/pi-roam/v1/worker/harness";
+import { MentionExpanders, SlashRewrites } from "@earendil-works/pi-roam/v1/worker/mentions";
+import type { MentionExpanderEntry } from "@earendil-works/pi-roam/v1/worker/mentions";
+import { fileMentionWorker } from "pi-roam-plugins/files/file-expansion.ts";
 import { serveShownThings } from "pi-roam-plugins/harness/shown-things.ts";
+import { serveExpansion } from "pi-roam-plugins/mentions/expansion.ts";
+import { serveMentions } from "pi-roam-plugins/mentions/mentions-object.ts";
+import { partyExpander } from "pi-roam-plugins/mentions/party.ts";
+import { workspaceExpander } from "pi-roam-plugins/mentions/workspace.ts";
 import { serveAgentConversation } from "pi-roam-plugins/sessions/agent-conversation.ts";
 import { serveNaming } from "pi-roam-plugins/sessions/naming.ts";
 import { serveReporter } from "pi-roam-plugins/sessions/reporter.ts";
+import { sessionMentionWorker } from "pi-roam-plugins/sessions/session-expansion.ts";
 import { serveSessionControl } from "pi-roam-plugins/sessions/session-control.ts";
 import { serveSettings } from "pi-roam-plugins/sessions/settings.ts";
 import { serveStart } from "pi-roam-plugins/sessions/start.ts";
 import { formatError, isJsonObject } from "../parse";
+import { withFittingImages } from "./mention-images";
 
 // agent-default (not a user rule): 2026-12-22 — how long a silent connection to Pi stays open.
 const HEARTBEAT_CLOSE_MS = 60_000;
+const MENTIONS_MS = 60_000;
 
 export type SessionSource = {
   readonly durable: Harness;
   /** Whether the agent has a provider of this name, so its models can run here. */
   readonly hasProvider: (provider: string) => boolean;
+  readonly model: (provider: string, id: string) => Model<Api> | undefined;
   readonly env: () => ExecutionEnv;
   readonly onMessage: (text: string) => void;
   readonly onWake: (listener: (wake: Wake) => void) => () => void;
@@ -88,6 +105,7 @@ export async function connectSession(
     [
       { name: "pi.harness", facet: harnessFacet(session, host, source) },
       { name: "pi.sessions", facet: sessionsFacet },
+      { name: "pi.mentions", facet: mentionsFacet },
     ],
     BACKGROUND_CONTEXT,
   );
@@ -104,6 +122,25 @@ const sessionsFacet = defineFacet((host) => {
   serveAgentConversation(host);
   serveSessionControl(host);
   serveNaming(host);
+});
+
+/** What Pi reads of a message's mentions and attached files. Skills, models and things need parts not served here. */
+const mentionsFacet = defineFacet((host, self) => {
+  host.serve(MentionExpanders, {
+    compose: (table, context) =>
+      collectedByKey<MentionExpanderEntry>(
+        table,
+        (entry) => entry.type.name,
+        (problem) => context.report(problem),
+      ),
+  });
+  host.serve(SlashRewrites, { compose: () => null });
+  serveExpansion(host);
+  serveMentions(host);
+  fileMentionWorker(self);
+  partyExpander(self);
+  sessionMentionWorker(self);
+  workspaceExpander(self);
 });
 
 function harnessFacet(session: SessionId, host: Host<PiRoamPrincipal>, source: SessionSource) {
@@ -170,6 +207,7 @@ function contributeHarness(
   const { durable } = source;
   const settings = self.registry(SessionSettings);
   const models = self.get(SessionModels, { workspace: session, agents: "own" });
+  const here = self.get(Workspace, { workspace: session });
   const wake = durable.wake();
   const active = self.writable(wake.active);
   const deadline = self.writable<Deadline>(deadlineOf(wake));
@@ -262,6 +300,7 @@ function contributeHarness(
     if (known === undefined) {
       throw new Error("this session has no settings");
     }
+    await until(here.info, (info) => info !== undefined, context);
     return known;
   };
 
@@ -274,21 +313,40 @@ function contributeHarness(
       const known = knownOf(now);
       return known?.location ? { [known.main]: known.location } : {};
     }),
-    objects: undefined,
+    objects: {
+      here,
+      get agent(): never {
+        throw new Error("a cloud session does not hold its agent thing");
+      },
+      given: async () => "not-given",
+    },
     location: async (conversation) => {
       const known = knownOf(settings.value);
       return known?.conversations.get(conversation)?.location ?? known?.location ?? undefined;
     },
-    env: async () => source.env(),
+    env: async ({ machine }) =>
+      machine === knownOf(settings.value)?.location?.machine ? source.env() : undefined,
     ready: async (context) => void (await ready(context)),
-    submit: async (conversation, { text, requestId, author, whenBusy, entry, chat }, context) => {
+    submit: async (
+      conversation,
+      { text, requestId, author, whenBusy, mentions, entry, chat },
+      context,
+    ) => {
       const { main } = await ready(context);
       const key = conversation ?? main;
       const target = await durable.conversation(conversationId(key), context);
       if (target === undefined) {
         throw new Error(`no conversation ${key}`);
       }
-      const draft = inputDraft(author, text, [], entry, chat);
+      // agent-default (not a user rule): 2026-12-22 — longest to read what a message mentions.
+      const deadline = epochPlus(epochNow(), MENTIONS_MS);
+      const said = (await mentions?.(deadline, context)) ?? { text, mentions: [] };
+      const { model } = await target.agent(context);
+      const limits = imageLimits(
+        model === undefined ? undefined : source.model(model.provider, model.modelId),
+      );
+      const read = await withFittingImages(said.mentions, limits);
+      const draft = inputDraft(author, said.text, read, entry, chat);
       const { id } = await target.submit({ ...draft, requestId, whenBusy }, context);
       source.onMessage(text);
       return id;

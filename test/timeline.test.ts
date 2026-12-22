@@ -79,6 +79,18 @@ describe("timeline entries", () => {
         piInput({ author, chat: { messages: 2 } }, ["<sender/>", "<chat>…</chat>", "hi"]),
       )?.parts,
     ).toEqual([{ type: "text", text: "hi" }]);
+    expect(
+      toTimelineEntry(
+        piInput({ author, mentions: [{ blocks: 3 }, { blocks: 1 }] }, [
+          "<sender/>",
+          "see @a.txt and @b.txt",
+          "<mention>",
+          "a",
+          "</mention>",
+          "<mention/>",
+        ]),
+      )?.parts,
+    ).toEqual([{ type: "text", text: "see @a.txt and @b.txt" }]);
   });
 
   it("keeps who sent a message", () => {

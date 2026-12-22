@@ -14,6 +14,7 @@ import {
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { machineGone, machineStatus } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { serveCloudRepositories } from "./cloud-repositories.ts";
 import { serveCloudSessions } from "./cloud-sessions.ts";
 import { apiOf, piVault, TokenRef, type TokenVault, Url } from "./connection.ts";
 import { AgentRow, ApprovalRow, CloudMachine, ConnectionKind } from "./contract.ts";
@@ -43,6 +44,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 		serveWorkerAddress(host, vault);
 		serveTerminals(host);
 		serveCloudSessions(host);
+		serveCloudRepositories(host);
 		thingServer(host, CloudMachine, {
 			implement: ({ thing, self }) => ({ status: machineStatus(self, thing) }),
 			deleted: machineGone,

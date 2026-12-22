@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import { isDaemonToken, relayDaemon } from "../src/machine";
+
+function setUp(output: ReadableStream<Uint8Array>) {
+  const written: Array<string> = [];
+  const sent: Array<number> = [];
+  const closed: Array<[number | undefined, string | undefined]> = [];
+  let killed = false;
+  const daemon = {
+    stdin: new WritableStream<Uint8Array>({
+      write: (bytes) => {
+        written.push(new TextDecoder().decode(bytes));
+      },
+    }),
+    stdout: output,
+    kill: () => {
+      killed = true;
+    },
+  };
+  const socket = {
+    send: (data: string | ArrayBuffer | ArrayBufferView) => {
+      sent.push(typeof data === "string" ? data.length : data.byteLength);
+    },
+    close: (code?: number, reason?: string) => {
+      closed.push([code, reason]);
+    },
+  };
+  return { daemon, socket, written, sent, closed, killed: () => killed };
+}
+
+const settle = () =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
+const MB = 1024 * 1024;
+
+describe("relayDaemon", () => {
+  it("keeps what arrives before the sandbox woke, and stops the daemon when its client leaves", async () => {
+    const { daemon, socket, written, closed, killed } = setUp(new ReadableStream());
+    let wake: (() => void) | undefined;
+    const relay = relayDaemon(socket, async () => {
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+      return daemon;
+    });
+    relay.receive(new TextEncoder().encode("one").buffer);
+    wake?.();
+    await settle();
+    relay.receive(new TextEncoder().encode("two").buffer);
+    await settle();
+    expect(written).toEqual(["one", "two"]);
+    relay.leave();
+    expect(killed()).toBe(true);
+    expect(closed).toEqual([]);
+  });
+
+  it("reads no further ahead than its client keeps up", async () => {
+    let made = 0;
+    const output = new ReadableStream<Uint8Array>({
+      pull: (controller) => {
+        made++;
+        controller.enqueue(new Uint8Array(MB));
+      },
+    });
+    const { daemon, socket, sent } = setUp(output);
+    const relay = relayDaemon(socket, async () => daemon);
+    await settle();
+    const ahead = sent.length;
+    expect(ahead).toBe(5);
+    expect(made).toBeLessThan(8);
+    relay.receive(String(3 * MB));
+    await settle();
+    expect(sent.length).toBe(ahead + 3);
+    relay.leave();
+    await relay.ended;
+  });
+
+  it("says why the sandbox could not start", async () => {
+    const { socket, closed } = setUp(new ReadableStream());
+    await relayDaemon(socket, () => Promise.reject(new Error("é".repeat(100)))).ended;
+    expect(closed[0]?.[0]).toBe(4002);
+    expect(new TextEncoder().encode(closed[0]?.[1]).byteLength).toBeLessThanOrEqual(123);
+  });
+});
+
+it("takes only pi-env's own tokens, as one ends up in a shell command", () => {
+  expect(isDaemonToken("0123456789abcdef0123456789abcdef")).toBe(true);
+  expect(isDaemonToken("0123456789abcdef0123456789abcde;")).toBe(false);
+  expect(isDaemonToken("0123456789abcdef0123456789abcdef\n")).toBe(false);
+});

@@ -10,6 +10,13 @@ export default defineConfig({
     alias: [
       { find: /^pi-roam-plugins\//, replacement: `${piRoam}/plugins/` },
       {
+        find: "pi-durable-image",
+        replacement: join(
+          import.meta.dirname,
+          "node_modules/@earendil-works/pi-durable/dist/tools/image.js",
+        ),
+      },
+      {
         find: /^.*\/pi-roam-code\.js$/,
         replacement: join(import.meta.dirname, "src/pi-session/pi-roam-code.ts"),
       },

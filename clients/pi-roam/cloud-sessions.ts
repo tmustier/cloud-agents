@@ -1,4 +1,5 @@
 import {
+	BACKGROUND_CONTEXT,
 	type Ctx,
 	contribute,
 	type FacetHost,
@@ -19,6 +20,7 @@ import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { cloudConnector } from "./cloud-machine.ts";
 import { CloudMachine, type ConnectionId, ConnectionKind } from "./contract.ts";
 import { cloudPlugin } from "./plugin.ts";
+import { type Connect, Sandboxes } from "./sandboxes.ts";
 import { WorkerAddress } from "./worker-address.ts";
 
 /** Where a session's history lives, settled at its first start: moving the session to another machine can't move it. */
@@ -50,17 +52,14 @@ const SessionPlacement = cloudPlugin.local("session-placement", {
 	members: { placement: Placement, settle: method(Placement), forget: method(obj({})) },
 });
 
-type Address = { readonly url: string; readonly token: string };
-export type ConnectSession = (address: Address, session: SessionId) => WebSocket;
-
-const connectToWorker: ConnectSession = ({ url, token }, session) => {
+const connectToWorker: Connect = (url, token) => {
 	// Node's WebSocket takes headers here; the DOM's types know only the protocols.
 	const init = { headers: { authorization: `Bearer ${token}` } } as unknown as string[];
-	return new WebSocket(`${url.replace(/^http/, "ws")}/sessions/${encodeURIComponent(session)}/connect`, init);
+	return new WebSocket(url, init);
 };
 
 /** Runs the sessions started on the Cloud machine in their own agents on Cloudflare, instead of on this machine. */
-export function serveCloudSessions(host: FacetHost<PiRoamPrincipal>, connect: ConnectSession = connectToWorker): void {
+export function serveCloudSessions(host: FacetHost<PiRoamPrincipal>, connect: Connect = connectToWorker): void {
 	host.serve(PlacementStore, (_params, self) => {
 		const sessions = self.document(PlacementsDocument);
 		return {
@@ -84,7 +83,22 @@ export function serveCloudSessions(host: FacetHost<PiRoamPrincipal>, connect: Co
 		};
 	});
 
-	contribute(host, cloudPlugin.id("machine-connector"), (self) => self.contribute(MachineHosts, cloudConnector));
+	contribute(host, cloudPlugin.id("machine-connector"), (self) => {
+		const runtime = self.registry(ServerRuntime);
+		const address = (session: string) =>
+			runtime.value.host.root(async (root) => {
+				// Pi Roam brands session ids and exports no parser; this one is from a path of the Cloud machine.
+				const kept = await root.get(SessionPlacement, { session: session as SessionId });
+				const placement = await until(kept.placement, (value) => value !== undefined, root);
+				if (placement.at !== "cloud") return undefined;
+				const connection = await root.get(WorkerAddress, { connection: placement.connection as ConnectionId });
+				return connection.read({}, root);
+			}, BACKGROUND_CONTEXT);
+		self.contribute(
+			MachineHosts,
+			cloudConnector(() => new Sandboxes({ address, connect })),
+		);
+	});
 
 	contribute(host, cloudPlugin.id("session-runner"), (self) => {
 		const runtime = self.registry(ServerRuntime);
@@ -104,7 +118,8 @@ export function serveCloudSessions(host: FacetHost<PiRoamPrincipal>, connect: Co
 				}, context);
 				if (worker === undefined) return inner.start(address, context);
 				open.get(session)?.close();
-				const socket = connect(worker, session);
+				const path = `sessions/${encodeURIComponent(session)}/connect`;
+				const socket = connect(`${worker.url.replace(/^http/, "ws")}/${path}`, worker.token);
 				open.set(session, socket);
 				socket.addEventListener("close", () => {
 					if (open.get(session) === socket) open.delete(session);

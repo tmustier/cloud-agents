@@ -74,6 +74,7 @@ import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
 import { formatAgentTarget, parseAgentTarget } from "./runner-protocol";
 import type { AgentTarget } from "./runner-protocol";
+import { isDaemonToken, relayDaemon } from "./machine";
 import { SANDBOX_CWD, Sandbox } from "./sandbox";
 import type { WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
@@ -88,6 +89,8 @@ const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
 const REPLY_RETRY_MS = 5000;
 // agent-default (not a user rule): 2026-12-22 — how often a working Pi session proves it still works; eviction takes over a minute.
 const PI_SESSION_CHECK_MS = 15_000;
+// Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
+const PI_SCRATCH = "/cloud/scratch";
 // agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.
 const MAX_INLINE_FILE_CHARS = 32_000;
 // agent-default (not a user rule): 2026-12-21 — how often a quiet timeline stream proves its reader is still there.
@@ -123,11 +126,11 @@ function spawnInputOf(record: AgentRecord): SpawnAgentInput {
   return { id, owner, requester, name, task, model };
 }
 
-function buildPreamble(owner: string, target: AgentTarget, cwd?: string): string {
+function buildPreamble(owner: string, target: AgentTarget, folder: string, cwd?: string): string {
   const machineParagraph =
     target.kind === "runner"
       ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine—including local files, git, and interactive terminal tools like \`rex\` (use \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` for long-running interactive tasks). Be extra careful with local files and never delete or overwrite user work unexpectedly.`
-      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${SANDBOX_CWD}. Files persist while the sandbox stays up and are checkpointed to R2 when idle or stopped, so push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token.
+      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files persist while the sandbox stays up and are checkpointed to R2 when idle or stopped, so push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token.
 
 Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The store loads when the sandbox starts, so the first call may wait a minute; \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`;
   return `You are a cloud agent working for ${owner}. You run on Cloudflare and keep working when nobody is watching, so finish the task end to end and report what you did, what you checked, and anything left open.
@@ -224,7 +227,7 @@ export class Agent extends DurableObject<Env> {
   readonly sync: AgentSyncCapability;
   readonly lifecycle: Lifecycle<Env>;
   readonly #wakeListeners = new Set<(wake: Wake) => void>();
-  readonly #providers = new Set<string>();
+  readonly #models = createModels({ credentials: this.#credentials() });
   #piSession: SessionConnection | undefined;
   #ownerCache: string | undefined;
   #runnerTarget: RunnerTarget | undefined;
@@ -252,6 +255,7 @@ export class Agent extends DurableObject<Env> {
         get: () => ctx.storage.kv.get<boolean>("workspaceUnsaved") === true,
         set: (unsaved) => ctx.storage.kv.put("workspaceUnsaved", unsaved),
       },
+      folder: () => this.#folder(),
     });
     this.connectors = new ConnectorProxyPool(async (connectorId) =>
       ctx.exports.Egress({
@@ -303,7 +307,9 @@ export class Agent extends DurableObject<Env> {
           defineExtension({
             name: "cloud-agent",
             sections: [
-              section("preamble", () => buildPreamble(owner, target, record?.cwd), { tag: false }),
+              section("preamble", () => buildPreamble(owner, target, this.#folder(), record?.cwd), {
+                tag: false,
+              }),
               section("senders", () =>
                 this.ctx.storage.kv.get<boolean>("piSession") === true ? PI_SENDERS : undefined,
               ),
@@ -311,13 +317,11 @@ export class Agent extends DurableObject<Env> {
             tools: this.#agentTools(agentId),
           }),
         );
-        const models = createModels({ credentials: this.#credentials() });
         for (const provider of [anthropicProvider(), openrouterProvider(), opencodeGoProvider()]) {
-          models.setProvider(providerWithImages(provider, images));
-          this.#providers.add(provider.id);
+          this.#models.setProvider(providerWithImages(provider, images));
         }
         const instrumented = instrument({
-          models,
+          models: this.#models,
           registry: this.registry,
           env: () => this.#executionEnv(),
           settings: {
@@ -1046,6 +1050,9 @@ export class Agent extends DurableObject<Env> {
     if (existing !== undefined && existing.owner !== of.owner) {
       return undefined;
     }
+    if (existing === undefined) {
+      this.ctx.storage.kv.put("folder", `${PI_SCRATCH}/${of.id}`);
+    }
     this.ctx.storage.kv.put("piSession", true);
     if (existing !== undefined) {
       return spawnInputOf(existing);
@@ -1070,7 +1077,7 @@ export class Agent extends DurableObject<Env> {
       usageCost: 0,
     });
     this.#ownerCache = of.owner;
-    await this.harness.root({ agent: { cwd: SANDBOX_CWD } });
+    await this.harness.root({ agent: { cwd: this.#folder() } });
     return input;
   }
 
@@ -1181,7 +1188,14 @@ export class Agent extends DurableObject<Env> {
   /** Serves a terminal or Pi's session protocol over a WebSocket. The Worker has checked the caller. */
   override async fetch(request: Request): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
-    return pathname === "/pi" ? this.#connectPi() : this.#openTerminal(searchParams);
+    switch (pathname) {
+      case "/pi":
+        return this.#connectPi();
+      case "/machine":
+        return this.#openMachine(searchParams.get("token") ?? "");
+      default:
+        return this.#openTerminal(searchParams);
+    }
   }
 
   /** One Pi at a time: a new connection replaces the last one. */
@@ -1195,7 +1209,8 @@ export class Agent extends DurableObject<Env> {
     await previous?.close();
     const connection = await connectSession(this.#selfId(), server, {
       durable,
-      hasProvider: (provider) => this.#providers.has(provider),
+      hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
+      model: (provider, id) => this.#models.getModel(provider, id),
       env: () => this.#executionEnv(),
       onMessage: (text) => {
         this.ctx.waitUntil(this.#nameFromMessage(text));
@@ -1273,6 +1288,33 @@ export class Agent extends DurableObject<Env> {
     server.addEventListener("error", leave);
     this.ctx.waitUntil(shown);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Gives Pi the files, commands and terminals of this agent's sandbox, waking it. */
+  async #openMachine(token: string): Promise<Response> {
+    if (!isDaemonToken(token)) {
+      return Response.json({ error: "a daemon token is required" }, { status: 400 });
+    }
+    const target = this.#configureTarget(await this.ctx.storage.get<AgentRecord>("record"));
+    if (target.kind === "runner") {
+      return Response.json({ error: "this agent works on a runner" }, { status: 409 });
+    }
+    const { 0: client, 1: server } = new WebSocketPair();
+    server.binaryType = "arraybuffer";
+    server.accept();
+    const { ended, receive, leave } = relayDaemon(server, () => this.sandbox.openDaemon(token));
+    server.addEventListener("message", (event) => {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
+      receive(event.data as string | ArrayBuffer);
+    });
+    server.addEventListener("close", leave);
+    server.addEventListener("error", leave);
+    this.ctx.waitUntil(ended.then(() => this.sandbox.daemonLeft()));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  #folder(): string {
+    return this.ctx.storage.kv.get<string>("folder") ?? SANDBOX_CWD;
   }
 
   ping(): Promise<void> {

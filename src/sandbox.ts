@@ -11,6 +11,7 @@ import script from "../container/changes.py?raw";
 import { parseWorkspaceChanges } from "./changes";
 import type { WorkspaceChanges } from "./changes";
 import type { EgressProps } from "./egress";
+import type { DaemonProcess } from "./machine";
 import { formatError } from "./parse";
 import { SandboxTerminal } from "./terminal";
 
@@ -23,6 +24,7 @@ const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 const INSTANCE = "standard-2";
 const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 const READY = "/run/sandbox-ready";
+const PI_ENV = "/usr/local/bin/pi-env";
 const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
 
 /** Hosts whose HTTPS the Worker intercepts to inject credentials without exposing tokens inside the sandbox. */
@@ -45,13 +47,24 @@ const ARCHIVE = "/tmp/.workspace.tar.zst";
 // agent-default (not a user rule): 2026-12-21 — longest to look for changes in the workspace.
 const CHANGES_TIMEOUT_S = 15;
 
-// The sandbox's hostname is 64 characters long, so the prompt names only the directory.
-const TERMINAL_SHELL = String.raw`cat > /run/terminal.bashrc <<'EOF'
-. /etc/bash.bashrc
-PS1='\[\e[1;34m\]\w\[\e[0m\]\$ '
-[ ! -f ~/.bashrc ] || . ~/.bashrc
-EOF
-exec bash --rcfile /run/terminal.bashrc`;
+const SHELL_PATH = "/run/terminal-shell";
+
+function inPattern(path: string): string {
+  return path.replaceAll("/", String.raw`\/`);
+}
+
+/** Writes the shell terminals start. Its prompt leaves out the hostname, which is 64 characters long. */
+function writeShell(folder: string): string {
+  const directory = `$\{PWD/#${inPattern(folder)}/${inPattern(SANDBOX_CWD)}}`;
+  return [
+    "cat > /run/terminal.bashrc <<'EOF'",
+    ". /etc/bash.bashrc",
+    String.raw`PS1='\[\e[1;34m\]${directory}\[\e[0m\]\$ '`,
+    "[ ! -f ~/.bashrc ] || . ~/.bashrc",
+    "EOF",
+    `printf '#!/bin/sh\\nexec bash --rcfile /run/terminal.bashrc\\n' > ${SHELL_PATH} && chmod +x ${SHELL_PATH}`,
+  ].join("\n");
+}
 
 const SHELL_ENV = {
   HOME: "/root",
@@ -109,6 +122,7 @@ export class Sandbox {
   readonly #saveChanges: (changes: WorkspaceChanges) => Promise<void>;
   readonly #loadAllowedDomains: () => Promise<ReadonlyArray<string> | undefined>;
   readonly terminal: SandboxTerminal;
+  readonly #folder: () => string;
   readonly #unsaved: UnsavedMark;
   #epoch = 0;
   #starting: Promise<void> | undefined;
@@ -131,7 +145,10 @@ export class Sandbox {
     loadAllowedDomains?: () => Promise<ReadonlyArray<string> | undefined>;
     keepAlive: () => Promise<void>;
     unsaved: UnsavedMark;
+    /** The workspace's real path. When it isn't `SANDBOX_CWD`, that is a link to it. */
+    folder: () => string;
   }) {
+    this.#folder = options.folder;
     this.#container = options.container;
     this.#kb = options.kb;
     this.#files = options.files;
@@ -147,23 +164,19 @@ export class Sandbox {
     this.terminal = new SandboxTerminal({
       open: async (size) => {
         await this.#start(this.#epoch);
-        return this.#container.exec(["sh", "-c", `${AWAIT_READY}; ${TERMINAL_SHELL}`], {
-          pty: size,
-          cwd: SANDBOX_CWD,
-          env: { ...SHELL_ENV, TERM: "xterm-256color", COLORTERM: "truecolor" },
-        });
+        return this.#container.exec(
+          ["sh", "-c", `${AWAIT_READY}; ${writeShell(this.#folder())}; exec ${SHELL_PATH}`],
+          {
+            pty: size,
+            cwd: this.#folder(),
+            env: { ...SHELL_ENV, TERM: "xterm-256color", COLORTERM: "truecolor" },
+          },
+        );
       },
       onInput: () => {
         this.#markUnsaved();
       },
-      onQuiet: async () => {
-        if (this.dirty) {
-          await this.saveWorkspace().catch((error: unknown) => {
-            // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-            console.log(JSON.stringify({ event: "save_failed", error: formatError(error) }));
-          });
-        }
-      },
+      onQuiet: () => this.#saveUnsaved(),
       keepAlive: options.keepAlive,
     });
   }
@@ -179,6 +192,43 @@ export class Sandbox {
   #markUnsaved(): void {
     if (!this.#unsaved.get()) {
       this.#unsaved.set(true);
+    }
+  }
+
+  async #saveUnsaved(): Promise<void> {
+    if (!this.dirty) {
+      return;
+    }
+    await this.saveWorkspace().catch((error: unknown) => {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "save_failed", error: formatError(error) }));
+    });
+  }
+
+  /** Starts a `pi-env` daemon for a client outside, waking the sandbox. Call `daemonLeft` once it ended. */
+  async openDaemon(token: string): Promise<DaemonProcess> {
+    await this.#start(this.#epoch);
+    this.#markUnsaved();
+    return this.#container.exec(
+      [
+        "sh",
+        "-c",
+        `${AWAIT_READY}; ${writeShell(this.#folder())}; exec ${PI_ENV} serve --token ${token}`,
+      ],
+      {
+        stdin: "pipe",
+        stderr: "ignore",
+        cwd: this.#folder(),
+        env: { ...SHELL_ENV, SHELL: SHELL_PATH },
+      },
+    );
+  }
+
+  /** Saves what a daemon's client may have written since the last save. */
+  async daemonLeft(): Promise<void> {
+    if (this.running) {
+      this.#markUnsaved();
+      await this.#saveUnsaved();
     }
   }
 
@@ -206,7 +256,7 @@ export class Sandbox {
       const env = new RemoteExecutionEnv({
         connection,
         id: `sandbox:${this.#id}`,
-        cwd: SANDBOX_CWD,
+        cwd: this.#folder(),
         shellEnv: SHELL_ENV,
       });
       this.#current = { gen, connection, env };
@@ -429,6 +479,7 @@ export class Sandbox {
             enableInternet,
             entrypoint,
           });
+          await this.#linkFolder();
           if (saved?.r2Key !== undefined) {
             await this.#restoreWorkspaceFromR2(saved.r2Key).catch(() => {});
           }
@@ -448,6 +499,18 @@ export class Sandbox {
       throw new Error("Sandbox was stopped while starting");
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+  }
+
+  async #linkFolder(): Promise<void> {
+    const folder = this.#folder();
+    if (folder === SANDBOX_CWD) {
+      return;
+    }
+    const link = `[ -L ${SANDBOX_CWD} ] || { mkdir -p '${folder}' && rmdir ${SANDBOX_CWD} && ln -s '${folder}' ${SANDBOX_CWD}; }`;
+    const proc = await this.#container.exec(["sh", "-c", link], { cwd: "/" });
+    if ((await proc.exitCode) !== 0) {
+      throw new Error(`Could not make the sandbox's folder ${folder}`);
+    }
   }
 
   async #restoreWorkspaceFromR2(r2Key: string): Promise<void> {
@@ -492,7 +555,7 @@ export class Sandbox {
 
   async #open(epoch: number, token: string, events: TransportEvents): Promise<Transport> {
     await this.#start(epoch);
-    const serve = `${AWAIT_READY}; exec /usr/local/bin/pi-env serve --token ${token}`;
+    const serve = `${AWAIT_READY}; exec ${PI_ENV} serve --token ${token}`;
     const process = await this.#container.exec(["sh", "-c", serve], {
       stdin: "pipe",
       cwd: SANDBOX_CWD,

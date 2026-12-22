@@ -1,3 +1,12 @@
+## [0.9.0]
+
+### Added
+
+- Files, Changes and Terminals work beside the chat of a session on the Cloud machine. Each shows the session's own
+  sandbox and wakes it if it sleeps. A connection nobody uses closes after two minutes, and a terminal left at its
+  prompt after 30.
+- Files, images and `@` mentions in a message reach a session on the Cloud machine. Before, such a message was lost.
+
 ## [0.8.0]
 
 ### Added

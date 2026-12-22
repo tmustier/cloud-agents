@@ -15,8 +15,9 @@ approve cloud agents.
   name or task, archived ones too. Refreshed every 5 s while shown.
 - **The Cloud machine** (kind `tmustier.cloud.machine`): in the coding app, choose **Choose a folder… → Cloud → Scratch
   folder** and the session runs in its own agent on Cloudflare, in Pi's own chat. It keeps working while this Pi is off.
-  Where a session runs is settled when it first starts; choosing another machine later does not move it. Its files,
-  changes and terminal open in Agents, not beside the chat. Models need a provider the Worker has a sign-in for.
+  Where a session runs is settled when it first starts; choosing another machine later does not move it. Files,
+  Changes and Terminals beside the chat show its sandbox, waking it if it sleeps. Models need a provider the Worker
+  has a sign-in for.
 - **New agent:** a message box for the task, and a model (those already in use are offered, or type one).
 - **One agent:** a live chat. Answers appear as they are written. What the agent did between two answers is one
   line that opens to its tool calls, their output and diffs; a running command shows its latest output. Messages sent during a run queue or steer it. Stop ends the run
@@ -62,5 +63,5 @@ source and installing it again does the same without a restart; the connection s
 `timeline.ts` is a copy of the Worker's `src/timeline.ts`; change that one, then copy it here. From the repository's
 root, `npm run check:clients` compares them and runs both commands above.
 
-The Worker needs `GET /agents/:id/stream`, `GET /agents/:id/entries`, `GET /agents/:id/changes` and
-`POST /agents/:id/archive`, so deploy it before updating this plugin.
+The Worker needs `GET /agents/:id/stream`, `GET /agents/:id/entries`, `GET /agents/:id/changes`,
+`GET /agents/:id/machine` and `POST /agents/:id/archive`, so deploy it before updating this plugin.
