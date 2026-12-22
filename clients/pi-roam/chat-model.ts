@@ -28,7 +28,19 @@ export type Row =
 	| { readonly kind: "image"; readonly key: string }
 	| { readonly kind: "error"; readonly key: string; readonly text: string }
 	| { readonly kind: "marker"; readonly key: string; readonly mark: "summary" | "reset"; readonly text: string }
+	| {
+			readonly kind: "report";
+			readonly key: string;
+			readonly name: string;
+			readonly failed: boolean;
+			readonly text: string;
+	  }
 	| Call;
+
+export type Step = Extract<Row, { kind: "thought" | "call" }>;
+
+/** What the agent did between two things it said. */
+export type Steps = { readonly kind: "steps"; readonly key: string; readonly steps: readonly Step[] };
 
 export type Known = { readonly entries: readonly TimelineEntry[]; readonly earlier?: number | undefined };
 
@@ -75,6 +87,7 @@ export function rowsOf(
 			else if (part.type === "tool_call") called.add(part.callId);
 		}
 	}
+	const people = new Set(entries.flatMap((entry) => (entry.role === "user" && isOwn(entry) ? [entry.author] : [])));
 	const tools = new Map(live.tools.map((tool) => [tool.callId, tool]));
 	const rows: Row[] = [];
 	for (const entry of entries) {
@@ -83,12 +96,19 @@ export function rowsOf(
 			continue;
 		}
 		if (entry.role === "user") {
-			const own = entry.source === undefined || entry.source === "user";
+			const own = isOwn(entry);
+			const text = own ? textOf(entry.parts) : withoutEnvelope(textOf(entry.parts));
+			const report = own ? undefined : reportOf(text);
+			if (report !== undefined) {
+				rows.push({ kind: "report", key: `${entry.id}`, ...report });
+				continue;
+			}
+			const from = names.get(entry.author ?? "") ?? entry.author ?? (own ? undefined : entry.source);
 			rows.push({
 				kind: "message",
 				key: `${entry.id}`,
-				text: own ? textOf(entry.parts) : withoutEnvelope(textOf(entry.parts)),
-				from: names.get(entry.author ?? "") ?? entry.author ?? (own ? undefined : entry.source),
+				text,
+				from: own && people.size === 1 ? undefined : from,
 				at: entry.at,
 			});
 			continue;
@@ -130,6 +150,63 @@ export function rowsOf(
 		if (row !== undefined) rows.push(row);
 	});
 	return rows;
+}
+
+/** `rows` with the steps between two spoken rows as one; its key is the row before it, so it lasts as steps join. */
+export function withSteps(rows: readonly Row[]): (Exclude<Row, Step> | Steps)[] {
+	const shown: (Exclude<Row, Step> | Steps)[] = [];
+	for (const row of rows) {
+		if (row.kind !== "call" && row.kind !== "thought") {
+			shown.push(row);
+			continue;
+		}
+		const last = shown.at(-1);
+		if (last?.kind === "steps") shown[shown.length - 1] = { ...last, steps: [...last.steps, row] };
+		else shown.push({ kind: "steps", key: `after-${last?.key ?? "start"}`, steps: [row] });
+	}
+	return shown;
+}
+
+export type Did = {
+	readonly ran: number;
+	readonly read: number;
+	readonly edited: number;
+	readonly used: number;
+	readonly failed: number;
+};
+
+const DID: Readonly<Record<string, "ran" | "read" | "edited">> = {
+	bash: "ran",
+	read: "read",
+	edit: "edited",
+	write: "edited",
+};
+
+export function didOf(steps: readonly Step[]): Did {
+	const did = { ran: 0, read: 0, edited: 0, used: 0, failed: 0 };
+	for (const step of steps) {
+		if (step.kind !== "call") continue;
+		did[DID[step.name] ?? "used"]++;
+		if (step.status === "failed") did.failed++;
+	}
+	return did;
+}
+
+export function isGoing(call: Call): boolean {
+	return call.status === "running" || call.status === "pending" || call.status === "writing";
+}
+
+function isOwn(entry: TimelineEntry): boolean {
+	return entry.source === undefined || entry.source === "user";
+}
+
+/** What a child's result says, from the Worker's `formatChildResultMessage`. */
+function reportOf(text: string) {
+	const done = /^Child agent "(.*)" \([\w-]+\) finished operation \S+:\n\n/.exec(text);
+	if (done?.[1] !== undefined) return { name: done[1], failed: false, text: text.slice(done[0].length) };
+	const ended = /^Child agent "(.*)" \([\w-]+\) ended unanswered \((.*)\) on operation /.exec(text);
+	if (ended?.[1] !== undefined) return { name: ended[1], failed: true, text: ended[2] ?? "" };
+	return undefined;
 }
 
 function spokenRow(key: string, part: TimelinePart, writing: boolean): Row | undefined {

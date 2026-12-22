@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { gist, joinKnown, type Known, rowsOf, trimmed, withPage } from "../chat-model.ts";
+import { didOf, gist, joinKnown, type Known, rowsOf, trimmed, withPage, withSteps } from "../chat-model.ts";
 import { IDLE, type TimelineEntry } from "../timeline.ts";
 
 const said = (id: number, role: "user" | "assistant", text: string): TimelineEntry => ({
@@ -81,5 +81,44 @@ it("names the agent a message came from, without the routing line above it", () 
 		return [row.from, row.text];
 	};
 	assert.deepEqual(from({ source: "agent", author: "a1" }), ["Release", "check the docs"]);
-	assert.deepEqual(from({ source: "user", author: "tmustier" }), ["tmustier", text]);
+	assert.deepEqual(from({ source: "user", author: "tmustier" }), [undefined, text]);
+});
+
+it("joins the steps between two answers, under a key that lasts as steps join", () => {
+	const more: TimelineEntry = {
+		id: 3,
+		role: "assistant",
+		parts: [
+			{ type: "thinking", text: "hm" },
+			{ type: "tool_call", callId: "d", name: "agent_start", arguments: {} },
+		],
+	};
+	const before = withSteps(rowsOf([said(1, "user", "go"), call], IDLE));
+	const after = withSteps(rowsOf([said(1, "user", "go"), call, more, said(4, "assistant", "done")], IDLE));
+	assert.deepEqual(
+		after.map((row) => row.kind),
+		["message", "steps", "answer"],
+	);
+	assert.equal(after[1]?.key, before[1]?.key);
+	assert.ok(after[1]?.kind === "steps");
+	assert.deepEqual(didOf(after[1].steps), { ran: 1, read: 0, edited: 0, used: 1, failed: 2 });
+});
+
+it("tells a child's report from a message, and names a person only among several", () => {
+	const entry = (id: number, author: string, text: string, source = "user"): TimelineEntry => ({
+		...said(id, "user", text),
+		author,
+		source,
+	});
+	const report = entry(
+		2,
+		"k",
+		'[source=child_result author=k requester=me]\n\nChild agent "kid" (k-1) finished operation task:k-1:\n\nall good',
+		"child_result",
+	);
+	const [mine, child] = rowsOf([entry(1, "me", "go"), report], IDLE);
+	assert.ok(mine?.kind === "message" && mine.from === undefined);
+	assert.deepEqual(child, { kind: "report", key: "2", name: "kid", failed: false, text: "all good" });
+	const [first] = rowsOf([entry(1, "me", "go"), entry(3, "you", "wait")], IDLE);
+	assert.ok(first?.kind === "message" && first.from === "me");
 });

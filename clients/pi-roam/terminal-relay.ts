@@ -69,7 +69,7 @@ export async function relay(
 ): Promise<void> {
 	const early: (string | Uint8Array<ArrayBuffer>)[] = [];
 	let upstream: WebSocket | undefined;
-	socket.on("message", (data, binary) => {
+	socket.on("message", (data: Buffer | ArrayBuffer | Buffer[], binary: boolean) => {
 		const bytes = new Uint8Array(Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data as Buffer)]));
 		const frame = binary ? bytes : new TextDecoder().decode(bytes);
 		if (upstream?.readyState === WebSocket.OPEN) upstream.send(frame);

@@ -1,10 +1,13 @@
-import { Button, Heading, Text } from "@earendil-works/elanor-react";
+import { Button, Heading, IconButton, Text } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import {
+	ChevronRightIcon,
+	CloseIcon,
 	type CodeColors,
 	CodeLines,
 	codeLanguage,
 	ErrorLine,
+	RefreshIcon,
 	type ShownLines,
 	useAction,
 	useCodeColors,
@@ -58,6 +61,8 @@ export function useChanges(read: ((ctx: Context) => Promise<AgentChanges>) | und
 	return { changes, error, pending, refresh: () => void refresh() };
 }
 
+const NOTHING = { files: 0, additions: 0, deletions: 0 };
+
 function totals(changes: AgentChanges) {
 	const files = changes.repos.flatMap((repo) => repo.files);
 	return {
@@ -67,8 +72,8 @@ function totals(changes: AgentChanges) {
 	};
 }
 
-/** The bar that opens the changes; nothing while there are none. */
-export function ChangesBar({
+/** The button that opens the changes; nothing while there are none. */
+export function ChangesToggle({
 	changes,
 	open,
 	onOpen,
@@ -78,20 +83,23 @@ export function ChangesBar({
 	readonly onOpen: (open: boolean) => void;
 }) {
 	const { t } = useMessages(messages);
-	if (changes === undefined) return null;
-	const { files, additions, deletions } = totals(changes);
-	if (files === 0) return null;
+	if (changes === undefined && !open) return null;
+	const { files, additions, deletions } = changes === undefined ? NOTHING : totals(changes);
+	if (files === 0 && !open) return null;
 	return (
-		<button
-			type="button"
-			className={styles.bar}
-			aria-expanded={open}
+		<Button
+			className={styles.toggle}
+			density="compact"
+			hierarchy="tertiary"
+			aria-label={t("filesChanged", files)}
+			aria-pressed={open}
+			title={t("filesChanged", files)}
 			data-cloud-changes={files}
 			onClick={() => onOpen(!open)}
 		>
-			{t("filesChanged", files)}
+			<span className={styles.wide}>{t("changes")}</span>
 			<Counts additions={additions} deletions={deletions} />
-		</button>
+		</Button>
 	);
 }
 
@@ -101,20 +109,32 @@ export function ChangesPane({ read, onClose }: { readonly read: ChangesRead; rea
 	return (
 		<section className={styles.pane} aria-label={t("changes")} data-cloud-changes-pane="">
 			<header className={styles.header}>
-				<div className={styles.title}>
-					<Heading level={2} size={5}>
-						{t("changes")}
-					</Heading>
-					{changes?.state === "saved" && (
-						<Text className={styles.muted}>{t("changesAsOf", age(changes.capturedAt))}</Text>
-					)}
-				</div>
-				<Button density="compact" hierarchy="tertiary" pending={pending} onClick={refresh}>
-					{t("refresh")}
-				</Button>
-				<Button density="compact" hierarchy="tertiary" data-cloud-changes-close="" onClick={onClose}>
-					{t("close")}
-				</Button>
+				<Heading level={2} size={6}>
+					{t("changes")}
+				</Heading>
+				<Text className={styles.muted}>
+					{changes?.state === "saved" ? t("changesAsOf", age(changes.capturedAt)) : ""}
+				</Text>
+				<IconButton
+					density="compact"
+					hierarchy="tertiary"
+					aria-label={t("refresh")}
+					title={t("refresh")}
+					disabled={pending}
+					onClick={refresh}
+				>
+					<RefreshIcon />
+				</IconButton>
+				<IconButton
+					density="compact"
+					hierarchy="tertiary"
+					aria-label={t("close")}
+					title={t("close")}
+					data-cloud-changes-close=""
+					onClick={onClose}
+				>
+					<CloseIcon />
+				</IconButton>
 			</header>
 			<div className={styles.files}>
 				<ErrorLine text={error} />
@@ -160,6 +180,7 @@ function FileChange({ file }: { readonly file: ChangedFile }) {
 			data-cloud-file={file.path}
 		>
 			<summary title={file.path}>
+				<ChevronRightIcon className={styles.chevron} />
 				<span className={styles.path}>
 					<span className={styles.muted}>{file.path.slice(0, slash)}</span>
 					{file.path.slice(slash)}

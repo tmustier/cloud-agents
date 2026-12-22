@@ -1,6 +1,6 @@
-import { Button, Heading, Text } from "@earendil-works/elanor-react";
+import { Button, Heading, IconButton, Text } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
-import { CommandScope, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CloseIcon, CommandScope, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import changes from "./changes-pane.module.css";
@@ -82,14 +82,12 @@ export function TerminalPane({
 	return (
 		<section className={changes.pane} aria-label={t("terminal")} data-cloud-terminal={state.kind}>
 			<header className={changes.header}>
-				<div className={changes.title}>
-					<Heading level={2} size={5}>
-						{t("terminal")}
-					</Heading>
-					<Text className={changes.muted} role="status">
-						{said ?? t("terminalLive")}
-					</Text>
-				</div>
+				<Heading level={2} size={6}>
+					{t("terminal")}
+				</Heading>
+				<Text className={changes.muted} role="status">
+					{said}
+				</Text>
 				{again !== undefined && (
 					<Button
 						density="compact"
@@ -103,9 +101,16 @@ export function TerminalPane({
 						{t(again)}
 					</Button>
 				)}
-				<Button density="compact" hierarchy="tertiary" data-cloud-terminal-close="" onClick={onClose}>
-					{t("close")}
-				</Button>
+				<IconButton
+					density="compact"
+					hierarchy="tertiary"
+					aria-label={t("close")}
+					title={t("close")}
+					data-cloud-terminal-close=""
+					onClick={onClose}
+				>
+					<CloseIcon />
+				</IconButton>
 			</header>
 			<CommandScope keeps="control-keys">
 				<div className={styles.frame} data-dim={state.kind !== "live" || undefined}>

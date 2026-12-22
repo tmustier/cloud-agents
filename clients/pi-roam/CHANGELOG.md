@@ -1,3 +1,16 @@
+## [0.7.0]
+
+### Changed
+
+- The app takes the whole window, laid out as Pi's coding app is.
+- The sidebar groups agents: those that need you, those at work, then the rest by the day they started. Search finds
+  agents by name or task, archived ones too.
+- A new agent starts from one message box with a model picker.
+- The chat folds what an agent did between two answers into one line, and a child agent's report into another. Its model
+  and cost stand under the message box.
+- Changes and Terminal open from the chat's header; Archive and Stop are in its menu.
+- An approval shows the command itself instead of JSON.
+
 ## [0.6.0]
 
 ### Added

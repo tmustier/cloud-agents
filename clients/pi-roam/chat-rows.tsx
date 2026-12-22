@@ -1,10 +1,19 @@
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { Button, Message } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
-import { CodeText, codeLanguage, ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	ChevronRightIcon,
+	CodeText,
+	codeLanguage,
+	ErrorLine,
+	SmartToyIcon,
+	useAction,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
+import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import styles from "./agent-chat.module.css";
-import { type Call, gist, type Row } from "./chat-model.ts";
+import { type Call, didOf, gist, isGoing, type Row, type Step, type Steps } from "./chat-model.ts";
 import { messages } from "./messages.ts";
 import type { TimelineEntry } from "./timeline.ts";
 
@@ -13,10 +22,12 @@ type Whole = (entries: readonly number[], ctx: Context) => Promise<TimelineEntry
 export function ChatRow({
 	row,
 	whole,
+	going = false,
 	pending = false,
 }: {
-	readonly row: Row;
+	readonly row: Exclude<Row, Step> | Steps;
 	readonly whole: Whole;
+	readonly going?: boolean;
 	readonly pending?: boolean;
 }) {
 	const { t } = useMessages(messages);
@@ -32,14 +43,19 @@ export function ChatRow({
 			);
 		case "answer":
 			return <Answer text={row.text} writing={row.writing} />;
-		case "thought":
+		case "steps":
+			return <StepsRow steps={row.steps} going={going} whole={whole} />;
+		case "report":
 			return (
-				<details className={styles.fold}>
+				<details className={styles.fold} data-cloud-report={row.name}>
 					<summary>
-						{t("thinking")}
-						{row.writing ? "…" : ""}
+						<SmartToyIcon />
+						<span className={styles.gist}>{t(row.failed ? "childFailed" : "childDone", row.name)}</span>
+						<ChevronRightIcon className={styles.chevron} />
 					</summary>
-					<div className={styles.thought}>{row.text}</div>
+					<div className={styles.inside}>
+						<Answer text={row.text} writing={false} />
+					</div>
 				</details>
 			);
 		case "image":
@@ -53,9 +69,106 @@ export function ChatRow({
 					<Answer text={row.text} writing={false} />
 				</details>
 			);
-		case "call":
-			return <CallRow call={row} whole={whole} />;
 	}
+}
+
+/** What the agent did before it spoke again, as one line that opens to its steps. */
+function StepsRow({
+	steps,
+	going,
+	whole,
+}: {
+	readonly steps: readonly Step[];
+	readonly going: boolean;
+	readonly whole: Whole;
+}) {
+	const { t } = useMessages(messages);
+	const [open, setOpen] = useState(false);
+	const last = steps.at(-1);
+	const only = steps.length === 1 && !going ? last : undefined;
+	if (only !== undefined) return <StepRow step={only} whole={whole} />;
+	const now = steps.findLast((step) => step.kind === "call" && isGoing(step)) ?? last;
+	const did = didOf(steps);
+	return (
+		<div>
+			<details
+				className={styles.fold}
+				data-cloud-steps={steps.length}
+				data-cloud-working={going ? "" : undefined}
+				onToggle={(event) => {
+					if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+				}}
+			>
+				<summary>
+					{going && <WorkingMark working />}
+					<span className={styles.gist}>
+						{!going || now === undefined ? (
+							t("did", did)
+						) : now.kind === "call" ? (
+							<CallWords call={now} />
+						) : (
+							t("thinking")
+						)}
+					</span>
+					{did.failed > 0 && !going && <span className={styles.failed}>{t("failures", did.failed)}</span>}
+					<ChevronRightIcon className={styles.chevron} />
+				</summary>
+				{open && (
+					<div className={styles.inside}>
+						{steps.map((step) => (
+							<StepRow key={step.key} step={step} whole={whole} />
+						))}
+					</div>
+				)}
+			</details>
+			{!open && now?.kind === "call" && isGoing(now) && <Tail text={now.output} />}
+		</div>
+	);
+}
+
+function StepRow({ step, whole }: { readonly step: Step; readonly whole: Whole }) {
+	const { t } = useMessages(messages);
+	if (step.kind === "call") return <CallRow call={step} whole={whole} />;
+	return (
+		<details className={styles.fold}>
+			<summary>
+				<span className={styles.gist}>{t(step.writing ? "thinking" : "thought")}</span>
+				<ChevronRightIcon className={styles.chevron} />
+			</summary>
+			<div className={`${styles.inside} ${styles.thought}`}>{step.text}</div>
+		</details>
+	);
+}
+
+const VERBS = {
+	bash: ["runningVerb", "ranVerb"],
+	read: ["readingVerb", "readVerb"],
+	edit: ["editingVerb", "editedVerb"],
+	write: ["writingVerb", "wroteVerb"],
+} as const;
+
+function CallWords({ call }: { readonly call: Call }) {
+	const { t } = useMessages(messages);
+	const known = Object.entries(VERBS).find(([name]) => name === call.name)?.[1][isGoing(call) ? 0 : 1];
+	return (
+		<>
+			<span className={styles.tool}>{known === undefined ? call.name : t(known)}</span>{" "}
+			<span className={styles.argument}>{gist(call.arguments)}</span>
+		</>
+	);
+}
+
+function Tail({ text }: { readonly text: string }) {
+	const tail = useRef<HTMLPreElement>(null);
+	useLayoutEffect(() => {
+		if (tail.current !== null) tail.current.scrollTop = tail.current.scrollHeight;
+	});
+	if (text === "") return null;
+	return (
+		<pre ref={tail} className={`${styles.code} ${styles.tail}`} data-cloud-tail="">
+			{text}
+		</pre>
+	);
 }
 
 const Answer = memo(function Answer({ text, writing }: { readonly text: string; readonly writing: boolean }) {
@@ -71,7 +184,7 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 	const action = useAction();
 	const [full, setFull] = useState<TimelineEntry[] | undefined>(undefined);
 	const shown = full === undefined ? call : unclipped(call, full);
-	const going = call.status === "running" || call.status === "pending" || call.status === "writing";
+	const going = isGoing(call);
 	const note =
 		call.status === "failed"
 			? t("failed")
@@ -86,10 +199,6 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 		if (result.kind === "done") setFull(result.value);
 	};
 	const [open, setOpen] = useState(false);
-	const tail = useRef<HTMLPreElement>(null);
-	useLayoutEffect(() => {
-		if (tail.current !== null) tail.current.scrollTop = tail.current.scrollHeight;
-	});
 	return (
 		<div>
 			<details
@@ -99,13 +208,13 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 				data-status={call.status}
 			>
 				<summary>
-					<span className={styles.tool} data-going={going || undefined}>
-						{call.name}
+					<span className={styles.gist}>
+						<CallWords call={call} />
 					</span>
-					<span className={styles.gist}>{gist(call.arguments)}</span>
-					{note !== "" && <span className={styles.note}>{note}</span>}
+					{note !== "" && <span className={call.status === "failed" ? styles.failed : styles.note}>{note}</span>}
+					<ChevronRightIcon className={styles.chevron} />
 				</summary>
-				<div className={styles.call}>
+				<div className={styles.inside}>
 					{Object.entries(shown.arguments).map(([name, value]) =>
 						shown.patch !== undefined ? null : (
 							<div key={name}>
@@ -130,7 +239,7 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 							<Patch text={shown.patch} />
 						</pre>
 					)}
-					{shown.output !== "" ? (
+					{shown.patch !== undefined && call.status !== "failed" ? null : shown.output !== "" ? (
 						<pre className={styles.code} data-cloud-output="">
 							{shown.output}
 						</pre>
@@ -150,11 +259,7 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 					<ErrorLine text={action.error} />
 				</div>
 			</details>
-			{going && !open && call.output !== "" && (
-				<pre ref={tail} className={`${styles.code} ${styles.tail}`} data-cloud-tail="">
-					{call.output}
-				</pre>
-			)}
+			{going && !open && <Tail text={call.output} />}
 		</div>
 	);
 }

@@ -1,5 +1,8 @@
-import { ArchiveIcon, UnarchiveIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { IconButton } from "@earendil-works/elanor-react";
+import { ArchiveIcon, ChevronRightIcon, UnarchiveIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { groupsOf, matching } from "./agent-groups.ts";
 import styles from "./agent-list.module.css";
 import { type AgentNode, ancestorsOf, canArchive, type Mark, markOf, treeOf } from "./agent-tree.ts";
 import type { AgentRow } from "./contract.ts";
@@ -8,7 +11,6 @@ import { messages } from "./messages.ts";
 type Rows = {
 	readonly selected: string | undefined;
 	readonly folded: ReadonlySet<string>;
-	readonly detailed: boolean;
 	readonly onFold: (id: string, fold: boolean) => void;
 	readonly onOpen: (id: string) => void;
 	readonly moving: ReadonlySet<string>;
@@ -16,14 +18,16 @@ type Rows = {
 	readonly movable: (id: string) => boolean;
 };
 
-/** The agents in use, then the archived ones behind a heading that opens them. */
+/** The agents in use by what they need, then the archived ones behind a heading; or what `search` finds in both. */
 export function AgentList({
 	agents,
+	search,
 	showArchived,
 	onShowArchived,
-	...rows
+	...given
 }: Omit<Rows, "movable"> & {
 	readonly agents: readonly AgentRow[];
+	readonly search: string;
 	readonly showArchived: boolean;
 	readonly onShowArchived: (show: boolean) => void;
 }) {
@@ -31,78 +35,95 @@ export function AgentList({
 	const inUse = useMemo(() => agents.filter((agent) => agent.archivedAt === undefined), [agents]);
 	const archived = useMemo(() => agents.filter((agent) => agent.archivedAt !== undefined), [agents]);
 	const movable = useCallback((id: string) => canArchive(agents, id), [agents]);
-	const { selected } = rows;
+	const { selected, onFold } = given;
 	const known = agents.some((agent) => agent.id === selected);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: opens for a newly selected agent only, not when the open one is archived.
-	useEffect(() => {
-		if (archived.some((agent) => agent.id === selected)) onShowArchived(true);
-	}, [selected, known]);
-	return (
-		<>
-			{inUse.length === 0 && <p className={styles.quiet}>{t("noAgents")}</p>}
-			<Tree agents={inUse} movable={movable} {...rows} />
-			{archived.length > 0 && (
-				<button
-					type="button"
-					className={styles.archived}
-					aria-expanded={showArchived}
-					data-cloud-archived={archived.length}
-					onClick={() => onShowArchived(!showArchived)}
-				>
-					<svg className={styles.chevron} viewBox="0 0 16 16" aria-hidden="true">
-						<path d="m6 4 4 4-4 4" />
-					</svg>
-					{t("archivedCount", archived.length)}
-				</button>
-			)}
-			{showArchived && archived.length > 0 && <Tree agents={archived} movable={movable} {...rows} />}
-		</>
-	);
-}
-
-function Tree({ agents, ...rows }: Rows & { readonly agents: readonly AgentRow[] }) {
-	const tree = useMemo(() => treeOf(agents), [agents]);
-	const { selected, onFold } = rows;
-	const list = useRef<HTMLUListElement>(null);
-	const known = agents.some((agent) => agent.id === selected);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: opens the way to a newly selected agent only, so its parent can still be folded.
+	const list = useRef<HTMLDivElement>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: shows a newly selected agent only, so its parent can still be folded and the archive closed.
 	useEffect(() => {
 		if (selected === undefined || !known) return;
+		if (archived.some((agent) => agent.id === selected)) onShowArchived(true);
 		for (const id of ancestorsOf(agents, selected)) onFold(id, false);
 		const frame = requestAnimationFrame(() =>
 			list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" }),
 		);
 		return () => cancelAnimationFrame(frame);
 	}, [selected, known]);
-	if (agents.length === 0) return null;
+	const rows = { ...given, movable };
+	if (search !== "") {
+		const found = matching(agents, search).map((agent) => ({ agent, children: [] }));
+		return (
+			<div ref={list} className={styles.groups} data-cloud-found={found.length}>
+				{found.length === 0 ? <p className={styles.note}>{t("noneFound")}</p> : <Tree nodes={found} {...rows} />}
+			</div>
+		);
+	}
 	return (
-		<ul ref={list} className={styles.list} data-cloud-agents={agents.length}>
-			{tree.map((node) => (
-				<Branch key={node.agent.id} node={node} depth={0} {...rows} />
+		<div ref={list} className={styles.groups} data-cloud-agents={inUse.length}>
+			{inUse.length === 0 && <p className={styles.note}>{t("noAgents")}</p>}
+			{groupsOf(inUse, Date.now()).map((group) => (
+				<section key={group.key} data-cloud-group={group.key}>
+					<h2 className={styles.heading}>{t(group.key)}</h2>
+					<Tree nodes={group.nodes} {...rows} />
+				</section>
+			))}
+			{archived.length > 0 && (
+				<section>
+					<button
+						type="button"
+						className={`${styles.heading} ${styles.toggle}`}
+						aria-expanded={showArchived}
+						data-cloud-archived={archived.length}
+						onClick={() => onShowArchived(!showArchived)}
+					>
+						{t("archivedCount", archived.length)}
+						<ChevronRightIcon />
+					</button>
+					{showArchived && <Tree nodes={treeOf(archived)} {...rows} />}
+				</section>
+			)}
+		</div>
+	);
+}
+
+function Tree({ nodes, depth = 0, ...rows }: Rows & { readonly nodes: readonly AgentNode[]; readonly depth?: number }) {
+	return (
+		<ul className={styles.list}>
+			{nodes.map((node) => (
+				<Branch key={node.agent.id} node={node} depth={depth} {...rows} />
 			))}
 		</ul>
 	);
 }
 
 function Branch({ node, depth, ...rows }: Rows & { readonly node: AgentNode; readonly depth: number }) {
-	const { selected, folded, detailed, onFold, onOpen, moving, onMove, movable } = rows;
+	const { selected, folded, onFold, onOpen, moving, onMove, movable } = rows;
 	const { agent, children } = node;
 	const { t } = useMessages(messages);
 	const parent = children.length > 0;
 	const shut = parent && folded.has(agent.id);
-	const mark = markOf(node, shut);
 	const archived = agent.archivedAt !== undefined;
-	const move = !detailed && onMove !== undefined && (archived || movable(agent.id)) ? onMove : undefined;
+	const move = onMove !== undefined && (archived || movable(agent.id)) ? onMove : undefined;
 	return (
 		<li>
 			<div
 				className={styles.row}
-				style={{ paddingInlineStart: depth * 16 }}
 				data-selected={agent.id === selected}
 				data-movable={move !== undefined}
 				data-moving={moving.has(agent.id)}
 			>
-				{parent ? (
+				<button
+					type="button"
+					className={styles.open}
+					style={{ paddingInlineStart: 10 + depth * 16 }}
+					aria-current={agent.id === selected ? "page" : undefined}
+					data-cloud-agent={agent.id}
+					data-status={agent.status}
+					title={agent.task}
+					onClick={() => onOpen(agent.id)}
+				>
+					<span className={styles.name}>{agent.name}</span>
+				</button>
+				{parent && (
 					<button
 						type="button"
 						className={styles.fold}
@@ -111,41 +132,18 @@ function Branch({ node, depth, ...rows }: Rows & { readonly node: AgentNode; rea
 						data-cloud-fold={agent.id}
 						onClick={() => onFold(agent.id, !shut)}
 					>
-						<svg viewBox="0 0 16 16" aria-hidden="true">
-							<path d="m6 4 4 4-4 4" />
-						</svg>
+						{shut && countBelow(node)}
+						<ChevronRightIcon />
 					</button>
-				) : (
-					<span className={styles.fold} />
 				)}
-				<button
-					type="button"
-					className={styles.open}
-					aria-current={agent.id === selected ? "page" : undefined}
-					data-cloud-agent={agent.id}
-					data-status={agent.status}
-					title={agent.task}
-					onClick={() => onOpen(agent.id)}
-				>
-					<span className={styles.line}>
-						<span className={styles.name}>{agent.name}</span>
-						{shut && <span className={styles.quiet}>+{countBelow(node)}</span>}
-						<span className={styles.end}>
-							<RowEnd mark={mark} agent={agent} />
-						</span>
-					</span>
-					{detailed && (
-						<span className={styles.detail}>
-							{agent.model}
-							{agent.usageCost > 0 ? ` · ${t("cost", agent.usageCost.toFixed(2))}` : ""}
-							{agent.status === "stopped" ? ` · ${t("stopped")}` : ""}
-						</span>
-					)}
-				</button>
+				<span className={styles.end}>
+					<RowEnd mark={markOf(node, shut)} agent={agent} />
+				</span>
 				{move !== undefined && (
-					<button
-						type="button"
+					<IconButton
 						className={styles.move}
+						density="compact"
+						hierarchy="tertiary"
 						disabled={moving.has(agent.id)}
 						aria-label={t(archived ? "restoreNamed" : "archiveNamed", agent.name)}
 						title={t(archived ? "restore" : "archive")}
@@ -153,43 +151,43 @@ function Branch({ node, depth, ...rows }: Rows & { readonly node: AgentNode; rea
 						onClick={() => move(agent)}
 					>
 						{archived ? <UnarchiveIcon /> : <ArchiveIcon />}
-					</button>
+					</IconButton>
 				)}
 			</div>
-			{parent && !shut && (
-				<ul className={styles.list}>
-					{children.map((child) => (
-						<Branch key={child.agent.id} node={child} depth={depth + 1} {...rows} />
-					))}
-				</ul>
-			)}
+			{parent && !shut && <Tree nodes={children} depth={depth + 1} {...rows} />}
 		</li>
 	);
 }
 
 function RowEnd({ mark, agent }: { readonly mark: Mark; readonly agent: AgentRow }) {
 	const { t } = useMessages(messages);
-	if (mark.kind === "approval") {
-		return (
-			<span
-				className={styles.approval}
-				data-cloud-mark="approval"
-				role="img"
-				aria-label={t("approvals", mark.count)}
-			>
-				{mark.count}
-			</span>
-		);
+	switch (mark.kind) {
+		case "approval":
+			return (
+				<span
+					className={styles.approval}
+					data-cloud-mark="approval"
+					role="img"
+					aria-label={t("approvals", mark.count)}
+				>
+					{mark.count}
+				</span>
+			);
+		case "running":
+			return (
+				<span className={styles.running} data-cloud-mark="running" role="img" aria-label={t("running")}>
+					<WorkingMark working />
+				</span>
+			);
+		case "failed":
+			return (
+				<span className={styles.failed} data-cloud-mark="failed">
+					{t("failed")}
+				</span>
+			);
+		case "none":
+			return age(agent.createdAt);
 	}
-	if (mark.kind === "none") return <span className={styles.quiet}>{age(agent.updatedAt)}</span>;
-	return (
-		<span
-			className={styles.dot}
-			data-cloud-mark={mark.kind}
-			role="img"
-			aria-label={t(mark.kind === "running" ? "running" : "failed")}
-		/>
-	);
 }
 
 function countBelow(node: AgentNode): number {

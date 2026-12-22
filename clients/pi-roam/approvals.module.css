@@ -1,0 +1,38 @@
+.approvals {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.approval {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 16px;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-warning);
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.link {
+	all: unset;
+	color: var(--semantic-color-text-link);
+	cursor: pointer;
+}
+
+.link:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+}
+
+.code {
+	margin: 0;
+	max-block-size: 16rem;
+	overflow: auto;
+	font: var(--semantic-typography-code-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.buttons {
+	display: flex;
+	gap: 8px;
+}

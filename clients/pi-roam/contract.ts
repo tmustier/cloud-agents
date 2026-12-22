@@ -59,6 +59,7 @@ export const CloudApp = cloudPlugin.app("agents");
 export type Screen =
 	| { readonly kind: "list" }
 	| { readonly kind: "new" }
+	| { readonly kind: "connection" }
 	| { readonly kind: "agent"; readonly id: string; readonly panel?: Panel };
 
 /** What shows beside an agent's chat. */
@@ -68,6 +69,7 @@ export const screenRoute: RouteShape<Screen> = {
 	parse: (segments) => {
 		const [first, second, ...rest] = segments;
 		if (first === undefined) return { value: { kind: "list" }, inner: [] };
+		if (first === "connection") return { value: { kind: "connection" }, inner: segments.slice(1) };
 		if (first === "new") return { value: { kind: "new" }, inner: segments.slice(1) };
 		if (first === "a" && second !== undefined && /^[\w-]{1,100}$/.test(second)) {
 			return rest[0] === "changes" || rest[0] === "terminal"
@@ -78,7 +80,7 @@ export const screenRoute: RouteShape<Screen> = {
 	},
 	format: (screen) => {
 		if (screen.kind === "list") return [];
-		if (screen.kind === "new") return ["new"];
+		if (screen.kind !== "agent") return [screen.kind];
 		return screen.panel === undefined ? ["a", screen.id] : ["a", screen.id, screen.panel];
 	},
 };

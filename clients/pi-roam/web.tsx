@@ -3,12 +3,12 @@ import { defineFacet, PI_WORKSPACE, Translations, type WorkspaceId } from "@eare
 import {
 	type AppProps,
 	appView,
+	CloudIcon,
 	ErrorLine,
 	HostedView,
 	homePath,
 	pageHold,
 	type RouteShape,
-	SettingsIcon,
 	thingPage,
 	useLinkHref,
 	useMessages,
@@ -16,6 +16,7 @@ import {
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 import styles from "./agent-chat.module.css";
 import { AgentsScreen } from "./agents-view.tsx";
 import { CloudApp, ConnectionKind, ConnectionView, screenRoute } from "./contract.ts";
@@ -24,7 +25,7 @@ import { messages } from "./messages.ts";
 export default defineFacet((_host, self) => {
 	thingPage(self, ConnectionKind, {
 		title: messages.message("kindTitle"),
-		icon: SettingsIcon,
+		icon: CloudIcon,
 		views: [
 			{
 				id: ConnectionView,
@@ -39,17 +40,35 @@ export default defineFacet((_host, self) => {
 	appView(self, {
 		id: CloudApp,
 		title: messages.message("appTitle"),
-		icon: SettingsIcon,
+		icon: CloudIcon,
 		component: CloudHome,
 		route: passThrough,
+		extendIntoTitleBar: true,
 	});
 	pageHold(self, AgentsLink);
 	self.contribute(Translations, messages.translations);
 });
 
+let appsShown = 0;
+const appWatchers = new Set<() => void>();
+
+function appCounted(by: 1 | -1) {
+	appsShown += by;
+	for (const changed of appWatchers) changed();
+}
+
+function watchApp(changed: () => void) {
+	appWatchers.add(changed);
+	return () => {
+		appWatchers.delete(changed);
+	};
+}
+
 function AgentsLink() {
+	const inApp = useSyncExternalStore(watchApp, () => appsShown > 0);
 	const href = useLinkHref();
 	const { t } = useMessages(messages);
+	if (inApp) return null;
 	return (
 		<TitleBarItem>
 			<ButtonLink data-cloud-agents-link density="compact" hierarchy="tertiary" href={href(homePath([], CloudApp))}>
@@ -65,6 +84,10 @@ const passThrough: RouteShape<null> = {
 };
 
 function CloudHome({ route }: AppProps<null>) {
+	useLayoutEffect(() => {
+		appCounted(1);
+		return () => appCounted(-1);
+	}, []);
 	const global = useWorkspace(PI_WORKSPACE, ["info"]);
 	const info = global.kind === "ready" ? global.held.data.info : undefined;
 	const { t } = useMessages(messages);

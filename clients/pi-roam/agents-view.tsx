@@ -1,20 +1,27 @@
-import { Button, Heading, Input, Stack, Text, TextArea } from "@earendil-works/elanor-react";
+import { Button, Heading, IconButton, Input, Stack, Text } from "@earendil-works/elanor-react";
 import {
+	AddIcon,
+	ArrowBackIcon,
 	ErrorLine,
+	homePath,
+	PiMark,
+	SearchIcon,
+	SettingsIcon,
 	type ThingViewProps,
 	useAction,
+	useLinkHref,
 	useMessages,
 	useNarrowViewport,
 } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentChat } from "./agent-chat.tsx";
-import layout from "./agent-list.module.css";
 import { AgentList } from "./agent-list.tsx";
 import { ancestorsOf, withLive } from "./agent-tree.ts";
 import styles from "./agents-view.module.css";
-import { Approvals } from "./approvals.tsx";
 import type { AgentRow, ConnectionKind, Screen } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { StartScreen } from "./start-screen.tsx";
+import { TitleSpan } from "./title-span.tsx";
 
 export type Props = ThingViewProps<
 	typeof ConnectionKind,
@@ -52,6 +59,7 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 		if (configured && read !== undefined) void poll.overlap((ctx) => read.refresh(ctx));
 	});
 	const narrow = useNarrowViewport();
+	const href = useLinkHref();
 	const { t } = useMessages(messages);
 	const [live, setLive] = useState<{ readonly id: string; readonly busy: boolean } | undefined>(undefined);
 	const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
@@ -65,16 +73,17 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 		});
 	}, []);
 	const [showArchived, setShowArchived] = useState(false);
+	const [search, setSearch] = useState("");
 	const [moving, setMoving] = useState<ReadonlySet<string>>(new Set());
 	const move = useAction(held);
 	const agents = useMemo(() => withLive(held.data.agents, live), [held.data.agents, live]);
 	if (!configured) return <Setup held={held} />;
 	const screen = route.value;
-	const open = (id: string) => route.go({ kind: "agent", id });
+	const toList = () => route.go({ kind: "list" });
 	const selected = screen.kind === "agent" ? screen.id : undefined;
 	const leaveArchived = (id: string) => {
 		const gone = selected === id || (selected !== undefined && ancestorsOf(agents, selected).includes(id));
-		if (gone) route.go({ kind: "list" });
+		if (gone) toList();
 	};
 	const use = held.can.use;
 	const onMove =
@@ -89,22 +98,76 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 					setMoving((now) => new Set([...now].filter((one) => one !== id)));
 					if (archive && result.kind === "done") leaveArchived(id);
 				};
-	const list = (
-		<AgentList
-			agents={agents}
-			selected={selected}
-			showArchived={showArchived}
-			onShowArchived={setShowArchived}
-			moving={moving}
-			onMove={onMove}
-			folded={folded}
-			detailed={narrow}
-			onFold={onFold}
-			onOpen={open}
-		/>
+	const starting = screen.kind === "new" || (screen.kind === "list" && !narrow);
+	const side = (
+		<nav className={styles.side} aria-label={t("view")} data-cloud-sidebar="">
+			<div className={styles.top}>
+				{use !== undefined && (
+					<button
+						type="button"
+						className={styles.action}
+						aria-current={starting ? "page" : undefined}
+						data-cloud-new=""
+						onClick={() => route.go({ kind: "new" })}
+					>
+						<AddIcon />
+						{t("newAgent")}
+					</button>
+				)}
+				<label className={styles.action} data-search="">
+					<SearchIcon />
+					<input
+						type="search"
+						aria-label={t("search")}
+						placeholder={t("search")}
+						value={search}
+						data-cloud-search=""
+						onChange={(event) => setSearch(event.currentTarget.value)}
+						onKeyDown={(event) => {
+							if (event.key === "Escape") setSearch("");
+						}}
+					/>
+				</label>
+			</div>
+			<div className={styles.agents}>
+				<ErrorLine text={move.error ?? (held.data.error === "" ? undefined : held.data.error)} />
+				<AgentList
+					agents={agents}
+					search={search.trim()}
+					selected={selected}
+					showArchived={showArchived}
+					onShowArchived={setShowArchived}
+					moving={moving}
+					onMove={onMove}
+					folded={folded}
+					onFold={onFold}
+					onOpen={(id) => route.go({ kind: "agent", id })}
+				/>
+			</div>
+			<div className={styles.foot}>
+				{!narrow && (
+					<a className={styles.mark} aria-label={t("home")} href={href(homePath([]))}>
+						<PiMark size={20} />
+					</a>
+				)}
+				{held.can.setup !== undefined && (
+					<IconButton
+						density="compact"
+						hierarchy="tertiary"
+						aria-label={t("connection")}
+						title={t("connection")}
+						aria-pressed={screen.kind === "connection"}
+						data-cloud-connection=""
+						onClick={() => route.go({ kind: "connection" })}
+					>
+						<SettingsIcon />
+					</IconButton>
+				)}
+			</div>
+		</nav>
 	);
-	const back = narrow ? () => route.go({ kind: "list" }) : undefined;
-	const newAgent = <NewAgent held={held} onBack={back} onStarted={(id) => route.replace({ kind: "agent", id })} />;
+	if (narrow && screen.kind === "list") return side;
+	const onBack = narrow ? toList : undefined;
 	const main =
 		screen.kind === "agent" ? (
 			<AgentChat
@@ -113,63 +176,57 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 				id={screen.id}
 				connection={thing}
 				workspace={workspace}
-				onBack={back}
+				onBack={onBack}
+				onOpen={(id) => route.go({ kind: "agent", id })}
 				panel={screen.panel}
 				onPanel={(panel) => route.go({ kind: "agent", id: screen.id, ...(panel === undefined ? {} : { panel }) })}
 				onBusy={setLive}
 				onArchived={leaveArchived}
 			/>
 		) : (
-			<div className={styles.screen}>
-				{narrow && screen.kind === "new" ? (
-					newAgent
-				) : (
-					<Overview held={held} onOpen={open} onNew={narrow ? () => route.go({ kind: "new" }) : undefined}>
-						{narrow ? list : newAgent}
-					</Overview>
+			<>
+				{onBack !== undefined && (
+					<TitleSpan className={styles.bar}>
+						<IconButton density="compact" hierarchy="tertiary" aria-label={t("back")} onClick={onBack}>
+							<ArrowBackIcon />
+						</IconButton>
+					</TitleSpan>
 				)}
-			</div>
+				{screen.kind === "connection" ? (
+					<Setup held={held} />
+				) : (
+					<StartScreen
+						held={held}
+						connection={thing}
+						workspace={workspace}
+						onStarted={(id) => route.replace({ kind: "agent", id })}
+						onOpen={(id) => route.go({ kind: "agent", id })}
+					/>
+				)}
+			</>
 		);
-	if (narrow) return main;
+	if (narrow) return <div className={styles.main}>{main}</div>;
 	return (
-		<div className={layout.split}>
-			<nav className={layout.sidebar} aria-label={t("view")} data-cloud-sidebar="">
-				<div className={layout.top}>
-					<Button density="compact" hierarchy="tertiary" onClick={() => route.go({ kind: "list" })}>
-						{t("kindTitle")}
-					</Button>
-					{held.can.use !== undefined && (
-						<Button
-							data-cloud-new
-							density="compact"
-							hierarchy="secondary"
-							onClick={() => route.go({ kind: "new" })}
-						>
-							{t("newShort")}
-						</Button>
-					)}
-				</div>
-				<div className={layout.agents}>
-					<ErrorLine text={move.error} />
-					{list}
-				</div>
-			</nav>
-			<div className={layout.main}>{main}</div>
+		<div className={styles.split}>
+			{side}
+			<div className={styles.main}>{main}</div>
 		</div>
 	);
 }
 
 function Setup({ held }: { readonly held: Held }) {
 	const { t } = useMessages(messages);
+	const { url, hasToken, error } = held.data;
+	const connected = url !== "" && hasToken;
 	return (
-		<div className={styles.screen}>
+		<div className={styles.setup}>
 			<Stack gap="medium">
-				<Heading level={1} size={3}>
-					{t("kindTitle")}
+				<Heading level={1} size={4}>
+					{t("connection")}
 				</Heading>
-				<Text>{t("notConfigured")}</Text>
+				<Text className={styles.quiet}>{connected ? t("connectedTo", url) : t("notConfigured")}</Text>
 				<ConfigureForm held={held} />
-				<ErrorLine text={held.data.error === "" ? undefined : held.data.error} />
+				<ErrorLine text={error === "" ? undefined : error} />
 			</Stack>
 		</div>
 	);
@@ -184,12 +241,30 @@ function ConfigureForm({ held }: { readonly held: Held }) {
 	if (setup === undefined) return null;
 	return (
 		<form
+			className={styles.form}
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (url !== "" && token !== "") void action.run((ctx) => setup.configure({ url, token }, ctx));
 			}}
 		>
-			<Stack gap="small">
+			<Input
+				aria-label={t("address")}
+				placeholder={t("address")}
+				value={url}
+				onChange={(e) => setUrl(e.currentTarget.value)}
+			/>
+			<Input
+				aria-label={t("token")}
+				autoComplete="off"
+				placeholder={t("token")}
+				type="password"
+				value={token}
+				onChange={(e) => setToken(e.currentTarget.value)}
+			/>
+			<div className={styles.buttons}>
+				<Button type="submit" pending={action.pending} disabled={url === "" || token === ""}>
+					{t("save")}
+				</Button>
 				<Button
 					data-cloud-import
 					hierarchy="secondary"
@@ -198,173 +273,8 @@ function ConfigureForm({ held }: { readonly held: Held }) {
 				>
 					{t("importFromCli")}
 				</Button>
-				<Input
-					aria-label={t("address")}
-					placeholder={t("address")}
-					value={url}
-					onChange={(e) => setUrl(e.currentTarget.value)}
-				/>
-				<Input
-					aria-label={t("token")}
-					autoComplete="off"
-					placeholder={t("token")}
-					type="password"
-					value={token}
-					onChange={(e) => setToken(e.currentTarget.value)}
-				/>
-				<Button type="submit" pending={action.pending}>
-					{t("save")}
-				</Button>
-				<ErrorLine text={action.error} />
-			</Stack>
-		</form>
-	);
-}
-
-function Overview({
-	held,
-	onOpen,
-	onNew,
-	children,
-}: {
-	readonly held: Held;
-	readonly onOpen: (id: string) => void;
-	readonly onNew: (() => void) | undefined;
-	readonly children: ReactNode;
-}) {
-	const { agents, approvals, error, url } = held.data;
-	const { t } = useMessages(messages);
-	const action = useAction(held);
-	const read = held.can.read;
-	const [showSetup, setShowSetup] = useState(false);
-	return (
-		<Stack gap="medium">
-			<div className={styles.header}>
-				<Heading level={1} size={3}>
-					{t("kindTitle")}
-				</Heading>
-				<div className={styles.actions}>
-					{held.can.use !== undefined && onNew !== undefined && (
-						<Button data-cloud-new onClick={onNew}>
-							{t("newAgent")}
-						</Button>
-					)}
-					{read !== undefined && (
-						<Button
-							hierarchy="secondary"
-							pending={action.pending}
-							onClick={() => void action.run((ctx) => read.refresh(ctx))}
-						>
-							{t("refresh")}
-						</Button>
-					)}
-					{held.can.setup !== undefined && (
-						<Button hierarchy="tertiary" onClick={() => setShowSetup(!showSetup)}>
-							{t("connection")}
-						</Button>
-					)}
-				</div>
 			</div>
-			{showSetup && (
-				<Stack gap="small">
-					<Text className={styles.muted}>{url}</Text>
-					<ConfigureForm held={held} />
-				</Stack>
-			)}
-			<ErrorLine text={action.error ?? (error === "" ? undefined : error)} />
-			{approvals.length > 0 && <Approvals held={held} approvals={approvals} agents={agents} onOpen={onOpen} />}
-			{children}
-		</Stack>
-	);
-}
-
-function NewAgent({
-	held,
-	onBack,
-	onStarted,
-}: {
-	readonly held: Held;
-	readonly onBack: (() => void) | undefined;
-	readonly onStarted: (id: string) => void;
-}) {
-	const { t } = useMessages(messages);
-	const action = useAction(held);
-	const use = held.can.use;
-	const [task, setTask] = useState("");
-	const [name, setName] = useState("");
-	const [model, setModel] = useState("");
-	const models = [...new Set(held.data.agents.map((a) => a.model).filter((m) => m !== ""))].sort();
-	const submit = async () => {
-		if (use === undefined || task.trim() === "") return;
-		const result = await action.run((ctx) =>
-			use.start(
-				{
-					task: task.trim(),
-					...(name.trim() ? { name: name.trim() } : {}),
-					...(model.trim() ? { model: model.trim() } : {}),
-				},
-				ctx,
-			),
-		);
-		if (result.kind === "done") onStarted(result.value);
-	};
-	if (use === undefined) return null;
-	return (
-		<Stack gap="medium">
-			{onBack !== undefined && (
-				<Button hierarchy="tertiary" onClick={onBack}>
-					← {t("back")}
-				</Button>
-			)}
-			<Heading level={onBack === undefined ? 2 : 1} size={onBack === undefined ? 5 : 3}>
-				{t("newAgent")}
-			</Heading>
-			<form
-				onSubmit={(event) => {
-					event.preventDefault();
-					void submit();
-				}}
-			>
-				<Stack gap="small">
-					<TextArea
-						aria-label={t("task")}
-						placeholder={t("task")}
-						rows={6}
-						value={task}
-						onChange={(e) => setTask(e.currentTarget.value)}
-						onKeyDown={(e) => {
-							if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-								e.preventDefault();
-								void submit();
-							}
-						}}
-					/>
-					<Input
-						aria-label={t("name")}
-						placeholder={t("name")}
-						value={name}
-						onChange={(e) => setName(e.currentTarget.value)}
-					/>
-					<Input
-						aria-label={t("model")}
-						placeholder={t("model")}
-						list="cloud-agent-models"
-						value={model}
-						onChange={(e) => setModel(e.currentTarget.value)}
-					/>
-					<datalist id="cloud-agent-models">
-						{models.map((m) => (
-							<option key={m} value={m} />
-						))}
-					</datalist>
-					<div className={styles.actions}>
-						<Button type="submit" data-cloud-start pending={action.pending} disabled={task.trim() === ""}>
-							{t("start")}
-						</Button>
-					</div>
-					<ErrorLine text={action.error} />
-				</Stack>
-			</form>
-		</Stack>
+			<ErrorLine text={action.error} />
+		</form>
 	);
 }

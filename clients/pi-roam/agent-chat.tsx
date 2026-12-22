@@ -1,7 +1,19 @@
-import { Button, Heading, Text } from "@earendil-works/elanor-react";
+import { Button, Heading, IconButton, Text } from "@earendil-works/elanor-react";
 import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
-import { ErrorLine, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	ArchiveIcon,
+	ArrowBackIcon,
+	ErrorLine,
+	Menu,
+	MoreHorizIcon,
+	StopCircleIcon,
+	TerminalIcon,
+	UnarchiveIcon,
+	useAction,
+	useHeld,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
 import {
 	Composer,
 	type SendHow,
@@ -11,17 +23,19 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import styles from "./agent-chat.module.css";
-import { canArchive, withLive } from "./agent-tree.ts";
+import { ancestorsOf, canArchive } from "./agent-tree.ts";
 import type { Held } from "./agents-view.tsx";
 import { Approvals } from "./approvals.tsx";
-import { ChangesBar, ChangesPane, useChanges } from "./changes-pane.tsx";
-import { joinKnown, type Known, rowsOf, withoutEnvelope, withPage } from "./chat-model.ts";
+import { ChangesPane, ChangesToggle, useChanges } from "./changes-pane.tsx";
+import { joinKnown, type Known, rowsOf, withoutEnvelope, withPage, withSteps } from "./chat-model.ts";
 import { ChatRow } from "./chat-rows.tsx";
 import { AgentFeed, type ConnectionId, type Panel } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { Status } from "./status.tsx";
+import { modelName } from "./model-name.ts";
+import { messageText } from "./start-screen.tsx";
 import { TerminalPane } from "./terminal-pane.tsx";
 import type { TimelineEntry } from "./timeline.ts";
+import { TitleSpan } from "./title-span.tsx";
 
 const AT_END = 48; // agent-default (not a user rule): 2026-12-21
 
@@ -34,6 +48,7 @@ export function AgentChat({
 	connection,
 	workspace,
 	onBack,
+	onOpen,
 	onBusy,
 	onArchived,
 	panel,
@@ -44,6 +59,7 @@ export function AgentChat({
 	readonly connection: ConnectionId;
 	readonly workspace: WorkspaceId;
 	readonly onBack: (() => void) | undefined;
+	readonly onOpen: (id: string) => void;
 	readonly onArchived: (id: string) => void;
 	readonly panel: Panel | undefined;
 	readonly onPanel: (panel: Panel | undefined) => void;
@@ -71,11 +87,10 @@ export function AgentChat({
 	const agents = held.data.agents;
 	const names = useMemo(() => new Map(agents.map((one) => [one.id, one.name])), [agents]);
 	const rows = useMemo(
-		() => (shown === undefined || live === undefined ? [] : rowsOf(shown.entries, live, names)),
+		() => (shown === undefined || live === undefined ? [] : withSteps(rowsOf(shown.entries, live, names))),
 		[shown, live, names],
 	);
 	const busy = live?.busy ?? agent?.status === "running";
-	const shownAgent = agent === undefined ? undefined : withLive([agent], { id, busy })[0];
 	const streamed = live?.busy;
 	useEffect(() => {
 		if (streamed !== undefined) onBusy({ id, busy: streamed });
@@ -118,10 +133,10 @@ export function AgentChat({
 
 	const send = async (parts: readonly SendPart[], how: SendHow, ctx: Context) => {
 		if (use === undefined) return;
-		const text = parts.map((part) => (typeof part === "string" ? part : `@${part.label}`)).join("");
-		if (text.trim() === "") return;
+		const text = messageText(parts);
+		if (text === "") return;
 		atEnd.current = true;
-		await use.send({ agent: id, text: text.trim(), steer: how.whenBusy === "steer" }, ctx);
+		await use.send({ agent: id, text, steer: how.whenBusy === "steer" }, ctx);
 	};
 
 	const changesOpen = panel === "changes";
@@ -138,153 +153,214 @@ export function AgentChat({
 		if (result.kind === "done") onArchived(id);
 	};
 
+	const parent = agents.find((one) => one.id === agent?.parentId);
+	const working = agents.some(
+		(one) =>
+			(one.id === id ? busy : one.status === "running") &&
+			(one.id === id || ancestorsOf(agents, one.id).includes(id)),
+	);
+	const archivable = !archived && !busy && canArchive(agents, id);
+	const model = agent?.model ?? "";
+	const cost = agent?.usageCost ?? 0;
+	const footer = useMemo(
+		() => (
+			<div className={styles.facts}>
+				<span title={model}>{modelName(model)}</span>
+				{cost > 0 && <span>{t("cost", cost.toFixed(2))}</span>}
+			</div>
+		),
+		[model, cost, t],
+	);
+	const where = useMemo(() => ({ workspace }), [workspace]);
+	const steppedLast = rows.at(-1)?.kind === "steps";
+	const special = live?.retry !== undefined || live?.compacting === true;
+
 	return (
 		<div className={styles.work} data-panel={panel}>
-			<div className={styles.chat} data-cloud-chat={id}>
-				<header className={styles.header}>
-					{onBack !== undefined && (
-						<Button density="compact" hierarchy="tertiary" onClick={onBack}>
-							← {t("back")}
-						</Button>
+			<TitleSpan className={styles.header}>
+				{onBack !== undefined && (
+					<IconButton density="compact" hierarchy="tertiary" aria-label={t("back")} onClick={onBack}>
+						<ArrowBackIcon />
+					</IconButton>
+				)}
+				<div className={styles.title}>
+					{parent !== undefined && (
+						<>
+							<button type="button" className={styles.parent} onClick={() => onOpen(parent.id)}>
+								{parent.name}
+							</button>
+							<span className={styles.quiet} aria-hidden="true">
+								/
+							</span>
+						</>
 					)}
-					<div className={styles.title}>
-						<Heading level={1} size={5}>
-							{agent?.name ?? id}
-						</Heading>
-						{agent !== undefined && shownAgent !== undefined && (
-							<Text className={styles.muted}>
-								<Status agent={shownAgent} /> {archived ? `${t("archived")} · ` : ""}
-								{agent.model}
-								{agent.usageCost > 0 ? ` · ${t("cost", agent.usageCost.toFixed(2))}` : ""}
-							</Text>
-						)}
-					</div>
-					{use !== undefined && !archived && (
-						<Button
-							data-cloud-terminal-open=""
-							density="compact"
-							hierarchy="tertiary"
-							aria-pressed={panel === "terminal"}
-							onClick={() => onPanel(panel === "terminal" ? undefined : "terminal")}
-						>
-							{t("terminal")}
-						</Button>
+					<Heading level={1} size={6} title={agent?.name}>
+						{agent?.name ?? id}
+					</Heading>
+					{(archived || (!busy && (agent?.status === "failed" || agent?.status === "stopped"))) && (
+						<span className={styles.quiet} data-cloud-status={archived ? "archived" : agent?.status}>
+							{t(archived ? "archived" : agent?.status === "failed" ? "failed" : "stopped")}
+						</span>
 					)}
-					{use !== undefined && archived && (
-						<Button
-							data-cloud-restore=""
-							density="compact"
-							hierarchy="secondary"
-							pending={action.pending}
-							onClick={() => void action.run((ctx) => use.restore({ agent: id }, ctx))}
-						>
-							{t("restore")}
-						</Button>
-					)}
-					{use !== undefined && !archived && !busy && canArchive(agents, id) && (
-						<Button
-							data-cloud-archive=""
-							density="compact"
-							hierarchy="tertiary"
-							pending={action.pending}
-							onClick={() => void archive()}
-						>
-							{t("archive")}
-						</Button>
-					)}
-					{use !== undefined && !archived && agent !== undefined && agent.status !== "stopped" && (
-						<Button
-							density="compact"
-							hierarchy="tertiary"
-							pending={action.pending}
-							onClick={() => void action.run((ctx) => use.stop({ agent: id, tree: true }, ctx))}
-						>
-							{t("stop")}
-						</Button>
-					)}
-				</header>
-				<div
-					ref={scroller}
-					className={styles.scroller}
-					data-follows-end=""
-					onScroll={(event) => {
-						const element = event.currentTarget;
-						atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight <= AT_END;
-					}}
-				>
-					<TranscriptColumn>
-						<div className={styles.rows} data-cloud-transcript={rows.length}>
-							{shown?.earlier !== undefined && (
-								<Button
+				</div>
+				<ChangesToggle
+					changes={changes.changes}
+					open={changesOpen}
+					onOpen={(open) => onPanel(open ? "changes" : undefined)}
+				/>
+				{use !== undefined && !archived && (
+					<Button
+						className={styles.toggle}
+						data-cloud-terminal-open=""
+						density="compact"
+						hierarchy="tertiary"
+						iconStart={<TerminalIcon />}
+						aria-label={t("terminal")}
+						aria-pressed={panel === "terminal"}
+						onClick={() => onPanel(panel === "terminal" ? undefined : "terminal")}
+					>
+						<span className={styles.wide}>{t("terminal")}</span>
+					</Button>
+				)}
+				{use !== undefined && archived && (
+					<Button
+						data-cloud-restore=""
+						density="compact"
+						hierarchy="secondary"
+						iconStart={<UnarchiveIcon />}
+						pending={action.pending}
+						onClick={() => void action.run((ctx) => use.restore({ agent: id }, ctx))}
+					>
+						{t("restore")}
+					</Button>
+				)}
+				{use !== undefined && (archivable || working) && (
+					<Menu.Root>
+						<Menu.Trigger
+							render={
+								<IconButton
 									density="compact"
 									hierarchy="tertiary"
-									pending={action.pending}
-									onClick={() => void loadEarlier()}
-								>
-									{t("earlier")}
-								</Button>
-							)}
-							{timeline === null && problem === "" && <Text className={styles.muted}>{t("loading")}</Text>}
-							{timeline !== null && rows.length === 0 && !busy && <Text>{t("noTranscript")}</Text>}
-							{rows.map((row) => (
-								<ChatRow key={row.key} row={row} whole={whole} />
-							))}
-							{live?.queued.map((message) => (
-								<ChatRow
-									key={`queued-${message.id}`}
-									row={{
-										kind: "message",
-										key: `queued-${message.id}`,
-										text: withoutEnvelope(message.text),
-										from: t(message.steer ? "steering" : "queued"),
-										at: undefined,
-									}}
-									pending
-									whole={whole}
+									aria-label={t("more")}
+									className={styles.more}
+									data-cloud-more=""
 								/>
-							))}
-							{busy && (
-								<div className={styles.working} data-cloud-working="">
-									<WorkingMark working />
-									{live?.retry !== undefined
-										? t("retrying", live.retry.error)
-										: t(live?.compacting ? "compacting" : "working")}
-								</div>
-							)}
-							{!busy && live?.failure !== undefined && live.failure.reason !== "aborted" && (
-								<ErrorLine text={t("runFailed", live.failure.detail ?? live.failure.reason)} />
-							)}
-							{approvals.length > 0 && <Approvals held={held} approvals={approvals} agents={held.data.agents} />}
-						</div>
-					</TranscriptColumn>
+							}
+						>
+							<MoreHorizIcon />
+						</Menu.Trigger>
+						<Menu.Portal>
+							<Menu.Positioner align="end" sideOffset={4}>
+								<Menu.Popup>
+									{archivable && (
+										<Menu.Item
+											closeOnClick
+											data-cloud-archive=""
+											icon={<ArchiveIcon />}
+											onClick={() => void archive()}
+										>
+											{t("archive")}
+										</Menu.Item>
+									)}
+									{working && (
+										<Menu.Item
+											closeOnClick
+											data-cloud-stop=""
+											icon={<StopCircleIcon />}
+											onClick={() => void action.run((ctx) => use.stop({ agent: id, tree: true }, ctx))}
+										>
+											{t("stopTree")}
+										</Menu.Item>
+									)}
+								</Menu.Popup>
+							</Menu.Positioner>
+						</Menu.Portal>
+					</Menu.Root>
+				)}
+			</TitleSpan>
+			<div className={styles.panes}>
+				<div className={styles.chat} data-cloud-chat={id}>
+					<div
+						ref={scroller}
+						className={styles.scroller}
+						data-follows-end=""
+						onScroll={(event) => {
+							const element = event.currentTarget;
+							atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight <= AT_END;
+						}}
+					>
+						<TranscriptColumn>
+							<div className={styles.rows} data-cloud-transcript={rows.length}>
+								{shown?.earlier !== undefined && (
+									<Button
+										density="compact"
+										hierarchy="tertiary"
+										pending={action.pending}
+										onClick={() => void loadEarlier()}
+									>
+										{t("earlier")}
+									</Button>
+								)}
+								{timeline === null && problem === "" && <Text className={styles.muted}>{t("loading")}</Text>}
+								{timeline !== null && rows.length === 0 && !busy && <Text>{t("noTranscript")}</Text>}
+								{rows.map((row) => (
+									<ChatRow key={row.key} row={row} whole={whole} going={busy && row === rows.at(-1)} />
+								))}
+								{live?.queued.map((message) => (
+									<ChatRow
+										key={`queued-${message.id}`}
+										row={{
+											kind: "message",
+											key: `queued-${message.id}`,
+											text: withoutEnvelope(message.text),
+											from: t(message.steer ? "steering" : "queued"),
+											at: undefined,
+										}}
+										pending
+										whole={whole}
+									/>
+								))}
+								{busy && (special || !steppedLast) && (
+									<div className={styles.working} data-cloud-working="">
+										<WorkingMark working />
+										{live?.retry !== undefined
+											? t("retrying", live.retry.error)
+											: t(live?.compacting ? "compacting" : "working")}
+									</div>
+								)}
+								{!busy && live?.failure !== undefined && live.failure.reason !== "aborted" && (
+									<ErrorLine text={t("runFailed", live.failure.detail ?? live.failure.reason)} />
+								)}
+								{approvals.length > 0 && (
+									<Approvals held={held} approvals={approvals} agents={held.data.agents} />
+								)}
+							</div>
+						</TranscriptColumn>
+					</div>
+					<TranscriptDock>
+						<ErrorLine text={action.error ?? (problem === "" ? undefined : t("reconnecting", problem))} />
+						{use !== undefined && (
+							<Composer
+								draft={`cloud/${connection}/${id}`}
+								where={where}
+								slots={NO_PARTS}
+								footer={footer}
+								placeholder={t("placeholder")}
+								send={send}
+								stop={busy ? (ctx) => use.abort({ agent: id }, ctx) : undefined}
+							/>
+						)}
+					</TranscriptDock>
 				</div>
-				<TranscriptDock>
-					<ErrorLine text={action.error ?? (problem === "" ? undefined : t("reconnecting", problem))} />
-					<ChangesBar
-						changes={changes.changes}
-						open={changesOpen}
-						onOpen={(open) => onPanel(open ? "changes" : undefined)}
+				{changesOpen && <ChangesPane read={changes} onClose={() => onPanel(undefined)} />}
+				{panel === "terminal" && use !== undefined && (
+					<TerminalPane
+						key={id}
+						address={async (ctx) => (await use.terminal({ workspace, agent: id }, ctx)).url}
+						onClose={() => onPanel(undefined)}
 					/>
-					{use !== undefined && (
-						<Composer
-							draft={`cloud/${connection}/${id}`}
-							where={{ workspace }}
-							slots={NO_PARTS}
-							placeholder={t("placeholder")}
-							send={send}
-							stop={busy ? (ctx) => use.abort({ agent: id }, ctx) : undefined}
-						/>
-					)}
-				</TranscriptDock>
+				)}
 			</div>
-			{changesOpen && <ChangesPane read={changes} onClose={() => onPanel(undefined)} />}
-			{panel === "terminal" && use !== undefined && (
-				<TerminalPane
-					key={id}
-					address={async (ctx) => (await use.terminal({ workspace, agent: id }, ctx)).url}
-					onClose={() => onPanel(undefined)}
-				/>
-			)}
 		</div>
 	);
 }

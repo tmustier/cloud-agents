@@ -11,18 +11,19 @@ approve cloud agents.
 - **The Cloud agents app** (`?app=tmustier.cloud.agents`) and an **Agents** link in the title bar of every page.
 - **The agents:** a sidebar beside the open agent on a wide window, the first screen on a phone. Agents stand under
   the agent that started them, and folding a parent keeps its children's approvals, runs and failures visible on it.
-  Refreshed every 5 s while shown.
-- **New agent:** a task, an optional name and model (the models already in use are offered).
-- **One agent:** a live chat. Answers appear as they are written, tool calls open to their arguments, output and
-  diffs, and a running command shows its latest output. Messages sent during a run queue or steer it. Stop ends the run
-  from the message box, or the agent and the agents it started from the header. Its approvals are in the chat.
-- **Changes:** a bar above the message box counts the files the agent changed in its workspace and opens their diffs,
+  Those that need you come first, then those at work, then the rest by the day they started. Search finds agents by
+  name or task, archived ones too. Refreshed every 5 s while shown.
+- **New agent:** a message box for the task, and a model (those already in use are offered, or type one).
+- **One agent:** a live chat. Answers appear as they are written. What the agent did between two answers is one
+  line that opens to its tool calls, their output and diffs; a running command shows its latest output. Messages sent during a run queue or steer it. Stop ends the run
+  from the message box, or the agent and the agents it started from the header's menu. Its approvals are in the chat.
+- **Changes:** a button in the header counts the lines the agent changed in its workspace and opens their diffs,
   beside the chat or over it on a phone. They follow the agent while it works and stay readable while its sandbox sleeps.
 - **Terminal:** a shell in the agent's sandbox, waking it if it sleeps, beside the chat or over it on a phone. It keeps
   running for 15 minutes after you leave, and shows in one window at a time. Needs Use.
 - **Archive:** hides an agent and the agents it started, once none of them is running. They wait under **Archived** at
   the end of the list; Restore, or a new message, brings them back.
-- **Approvals:** gated tool calls with their arguments, Approve or Refuse.
+- **Approvals:** gated tool calls with their arguments, Approve or Refuse; also under the box for a new agent.
 
 ## Who may do what
 

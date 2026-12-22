@@ -7,22 +7,30 @@
 }
 
 .work {
-	position: relative;
 	display: flex;
 	flex: 1;
+	flex-direction: column;
 	align-self: stretch;
 	min-block-size: 0;
 	min-inline-size: 0;
 	container: work / inline-size;
 }
 
+.panes {
+	position: relative;
+	display: flex;
+	flex: 1;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
 /* Too narrow for both: the changes cover the chat, which keeps its place. */
 @container work (inline-size < 48rem) {
-	.work[data-panel] > .chat {
+	.work[data-panel] > .panes > .chat {
 		visibility: hidden;
 	}
 
-	.work > section {
+	.panes > section {
 		position: absolute;
 		inset: 0;
 		border: 0;
@@ -40,22 +48,92 @@
 }
 
 .header {
+	--span-inset: 16px;
+
 	display: flex;
+	flex: none;
 	align-items: center;
-	gap: 8px;
-	padding: 8px 16px;
+	gap: 4px;
+	box-sizing: border-box;
+	block-size: var(--title-row-block-size, 48px);
 	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 }
 
 .title {
+	display: flex;
 	flex: 1;
+	align-items: center;
+	gap: 8px;
 	min-inline-size: 0;
+	padding-inline-end: 8px;
 }
 
-.title > * {
+.title > h1 {
+	min-inline-size: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+.parent {
+	all: unset;
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.parent:hover {
+	color: var(--semantic-color-text-primary);
+}
+
+.parent:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+}
+
+.quiet {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.toggle {
+	flex: none;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.toggle[aria-pressed="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.more {
+	color: var(--semantic-color-icon-primary);
+}
+
+.facts {
+	display: flex;
+	flex: 1;
+	justify-content: space-between;
+	gap: 12px;
+	padding-inline: 10px;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+@media (width < 48rem) {
+	.header {
+		--span-inset: 8px;
+	}
+
+	.wide {
+		display: none;
+	}
 }
 
 .scroller {
@@ -82,47 +160,71 @@
 	overflow-wrap: anywhere;
 }
 
+/* Pi's own chats set answers in the interface's typeface, at the sizes of prose. */
 .answer {
+	--semantic-typography-prose-primary-font-family: var(--semantic-typography-ui-primary-font-family);
+	--semantic-typography-prose-secondary-font-family: var(--semantic-typography-ui-secondary-font-family);
+	--semantic-typography-code-primary: var(--semantic-typography-code-secondary);
+
 	overflow-wrap: anywhere;
+}
+
+.answer :is(th, td) {
+	overflow-wrap: normal;
 }
 
 .muted,
 .label,
 .note {
-	opacity: 0.65;
+	color: var(--semantic-color-text-secondary);
 }
 
 .fold,
 .marker {
-	font-size: 0.925em;
+	font: var(--semantic-typography-ui-secondary);
 }
 
 .fold > summary {
 	display: flex;
-	align-items: baseline;
+	align-items: center;
 	gap: 8px;
+	min-block-size: 28px;
+	color: var(--semantic-color-text-secondary);
 	cursor: pointer;
 	list-style: none;
-	opacity: 0.8;
+}
+
+.fold > summary::-webkit-details-marker {
+	display: none;
 }
 
 .fold > summary:hover,
 .fold[open] > summary {
-	opacity: 1;
+	color: var(--semantic-color-text-primary);
+}
+
+.fold > summary > svg {
+	flex: none;
+	inline-size: 16px;
+	block-size: 16px;
+}
+
+.chevron {
+	transition: rotate var(--semantic-transition-movement-disclosure);
+}
+
+.fold[open] > summary > .chevron {
+	rotate: 90deg;
 }
 
 .marker > summary {
-	cursor: pointer;
+	color: var(--semantic-color-text-secondary);
 	text-align: center;
-	opacity: 0.65;
+	cursor: pointer;
 }
 
 .tool {
-	font-weight: 600;
-}
-
-.tool[data-going] {
-	animation: breathe 1.6s ease-in-out infinite;
+	font-weight: var(--semantic-font-weight-ui-selected);
 }
 
 .gist {
@@ -131,26 +233,34 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-family: ui-monospace, monospace;
-	font-size: 0.9em;
 }
 
-.note {
+.argument {
+	font: var(--semantic-typography-code-secondary);
+}
+
+.note,
+.failed {
 	flex: none;
 }
 
-.thought {
-	padding: 8px 0 0 12px;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	opacity: 0.75;
+.failed {
+	color: var(--semantic-color-text-negative);
 }
 
-.call {
+.inside {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
-	padding: 8px 0 4px 12px;
+	margin-inline-start: 7px;
+	padding: 4px 0 4px 16px;
+	border-inline-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.thought {
+	color: var(--semantic-color-text-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 
 .code {
@@ -160,9 +270,7 @@
 	overflow: auto;
 	border-radius: 8px;
 	background: color-mix(in srgb, currentcolor 6%, transparent);
-	font-family: ui-monospace, monospace;
-	font-size: 12px;
-	line-height: 1.5;
+	font: var(--semantic-typography-code-secondary);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
@@ -189,17 +297,6 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	opacity: 0.75;
-}
-
-@keyframes breathe {
-	50% {
-		opacity: 0.45;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.tool[data-going] {
-		animation: none;
-	}
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
 }
