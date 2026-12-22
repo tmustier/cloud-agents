@@ -19,6 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type {
   Context,
+  Ctx,
   Host,
   PiRoamPrincipal,
   SessionId,
@@ -28,6 +29,7 @@ import type {
 import { conversationId, inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import type { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { WorkerBusy, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import {
   HeldThings,
@@ -50,7 +52,9 @@ import { sessionMentionWorker } from "pi-roam-plugins/sessions/session-expansion
 import { serveSessionControl } from "pi-roam-plugins/sessions/session-control.ts";
 import { serveSettings } from "pi-roam-plugins/sessions/settings.ts";
 import { serveStart } from "pi-roam-plugins/sessions/start.ts";
+import { parseThinking } from "../models";
 import { formatError, isJsonObject } from "../parse";
+import { AgentThings } from "./agent-things";
 import { withFittingImages } from "./mention-images";
 
 // agent-default (not a user rule): 2026-12-22 — how long a silent connection to Pi stays open.
@@ -64,9 +68,25 @@ export type SessionSource = {
   readonly model: (provider: string, id: string) => Model<Api> | undefined;
   readonly env: () => ExecutionEnv;
   readonly onMessage: (text: string) => void;
+  /** The model chosen last for the main conversation, by Pi or by another client. */
+  readonly choice: ChoiceKeeper;
   readonly onWake: (listener: (wake: Wake) => void) => () => void;
   readonly onError: (what: string, error: unknown) => void;
 };
+
+export type Choice = { provider: string; model: string; thinking: string };
+
+export type ChoiceKeeper = {
+  /** What another client chose and Pi doesn't show yet. */
+  readonly elsewhere: () => Choice | undefined;
+  /** What Pi's own setting last was. */
+  readonly inPi: () => Choice | undefined;
+  readonly fromPi: (choice: Choice) => Promise<void>;
+  readonly onElsewhere: (listener: () => void) => () => void;
+};
+
+export const isSameChoice = (one: Choice, other: Choice | undefined): boolean =>
+  one.provider === other?.provider && one.model === other.model && one.thinking === other.thinking;
 
 export type SessionConnection = { close(): Promise<void> };
 
@@ -211,6 +231,12 @@ function contributeHarness(
   const wake = durable.wake();
   const active = self.writable(wake.active);
   const deadline = self.writable<Deadline>(deadlineOf(wake));
+  const given = self.get(AgentThings, { session }).things;
+  const changes = self.writable(0);
+  self.open(
+    async () => source.choice.onElsewhere(() => changes.set(changes.value + 1)),
+    (unsubscribe) => unsubscribe(),
+  );
   const applied = self.writable<{ settings: unknown; error?: string }>({ settings: undefined });
 
   self.open(
@@ -248,7 +274,63 @@ function contributeHarness(
     };
   };
 
-  const apply = async (known: KnownSettings, context: Context) => {
+  const choiceOf = async (chosen: ModelChoice, context: Ctx<PiRoamPrincipal>): Promise<Choice> => {
+    const { model, thinkingLevel } = await agentChange(chosen, context);
+    return {
+      provider: model?.provider ?? "",
+      model: model?.modelId ?? "",
+      thinking: thinkingLevel ?? "",
+    };
+  };
+
+  /** Pi's name for `choice`, if it offers that model through the same provider. */
+  const offeredInPi = async (choice: Choice, context: Ctx<PiRoamPrincipal>) => {
+    const rows = (await models.list?.({}, context)) ?? [];
+    const thinking = parseThinking(choice.thinking);
+    for (const { provider, models: offered } of rows) {
+      const found = offered.find(({ model }) => model === choice.model);
+      if (found !== undefined && thinking !== undefined) {
+        const chosen: ModelChoice = { provider, model: found.model, thinking };
+        if ((await choiceOf(chosen, context)).provider === choice.provider) {
+          return chosen;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const showInPi = async (choice: Choice, main: ConversationKey, context: Ctx<PiRoamPrincipal>) => {
+    const { rows } = await until(given, (now) => now !== undefined, context);
+    const thing = rows.find((row) => row.kind === AgentKind.name && row.depth === 0)?.thing;
+    const chosen = await offeredInPi(choice, context);
+    if (thing !== undefined && chosen !== undefined) {
+      const agent = await context.get(AgentKind.contract, { workspace: session, thing });
+      await until(agent.state, (state) => state.kind !== "loading", context);
+      await agent.setModel?.({ conversation: main, model: chosen }, context);
+    }
+  };
+
+  /** Whether another client chose the main conversation's model since Pi last did, which Pi is then told. */
+  const chosenElsewhere = async (known: KnownSettings, context: Ctx<PiRoamPrincipal>) => {
+    const own = known.conversations.get(known.main)?.model ?? known.model;
+    if (own === null) {
+      return false;
+    }
+    const inPi = await choiceOf(own, context);
+    const elsewhere = source.choice.elsewhere();
+    if (
+      elsewhere === undefined ||
+      isSameChoice(inPi, elsewhere) ||
+      !isSameChoice(inPi, source.choice.inPi())
+    ) {
+      await source.choice.fromPi(inPi);
+      return false;
+    }
+    await showInPi(elsewhere, known.main, context);
+    return true;
+  };
+
+  const apply = async (known: KnownSettings, context: Ctx<PiRoamPrincipal>) => {
     const choices = new Map<ConversationKey, ModelChoice>();
     if (known.model !== null) {
       choices.set(known.main, known.model);
@@ -257,6 +339,9 @@ function contributeHarness(
       if (own.model !== null && own.model !== undefined) {
         choices.set(key, own.model);
       }
+    }
+    if (await chosenElsewhere(known, context)) {
+      choices.delete(known.main);
     }
     const changes = await Promise.all(
       [...choices].map(
@@ -272,8 +357,8 @@ function contributeHarness(
     }, context);
   };
 
-  self.on(settings, async ({ value }, context) => {
-    const known = knownOf(value);
+  const follow = async (value: unknown, context: Ctx<PiRoamPrincipal>) => {
+    const known = knownOf(settings.value);
     if (known === undefined) {
       return;
     }
@@ -285,7 +370,12 @@ function contributeHarness(
       source.onError("pi session settings", error);
       applied.set({ settings: value, error: formatError(error) });
     }
-  });
+  };
+  self.on(settings, ({ value }, context) => follow(value, context));
+  self.on(
+    self.derive([changes, settings], ([count]) => count),
+    (_change, context) => follow(settings.value, context),
+  );
 
   const ready = async (context: Context): Promise<KnownSettings> => {
     const latest = await until(

@@ -54,7 +54,7 @@ import { imageBlock } from "./message-images";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelProviders } from "./models";
 import { formatError, isJsonObject } from "./parse";
 import { PI_SENDERS, withoutSender } from "./pi-session/input";
-import type { SessionConnection } from "./pi-session/session-host";
+import type { Choice, SessionConnection } from "./pi-session/session-host";
 import {
   deriveAgentRunState,
   deriveChildRequestId,
@@ -239,6 +239,7 @@ export class Agent extends DurableObject<Env> {
   readonly #wakeListeners = new Set<(wake: Wake) => void>();
   readonly #models = createModels({ credentials: this.#credentials() });
   #piSession: SessionConnection | undefined;
+  #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
   #runnerTarget: RunnerTarget | undefined;
 
@@ -1173,10 +1174,25 @@ export class Agent extends DurableObject<Env> {
       ...(change.thinking !== undefined && { thinkingLevel: change.thinking }),
     };
     await pi.commit((tx) => configure(tx, ROOT_CONVERSATION_ID, agent), BACKGROUND_CONTEXT);
+    if (change.model !== undefined) {
+      await this.#recordModel(change.model);
+    }
+    if (this.ctx.storage.kv.get<boolean>("piSession") === true) {
+      const conversation = await pi.root(BACKGROUND_CONTEXT);
+      const { model, thinkingLevel } = await conversation.agent(BACKGROUND_CONTEXT);
+      if (model !== undefined) {
+        const choice = { provider: model.provider, model: model.modelId, thinking: thinkingLevel };
+        this.ctx.storage.kv.put<Choice>("choiceElsewhere", choice);
+        this.#tellPiChoice?.();
+      }
+    }
+  }
+
+  async #recordModel(model: string): Promise<void> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
-    if (change.model !== undefined && record !== undefined) {
-      await this.ctx.storage.put("record", { ...record, model: change.model });
-      await this.#controlFor(record.owner).setAgentModel(record.owner, record.id, change.model);
+    if (record !== undefined && record.model !== model) {
+      await this.ctx.storage.put("record", { ...record, model });
+      await this.#controlFor(record.owner).setAgentModel(record.owner, record.id, model);
     }
   }
 
@@ -1299,6 +1315,23 @@ export class Agent extends DurableObject<Env> {
       onMessage: (text) => {
         this.ctx.waitUntil(this.#nameFromMessage(text));
         this.sync.trigger();
+      },
+      choice: {
+        elsewhere: () => this.ctx.storage.kv.get<Choice>("choiceElsewhere"),
+        inPi: () => this.ctx.storage.kv.get<Choice>("choiceInPi"),
+        fromPi: async (choice) => {
+          this.ctx.storage.kv.put("choiceInPi", choice);
+          this.ctx.storage.kv.delete("choiceElsewhere");
+          await this.#recordModel(`${choice.provider}/${choice.model}`);
+        },
+        onElsewhere: (listener) => {
+          this.#tellPiChoice = listener;
+          return () => {
+            if (this.#tellPiChoice === listener) {
+              this.#tellPiChoice = undefined;
+            }
+          };
+        },
       },
       onWake: (listener) => {
         this.#wakeListeners.add(listener);
