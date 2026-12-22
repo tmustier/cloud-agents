@@ -48,6 +48,7 @@ import {
   providerWithImages,
   readImagesSafely,
   SqlImageStore,
+  withImageData,
   withStoredImages,
 } from "./images";
 import { imageBlock } from "./message-images";
@@ -1344,6 +1345,7 @@ export class Agent extends DurableObject<Env> {
       hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
       model: (provider, id) => this.#models.getModel(provider, id),
       env: () => this.#executionEnv(),
+      withImageData: (entry) => withImageData(entry, new SqlImageStore(this.ctx.storage)),
       onMessage: (text) => {
         this.ctx.waitUntil(this.#nameFromMessage(text));
         this.sync.trigger();

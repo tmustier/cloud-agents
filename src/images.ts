@@ -492,6 +492,25 @@ export function imageBytes(image: ImageContent, store: ImageStore): Uint8Array<A
   return new Uint8Array(Buffer.from(data, "base64"));
 }
 
+/** `entry` with the data of its stored images, each read from `store` only when asked for: together they may not fit. */
+export function withImageData<E extends Pick<EntryRecord, "model">>(
+  entry: E,
+  store: ImageStore,
+): E {
+  const whole = <T extends Content>(block: T): T => {
+    const ref = block.type === "image" ? parseRef(block.data) : undefined;
+    return ref === undefined
+      ? block
+      : Object.defineProperty({ ...block }, "data", {
+          get: () => [...store.read(ref.id)].join(""),
+        });
+  };
+  const model = entry.model?.map((message) =>
+    holdsBlocks(message) ? { ...message, content: message.content.map(whole) } : message,
+  );
+  return model === undefined ? entry : { ...entry, model };
+}
+
 /** The images a person put in an entry, in the order its timeline counts them. */
 export function imagesOf(entry: EntryRecord): Array<ImageContent> {
   return (entry.model ?? []).flatMap((message) => {

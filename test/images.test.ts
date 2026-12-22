@@ -32,6 +32,7 @@ import {
   providerWithImages,
   readImagesSafely,
   requestLimits,
+  withImageData,
   withStoredImages,
 } from "../src/images.ts";
 import type { ImageStore } from "../src/images.ts";
@@ -387,5 +388,25 @@ describe("readImagesSafely", () => {
     expect(seen[1]).toMatch(/2064x1116.*Crop it into overlapping parts/);
     expect(seen[2]).toContain('"type":"image"');
     expect(seen[2]).not.toContain("Crop it");
+  });
+});
+
+describe("withImageData", () => {
+  it("reads only the stored image that is asked for", () => {
+    const store = new MapStore();
+    store.save("00000000000000aa", "AAAA");
+    store.save("00000000000000bb", "BBBB");
+    const read = vi.spyOn(store, "read");
+    const content = ["aa", "bb"].map((end) => ({
+      type: "image" as const,
+      mimeType: "image/png",
+      data: `stored:00000000000000${end}:4`,
+    }));
+    const entry = { model: [{ role: "user" as const, content, timestamp: 0 }] };
+    const block = withImageData(entry, store).model?.[0]?.content[1];
+    expect(read).not.toHaveBeenCalled();
+    const data = typeof block === "object" && block.type === "image" ? block.data : undefined;
+    expect(data).toBe("BBBB");
+    expect(read.mock.calls).toEqual([["00000000000000bb"]]);
   });
 });

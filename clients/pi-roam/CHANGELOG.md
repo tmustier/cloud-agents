@@ -10,6 +10,7 @@
 
 - Pi shows the model an agent was switched to elsewhere. Whoever chose last wins.
 - A file attached to the first message of a new cloud session uploads.
+- Pictures in a cloud session show. Before, Pi could not load them.
 - A message sent from the web page, the CLI or Slack no longer shows as from "Someone".
 
 ## 0.10.1

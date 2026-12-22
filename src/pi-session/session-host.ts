@@ -1,5 +1,5 @@
 import { configure } from "@earendil-works/pi-durable";
-import type { AgentChange, Harness, Wake } from "@earendil-works/pi-durable";
+import type { AgentChange, EntryRecord, Harness, Wake } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { imageLimits } from "@earendil-works/pi-durable/tools";
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -55,6 +55,7 @@ import { serveStart } from "pi-roam-plugins/sessions/start.ts";
 import { parseThinking } from "../models";
 import { formatError, isJsonObject } from "../parse";
 import { AgentThings } from "./agent-things";
+import { withPictures } from "./pictures";
 import { withFittingImages } from "./mention-images";
 
 // agent-default (not a user rule): 2026-12-22 — how long a silent connection to Pi stays open.
@@ -67,6 +68,8 @@ export type SessionSource = {
   readonly hasProvider: (provider: string) => boolean;
   readonly model: (provider: string, id: string) => Model<Api> | undefined;
   readonly env: () => ExecutionEnv;
+  /** An entry with the image data its transcript only refers to. */
+  readonly withImageData: (entry: EntryRecord) => EntryRecord;
   readonly onMessage: (text: string) => void;
   /** The model chosen last for the main conversation, by Pi or by another client. */
   readonly choice: ChoiceKeeper;
@@ -393,7 +396,7 @@ function contributeHarness(
   };
 
   self.contribute(SessionHarness, {
-    durable,
+    durable: withPictures(durable, source.withImageData),
     closing: false,
     active,
     deadline,
