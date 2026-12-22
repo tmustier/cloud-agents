@@ -127,7 +127,7 @@ npm test                                        # fast unit tests (Vitest via Vi
 npm run test:e2e                                # deploys a disposable test Worker, runs real agents, deletes it
 ```
 
-The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.json` and the GitHub token from `gh auth token`. Set `LINEAR_API_KEY` to include the Linear connector test; without it that test is skipped. It deletes the test Worker and its sandbox images afterwards.
+The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.json`, renewing it there when it is about to expire, and the GitHub token from `gh auth token`. Set `LINEAR_API_KEY` to include the Linear connector test; without it that test is skipped. It deletes the test Worker and its sandbox images afterwards.
 
 ## Pi Roam client
 

@@ -1,9 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { openAuthenticatedWebSocket } from "../cli/runner.ts";
@@ -62,13 +63,41 @@ function resolveCloudflareToken(): string {
   return parsed["token"];
 }
 
-function readAnthropicTrialCredential(): JsonObject {
+/**
+ * Anthropic replaces the refresh token on every refresh, so a test Worker that refreshed this login
+ * would take the only valid token with it when deleted. Refresh here, and never upload the token.
+ */
+async function anthropicTestCredential(): Promise<JsonObject> {
   const path = join(homedir(), ".config", "cloud-agents", "trial-auth.json");
   const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-  if (!isJsonObject(parsed) || !isJsonObject(parsed["anthropic"])) {
-    throw new Error(`Missing anthropic credential in ${path}`);
+  const saved = isJsonObject(parsed) ? parsed["anthropic"] : undefined;
+  if (
+    !isJsonObject(parsed) ||
+    !isJsonObject(saved) ||
+    typeof saved["access"] !== "string" ||
+    typeof saved["refresh"] !== "string" ||
+    typeof saved["expires"] !== "number"
+  ) {
+    throw new Error(`Missing anthropic OAuth credential in ${path}`);
   }
-  return parsed["anthropic"];
+  let { access, expires } = saved;
+  // agent-default (not a user rule): 2026-12-22 — a full run takes about 7 minutes.
+  if (expires < Date.now() + 60 * 60_000) {
+    const oauth = anthropicProvider().auth.oauth;
+    if (oauth === undefined) {
+      throw new Error("pi-ai's Anthropic provider has no OAuth support");
+    }
+    const refreshed = await oauth.refresh(
+      { type: "oauth", access, refresh: saved["refresh"], expires },
+      AbortSignal.timeout(30_000),
+    );
+    writeFileSync(`${path}.tmp`, JSON.stringify({ ...parsed, anthropic: refreshed }, null, 2), {
+      mode: 0o600,
+    });
+    renameSync(`${path}.tmp`, path);
+    ({ access, expires } = refreshed);
+  }
+  return { type: "oauth", access, refresh: "kept-by-the-test", expires };
 }
 
 function readLocalKey(command: string, args: Array<string>): string {
@@ -223,7 +252,7 @@ describe("ephemeral deployment e2e", () => {
     await waitUntilStatus(`${workerUrl}/agents`, 401);
 
     // Every agent test needs these, so upload them once rather than inside the first test.
-    const anthropic = readAnthropicTrialCredential();
+    const anthropic = await anthropicTestCredential();
     const github = readLocalKey("gh", ["auth", "token"]);
     expect((await api("PUT", "/credentials/anthropic", anthropic)).status).toBe(200);
     expect((await api("PUT", "/credentials/github", { type: "api_key", key: github })).status).toBe(
