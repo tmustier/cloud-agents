@@ -2,7 +2,6 @@ import { DurableObject, exports } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import type { AssistantMessage, CredentialStore } from "@earendil-works/pi-ai";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import {
@@ -31,6 +30,7 @@ import { PiHarness } from "agents/harness/pi";
 import type { PiSubmitOptions } from "agents/harness/pi";
 import { Lifecycle, LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
+import { anthropicProviderWithOpus56 } from "./anthropic-models";
 import { Approval, approvalExtension } from "./approvals";
 import { controlNameForOwner } from "./auth";
 import { ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
@@ -274,7 +274,7 @@ export class Agent extends DurableObject<Env> {
           }),
         );
         const models = createModels({ credentials: this.#credentials() });
-        models.setProvider(anthropicProvider());
+        models.setProvider(anthropicProviderWithOpus56());
         models.setProvider(openrouterProvider());
         models.setProvider(opencodeGoProvider());
         const instrumented = instrument({
