@@ -118,7 +118,7 @@ export class RunnerTarget {
 
   #disconnect(): void {
     clearTimeout(this.#idle);
-    this.#current?.connection.close();
+    void this.#current?.connection.close();
     this.#current = undefined;
     this.#active = 0;
   }

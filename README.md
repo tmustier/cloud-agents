@@ -83,7 +83,7 @@ The cloud agents need their own Anthropic sign-in. Anthropic refresh tokens rota
 
 ```sh
 cd ~/.config/cloud-agents
-npx @earendil-works/pi-ai@1.8.0 login anthropic     # choose "Copy code login"; writes ./auth.json
+npx @earendil-works/pi-ai@1.11.0 login anthropic     # choose "Copy code login"; writes ./auth.json
 node ~/projects/cloud-agents/cli/cloud-agents.ts creds push anthropic
 node ~/projects/cloud-agents/cli/cloud-agents.ts creds github    # from `gh auth token`
 node ~/projects/cloud-agents/cli/cloud-agents.ts creds           # lists providers, never secrets

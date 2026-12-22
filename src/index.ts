@@ -420,7 +420,8 @@ export default {
           }
         }
         if (request.method === "POST" && action === "abort") {
-          return json({ aborted: await agent.abort() });
+          await agent.abort();
+          return json({ aborted: true });
         }
         if (request.method === "POST" && action === "stop") {
           const body = await readOptionalJsonObject(request);

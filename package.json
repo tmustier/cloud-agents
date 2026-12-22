@@ -19,14 +19,14 @@
     "test:e2e": "E2E=1 vp test run --test-timeout=900000 --hook-timeout=900000"
   },
   "dependencies": {
-    "@earendil-works/chord": "^1.8.0",
-    "@earendil-works/pi-ai": "^1.8.0",
-    "@earendil-works/pi-durable": "^1.8.0",
-    "@earendil-works/pi-env": "^1.8.0",
-    "@earendil-works/pi-schema": "^1.8.0",
-    "@earendil-works/pi-telemetry": "^1.8.0",
+    "@earendil-works/chord": "^1.11.0",
+    "@earendil-works/pi-ai": "^1.11.0",
+    "@earendil-works/pi-durable": "^1.11.0",
+    "@earendil-works/pi-env": "^1.11.0",
+    "@earendil-works/pi-schema": "^1.11.0",
+    "@earendil-works/pi-telemetry": "^1.11.0",
     "@modelcontextprotocol/client": "^2.4.0",
-    "agents": "^0.35.1"
+    "agents": "^0.38.0"
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.2.0",
