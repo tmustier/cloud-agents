@@ -18,6 +18,8 @@ approve cloud agents.
   from the message box, or the agent and the agents it started from the header. Its approvals are in the chat.
 - **Changes:** a bar above the message box counts the files the agent changed in its workspace and opens their diffs,
   beside the chat or over it on a phone. They follow the agent while it works and stay readable while its sandbox sleeps.
+- **Terminal:** a shell in the agent's sandbox, waking it if it sleeps, beside the chat or over it on a phone. It keeps
+  running for 15 minutes after you leave, and shows in one window at a time. Needs Use.
 - **Archive:** hides an agent and the agents it started, once none of them is running. They wait under **Archived** at
   the end of the list; Restore, or a new message, brings them back.
 - **Approvals:** gated tool calls with their arguments, Approve or Refuse.

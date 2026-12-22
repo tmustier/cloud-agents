@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { openAuthenticatedWebSocket } from "../cli/runner.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
@@ -578,6 +579,72 @@ describe("ephemeral deployment e2e", () => {
     const resumed = await waitOp(followUp.json["operationId"]);
     expect(resumed.status).toBe("done");
     expect(resumed.text?.includes(marker)).toBe(true);
+  });
+
+  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async () => {
+    const started = await api("POST", "/agents", {
+      name: "terminal-e2e",
+      model: "anthropic/claude-sonnet-5-5",
+      task: "Reply with ok. Use no tools.",
+    });
+    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
+    }
+    const agentId = started.json["id"];
+    createdWorkspaceKeys.push(`workspaces/${OWNER}/${agentId}/workspace.tar.zst`);
+    expect((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
+
+    const connect = () => {
+      const socket = openAuthenticatedWebSocket(
+        `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/terminal?cols=100&rows=30`,
+        apiToken,
+      );
+      socket.binaryType = "arraybuffer";
+      let seen = "";
+      let closed: number | undefined;
+      socket.addEventListener("message", (event) => {
+        seen +=
+          typeof event.data === "string"
+            ? event.data
+            : // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
+              new TextDecoder().decode(event.data as ArrayBuffer);
+      });
+      socket.addEventListener("close", (event) => {
+        closed = event.code;
+      });
+      return {
+        type: (text: string) => socket.send(new TextEncoder().encode(text)),
+        see: (text: string) =>
+          expect.poll(() => seen, { timeout: 120_000, interval: 200 }).toContain(text),
+        close: () => socket.close(),
+        closed: () => expect.poll(() => closed, { timeout: 60_000 }),
+      };
+    };
+
+    const first = connect();
+    await first.see('{"type":"live"}');
+    first.type("stty size; tty; X=kept$((40+2)); echo typed > /workspace/typed.txt; pwd\r");
+    await first.see("30 100");
+    await first.see("/dev/pts/");
+    await first.see("/workspace");
+    first.close();
+    // Longer than an idle Durable Object stays in memory by itself.
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 150_000);
+    });
+    const second = connect();
+    await second.see("30 100");
+    await second.see('{"type":"live"}');
+    second.type("echo again-$X; exit 3\r");
+    await second.see("again-kept42");
+    await second.see('{"type":"exit","code":3}');
+    await second.closed().toBe(4000);
+
+    expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
+    expect((await api("GET", `/agents/${agentId}/changes`)).json).toMatchObject({
+      state: "saved",
+      repos: [{ path: "", files: [{ path: "typed.txt", status: "added" }] }],
+    });
   });
 
   it("verifies signed Slack Events API and interaction webhooks idempotently", async () => {

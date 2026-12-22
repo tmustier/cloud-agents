@@ -260,7 +260,7 @@ async function connectOnce(input: {
   });
 }
 
-function openAuthenticatedWebSocket(url: string, token: string): WebSocket {
+export function openAuthenticatedWebSocket(url: string, token: string): WebSocket {
   const init = {
     headers: { authorization: `Bearer ${token}` },
   };

@@ -114,8 +114,8 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 				connection={thing}
 				workspace={workspace}
 				onBack={back}
-				changesOpen={screen.changes === true}
-				onChanges={(changes) => route.go({ kind: "agent", id: screen.id, changes })}
+				panel={screen.panel}
+				onPanel={(panel) => route.go({ kind: "agent", id: screen.id, ...(panel === undefined ? {} : { panel }) })}
 				onBusy={setLive}
 				onArchived={leaveArchived}
 			/>

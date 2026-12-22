@@ -1,3 +1,9 @@
+## [0.6.0]
+
+### Added
+
+- A terminal in an agent's sandbox, beside its chat.
+
 ## [0.5.0]
 
 ### Added

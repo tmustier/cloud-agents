@@ -59,7 +59,10 @@ export const CloudApp = cloudPlugin.app("agents");
 export type Screen =
 	| { readonly kind: "list" }
 	| { readonly kind: "new" }
-	| { readonly kind: "agent"; readonly id: string; readonly changes?: boolean };
+	| { readonly kind: "agent"; readonly id: string; readonly panel?: Panel };
+
+/** What shows beside an agent's chat. */
+export type Panel = "changes" | "terminal";
 
 export const screenRoute: RouteShape<Screen> = {
 	parse: (segments) => {
@@ -67,8 +70,8 @@ export const screenRoute: RouteShape<Screen> = {
 		if (first === undefined) return { value: { kind: "list" }, inner: [] };
 		if (first === "new") return { value: { kind: "new" }, inner: segments.slice(1) };
 		if (first === "a" && second !== undefined && /^[\w-]{1,100}$/.test(second)) {
-			return rest[0] === "changes"
-				? { value: { kind: "agent", id: second, changes: true }, inner: rest.slice(1) }
+			return rest[0] === "changes" || rest[0] === "terminal"
+				? { value: { kind: "agent", id: second, panel: rest[0] }, inner: rest.slice(1) }
 				: { value: { kind: "agent", id: second }, inner: rest };
 		}
 		return undefined;
@@ -76,7 +79,7 @@ export const screenRoute: RouteShape<Screen> = {
 	format: (screen) => {
 		if (screen.kind === "list") return [];
 		if (screen.kind === "new") return ["new"];
-		return screen.changes === true ? ["a", screen.id, "changes"] : ["a", screen.id];
+		return screen.panel === undefined ? ["a", screen.id] : ["a", screen.id, screen.panel];
 	},
 };
 
@@ -101,6 +104,8 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		archive: method(AgentArg),
 		restore: method(AgentArg),
 		stop: method(obj({ agent: str({ max: 100 }), tree: bool() })),
+		/** Where this person's page attaches to an agent's terminal, once within a minute. */
+		terminal: method(obj({ workspace: WorkspaceId, agent: str({ max: 100 }) }), obj({ url: str() })),
 		decide: method(obj({ key: str({ max: 200 }), allow: bool(), reason: opt(str({ max: 2000 })) })),
 		configure: method(obj({ url: str({ max: 500 }), token: str({ max: 4000 }) })),
 		importFromCli: method(),
@@ -113,7 +118,7 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		},
 		use: {
 			label: messages.message("tickUse"),
-			gives: ["read", "start", "send", "abort", "stop", "archive", "restore", "decide"],
+			gives: ["read", "start", "send", "abort", "stop", "archive", "restore", "decide", "terminal"],
 			atLeast: participant,
 		},
 		setup: {

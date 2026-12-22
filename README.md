@@ -107,6 +107,12 @@ cloud-agents egress                               # inspect allowed/blocked sand
 
 `cloud-agents diff <id>` (`GET /agents/:id/changes`) shows what an agent changed in `/workspace`. For each Git repository that is everything since the agent's first own commit, together with uncommitted and untracked files, so it still shows work the agent has pushed. Files outside any repository are listed too. The changes are recorded after every run and whenever the sandbox stops, so reading them never wakes a sandbox; a running sandbox is read directly. Long diffs are left out, and work outside `/workspace` or on a runner is not covered.
 
+## Terminal
+
+`cloud-agents shell <id>` opens a shell in the agent's sandbox, waking it if it sleeps. The shell is the same machine and files the agent works with, and the agent can keep working beside it. It outlives a lost connection by 15 minutes, shows one viewer at a time (the newest), and what it changes in `/workspace` is saved when you leave. Agents on a runner have none: open a terminal on that machine.
+
+`GET /agents/:id/terminal?cols=80&rows=24` is the WebSocket behind it; `src/terminal.ts` describes its messages.
+
 ## Archive
 
 `cloud-agents archive <id>` (`POST /agents/:id/archive`) hides an agent and the agents it started. Nothing is deleted. It is refused while one of them is running or waiting for an approval. A new message brings that agent back by itself, and `cloud-agents restore <id>` brings the whole group back. `cloud-agents ls --all` (`GET /agents?all=1`) includes archived agents.

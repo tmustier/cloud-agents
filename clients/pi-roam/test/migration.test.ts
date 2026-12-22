@@ -70,6 +70,7 @@ const oldServer = defineFacet((host) => {
 					return null;
 				},
 				start: async () => "",
+				terminal: async () => ({ url: "" }),
 				send: none,
 				abort: none,
 				archive: none,

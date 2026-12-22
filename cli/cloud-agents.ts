@@ -9,6 +9,7 @@ import type { JsonValue } from "../src/parse.ts";
 import { formatFleetTree } from "../src/protocol.ts";
 import type { AgentRecord, AgentRunState } from "../src/protocol.ts";
 import { runOutboundRunner } from "./runner.ts";
+import { runShell } from "./shell.ts";
 
 const CONFIG_DIR = join(homedir(), ".config", "cloud-agents");
 const CONFIG = join(CONFIG_DIR, "config.json");
@@ -79,6 +80,7 @@ const USAGE = `cloud-agents <command>
   status <id>                   Busy state, sandbox, failures and spend
   log <id>                      The transcript
   diff <id>                     What the agent changed in its workspace; never wakes its sandbox
+  shell <id>                    Open a terminal in the agent's sandbox, waking it
   send [--steer] [--wait] <id> <text...>
                                 Message an agent (steer joins the current run)
   wait <id> <operationId>       Wait for one operation to settle
@@ -476,6 +478,11 @@ async function main(argv: Array<string>): Promise<void> {
       for (const line of await apiArray("GET", `/agents/${need(rest[0])}/transcript`)) {
         console.log(`\n[${String(line["role"])}]\n${String(line["text"])}`);
       }
+      return;
+    }
+    case "shell": {
+      const { url, token } = loadConfig();
+      process.exitCode = await runShell(url, token, need(rest[0]));
       return;
     }
     case "diff": {

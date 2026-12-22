@@ -354,6 +354,16 @@ export default {
             headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
           });
         }
+        if (request.method === "GET" && action === "terminal") {
+          if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+            return json({ error: "websocket upgrade required" }, 426);
+          }
+          return await agent.fetch(
+            new Request(`https://agent.internal/terminal${url.search}`, {
+              headers: { upgrade: "websocket" },
+            }),
+          );
+        }
         if (request.method === "GET" && action === "changes") {
           return json(await agent.changes());
         }

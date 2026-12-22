@@ -12,10 +12,12 @@ import {
 	str,
 } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { apiOf, piVault, TokenRef, type TokenVault, Url } from "./connection.ts";
 import { AgentRow, ApprovalRow, ConnectionKind } from "./contract.ts";
 import { serveAgentFeed } from "./feed.ts";
 import { cloudPlugin } from "./plugin.ts";
+import { serveTerminals, terminalPath } from "./terminal-relay.ts";
 import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
@@ -35,6 +37,7 @@ const CLI_CONFIG = join(homedir(), ".config", "cloud-agents", "config.json");
 export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault = piVault) {
 	return defineFacet((host) => {
 		serveAgentFeed(host, fetchImpl, vault);
+		serveTerminals(host, vault);
 		thingServer(host, ConnectionKind, {
 			values: [Url, TokenRef, Snapshot],
 			implement: ({ thing, self }) => {
@@ -98,6 +101,16 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					archive: ({ agent }, ctx) => change(ctx, (api) => api.archive(agent)),
 					restore: ({ agent }, ctx) => change(ctx, (api) => api.restore(agent)),
 					decide: ({ key, allow, reason }, ctx) => change(ctx, (api) => api.decide(key, allow, reason)),
+					terminal: async ({ workspace, agent }, ctx) => {
+						const principal = ctx.principal;
+						if (principal?.kind !== "person" || principal.signIn === undefined) {
+							throw new Error("A terminal opens only in a signed-in browser.");
+						}
+						const signIns = await ctx.get(SignIns, {});
+						return signIns
+							.urlToken({ signIn: principal.signIn, path: terminalPath(workspace, thing, agent) }, ctx)
+							.finally(() => signIns.release());
+					},
 					configure: (args, ctx) => configure(args, ctx),
 					importFromCli: async (ctx) => {
 						const config = JSON.parse(await readFile(CLI_CONFIG, "utf8")) as { url?: unknown; token?: unknown };

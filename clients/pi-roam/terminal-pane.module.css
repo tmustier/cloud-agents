@@ -1,0 +1,32 @@
+.frame {
+	display: flex;
+	flex: 1;
+	min-block-size: 0;
+	padding: 8px 4px 8px 12px;
+	overflow: hidden;
+}
+
+.frame[data-dim] {
+	opacity: 0.6;
+}
+
+.screen {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+}
+
+/* Keys a phone's keyboard lacks. */
+.keys {
+	display: none;
+	gap: 4px;
+	padding: 6px 8px;
+	overflow-x: auto;
+	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+@media (pointer: coarse) {
+	.keys {
+		display: flex;
+	}
+}

@@ -18,7 +18,7 @@
 
 /* Too narrow for both: the changes cover the chat, which keeps its place. */
 @container work (inline-size < 48rem) {
-	.work[data-changes="true"] > .chat {
+	.work[data-panel] > .chat {
 		visibility: hidden;
 	}
 

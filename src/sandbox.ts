@@ -12,6 +12,7 @@ import { parseWorkspaceChanges } from "./changes";
 import type { WorkspaceChanges } from "./changes";
 import type { EgressProps } from "./egress";
 import { formatError } from "./parse";
+import { SandboxTerminal } from "./terminal";
 
 export const SANDBOX_CWD = "/workspace";
 // agent-default (not a user rule): 2026-12-08 — keep an idle sandbox alive this long after its agent goes quiet.
@@ -22,6 +23,7 @@ const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 const INSTANCE = "standard-2";
 const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 const READY = "/run/sandbox-ready";
+const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
 
 /** Hosts whose HTTPS the Worker intercepts to inject credentials without exposing tokens inside the sandbox. */
 export const CREDENTIAL_HOSTS: ReadonlyArray<string> = ["github.com", "api.github.com"];
@@ -37,6 +39,17 @@ export type WorkspaceSnapshotRecord = {
 
 // agent-default (not a user rule): 2026-12-21 — longest to look for changes in the workspace.
 const CHANGES_TIMEOUT_S = 15;
+
+const SHELL_ENV = {
+  HOME: "/root",
+  LANG: "C.UTF-8",
+  NODE_EXTRA_CA_CERTS: CA,
+  SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt",
+  REQUESTS_CA_BUNDLE: "/etc/ssl/certs/ca-certificates.crt",
+  // gh refuses to send authenticated API requests without a token; Egress replaces this placeholder.
+  GH_TOKEN: "added-by-egress",
+  GIT_TERMINAL_PROMPT: "0",
+};
 
 const KB_OBJECT = "kb-store.tar.zst";
 
@@ -82,6 +95,7 @@ export class Sandbox {
   readonly #saveWorkspaceRecord: (record: WorkspaceSnapshotRecord) => Promise<void>;
   readonly #saveChanges: (changes: WorkspaceChanges) => Promise<void>;
   readonly #loadAllowedDomains: () => Promise<ReadonlyArray<string> | undefined>;
+  readonly terminal: SandboxTerminal;
   #epoch = 0;
   #starting: Promise<void> | undefined;
   #saving: Promise<WorkspaceSnapshotRecord | undefined> | undefined;
@@ -102,6 +116,7 @@ export class Sandbox {
     saveWorkspaceRecord: (record: WorkspaceSnapshotRecord) => Promise<void>;
     saveChanges: (changes: WorkspaceChanges) => Promise<void>;
     loadAllowedDomains?: () => Promise<ReadonlyArray<string> | undefined>;
+    keepAlive: () => Promise<void>;
   }) {
     this.#container = options.container;
     this.#kb = options.kb;
@@ -114,6 +129,28 @@ export class Sandbox {
     this.#saveWorkspaceRecord = options.saveWorkspaceRecord;
     this.#saveChanges = options.saveChanges;
     this.#loadAllowedDomains = options.loadAllowedDomains ?? (async () => undefined);
+    this.terminal = new SandboxTerminal({
+      open: async (size) => {
+        await this.#start(this.#epoch);
+        return this.#container.exec(["sh", "-c", `${AWAIT_READY}; exec bash`], {
+          pty: size,
+          cwd: SANDBOX_CWD,
+          env: { ...SHELL_ENV, TERM: "xterm-256color", COLORTERM: "truecolor" },
+        });
+      },
+      onInput: () => {
+        this.#dirty = true;
+      },
+      onQuiet: async () => {
+        if (this.#dirty) {
+          await this.saveWorkspace().catch((error: unknown) => {
+            // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+            console.log(JSON.stringify({ event: "save_failed", error: formatError(error) }));
+          });
+        }
+      },
+      keepAlive: options.keepAlive,
+    });
   }
 
   get running(): boolean {
@@ -149,16 +186,7 @@ export class Sandbox {
         connection,
         id: `sandbox:${this.#id}`,
         cwd: SANDBOX_CWD,
-        shellEnv: {
-          HOME: "/root",
-          LANG: "C.UTF-8",
-          NODE_EXTRA_CA_CERTS: CA,
-          SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt",
-          REQUESTS_CA_BUNDLE: "/etc/ssl/certs/ca-certificates.crt",
-          // gh refuses to send authenticated API requests without a token; Egress replaces this placeholder.
-          GH_TOKEN: "added-by-egress",
-          GIT_TERMINAL_PROMPT: "0",
-        },
+        shellEnv: SHELL_ENV,
       });
       this.#current = { gen, connection, env };
       this.#active = 0;
@@ -220,6 +248,7 @@ export class Sandbox {
       await this.saveWorkspace().catch(() => {});
     }
     this.#epoch++;
+    this.terminal.end();
     this.#disconnect();
     // Wait for any in-flight start to observe the bumped epoch before destroying so a container cannot leak after stop.
     if (this.#starting !== undefined) {
@@ -428,7 +457,7 @@ export class Sandbox {
 
   async #open(epoch: number, token: string, events: TransportEvents): Promise<Transport> {
     await this.#start(epoch);
-    const serve = `while [ ! -e ${READY} ]; do sleep 0.2; done; exec /usr/local/bin/pi-env serve --token ${token}`;
+    const serve = `${AWAIT_READY}; exec /usr/local/bin/pi-env serve --token ${token}`;
     const process = await this.#container.exec(["sh", "-c", serve], {
       stdin: "pipe",
       cwd: SANDBOX_CWD,

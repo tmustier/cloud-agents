@@ -28,7 +28,7 @@ it("numbers a patch's lines on both sides and keeps lines that look like file he
 });
 
 it("keeps the open changes in the address", () => {
-	const screen = { kind: "agent", id: "a1", changes: true } as const;
+	const screen = { kind: "agent", id: "a1", panel: "changes" } as const;
 	assert.deepEqual(screenRoute.format(screen), ["a", "a1", "changes"]);
 	assert.deepEqual(screenRoute.parse(["a", "a1", "changes"]), { value: screen, inner: [] });
 	assert.deepEqual(screenRoute.parse(["a", "a1"]), { value: { kind: "agent", id: "a1" }, inner: [] });

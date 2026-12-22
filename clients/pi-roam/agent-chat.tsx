@@ -17,9 +17,10 @@ import { Approvals } from "./approvals.tsx";
 import { ChangesBar, ChangesPane, useChanges } from "./changes-pane.tsx";
 import { joinKnown, type Known, rowsOf, withoutEnvelope, withPage } from "./chat-model.ts";
 import { ChatRow } from "./chat-rows.tsx";
-import { AgentFeed, type ConnectionId } from "./contract.ts";
+import { AgentFeed, type ConnectionId, type Panel } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { Status } from "./status.tsx";
+import { TerminalPane } from "./terminal-pane.tsx";
 import type { TimelineEntry } from "./timeline.ts";
 
 const AT_END = 48; // agent-default (not a user rule): 2026-12-21
@@ -35,8 +36,8 @@ export function AgentChat({
 	onBack,
 	onBusy,
 	onArchived,
-	changesOpen,
-	onChanges,
+	panel,
+	onPanel,
 }: {
 	readonly held: Held;
 	readonly id: string;
@@ -44,8 +45,8 @@ export function AgentChat({
 	readonly workspace: WorkspaceId;
 	readonly onBack: (() => void) | undefined;
 	readonly onArchived: (id: string) => void;
-	readonly changesOpen: boolean;
-	readonly onChanges: (open: boolean) => void;
+	readonly panel: Panel | undefined;
+	readonly onPanel: (panel: Panel | undefined) => void;
 	readonly onBusy: (live: { readonly id: string; readonly busy: boolean } | undefined) => void;
 }) {
 	const { t } = useMessages(messages);
@@ -123,10 +124,11 @@ export function AgentChat({
 		await use.send({ agent: id, text: text.trim(), steer: how.whenBusy === "steer" }, ctx);
 	};
 
+	const changesOpen = panel === "changes";
 	const steps = changesOpen ? (entries ?? []).findLast((entry) => entry.role === "tool")?.id : undefined;
 	const changes = useChanges(
 		reads === undefined ? undefined : (ctx) => reads.plain.changes({}, ctx),
-		`${busy} ${steps ?? ""}`,
+		`${busy} ${steps ?? ""} ${panel === "terminal"}`,
 	);
 
 	const archived = agent?.archivedAt !== undefined;
@@ -137,7 +139,7 @@ export function AgentChat({
 	};
 
 	return (
-		<div className={styles.work} data-changes={changesOpen}>
+		<div className={styles.work} data-panel={panel}>
 			<div className={styles.chat} data-cloud-chat={id}>
 				<header className={styles.header}>
 					{onBack !== undefined && (
@@ -157,6 +159,17 @@ export function AgentChat({
 							</Text>
 						)}
 					</div>
+					{use !== undefined && !archived && (
+						<Button
+							data-cloud-terminal-open=""
+							density="compact"
+							hierarchy="tertiary"
+							aria-pressed={panel === "terminal"}
+							onClick={() => onPanel(panel === "terminal" ? undefined : "terminal")}
+						>
+							{t("terminal")}
+						</Button>
+					)}
 					{use !== undefined && archived && (
 						<Button
 							data-cloud-restore=""
@@ -247,7 +260,11 @@ export function AgentChat({
 				</div>
 				<TranscriptDock>
 					<ErrorLine text={action.error ?? (problem === "" ? undefined : t("reconnecting", problem))} />
-					<ChangesBar changes={changes.changes} open={changesOpen} onOpen={onChanges} />
+					<ChangesBar
+						changes={changes.changes}
+						open={changesOpen}
+						onOpen={(open) => onPanel(open ? "changes" : undefined)}
+					/>
 					{use !== undefined && (
 						<Composer
 							draft={`cloud/${connection}/${id}`}
@@ -260,7 +277,14 @@ export function AgentChat({
 					)}
 				</TranscriptDock>
 			</div>
-			{changesOpen && <ChangesPane read={changes} onClose={() => onChanges(false)} />}
+			{changesOpen && <ChangesPane read={changes} onClose={() => onPanel(undefined)} />}
+			{panel === "terminal" && use !== undefined && (
+				<TerminalPane
+					key={id}
+					address={async (ctx) => (await use.terminal({ workspace, agent: id }, ctx)).url}
+					onClose={() => onPanel(undefined)}
+				/>
+			)}
 		</div>
 	);
 }

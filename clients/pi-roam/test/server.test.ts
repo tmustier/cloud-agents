@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
@@ -7,6 +8,7 @@ import type { TokenVault } from "../connection.ts";
 import { AgentFeed, ConnectionKind } from "../contract.ts";
 import { cloudPlugin } from "../plugin.ts";
 import { connectionServer } from "../server.ts";
+import { relay } from "../terminal-relay.ts";
 import { IDLE, type TimelineEvent } from "../timeline.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -257,4 +259,75 @@ it("refuses the feed to someone who may not read the connection", async () => {
 		{ principal: eve },
 	);
 	assert.equal(streams.length, 0);
+});
+
+/** A page's end of the terminal relay, and the Worker's behind it. */
+function terminalEnds() {
+	const page = Object.assign(new EventEmitter(), {
+		OPEN: 1 as const,
+		readyState: 1 as 0 | 1 | 2 | 3,
+		sent: [] as unknown[],
+		closed: undefined as number | undefined,
+		send: (data: unknown) => void page.sent.push(data),
+		close: (code?: number) => {
+			if (page.closed !== undefined) return;
+			page.closed = code;
+			page.readyState = 3;
+			page.emit("close");
+		},
+	});
+	const upstream = Object.assign(new EventTarget(), {
+		readyState: 0,
+		sent: [] as unknown[],
+		closed: false,
+		send: (data: unknown) => void upstream.sent.push(data),
+		close: () => {
+			upstream.closed = true;
+		},
+	});
+	const asked: string[] = [];
+	const connect = (url: URL, token: string) => {
+		asked.push(`${url} ${token}`);
+		return upstream as unknown as WebSocket;
+	};
+	return { page: page as typeof page & Parameters<typeof relay>[0], upstream, asked, connect };
+}
+
+it("relays a terminal for a person with Use, until they lose it", async () => {
+	const { ann, connection } = await as("participant");
+	const { page, upstream, asked, connect } = terminalEnds();
+	const request = {
+		params: { workspace: k.pi, connection, agent: "a1" },
+		query: new URLSearchParams("cols=80&rows=24"),
+	};
+	await k.host.root(
+		async (ctx) => {
+			const relaying = relay(page, request, ctx, connect);
+			page.emit("message", Buffer.from('{"type":"ping"}'), false);
+			await relaying;
+			assert.deepEqual(asked, ["wss://worker.example/agents/a1/terminal?cols=80&rows=24 secret-token"]);
+			upstream.readyState = 1;
+			upstream.dispatchEvent(new Event("open"));
+			page.emit("message", Buffer.from("ls"), true);
+			assert.deepEqual(upstream.sent, ['{"type":"ping"}', new Uint8Array([108, 115])]);
+			upstream.dispatchEvent(new MessageEvent("message", { data: "out" }));
+			assert.deepEqual(page.sent, ["out"]);
+			await k.role(k.pi, connection, { kind: "person", person: ann.person }, "viewer");
+			while (page.closed === undefined) await new Promise((resolve) => setImmediate(resolve));
+			assert.equal(page.closed, 4403);
+			assert.equal(upstream.closed, true);
+		},
+		context,
+		{ principal: ann },
+	);
+});
+
+it("opens no terminal for someone who may only read", async () => {
+	const { ann, connection } = await as("viewer");
+	const { page, asked, connect } = terminalEnds();
+	const request = { params: { workspace: k.pi, connection, agent: "a1" }, query: new URLSearchParams() };
+	await k.host.root((ctx) => relay(page, request, ctx, connect), context, { principal: ann });
+	assert.equal(page.closed, 4403);
+	assert.deepEqual(asked, []);
+	await k.holding(ann, k.pi, connection, async (ref) => assert.equal(ref.terminal, undefined));
 });

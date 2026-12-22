@@ -64,6 +64,7 @@ import { formatAgentTarget, parseAgentTarget } from "./runner-protocol";
 import type { AgentTarget } from "./runner-protocol";
 import { SANDBOX_CWD, Sandbox } from "./sandbox";
 import type { WorkspaceSnapshotRecord } from "./sandbox";
+import { parseTerminalSize } from "./terminal";
 
 export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
 
@@ -224,6 +225,7 @@ export class Agent extends DurableObject<Env> {
       saveChanges: (changes) => this.ctx.storage.put("changes", changes),
       loadAllowedDomains: async () =>
         (await this.ctx.storage.get<AgentRecord>("record"))?.allowedDomains,
+      keepAlive: () => exports.Agent.getByName(this.#selfId()).ping(),
     });
     this.connectors = new ConnectorProxyPool(async (connectorId) =>
       ctx.exports.Egress({
@@ -1101,6 +1103,41 @@ export class Agent extends DurableObject<Env> {
     }
     const saved = await this.ctx.storage.get<WorkspaceChanges>("changes");
     return saved === undefined ? { state: "none" } : { state: "saved", ...saved };
+  }
+
+  /** Opens a terminal in this agent's sandbox, waking it. The Worker has checked the caller and the size. */
+  override async fetch(request: Request): Promise<Response> {
+    const { searchParams } = new URL(request.url);
+    const size = parseTerminalSize(
+      Number(searchParams.get("cols")),
+      Number(searchParams.get("rows")),
+    );
+    if (size === undefined) {
+      return Response.json({ error: "cols and rows are required" }, { status: 400 });
+    }
+    const target = this.#configureTarget(await this.ctx.storage.get<AgentRecord>("record"));
+    if (target.kind === "runner") {
+      return Response.json(
+        { error: "this agent works on a runner; open a terminal there" },
+        { status: 409 },
+      );
+    }
+    const { 0: client, 1: server } = new WebSocketPair();
+    server.binaryType = "arraybuffer";
+    server.accept();
+    const { shown, receive, leave } = this.sandbox.terminal.attach(server, size);
+    server.addEventListener("message", (event) => {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
+      receive(event.data as string | ArrayBuffer);
+    });
+    server.addEventListener("close", leave);
+    server.addEventListener("error", leave);
+    this.ctx.waitUntil(shown);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  ping(): Promise<void> {
+    return Promise.resolve();
   }
 
   async checkpointSandbox(): Promise<WorkspaceSnapshotRecord | undefined> {
