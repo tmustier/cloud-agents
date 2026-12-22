@@ -19,7 +19,7 @@ import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import styles from "./agent-chat.module.css";
 import { AgentsScreen } from "./agents-view.tsx";
-import { CloudApp, ConnectionKind, ConnectionView, screenRoute } from "./contract.ts";
+import { CloudApp, CloudMachine, ConnectionKind, ConnectionView, screenRoute } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 export default defineFacet((_host, self) => {
@@ -37,6 +37,7 @@ export default defineFacet((_host, self) => {
 			},
 		],
 	});
+	thingPage(self, CloudMachine, { title: messages.message("machineTitle"), icon: CloudIcon, views: [] });
 	appView(self, {
 		id: CloudApp,
 		title: messages.message("appTitle"),

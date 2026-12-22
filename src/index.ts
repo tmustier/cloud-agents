@@ -24,6 +24,8 @@ export { Directory } from "./directory";
 export { Egress } from "./egress";
 export { Runner } from "./runner";
 
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
 function controlForOwner(owner: string, defaultOwner: string) {
   return exports.Control.getByName(controlNameForOwner(owner, defaultOwner));
 }
@@ -269,6 +271,30 @@ export default {
         if (request.method === "DELETE" && parts.length === 2 && runnerId !== undefined) {
           return json(await control.revokeRunner(owner, runnerId));
         }
+      }
+      const sessionId = parts[1];
+      if (
+        parts[0] === "sessions" &&
+        parts[2] === "connect" &&
+        parts.length === 3 &&
+        sessionId !== undefined &&
+        request.method === "GET"
+      ) {
+        if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+          return json({ error: "websocket upgrade required" }, 426);
+        }
+        if (!SESSION_ID.test(sessionId)) {
+          return json({ error: "a session id is required" }, 400);
+        }
+        const agent = exports.Agent.getByName(sessionId);
+        const opened = await agent.open({ id: sessionId, owner });
+        if (opened === undefined) {
+          return json({ error: "no such session" }, 404);
+        }
+        await control.spawnAgent({ ...opened, status: "idle" });
+        return await agent.fetch(
+          new Request("https://agent.internal/pi", { headers: { upgrade: "websocket" } }),
+        );
       }
       if (parts[0] === "agents") {
         if (request.method === "GET" && parts.length === 1) {

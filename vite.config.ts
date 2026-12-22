@@ -1,8 +1,20 @@
+import { join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { defineConfig } from "vite-plus";
 
+const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
+
 export default defineConfig({
+  resolve: {
+    alias: [
+      { find: /^pi-roam-plugins\//, replacement: `${piRoam}/plugins/` },
+      {
+        find: /^.*\/pi-roam-code\.js$/,
+        replacement: join(import.meta.dirname, "src/pi-session/pi-roam-code.ts"),
+      },
+    ],
+  },
   plugins: process.env["VITEST"] ? [] : [cloudflare()],
   fmt: {
     ignorePatterns: [".cloudflare/**", ".wrangler/**", "clients/**", "container/**", "docs/**"],

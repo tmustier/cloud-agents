@@ -3,7 +3,6 @@ import {
 	checkValue,
 	contribute,
 	type FacetHost,
-	method,
 	obj,
 	type PiRoamPrincipal,
 	type Static,
@@ -11,21 +10,15 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, Gives, Http, type HttpRequest, type WebSocketHandle } from "@earendil-works/pi-roam/v1/server";
-import { TokenRef, type TokenVault, Url } from "./connection.ts";
 import { ConnectionId, ConnectionKind } from "./contract.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { CLOSED } from "./terminal-protocol.ts";
+import { WorkerAddress } from "./worker-address.ts";
 
 const PATH = cloudPlugin.route("terminal");
 
 const AgentId = str({ min: 1, max: 100 });
 const Where = obj({ workspace: WorkspaceId, connection: ConnectionId, agent: AgentId });
-
-const WorkerAddress = cloudPlugin.local("worker-address", {
-	version: 1,
-	params: { connection: ConnectionId },
-	members: { read: method(obj({}), obj({ url: str(), token: str() })) },
-});
 
 /** Where a page attaches to an agent's terminal: the whole address is in the path, which a sign-in token covers. */
 export function terminalPath(workspace: WorkspaceId, connection: ConnectionId, agent: string): string {
@@ -33,19 +26,7 @@ export function terminalPath(workspace: WorkspaceId, connection: ConnectionId, a
 }
 
 /** Relays a page's terminal socket to the Worker's, so the Worker's token stays on this machine. */
-export function serveTerminals(host: FacetHost<PiRoamPrincipal>, vault: TokenVault): void {
-	host.serve(WorkerAddress, ({ connection }, self) => {
-		const url = Url.at(self, connection).value;
-		const tokenRef = TokenRef.at(self, connection).value;
-		return {
-			read: async (_args, ctx) => {
-				if (url.value === "" || tokenRef.value === "")
-					throw new Error("Not connected to a cloud-agents Worker yet.");
-				const decode = async (bytes: Uint8Array) => new TextDecoder().decode(bytes);
-				return { url: url.value, token: await vault.use(connection, tokenRef.value, decode, ctx) };
-			},
-		};
-	});
+export function serveTerminals(host: FacetHost<PiRoamPrincipal>): void {
 	contribute(host, cloudPlugin.id("terminal"), (self) => {
 		self.contribute(Http, {
 			sockets: { [`${PATH}/:workspace/:connection/:agent`]: (socket, request, ctx) => relay(socket, request, ctx) },

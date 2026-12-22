@@ -10,6 +10,7 @@ function sentence(none: string, parts: readonly (readonly [number, string])[]): 
 export const messages = cloudPlugin.messages({
 	en: {
 		kindTitle: "Cloud agents",
+		machineTitle: "Cloud",
 		appTitle: "Cloud agents",
 		view: "Agents",
 		tickRead: "Read",
@@ -130,6 +131,7 @@ export const messages = cloudPlugin.messages({
 	},
 	de: {
 		kindTitle: "Cloud-Agenten",
+		machineTitle: "Cloud",
 		appTitle: "Cloud-Agenten",
 		view: "Agenten",
 		tickRead: "Lesen",

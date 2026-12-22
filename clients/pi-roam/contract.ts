@@ -20,6 +20,7 @@ import {
 	viewer,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import type { RouteShape } from "@earendil-works/pi-roam/v1/web";
 import { messages } from "./messages.ts";
 import { cloudPlugin } from "./plugin.ts";
@@ -135,6 +136,15 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 
 export type ConnectionId = IdOf<typeof ConnectionKind>;
 export const ConnectionId = str<ConnectionId>();
+
+/** Where new sessions start to run in the cloud: each gets its own agent and sandbox on Cloudflare. */
+export const CloudMachine = cloudPlugin.thing("machine", {
+	implements: Machine,
+	version: 1,
+	input: obj({}),
+	ticks: {},
+	seed: { name: "Cloud", input: {} },
+});
 
 const Part = union([
 	obj({ type: lit("text"), text: str() }),

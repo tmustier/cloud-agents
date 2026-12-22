@@ -12,12 +12,15 @@ import {
 	str,
 } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
+import { machineGone, machineStatus } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { serveCloudSessions } from "./cloud-sessions.ts";
 import { apiOf, piVault, TokenRef, type TokenVault, Url } from "./connection.ts";
-import { AgentRow, ApprovalRow, ConnectionKind } from "./contract.ts";
+import { AgentRow, ApprovalRow, CloudMachine, ConnectionKind } from "./contract.ts";
 import { serveAgentFeed } from "./feed.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { serveTerminals, terminalPath } from "./terminal-relay.ts";
+import { serveWorkerAddress } from "./worker-address.ts";
 import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
@@ -37,7 +40,13 @@ const CLI_CONFIG = join(homedir(), ".config", "cloud-agents", "config.json");
 export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault = piVault) {
 	return defineFacet((host) => {
 		serveAgentFeed(host, fetchImpl, vault);
-		serveTerminals(host, vault);
+		serveWorkerAddress(host, vault);
+		serveTerminals(host);
+		serveCloudSessions(host);
+		thingServer(host, CloudMachine, {
+			implement: ({ thing, self }) => ({ status: machineStatus(self, thing) }),
+			deleted: machineGone,
+		});
 		thingServer(host, ConnectionKind, {
 			values: [Url, TokenRef, Snapshot],
 			implement: ({ thing, self }) => {

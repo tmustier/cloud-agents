@@ -15,6 +15,16 @@ function user(id: number, text: string): Source {
   };
 }
 
+function piInput(data: JsonObject, texts: Array<string>): Source {
+  const content = texts.map((text) => ({ type: "text" as const, text }));
+  return {
+    id: 1,
+    kind: "pi.harness.input",
+    data,
+    model: [{ role: "user", content, timestamp: 1 }],
+  };
+}
+
 function toolResult(id: number, text: string, details: JsonObject = {}): Source {
   return {
     id,
@@ -59,6 +69,18 @@ function follow(events: Array<TimelineEvent | undefined>): Timeline | undefined 
 }
 
 describe("timeline entries", () => {
+  it("shows what a person wrote in a Pi session, without Pi's sender block", () => {
+    const author = { kind: "person", person: "p", name: "Ada" };
+    expect(toTimelineEntry(piInput({ author }, ["<sender/>", "hi"]))?.parts).toEqual([
+      { type: "text", text: "hi" },
+    ]);
+    expect(
+      toTimelineEntry(
+        piInput({ author, chat: { messages: 2 } }, ["<sender/>", "<chat>…</chat>", "hi"]),
+      )?.parts,
+    ).toEqual([{ type: "text", text: "hi" }]);
+  });
+
   it("keeps who sent a message", () => {
     expect(toTimelineEntry(user(3, "hi"))).toEqual({
       id: 3,

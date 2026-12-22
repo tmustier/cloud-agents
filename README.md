@@ -135,6 +135,12 @@ The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.jso
 
 It follows `GET /agents/:id/stream`: server-sent events that start with a snapshot of the newest entries and then send each change. `GET /agents/:id/entries?through=N` pages back through older entries, and `GET /agents/:id/entries/:entryId` returns one entry without shortened tool text. The event types are in `src/timeline.ts`, which the plugin keeps a copy of because Pi Roam plugins cannot import files outside their folder. `npm run check:clients` fails when the two differ.
 
+### Pi sessions
+
+A Pi session started on the plugin's Cloud machine is an ordinary agent with the session's id. `GET /sessions/:id/connect` (WebSocket) makes the agent on first use and serves Pi Roam's own session protocol from it (`src/pi-session/`), so Pi's coding chat follows and steers it. The agent keeps working when Pi disconnects. It uses the model picked in Pi, through the credentials stored here; a model whose provider is not set up here is refused.
+
+This runs parts of Pi Roam that it does not export: `vite.config.ts` resolves `pi-roam-plugins/*` to the source files in the `@earendil-works/pi-roam` package, which is why its version is exact. Test a session after changing it.
+
 ## Settings
 
 Copy `.env.example` to `.env` (untracked) and fill it in. `CLOUDFLARE_ACCOUNT_ID` and `CLOUD_AGENTS_OWNER` are required: deploys refuse to run without them, and the e2e test reads them to find the account and its workers.dev subdomain. `KB_REPO_DIR`, `LAUNCHD_LABEL_PREFIX` and `LINEAR_API_KEY` are optional.

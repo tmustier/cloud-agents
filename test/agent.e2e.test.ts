@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -905,6 +905,25 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
 
     // Member cannot access admin routes or see the owner's agents/egress.
     expect((await apiAsAlice("GET", "/users")).status).toBe(403);
+
+    const session = randomUUID();
+    const connects = (token: string) =>
+      new Promise<boolean>((resolve) => {
+        const socket = openAuthenticatedWebSocket(
+          `${workerUrl.replace(/^http/, "ws")}/sessions/${session}/connect`,
+          token,
+        );
+        socket.addEventListener("open", () => {
+          socket.close();
+          resolve(true);
+        });
+        socket.addEventListener("error", () => resolve(false));
+      });
+    expect(await connects(apiToken)).toBe(true);
+    expect(await connects(aliceToken)).toBe(false);
+    expect((await apiAsAlice("GET", `/agents/${session}`)).status).toBe(404);
+    expect((await api("GET", `/agents/${session}`)).status).toBe(200);
+    expect((await api("GET", "/sessions/not-a-session/connect")).status).toBe(426);
     const aliceAgents = await apiAsAlice("GET", "/agents");
     expect(aliceAgents.status).toBe(200);
     expect(Array.isArray(aliceAgents.json) ? aliceAgents.json : null).toEqual([]);

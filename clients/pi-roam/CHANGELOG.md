@@ -1,3 +1,10 @@
+## [0.8.0]
+
+### Added
+
+- A Cloud machine. A session started on it uses Pi's own coding chat but runs in its own agent on Cloudflare, so it
+  keeps working while this Pi is off. Its files, changes and terminal still open in Agents, not beside the chat.
+
 ## [0.7.0]
 
 ### Changed

@@ -13,6 +13,10 @@ approve cloud agents.
   the agent that started them, and folding a parent keeps its children's approvals, runs and failures visible on it.
   Those that need you come first, then those at work, then the rest by the day they started. Search finds agents by
   name or task, archived ones too. Refreshed every 5 s while shown.
+- **The Cloud machine** (kind `tmustier.cloud.machine`): in the coding app, choose **Choose a folder… → Cloud → Scratch
+  folder** and the session runs in its own agent on Cloudflare, in Pi's own chat. It keeps working while this Pi is off.
+  Where a session runs is settled when it first starts; choosing another machine later does not move it. Its files,
+  changes and terminal open in Agents, not beside the chat. Models need a provider the Worker has a sign-in for.
 - **New agent:** a message box for the task, and a model (those already in use are offered, or type one).
 - **One agent:** a live chat. Answers appear as they are written. What the agent did between two answers is one
   line that opens to its tool calls, their output and diffs; a running command shows its latest output. Messages sent during a run queue or steer it. Stop ends the run

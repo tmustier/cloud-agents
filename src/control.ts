@@ -59,6 +59,8 @@ export type SpawnAgentInput = {
   target?: string;
   cwd?: string;
   allowedDomains?: Array<string>;
+  /** Default: running, as a new agent starts on its task. */
+  status?: AgentRunState;
 };
 
 export type RegisteredRunnerResult = {
@@ -707,7 +709,7 @@ export class Control extends DurableObject<Env> {
       task: input.task,
       model: input.model,
       createdAt: now,
-      status: "running",
+      status: input.status ?? "running",
       sandbox: false,
       pendingApprovals: 0,
       usageInput: 0,
@@ -831,6 +833,16 @@ export class Control extends DurableObject<Env> {
         id,
       );
     }
+  }
+
+  nameAgent(owner: string, id: string, name: string, task: string): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE agents SET name = ?, task = ? WHERE owner = ? AND id = ?",
+      name,
+      task,
+      owner,
+      id,
+    );
   }
 
   agent(owner: string, id: string): AgentRecord | undefined {

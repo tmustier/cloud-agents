@@ -45,6 +45,8 @@ import {
   withStoredImages,
 } from "./images";
 import { formatError, isJsonObject } from "./parse";
+import { PI_SENDERS, withoutSender } from "./pi-session/input";
+import type { SessionConnection } from "./pi-session/session-host";
 import {
   deriveAgentRunState,
   deriveChildRequestId,
@@ -76,12 +78,16 @@ import { SANDBOX_CWD, Sandbox } from "./sandbox";
 import type { WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
 
+const PI_SESSION_NAME = "Pi session";
+
 export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
 
 // agent-default (not a user rule): 2026-12-09 — max wait when a parent parks on wait:true for a child operation.
 const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-09 — retry delay when delivering a settled child result hits a transient RPC error.
 const REPLY_RETRY_MS = 5000;
+// agent-default (not a user rule): 2026-12-22 — how often a working Pi session proves it still works; eviction takes over a minute.
+const PI_SESSION_CHECK_MS = 15_000;
 // agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.
 const MAX_INLINE_FILE_CHARS = 32_000;
 // agent-default (not a user rule): 2026-12-21 — how often a quiet timeline stream proves its reader is still there.
@@ -110,6 +116,11 @@ export function parseModel(model: string): ModelRef {
     return { provider: "anthropic", modelId: model };
   }
   return { provider: model.slice(0, slash), modelId: model.slice(slash + 1) };
+}
+
+function spawnInputOf(record: AgentRecord): SpawnAgentInput {
+  const { id, owner, requester, name, task, model } = record;
+  return { id, owner, requester, name, task, model };
 }
 
 function buildPreamble(owner: string, target: AgentTarget, cwd?: string): string {
@@ -168,9 +179,10 @@ type PendingReplyRow = {
  * Coalesced Lifecycle capability that reports fleet state to Control and durably delivers settled child replies.
  */
 class AgentSyncCapability extends LifecycleCapability {
-  readonly #reconcile: () => Promise<boolean>;
+  readonly #reconcile: () => Promise<number | undefined>;
 
-  constructor(reconcile: () => Promise<boolean>) {
+  /** `reconcile` answers in how many milliseconds it has to run again, if at all. */
+  constructor(reconcile: () => Promise<number | undefined>) {
     super("cloud-agent-sync");
     this.#reconcile = reconcile;
   }
@@ -195,11 +207,8 @@ class AgentSyncCapability extends LifecycleCapability {
   }
 
   async onJob(): Promise<LifecycleJobOutcome> {
-    const needsRetry = await this.#reconcile();
-    if (needsRetry) {
-      return { rescheduleAt: Date.now() + REPLY_RETRY_MS };
-    }
-    return undefined;
+    const again = await this.#reconcile();
+    return again === undefined ? undefined : { rescheduleAt: Date.now() + again };
   }
 }
 
@@ -214,6 +223,9 @@ export class Agent extends DurableObject<Env> {
   readonly harness: PiHarness;
   readonly sync: AgentSyncCapability;
   readonly lifecycle: Lifecycle<Env>;
+  readonly #wakeListeners = new Set<(wake: Wake) => void>();
+  readonly #providers = new Set<string>();
+  #piSession: SessionConnection | undefined;
   #ownerCache: string | undefined;
   #runnerTarget: RunnerTarget | undefined;
 
@@ -246,7 +258,12 @@ export class Agent extends DurableObject<Env> {
         props: { owner: await this.#owner(), agentId: this.#selfId(), target: connectorId },
       }),
     );
-    this.sync = new AgentSyncCapability(() => this.#reconcile());
+    this.sync = new AgentSyncCapability(async () => {
+      if (await this.#reconcile()) {
+        return REPLY_RETRY_MS;
+      }
+      return (await this.#piSessionWorks()) ? PI_SESSION_CHECK_MS : undefined;
+    });
     this.harness = new PiHarness({
       harness: async ({ storage, context, instrument }) => {
         const images = new SqlImageStore(this.ctx.storage);
@@ -287,14 +304,18 @@ export class Agent extends DurableObject<Env> {
             name: "cloud-agent",
             sections: [
               section("preamble", () => buildPreamble(owner, target, record?.cwd), { tag: false }),
+              section("senders", () =>
+                this.ctx.storage.kv.get<boolean>("piSession") === true ? PI_SENDERS : undefined,
+              ),
             ],
             tools: this.#agentTools(agentId),
           }),
         );
         const models = createModels({ credentials: this.#credentials() });
-        models.setProvider(providerWithImages(anthropicProvider(), images));
-        models.setProvider(providerWithImages(openrouterProvider(), images));
-        models.setProvider(providerWithImages(opencodeGoProvider(), images));
+        for (const provider of [anthropicProvider(), openrouterProvider(), opencodeGoProvider()]) {
+          models.setProvider(providerWithImages(provider, images));
+          this.#providers.add(provider.id);
+        }
         const instrumented = instrument({
           models,
           registry: this.registry,
@@ -311,6 +332,9 @@ export class Agent extends DurableObject<Env> {
             ...instrumented,
             onWake: (wake: Wake) => {
               baseOnWake?.(wake);
+              for (const listener of this.#wakeListeners) {
+                listener(wake);
+              }
               this.sync.trigger();
             },
           },
@@ -1016,6 +1040,40 @@ export class Agent extends DurableObject<Env> {
     return { operationId: receipt.operationId };
   }
 
+  /** Prepares this agent for a Pi session, which sends its own messages. Undefined if it is someone else's. */
+  async open(of: { id: string; owner: string }): Promise<SpawnAgentInput | undefined> {
+    const existing = await this.ctx.storage.get<AgentRecord>("record");
+    if (existing !== undefined && existing.owner !== of.owner) {
+      return undefined;
+    }
+    this.ctx.storage.kv.put("piSession", true);
+    if (existing !== undefined) {
+      return spawnInputOf(existing);
+    }
+    const input = {
+      ...of,
+      requester: of.owner,
+      name: PI_SESSION_NAME,
+      task: PI_SESSION_NAME,
+      model: DEFAULT_MODEL,
+    };
+    const now = Date.now();
+    await this.ctx.storage.put<AgentRecord>("record", {
+      ...input,
+      createdAt: now,
+      updatedAt: now,
+      status: "idle",
+      sandbox: false,
+      pendingApprovals: 0,
+      usageInput: 0,
+      usageOutput: 0,
+      usageCost: 0,
+    });
+    this.#ownerCache = of.owner;
+    await this.harness.root({ agent: { cwd: SANDBOX_CWD } });
+    return input;
+  }
+
   /**
    * Single unified message delivery path that wakes the agent (user, peer agent, child result, approval, schedule, webhook).
    */
@@ -1120,9 +1178,75 @@ export class Agent extends DurableObject<Env> {
     return saved === undefined ? { state: "none" } : { state: "saved", ...saved };
   }
 
-  /** Opens a terminal in this agent's sandbox, waking it. The Worker has checked the caller and the size. */
+  /** Serves a terminal or Pi's session protocol over a WebSocket. The Worker has checked the caller. */
   override async fetch(request: Request): Promise<Response> {
-    const { searchParams } = new URL(request.url);
+    const { pathname, searchParams } = new URL(request.url);
+    return pathname === "/pi" ? this.#connectPi() : this.#openTerminal(searchParams);
+  }
+
+  /** One Pi at a time: a new connection replaces the last one. */
+  async #connectPi(): Promise<Response> {
+    const { connectSession } = await import("./pi-session/session-host");
+    const durable = await this.harness.pi();
+    const { 0: client, 1: server } = new WebSocketPair();
+    server.accept();
+    const previous = this.#piSession;
+    this.#piSession = undefined;
+    await previous?.close();
+    const connection = await connectSession(this.#selfId(), server, {
+      durable,
+      hasProvider: (provider) => this.#providers.has(provider),
+      env: () => this.#executionEnv(),
+      onMessage: (text) => {
+        this.ctx.waitUntil(this.#nameFromMessage(text));
+        this.sync.trigger();
+      },
+      onWake: (listener) => {
+        this.#wakeListeners.add(listener);
+        return () => this.#wakeListeners.delete(listener);
+      },
+      onError: (what, error) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(
+          JSON.stringify({ event: "pi_session_failed", what, error: formatError(error) }),
+        );
+      },
+    });
+    this.#piSession = connection;
+    server.addEventListener("close", () => {
+      if (this.#piSession === connection) {
+        this.#piSession = undefined;
+      }
+      this.ctx.waitUntil(connection.close());
+    });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /**
+   * Whether a Pi session has work running. Pi's chat starts work on the harness directly, so PiHarness schedules no
+   * alarm for it, and without one Cloudflare evicts the object soon after Pi disconnects, cutting the work off.
+   */
+  async #piSessionWorks(): Promise<boolean> {
+    return (
+      this.ctx.storage.kv.get<boolean>("piSession") === true &&
+      (await this.harness.pi()).wake().active
+    );
+  }
+
+  /** A session starts without a task, so its first message names it. */
+  async #nameFromMessage(text: string): Promise<void> {
+    await this.ctx.storage.delete("stopped");
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record === undefined || record.task !== PI_SESSION_NAME) {
+      return;
+    }
+    const named = { ...record, name: text.slice(0, 60), task: text };
+    await this.ctx.storage.put("record", named);
+    await this.#controlFor(record.owner).nameAgent(record.owner, record.id, named.name, named.task);
+  }
+
+  /** Opens a terminal in this agent's sandbox, waking it. */
+  async #openTerminal(searchParams: URLSearchParams): Promise<Response> {
     const size = parseTerminalSize(
       Number(searchParams.get("cols")),
       Number(searchParams.get("rows")),
@@ -1460,13 +1584,15 @@ function render(entry: EntryRecord): Array<TranscriptLine> {
       : undefined;
   return (entry.model ?? []).flatMap((message): Array<TranscriptLine> => {
     switch (message.role) {
-      case "user":
+      case "user": {
+        const content = withoutSender(entry, message.content);
         return [
           {
             role: header && !header.startsWith("user:") ? `message (${header})` : "user",
-            text: typeof message.content === "string" ? message.content : textOf(message.content),
+            text: typeof content === "string" ? content : textOf(content),
           },
         ];
+      }
       case "assistant":
         return renderAssistant(message);
       case "toolResult":

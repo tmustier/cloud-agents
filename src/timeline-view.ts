@@ -5,6 +5,7 @@ import type {
   LiveState,
 } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
+import { withoutSender } from "./pi-session/input";
 import { explainRunFailure } from "./protocol";
 import { IDLE } from "./timeline";
 import type {
@@ -60,7 +61,7 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
   for (const message of entry.model ?? []) {
     if (message.role === "user") {
       result.at = message.timestamp;
-      result.parts.push(...userParts(message.content));
+      result.parts.push(...userParts(withoutSender(entry, message.content)));
     } else if (message.role === "assistant") {
       result.role = "assistant";
       result.at = message.timestamp;
@@ -129,7 +130,7 @@ export function toTimelineLive(
         : [
             {
               id: Number(item.id),
-              text: plainText(userParts(item.content)),
+              text: plainText(userParts(withoutSender(item.entry ?? { kind: "" }, item.content))),
               steer: item.mode === "steer",
             },
           ],
