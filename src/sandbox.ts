@@ -40,6 +40,14 @@ export type WorkspaceSnapshotRecord = {
 // agent-default (not a user rule): 2026-12-21 — longest to look for changes in the workspace.
 const CHANGES_TIMEOUT_S = 15;
 
+// The sandbox's hostname is 64 characters long, so the prompt names only the directory.
+const TERMINAL_SHELL = String.raw`cat > /run/terminal.bashrc <<'EOF'
+. /etc/bash.bashrc
+PS1='\[\e[1;34m\]\w\[\e[0m\]\$ '
+[ ! -f ~/.bashrc ] || . ~/.bashrc
+EOF
+exec bash --rcfile /run/terminal.bashrc`;
+
 const SHELL_ENV = {
   HOME: "/root",
   LANG: "C.UTF-8",
@@ -132,7 +140,7 @@ export class Sandbox {
     this.terminal = new SandboxTerminal({
       open: async (size) => {
         await this.#start(this.#epoch);
-        return this.#container.exec(["sh", "-c", `${AWAIT_READY}; exec bash`], {
+        return this.#container.exec(["sh", "-c", `${AWAIT_READY}; ${TERMINAL_SHELL}`], {
           pty: size,
           cwd: SANDBOX_CWD,
           env: { ...SHELL_ENV, TERM: "xterm-256color", COLORTERM: "truecolor" },
