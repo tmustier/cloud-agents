@@ -35,6 +35,8 @@ export default defineConfig({
     entrypoint,
     // Nothing is served before the Worker has checked who asks.
     assets: { notFoundHandling: "single-page-application", runWorkerFirst: true },
+    // Cloudflare turns this address off once there is a custom domain; Pi, the CLI and runners use it.
+    workersDev: true,
     domains,
     observability: { enabled: true },
     env: {
