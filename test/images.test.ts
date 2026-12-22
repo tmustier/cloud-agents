@@ -1,0 +1,330 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
+import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
+import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
+import {
+  AssistantEntry,
+  createRegistry,
+  defineExtension,
+  defineTool,
+  Harness,
+  MemoryStorage,
+  ToolResultEntry,
+} from "@earendil-works/pi-durable";
+import type { Storage } from "@earendil-works/pi-durable";
+import { int, obj } from "@earendil-works/pi-schema";
+import { describe, expect, it, vi } from "vite-plus/test";
+import {
+  expandBody,
+  fitImages,
+  imagesExtension,
+  providerWithImages,
+  requestLimits,
+  withStoredImages,
+} from "../src/images.ts";
+import type { ImageStore } from "../src/images.ts";
+
+const IMAGE_SIZE = 1_200_000;
+const COUNT = 40;
+
+/** Image `n`: a PNG signature, then its number, so each is distinct. */
+function image(n: number): string {
+  return `iVBORw0KGgo${String(n).padStart(5, "0")}`.padEnd(IMAGE_SIZE, "A");
+}
+
+class MapStore implements ImageStore {
+  readonly images = new Map<string, string>();
+  save(id: string, data: string): void {
+    this.images.set(id, data);
+  }
+  *read(id: string): Iterable<string> {
+    const data = this.images.get(id) ?? "";
+    for (let at = 0; at < data.length; at += 1_000_000) {
+      yield data.slice(at, at + 1_000_000);
+    }
+  }
+}
+
+function imagesIn(messages: ReadonlyArray<Message>): Array<string> {
+  return messages.flatMap((message) =>
+    message.role === "toolResult"
+      ? message.content.flatMap((block) => (block.type === "image" ? [block.data] : []))
+      : [],
+  );
+}
+
+function notesIn(messages: ReadonlyArray<Message>): Array<string> {
+  return messages.flatMap((message) =>
+    message.role === "toolResult"
+      ? message.content.flatMap((block) =>
+          block.type === "text" ? (/You saw image (\w+)/.exec(block.text)?.[1] ?? []) : [],
+        )
+      : [],
+  );
+}
+
+async function open(storage: Storage, responses: Array<AssistantMessage | FauxResponseFactory>) {
+  const store = new MapStore();
+  const faux = fauxProvider({ models: [{ id: "faux", input: ["text", "image"] }] });
+  faux.setResponses(responses);
+  const models = createModels();
+  models.setProvider(providerWithImages(faux.provider, store));
+  const registry = createRegistry();
+  registry.install(
+    defineExtension({
+      name: "test",
+      tools: [
+        defineTool({
+          name: "read",
+          description: "Reads image n.",
+          parameters: obj({ n: int() }),
+          execute: async ({ n }) => ({
+            output: [{ type: "image", mimeType: "image/png", data: image(n) }],
+          }),
+        }),
+      ],
+    }),
+  );
+  registry.install(imagesExtension(store));
+  const harness = await Harness.open(
+    withStoredImages(storage, store),
+    { models, registry },
+    BACKGROUND_CONTEXT,
+  );
+  const model = faux.getModel();
+  const root = await harness.root(BACKGROUND_CONTEXT, {
+    agent: { model: { provider: model.provider, modelId: model.id } },
+  });
+  return { root, store };
+}
+
+const LIMITS = requestLimits({ provider: "faux", contextWindow: 1_000_000 });
+
+function sizeOf(images: ReadonlyArray<string>): number {
+  return images.reduce((sum, ref) => sum + Number(ref.split(":")[2]), 0);
+}
+
+describe("fitImages", () => {
+  const MB = 1_000_000;
+  const images = (count: number) => Array.from({ length: count }, () => MB);
+
+  it("keeps everything up to the limit, then drops to half", () => {
+    expect(fitImages([images(16), []], LIMITS).leftOut).toBe(0);
+    expect(fitImages([images(16), images(1), []], LIMITS).leftOut).toBe(9);
+    const small = Array.from({ length: 101 }, () => 1);
+    expect(fitImages([small.slice(1)], LIMITS).leftOut).toBe(0);
+    expect(fitImages([small], LIMITS).leftOut).toBe(51);
+  });
+
+  it("leaves out the same images while more arrive, until the limit is passed again", () => {
+    const steps = Array.from({ length: 60 }, () => images(1));
+    const counts = steps.map((_, index) => fitImages(steps.slice(0, index + 1), LIMITS).leftOut);
+    expect(new Set(counts).size).toBeLessThan(8);
+    expect(counts).toEqual([...counts].sort((a, b) => a - b));
+  });
+
+  it("tells images that never fitted, or are not answered yet, from ones the model saw", () => {
+    const { leftOut, seen } = fitImages([images(4), images(20), []], LIMITS);
+    expect(leftOut).toBeGreaterThan(4);
+    expect([0, 1, 2, 3].every((index) => seen.has(index))).toBe(true);
+    expect(seen.has(4)).toBe(false);
+    expect(seen.has(23)).toBe(true);
+    expect(fitImages([images(20)], LIMITS).seen.size).toBe(0);
+  });
+});
+
+const anthropic = (data: string) => ({
+  text: "déjà",
+  source: { type: "base64", media_type: "image/png", data },
+  end: 1,
+});
+const openai = (data: string) => ({ image_url: { url: `data:image/png;base64,${data}` } });
+
+describe("expandBody", () => {
+  const store = new MapStore();
+  const id = "0123456789abcdef";
+  store.save(id, image(1));
+  const ref = `stored:${id}:${IMAGE_SIZE}`;
+  const send = (value: unknown) => {
+    const { length, chunks } = expandBody(JSON.stringify(value), store);
+    const bytes = Buffer.concat([...chunks]);
+    expect(bytes.length).toBe(length);
+    return JSON.parse(bytes.toString()) as unknown;
+  };
+
+  it("puts images into Anthropic and OpenAI bodies, a chunk at a time", () => {
+    expect(send(anthropic(ref))).toEqual(anthropic(image(1)));
+    expect(send(openai(ref))).toEqual(openai(image(1)));
+    const { chunks } = expandBody(JSON.stringify(anthropic(ref)), store);
+    expect(Math.max(...[...chunks].map((chunk) => chunk.length))).toBeLessThanOrEqual(1_000_000);
+  });
+
+  it("leaves text that looks like a reference alone", () => {
+    const text = { text: `"type":"base64","media_type":"image/png","data":"${ref}" and ${ref}` };
+    expect(send(text)).toEqual(text);
+  });
+
+  it("fails rather than send an image that is missing", () => {
+    const missing = `data:image/png;base64,stored:${"f".repeat(16)}:5`;
+    expect(() => send({ url: missing })).toThrow("has 0 of 5 characters");
+  });
+});
+
+describe("providerWithImages", () => {
+  const opencode = opencodeGoProvider();
+  const apis = [...new Set(opencode.getModels().map((model) => model.api))];
+
+  it.each(apis)("sends stored images in %s requests", async (api) => {
+    vi.stubGlobal(
+      "FixedLengthStream",
+      class extends TransformStream {
+        constructor(_length: number) {
+          super();
+        }
+      },
+    );
+    const store = new MapStore();
+    const id = "0123456789abcdef";
+    store.save(id, image(1));
+    const model = opencode
+      .getModels()
+      .find((each) => each.api === api && each.input.includes("image"));
+    if (model === undefined) {
+      return;
+    }
+    const bodies: Array<string> = [];
+    const models = createModels();
+    models.setProvider(providerWithImages(opencode, store));
+    const call = fauxToolCall("read", { n: 1 }, { id: "call1" });
+    await models.completeSimple(
+      model,
+      {
+        messages: [
+          { role: "user", content: "Look.", timestamp: 0 },
+          fauxAssistantMessage(call, { stopReason: "toolUse" }),
+          {
+            role: "toolResult",
+            toolCallId: "call1",
+            toolName: "read",
+            content: [{ type: "image", mimeType: "image/png", data: `stored:${id}:${IMAGE_SIZE}` }],
+            isError: false,
+            timestamp: 0,
+          },
+        ],
+      },
+      {
+        apiKey: "test",
+        maxRetries: 0,
+        fetch: async (_input, init) => {
+          bodies.push(await new Response(init?.body).text());
+          return new Response("{}", { status: 400 });
+        },
+      },
+    );
+    vi.unstubAllGlobals();
+    expect(bodies[0]).toContain(image(1));
+    expect(bodies[0]).not.toContain("stored:");
+  });
+});
+
+describe("an agent that looks at more images than a request or its memory can hold", () => {
+  it("keeps them out of its transcript and memory, and can look at an old one again", async () => {
+    const requests: Array<{ images: Array<string>; notes: Array<string> }> = [];
+    const record = (messages: ReadonlyArray<Message>) =>
+      requests.push({ images: imagesIn(messages), notes: notesIn(messages) });
+    const storage = new MemoryStorage();
+    const { root, store } = await open(storage, [
+      ...Array.from({ length: COUNT }, (_, n): FauxResponseFactory => ({ messages }) => {
+        record(messages);
+        return fauxAssistantMessage(fauxToolCall("read", { n }), { stopReason: "toolUse" });
+      }),
+      ({ messages }) => {
+        record(messages);
+        const id = notesIn(messages)[0] ?? "none";
+        return fauxAssistantMessage(fauxToolCall("view_image", { id }), { stopReason: "toolUse" });
+      },
+      ({ messages }) => {
+        record(messages);
+        return fauxAssistantMessage("done");
+      },
+    ]);
+    const submission = await root.submit(
+      { type: "input", content: "Look at them all." },
+      BACKGROUND_CONTEXT,
+    );
+    expect(await submission.wait(BACKGROUND_CONTEXT)).toMatchObject({ status: "done" });
+
+    for (const { images } of requests) {
+      expect(images.join("").length).toBeLessThan(IMAGE_SIZE);
+      expect(sizeOf(images)).toBeLessThanOrEqual(LIMITS.size);
+    }
+    const all = requests[COUNT];
+    const load = (ref = "") => [...store.read(ref.split(":")[1] ?? "")].join("");
+    expect(load(all?.images.at(-1))).toBe(image(COUNT - 1));
+    expect((all?.images.length ?? 0) + (all?.notes.length ?? 0)).toBe(COUNT);
+    expect(load(requests.at(-1)?.images.at(-1))).toBe(image(0));
+
+    const { items } = await storage.scanEntries(
+      { conversationId: root.id },
+      1000,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    expect(JSON.stringify(items).length).toBeLessThan(IMAGE_SIZE);
+  });
+
+  it("recovers a transcript that already holds them all", async () => {
+    const storage = new MemoryStorage();
+    const before = await open(storage, []);
+    await before.root.commit(async (tx) => {
+      for (let n = 0; n < COUNT; n++) {
+        const id = `call-${n}`;
+        const call = fauxAssistantMessage(fauxToolCall("read", { n }, { id }), {
+          stopReason: "toolUse",
+        });
+        await tx.appendEntry(AssistantEntry, before.root.id, { model: [call] });
+        await tx.appendEntry(ToolResultEntry, before.root.id, {
+          data: { diagnostics: [] },
+          model: [
+            {
+              role: "toolResult",
+              toolCallId: id,
+              toolName: "read",
+              content: [{ type: "image", mimeType: "image/png", data: image(n) }],
+              isError: false,
+              timestamp: 0,
+            },
+          ],
+        });
+      }
+    }, BACKGROUND_CONTEXT);
+
+    let sent: ReadonlyArray<Message> = [];
+    const { root, store } = await open(storage, [
+      ({ messages }) => {
+        sent = messages;
+        return fauxAssistantMessage("recovered");
+      },
+    ]);
+    const submission = await root.submit(
+      { type: "input", content: "Please continue." },
+      BACKGROUND_CONTEXT,
+    );
+    expect(await submission.wait(BACKGROUND_CONTEXT)).toMatchObject({ status: "done" });
+    const load = (id: string) => [...store.read(id)].join("");
+    expect(imagesIn(sent).join("").length).toBeLessThan(IMAGE_SIZE);
+    expect(sizeOf(imagesIn(sent))).toBeLessThanOrEqual(LIMITS.size);
+    expect(imagesIn(sent).length + notesIn(sent).length).toBe(COUNT);
+    expect(notesIn(sent).map(load)).toEqual(
+      Array.from({ length: notesIn(sent).length }, (_, n) => image(n)),
+    );
+    const { entries } = await root.context(BACKGROUND_CONTEXT);
+    expect(JSON.stringify(entries).length).toBeLessThan(IMAGE_SIZE);
+  });
+});

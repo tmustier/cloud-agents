@@ -9,6 +9,8 @@ import {
   formatDeliveredMessage,
   formatFleetTree,
   isMessageSource,
+  explainReason,
+  explainRunFailure,
 } from "../src/protocol";
 import type { AgentRecord } from "../src/protocol";
 
@@ -154,5 +156,25 @@ describe("protocol helpers", () => {
     ];
     expect(collectDescendants(rows, "root")).toEqual(["gc1", "c1", "c2", "root"]);
     expect(collectDescendants(rows, "cycA")).toEqual(["cycB", "cycA"]);
+  });
+});
+
+describe("why a run failed", () => {
+  it("names memory when the host kept stopping", () => {
+    const detail = "The host stopped while the model was answering, on attempt 6";
+    const failure = explainRunFailure({ reason: "interrupted", detail });
+    expect(failure.reason).toBe("interrupted");
+    expect(failure.detail).toMatch(/^Probably out of memory; .*128 MB/);
+    expect(failure.detail).toContain(detail);
+    expect(explainReason("restart_limit")).toMatch(/^restart_limit: probably out of memory/);
+  });
+
+  it("leaves other failures as they are", () => {
+    expect(explainRunFailure({ reason: "model_error", detail: "401" })).toEqual({
+      reason: "model_error",
+      detail: "401",
+    });
+    expect(explainRunFailure({ reason: "aborted" })).toEqual({ reason: "aborted" });
+    expect(explainReason("aborted")).toBe("aborted");
   });
 });

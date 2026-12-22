@@ -389,6 +389,36 @@ describe("ephemeral deployment e2e", () => {
     },
   );
 
+  it("reads and remembers more image data than its memory holds", async () => {
+    // 60 images of 1.2 MB as base64. Before images were stored apart from the transcript, 30 to 36 ended the agent.
+    const { agentId, status } = await runAgent(`Run this in bash first:
+python3 - <<'PY'
+import os,struct,zlib
+C=[('red',(220,20,20)),('green',(20,200,20)),('blue',(20,20,220)),('yellow',(230,220,20))]
+os.makedirs('/tmp/i',exist_ok=True)
+def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
+for n in range(60):
+    rgb=C[(n*n+n//3)%4][1];W,H=760,460
+    rows=b''.join(b'\\0'+(bytes(rgb)*W if y<60 else os.urandom(W*3)) for y in range(H))
+    open(f'/tmp/i/{n:02d}.png','wb').write(b'\\x89PNG\\r\\n\\x1a\\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',W,H,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(rows,1))+chunk(b'IEND',b''))
+PY
+Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.png to /tmp/i/59.png in order with the read tool, 10 read calls per step in parallel, writing nothing between steps. Then reply with only the 60 band colours in order (red, green, blue or yellow), separated by spaces.`);
+    expect(status).toBe("done");
+    const lines = await transcript(agentId);
+    const shown = lines.filter(
+      (line) => typeof line["text"] === "string" && line["text"].startsWith("[image]"),
+    );
+    expect(shown.length).toBeGreaterThanOrEqual(60);
+    const names = ["red", "green", "blue", "yellow"];
+    const expected = Array.from({ length: 60 }, (_, n) => names[(n * n + Math.floor(n / 3)) % 4]);
+    const answer = lines.at(-1)?.["text"];
+    const colours =
+      typeof answer === "string" ? (answer.match(/red|green|blue|yellow/g) ?? []) : [];
+    const right = expected.filter((colour, n) => colours[n] === colour).length;
+    // The model may misread a few; it would get about 15 right without seeing them.
+    expect(right).toBeGreaterThanOrEqual(54);
+  });
+
   it("spawns a child agent with wait:true, transfers a file through R2, and stops the tree", async () => {
     const marker = `e2e-artifact-${Date.now().toString(36)}`;
     const started = await api("POST", "/agents", {

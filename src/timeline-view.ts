@@ -5,6 +5,7 @@ import type {
   LiveState,
 } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
+import { explainRunFailure } from "./protocol";
 import { IDLE } from "./timeline";
 import type {
   LiveTool,
@@ -139,8 +140,7 @@ export function toTimelineLive(
     result.retry = { at: live.generation.retry.at, error: live.generation.retry.error };
   }
   if (live?.runFailure !== undefined) {
-    const { reason, detail } = live.runFailure;
-    result.failure = detail === undefined ? { reason } : { reason, detail };
+    result.failure = explainRunFailure(live.runFailure);
   }
   return result;
 }

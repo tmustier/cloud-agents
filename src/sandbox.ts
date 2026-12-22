@@ -37,6 +37,11 @@ export type WorkspaceSnapshotRecord = {
   savedAt: number;
 };
 
+/** Whether `/workspace` may hold work no backup has. Durable, as the container outlives a reset of its object. */
+export type UnsavedMark = { get(): boolean; set(unsaved: boolean): void };
+
+const ARCHIVE = "/tmp/.workspace.tar.zst";
+
 // agent-default (not a user rule): 2026-12-21 — longest to look for changes in the workspace.
 const CHANGES_TIMEOUT_S = 15;
 
@@ -104,12 +109,12 @@ export class Sandbox {
   readonly #saveChanges: (changes: WorkspaceChanges) => Promise<void>;
   readonly #loadAllowedDomains: () => Promise<ReadonlyArray<string> | undefined>;
   readonly terminal: SandboxTerminal;
+  readonly #unsaved: UnsavedMark;
   #epoch = 0;
   #starting: Promise<void> | undefined;
   #saving: Promise<WorkspaceSnapshotRecord | undefined> | undefined;
   #current: { gen: number; connection: Connection; env: ExecutionEnv } | undefined;
   #active = 0;
-  #dirty = false;
   #idle: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: {
@@ -125,6 +130,7 @@ export class Sandbox {
     saveChanges: (changes: WorkspaceChanges) => Promise<void>;
     loadAllowedDomains?: () => Promise<ReadonlyArray<string> | undefined>;
     keepAlive: () => Promise<void>;
+    unsaved: UnsavedMark;
   }) {
     this.#container = options.container;
     this.#kb = options.kb;
@@ -136,6 +142,7 @@ export class Sandbox {
     this.#loadWorkspace = options.loadWorkspace;
     this.#saveWorkspaceRecord = options.saveWorkspaceRecord;
     this.#saveChanges = options.saveChanges;
+    this.#unsaved = options.unsaved;
     this.#loadAllowedDomains = options.loadAllowedDomains ?? (async () => undefined);
     this.terminal = new SandboxTerminal({
       open: async (size) => {
@@ -147,10 +154,10 @@ export class Sandbox {
         });
       },
       onInput: () => {
-        this.#dirty = true;
+        this.#markUnsaved();
       },
       onQuiet: async () => {
-        if (this.#dirty) {
+        if (this.dirty) {
           await this.saveWorkspace().catch((error: unknown) => {
             // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
             console.log(JSON.stringify({ event: "save_failed", error: formatError(error) }));
@@ -166,7 +173,13 @@ export class Sandbox {
   }
 
   get dirty(): boolean {
-    return this.#dirty;
+    return this.#unsaved.get();
+  }
+
+  #markUnsaved(): void {
+    if (!this.#unsaved.get()) {
+      this.#unsaved.set(true);
+    }
   }
 
   env(): ExecutionEnv {
@@ -178,7 +191,7 @@ export class Sandbox {
           if (this.#current?.gen !== gen) {
             return;
           }
-          this.#dirty = true;
+          this.#markUnsaved();
           this.#active++;
           this.#touch();
         },
@@ -299,24 +312,24 @@ export class Sandbox {
     });
     const existing = await this.#loadWorkspace();
     let r2Key = existing?.r2Key;
-    const proc = await this.#container.exec([
-      "sh",
-      "-c",
-      `mkdir -p ${SANDBOX_CWD} && tar -cf - -C ${SANDBOX_CWD} . | zstd -q`,
-    ]);
-    if (proc.stdout !== null) {
-      const archive = await new Response(proc.stdout).arrayBuffer();
-      const exitCode = await proc.exitCode;
-      if (exitCode === 0 && archive.byteLength > 0) {
-        const owner = await this.#loadOwner();
-        const key = `workspaces/${owner}/${this.#agentId}/workspace.tar.zst`;
-        await this.#files.put(key, archive, {
-          httpMetadata: { contentType: "application/zstd" },
-          customMetadata: { owner, agentId: this.#agentId },
-        });
-        r2Key = key;
+    const size = await this.#archiveWorkspace();
+    if (size > 0) {
+      const owner = await this.#loadOwner();
+      const key = `workspaces/${owner}/${this.#agentId}/workspace.tar.zst`;
+      const proc = await this.#container.exec(["cat", ARCHIVE]);
+      if (proc.stdout === null) {
+        throw new Error("Container exec did not expose stdout");
       }
+      // R2 needs the length up front. Streamed, as a workspace can be larger than the Worker's memory.
+      await this.#files.put(key, proc.stdout.pipeThrough(new FixedLengthStream(size)), {
+        httpMetadata: { contentType: "application/zstd" },
+        customMetadata: { owner, agentId: this.#agentId },
+      });
+      r2Key = key;
     }
+    await (
+      await this.#container.exec(["rm", "-f", ARCHIVE])
+    ).exitCode;
     let containerSnapshotId: string | undefined;
     try {
       const snapshot = await this.#container.snapshotContainer({ name: `ws-${Date.now()}` });
@@ -332,8 +345,22 @@ export class Sandbox {
       record.r2Key = r2Key;
     }
     await this.#saveWorkspaceRecord(record);
-    this.#dirty = false;
+    this.#unsaved.set(false);
     return record;
+  }
+
+  /** Packs `/workspace` into a file in the container; its size, or 0 when that failed. */
+  async #archiveWorkspace(): Promise<number> {
+    const proc = await this.#container.exec([
+      "sh",
+      "-c",
+      `mkdir -p ${SANDBOX_CWD} && tar -cf - -C ${SANDBOX_CWD} . | zstd -q > ${ARCHIVE} && stat -c %s ${ARCHIVE}`,
+    ]);
+    if (proc.stdout === null) {
+      throw new Error("Container exec did not expose stdout");
+    }
+    const [text, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exitCode]);
+    return exitCode === 0 ? Number(text.trim()) : 0;
   }
 
   async #start(epoch: number): Promise<void> {

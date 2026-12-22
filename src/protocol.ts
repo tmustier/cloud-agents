@@ -257,3 +257,28 @@ export function collectDescendants(
   walk(rootId);
   return order;
 }
+
+export type RunFailure = { reason: string; detail?: string };
+
+const OUT_OF_MEMORY =
+  "probably out of memory; the agent was shut down on every try, and going over its 128 MB limit is the usual cause";
+
+/** pi-durable's reasons for a run it gave up on after its host kept stopping under it. */
+const HOST_STOPPED: ReadonlySet<string> = new Set(["interrupted", "restart_limit"]);
+
+/**
+ * Names the likely cause of a run that ended because its host kept stopping. Cloudflare does not say why it stops an
+ * object, and logs nothing in some cases; a deploy or a move stops it once, not on every try.
+ */
+export function explainReason(reason: string): string {
+  return HOST_STOPPED.has(reason) ? `${reason}: ${OUT_OF_MEMORY}` : reason;
+}
+
+export function explainRunFailure(failure: RunFailure): RunFailure {
+  const { reason, detail } = failure;
+  if (HOST_STOPPED.has(reason)) {
+    const cause = `${OUT_OF_MEMORY.charAt(0).toUpperCase()}${OUT_OF_MEMORY.slice(1)}.`;
+    return { reason, detail: detail === undefined ? cause : `${cause} ${detail}` };
+  }
+  return detail === undefined ? { reason } : { reason, detail };
+}

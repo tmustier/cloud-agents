@@ -37,6 +37,13 @@ import { ConnectorProxyPool, connectorExtensions, toolName } from "./connectors"
 import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
 import { resolveChildAllowedDomains } from "./egress-policy";
+import {
+  imagesExtension,
+  providerWithImages,
+  readOneAtATime,
+  SqlImageStore,
+  withStoredImages,
+} from "./images";
 import { formatError, isJsonObject } from "./parse";
 import {
   deriveAgentRunState,
@@ -45,6 +52,8 @@ import {
   deriveSendOperationId,
   formatChildResultMessage,
   formatDeliveredMessage,
+  explainReason,
+  explainRunFailure,
   formatFleetTree,
 } from "./protocol";
 import type {
@@ -226,6 +235,10 @@ export class Agent extends DurableObject<Env> {
       loadAllowedDomains: async () =>
         (await this.ctx.storage.get<AgentRecord>("record"))?.allowedDomains,
       keepAlive: () => exports.Agent.getByName(this.#selfId()).ping(),
+      unsaved: {
+        get: () => ctx.storage.kv.get<boolean>("workspaceUnsaved") === true,
+        set: (unsaved) => ctx.storage.kv.put("workspaceUnsaved", unsaved),
+      },
     });
     this.connectors = new ConnectorProxyPool(async (connectorId) =>
       ctx.exports.Egress({
@@ -235,7 +248,9 @@ export class Agent extends DurableObject<Env> {
     this.sync = new AgentSyncCapability(() => this.#reconcile());
     this.harness = new PiHarness({
       harness: async ({ storage, context, instrument }) => {
-        this.registry.install(createCodingTools());
+        const images = new SqlImageStore(this.ctx.storage);
+        this.registry.install(readOneAtATime(createCodingTools()));
+        this.registry.install(imagesExtension(images));
         this.registry.install(createToolSearchExtension());
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
@@ -276,9 +291,9 @@ export class Agent extends DurableObject<Env> {
           }),
         );
         const models = createModels({ credentials: this.#credentials() });
-        models.setProvider(anthropicProviderWithOpus56());
-        models.setProvider(openrouterProvider());
-        models.setProvider(opencodeGoProvider());
+        models.setProvider(providerWithImages(anthropicProviderWithOpus56(), images));
+        models.setProvider(providerWithImages(openrouterProvider(), images));
+        models.setProvider(providerWithImages(opencodeGoProvider(), images));
         const instrumented = instrument({
           models,
           registry: this.registry,
@@ -290,7 +305,7 @@ export class Agent extends DurableObject<Env> {
         });
         const baseOnWake = instrumented.onWake;
         return Harness.open(
-          storage,
+          withStoredImages(storage, images),
           {
             ...instrumented,
             onWake: (wake: Wake) => {
@@ -1185,11 +1200,7 @@ export class Agent extends DurableObject<Env> {
       }
     }
     if (live?.runFailure) {
-      const failure: NonNullable<AgentStatus["runFailure"]> = { reason: live.runFailure.reason };
-      if (live.runFailure.detail) {
-        failure.detail = live.runFailure.detail;
-      }
-      result.runFailure = failure;
+      result.runFailure = explainRunFailure(live.runFailure);
     }
     return result;
   }
@@ -1296,7 +1307,8 @@ export class Agent extends DurableObject<Env> {
       updatedAt: Date.now(),
     };
     if (live?.runFailure) {
-      report.activity = live.runFailure.detail ?? live.runFailure.reason;
+      const failure = explainRunFailure(live.runFailure);
+      report.activity = failure.detail ?? failure.reason;
     }
     const control = this.#controlFor(record.owner);
     await control.reportAgentState(record.owner, record.id, report).catch(() => {});
@@ -1330,7 +1342,7 @@ export class Agent extends DurableObject<Env> {
           payload.text = settled.text;
         }
         if (settled.reason !== undefined) {
-          payload.reason = settled.reason;
+          payload.reason = explainReason(settled.reason);
         }
         if (row.parent_id !== null && row.parent_id !== "") {
           const parent = exports.Agent.getByName(row.parent_id);
@@ -1352,7 +1364,7 @@ export class Agent extends DurableObject<Env> {
           const slackText =
             settled.status === "done"
               ? settled.text?.trim() || "(finished with no text answer)"
-              : `Agent ended unanswered (${settled.reason ?? "unknown"}). Run \`!status\` for details.`;
+              : `Agent ended unanswered (${explainReason(settled.reason ?? "unknown")}). Run \`!status\` for details.`;
           await control.postSlackReply(
             record.owner,
             row.slack_channel,

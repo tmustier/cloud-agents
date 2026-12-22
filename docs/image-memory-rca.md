@@ -1,0 +1,66 @@
+# Image-heavy agents died and could not recover (22 December 2026)
+
+## Cause
+
+An agent runs in a Durable Object, which has 128 MB of memory. Every image it read was stored as base64 inside its transcript. For each model request, pi-durable loaded the whole transcript and pi-ai built the whole request body, so the images were in memory several times over.
+
+Once the images added up to roughly 35 to 45 MB of base64, the object went over its limit and was reset. pi-durable retried five times, reloading the same transcript each time, and then ended the run as `interrupted`. Every later message reloaded that transcript too, so the agent could never recover.
+
+What matters is total image bytes, not the number of images.
+
+## Evidence
+
+**The production resets belong to a failed agent.** The three memory resets in the captured log are all on object `05fbea9c…`. Calling `status` on each agent while tailing the log showed that this object is `e0826cd9`. Another agent running at the time was a separate object.
+
+**Total bytes separate the failed agents from the finished one.** I replayed each agent's commands in a local copy of its sandbox to rebuild the image files:
+
+| Agent | Outcome | Images rebuilt | Total base64 |
+| --- | --- | --- | --- |
+| `bc6c0db8` | failed | 80 | 48.2 MB |
+| `e0826cd9` | failed | 41 | 42.1 MB |
+| `737507bd` | failed | 50 | 42.0 MB |
+| `03ccf89e` | finished | 106 | 21.6 MB |
+
+The finished agent mostly read JPEG crops; the failed ones mostly read PNG crops. The two other finished agents in the report were not replayed.
+
+**It reproduces on a disposable Worker.** An agent reading 1.2 MB images, six at a time, died after 36 images (44 MB) and, in a second run, after 30 (37 MB). Both ended with the production message, and the first failed the same way when resumed. Cloudflare logged no memory error for the first run, so a missing log line does not rule memory out.
+
+**Memory grows by about four to five times the images.** This is one request over a stored transcript of 1.2 MB images, measured in Node. "Live" is after garbage collection.
+
+| Stored images | Before: peak (live) | After: peak (live) |
+| --- | --- | --- |
+| 24 MB | 117 MB (92) | 76 MB (32) |
+| 48 MB | 213 MB (163) | 99 MB (39) |
+| 72 MB | 309 MB (235) | 105 MB (31) |
+
+Node's figures are a guide to the Worker's, not equal to them.
+
+Of the other suspects, two agents sharing an isolate and the timeline stream are not needed: the reproduction had one agent and no stream open. Parallel reads add to the peak but are not the cause, since resuming fails with no reads at all.
+
+## Fix
+
+- **Images are stored outside the transcript** (`src/images.ts`), unchanged, in the agent's own SQLite. The transcript holds a short reference, and the image bytes are streamed into the request as it is sent.
+- **Existing agents recover.** Transcript entries are read four at a time, and images still inside them are moved out on the way.
+- **The model still sees its images, at full quality.** Nothing is shrunk. A request to Anthropic carries up to 100 MB of images, or 600 images (100 on models with a 200k context); other providers get 16 MB or 100 images. Past that, the oldest half is replaced by notes. Each note says whether the model had seen the image, and gives an id that the new `view_image` tool opens again, unchanged.
+- **Reads run one at a time**, so parallel reads do not hold several images in memory.
+- **The failure message names memory**: "Probably out of memory; …128 MB limit…". It says "probably" because Cloudflare does not tell the agent why it was stopped.
+
+Two related problems in the workspace backup are fixed as well. The backup held the whole compressed workspace in memory, so a 200 MB one was never saved; it is now streamed. The mark for unsaved work was lost when the object was reset; it is now stored.
+
+An earlier version of this fix kept only 8 to 16 MB of images in each request. It stayed alive, but the model lost sight of images too soon and disowned correct readings, so it was replaced by streaming.
+
+## Checks
+
+- With the fix, the dead reproduction agent resumed and named all 48 image colours correctly. A new agent read 90 images (110 MB, over the request limit), named all 90 correctly, and reopened two that had been left out.
+- `test/images.test.ts` fails with the fix disabled. The new end-to-end test, 60 images on a real Worker, fails on the old code and passes on the new.
+- A 200 MB workspace backup was downloaded from R2 and its checksum matched.
+
+## What remains
+
+- The three failed agents have not been resumed. A message to one restores and reruns it.
+- Files that existed only in a failed agent's sandbox may be gone; this fix cannot bring them back.
+- Images moved out of an old transcript also stay in their original entries, so those agents use more storage. Stored images are never deleted.
+- **Rolling back is not clean.** Older code would send the references as if they were images, so agents that read images after this change would fail until it is deployed again.
+- Very long text transcripts are still loaded whole and could reach the same limit, though far later.
+- Only Anthropic was tested live. The OpenAI and Google request formats are covered by unit tests that run the real provider code against a stub server.
+- The underlying behaviour is in pi-durable and pi-ai, including their latest release (1.11). A draft issue is in [upstream-image-memory.md](upstream-image-memory.md); it has not been filed.

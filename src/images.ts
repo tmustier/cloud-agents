@@ -1,0 +1,462 @@
+import type { Context } from "@earendil-works/chord/context";
+import type {
+  Api,
+  ImageContent,
+  Message,
+  Model,
+  Provider,
+  TextContent,
+  TranscriptContext,
+} from "@earendil-works/pi-ai";
+import { defineExtension, defineTool, hook, ToolTask } from "@earendil-works/pi-durable";
+import type {
+  ConversationId,
+  Cursor,
+  EntryId,
+  EntryQuery,
+  EntryRecord,
+  Extension,
+  Page,
+  Storage,
+  ToolRegistration,
+} from "@earendil-works/pi-durable";
+import { obj, str } from "@earendil-works/pi-schema";
+
+type Content = TextContent | ImageContent;
+
+/** The most images one request may carry: how many, and their base64 characters together. */
+export type ImageLimits = { count: number; size: number };
+
+export function requestLimits(model: Pick<Model<Api>, "provider" | "contextWindow">): ImageLimits {
+  if (model.provider === "anthropic") {
+    // Anthropic takes 128 MB, with 600 images, or 100 for models with a 200k context window.
+    // agent-default (not a user rule): 2026-12-22 — 100 MB, which leaves room for text.
+    return { count: model.contextWindow > 200_000 ? 600 : 100, size: 100_000_000 };
+  }
+  // agent-default (not a user rule): 2026-12-22 — other providers' limits vary; most take at least 20 MB.
+  return { count: 100, size: 16_000_000 };
+}
+
+// agent-default (not a user rule): 2026-12-22 — entries read at a time, as older ones may hold megabytes of images.
+const SCAN_PAGE = 4;
+/** Durable Object SQLite limits a value to 2 MB. */
+const CHUNK = 1_000_000;
+
+/** Keeps image data, as base64, outside the transcript. Saving under an id that exists changes nothing. */
+export type ImageStore = {
+  save(id: string, data: string): void;
+  /** The image in pieces, each read when asked for; none when it is not stored. */
+  read(id: string): Iterable<string>;
+};
+
+export class SqlImageStore implements ImageStore {
+  readonly #storage: DurableObjectStorage;
+
+  constructor(storage: DurableObjectStorage) {
+    this.#storage = storage;
+    storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS image_chunks (
+         image_id TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (image_id, seq)
+       ) WITHOUT ROWID`,
+    );
+  }
+
+  save(id: string, data: string): void {
+    this.#storage.transactionSync(() => {
+      for (let seq = 0; seq * CHUNK < data.length; seq++) {
+        this.#storage.sql.exec(
+          "INSERT OR IGNORE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
+          id,
+          seq,
+          data.slice(seq * CHUNK, (seq + 1) * CHUNK),
+        );
+      }
+    });
+  }
+
+  *read(id: string): Iterable<string> {
+    for (let seq = 0; ; seq++) {
+      const [chunk] = this.#storage.sql
+        .exec<{ data: string }>(
+          "SELECT data FROM image_chunks WHERE image_id = ? AND seq = ?",
+          id,
+          seq,
+        )
+        .toArray();
+      if (chunk === undefined) {
+        return;
+      }
+      yield chunk.data;
+    }
+  }
+}
+
+type StoredRef = { id: string; size: number };
+
+const REF = /^stored:([0-9a-f]{16}):(\d+)$/;
+
+/** The stored image an image block's `data` stands for; `undefined` when it holds the image itself. */
+function parseRef(data: string): StoredRef | undefined {
+  const [, id, size] = (data.length < 64 && REF.exec(data)) || [];
+  return id === undefined || size === undefined ? undefined : { id, size: Number(size) };
+}
+
+async function imageId(image: ImageContent): Promise<string> {
+  const bytes = new TextEncoder().encode(image.data);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...digest.subarray(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** `content` with each image moved to `store`; `content` itself when it holds none. */
+async function storeImages<T extends Content>(
+  content: ReadonlyArray<T>,
+  store: ImageStore,
+): Promise<ReadonlyArray<T | ImageContent>> {
+  const result: Array<T | ImageContent> = [];
+  let changed = false;
+  for (const block of content) {
+    if (block.type !== "image" || parseRef(block.data) !== undefined) {
+      result.push(block);
+      continue;
+    }
+    const id = await imageId(block);
+    store.save(id, block.data);
+    result.push({ ...block, data: `stored:${id}:${block.data.length}` });
+    changed = true;
+  }
+  return changed ? result : content;
+}
+
+async function storeEntryImages(entry: EntryRecord, store: ImageStore): Promise<EntryRecord> {
+  if (entry.model === undefined) {
+    return entry;
+  }
+  const model: Array<Message> = [];
+  let changed = false;
+  for (const message of entry.model) {
+    if (
+      (message.role !== "user" && message.role !== "toolResult") ||
+      typeof message.content === "string"
+    ) {
+      model.push(message);
+      continue;
+    }
+    const content = await storeImages(message.content, store);
+    changed ||= content !== message.content;
+    model.push(content === message.content ? message : { ...message, content: [...content] });
+  }
+  return changed ? { ...entry, model } : entry;
+}
+
+/**
+ * `storage`, reading transcript entries a few at a time and moving any image they still hold to `store`. Agents from
+ * before images were stored apart have them in their entries, more than fits in memory at once.
+ */
+export function withStoredImages(storage: Storage, store: ImageStore): Storage {
+  type Found = Awaited<ReturnType<Storage["entry"]>>;
+  const lean = async (found: Found): Promise<Found> =>
+    found && { ...found, entry: await storeEntryImages(found.entry, store) };
+  function entry(id: EntryId, context: Context): Promise<Found>;
+  function entry(conversationId: ConversationId, id: EntryId, context: Context): Promise<Found>;
+  async function entry(
+    ...args: [EntryId, Context] | [ConversationId, EntryId, Context]
+  ): Promise<Found> {
+    return lean(await (args.length === 2 ? storage.entry(...args) : storage.entry(...args)));
+  }
+
+  const wrapped: Storage = {
+    entry,
+    async scanEntries(
+      query: EntryQuery,
+      limit: number,
+      cursor: Cursor | undefined,
+      context: Context,
+    ): Promise<Page<EntryRecord, Cursor>> {
+      const items: Array<EntryRecord> = [];
+      let next = cursor;
+      do {
+        const size = Math.min(SCAN_PAGE, limit - items.length);
+        const page = await storage.scanEntries(query, size, next, context);
+        for (const item of page.items) {
+          items.push(await storeEntryImages(item, store));
+        }
+        next = page.next;
+      } while (next !== undefined && items.length < limit);
+      return next === undefined ? { items } : { items, next };
+    },
+    async findLatestHeadMarker(conversationId, atOrBeforeEntryId, context) {
+      const found = await storage.findLatestHeadMarker(conversationId, atOrBeforeEntryId, context);
+      return found && { ...(await storeEntryImages(found, store)), head: found.head };
+    },
+    commit: (batches, receive, context) => storage.commit(batches, receive, context),
+    mintId: () => storage.mintId(),
+    conversation: (id, context) => storage.conversation(id, context),
+    scanConversations: (query, limit, cursor, context) =>
+      storage.scanConversations(query, limit, cursor, context),
+    task: (id, context) => storage.task(id, context),
+    scanTasks: (query, limit, cursor, context) => storage.scanTasks(query, limit, cursor, context),
+    submission: (id, context) => storage.submission(id, context),
+    scanSubmissions: (query, limit, cursor, context) =>
+      storage.scanSubmissions(query, limit, cursor, context),
+    submissionByRequest: (conversationId, requestId, context) =>
+      storage.submissionByRequest(conversationId, requestId, context),
+    findDocument: (address, at, context) => storage.findDocument(address, at, context),
+    document: (id, at, context) => storage.document(id, at, context),
+    scanDocuments: (query, limit, cursor, context) =>
+      storage.scanDocuments(query, limit, cursor, context),
+    close: (context) => storage.close(context),
+  };
+  if (storage.publishing !== undefined) {
+    wrapped.publishing = (publish, context) => storage.publishing?.(publish, context);
+  }
+  return wrapped;
+}
+
+/** Which images of a request to leave out: the oldest `leftOut`, of which the model saw those in `seen` before. */
+export type ImageWindow = { leftOut: number; seen: ReadonlySet<number> };
+
+/**
+ * Fits a transcript's images into requests. `steps` holds the sizes of the images before each answer of the model, and
+ * last those it has not answered yet. What an earlier request left out follows from the images before it alone, so the
+ * start of a request, and the provider's prompt cache, only changes when a limit is passed again: then half goes.
+ */
+export function fitImages(
+  steps: ReadonlyArray<ReadonlyArray<number>>,
+  limits: ImageLimits,
+): ImageWindow {
+  const sizes: Array<number> = [];
+  const seen = new Set<number>();
+  let leftOut = 0;
+  let attached = 0;
+  for (const [step, added] of steps.entries()) {
+    for (const size of added) {
+      sizes.push(size);
+      attached += size;
+      if (attached > limits.size || sizes.length - leftOut > limits.count) {
+        while (attached > limits.size / 2 || sizes.length - leftOut > limits.count / 2) {
+          attached -= sizes[leftOut] ?? 0;
+          leftOut++;
+        }
+      }
+    }
+    if (step < steps.length - 1) {
+      for (
+        let index = Math.max(leftOut, sizes.length - added.length);
+        index < sizes.length;
+        index++
+      ) {
+        seen.add(index);
+      }
+    }
+  }
+  return { leftOut, seen };
+}
+
+type ImageMessage = Extract<Message, { role: "user" | "toolResult" }> & { content: Array<Content> };
+
+function holdsBlocks(message: Message): message is ImageMessage {
+  return (
+    (message.role === "user" || message.role === "toolResult") &&
+    typeof message.content !== "string"
+  );
+}
+
+/** `messages` with a note in place of each image that is over `limits`. */
+function leaveOutImages(messages: ReadonlyArray<Message>, limits: ImageLimits): Array<Message> {
+  const steps: Array<Array<number>> = [[]];
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      steps.push([]);
+    } else if (holdsBlocks(message)) {
+      for (const block of message.content) {
+        if (block.type === "image") {
+          steps.at(-1)?.push(parseRef(block.data)?.size ?? block.data.length);
+        }
+      }
+    }
+  }
+  const { leftOut, seen } = fitImages(steps, limits);
+  let next = 0;
+  const attach = (block: Content): Content => {
+    if (block.type !== "image") {
+      return block;
+    }
+    const index = next++;
+    const ref = parseRef(block.data);
+    return index < leftOut && ref !== undefined
+      ? { type: "text", text: leftOutNote(ref.id, seen.has(index)) }
+      : block;
+  };
+  return messages.map((message) =>
+    holdsBlocks(message) ? { ...message, content: message.content.map(attach) } : message,
+  );
+}
+
+function leftOutNote(id: string, seen: boolean): string {
+  return seen
+    ? `[You saw image ${id} here. It was taken out afterwards to make room for newer images; what you wrote about it at the time was based on the image itself. To look at it again, unchanged, call view_image with id "${id}".]`
+    : `[You have not seen image ${id}: too many images arrived in this step to show them all. Call view_image with id "${id}" to look at it, a few images per step.]`;
+}
+
+/** An image reference where a request body holds image data: Anthropic's form, Google's, or a data URL. */
+const BODY_REF =
+  /(?<="type":"base64","media_type":"[a-z/]{1,20}","data":"|"inlineData":\{(?:"mimeType":"[a-z/]{1,20}",)?"data":"|"data:[a-z/]{1,20};base64,)stored:([0-9a-f]{16}):(\d+)(?=")/g;
+
+type ExpandedBody = { length: number; chunks: Iterable<Uint8Array> };
+
+/** A request body with the data of its stored images put in, read from `store` as the body is sent. */
+export function expandBody(body: string, store: ImageStore): ExpandedBody {
+  const encoder = new TextEncoder();
+  const parts: Array<Uint8Array | StoredRef> = [];
+  let length = 0;
+  let end = 0;
+  const addText = (text: string) => {
+    const bytes = encoder.encode(text);
+    parts.push(bytes);
+    length += bytes.length;
+  };
+  for (const match of body.matchAll(BODY_REF)) {
+    addText(body.slice(end, match.index));
+    end = match.index + match[0].length;
+    const ref = parseRef(match[0]);
+    if (ref !== undefined) {
+      parts.push(ref);
+      length += ref.size;
+    }
+  }
+  addText(body.slice(end));
+  function* chunks(): Iterable<Uint8Array> {
+    for (const part of parts) {
+      if (!("id" in part)) {
+        yield part;
+        continue;
+      }
+      let sent = 0;
+      for (const piece of store.read(part.id)) {
+        sent += piece.length;
+        yield encoder.encode(piece);
+      }
+      if (sent !== part.size) {
+        throw new Error(`Stored image ${part.id} has ${sent} of ${part.size} characters`);
+      }
+    }
+  }
+  return { length, chunks: chunks() };
+}
+
+/** `fetch` for model requests, which streams stored images into the body instead of holding them in memory. */
+function fetchWithImages(store: ImageStore, send: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    if (typeof init?.body !== "string" || init.body.search(BODY_REF) === -1) {
+      return send(input, init);
+    }
+    const { length, chunks } = expandBody(init.body, store);
+    const { readable, writable } = new FixedLengthStream(length);
+    const written = (async () => {
+      const writer = writable.getWriter();
+      try {
+        for (const chunk of chunks) {
+          await writer.write(chunk);
+        }
+        await writer.close();
+      } catch (error: unknown) {
+        await writer.abort(error).catch(() => {});
+        throw error;
+      }
+    })();
+    // A provider may answer, as with an error, before it has read the whole body; then its answer counts.
+    written.catch(() => {});
+    return send(input, { ...init, body: readable });
+  };
+}
+
+function fitContext(model: Model<Api>, context: TranscriptContext): TranscriptContext {
+  return { ...context, messages: leaveOutImages(context.messages, requestLimits(model)) };
+}
+
+/** `provider`, sending the images its transcripts refer to from `store`. */
+export function providerWithImages<TApi extends Api>(
+  provider: Provider<TApi>,
+  store: ImageStore,
+): Provider<TApi> {
+  const withFetch = <T extends { fetch?: typeof fetch }>(options: T | undefined) => ({
+    ...options,
+    fetch: fetchWithImages(store, options?.fetch ?? ((input, init) => fetch(input, init))),
+  });
+  return {
+    ...provider,
+    streamSimple: (model, context, options) =>
+      provider.streamSimple(model, fitContext(model, context), withFetch(options)),
+  };
+}
+
+/** Stores the images tools return apart from the transcript, and lets the model look at one again. */
+export function imagesExtension(store: ImageStore): Extension {
+  return defineExtension({
+    name: "stored-images",
+    tools: [
+      defineTool({
+        name: "view_image",
+        description:
+          "Show an image from earlier in this conversation again, unchanged, by the id in the note that replaced it.",
+        parameters: obj({ id: str({ description: "The image id from the note." }) }),
+        replay: "safe",
+        execute: async ({ id }) => {
+          let size = 0;
+          let mimeType: string | undefined;
+          if (REF.test(`stored:${id}:0`)) {
+            for (const piece of store.read(id)) {
+              mimeType ??= mimeTypeOf(piece);
+              size += piece.length;
+            }
+          }
+          if (mimeType === undefined) {
+            return { output: [{ type: "text", text: `No stored image ${id}.` }], isError: true };
+          }
+          return { output: [{ type: "image", mimeType, data: `stored:${id}:${size}` }] };
+        },
+      }),
+    ],
+    hooks: [
+      hook(ToolTask, {
+        afterTool: async (call, result) => {
+          if (call.parent !== undefined || result.output === undefined) {
+            return undefined;
+          }
+          const output = await storeImages(result.output, store);
+          return output === result.output ? undefined : { ...result, output: [...output] };
+        },
+      }),
+    ],
+  });
+}
+
+/** The type of a base64 image, from its first bytes: every format providers accept. */
+function mimeTypeOf(data: string): string | undefined {
+  const signatures = [
+    ["iVBORw0KGgo", "image/png"],
+    ["/9j/", "image/jpeg"],
+    ["R0lGOD", "image/gif"],
+    ["UklGR", "image/webp"],
+  ] as const;
+  return signatures.find(([start]) => data.startsWith(start))?.[1];
+}
+
+/** `extension` whose `read` tool runs one call at a time, so parallel reads never hold several images in memory. */
+export function readOneAtATime<Tool extends ToolRegistration>(
+  extension: Extension<Tool>,
+): Extension<Tool> {
+  let last: Promise<unknown> = Promise.resolve();
+  const tools = extension.tools?.map((tool): Tool => {
+    if (tool.name !== "read") {
+      return tool;
+    }
+    const execute: Tool["execute"] = (args, api, context) => {
+      const result = last.then(() => tool.execute(args, api, context));
+      last = result.catch(() => {});
+      return result;
+    };
+    return { ...tool, execute };
+  });
+  return tools === undefined ? extension : { ...extension, tools };
+}
