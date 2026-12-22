@@ -58,6 +58,8 @@ const USAGE = `cloud-agents <command>
                                 (default ~/.config/cloud-agents/auth.json, from \`pi-ai login\`)
   creds github                  Upload the GitHub token from \`gh auth token\`
   creds rm <provider>           Delete a stored provider credential
+  instructions                  Show what new agents are told besides their task
+  instructions push <file>      Store your own part, such as an AGENTS.md (an empty file removes it)
   connectors                    List connectors, their state and tool counts
   approvals [--all]             Tool calls waiting for your approval
   approve <key>                 Let a waiting call run (key prefix is enough)
@@ -232,6 +234,18 @@ async function main(argv: Array<string>): Promise<void> {
             ? `, expires ${new Date(c["expires"]).toISOString()}`
             : "";
         console.log(`${String(c["provider"])}\t${String(c["type"])}${expiry}`);
+      }
+      return;
+    }
+    case "instructions": {
+      if (rest[0] === "push") {
+        await api("PUT", "/instructions", { text: readFileSync(need(rest[1]), "utf8") });
+        console.log(`${new Date().toISOString()} Stored ${need(rest[1])}`);
+        return;
+      }
+      const kept = await apiObject("GET", "/instructions");
+      for (const part of ["shared", "personal"]) {
+        console.log(`--- ${part}\n${String(kept[part] ?? "(none)").trim()}\n`);
       }
       return;
     }

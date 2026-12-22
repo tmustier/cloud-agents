@@ -5,6 +5,7 @@ import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "./
 import { controlNameForOwner, extractBearerToken, timingSafeEqualStrings } from "./auth";
 import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
+import { MAX_INSTRUCTIONS } from "./instructions";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
 import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
@@ -182,6 +183,22 @@ async function answerApi(
       const tokenId = parts[1];
       if (request.method === "DELETE" && parts.length === 2 && tokenId !== undefined) {
         return json(await directory.revokeToken(tokenId, owner, isAdmin));
+      }
+    }
+    if (parts[0] === "instructions" && parts.length === 1) {
+      if (request.method === "GET") {
+        return json(await control.instructions(owner));
+      }
+      if (request.method === "PUT") {
+        const text = (await readJsonObject(request))?.["text"];
+        if (typeof text !== "string") {
+          return json({ error: "text is required" }, 400);
+        }
+        if (text.length > MAX_INSTRUCTIONS) {
+          return json({ error: `at most ${MAX_INSTRUCTIONS} characters` }, 413);
+        }
+        await control.putInstructions(owner, "personal", text);
+        return json({ ok: true });
       }
     }
     if (parts[0] === "credentials") {

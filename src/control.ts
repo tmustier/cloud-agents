@@ -1,3 +1,5 @@
+import { fetchInstructions } from "./instructions";
+import type { Instructions } from "./instructions";
 import { DurableObject, exports } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
@@ -8,7 +10,7 @@ import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
 import type { CatalogTool } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
-import { isJsonObject, parseStoredCredential } from "./parse";
+import { formatError, isJsonObject, parseStoredCredential } from "./parse";
 import { collectDescendants, isAgentBusy } from "./protocol";
 import { modelProviders } from "./models";
 import type { FileRef, AgentFleetReport, AgentRecord, AgentRunState, FileRecord } from "./protocol";
@@ -104,6 +106,9 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
 				owner TEXT NOT NULL, provider TEXT NOT NULL, credential TEXT NOT NULL, updated_at INTEGER NOT NULL,
 				PRIMARY KEY (owner, provider))`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS instructions (
+				owner TEXT NOT NULL, source TEXT NOT NULL, text TEXT NOT NULL, updated_at INTEGER NOT NULL,
+				PRIMARY KEY (owner, source))`);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS agents (
 				id TEXT PRIMARY KEY, owner TEXT NOT NULL, requester TEXT, parent_id TEXT, request_id TEXT,
 				name TEXT NOT NULL, task TEXT NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL,
@@ -169,6 +174,48 @@ export class Control extends DurableObject<Env> {
 
   putCredential(owner: string, provider: string, credential: Credential): void {
     this.#write(owner, provider, credential);
+  }
+
+  putInstructions(owner: string, source: keyof Instructions, text: string): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO instructions (owner, source, text, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (owner, source) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at`,
+      owner,
+      source,
+      text,
+      Date.now(),
+    );
+  }
+
+  /** What a new agent of `owner` is told: the published file as it is now, or as it last was, and the owner's own. */
+  async instructions(owner: string): Promise<Instructions> {
+    if (this.env.SHARED_INSTRUCTIONS_URL !== "") {
+      try {
+        this.putInstructions(
+          owner,
+          "shared",
+          await fetchInstructions(this.env.SHARED_INSTRUCTIONS_URL),
+        );
+      } catch (error: unknown) {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(
+          JSON.stringify({ event: "shared_instructions_failed", error: formatError(error) }),
+        );
+      }
+    }
+    const kept: Instructions = {};
+    for (const { source, text } of this.ctx.storage.sql.exec<{ source: string; text: string }>(
+      "SELECT source, text FROM instructions WHERE owner = ?",
+      owner,
+    )) {
+      if (
+        source === "personal" ||
+        (source === "shared" && this.env.SHARED_INSTRUCTIONS_URL !== "")
+      ) {
+        kept[source] = text;
+      }
+    }
+    return kept;
   }
 
   credentialInfo(owner: string): Array<CredentialSummary> {

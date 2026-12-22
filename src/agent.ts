@@ -51,6 +51,7 @@ import {
   withImageData,
   withStoredImages,
 } from "./images";
+import { instructionsText } from "./instructions";
 import { imageBlock } from "./message-images";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelProviders } from "./models";
 import { formatError, isJsonObject } from "./parse";
@@ -330,6 +331,7 @@ export class Agent extends DurableObject<Env> {
               section("preamble", () => buildPreamble(owner, target, this.#folder(), record?.cwd), {
                 tag: false,
               }),
+              section("owner-instructions", () => this.ctx.storage.kv.get<string>("instructions")),
               section("senders", () =>
                 this.ctx.storage.kv.get<boolean>("piSession") === true ? PI_SENDERS : undefined,
               ),
@@ -1041,6 +1043,7 @@ export class Agent extends DurableObject<Env> {
     replyTo?: ReplyTarget,
     first: FirstMessage = {},
   ): Promise<{ operationId: string }> {
+    await this.#takeInstructions(record.owner, parseAgentTarget(record.target).kind);
     const existing = await this.ctx.storage.get<AgentRecord>("record");
     const activeRecord = existing ?? record;
     if (existing === undefined) {
@@ -1071,8 +1074,20 @@ export class Agent extends DurableObject<Env> {
     return { operationId: receipt.operationId };
   }
 
+  /** Gives a new agent the instructions as they are now, which it keeps. */
+  async #takeInstructions(owner: string, target: AgentTarget["kind"]): Promise<void> {
+    if ((await this.ctx.storage.get("record")) !== undefined) {
+      return;
+    }
+    const text = instructionsText(await this.#controlFor(owner).instructions(owner), target);
+    if (text !== undefined) {
+      this.ctx.storage.kv.put("instructions", text);
+    }
+  }
+
   /** Prepares this agent for a Pi session, which sends its own messages. Undefined if it is someone else's. */
   async open(of: { id: string; owner: string }): Promise<SpawnAgentInput | undefined> {
+    await this.#takeInstructions(of.owner, "sandbox");
     const existing = await this.ctx.storage.get<AgentRecord>("record");
     if (existing !== undefined && existing.owner !== of.owner) {
       return undefined;
