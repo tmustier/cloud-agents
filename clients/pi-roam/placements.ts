@@ -1,0 +1,69 @@
+import {
+	arr,
+	bool,
+	type FacetHost,
+	keyed,
+	method,
+	obj,
+	oneOf,
+	type PiRoamPrincipal,
+	SessionId,
+	type Static,
+	str,
+} from "@earendil-works/pi-roam/v1";
+import { cloudPlugin } from "./plugin.ts";
+
+/**
+ * Where a session's history lives, settled at its first start: moving the session to another machine can't move it.
+ * `archived`: whether its cloud agent was last archived or restored to follow it.
+ */
+export const Placement = obj({ at: oneOf("unknown", "here", "cloud"), connection: str(), archived: bool() });
+export type Placement = Static<typeof Placement>;
+
+export const HERE: Placement = { at: "here", connection: "", archived: false };
+
+const PlacementsDocument = cloudPlugin.document("placements", {
+	schema: Placement,
+	version: 2,
+	keyed: true,
+	persist: true,
+	initial: (): Placement => ({ at: "unknown", connection: "", archived: false }),
+	migrate: (old) => ({ ...(old as Omit<Placement, "archived">), archived: false }),
+	checkpointWhen: () => true,
+});
+
+export const PlacementStore = cloudPlugin.local("placement-store", {
+	version: 1,
+	params: {},
+	members: {
+		sessions: keyed(Placement),
+		cloud: method(obj({}), arr(SessionId)),
+		set: method(obj({ session: SessionId, placement: Placement })),
+		clear: method(obj({ session: SessionId })),
+	},
+});
+
+export function servePlacements(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(PlacementStore, (_params, self) => {
+		const sessions = self.document(PlacementsDocument);
+		return {
+			sessions,
+			cloud: async (_args, ctx) => {
+				const found: SessionId[] = [];
+				for await (const key of sessions.keys(ctx)) {
+					// Every key was written by `set`, as a session's id.
+					if ((await sessions.get(key, ctx))?.at === "cloud") found.push(key as SessionId);
+				}
+				return found;
+			},
+			set: async ({ session, placement }, ctx) => {
+				await sessions.change(session, (draft) => void Object.assign(draft, placement), ctx);
+				return null;
+			},
+			clear: async ({ session }, ctx) => {
+				await sessions.retire(session, ctx);
+				return null;
+			},
+		};
+	});
+}

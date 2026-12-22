@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type SessionId, sessionOf, until } from "@earendil-works/pi-roam/v1";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { ArchiveSync } from "../cloud-archive.ts";
+import { SessionPlacement } from "../cloud-sessions.ts";
 import type { TokenVault } from "../connection.ts";
 import { AgentFeed, ConnectionKind } from "../contract.ts";
+import { PlacementStore } from "../placements.ts";
 import { cloudPlugin } from "../plugin.ts";
 import { connectionServer } from "../server.ts";
 import { relay } from "../terminal-relay.ts";
@@ -15,6 +18,7 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 const worker = {
 	failing: false,
+	busy: false,
 	calls: [] as string[],
 	agents: [] as Record<string, unknown>[],
 	approvals: [] as Record<string, unknown>[],
@@ -77,6 +81,10 @@ const fakeFetch = async (input: string, init?: RequestInit) => {
 	if (one && method === "GET" && one[2] === "changes") return Response.json(worker.changes);
 	if (one && method === "GET" && one[2] === "entries") {
 		return Response.json({ entries: [{ id: 1, role: "user", parts: [{ type: "text", text: "earlier" }] }] });
+	}
+	if (one && method === "POST" && one[2] === "stop") worker.busy = false;
+	if (one && method === "POST" && one[2] === "archive" && worker.busy) {
+		return Response.json({ error: "still running" }, { status: 409 });
 	}
 	if (one && method === "POST") return Response.json({ ok: true });
 	const decide = /^\/approvals\/(\w+)$/.exec(path);
@@ -259,6 +267,32 @@ it("refuses the feed to someone who may not read the connection", async () => {
 		{ principal: eve },
 	);
 	assert.equal(streams.length, 0);
+});
+
+it("archives and restores a cloud session's agent with the session, stopping one at work", async () => {
+	const { connection } = await as("viewer");
+	const workspace = await k.workspace("01a29e82-ee51-77d1-a846-da127078d74d" as SessionId);
+	const session = sessionOf(workspace);
+	await k.role(workspace, workspace, { kind: "agent", session }, "editor");
+	const posts = () => worker.calls.filter((call) => call.startsWith("POST"));
+	const path = `POST /agents/${session}`;
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PlacementStore, {});
+		await store.set({ session, placement: { at: "cloud", connection, archived: false } }, ctx);
+		assert.deepEqual(await store.cloud({}, ctx), [session]);
+		await ctx.get(ArchiveSync, { session });
+		const kept = await ctx.get(SessionPlacement, { session });
+		const settled = (archived: boolean) =>
+			until(kept.placement, (placement) => placement.archived === archived, within("the agent to follow", ctx));
+		worker.busy = true;
+		await k.things.setArchived({ parent: k.pi, workspace, archived: true }, ctx);
+		await settled(true);
+		assert.deepEqual(posts(), [`${path}/archive`, `${path}/stop {"tree":true}`, `${path}/archive`]);
+		worker.calls = [];
+		await k.things.setArchived({ parent: k.pi, workspace, archived: false }, ctx);
+		await settled(false);
+		assert.deepEqual(posts(), [`${path}/restore`]);
+	}, context);
 });
 
 /** A page's end of the terminal relay, and the Worker's behind it. */

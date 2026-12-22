@@ -3,50 +3,28 @@ import {
 	type Ctx,
 	contribute,
 	type FacetHost,
-	keyed,
 	method,
 	obj,
-	oneOf,
 	type PiRoamPrincipal,
+	type Reference,
+	reportError,
 	SessionId,
-	type Static,
-	str,
 	until,
 	webSocketLink,
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, Gives, ServerRuntime, SessionAccess, WorkerRunnerWraps } from "@earendil-works/pi-roam/v1/server";
 import { MachineHosts } from "@earendil-works/pi-roam/v1/server/environments";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
+import { ArchiveSync, archiveAgent, placementApi, serveArchiveSync } from "./cloud-archive.ts";
 import { cloudConnector } from "./cloud-machine.ts";
 import { CloudMachine, type ConnectionId, ConnectionKind } from "./contract.ts";
+import { HERE, Placement, PlacementStore, servePlacements } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { type Connect, Sandboxes } from "./sandboxes.ts";
 import { WorkerAddress } from "./worker-address.ts";
+import type { FetchLike } from "./worker-api.ts";
 
-/** Where a session's history lives, settled at its first start: moving the session to another machine can't move it. */
-const Placement = obj({ at: oneOf("unknown", "here", "cloud"), connection: str() });
-type Placement = Static<typeof Placement>;
-
-const PlacementsDocument = cloudPlugin.document("placements", {
-	schema: Placement,
-	version: 1,
-	keyed: true,
-	persist: true,
-	initial: (): Placement => ({ at: "unknown", connection: "" }),
-	checkpointWhen: () => true,
-});
-
-const PlacementStore = cloudPlugin.local("placement-store", {
-	version: 1,
-	params: {},
-	members: {
-		sessions: keyed(Placement),
-		set: method(obj({ session: SessionId, placement: Placement })),
-		clear: method(obj({ session: SessionId })),
-	},
-});
-
-const SessionPlacement = cloudPlugin.local("session-placement", {
+export const SessionPlacement = cloudPlugin.local("session-placement", {
 	version: 1,
 	params: { session: SessionId },
 	members: { placement: Placement, settle: method(Placement), forget: method(obj({})) },
@@ -59,21 +37,13 @@ const connectToWorker: Connect = (url, token) => {
 };
 
 /** Runs the sessions started on the Cloud machine in their own agents on Cloudflare, instead of on this machine. */
-export function serveCloudSessions(host: FacetHost<PiRoamPrincipal>, connect: Connect = connectToWorker): void {
-	host.serve(PlacementStore, (_params, self) => {
-		const sessions = self.document(PlacementsDocument);
-		return {
-			sessions,
-			set: async ({ session, placement }, ctx) => {
-				await sessions.change(session, (draft) => void Object.assign(draft, placement), ctx);
-				return null;
-			},
-			clear: async ({ session }, ctx) => {
-				await sessions.retire(session, ctx);
-				return null;
-			},
-		};
-	});
+export function serveCloudSessions(
+	host: FacetHost<PiRoamPrincipal>,
+	fetchImpl: FetchLike,
+	connect: Connect = connectToWorker,
+): void {
+	servePlacements(host);
+	serveArchiveSync(host, fetchImpl);
 	host.serve(SessionPlacement, ({ session }, self) => {
 		const store = self.get(PlacementStore, {});
 		return {
@@ -103,6 +73,17 @@ export function serveCloudSessions(host: FacetHost<PiRoamPrincipal>, connect: Co
 	contribute(host, cloudPlugin.id("session-runner"), (self) => {
 		const runtime = self.registry(ServerRuntime);
 		const open = new Map<SessionId, WebSocket>();
+		const store = self.get(PlacementStore, {});
+		const followed = new Map<SessionId, Reference<typeof ArchiveSync>>();
+		let follow = (_session: SessionId): void => {};
+		self.onLive(async (ctx) => {
+			follow = (session) => {
+				if (!followed.has(session)) {
+					followed.set(session, runtime.value.host.hold(ArchiveSync, { session }, ctx));
+				}
+			};
+			for (const session of await store.cloud({}, ctx)) follow(session);
+		});
 		self.contribute(WorkerRunnerWraps, (inner) => ({
 			start: async (address, context) => {
 				const { session } = address.params;
@@ -117,6 +98,7 @@ export function serveCloudSessions(host: FacetHost<PiRoamPrincipal>, connect: Co
 					return connection.read({}, root);
 				}, context);
 				if (worker === undefined) return inner.start(address, context);
+				follow(session);
 				open.get(session)?.close();
 				const path = `sessions/${encodeURIComponent(session)}/connect`;
 				const socket = connect(`${worker.url.replace(/^http/, "ws")}/${path}`, worker.token);
@@ -133,10 +115,20 @@ export function serveCloudSessions(host: FacetHost<PiRoamPrincipal>, connect: Co
 			remove: async (session, context) => {
 				open.get(session)?.close();
 				await inner.remove(session, context);
-				await runtime.value.host.root(
-					async (root) => void (await (await root.get(SessionPlacement, { session })).forget({}, root)),
-					context,
-				);
+				await runtime.value.host.root(async (root) => {
+					const kept = await root.get(SessionPlacement, { session });
+					const placement = await until(kept.placement, (value) => value !== undefined, root);
+					if (placement.at === "cloud") {
+						// Without its connection nothing can reach the agent, and the session must still go.
+						const api = await placementApi(placement, fetchImpl, root).catch((error: unknown) =>
+							reportError(`cloud-agents: ${session}: could not archive its agent`, error, root),
+						);
+						if (api) await archiveAgent(api, session);
+					}
+					await kept.forget({}, root);
+				}, context);
+				followed.get(session)?.release();
+				followed.delete(session);
 			},
 			retry: (session) => inner.retry(session),
 			stored: (context) => inner.stored(context),
@@ -155,15 +147,15 @@ async function placementOf(ctx: Ctx<PiRoamPrincipal>, session: SessionId): Promi
 	if (answer === null) return undefined;
 	const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: answer.agentThing });
 	const location = await until(agent.location, (value) => value !== undefined, ctx);
-	if (location === null) return { at: "here", connection: "" };
+	if (location === null) return HERE;
 	const gives = await ctx.get(Gives, { workspace: session, callerKey: caller });
 	return placementAt(location.machine, await until(gives.answers, (value) => value !== undefined, ctx));
 }
 
 /** Where a session on `machine` lives, given the things its agent has (by id). */
 export function placementAt(machine: string, given: Readonly<Record<string, { readonly kind: string }>>): Placement {
-	if (given[machine]?.kind !== CloudMachine.name) return { at: "here", connection: "" };
+	if (given[machine]?.kind !== CloudMachine.name) return HERE;
 	const connection = Object.entries(given).find(([, { kind }]) => kind === ConnectionKind.name)?.[0];
 	if (connection === undefined) throw new Error("This Pi has no cloud-agents connection.");
-	return { at: "cloud", connection };
+	return { at: "cloud", connection, archived: false };
 }

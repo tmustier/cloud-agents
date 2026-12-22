@@ -43,7 +43,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 		serveAgentFeed(host, fetchImpl, vault);
 		serveWorkerAddress(host, vault);
 		serveTerminals(host);
-		serveCloudSessions(host);
+		serveCloudSessions(host, fetchImpl);
 		serveCloudRepositories(host);
 		thingServer(host, CloudMachine, {
 			implement: ({ thing, self }) => ({ status: machineStatus(self, thing) }),

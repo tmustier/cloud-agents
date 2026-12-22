@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { cloudFiles, sessionOf } from "../cloud-machine.ts";
 import { placementAt } from "../cloud-sessions.ts";
 import { CloudMachine, ConnectionKind } from "../contract.ts";
+import { HERE } from "../placements.ts";
 
 const given = {
 	mac: { kind: "pi.environments.this-device" },
@@ -12,9 +13,9 @@ const given = {
 };
 
 it("runs only the Cloud machine's sessions in the cloud", () => {
-	assert.deepEqual(placementAt("cloud", given), { at: "cloud", connection: "worker" });
-	assert.deepEqual(placementAt("mac", given), { at: "here", connection: "" });
-	assert.deepEqual(placementAt("gone", given), { at: "here", connection: "" });
+	assert.deepEqual(placementAt("cloud", given), { at: "cloud", connection: "worker", archived: false });
+	assert.deepEqual(placementAt("mac", given), HERE);
+	assert.deepEqual(placementAt("gone", given), HERE);
 });
 
 it("refuses a cloud session without a connection rather than running it here", () => {

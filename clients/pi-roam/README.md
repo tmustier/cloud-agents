@@ -16,8 +16,8 @@ approve cloud agents.
 - **The Cloud machine** (kind `tmustier.cloud.machine`): in the coding app, choose **Choose a folder… → Cloud → Scratch
   folder** and the session runs in its own agent on Cloudflare, in Pi's own chat. It keeps working while this Pi is off.
   Where a session runs is settled when it first starts; choosing another machine later does not move it. Files,
-  Changes and Terminals beside the chat show its sandbox, waking it if it sleeps. Models need a provider the Worker
-  has a sign-in for.
+  Changes and Terminals beside the chat show its sandbox, waking it if it sleeps. Archiving
+  or restoring the session does the same to its agent. Models need a provider the Worker has a sign-in for.
 - **New agent:** a message box for the task, and a model (those already in use are offered, or type one).
 - **One agent:** a live chat. Answers appear as they are written. What the agent did between two answers is one
   line that opens to its tool calls, their output and diffs; a running command shows its latest output. Messages sent during a run queue or steer it. Stop ends the run

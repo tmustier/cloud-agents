@@ -11,13 +11,25 @@ export function normalUrl(url: string): string {
 	return parsed.origin + parsed.pathname.replace(/\/+$/, "");
 }
 
-async function refusal(response: Response): Promise<Error> {
+/** The Worker's answer that it won't do what was asked. */
+export class WorkerRefusal extends Error {
+	readonly status: number;
+	constructor(status: number, message: string) {
+		super(message);
+		this.status = status;
+	}
+}
+
+async function refusal(response: Response): Promise<WorkerRefusal> {
 	let why = "";
 	try {
 		const answer = (await response.json()) as { error?: unknown };
 		if (typeof answer.error === "string") why = `: ${answer.error}`;
 	} catch {}
-	return new Error(`The Worker answered ${response.status} ${response.statusText}${why}`.trim());
+	return new WorkerRefusal(
+		response.status,
+		`The Worker answered ${response.status} ${response.statusText}${why}`.trim(),
+	);
 }
 
 export function workerApi(fetchImpl: FetchLike, base: string, token: string) {

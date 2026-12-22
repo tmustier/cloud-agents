@@ -1,3 +1,10 @@
+## [0.10.0]
+
+### Added
+
+- Archiving a session on the Cloud machine archives its cloud agent, and restoring it brings the agent back. One still
+  at work is stopped first. Deleting the session archives its agent too: nothing on Cloudflare is deleted.
+
 ## [0.9.0]
 
 ### Added
