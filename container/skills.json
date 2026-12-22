@@ -1,0 +1,12 @@
+[
+  {
+    "repo": "https://github.com/tmustier/vibes",
+    "commit": "59fd99f45fe1270adaaaee799876426b2f6d6d2b",
+    "skills": ["skills/theory-of-mind", "skills/socratic-tutor"]
+  },
+  {
+    "repo": "https://github.com/anthropics/skills",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "skills": ["skills/docx", "skills/pdf", "skills/xlsx"]
+  }
+]

@@ -23,6 +23,7 @@ if [ "${CLOUD_AGENTS_WORKER:-cloud-agents}" = cloud-agents ] && [ "${ALLOW_OUTDA
   fi
 fi
 node scripts/prepare-container.mjs
+node scripts/prepare-skills.mjs
 if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
   CLOUDFLARE_API_TOKEN="$(npx wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')"
   export CLOUDFLARE_API_TOKEN

@@ -52,6 +52,8 @@ import {
   withStoredImages,
 } from "./images";
 import { instructionsText } from "./instructions";
+import skills from "./skills.json";
+import { skillsText } from "./skills";
 import { imageBlock } from "./message-images";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelProviders } from "./models";
 import { formatError, isJsonObject } from "./parse";
@@ -331,6 +333,7 @@ export class Agent extends DurableObject<Env> {
               section("preamble", () => buildPreamble(owner, target, this.#folder(), record?.cwd), {
                 tag: false,
               }),
+              section("skills", () => (target.kind === "sandbox" ? skillsText(skills) : undefined)),
               section("owner-instructions", () => this.ctx.storage.kv.get<string>("instructions")),
               section("senders", () =>
                 this.ctx.storage.kv.get<boolean>("piSession") === true ? PI_SENDERS : undefined,

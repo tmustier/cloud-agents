@@ -48,7 +48,8 @@
     "cf": "^1.0.0",
     "typescript": "^7.0.2",
     "vite-plus": "1.10.0",
-    "wrangler": "^4.172.0"
+    "wrangler": "^4.172.0",
+    "yaml": "2.9.1"
   },
   "overrides": {
     "marked-cjk-friendly": "0.1.3"
