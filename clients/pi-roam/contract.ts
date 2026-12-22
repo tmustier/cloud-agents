@@ -14,6 +14,7 @@ import {
 	opt,
 	participant,
 	Server,
+	SessionId,
 	type Static,
 	str,
 	union,
@@ -33,6 +34,7 @@ export const AgentRow = obj({
 	status: str(),
 	activity: opt(str()),
 	parentId: opt(str()),
+	target: opt(str()),
 	pendingApprovals: num(),
 	usageCost: num(),
 	createdAt: num(),
@@ -98,6 +100,8 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 	},
 	methods: {
 		refresh: method(),
+		/** The Pi session showing an agent, if there is one. */
+		session: method(AgentArg, obj({ session: union([SessionId, nul()]) })),
 		start: method(
 			obj({ task: str({ max: 20000 }), name: opt(str({ max: 200 })), model: opt(str({ max: 200 })) }),
 			str(),
@@ -121,7 +125,7 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		},
 		use: {
 			label: messages.message("tickUse"),
-			gives: ["read", "start", "send", "abort", "stop", "archive", "restore", "decide", "terminal"],
+			gives: ["read", "session", "start", "send", "abort", "stop", "archive", "restore", "decide", "terminal"],
 			atLeast: participant,
 		},
 		setup: {

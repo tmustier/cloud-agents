@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import type { KeptTerminals } from "@earendil-works/pi-roam/v1/server/environments";
 
-export type Address = { readonly url: string; readonly token: string };
+export type Address = { readonly url: string; readonly token: string; readonly agent: string };
 export type Connect = (url: string, token: string) => WebSocket;
 
 const CHECK_MS = 30_000;
@@ -78,7 +78,7 @@ export class Sandboxes {
 		return new RemoteExecutionEnv({
 			connection: this.#at(session),
 			id: `cloud:${session}`,
-			cwd: `/cloud/scratch/${session}`,
+			cwd: "/",
 		});
 	}
 
@@ -144,7 +144,9 @@ export class Sandboxes {
 			{
 				transport: async (token, events) => {
 					const worker = await this.#addressOf(session, address);
-					const path = `agents/${encodeURIComponent(session)}/machine?token=${token}`;
+					// A session's files may be wanted before its worker first connected, which is what makes its agent.
+					const shown = worker.agent === session ? "" : `&agent=${encodeURIComponent(worker.agent)}`;
+					const path = `sessions/${encodeURIComponent(session)}/machine?token=${token}${shown}`;
 					return openTransport(connect(`${worker.url.replace(/^http/, "ws")}/${path}`, worker.token), events);
 				},
 			},
@@ -188,10 +190,13 @@ export class Sandboxes {
 	async #awake(session: string): Promise<boolean> {
 		const worker = await this.#options.address(session);
 		if (worker === undefined) return false;
-		const response = await (this.#options.fetch ?? fetch)(`${worker.url}/agents/${encodeURIComponent(session)}`, {
-			headers: { authorization: `Bearer ${worker.token}` },
-			signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
-		});
+		const response = await (this.#options.fetch ?? fetch)(
+			`${worker.url}/agents/${encodeURIComponent(worker.agent)}`,
+			{
+				headers: { authorization: `Bearer ${worker.token}` },
+				signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+			},
+		);
 		if (response.status === 404) return false;
 		if (!response.ok) throw new Error(`The Worker answered ${response.status}`);
 		return ((await response.json()) as { sandbox?: unknown }).sandbox === true;

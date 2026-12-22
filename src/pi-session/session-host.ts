@@ -318,11 +318,9 @@ function contributeHarness(
     }
     const inPi = await choiceOf(own, context);
     const elsewhere = source.choice.elsewhere();
-    if (
-      elsewhere === undefined ||
-      isSameChoice(inPi, elsewhere) ||
-      !isSameChoice(inPi, source.choice.inPi())
-    ) {
+    const before = source.choice.inPi();
+    const changedInPi = before !== undefined && !isSameChoice(inPi, before);
+    if (elsewhere === undefined || isSameChoice(inPi, elsewhere) || changedInPi) {
       await source.choice.fromPi(inPi);
       return false;
     }

@@ -119,6 +119,7 @@ function toAgent(value: unknown): AgentRow | undefined {
 		status: text(r.status),
 		...(typeof r.activity === "string" ? { activity: r.activity } : {}),
 		...(typeof r.parentId === "string" ? { parentId: r.parentId } : {}),
+		...(typeof r.target === "string" ? { target: r.target } : {}),
 		pendingApprovals: number(r.pendingApprovals),
 		usageCost: number(r.usageCost),
 		createdAt: number(r.createdAt),

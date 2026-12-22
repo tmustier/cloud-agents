@@ -16,9 +16,11 @@ import {
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
+import { entryRenderer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import styles from "./agent-chat.module.css";
 import { AgentsScreen } from "./agents-view.tsx";
+import { CloudMessage, MessageEntry } from "./cloud-message.tsx";
 import { CloudApp, CloudMachine, ConnectionKind, ConnectionView, screenRoute } from "./contract.ts";
 import { messages } from "./messages.ts";
 
@@ -47,6 +49,7 @@ export default defineFacet((_host, self) => {
 		extendIntoTitleBar: true,
 	});
 	pageHold(self, AgentsLink);
+	entryRenderer(self, MessageEntry, CloudMessage);
 	self.contribute(Translations, messages.translations);
 });
 

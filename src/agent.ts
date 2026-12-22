@@ -99,6 +99,7 @@ const REPLY_RETRY_MS = 5000;
 const PI_SESSION_CHECK_MS = 15_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
 const PI_SCRATCH = "/cloud/scratch";
+const PI_AGENTS = "/cloud/agents";
 // agent-default (not a user rule): 2026-12-09 — inline preview limit for read_file_ref when not saving to sandbox.
 const MAX_INLINE_FILE_CHARS = 32_000;
 // agent-default (not a user rule): 2026-12-21 — how often a quiet timeline stream proves its reader is still there.
@@ -267,6 +268,13 @@ export class Agent extends DurableObject<Env> {
         set: (unsaved) => ctx.storage.kv.put("workspaceUnsaved", unsaved),
       },
       folder: () => this.#folder(),
+      nextFolder: {
+        get: () => ctx.storage.kv.get<string>("nextFolder"),
+        take: (folder) => {
+          ctx.storage.kv.put("folder", folder);
+          ctx.storage.kv.delete("nextFolder");
+        },
+      },
     });
     this.connectors = new ConnectorProxyPool(async (connectorId) =>
       ctx.exports.Egress({
@@ -1099,6 +1107,20 @@ export class Agent extends DurableObject<Env> {
     return input;
   }
 
+  /** Prepares an agent started elsewhere for a Pi session. Undefined if there is none of this owner's in a sandbox. */
+  async adopt(of: { id: string; owner: string }): Promise<SpawnAgentInput | undefined> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record?.owner !== of.owner || this.#configureTarget(record).kind === "runner") {
+      return undefined;
+    }
+    if (this.ctx.storage.kv.get<boolean>("piSession") !== true) {
+      this.ctx.storage.kv.put("piSession", true);
+      this.ctx.storage.kv.put("nextFolder", `${PI_AGENTS}/${of.id}`);
+      await this.#keepChoice();
+    }
+    return spawnInputOf(record);
+  }
+
   /**
    * Single unified message delivery path that wakes the agent (user, peer agent, child result, approval, schedule, webhook).
    */
@@ -1178,13 +1200,19 @@ export class Agent extends DurableObject<Env> {
       await this.#recordModel(change.model);
     }
     if (this.ctx.storage.kv.get<boolean>("piSession") === true) {
-      const conversation = await pi.root(BACKGROUND_CONTEXT);
-      const { model, thinkingLevel } = await conversation.agent(BACKGROUND_CONTEXT);
-      if (model !== undefined) {
-        const choice = { provider: model.provider, model: model.modelId, thinking: thinkingLevel };
-        this.ctx.storage.kv.put<Choice>("choiceElsewhere", choice);
-        this.#tellPiChoice?.();
-      }
+      await this.#keepChoice();
+      this.#tellPiChoice?.();
+    }
+  }
+
+  /** Keeps the model in use for Pi to show, whose own setting differs. */
+  async #keepChoice(): Promise<void> {
+    const pi = await this.harness.pi();
+    const conversation = await pi.root(BACKGROUND_CONTEXT);
+    const { model, thinkingLevel } = await conversation.agent(BACKGROUND_CONTEXT);
+    if (model !== undefined) {
+      const choice = { provider: model.provider, model: model.modelId, thinking: thinkingLevel };
+      this.ctx.storage.kv.put<Choice>("choiceElsewhere", choice);
     }
   }
 
@@ -1290,7 +1318,7 @@ export class Agent extends DurableObject<Env> {
     const { pathname, searchParams } = new URL(request.url);
     switch (pathname) {
       case "/pi":
-        return this.#connectPi();
+        return this.#connectPi(searchParams.get("session") ?? this.#selfId());
       case "/machine":
         return this.#openMachine(searchParams.get("token") ?? "");
       default:
@@ -1299,7 +1327,7 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** One Pi at a time: a new connection replaces the last one. */
-  async #connectPi(): Promise<Response> {
+  async #connectPi(session: string): Promise<Response> {
     const { connectSession } = await import("./pi-session/session-host");
     const durable = await this.harness.pi();
     const { 0: client, 1: server } = new WebSocketPair();
@@ -1307,7 +1335,7 @@ export class Agent extends DurableObject<Env> {
     const previous = this.#piSession;
     this.#piSession = undefined;
     await previous?.close();
-    const connection = await connectSession(this.#selfId(), server, {
+    const connection = await connectSession(session, server, {
       durable,
       hasProvider: (provider) => this.#models.getProvider(provider) !== undefined,
       model: (provider, id) => this.#models.getModel(provider, id),

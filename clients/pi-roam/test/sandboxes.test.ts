@@ -47,10 +47,10 @@ function setUp() {
 	const sockets: DaemonSocket[] = [];
 	const state = { now: 0, awake: true };
 	const sandboxes = new Sandboxes({
-		address: async () => ({ url: "https://worker.test", token: "secret" }),
+		address: async () => ({ url: "https://worker.test", token: "secret", agent: S1 }),
 		connect: (url, token) => {
 			assert.equal(token, "secret");
-			assert.ok(url.startsWith(`wss://worker.test/agents/${S1}/machine?token=`));
+			assert.ok(url.startsWith(`wss://worker.test/sessions/${S1}/machine?token=`));
 			const socket = new DaemonSocket(url);
 			sockets.push(socket);
 			return socket as unknown as WebSocket;

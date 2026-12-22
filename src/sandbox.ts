@@ -105,6 +105,8 @@ class TrackedConnection extends Connection {
   }
 }
 
+type NextFolder = { get: () => string | undefined; take: (folder: string) => void };
+
 /**
  * Per-agent Linux sandbox backed by the Durable Object's container and spoken to over `pi-env` stdio.
  * Persists `/workspace` via R2 tar+zstd backups with Cloudflare `snapshotContainer` as a fast path.
@@ -123,6 +125,7 @@ export class Sandbox {
   readonly #loadAllowedDomains: () => Promise<ReadonlyArray<string> | undefined>;
   readonly terminal: SandboxTerminal;
   readonly #folder: () => string;
+  readonly #nextFolder: NextFolder;
   readonly #unsaved: UnsavedMark;
   #epoch = 0;
   #starting: Promise<void> | undefined;
@@ -147,8 +150,11 @@ export class Sandbox {
     unsaved: UnsavedMark;
     /** The workspace's real path. When it isn't `SANDBOX_CWD`, that is a link to it. */
     folder: () => string;
+    /** Where the workspace moves once a fresh container starts; until then that is a link to it. */
+    nextFolder: NextFolder;
   }) {
     this.#folder = options.folder;
+    this.#nextFolder = options.nextFolder;
     this.#container = options.container;
     this.#kb = options.kb;
     this.#files = options.files;
@@ -208,6 +214,7 @@ export class Sandbox {
   /** Starts a `pi-env` daemon for a client outside, waking the sandbox. Call `daemonLeft` once it ended. */
   async openDaemon(token: string): Promise<DaemonProcess> {
     await this.#start(this.#epoch);
+    await this.#linkNextFolder();
     this.#markUnsaved();
     return this.#container.exec(
       [
@@ -446,8 +453,11 @@ export class Sandbox {
           `cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && touch ${READY}; exec sleep infinity`,
         ];
         const saved = await this.#loadWorkspace();
+        const nextFolder = this.#nextFolder.get();
+        // A snapshot has the workspace where it was.
+        const moves = nextFolder !== undefined && saved?.r2Key !== undefined;
         let restoredFromSnapshot = false;
-        if (saved?.containerSnapshotId !== undefined && saved.image === image) {
+        if (saved?.containerSnapshotId !== undefined && saved.image === image && !moves) {
           try {
             this.#container.start({
               containerSnapshot: { id: saved.containerSnapshotId },
@@ -479,6 +489,9 @@ export class Sandbox {
             enableInternet,
             entrypoint,
           });
+          if (nextFolder !== undefined) {
+            this.#nextFolder.take(nextFolder);
+          }
           await this.#linkFolder();
           if (saved?.r2Key !== undefined) {
             await this.#restoreWorkspaceFromR2(saved.r2Key).catch(() => {});
@@ -499,6 +512,19 @@ export class Sandbox {
       throw new Error("Sandbox was stopped while starting");
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+  }
+
+  /** Makes the folder a workspace moves to lead to it until it has moved. */
+  async #linkNextFolder(): Promise<void> {
+    const next = this.#nextFolder.get();
+    if (next === undefined) {
+      return;
+    }
+    const link = `mkdir -p "$(dirname '${next}')" && ln -sfn ${SANDBOX_CWD} '${next}'`;
+    const proc = await this.#container.exec(["sh", "-c", link], { cwd: "/" });
+    if ((await proc.exitCode) !== 0) {
+      throw new Error(`Could not link the sandbox's folder ${next}`);
+    }
   }
 
   async #linkFolder(): Promise<void> {

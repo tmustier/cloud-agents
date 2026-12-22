@@ -278,7 +278,7 @@ it("archives and restores a cloud session's agent with the session, stopping one
 	const path = `POST /agents/${session}`;
 	await k.host.root(async (ctx) => {
 		const store = await ctx.get(PlacementStore, {});
-		await store.set({ session, placement: { at: "cloud", connection, archived: false } }, ctx);
+		await store.set({ session, placement: { at: "cloud", connection, agent: "", archived: false } }, ctx);
 		assert.deepEqual(await store.cloud({}, ctx), [session]);
 		await ctx.get(ArchiveSync, { session });
 		const kept = await ctx.get(SessionPlacement, { session });

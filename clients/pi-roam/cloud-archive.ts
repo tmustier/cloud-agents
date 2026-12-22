@@ -1,7 +1,7 @@
 import { type Ctx, type FacetHost, type PiRoamPrincipal, SessionId } from "@earendil-works/pi-roam/v1";
 import { callerKey, Gives, Things } from "@earendil-works/pi-roam/v1/server";
 import type { ConnectionId } from "./contract.ts";
-import { type Placement, PlacementStore } from "./placements.ts";
+import { agentOf, type Placement, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { WorkerAddress } from "./worker-address.ts";
 import { type FetchLike, type WorkerApi, WorkerRefusal, workerApi } from "./worker-api.ts";
@@ -28,29 +28,30 @@ export function serveArchiveSync(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 			const kept = placement.value;
 			if (now === undefined || kept.at !== "cloud" || now.archived === kept.archived) return;
 			const api = await placementApi(kept, fetchImpl, ctx);
-			if (now.archived) await archiveAgent(api, session);
-			else await restoreAgent(api, session);
+			const agent = agentOf(session, kept);
+			if (now.archived) await archiveAgent(api, agent);
+			else await restoreAgent(api, agent);
 			await store.set({ session, placement: { ...kept, archived: now.archived } }, ctx);
 		});
 		return {};
 	});
 }
 
-/** Archives `session`'s agent and those it started, stopping them first if they work. */
-export async function archiveAgent(api: WorkerApi, session: SessionId): Promise<void> {
+/** Archives an agent and those it started, stopping them first if they work. */
+export async function archiveAgent(api: WorkerApi, agent: string): Promise<void> {
 	try {
-		await api.archive(session);
+		await api.archive(agent);
 	} catch (error) {
 		if (isRefusal(error, 404)) return;
 		if (!isRefusal(error, 409)) throw error;
-		await api.stop(session, true);
-		await api.archive(session);
+		await api.stop(agent, true);
+		await api.archive(agent);
 	}
 }
 
-async function restoreAgent(api: WorkerApi, session: SessionId): Promise<void> {
+async function restoreAgent(api: WorkerApi, agent: string): Promise<void> {
 	try {
-		await api.restore(session);
+		await api.restore(agent);
 	} catch (error) {
 		if (!isRefusal(error, 404)) throw error;
 	}

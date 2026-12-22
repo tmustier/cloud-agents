@@ -3,15 +3,13 @@ import type { FolderPath } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv, Result } from "@earendil-works/pi-roam/v1/server";
 import { FileError } from "@earendil-works/pi-roam/v1/server";
 import type { KeptTerminals, MachineConnector } from "@earendil-works/pi-roam/v1/server/environments";
+import { HOME, SESSION } from "./cloud-paths.ts";
 import { CloudMachine } from "./contract.ts";
 import { gone, type Sandboxes } from "./sandboxes.ts";
 
-/** Pi puts a session's folder at `scratch/<session id>` beside a machine's uploads folder. */
-const HOME = "/cloud";
 const UPLOADS = `${HOME}/uploads`;
-const SESSION = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-const IN_SESSION = new RegExp(`^${HOME}/(?:scratch|uploads)/(${SESSION})(?:/|$)`);
-const SESSION_FOLDER = new RegExp(`^${HOME}/scratch/${SESSION}$`);
+const IN_SESSION = new RegExp(`^${HOME}/(?:scratch|agents|uploads)/(${SESSION})(?:/|$)`);
+const SESSION_FOLDER = new RegExp(`^${HOME}/(?:scratch|agents)/${SESSION}$`);
 
 /** The id of the Cloud machine's files, which tells them from other machines'. */
 export const CLOUD_FILES = "tmustier.cloud";
@@ -47,6 +45,7 @@ export function isSessionFolder(path: string): boolean {
 	return SESSION_FOLDER.test(posix.resolve(HOME, path));
 }
 
+/** The session or agent whose sandbox `path` is in. */
 export function sessionOf(path: string): string | undefined {
 	return IN_SESSION.exec(posix.resolve(HOME, path))?.[1];
 }

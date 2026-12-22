@@ -1,4 +1,12 @@
-import type { LiveTool, Timeline, TimelineEntry, TimelineFile, TimelinePage, TimelinePart } from "./timeline.ts";
+import {
+	IDLE,
+	type LiveTool,
+	type Timeline,
+	type TimelineEntry,
+	type TimelineFile,
+	type TimelinePage,
+	type TimelinePart,
+} from "./timeline.ts";
 
 type Result = Extract<TimelinePart, { type: "tool_result" }>;
 
@@ -287,4 +295,43 @@ function textOf(parts: readonly TimelinePart[]): string {
 /** A message without the routing line the Worker's `formatDeliveredMessage` puts above it for the model. */
 export function withoutEnvelope(text: string): string {
 	return text.replace(/^\[source=[^\n]* author=[^\n]* requester=[^\n]*\]\n\n/, "");
+}
+
+/** The list the Worker's `formatDeliveredMessage` puts under a message for the model. */
+const FILE_LIST = "Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):";
+
+type Sent = { readonly id: unknown; readonly model?: readonly { readonly content: unknown }[] | undefined };
+
+/** The row of a `cloud.message` entry as Pi keeps it, with the data the Worker's `Agent.deliver` gave it. */
+export function sentRow({ id, model }: Sent, data: unknown): Row | undefined {
+	const content = model?.[0]?.content;
+	const parts: unknown[] = Array.isArray(content) ? content : [{ type: "text", text: content }];
+	const text = parts
+		.flatMap((part) => (isRecord(part) && typeof part.text === "string" ? [part.text] : []))
+		.join("\n");
+	const { source, author, files } = isRecord(data) ? data : {};
+	const listed = Array.isArray(files) && files.length > 0 ? text.lastIndexOf(FILE_LIST) : -1;
+	const entry: TimelineEntry = {
+		id: Number(id),
+		role: "user",
+		parts: [{ type: "text", text: listed === -1 ? text : text.slice(0, listed).trimEnd() }],
+		...(typeof source === "string" ? { source } : {}),
+		...(typeof author === "string" ? { author } : {}),
+		files: (Array.isArray(files) ? files : []).filter(isFile),
+	};
+	return rowsOf([entry], IDLE)[0];
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFile(value: unknown): value is TimelineFile {
+	return (
+		isRecord(value) &&
+		typeof value.id === "string" &&
+		typeof value.name === "string" &&
+		typeof value.contentType === "string" &&
+		typeof value.size === "number"
+	);
 }

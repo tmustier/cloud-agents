@@ -4,31 +4,41 @@ import {
 	type FacetHost,
 	keyed,
 	method,
+	nul,
 	obj,
 	oneOf,
 	type PiRoamPrincipal,
 	SessionId,
 	type Static,
 	str,
+	union,
 } from "@earendil-works/pi-roam/v1";
 import { cloudPlugin } from "./plugin.ts";
 
 /**
  * Where a session's history lives, settled at its first start: moving the session to another machine can't move it.
+ * `agent`: the agent it shows, when that was started elsewhere and has an id of its own.
  * `archived`: whether its cloud agent was last archived or restored to follow it.
  */
-export const Placement = obj({ at: oneOf("unknown", "here", "cloud"), connection: str(), archived: bool() });
+export const Placement = obj({
+	at: oneOf("unknown", "here", "cloud"),
+	connection: str(),
+	agent: str(),
+	archived: bool(),
+});
 export type Placement = Static<typeof Placement>;
 
-export const HERE: Placement = { at: "here", connection: "", archived: false };
+export const HERE: Placement = { at: "here", connection: "", agent: "", archived: false };
+
+export const agentOf = (session: string, { agent }: Placement): string => (agent === "" ? session : agent);
 
 const PlacementsDocument = cloudPlugin.document("placements", {
 	schema: Placement,
-	version: 2,
+	version: 3,
 	keyed: true,
 	persist: true,
-	initial: (): Placement => ({ at: "unknown", connection: "", archived: false }),
-	migrate: (old) => ({ ...(old as Omit<Placement, "archived">), archived: false }),
+	initial: (): Placement => ({ at: "unknown", connection: "", agent: "", archived: false }),
+	migrate: (old) => ({ archived: false, agent: "", ...(old as Partial<Placement>) }) as Placement,
 	checkpointWhen: () => true,
 });
 
@@ -38,6 +48,8 @@ export const PlacementStore = cloudPlugin.local("placement-store", {
 	members: {
 		sessions: keyed(Placement),
 		cloud: method(obj({}), arr(SessionId)),
+		/** The session showing an agent, if there is one. */
+		showing: method(obj({ agent: str() }), obj({ session: union([SessionId, nul()]) })),
 		set: method(obj({ session: SessionId, placement: Placement })),
 		clear: method(obj({ session: SessionId })),
 	},
@@ -55,6 +67,14 @@ export function servePlacements(host: FacetHost<PiRoamPrincipal>): void {
 					if ((await sessions.get(key, ctx))?.at === "cloud") found.push(key as SessionId);
 				}
 				return found;
+			},
+			showing: async ({ agent }, ctx) => {
+				// A session's own agent has its id.
+				if ((await sessions.get(agent, ctx))?.at === "cloud") return { session: agent as SessionId };
+				for await (const key of sessions.keys(ctx)) {
+					if ((await sessions.get(key, ctx))?.agent === agent) return { session: key as SessionId };
+				}
+				return { session: null };
 			},
 			set: async ({ session, placement }, ctx) => {
 				await sessions.change(session, (draft) => void Object.assign(draft, placement), ctx);

@@ -17,8 +17,9 @@ import { MachineHosts } from "@earendil-works/pi-roam/v1/server/environments";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { ArchiveSync, archiveAgent, placementApi, serveArchiveSync } from "./cloud-archive.ts";
 import { cloudConnector } from "./cloud-machine.ts";
+import { agentIn } from "./cloud-paths.ts";
 import { CloudMachine, type ConnectionId, ConnectionKind } from "./contract.ts";
-import { HERE, Placement, PlacementStore, servePlacements } from "./placements.ts";
+import { agentOf, HERE, Placement, PlacementStore, servePlacements } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { type Connect, Sandboxes } from "./sandboxes.ts";
 import { WorkerAddress } from "./worker-address.ts";
@@ -58,11 +59,15 @@ export function serveCloudSessions(
 		const address = (session: string) =>
 			runtime.value.host.root(async (root) => {
 				// Pi Roam brands session ids and exports no parser; this one is from a path of the Cloud machine.
-				const kept = await root.get(SessionPlacement, { session: session as SessionId });
+				const shown = await (await root.get(PlacementStore, {})).showing({ agent: session }, root);
+				const kept = await root.get(SessionPlacement, { session: shown.session ?? (session as SessionId) });
 				const placement = await until(kept.placement, (value) => value !== undefined, root);
 				if (placement.at !== "cloud") return undefined;
 				const connection = await root.get(WorkerAddress, { connection: placement.connection as ConnectionId });
-				return connection.read({}, root);
+				return {
+					...(await connection.read({}, root)),
+					agent: agentOf(shown.session ?? session, placement),
+				};
 			}, BACKGROUND_CONTEXT);
 		self.contribute(
 			MachineHosts,
@@ -95,12 +100,13 @@ export function serveCloudSessions(
 					if (saved.at === "unknown") await kept.settle(placement, root);
 					if (placement.at !== "cloud") return undefined;
 					const connection = await root.get(WorkerAddress, { connection: placement.connection as ConnectionId });
-					return connection.read({}, root);
+					return { ...(await connection.read({}, root)), agent: placement.agent };
 				}, context);
 				if (worker === undefined) return inner.start(address, context);
 				follow(session);
 				open.get(session)?.close();
-				const path = `sessions/${encodeURIComponent(session)}/connect`;
+				const shows = worker.agent === "" ? "" : `?agent=${encodeURIComponent(worker.agent)}`;
+				const path = `sessions/${encodeURIComponent(session)}/connect${shows}`;
 				const socket = connect(`${worker.url.replace(/^http/, "ws")}/${path}`, worker.token);
 				open.set(session, socket);
 				socket.addEventListener("close", () => {
@@ -123,7 +129,7 @@ export function serveCloudSessions(
 						const api = await placementApi(placement, fetchImpl, root).catch((error: unknown) =>
 							reportError(`cloud-agents: ${session}: could not archive its agent`, error, root),
 						);
-						if (api) await archiveAgent(api, session);
+						if (api) await archiveAgent(api, agentOf(session, placement));
 					}
 					await kept.forget({}, root);
 				}, context);
@@ -149,13 +155,16 @@ async function placementOf(ctx: Ctx<PiRoamPrincipal>, session: SessionId): Promi
 	const location = await until(agent.location, (value) => value !== undefined, ctx);
 	if (location === null) return HERE;
 	const gives = await ctx.get(Gives, { workspace: session, callerKey: caller });
-	return placementAt(location.machine, await until(gives.answers, (value) => value !== undefined, ctx));
+	return placementAt(location, await until(gives.answers, (value) => value !== undefined, ctx));
 }
 
-/** Where a session on `machine` lives, given the things its agent has (by id). */
-export function placementAt(machine: string, given: Readonly<Record<string, { readonly kind: string }>>): Placement {
+/** Where a session at `location` lives, given the things its agent has (by id). */
+export function placementAt(
+	{ machine, folder }: { readonly machine: string; readonly folder: string },
+	given: Readonly<Record<string, { readonly kind: string }>>,
+): Placement {
 	if (given[machine]?.kind !== CloudMachine.name) return HERE;
 	const connection = Object.entries(given).find(([, { kind }]) => kind === ConnectionKind.name)?.[0];
 	if (connection === undefined) throw new Error("This Pi has no cloud-agents connection.");
-	return { at: "cloud", connection, archived: false };
+	return { at: "cloud", connection, agent: agentIn(folder), archived: false };
 }

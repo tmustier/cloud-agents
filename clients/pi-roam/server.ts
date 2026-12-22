@@ -19,6 +19,7 @@ import { serveCloudSessions } from "./cloud-sessions.ts";
 import { apiOf, piVault, TokenRef, type TokenVault, Url } from "./connection.ts";
 import { AgentRow, ApprovalRow, CloudMachine, ConnectionKind } from "./contract.ts";
 import { serveAgentFeed } from "./feed.ts";
+import { PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { serveTerminals, terminalPath } from "./terminal-relay.ts";
 import { serveWorkerAddress } from "./worker-address.ts";
@@ -27,7 +28,7 @@ import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
 type Context = Ctx<PiRoamPrincipal>;
 
 const Snapshot = cloudPlugin.thingValue(ConnectionKind, "snapshot", {
-	version: 3,
+	version: 4,
 	schema: obj({ agents: arr(AgentRow), approvals: arr(ApprovalRow), refreshedAt: num(), error: str() }),
 	empty: { agents: [], approvals: [], refreshedAt: 0, error: "" },
 	migrate: (old: JsonValue) => ({
@@ -101,6 +102,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					approvals: () => self.derive([snapshot.value], ([s]) => s.approvals),
 					refreshedAt: () => self.derive([snapshot.value], ([s]) => s.refreshedAt),
 					refresh: (ctx) => refresh(ctx),
+					session: async ({ agent }, ctx) => (await ctx.get(PlacementStore, {})).showing({ agent }, ctx),
 					start: async (input, ctx) => {
 						const id = await withApi(ctx, (api) => api.start(input));
 						await refresh(ctx);

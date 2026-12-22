@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { didOf, gist, joinKnown, type Known, rowsOf, trimmed, withPage, withSteps } from "../chat-model.ts";
+import { didOf, gist, joinKnown, type Known, rowsOf, sentRow, trimmed, withPage, withSteps } from "../chat-model.ts";
 import { IDLE, type TimelineEntry } from "../timeline.ts";
 
 const said = (id: number, role: "user" | "assistant", text: string): TimelineEntry => ({
@@ -142,4 +142,20 @@ it("a tool its agent's stop interrupted did not fail", () => {
 		return row?.kind === "call" ? row.status : undefined;
 	});
 	assert.deepEqual(statuses, ["stopped", "failed"]);
+});
+
+it("shows a message from another client as its author wrote it", () => {
+	const file = { id: "f", name: "a.txt", contentType: "text/plain", size: 1 };
+	const list = "Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):\n- fileId=f";
+	const mine = sentRow(
+		{ id: 3, model: [{ content: `hi\n\n${list}` }] },
+		{ source: "user", author: "t", files: [file] },
+	);
+	assert.ok(mine?.kind === "message");
+	assert.deepEqual([mine.text, mine.files], ["hi", [file]]);
+	const child = 'Child agent "Bo" (b-1) finished operation o:\n\nAll done';
+	const envelope = "[source=child_result author=b-1 requester=t]";
+	const report = sentRow({ id: 4, model: [{ content: `${envelope}\n\n${child}` }] }, { source: "child_result" });
+	assert.ok(report?.kind === "report");
+	assert.deepEqual([report.name, report.text], ["Bo", "All done"]);
 });

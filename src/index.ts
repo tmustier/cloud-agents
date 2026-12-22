@@ -331,7 +331,7 @@ async function answerApi(
     const sessionId = parts[1];
     if (
       parts[0] === "sessions" &&
-      parts[2] === "connect" &&
+      (parts[2] === "connect" || parts[2] === "machine") &&
       parts.length === 3 &&
       sessionId !== undefined &&
       request.method === "GET"
@@ -342,14 +342,25 @@ async function answerApi(
       if (!SESSION_ID.test(sessionId)) {
         return json({ error: "a session id is required" }, 400);
       }
-      const agent = exports.Agent.getByName(sessionId);
-      const opened = await agent.open({ id: sessionId, owner });
+      // A session may show an agent that was started elsewhere; otherwise it has one of its own.
+      const adopted = url.searchParams.get("agent");
+      if (adopted !== null && !SESSION_ID.test(adopted)) {
+        return json({ error: "an agent id is required" }, 400);
+      }
+      const agent = exports.Agent.getByName(adopted ?? sessionId);
+      const opened =
+        adopted === null
+          ? await agent.open({ id: sessionId, owner })
+          : await agent.adopt({ id: adopted, owner });
       if (opened === undefined) {
         return json({ error: "no such session" }, 404);
       }
       await control.spawnAgent({ ...opened, status: "idle" });
+      const socket = parts[2] === "machine" ? `machine${url.search}` : `pi?session=${sessionId}`;
       return await agent.fetch(
-        new Request("https://agent.internal/pi", { headers: { upgrade: "websocket" } }),
+        new Request(`https://agent.internal/${socket}`, {
+          headers: { upgrade: "websocket" },
+        }),
       );
     }
     if (parts[0] === "agents") {

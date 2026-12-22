@@ -16,6 +16,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentChat } from "./agent-chat.tsx";
 import { AgentList } from "./agent-list.tsx";
+import { AgentSession } from "./agent-session.tsx";
 import { ancestorsOf, withLive } from "./agent-tree.ts";
 import styles from "./agents-view.module.css";
 import type { AgentRow, ConnectionKind, Screen } from "./contract.ts";
@@ -76,6 +77,7 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 	const [search, setSearch] = useState("");
 	const [moving, setMoving] = useState<ReadonlySet<string>>(new Set());
 	const move = useAction(held);
+	const [started, setStarted] = useState<string>();
 	const agents = useMemo(() => withLive(held.data.agents, live), [held.data.agents, live]);
 	if (!configured) return <Setup held={held} />;
 	const screen = route.value;
@@ -168,8 +170,20 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 	);
 	if (narrow && screen.kind === "list") return side;
 	const onBack = narrow ? toList : undefined;
+	const shown = agents.find((one) => one.id === selected);
 	const main =
-		screen.kind === "agent" ? (
+		screen.kind === "agent" && (screen.id === started || (shown !== undefined && isSession(shown))) ? (
+			<AgentSession
+				key={screen.id}
+				held={held}
+				id={screen.id}
+				agent={shown}
+				made={screen.id === started}
+				workspace={workspace}
+				onBack={onBack}
+				onOpen={(id) => route.go({ kind: "agent", id })}
+			/>
+		) : screen.kind === "agent" ? (
 			<AgentChat
 				key={screen.id}
 				held={held}
@@ -199,7 +213,10 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 						held={held}
 						connection={thing}
 						workspace={workspace}
-						onStarted={(id) => route.replace({ kind: "agent", id })}
+						onStarted={(id) => {
+							setStarted(id);
+							route.replace({ kind: "agent", id });
+						}}
 						onOpen={(id) => route.go({ kind: "agent", id })}
 					/>
 				)}
@@ -213,6 +230,10 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 		</div>
 	);
 }
+
+/** An archived agent is only read, and one on a machine of the person's own has no sandbox for a Pi session. */
+const isSession = ({ archivedAt, target }: AgentRow): boolean =>
+	archivedAt === undefined && target?.startsWith("runner:") !== true;
 
 function Setup({ held }: { readonly held: Held }) {
 	const { t } = useMessages(messages);
