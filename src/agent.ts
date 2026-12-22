@@ -40,7 +40,7 @@ import { resolveChildAllowedDomains } from "./egress-policy";
 import {
   imagesExtension,
   providerWithImages,
-  readOneAtATime,
+  readImagesSafely,
   SqlImageStore,
   withStoredImages,
 } from "./images";
@@ -54,6 +54,7 @@ import {
   formatDeliveredMessage,
   explainReason,
   explainRunFailure,
+  hostKeptStopping,
   formatFleetTree,
 } from "./protocol";
 import type {
@@ -249,7 +250,7 @@ export class Agent extends DurableObject<Env> {
     this.harness = new PiHarness({
       harness: async ({ storage, context, instrument }) => {
         const images = new SqlImageStore(this.ctx.storage);
-        this.registry.install(readOneAtATime(createCodingTools()));
+        this.registry.install(readImagesSafely(createCodingTools()));
         this.registry.install(imagesExtension(images));
         this.registry.install(createToolSearchExtension());
         const record = await this.ctx.storage.get<AgentRecord>("record");
@@ -1282,6 +1283,24 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
+  /** Logs a run its host kept stopping, once: the memory alert counts these, as Cloudflare does not log every reset. */
+  #logOutOfMemory(failure: { taskId: string | number; reason: string; detail?: string }): void {
+    const { kv } = this.ctx.storage;
+    if (!hostKeptStopping(failure.reason) || kv.get("outOfMemoryLogged") === failure.taskId) {
+      return;
+    }
+    kv.put("outOfMemoryLogged", failure.taskId);
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(
+      JSON.stringify({
+        event: "agent_out_of_memory",
+        agentId: this.#selfId(),
+        reason: failure.reason,
+        detail: failure.detail,
+      }),
+    );
+  }
+
   async #reconcile(): Promise<boolean> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record === undefined) {
@@ -1309,6 +1328,7 @@ export class Agent extends DurableObject<Env> {
     if (live?.runFailure) {
       const failure = explainRunFailure(live.runFailure);
       report.activity = failure.detail ?? failure.reason;
+      this.#logOutOfMemory(live.runFailure);
     }
     const control = this.#controlFor(record.owner);
     await control.reportAgentState(record.owner, record.id, report).catch(() => {});

@@ -266,17 +266,21 @@ const OUT_OF_MEMORY =
 /** pi-durable's reasons for a run it gave up on after its host kept stopping under it. */
 const HOST_STOPPED: ReadonlySet<string> = new Set(["interrupted", "restart_limit"]);
 
+export function hostKeptStopping(reason: string): boolean {
+  return HOST_STOPPED.has(reason);
+}
+
 /**
  * Names the likely cause of a run that ended because its host kept stopping. Cloudflare does not say why it stops an
  * object, and logs nothing in some cases; a deploy or a move stops it once, not on every try.
  */
 export function explainReason(reason: string): string {
-  return HOST_STOPPED.has(reason) ? `${reason}: ${OUT_OF_MEMORY}` : reason;
+  return hostKeptStopping(reason) ? `${reason}: ${OUT_OF_MEMORY}` : reason;
 }
 
 export function explainRunFailure(failure: RunFailure): RunFailure {
   const { reason, detail } = failure;
-  if (HOST_STOPPED.has(reason)) {
+  if (hostKeptStopping(reason)) {
     const cause = `${OUT_OF_MEMORY.charAt(0).toUpperCase()}${OUT_OF_MEMORY.slice(1)}.`;
     return { reason, detail: detail === undefined ? cause : `${cause} ${detail}` };
   }

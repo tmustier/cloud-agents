@@ -1,4 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import {
@@ -18,6 +21,8 @@ import {
   ToolResultEntry,
 } from "@earendil-works/pi-durable";
 import type { Storage } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { int, obj } from "@earendil-works/pi-schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -25,6 +30,7 @@ import {
   fitImages,
   imagesExtension,
   providerWithImages,
+  readImagesSafely,
   requestLimits,
   withStoredImages,
 } from "../src/images.ts";
@@ -326,5 +332,60 @@ describe("an agent that looks at more images than a request or its memory can ho
     );
     const { entries } = await root.context(BACKGROUND_CONTEXT);
     expect(JSON.stringify(entries).length).toBeLessThan(IMAGE_SIZE);
+  });
+});
+
+/** The start of a PNG, which is all `read` needs to find its size. */
+function pngOf(width: number, height: number): Buffer {
+  const header = Buffer.from(
+    "89504e470d0a1a0a0000000d494844520000000000000000080200000000000000",
+    "hex",
+  );
+  header.writeUInt32BE(width, 16);
+  header.writeUInt32BE(height, 20);
+  return header;
+}
+
+describe("readImagesSafely", () => {
+  it("tells the model to crop an image that is too large, and only that", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "images-"));
+    await writeFile(join(cwd, "large.png"), pngOf(2064, 1116));
+    await writeFile(join(cwd, "small.png"), pngOf(640, 480));
+    const faux = fauxProvider({ models: [{ id: "faux", input: ["text", "image"] }] });
+    const seen: Array<string> = [];
+    const readThen =
+      (path: string): FauxResponseFactory =>
+      ({ messages }) => {
+        seen.push(JSON.stringify(messages.at(-1)));
+        return fauxAssistantMessage(fauxToolCall("read", { path }), { stopReason: "toolUse" });
+      };
+    faux.setResponses([
+      readThen("large.png"),
+      readThen("small.png"),
+      ({ messages }) => {
+        seen.push(JSON.stringify(messages.at(-1)));
+        return fauxAssistantMessage("done");
+      },
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const registry = createRegistry();
+    registry.install(readImagesSafely(createCodingTools()));
+    const harness = await Harness.open(
+      new MemoryStorage(),
+      { models, registry, env: () => new NodeExecutionEnv({ cwd }) },
+      BACKGROUND_CONTEXT,
+    );
+    const model = faux.getModel();
+    const root = await harness.root(BACKGROUND_CONTEXT, {
+      agent: { model: { provider: model.provider, modelId: model.id } },
+    });
+    const submission = await root.submit({ type: "input", content: "Look." }, BACKGROUND_CONTEXT);
+    await submission.wait(BACKGROUND_CONTEXT);
+    await rm(cwd, { recursive: true });
+
+    expect(seen[1]).toMatch(/2064x1116.*Crop it into overlapping parts/);
+    expect(seen[2]).toContain('"type":"image"');
+    expect(seen[2]).not.toContain("Crop it");
   });
 });

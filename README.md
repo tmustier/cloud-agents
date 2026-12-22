@@ -150,13 +150,15 @@ npm run deploy                                  # scripts/deploy.sh: copies the 
 printf '%s' "$TOKEN" | npx wrangler secret put API_TOKEN --name cloud-agents
 ```
 
+To get an email when an agent runs out of memory, run `scripts/memory-alert.sh <email>...` once. It creates or updates a Cloudflare monitor on the Worker's logs, using `cf`'s sign-in.
+
 Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and deployed with the Cloudflare CLI (`cf`). Set `CLOUD_AGENTS_WORKER` to deploy an isolated test copy without touching production. `cf` keeps its own sign-in; `scripts/deploy.sh` passes it Wrangler's sign-in instead, so both tools use the same account. The config pins the account ID, so a deploy elsewhere fails. Durable Objects are reached through typed `exports` from `cloudflare:workers`, not bindings.
 
 For local development, put `API_TOKEN=...` in `.dev.vars` and run `npx cf dev`. Containers run in local Docker.
 
 ## Defaults the user did not set
 
-These are marked `agent-default` in the code and are free to change: 30-minute sandbox idle timeout, `standard-2` sandboxes (1 vCPU, 6 GiB), a one-day approval wait, the Superhuman free and blocked tool lists, 2-minute daemon connection idle, 5 model retries, 200 tool rounds per run, 25-second longest wait per request, 100 MB of images per Anthropic request (16 MB for other providers), and medium thinking.
+These are marked `agent-default` in the code and are free to change: 30-minute sandbox idle timeout, `standard-2` sandboxes (1 vCPU, 6 GiB), a one-day approval wait, the Superhuman free and blocked tool lists, 2-minute daemon connection idle, 5 model retries, 200 tool rounds per run, 25-second longest wait per request, 16 MB of images per request to providers other than Anthropic, memory alert checks every 5 minutes, and medium thinking.
 
 ## Interactive architecture & statechart
 

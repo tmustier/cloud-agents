@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { crc32 } from "node:zlib";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { openAuthenticatedWebSocket } from "../cli/runner.ts";
@@ -398,11 +399,11 @@ C=[('red',(220,20,20)),('green',(20,200,20)),('blue',(20,20,220)),('yellow',(230
 os.makedirs('/tmp/i',exist_ok=True)
 def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
 for n in range(60):
-    rgb=C[(n*n+n//3)%4][1];W,H=760,460
+    rgb=C[zlib.crc32(b'%d'%n)%4][1];W,H=760,460
     rows=b''.join(b'\\0'+(bytes(rgb)*W if y<60 else os.urandom(W*3)) for y in range(H))
     open(f'/tmp/i/{n:02d}.png','wb').write(b'\\x89PNG\\r\\n\\x1a\\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',W,H,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(rows,1))+chunk(b'IEND',b''))
 PY
-Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.png to /tmp/i/59.png in order with the read tool, 10 read calls per step in parallel, writing nothing between steps. Then reply with only the 60 band colours in order (red, green, blue or yellow), separated by spaces.`);
+Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.png to /tmp/i/59.png in order with the read tool, 10 read calls per step in parallel, writing nothing between steps. Then reply with only the 60 band colours (red, green, blue or yellow), one per line with the image's number, like: 00 red`);
     expect(status).toBe("done");
     const lines = await transcript(agentId);
     const shown = lines.filter(
@@ -410,13 +411,19 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     );
     expect(shown.length).toBeGreaterThanOrEqual(60);
     const names = ["red", "green", "blue", "yellow"];
-    const expected = Array.from({ length: 60 }, (_, n) => names[(n * n + Math.floor(n / 3)) % 4]);
+    const expected = Array.from({ length: 60 }, (_, n) => names[crc32(String(n)) % 4]);
     const answer = lines.at(-1)?.["text"];
-    const colours =
-      typeof answer === "string" ? (answer.match(/red|green|blue|yellow/g) ?? []) : [];
-    const right = expected.filter((colour, n) => colours[n] === colour).length;
+    const colours = new Map(
+      [
+        ...(typeof answer === "string" ? answer : "").matchAll(/(\d+)\W+(red|green|blue|yellow)/g),
+      ].map(([, n, colour]) => [Number(n), colour]),
+    );
+    const right = expected.filter((colour, n) => colours.get(n) === colour).length;
     // The model may misread a few; it would get about 15 right without seeing them.
-    expect(right).toBeGreaterThanOrEqual(54);
+    expect(
+      right,
+      `expected ${expected.join(" ")}\nanswered ${String(answer)}`,
+    ).toBeGreaterThanOrEqual(54);
   });
 
   it("spawns a child agent with wait:true, transfers a file through R2, and stops the tree", async () => {

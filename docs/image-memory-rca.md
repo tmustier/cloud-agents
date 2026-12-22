@@ -10,7 +10,18 @@ What matters is total image bytes, not the number of images.
 
 ## Evidence
 
-**The production resets belong to a failed agent.** The three memory resets in the captured log are all on object `05fbea9c…`. Calling `status` on each agent while tailing the log showed that this object is `e0826cd9`. Another agent running at the time was a separate object.
+**Cloudflare's metrics show the memory errors.** `durableObjectsPeriodicGroups` (GraphQL) recorded 59 exceeded-memory errors between 00:00 and 01:00 UTC, all on four agents:
+
+| Agent | Outcome | Memory errors | Peak memory |
+| --- | --- | --- | --- |
+| `737507bd` | failed | 29 | 220 MB |
+| `e0826cd9` | failed | 23 | 220 MB |
+| `bc6c0db8` | failed | 5 | 238 MB |
+| `371c81a9` | finished | 2 | 148 MB |
+
+Memory is measured for the whole isolate, which agents can share, and it can pass 128 MB for a while before Cloudflare resets the object. Agents active in the same minute reported different amounts, so sharing was probably not a factor. Lightly used agents sit at 12 to 20 MB, so the code itself is not using much.
+
+**The three resets in the captured log belong to a failed agent.** They are all on object `05fbea9c…`, which is `e0826cd9`.
 
 **Total bytes separate the failed agents from the finished one.** I replayed each agent's commands in a local copy of its sandbox to rebuild the image files:
 
@@ -41,22 +52,36 @@ Of the other suspects, two agents sharing an isolate and the timeline stream are
 
 - **Images are stored outside the transcript** (`src/images.ts`), unchanged, in the agent's own SQLite. The transcript holds a short reference, and the image bytes are streamed into the request as it is sent.
 - **Existing agents recover.** Transcript entries are read four at a time, and images still inside them are moved out on the way.
-- **The model still sees its images, at full quality.** Nothing is shrunk. A request to Anthropic carries up to 100 MB of images, or 600 images (100 on models with a 200k context); other providers get 16 MB or 100 images. Past that, the oldest half is replaced by notes. Each note says whether the model had seen the image, and gives an id that the new `view_image` tool opens again, unchanged.
+- **The model still sees its images, at full quality.** Nothing is shrunk. A request to Anthropic carries up to 90 MB of images, or 600 images (100 on models with a 200k context); other providers get 16 MB or 100 images. Past that, the oldest half is replaced by notes. The 90 MB is set by Cloudflare, which limits each request from a Durable Object to 100 MiB; Anthropic takes 128 MB. Each note says whether the model had seen the image, and gives an id that the new `view_image` tool opens again, unchanged.
 - **Reads run one at a time**, so parallel reads do not hold several images in memory.
+- **Images that are too large are cropped, not shrunk.** `read` refuses images over 2000 pixels a side or 4.5 MB. The error now tells the agent to crop, because shrinking loses small handwriting.
 - **The failure message names memory**: "Probably out of memory; …128 MB limit…". It says "probably" because Cloudflare does not tell the agent why it was stopped.
 
 Two related problems in the workspace backup are fixed as well. The backup held the whole compressed workspace in memory, so a 200 MB one was never saved; it is now streamed. The mark for unsaved work was lost when the object was reset; it is now stored.
 
 An earlier version of this fix kept only 8 to 16 MB of images in each request. It stayed alive, but the model lost sight of images too soon and disowned correct readings, so it was replaced by streaming.
 
+## Alert
+
+A Cloudflare monitor, "cloud-agents: agent out of memory", checks the Worker's logs every 5 minutes and sends an email. `scripts/memory-alert.sh <email>...` creates or updates it. It counts two things:
+
+- Cloudflare's own "exceeded its memory limit" errors. These covered all three failed agents, but only 21 entries were logged for the 59 errors, and none for `371c81a9`.
+- An `agent_out_of_memory` event, which the agent logs when a run fails because its host kept stopping. This covers resets that Cloudflare does not log.
+
+Two temporary copies of the monitor, one matching the crashes above and one with the real monitor's timing, each sent an email 6 to 10 minutes after they were created.
+
+An agent that is reset, recovers and is not logged by Cloudflare will not raise the alert. The metrics above do show it, but monitors cannot query them.
+
 ## Checks
 
-- With the fix, the dead reproduction agent resumed and named all 48 image colours correctly. A new agent read 90 images (110 MB, over the request limit), named all 90 correctly, and reopened two that had been left out.
+- With the fix, the dead reproduction agent resumed and named all 48 image colours correctly. A new agent read 90 images (110 MB, over the request limit, which was 100 MB at the time), named all 90 correctly, and reopened two that had been left out.
+- In production, six agents that each read 60 images (72 MB) peaked at 32 to 46 MB by Cloudflare's own measure, with no memory errors.
 - `test/images.test.ts` fails with the fix disabled. The new end-to-end test, 60 images on a real Worker, fails on the old code and passes on the new.
 - A 200 MB workspace backup was downloaded from R2 and its checksum matched.
 
 ## What remains
 
+- The real genealogy jobs have not been rerun on the new code.
 - The three failed agents have not been resumed. A message to one restores and reruns it.
 - Files that existed only in a failed agent's sandbox may be gone; this fix cannot bring them back.
 - Images moved out of an old transcript also stay in their original entries, so those agents use more storage. Stored images are never deleted.

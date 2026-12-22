@@ -18,6 +18,7 @@ import type {
   Extension,
   Page,
   Storage,
+  ToolExecutionResult,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
@@ -29,9 +30,9 @@ export type ImageLimits = { count: number; size: number };
 
 export function requestLimits(model: Pick<Model<Api>, "provider" | "contextWindow">): ImageLimits {
   if (model.provider === "anthropic") {
-    // Anthropic takes 128 MB, with 600 images, or 100 for models with a 200k context window.
-    // agent-default (not a user rule): 2026-12-22 — 100 MB, which leaves room for text.
-    return { count: model.contextWindow > 200_000 ? 600 : 100, size: 100_000_000 };
+    // Anthropic takes 128 MB, with 600 images, or 100 for models with a 200k context window. Cloudflare limits a
+    // request from a Durable Object to 100 MiB, so 90 MB leaves about 15 MB for text.
+    return { count: model.contextWindow > 200_000 ? 600 : 100, size: 90_000_000 };
   }
   // agent-default (not a user rule): 2026-12-22 — other providers' limits vary; most take at least 20 MB.
   return { count: 100, size: 16_000_000 };
@@ -442,8 +443,11 @@ function mimeTypeOf(data: string): string | undefined {
   return signatures.find(([start]) => data.startsWith(start))?.[1];
 }
 
-/** `extension` whose `read` tool runs one call at a time, so parallel reads never hold several images in memory. */
-export function readOneAtATime<Tool extends ToolRegistration>(
+/**
+ * `extension` with its `read` tool fit for images: one call at a time, so parallel reads never hold several images in
+ * memory, and advice to crop an image that is too large, as shrinking one loses its detail.
+ */
+export function readImagesSafely<Tool extends ToolRegistration>(
   extension: Extension<Tool>,
 ): Extension<Tool> {
   let last: Promise<unknown> = Promise.resolve();
@@ -452,11 +456,29 @@ export function readOneAtATime<Tool extends ToolRegistration>(
       return tool;
     }
     const execute: Tool["execute"] = (args, api, context) => {
-      const result = last.then(() => tool.execute(args, api, context));
+      const result = last.then(async () => {
+        const read = await tool.execute(args, api, context);
+        return read.kind === undefined ? adviseCropping(read) : read;
+      });
       last = result.catch(() => {});
       return result;
     };
     return { ...tool, execute };
   });
   return tools === undefined ? extension : { ...extension, tools };
+}
+
+const CROP_ADVICE =
+  "Crop it into overlapping parts that fit and read each one. Do not shrink it if small details matter, such as handwriting: shrinking loses them.";
+
+function adviseCropping(result: ToolExecutionResult): ToolExecutionResult {
+  const tooLarge = result.diagnostics?.some(
+    ({ code, message }) =>
+      code === "unsupported_image" && /larger than|too large/.test(message ?? ""),
+  );
+  if (tooLarge !== true) {
+    return result;
+  }
+  const advice = { severity: "info", code: "crop_image", message: CROP_ADVICE } as const;
+  return { ...result, diagnostics: [...(result.diagnostics ?? []), advice] };
 }
