@@ -286,7 +286,7 @@ describe("ephemeral deployment e2e", () => {
             stdio: "inherit",
           },
         );
-        await waitUntilStatus(`${workerUrl}/agents`, 404, 30_000);
+        await waitUntilStatus(`${workerUrl}/agents`, 404);
         deleteTestImages(workerName, cfToken);
       }
     } finally {
