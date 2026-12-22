@@ -152,7 +152,7 @@ printf '%s' "$TOKEN" | npx wrangler secret put API_TOKEN --name cloud-agents
 
 To get an email when an agent runs out of memory, run `scripts/memory-alert.sh <email>...` once. It creates or updates a Cloudflare monitor on the Worker's logs, using `cf`'s sign-in.
 
-Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and deployed with the Cloudflare CLI (`cf`). Set `CLOUD_AGENTS_WORKER` to deploy an isolated test copy without touching production. `cf` keeps its own sign-in; `scripts/deploy.sh` passes it Wrangler's sign-in instead, so both tools use the same account. The config pins the account ID, so a deploy elsewhere fails. Durable Objects are reached through typed `exports` from `cloudflare:workers`, not bindings.
+Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and deployed with the Cloudflare CLI (`cf`). Set `CLOUD_AGENTS_WORKER` to deploy an isolated test copy without touching production. A production deploy refuses to run from a checkout that is missing commits from `origin/main`; set `ALLOW_OUTDATED_DEPLOY=1` to roll back on purpose. `cf` keeps its own sign-in; `scripts/deploy.sh` passes it Wrangler's sign-in instead, so both tools use the same account. The config pins the account ID, so a deploy elsewhere fails. Durable Objects are reached through typed `exports` from `cloudflare:workers`, not bindings.
 
 For local development, put `API_TOKEN=...` in `.dev.vars` and run `npx cf dev`. Containers run in local Docker.
 
