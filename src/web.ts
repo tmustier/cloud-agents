@@ -2,8 +2,10 @@ const PAGE = /^\/(?:$|new$|a\/[\w-]{1,100}(?:\/changes)?$)/;
 const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest)$/;
 const API = "/api";
 
-const READS = /^\/agents(?:\/[\w-]{1,100}(?:\/(?:stream|changes|entries(?:\/\d+)?))?)?$/;
-const WRITES = /^\/agents(?:\/[\w-]{1,100}\/(?:messages|abort|stop|archive|restore))?$/;
+const READS =
+  /^\/(?:models|files\/[\w-]{1,100}|agents(?:\/[\w-]{1,100}(?:\/(?:stream|changes|entries(?:\/\d+(?:\/images\/\d+)?)?))?)?)$/;
+const WRITES =
+  /^\/(?:files|agents(?:\/[\w-]{1,100}\/(?:messages|settings|name|compact|abort|stop|archive|restore))?)$/;
 
 // agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.
 const FILE_CACHE = "private, max-age=31536000, immutable";
@@ -14,7 +16,7 @@ const PAGE_HEADERS = {
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
-    "img-src 'self' data:",
+    "img-src 'self' data: blob:",
     "connect-src 'self'",
     "manifest-src 'self'",
     "base-uri 'none'",

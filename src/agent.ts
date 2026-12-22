@@ -1,10 +1,12 @@
 import { DurableObject, exports } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
-import type { AssistantMessage, CredentialStore } from "@earendil-works/pi-ai";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
-import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
-import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import type {
+  AssistantMessage,
+  CredentialStore,
+  ImageContent,
+  UserMessage,
+} from "@earendil-works/pi-ai";
 import {
   createRegistry,
   defineExtension,
@@ -13,6 +15,7 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
+  configure,
 } from "@earendil-works/pi-durable";
 import type {
   EntryId,
@@ -22,6 +25,7 @@ import type {
   TaskId,
   ToolRegistration,
   Wake,
+  AgentChange,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
@@ -38,12 +42,16 @@ import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
 import { resolveChildAllowedDomains } from "./egress-policy";
 import {
+  imageBytes,
   imagesExtension,
+  imagesOf,
   providerWithImages,
   readImagesSafely,
   SqlImageStore,
   withStoredImages,
 } from "./images";
+import { imageBlock } from "./message-images";
+import { DEFAULT_MODEL, DEFAULT_THINKING, modelProviders } from "./models";
 import { formatError, isJsonObject } from "./parse";
 import { PI_SENDERS, withoutSender } from "./pi-session/input";
 import type { SessionConnection } from "./pi-session/session-host";
@@ -62,11 +70,13 @@ import {
 import type {
   AgentFleetReport,
   AgentRecord,
+  AgentSettings,
   ChildResultPayload,
   FileRecord,
   FileRef,
   MessageEnvelope,
   ReplyTarget,
+  FirstMessage,
 } from "./protocol";
 import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-view";
 import type { TimelineEntry, TimelineEvent, TimelinePage } from "./timeline";
@@ -81,8 +91,6 @@ import { parseTerminalSize } from "./terminal";
 
 const PI_SESSION_NAME = "Pi session";
 
-export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
-
 // agent-default (not a user rule): 2026-12-09 — max wait when a parent parks on wait:true for a child operation.
 const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-09 — retry delay when delivering a settled child result hits a transient RPC error.
@@ -95,6 +103,8 @@ const PI_SCRATCH = "/cloud/scratch";
 const MAX_INLINE_FILE_CHARS = 32_000;
 // agent-default (not a user rule): 2026-12-21 — how often a quiet timeline stream proves its reader is still there.
 const STREAM_PING_MS = 15_000;
+// agent-default (not a user rule): 2026-12-22 — finding nothing to compact takes no model, so a longer one is at work.
+const NOTHING_TO_COMPACT_MS = 1500;
 // agent-default (not a user rule): 2026-12-21 — transcript entries per page of older history.
 const TIMELINE_PAGE = 50;
 
@@ -317,7 +327,7 @@ export class Agent extends DurableObject<Env> {
             tools: this.#agentTools(agentId),
           }),
         );
-        for (const provider of [anthropicProvider(), openrouterProvider(), opencodeGoProvider()]) {
+        for (const provider of modelProviders()) {
           this.#models.setProvider(providerWithImages(provider, images));
         }
         const instrumented = instrument({
@@ -348,7 +358,7 @@ export class Agent extends DurableObject<Env> {
       agentName: "cloud-agent",
       defaults: {
         model: { provider: "anthropic", id: parseModel(DEFAULT_MODEL).modelId },
-        thinkingLevel: "medium",
+        thinkingLevel: DEFAULT_THINKING,
         // agent-default (not a user rule): 2026-12-08 — tool rounds one run may take.
         maxTurns: 200,
       },
@@ -1016,7 +1026,11 @@ export class Agent extends DurableObject<Env> {
   /**
    * Idempotently initializes the agent's root session and delivers its initial task through the unified delivery path.
    */
-  async start(record: AgentRecord, replyTo?: ReplyTarget): Promise<{ operationId: string }> {
+  async start(
+    record: AgentRecord,
+    replyTo?: ReplyTarget,
+    first: FirstMessage = {},
+  ): Promise<{ operationId: string }> {
     const existing = await this.ctx.storage.get<AgentRecord>("record");
     const activeRecord = existing ?? record;
     if (existing === undefined) {
@@ -1026,7 +1040,7 @@ export class Agent extends DurableObject<Env> {
     const target = this.#configureTarget(activeRecord);
     const cwd = target.kind === "runner" ? (activeRecord.cwd ?? ".") : SANDBOX_CWD;
     await this.harness.root({
-      agent: { model: parseModel(activeRecord.model), cwd },
+      agent: { model: parseModel(activeRecord.model), cwd, thinkingLevel: first.thinking },
     });
     const envelope: MessageEnvelope = {
       id: `task:${record.id}`,
@@ -1039,6 +1053,9 @@ export class Agent extends DurableObject<Env> {
     };
     if (replyTo !== undefined) {
       envelope.replyTo = replyTo;
+    }
+    if (first.files !== undefined) {
+      envelope.files = first.files;
     }
     const receipt = await this.deliver(envelope);
     return { operationId: receipt.operationId };
@@ -1112,7 +1129,7 @@ export class Agent extends DurableObject<Env> {
     if (envelope.replyTo !== undefined && submitOptions.operationId !== undefined) {
       this.#recordPendingReply(submitOptions.operationId, envelope.replyTo);
     }
-    const receipt = await this.harness.submit(formatDeliveredMessage(envelope), submitOptions);
+    const receipt = await this.harness.submit(await this.#inputOf(envelope), submitOptions);
     if (envelope.replyTo !== undefined && submitOptions.operationId === undefined) {
       this.#recordPendingReply(receipt.operationId, envelope.replyTo);
     }
@@ -1123,6 +1140,73 @@ export class Agent extends DurableObject<Env> {
     }
     this.sync.trigger();
     return { operationId: receipt.operationId, accepted: receipt.accepted };
+  }
+
+  /** A person's pictures go to the model with their message; it reads any other file when it wants to. */
+  async #inputOf(envelope: MessageEnvelope): Promise<UserMessage["content"]> {
+    const text = formatDeliveredMessage(envelope);
+    if (envelope.source !== "user" || envelope.files === undefined) {
+      return text;
+    }
+    const control = this.#controlFor(envelope.owner);
+    const images: Array<ImageContent> = [];
+    for (const { id } of envelope.files) {
+      const file = await control.getFile(envelope.owner, id);
+      const image =
+        file === undefined
+          ? undefined
+          : await imageBlock(file, async () =>
+              (await this.env.FILES.get(file.r2Key))?.arrayBuffer(),
+            );
+      if (image !== undefined) {
+        images.push(image);
+      }
+    }
+    return images.length === 0 ? text : [{ type: "text", text }, ...images];
+  }
+
+  /** Changes what the next model request uses. */
+  async configure(change: AgentSettings): Promise<void> {
+    const pi = await this.harness.pi();
+    const agent: AgentChange = {
+      ...(change.model !== undefined && { model: parseModel(change.model) }),
+      ...(change.thinking !== undefined && { thinkingLevel: change.thinking }),
+    };
+    await pi.commit((tx) => configure(tx, ROOT_CONVERSATION_ID, agent), BACKGROUND_CONTEXT);
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (change.model !== undefined && record !== undefined) {
+      await this.ctx.storage.put("record", { ...record, model: change.model });
+      await this.#controlFor(record.owner).setAgentModel(record.owner, record.id, change.model);
+    }
+  }
+
+  async rename(name: string): Promise<void> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record !== undefined) {
+      await this.ctx.storage.put("record", { ...record, name });
+      await this.#controlFor(record.owner).nameAgent(record.owner, record.id, name, record.task);
+    }
+  }
+
+  /**
+   * Has the model summarize the older part of the conversation to make room in its context, which the timeline then
+   * shows. False when there is no older part yet.
+   */
+  async compact(): Promise<boolean> {
+    const pi = await this.harness.pi();
+    const conversation = await pi.root(BACKGROUND_CONTEXT);
+    const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
+    this.sync.trigger();
+    const settled = await Promise.race([
+      pi.waitForTask(task, BACKGROUND_CONTEXT),
+      scheduler.wait(NOTHING_TO_COMPACT_MS),
+    ]);
+    const outcome = settled?.state.outcome;
+    return !(
+      outcome?.status === "completed" &&
+      outcome.result.entryId === undefined &&
+      outcome.result.submissionId === undefined
+    );
   }
 
   /** Backwards-compatible wrapper for simple CLI/user sends. */
@@ -1424,13 +1508,28 @@ export class Agent extends DurableObject<Env> {
 
   /** One entry with nothing left out. */
   async timelineEntry(id: number): Promise<TimelineEntry | undefined> {
+    const entry = await this.#entry(id);
+    return entry === undefined ? undefined : toTimelineEntry(entry, true);
+  }
+
+  /** The image at `index` among those of entry `id`, as its timeline counts them. */
+  async entryImage(id: number, index: number): Promise<Response> {
+    const entry = await this.#entry(id);
+    const image = entry === undefined ? undefined : imagesOf(entry)[index];
+    return image === undefined
+      ? Response.json({ error: "no such image" }, { status: 404 })
+      : new Response(imageBytes(image, new SqlImageStore(this.ctx.storage)), {
+          headers: { "content-type": image.mimeType },
+        });
+  }
+
+  async #entry(id: number): Promise<EntryRecord | undefined> {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
     const entryId = id as EntryId;
     const { items } = await this.harness
       .session()
       .entries({ minEntryId: entryId, maxEntryId: entryId }, 1);
-    const entry = items[0];
-    return entry === undefined ? undefined : toTimelineEntry(entry, true);
+    return items[0];
   }
 
   #recordPendingReply(operationId: string, replyTo: ReplyTarget): void {

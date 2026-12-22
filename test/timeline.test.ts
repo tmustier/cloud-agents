@@ -2,6 +2,7 @@ import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline";
 import type { Timeline, TimelineEntry, TimelineEvent } from "../src/timeline";
+import { formatDeliveredMessage } from "../src/protocol";
 import { TimelineFeed, toTimelineEntry } from "../src/timeline-view";
 
 type Source = Pick<EntryRecord, "kind" | "model" | "data"> & { id: number };
@@ -192,4 +193,39 @@ describe("following a timeline", () => {
     expect((await events.next()).value).toEqual(event);
     await expect(events.next()).rejects.toThrow("unknown timeline event");
   });
+});
+
+it("shows the files of a message, not what the model was told about them", () => {
+  const files = [{ id: "f1", name: "a.png", contentType: "image/png", size: 3 }];
+  const text = formatDeliveredMessage({
+    owner: "ada",
+    requester: "ada",
+    author: "ada",
+    source: "user",
+    text: "Look at this",
+    files,
+  });
+  const entry = toTimelineEntry({
+    id: 1,
+    kind: "cloud.message",
+    data: { source: "user", author: "ada", files },
+    model: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text },
+          { type: "image", mimeType: "image/png", data: "AAAA" },
+        ],
+        timestamp: 1,
+      },
+    ],
+  });
+  expect(entry?.parts).toEqual([{ type: "text", text: "Look at this" }]);
+  expect(entry?.files).toEqual(files);
+});
+
+it("tells which model and thinking level come next", () => {
+  const agent = { model: { provider: "anthropic", modelId: "claude" }, thinkingLevel: "high" };
+  const event = new TimelineFeed().snapshot(view([], { "pi.agent": agent }));
+  expect(event.live).toMatchObject({ model: "anthropic/claude", thinking: "high" });
 });

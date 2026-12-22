@@ -1,3 +1,4 @@
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 /**
  * Pure runtime-free protocol types and formatting helpers for unified message delivery,
  * parent/child orchestration, R2 file hand-offs, and fleet status.
@@ -63,6 +64,23 @@ export type MessageEnvelope = {
   replyTo?: ReplyTarget;
   files?: Array<FileRef>;
 };
+
+/** A model an agent can use (`GET /models`). */
+export type ModelOption = {
+  /** `provider/model`, as agents name it. */
+  id: string;
+  name: string;
+  provider: string;
+  /** The levels it takes; only `off` for one that does not reason. */
+  thinking: Array<string>;
+  contextWindow: number;
+};
+
+/** What `POST /agents/:id/settings` changes, from the next model request on. */
+export type AgentSettings = { model?: string; thinking?: ModelThinkingLevel };
+
+/** What the first message of a new agent brings besides its task. */
+export type FirstMessage = { files?: Array<FileRef>; thinking?: ModelThinkingLevel };
 
 export type AgentFleetReport = {
   status: AgentRunState;
@@ -149,6 +167,15 @@ export function deriveAgentRunState(input: {
   return "idle";
 }
 
+const FILE_LIST =
+  "Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):";
+
+/** `text` as its author wrote it, without the list of files `formatDeliveredMessage` put after it. */
+export function withoutFileList(text: string): string {
+  const at = text.lastIndexOf(FILE_LIST);
+  return at === -1 ? text : text.slice(0, at).trimEnd();
+}
+
 export function formatDeliveredMessage(envelope: MessageEnvelope): string {
   const parts: Array<string> = [];
   if (envelope.source !== "user") {
@@ -158,13 +185,12 @@ export function formatDeliveredMessage(envelope: MessageEnvelope): string {
   }
   parts.push(envelope.text);
   if (envelope.files !== undefined && envelope.files.length > 0) {
+    // `withoutFileList` takes this block off again for display.
     const fileLines = envelope.files.map((file) => {
       const note = file.note ? ` — ${file.note}` : "";
       return `- fileId=${file.id} name=${file.name} (${file.contentType}, ${file.size} bytes)${note}`;
     });
-    parts.push(
-      `Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):\n${fileLines.join("\n")}`,
-    );
+    parts.push(`${FILE_LIST}\n${fileLines.join("\n")}`);
   }
   return parts.join("\n\n");
 }

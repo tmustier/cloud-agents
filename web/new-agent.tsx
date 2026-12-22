@@ -1,20 +1,37 @@
-import { useState } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { modelName } from "../clients/pi-roam/model-name.ts";
+import type { ComposerActions } from "@earendil-works/elanor-react";
+import { useRef, useState } from "react";
 import { api } from "./api.ts";
+import type { Models } from "./api.ts";
+import type { MessageChip } from "./draft.ts";
 import { back, go } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { MessageBox } from "./message-box.tsx";
+import { fittingLevel, ModelPicker } from "./model-picker.tsx";
+import type { Choice } from "./model-picker.tsx";
+
+const LAST = "last-choice";
+
+/** What was picked here last, while it is still offered. */
+function lastChoice({ default: usual, models }: Models): Choice {
+  const [model, thinking] = (localStorage.getItem(LAST) ?? "").split(" ");
+  const known =
+    models.find((one) => one.id === model) ?? models.find((one) => one.id === usual.model);
+  return {
+    model: known?.id ?? usual.model,
+    thinking: fittingLevel(known, thinking === undefined ? usual.thinking : thinking),
+  };
+}
 
 export function NewAgent({
-  agents,
+  models,
   onStarted,
 }: {
-  agents: ReadonlyArray<AgentRow>;
+  models: Models | undefined;
   onStarted: () => Promise<void>;
 }) {
-  const [model, setModel] = useState("");
-  const models = [...new Set(agents.map((agent) => agent.model))].filter(Boolean).toSorted();
+  const [picked, setPicked] = useState<Choice>();
+  const actions = useRef<ComposerActions<MessageChip>>(null);
+  const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   return (
     <section className="chat" aria-label="New agent">
       <header className="bar">
@@ -38,23 +55,27 @@ export function NewAgent({
         draft="new"
         placeholder="Describe a task"
         focused
-        send={async (task, requestId) => {
-          const { id } = await api.start({ task, requestId, model });
+        actionsRef={actions}
+        send={async ({ text, files, key }) => {
+          if (choice === undefined) {
+            throw new Error("The models are still loading. Try again in a moment.");
+          }
+          const { id } = await api.start({ task: text, files, requestId: key, ...choice });
           await onStarted();
           go(`/a/${id}`, true);
         }}
         footer={
-          <label className="model">
-            <span className="hidden">Model</span>
-            <select value={model} onChange={(event) => setModel(event.currentTarget.value)}>
-              <option value="">Default model</option>
-              {models.map((id) => (
-                <option key={id} value={id}>
-                  {modelName(id)}
-                </option>
-              ))}
-            </select>
-          </label>
+          choice !== undefined &&
+          models !== undefined && (
+            <ModelPicker
+              models={models.models}
+              value={choice}
+              onChange={(next) => {
+                setPicked(next);
+                localStorage.setItem(LAST, `${next.model} ${next.thinking}`);
+              }}
+            />
+          )
         }
       />
     </section>

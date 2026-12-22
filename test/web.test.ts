@@ -88,8 +88,27 @@ describe("what the page may ask for", () => {
     }
   });
 
+  it("picks models, brings files and shows pictures", () => {
+    for (const path of ["/models", "/files/f1", "/agents/a1/entries/4/images/0"]) {
+      expect(ask("GET", `/api${path}`)).toBeUndefined();
+    }
+    for (const path of ["/files", "/agents/a1/settings", "/agents/a1/name", "/agents/a1/compact"]) {
+      expect(ask("POST", `/api${path}`, own)).toBeUndefined();
+    }
+    expect(ask("GET", "/api/files")).toBe("not available here");
+    expect(ask("DELETE", "/api/files/f1", own)).toBe("not available here");
+  });
+
   it("reaches nothing else", () => {
-    const paths = ["users", "tokens", "credentials", "connectors", "runners", "egress", "files"];
+    const paths = [
+      "users",
+      "tokens",
+      "credentials",
+      "connectors",
+      "runners",
+      "egress",
+      "approvals",
+    ];
     for (const path of [...paths, "agents/a1/terminal", "agents/a1/machine", "agents/a1/../../x"]) {
       expect(ask("GET", `/api/${path}`)).toBe("not available here");
       expect(ask("POST", `/api/${path}`, own)).toBe("not available here");

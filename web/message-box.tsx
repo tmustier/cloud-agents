@@ -1,11 +1,18 @@
-import { useLayoutEffect, useRef } from "react";
-import type { ReactNode } from "react";
-import { useAction, useDraft } from "./hooks.ts";
-import { SendIcon, StopIcon } from "./icons.tsx";
+import { Chip, Composer } from "@earendil-works/elanor-react";
+import type { ComposerActions } from "@earendil-works/elanor-react";
+import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
+import { storeDraft, storedDraft, toSend, uploading } from "./draft.ts";
+import type { Message, MessageChip, Written } from "./draft.ts";
+import { problemOf, useAction } from "./hooks.ts";
+import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
+import { upload } from "./uploads.ts";
 
 const touch = window.matchMedia("(pointer: coarse)");
-const growsItself = CSS.supports("field-sizing", "content");
+
+export type Sent = Written & { key: string };
 
 /** Keeps what is written until `send` succeeded; a second try carries the same `key`. */
 export function MessageBox({
@@ -14,95 +21,150 @@ export function MessageBox({
   send,
   onStop,
   footer,
+  actionsRef,
   focused = false,
 }: {
   draft: string;
   placeholder: string;
-  send: (text: string, key: string) => Promise<void>;
+  send: (message: Sent) => Promise<void>;
   /** Resolves to messages the stop dropped, to write in the box again. */
   onStop?: (() => Promise<string>) | undefined;
   footer: ReactNode;
+  actionsRef: RefObject<ComposerActions<MessageChip> | null>;
   focused?: boolean;
 }) {
-  const [text, setText] = useDraft(draft);
+  const [message, setMessage] = useState<Message>(() => storedDraft(draft));
   const { pending, problem, run } = useAction();
-  const area = useRef<HTMLTextAreaElement>(null);
-  const tried = useRef<{ text: string; key: string }>(undefined);
-  useLayoutEffect(() => {
-    const element = area.current;
-    if (element !== null && !growsItself) {
-      element.style.height = "auto";
-      element.style.height = `${element.scrollHeight}px`;
+  const [failed, setFailed] = useState<Problem>();
+  const tried = useRef<{ said: string; key: string }>(undefined);
+  const ways = useRef(new Map<string, AbortController>());
+  useEffect(() => storeDraft(draft, message), [draft, message]);
+  useEffect(() => {
+    if (focused) {
+      actionsRef.current?.focus();
     }
-  }, [text]);
-  const submit = async () => {
-    const said = text.trim();
-    if (said === "") {
-      return;
-    }
-    if (tried.current?.text !== said) {
-      tried.current = { text: said, key: crypto.randomUUID() };
-    }
-    const { key } = tried.current;
-    if (await run(() => send(said, key))) {
-      tried.current = undefined;
-      setText("");
+    const going = ways.current;
+    return () => {
+      for (const way of going.values()) {
+        way.abort();
+      }
+    };
+  }, [focused, actionsRef]);
+
+  const attach = async (chip: MessageChip, file: File) => {
+    const way = new AbortController();
+    ways.current.set(chip.id, way);
+    try {
+      const kept = await upload(file, way.signal);
+      setMessage((now) =>
+        now.map((part) =>
+          typeof part !== "string" && part.kind === "file" && part.id === chip.id
+            ? { ...part, label: kept.name, file: kept }
+            : part,
+        ),
+      );
+    } catch (error) {
+      if (!way.signal.aborted) {
+        setFailed({ ...problemOf(error), text: `${file.name}: ${problemOf(error).text}` });
+        setMessage((now) => now.filter((part) => typeof part === "string" || part.id !== chip.id));
+      }
+    } finally {
+      ways.current.delete(chip.id);
     }
   };
-  const stopping = onStop !== undefined && text.trim() === "";
+
+  const { text, files } = toSend(message);
+  const waiting = uploading(message);
+  const submit = async () => {
+    if (text === "" || waiting) {
+      return;
+    }
+    const said = JSON.stringify({ text, files });
+    if (tried.current?.said !== said) {
+      tried.current = { said, key: crypto.randomUUID() };
+    }
+    const { key } = tried.current;
+    if (await run(() => send({ text, files, key }))) {
+      tried.current = undefined;
+      setMessage([]);
+    }
+  };
   return (
-    <form
-      className="box"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
+    <Composer.Root
+      value={message}
+      onValueChange={(next, details) => {
+        setFailed(undefined);
+        for (const chip of details.removedChips) {
+          ways.current.get(chip.id)?.abort();
+        }
+        setMessage(next);
+      }}
+      toText={(value) => toSend(value).text}
+      renderChip={(chip) => <MessageChipView chip={chip} />}
+      chipDeletion="select"
+      submitShortcut={touch.matches ? "mod-enter" : "enter"}
+      readOnly={pending}
+      actionsRef={actionsRef}
+      onSubmit={() => void submit()}
+      onAttach={(picked, details) => {
+        const chips = picked.map((file) => ({
+          chip: { kind: "file" as const, id: crypto.randomUUID(), label: file.name },
+          file,
+        }));
+        if (details.insert(chips.map(({ chip }) => chip))) {
+          for (const { chip, file } of chips) {
+            void attach(chip, file);
+          }
+        }
       }}
     >
-      <Notice problem={problem} />
-      <div className="field">
-        <textarea
-          ref={area}
-          rows={1}
-          value={text}
-          placeholder={placeholder}
-          aria-label={placeholder}
-          autoFocus={focused}
-          readOnly={pending}
-          onChange={(event) => setText(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing &&
-              !touch.matches
-            ) {
-              event.preventDefault();
-              void submit();
-            }
-          }}
-        />
-        {stopping ? (
-          <button
-            type="button"
-            className="send"
-            aria-label="Stop"
-            disabled={pending}
-            onClick={() => void run(async () => setText(await onStop()))}
-          >
-            <StopIcon />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            className="send"
-            aria-label="Send"
-            disabled={pending || text.trim() === ""}
-          >
-            <SendIcon />
-          </button>
-        )}
-      </div>
-      <div className="facts">{footer}</div>
-    </form>
+      <Composer.Panel className="box">
+        <Composer.Header>
+          <Notice problem={problem ?? failed} />
+        </Composer.Header>
+        <Composer.InputGroup>
+          <Composer.Prompt aria-label={placeholder} placeholder={placeholder} maxRows={12} />
+          <Composer.Controls className="controls">
+            <Composer.Attach multiple />
+            {onStop !== undefined && message.length === 0 ? (
+              <Composer.Stop
+                key="stop"
+                disabled={pending}
+                onClick={() =>
+                  void run(async () => {
+                    const dropped = await onStop();
+                    setMessage(dropped === "" ? [] : [dropped]);
+                  })
+                }
+              />
+            ) : (
+              <Composer.Submit key="send" disabled={pending || text === "" || waiting} />
+            )}
+          </Composer.Controls>
+        </Composer.InputGroup>
+        <Composer.Footer className="footer">{footer}</Composer.Footer>
+      </Composer.Panel>
+    </Composer.Root>
+  );
+}
+
+function MessageChipView({ chip }: { chip: MessageChip }) {
+  if (chip.kind === "quote") {
+    return (
+      <Chip.Root variant="soft" density="compact">
+        <Chip.Label render={<q />}>{chip.label}</Chip.Label>
+      </Chip.Root>
+    );
+  }
+  return (
+    <Chip.Root variant="soft" density="compact">
+      <Chip.Icon>
+        <AttachFileIcon />
+      </Chip.Icon>
+      <Chip.Label>{chip.label}</Chip.Label>
+      {chip.file === undefined && (
+        <Chip.Progress value={null} aria-label={`Uploading ${chip.label}`} />
+      )}
+    </Chip.Root>
   );
 }

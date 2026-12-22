@@ -1,13 +1,13 @@
 import { exports } from "cloudflare:workers";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings } from "./access";
-import { DEFAULT_MODEL } from "./agent";
+import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "./models";
 import { controlNameForOwner, extractBearerToken, timingSafeEqualStrings } from "./auth";
 import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
-import type { MessageEnvelope } from "./protocol";
+import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import { formatAgentTarget, parseAgentTarget, runnerDoName } from "./runner-protocol";
 import {
   buildApprovalBlocks,
@@ -265,7 +265,17 @@ async function answerApi(
         return json({ ...approval, delivered });
       }
     }
+    if (parts[0] === "models" && request.method === "GET" && parts.length === 1) {
+      const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
+      return json({
+        default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
+        models: modelOptions(new Set(signedIn)),
+      });
+    }
     if (parts[0] === "files") {
+      if (request.method === "POST" && parts.length === 1) {
+        return await uploadFile(request, url, owner, env);
+      }
       if (request.method === "GET" && parts.length === 1) {
         const agentId = url.searchParams.get("agentId") ?? undefined;
         return json(await control.listFiles(owner, agentId));
@@ -401,8 +411,27 @@ async function answerApi(
             return json({ error: formatError(error) }, 400);
           }
         }
+        const files = await filesOf(body, control, owner);
+        if (files === undefined) {
+          return json({ error: "no such file" }, 400);
+        }
+        const first: FirstMessage = {};
+        if (files.length > 0) {
+          first.files = files;
+        }
+        if (body["thinking"] !== undefined) {
+          const thinking = parseThinking(body["thinking"]);
+          if (thinking === undefined) {
+            return json({ error: "unknown thinking level" }, 400);
+          }
+          first.thinking = thinking;
+        }
         const { record, created } = await control.spawnAgent(spawnInput);
-        const { operationId } = await exports.Agent.getByName(record.id).start(record);
+        const { operationId } = await exports.Agent.getByName(record.id).start(
+          record,
+          undefined,
+          first,
+        );
         return json({ ...record, operationId }, created ? 201 : 200);
       }
       const id = parts[1];
@@ -443,6 +472,9 @@ async function answerApi(
         if (parts[3] === undefined) {
           return json(await agent.timelinePage(Number(raw)));
         }
+        if (parts[4] === "images" && /^\d+$/.test(parts[5] ?? "")) {
+          return await agent.entryImage(Number(raw), Number(parts[5]));
+        }
         const entry = await agent.timelineEntry(Number(raw));
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
       }
@@ -470,6 +502,13 @@ async function answerApi(
         if (typeof body["id"] === "string" && body["id"] !== "") {
           envelope.id = body["id"];
         }
+        const files = await filesOf(body, control, owner);
+        if (files === undefined) {
+          return json({ error: "no such file" }, 400);
+        }
+        if (files.length > 0) {
+          envelope.files = files;
+        }
         return json(await agent.deliver(envelope));
       }
       const opId = parts[3];
@@ -484,6 +523,42 @@ async function answerApi(
           }
           throw error;
         }
+      }
+      if (request.method === "POST" && action === "settings") {
+        const body = await readOptionalJsonObject(request);
+        const change: AgentSettings = {};
+        if (body["model"] !== undefined) {
+          const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
+          const model = modelOptions(new Set(signedIn)).find(
+            ({ id: known }) => known === body["model"],
+          );
+          if (model === undefined) {
+            return json({ error: "no such model" }, 400);
+          }
+          change.model = model.id;
+        }
+        if (body["thinking"] !== undefined) {
+          const thinking = parseThinking(body["thinking"]);
+          if (thinking === undefined) {
+            return json({ error: "unknown thinking level" }, 400);
+          }
+          change.thinking = thinking;
+        }
+        await agent.configure(change);
+        return json({ ok: true });
+      }
+      if (request.method === "POST" && action === "name") {
+        const { name } = await readOptionalJsonObject(request);
+        if (typeof name !== "string" || name.trim() === "") {
+          return json({ error: "name is required" }, 400);
+        }
+        await agent.rename(name.trim());
+        return json({ ok: true });
+      }
+      if (request.method === "POST" && action === "compact") {
+        return (await agent.compact())
+          ? json({ ok: true })
+          : json({ error: "This conversation is still too short to compact." }, 409);
       }
       if (request.method === "POST" && action === "abort") {
         await agent.abort();
@@ -524,6 +599,62 @@ async function answerApi(
   } catch (error) {
     return json({ error: formatError(error) }, 500);
   }
+}
+
+// agent-default (not a user rule): 2026-12-22 — largest file a message may bring; it is held in memory once.
+const MAX_UPLOAD_BYTES = 25_000_000;
+
+/** `POST /files?name=`, with the file as its body: kept for a message to bring. */
+async function uploadFile(request: Request, url: URL, owner: string, env: Env): Promise<Response> {
+  const name = (url.searchParams.get("name") ?? "").replaceAll(/[\p{Cc}/\\]/gu, "_").slice(0, 200);
+  if (name === "") {
+    return json({ error: "name is required" }, 400);
+  }
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_UPLOAD_BYTES) {
+    return json({ error: `${name} is larger than 25 MB` }, 413);
+  }
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > MAX_UPLOAD_BYTES) {
+    return json({ error: `${name} is larger than 25 MB` }, 413);
+  }
+  const id = crypto.randomUUID();
+  const file = {
+    id,
+    name,
+    contentType: request.headers.get("content-type") ?? "application/octet-stream",
+    size: bytes.byteLength,
+  };
+  const r2Key = `files/${owner}/${id}`;
+  await env.FILES.put(r2Key, bytes, {
+    httpMetadata: { contentType: file.contentType },
+    customMetadata: { owner, name },
+  });
+  await exports.Control.getByName(controlNameForOwner(owner, env.OWNER)).registerFile({
+    ...file,
+    owner,
+    requester: owner,
+    agentId: "",
+    r2Key,
+    createdAt: Date.now(),
+  });
+  return json(file, 201);
+}
+
+/** The files `body` names in `files`; undefined when one is not there. */
+async function filesOf(
+  body: JsonObject,
+  control: {
+    fileRefs(owner: string, ids: ReadonlyArray<string>): Promise<Array<FileRef> | undefined>;
+  },
+  owner: string,
+): Promise<Array<FileRef> | undefined> {
+  const ids = Array.isArray(body["files"]) ? body["files"] : [];
+  return ids.length === 0
+    ? []
+    : control.fileRefs(
+        owner,
+        ids.filter((id) => typeof id === "string"),
+      );
 }
 
 async function readJsonObject(request: Request): Promise<JsonObject | undefined> {

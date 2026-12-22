@@ -1,4 +1,4 @@
-import type { LiveTool, Timeline, TimelineEntry, TimelinePage, TimelinePart } from "./timeline.ts";
+import type { LiveTool, Timeline, TimelineEntry, TimelineFile, TimelinePage, TimelinePart } from "./timeline.ts";
 
 type Result = Extract<TimelinePart, { type: "tool_result" }>;
 
@@ -25,8 +25,18 @@ export type Row =
 			readonly text: string;
 			readonly from: string | undefined;
 			readonly at: number | undefined;
+			/** Its entry, and what it brought besides text. */
+			readonly entry: number;
+			readonly files: readonly TimelineFile[];
+			readonly images: number;
 	  }
-	| { readonly kind: "answer"; readonly key: string; readonly text: string; readonly writing: boolean }
+	| {
+			readonly kind: "answer";
+			readonly key: string;
+			readonly text: string;
+			readonly writing: boolean;
+			readonly at?: number | undefined;
+	  }
 	| { readonly kind: "thought"; readonly key: string; readonly text: string; readonly writing: boolean }
 	| { readonly kind: "image"; readonly key: string }
 	| { readonly kind: "error"; readonly key: string; readonly text: string }
@@ -113,6 +123,9 @@ export function rowsOf(
 				text,
 				from: own && people.size === 1 ? undefined : from,
 				at: entry.at,
+				entry: entry.id,
+				files: entry.files ?? [],
+				images: entry.parts.filter((part) => part.type === "image").length,
 			});
 			continue;
 		}
@@ -128,7 +141,7 @@ export function rowsOf(
 				return;
 			}
 			const row = spokenRow(key, part, false);
-			if (row !== undefined) rows.push(row);
+			if (row !== undefined) rows.push(row.kind === "answer" ? { ...row, at: entry.at } : row);
 		});
 		if (entry.error !== undefined) rows.push({ kind: "error", key: `${entry.id}-error`, text: entry.error });
 	}

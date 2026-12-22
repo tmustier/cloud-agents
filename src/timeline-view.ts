@@ -1,4 +1,5 @@
 import type {
+  AgentState,
   ConversationView,
   EntryRecord,
   InboxState,
@@ -6,7 +7,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 import { withoutSender } from "./pi-session/input";
-import { explainRunFailure } from "./protocol";
+import { explainRunFailure, withoutFileList } from "./protocol";
 import { IDLE } from "./timeline";
 import type {
   LiveTool,
@@ -14,6 +15,7 @@ import type {
   TimelineAppend,
   TimelineEntry,
   TimelineEvent,
+  TimelineFile,
   TimelineLive,
   TimelinePart,
 } from "./timeline";
@@ -66,6 +68,9 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
       result.role = "assistant";
       result.at = message.timestamp;
       result.model = `${message.provider}/${message.model}`;
+      if (message.usage.totalTokens > 0 && message.errorMessage === undefined) {
+        result.context = message.usage.totalTokens;
+      }
       if (message.errorMessage !== undefined) {
         result.error = message.errorMessage;
       }
@@ -104,6 +109,11 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
     if (typeof entry.data["author"] === "string") {
       result.author = entry.data["author"];
     }
+    const files = filesOf(entry);
+    if (files.length > 0) {
+      result.files = files;
+      result.parts = withoutFiles(result.parts, files);
+    }
   }
   if (clipped) {
     result.clipped = true;
@@ -118,25 +128,22 @@ export function toTimelineEntries(entries: ReadonlyArray<SourceEntry>): Array<Ti
 export function toTimelineLive(
   live: LiveState | undefined,
   inbox: InboxState | undefined,
+  agent?: AgentState,
 ): TimelineLive {
   const result: TimelineLive = {
     ...IDLE,
     busy: live?.run !== undefined,
     partial: contentParts(live?.generation?.message?.content ?? [], shorten),
     tools: (live?.tools ?? []).map(toLiveTool),
-    queued: (inbox?.items ?? []).flatMap((item): Array<QueuedMessage> =>
-      item.mode === "write"
-        ? []
-        : [
-            {
-              id: Number(item.id),
-              text: plainText(userParts(withoutSender(item.entry ?? { kind: "" }, item.content))),
-              steer: item.mode === "steer",
-            },
-          ],
-    ),
+    queued: (inbox?.items ?? []).flatMap((item) => (item.mode === "write" ? [] : toQueued(item))),
     compacting: (live?.compactions ?? []).length > 0,
   };
+  if (agent?.model !== undefined) {
+    result.model = `${agent.model.provider}/${agent.model.modelId}`;
+  }
+  if (agent?.thinkingLevel !== undefined) {
+    result.thinking = agent.thinkingLevel;
+  }
   if (live?.generation?.retry !== undefined) {
     result.retry = { at: live.generation.retry.at, error: live.generation.retry.error };
   }
@@ -144,6 +151,61 @@ export function toTimelineLive(
     result.failure = explainRunFailure(live.runFailure);
   }
   return result;
+}
+
+function toQueued(item: Exclude<InboxState["items"][number], { mode: "write" }>): QueuedMessage {
+  const entry = item.entry ?? { kind: "" };
+  const files = filesOf(entry);
+  const parts = withoutFiles(userParts(withoutSender(entry, item.content)), files);
+  const queued: QueuedMessage = {
+    id: Number(item.id),
+    text: plainText(parts),
+    steer: item.mode === "steer",
+  };
+  if (files.length > 0) {
+    queued.files = files;
+  }
+  return queued;
+}
+
+/** The files a message brought, as `Agent.deliver` recorded them. */
+function filesOf(entry: { readonly kind: string; readonly data?: unknown }): Array<TimelineFile> {
+  if (entry.kind !== "cloud.message" || !isJsonObject(entry.data)) {
+    return [];
+  }
+  const files: unknown = entry.data["files"];
+  return (Array.isArray(files) ? files : []).flatMap((file: unknown): Array<TimelineFile> =>
+    isJsonObject(file) &&
+    typeof file["id"] === "string" &&
+    typeof file["name"] === "string" &&
+    typeof file["contentType"] === "string" &&
+    typeof file["size"] === "number"
+      ? [
+          {
+            id: file["id"],
+            name: file["name"],
+            contentType: file["contentType"],
+            size: file["size"],
+          },
+        ]
+      : [],
+  );
+}
+
+/** The parts a person wrote: `files` show as themselves, not as the text and images the model got. */
+function withoutFiles(
+  parts: Array<TimelinePart>,
+  files: ReadonlyArray<TimelineFile>,
+): Array<TimelinePart> {
+  return files.length === 0
+    ? parts
+    : parts.flatMap((part): Array<TimelinePart> => {
+        if (part.type !== "text") {
+          return part.type === "image" ? [] : [part];
+        }
+        const text = withoutFileList(part.text);
+        return text === "" ? [] : [{ type: "text", text }];
+      });
 }
 
 function toLiveTool(slot: NonNullable<LiveState["tools"]>[number]): LiveTool {
@@ -156,9 +218,9 @@ function toLiveTool(slot: NonNullable<LiveState["tools"]>[number]): LiveTool {
 }
 
 function readView(view: SourceView) {
-  const { "pi.live": live, "pi.inbox": inbox } = view.docs;
+  const { "pi.live": live, "pi.inbox": inbox, "pi.agent": agent } = view.docs;
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable types a view's documents as JSON objects; this one is its InboxDoc.
-  return toTimelineLive(live, inbox as InboxState | undefined);
+  return toTimelineLive(live, inbox as InboxState | undefined, agent);
 }
 
 /** Turns successive views of one conversation into the events a client needs to follow it. */

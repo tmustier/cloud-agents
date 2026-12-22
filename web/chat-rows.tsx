@@ -1,9 +1,13 @@
+import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
+import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
+import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
 import { memo, useState } from "react";
 import type { ReactNode } from "react";
 import { didOf, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
 import type { Call, Row, Step, Steps } from "../clients/pi-roam/chat-model.ts";
 import type { TimelineEntry } from "../src/timeline.ts";
+import { fileUrl, imageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { useAction } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
@@ -15,21 +19,51 @@ export type Shown = Exclude<Row, Step> | Steps;
 
 export const ChatRow = memo(function ChatRow({
   row,
+  agent,
   reader,
+  onQuote,
   going,
   whole,
 }: {
   row: Shown;
+  agent: string;
   /** Whose messages need no name. */
   reader: string | undefined;
+  onQuote: (text: string) => void;
   going: boolean;
   whole: Whole;
 }) {
   switch (row.kind) {
     case "message":
-      return <Said text={row.text} note={row.from === reader ? undefined : row.from} />;
+      return (
+        <Said
+          text={row.images > 0 ? withoutPictureMarks(row.text) : row.text}
+          note={row.from === reader ? undefined : row.from}
+          at={row.at}
+        >
+          <Brought agent={agent} row={row} />
+        </Said>
+      );
     case "answer":
-      return <Answer text={row.text} writing={row.writing} />;
+      return (
+        <div className="spoken">
+          <Answer text={row.text} writing={row.writing} />
+          {row.at !== undefined && (
+            <div className="acts">
+              <CopyButton value={row.text} aria-label="Copy answer" hierarchy="tertiary" />
+              <IconButton
+                density="compact"
+                hierarchy="tertiary"
+                aria-label="Quote answer"
+                onClick={() => onQuote(row.text)}
+              >
+                <ReplyIcon />
+              </IconButton>
+              <Clock at={row.at} />
+            </div>
+          )}
+        </div>
+      );
     case "steps":
       return <StepsRow steps={row.steps} going={going} whole={whole} />;
     case "report":
@@ -64,13 +98,107 @@ function errorText(text: string): string {
   }
 }
 
-export function Said({ text, note }: { text: string; note?: string | undefined }) {
+export function Said({
+  text,
+  note,
+  at,
+  children,
+}: {
+  text: string;
+  note?: string | undefined;
+  at?: number | undefined;
+  children?: ReactNode;
+}) {
   return (
     <div className="said">
       {note !== undefined && <span className="quiet">{note}</span>}
-      <p>{text}</p>
+      {children}
+      {quotesOf(text).map(({ quoted, words }, index) =>
+        quoted ? <blockquote key={index}>{words}</blockquote> : <p key={index}>{words}</p>,
+      )}
+      {at !== undefined && <Clock at={at} />}
     </div>
   );
+}
+
+/** `text` in turns of what its author quoted and what they wrote. */
+export function quotesOf(text: string): Array<{ quoted: boolean; words: string }> {
+  const parts: Array<{ quoted: boolean; words: string }> = [];
+  for (const line of text.split("\n")) {
+    const quoted = /^>( |$)/.test(line);
+    const words = quoted ? line.slice(2) : line;
+    const last = parts.at(-1);
+    if (last?.quoted === quoted) {
+      last.words += `\n${words}`;
+    } else {
+      parts.push({ quoted, words });
+    }
+  }
+  return parts.flatMap(({ quoted, words }) => {
+    const trimmed = words.trim();
+    return trimmed === "" ? [] : [{ quoted, words: trimmed }];
+  });
+}
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+
+function Clock({ at }: { at: number }) {
+  const when = new Date(at);
+  const [today] = useState(() => new Date().toDateString());
+  return (
+    <time dateTime={when.toISOString()} title={when.toLocaleString()}>
+      {when.toDateString() === today ? "" : `${day.format(when)}, `}
+      {clock.format(when)}
+    </time>
+  );
+}
+
+/** `text` without the sign the chat model leaves for each picture, which show themselves here. */
+const withoutPictureMarks = (text: string) =>
+  text
+    .split("\n\n")
+    .filter((part) => part !== "\u{1F5BC}")
+    .join("\n\n");
+
+/** The files and pictures a message came with. */
+function Brought({ agent, row }: { agent: string; row: Extract<Shown, { kind: "message" }> }) {
+  const pictures = row.files.filter((file) => file.contentType.startsWith("image/"));
+  const shown = [
+    ...pictures.map((file) => ({ key: file.id, url: fileUrl(file.id), name: file.name })),
+    ...Array.from({ length: row.images }, (_, index) => ({
+      key: String(index),
+      url: imageUrl(agent, row.entry, index),
+      name: "Picture",
+    })),
+  ];
+  const others = row.files.filter((file) => !pictures.includes(file));
+  return (
+    <>
+      {shown.map(({ key, url, name }) => (
+        <a key={key} href={url} target="_blank" rel="noreferrer">
+          <img src={url} alt={name} loading="lazy" />
+        </a>
+      ))}
+      {others.map((file) => (
+        <FileCard.Root key={file.id}>
+          <FileCard.Icon>
+            <DraftIcon />
+          </FileCard.Icon>
+          <FileCard.Title render={<a href={fileUrl(file.id)} download={file.name} />}>
+            {file.name}
+          </FileCard.Title>
+          <FileCard.Description>{size(file.size)}</FileCard.Description>
+        </FileCard.Root>
+      ))}
+    </>
+  );
+}
+
+function size(bytes: number): string {
+  return bytes < 1_000_000
+    ? `${Math.max(1, Math.round(bytes / 1000))} KB`
+    : `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
 function Answer({ text, writing }: { text: string; writing: boolean }) {

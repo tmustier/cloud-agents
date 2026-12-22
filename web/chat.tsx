@@ -1,14 +1,21 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
+import { Button, IconButton, Input } from "@earendil-works/elanor-react";
+import type { ComposerActions } from "@earendil-works/elanor-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { canArchive } from "../clients/pi-roam/agent-tree.ts";
 import { rowsOf, withoutEnvelope, withSteps } from "../clients/pi-roam/chat-model.ts";
-import { modelName } from "../clients/pi-roam/model-name.ts";
 import { api } from "./api.ts";
+import type { Models } from "./api.ts";
 import { changedCount, Changes, useChanges } from "./changes.tsx";
 import { ChatRow, Said } from "./chat-rows.tsx";
 import { back, go, useAction, useTimeline } from "./hooks.ts";
 import { BackIcon, MoreIcon } from "./icons.tsx";
+import type { MessageChip } from "./draft.ts";
+import { Figures } from "./figures.tsx";
 import { MessageBox } from "./message-box.tsx";
+import { ModelPicker } from "./model-picker.tsx";
+import type { Choice } from "./model-picker.tsx";
 import { Notice } from "./notice.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
@@ -17,11 +24,13 @@ const AT_END = 60;
 export function Chat({
   id,
   agents,
+  models,
   showChanges,
   refresh,
 }: {
   id: string;
   agents: ReadonlyArray<AgentRow>;
+  models: Models | undefined;
   showChanges: boolean;
   refresh: () => Promise<void>;
 }) {
@@ -43,6 +52,10 @@ export function Chat({
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  const [away, setAway] = useState(false);
+  const composer = useRef<ComposerActions<MessageChip>>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [picked, setPicked] = useState<Choice>();
   const toEnd = useCallback(() => {
     const element = scroller.current;
     if (element !== null && atEnd.current) {
@@ -88,7 +101,38 @@ export function Chat({
     return waiting.filter((text) => withoutEnvelope(text) === text).join("\n\n");
   };
 
-  const answered = known?.entries.findLast((entry) => entry.model !== undefined)?.model;
+  const usual = models?.default;
+  const model = live?.model ?? agent?.model ?? usual?.model ?? "";
+  const thinking = live?.thinking ?? usual?.thinking ?? "";
+  const choice = picked ?? { model, thinking };
+  const configure = (next: Choice) => {
+    setPicked(next);
+    void action.run(async () => {
+      try {
+        await api.settings(id, next);
+      } finally {
+        setPicked(undefined);
+      }
+    });
+  };
+  // A summary starts the context over; its size is known with the next answer.
+  const measured = known?.entries.findLast(
+    (entry) => entry.context !== undefined || entry.role === "summary" || entry.role === "reset",
+  );
+  const quote = useCallback((text: string) => {
+    const chip = {
+      kind: "quote" as const,
+      id: `quote:${crypto.randomUUID()}`,
+      label: text
+        .replaceAll(/[\s#*`>|]+/g, " ")
+        .trim()
+        .slice(0, 80),
+      text,
+    };
+    composer.current?.insert(chip, { space: true });
+    composer.current?.focus();
+  }, []);
+
   const archived = agent?.archivedAt !== undefined;
   const parent = agents.find((one) => one.id === agent?.parentId);
   const lastKind = rows.at(-1)?.kind;
@@ -119,6 +163,8 @@ export function Chat({
           )}
           <Menu
             items={[
+              { label: "Rename", run: async () => setRenaming(true) },
+              ...(busy ? [] : [{ label: "Compact the conversation", run: () => api.compact(id) }]),
               ...(busy ? [{ label: "Stop it and its agents", run: () => api.stopTree(id) }] : []),
               ...(archived ? [{ label: "Restore", run: () => api.restore(id) }] : []),
               ...(!archived && !busy && canArchive(agents, id)
@@ -135,6 +181,7 @@ export function Chat({
             const element = event.currentTarget;
             atEnd.current =
               element.scrollHeight - element.scrollTop - element.clientHeight <= AT_END;
+            setAway(!atEnd.current);
           }}
         >
           <div ref={content} className="rows">
@@ -153,7 +200,9 @@ export function Chat({
               <ChatRow
                 key={row.key}
                 row={row}
+                agent={id}
                 reader={agent?.owner}
+                onQuote={quote}
                 going={busy && index === rows.length - 1}
                 whole={whole}
               />
@@ -186,27 +235,82 @@ export function Chat({
           </div>
         </div>
         <Notice problem={problem} />
-        <MessageBox
-          key={id}
-          draft={id}
-          placeholder="Message this agent"
-          send={async (text, key) => {
-            atEnd.current = true;
-            await api.send(id, text, busy, key);
-          }}
-          onStop={busy ? stop : undefined}
-          footer={
-            <>
-              <span>{modelName(answered ?? agent?.model ?? "")}</span>
-              {agent !== undefined && agent.usageCost >= 0.005 && (
-                <span>${agent.usageCost.toFixed(2)}</span>
-              )}
-            </>
-          }
-        />
+        <div className="dock">
+          {away && (
+            <IconButton
+              className="to-end"
+              hierarchy="secondary"
+              aria-label="Scroll to the end"
+              onClick={() => {
+                atEnd.current = true;
+                toEnd();
+              }}
+            >
+              <ArrowDownwardIcon />
+            </IconButton>
+          )}
+          <MessageBox
+            key={id}
+            draft={id}
+            placeholder="Message this agent"
+            actionsRef={composer}
+            send={async ({ text, files, key }) => {
+              atEnd.current = true;
+              await api.send(id, { text, files, steer: busy, id: key });
+            }}
+            onStop={busy ? stop : undefined}
+            footer={
+              models !== undefined &&
+              live !== undefined && (
+                <>
+                  <ModelPicker models={models.models} value={choice} onChange={configure} />
+                  <Figures
+                    context={measured?.context}
+                    size={models.models.find((one) => one.id === choice.model)?.contextWindow}
+                    spent={agent?.usageCost ?? 0}
+                  />
+                </>
+              )
+            }
+          />
+        </div>
+        {renaming && agent !== undefined && (
+          <Rename
+            name={agent.name}
+            onClose={() => setRenaming(false)}
+            onRename={(name) => act(() => api.rename(id, name))}
+          />
+        )}
       </section>
       {showChanges && <Changes id={id} read={changes} />}
     </div>
+  );
+}
+
+function Rename({
+  name,
+  onRename,
+  onClose,
+}: {
+  name: string;
+  onRename: (name: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <dialog ref={(element) => element?.showModal()} aria-label="Rename" onClose={onClose}>
+      <form
+        method="dialog"
+        onSubmit={(event) => {
+          const next = new FormData(event.currentTarget).get("name");
+          if (typeof next === "string" && next.trim() !== "" && next.trim() !== name) {
+            onRename(next.trim());
+          }
+        }}
+      >
+        <Input name="name" aria-label="Name" defaultValue={name} autoFocus />
+        <Button type="submit">Rename</Button>
+      </form>
+    </dialog>
   );
 }
 

@@ -2,9 +2,6 @@ import { DurableObject, exports } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
-import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
-import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { Lifecycle } from "agents/lifecycle";
 import type { ApprovalAsk, ApprovalDecision } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
@@ -13,7 +10,8 @@ import type { CatalogTool } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { isJsonObject, parseStoredCredential } from "./parse";
 import { collectDescendants, isAgentBusy } from "./protocol";
-import type { AgentFleetReport, AgentRecord, AgentRunState, FileRecord } from "./protocol";
+import { modelProviders } from "./models";
+import type { FileRef, AgentFleetReport, AgentRecord, AgentRunState, FileRecord } from "./protocol";
 import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import type { RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import { buildApprovalBlocks, chunkSlackText, slackPostMessage } from "./slack";
@@ -197,16 +195,9 @@ export class Control extends DurableObject<Env> {
   /** Returns the provider's credential, serialising OAuth refresh per (owner, provider). */
   async credential(owner: string, provider: string): Promise<Credential | undefined> {
     const models = createModels({ credentials: this.#store(owner) });
-    if (provider === "anthropic") {
-      models.setProvider(anthropicProvider());
-    }
-    if (provider === "openrouter") {
-      models.setProvider(openrouterProvider());
-    }
-    if (provider === "opencode-go") {
-      models.setProvider(opencodeGoProvider());
-    }
-    if (models.getProvider(provider) !== undefined) {
+    const known = modelProviders().find(({ id }) => id === provider);
+    if (known !== undefined) {
+      models.setProvider(known);
       await models.getAuth(provider);
     }
     return this.#read(owner, provider);
@@ -845,6 +836,15 @@ export class Control extends DurableObject<Env> {
     );
   }
 
+  setAgentModel(owner: string, id: string, model: string): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE agents SET model = ? WHERE owner = ? AND id = ?",
+      model,
+      owner,
+      id,
+    );
+  }
+
   agent(owner: string, id: string): AgentRecord | undefined {
     const row = this.ctx.storage.sql
       .exec<AgentSqlRow>("SELECT * FROM agents WHERE owner = ? AND id = ?", owner, id)
@@ -854,6 +854,17 @@ export class Control extends DurableObject<Env> {
 
   agentTree(owner: string, rootId: string): Array<string> {
     return collectDescendants(this.listAgents(owner, true), rootId);
+  }
+
+  /** The files with these ids, in their order; undefined when one is missing. */
+  fileRefs(owner: string, ids: ReadonlyArray<string>): Array<FileRef> | undefined {
+    const refs = ids.flatMap((id): Array<FileRef> => {
+      const file = this.getFile(owner, id);
+      return file === undefined
+        ? []
+        : [{ id: file.id, name: file.name, contentType: file.contentType, size: file.size }];
+    });
+    return refs.length === ids.length ? refs : undefined;
   }
 
   registerFile(record: FileRecord): void {

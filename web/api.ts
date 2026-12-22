@@ -1,7 +1,7 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { AgentChanges } from "../src/changes.ts";
-import type { AgentRecord } from "../src/protocol.ts";
-import type { TimelineEntry, TimelinePage } from "../src/timeline.ts";
+import type { AgentRecord, ModelOption } from "../src/protocol.ts";
+import type { TimelineEntry, TimelineFile, TimelinePage } from "../src/timeline.ts";
 
 /** Cloudflare Access wants the person to sign in again. */
 export class SignedOut extends Error {
@@ -49,10 +49,20 @@ async function write<T>(path: string, body: unknown = {}): Promise<T> {
   return answerOf<T>(response);
 }
 
+export type Models = {
+  default: { model: string; thinking: string };
+  models: Array<ModelOption>;
+};
+
 /** A call whose answer says nothing more than that it worked. */
 const change = async (path: string, body: unknown = {}): Promise<void> => {
   await write<object>(path, body);
 };
+
+export const fileUrl = (id: string) => `/api/files/${id}`;
+
+export const imageUrl = (agent: string, entry: number, index: number) =>
+  `/api/agents/${agent}/entries/${entry}/images/${index}`;
 
 export const api = {
   agents: async (): Promise<Array<AgentRow>> =>
@@ -69,14 +79,33 @@ export const api = {
   entry: (id: string, entry: number) => read<TimelineEntry>(`/agents/${id}/entries/${entry}`),
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
   /** `requestId` makes a retry after a lost answer start the same agent. */
-  start: (of: { task: string; model: string; requestId: string }) =>
-    write<{ id: string }>(
-      "/agents",
-      of.model === "" ? { task: of.task, requestId: of.requestId } : of,
-    ),
+  start: (of: {
+    task: string;
+    files: Array<string>;
+    model: string;
+    thinking: string;
+    requestId: string;
+  }) => write<{ id: string }>("/agents", of),
   /** `messageId` makes a retry after a lost answer send the same message. */
-  send: (id: string, text: string, steer: boolean, messageId: string) =>
-    write<{ operationId: string }>(`/agents/${id}/messages`, { text, steer, id: messageId }),
+  send: (
+    id: string,
+    of: { text: string; files: Array<string>; steer: boolean; id: string },
+  ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
+  models: () => read<Models>("/models"),
+  settings: (id: string, of: { model?: string; thinking?: string }) =>
+    change(`/agents/${id}/settings`, of),
+  rename: (id: string, name: string) => change(`/agents/${id}/name`, { name }),
+  compact: (id: string) => change(`/agents/${id}/compact`),
+  /** Keeps `file` for a message to bring. No time limit: a phone's connection may be slow. */
+  upload: async (file: File, signal: AbortSignal): Promise<TimelineFile> => {
+    const response = await call(`/files?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      headers: { "content-type": file.type === "" ? "application/octet-stream" : file.type },
+      body: file,
+      signal,
+    });
+    return answerOf<TimelineFile>(response);
+  },
   abort: (id: string) => change(`/agents/${id}/abort`),
   stopTree: (id: string) => change(`/agents/${id}/stop`, { tree: true }),
   archive: (id: string) => change(`/agents/${id}/archive`),

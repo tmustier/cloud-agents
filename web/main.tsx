@@ -8,12 +8,14 @@ import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentList } from "./agent-list.tsx";
 import { Chat } from "./chat.tsx";
-import { useAgents, useRoute } from "./hooks.ts";
+import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
 
 function Page() {
   const route = useRoute();
   const { agents, problem, refresh } = useAgents();
+  const models = useModels();
+  useSignInAgain(problem?.signedOut === true);
   const name = agents?.find((agent) => agent.id === route.id)?.name;
   useEffect(() => {
     document.title = name ?? "Agents";
@@ -26,11 +28,12 @@ function Page() {
           key={route.id}
           id={route.id}
           agents={agents ?? []}
+          models={models}
           showChanges={route.changes}
           refresh={refresh}
         />
       ) : (
-        <NewAgent key={String(route.fresh)} agents={agents ?? []} onStarted={refresh} />
+        <NewAgent key={String(route.fresh)} models={models} onStarted={refresh} />
       )}
     </main>
   );

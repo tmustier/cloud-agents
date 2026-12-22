@@ -315,6 +315,9 @@ export function AgentChat({
 											text: withoutEnvelope(message.text),
 											from: t(message.steer ? "steering" : "queued"),
 											at: undefined,
+											entry: 0,
+											files: [],
+											images: 0,
 										}}
 										pending
 										whole={whole}

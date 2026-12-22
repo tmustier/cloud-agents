@@ -23,6 +23,8 @@ import type {
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 
+import { withoutSender } from "./pi-session/input";
+
 type Content = TextContent | ImageContent;
 
 /** The most images one request may carry: how many, and their base64 characters together. */
@@ -481,4 +483,19 @@ function adviseCropping(result: ToolExecutionResult): ToolExecutionResult {
   }
   const advice = { severity: "info", code: "crop_image", message: CROP_ADVICE } as const;
   return { ...result, diagnostics: [...(result.diagnostics ?? []), advice] };
+}
+
+/** The bytes of an image block, read from `store` when it is kept there. */
+export function imageBytes(image: ImageContent, store: ImageStore): Uint8Array<ArrayBuffer> {
+  const ref = parseRef(image.data);
+  const data = ref === undefined ? image.data : [...store.read(ref.id)].join("");
+  return new Uint8Array(Buffer.from(data, "base64"));
+}
+
+/** The images a person put in an entry, in the order its timeline counts them. */
+export function imagesOf(entry: EntryRecord): Array<ImageContent> {
+  return (entry.model ?? []).flatMap((message) => {
+    const content = message.role === "user" ? withoutSender(entry, message.content) : "";
+    return typeof content === "string" ? [] : content.filter((block) => block.type === "image");
+  });
 }

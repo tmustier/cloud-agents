@@ -5,6 +5,7 @@ import type { Known } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline } from "../src/timeline.ts";
 import { api } from "./api.ts";
+import type { Models } from "./api.ts";
 
 // agent-default (not a user rule): 2026-12-22 — how often the list is read while the page shows.
 const LIST_MS = 5000;
@@ -231,22 +232,47 @@ export function useTimeline(id: string) {
   return { live: timeline?.live, known, problem, earlier };
 }
 
-/** Text kept on this device until it is sent. */
-export function useDraft(key: string): [string, (text: string) => void] {
-  const name = `draft/${key}`;
-  const [text, setText] = useState(() => localStorage.getItem(name) ?? "");
-  const change = useCallback(
-    (next: string) => {
-      setText(next);
-      if (next === "") {
-        localStorage.removeItem(name);
-      } else {
-        localStorage.setItem(name, next);
+/** The models agents can use; undefined until they are read. */
+export function useModels(): Models | undefined {
+  const [models, setModels] = useState<Models>();
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let left = false;
+    const ask = async () => {
+      try {
+        const found = await api.models();
+        if (!left) {
+          setModels(found);
+        }
+      } catch {
+        // The list of agents, read at the same time, shows what is wrong.
+        if (!left) {
+          timer = setTimeout(() => void ask(), LIST_MS);
+        }
       }
-    },
-    [name],
-  );
-  return [text, change];
+    };
+    void ask();
+    return () => {
+      left = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  return models;
+}
+
+// agent-default (not a user rule): 2026-12-22 — a sign-in that did not help is not tried again for this long.
+const SIGN_IN_AGAIN_MS = 60_000;
+
+/** Goes through the sign-in again when it ran out, unless someone is writing: with Google still signed in nobody notices. */
+export function useSignInAgain(signedOut: boolean): void {
+  useEffect(() => {
+    const tried = Number(sessionStorage.getItem("signed-in-at") ?? 0);
+    const writing = document.activeElement?.closest("[contenteditable], input") ?? null;
+    if (signedOut && writing === null && Date.now() - tried > SIGN_IN_AGAIN_MS) {
+      sessionStorage.setItem("signed-in-at", String(Date.now()));
+      location.reload();
+    }
+  }, [signedOut]);
 }
 
 /** Runs one thing at a time and keeps why the last one failed. */

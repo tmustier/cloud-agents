@@ -4,6 +4,9 @@
  * outside their own folder (`npm run check:clients` compares the two).
  */
 
+/** A file sent with a message; `GET /files/:id` has it. */
+export type TimelineFile = { id: string; name: string; contentType: string; size: number };
+
 export type TimelinePart =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
@@ -34,8 +37,11 @@ export type TimelineEntry = {
   /** Who sent a `user` entry, such as `user`, `agent` or `child_result`. */
   source?: string;
   author?: string;
+  files?: Array<TimelineFile>;
   at?: number;
   model?: string;
+  /** Tokens in the context after an `assistant` entry, as its provider counted them. */
+  context?: number;
   /** Why an `assistant` entry failed. */
   error?: string;
   /** Some text was shortened; `GET /agents/:id/entries/:entryId` has all of it. */
@@ -50,7 +56,12 @@ export type LiveTool = {
   output: string;
 };
 
-export type QueuedMessage = { id: number; text: string; steer: boolean };
+export type QueuedMessage = {
+  id: number;
+  text: string;
+  steer: boolean;
+  files?: Array<TimelineFile>;
+};
 
 /** What is happening now and is not in an entry yet. */
 export type TimelineLive = {
@@ -60,6 +71,9 @@ export type TimelineLive = {
   tools: Array<LiveTool>;
   queued: Array<QueuedMessage>;
   compacting: boolean;
+  /** The `provider/model` and thinking level the next request uses. */
+  model?: string;
+  thinking?: string;
   retry?: { at: number; error: string };
   /** Why the last run ended without an answer. */
   failure?: { reason: string; detail?: string };

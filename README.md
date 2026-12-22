@@ -131,7 +131,7 @@ The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.jso
 
 ## Web page
 
-The Worker serves a page for phones and browsers (`web/`): every agent, its live chat, sending and stopping, starting, archiving and changed files. It needs neither Pi nor a Mac that is awake.
+The Worker serves a page for phones and browsers (`web/`): every agent, its live chat, sending with files and pictures, choosing the model and thinking level, stopping, starting, renaming, compacting, archiving and changed files. It needs neither Pi nor a Mac that is awake.
 
 Put it on your own domain behind a [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) application, then set `CLOUD_AGENTS_DOMAIN`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ACCESS_EMAILS` in `.env` and deploy. The Worker checks the token Access signed on every request. Everyone in `ACCESS_EMAILS` acts as `OWNER`, but only on agents: that login cannot reach users, tokens, credentials, connectors or terminals. Without these settings nobody can sign in to the page.
 
