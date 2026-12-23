@@ -149,6 +149,9 @@ export function parseModel(model: string): ModelRef {
   return { provider: model.slice(0, slash), modelId: model.slice(slash + 1) };
 }
 
+/** Slack's own limit for such a message is 12,000. */
+const MAX_ALERT = 3000; // agent-default (not a user rule): 2026-12-24
+
 function spawnInputOf(record: AgentRecord): SpawnAgentInput {
   const { id, owner, requester, name, task, model } = record;
   return { id, owner, requester, name, task, model };
@@ -182,6 +185,8 @@ GitHub: after opening a pull request, or pushing work whose checks matter, call 
 Failing Workers: to be woken when one of your owner's Cloudflare Workers fails, use worker_watch and end your turn. When one does, read its details with worker_failures, find the cause in its code and do what your owner asked for; don't deploy unless they told you to. After a fix is deployed, use worker_failures again, at once and later with schedule: it fails still if the new version is among the latest occurrences. No new ones prove little when nobody has used that part since. site_visits tells you that for your owner's knowledge base sites; for others, say that you can't see it.
 
 Later and repeated work: use the schedule tool and end your turn, instead of sleeping or looping in bash. For anything code can check, such as a site, a feed or a number, give the schedule a script: it runs without waking you, and only what it prints does.
+
+Reaching your owner: they see what you write here only when they open this conversation. For a reminder, something urgent, or a decision you cannot go on without, use alert_owner too.
 
 Write plain English. Do not send email, post publicly, or take destructive actions on shared systems without explicit instruction in the task.`;
 }
@@ -916,6 +921,38 @@ export class Agent extends DurableObject<Env> {
           const urls = watches.map((watch) => watch.url).join("\n");
           const text = isStop ? `Stopped watching:\n${urls || "nothing"}` : urls || "No watches.";
           return { output: [{ type: "text", text }] };
+        },
+      },
+      {
+        name: "alert_owner",
+        description:
+          "Send your owner a message that reaches their phone, through Slack. Their reply reaches you. For what they asked to be told or reminded of, what cannot wait until they next look, and what you cannot go on without. Not for finished work or news they did not ask for: your answer here is enough. Calls that need their approval tell them by themselves.",
+        parameters: {
+          type: "object",
+          required: ["message"],
+          properties: {
+            message: {
+              type: "string",
+              description:
+                "Short Markdown that makes sense on its own, the main point first. At most 3,000 characters.",
+            },
+          },
+        },
+        replay: "unsafe",
+        execute: async (rawArgs) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const message = typeof args["message"] === "string" ? args["message"].trim() : "";
+          if (message === "" || message.length > MAX_ALERT) {
+            const text = `Give message, at most ${MAX_ALERT} characters.`;
+            return { output: [{ type: "text", text }], isError: true };
+          }
+          const control = this.#controlFor(await this.#owner());
+          const failed = await control.alertOwner(this.#selfId(), message);
+          const text =
+            failed === undefined
+              ? "Sent."
+              : `${failed}, so this did not reach your owner. Say so in your answer.`;
+          return { output: [{ type: "text", text }], isError: failed !== undefined };
         },
       },
       {

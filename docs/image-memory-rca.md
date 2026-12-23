@@ -63,7 +63,7 @@ An earlier version of this fix kept only 8 to 16 MB of images in each request. I
 
 ## Alert
 
-A Cloudflare monitor, "cloud-agents: agent out of memory", checks the Worker's logs every 5 minutes and sends an email. `scripts/memory-alert.sh <email>...` creates or updates it. It counts two things:
+A Cloudflare monitor, "cloud-agents: agent out of memory", checks the Worker's logs every 5 minutes and sends an email. `scripts/alerts.sh <email>...` creates or updates it. It counts two things:
 
 - Cloudflare's own "exceeded its memory limit" errors. These covered all three failed agents, but only 21 entries were logged for the 59 errors, and none for `371c81a9`.
 - An `agent_out_of_memory` event, which the agent logs when a run fails because its host kept stopping. This covers resets that Cloudflare does not log.

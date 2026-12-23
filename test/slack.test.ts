@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  buildAlertBlocks,
   buildApprovalBlocks,
   buildApprovalResolvedBlocks,
   chunkSlackText,
@@ -14,6 +15,12 @@ import {
 const OWNER_SLACK_ID = "U0OWNER01";
 
 describe("slack helpers", () => {
+  it("sends an agent's own Markdown, named after the agent", () => {
+    const blocks = buildAlertBlocks({ agentName: "kb-view-keeper", text: "**Down** since 18:00" });
+    expect(blocks[0]).toEqual({ type: "markdown", text: "**Down** since 18:00" });
+    expect(JSON.stringify(blocks[1])).toContain("kb-view-keeper");
+  });
+
   it("signs and verifies Slack requests with replay protection", async () => {
     const secret = "test-signing-secret";
     const body = JSON.stringify({ type: "url_verification", challenge: "abc123" });

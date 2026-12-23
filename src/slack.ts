@@ -37,6 +37,7 @@ export type SlackBlock = JsonObject;
 
 export type SlackPostResult = {
   ok: boolean;
+  channel?: string;
   ts?: string;
   error?: string;
 };
@@ -237,6 +238,22 @@ export function parseSlackInteractionPayload(rawFormBody: string): SlackApproval
   return result;
 }
 
+/** What an agent tells its owner: its own Markdown, and how to answer it. */
+export function buildAlertBlocks(input: { agentName: string; text: string }): Array<SlackBlock> {
+  return [
+    { type: "markdown", text: input.text },
+    {
+      type: "context",
+      elements: [
+        {
+          type: "plain_text",
+          text: `${input.agentName} · reply in this message's thread to answer it`,
+        },
+      ],
+    },
+  ];
+}
+
 export function buildApprovalBlocks(input: {
   agentName: string;
   agentId: string;
@@ -370,6 +387,9 @@ export async function slackPostMessage(input: {
   const result: SlackPostResult = {
     ok: parsed["ok"] === true,
   };
+  if (typeof parsed["channel"] === "string") {
+    result.channel = parsed["channel"];
+  }
   if (typeof parsed["ts"] === "string") {
     result.ts = parsed["ts"];
   }

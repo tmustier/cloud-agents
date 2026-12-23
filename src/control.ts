@@ -36,7 +36,7 @@ import type {
 } from "./protocol";
 import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import type { RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
-import { buildApprovalBlocks, chunkSlackText, slackPostMessage } from "./slack";
+import { buildAlertBlocks, buildApprovalBlocks, chunkSlackText, slackPostMessage } from "./slack";
 import type { SlackBlock } from "./slack";
 import { objectName } from "./object-name.ts";
 
@@ -650,36 +650,58 @@ export class Control extends DurableObject<Env> {
     return user?.slackUserId || undefined;
   }
 
-  async #notify(agentId: string, ask: ApprovalAsk): Promise<void> {
+  /**
+   * Sends the owner a direct message, whose thread then reaches the agent. A new one each time, as Slack need not
+   * notify about a reply in a thread. Answers what went wrong, if anything did.
+   */
+  async #messageOwner(
+    agentId: string,
+    text: string,
+    blocks: Array<SlackBlock>,
+  ): Promise<string | undefined> {
     const owner = this.#owner();
-    const name = this.agent(owner, agentId)?.name ?? agentId;
-    const short = ask.key.slice(0, 8);
     const botToken = await this.#resolveSlackBotToken(owner);
-    const slackUserId = await this.#resolveSlackUserId(owner);
-    if (botToken !== undefined) {
-      const bound = this.agentSlackThread(agentId);
-      const targetChannel = bound?.channel ?? slackUserId;
-      if (targetChannel !== undefined) {
-        const blocks = buildApprovalBlocks({
-          agentName: name,
-          agentId,
-          tool: ask.tool,
-          argumentsJson: ask.argumentsJson,
-          key: ask.key,
-        });
-        const fallback = `Cloud agent "${name}" wants to run ${ask.tool} (key ${short})`;
-        const postInput: Parameters<typeof slackPostMessage>[0] = {
-          botToken,
-          channel: targetChannel,
-          text: fallback,
-          blocks,
-        };
-        if (bound !== undefined) {
-          postInput.threadTs = bound.threadTs;
-        }
-        await slackPostMessage(postInput);
-      }
+    const channel = await this.#resolveSlackUserId(owner);
+    if (botToken === undefined || channel === undefined) {
+      return "Slack is not set up";
     }
+    const sent = await slackPostMessage({ botToken, channel, text, blocks });
+    if (!sent.ok) {
+      const error = sent.error ?? "unknown";
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "slack_message_failed", agentId, error }));
+      return `Slack answered: ${error}`;
+    }
+    if (sent.channel !== undefined && sent.ts !== undefined) {
+      this.bindSlackThread(sent.channel, sent.ts, owner, agentId);
+      await exports.Directory.getByName("directory").bindSlackThreadOwner(
+        sent.channel,
+        sent.ts,
+        owner,
+      );
+    }
+    return undefined;
+  }
+
+  async #notify(agentId: string, ask: ApprovalAsk): Promise<void> {
+    const name = this.agent(this.#owner(), agentId)?.name ?? agentId;
+    const blocks = buildApprovalBlocks({
+      agentName: name,
+      agentId,
+      tool: ask.tool,
+      argumentsJson: ask.argumentsJson,
+      key: ask.key,
+    });
+    await this.#messageOwner(agentId, `${name} wants to run ${ask.tool}`, blocks);
+  }
+
+  alertOwner(agentId: string, text: string): Promise<string | undefined> {
+    const agentName = this.agent(this.#owner(), agentId)?.name ?? agentId;
+    return this.#messageOwner(
+      agentId,
+      `${agentName}: ${text}`,
+      buildAlertBlocks({ agentName, text }),
+    );
   }
 
   slackBotToken(owner: string): string | undefined {
@@ -711,16 +733,6 @@ export class Control extends DurableObject<Env> {
       )
       .toArray()[0];
     return row?.agent_id;
-  }
-
-  agentSlackThread(agentId: string): { channel: string; threadTs: string } | undefined {
-    const row = this.ctx.storage.sql
-      .exec<{ channel: string; thread_ts: string }>(
-        "SELECT channel, thread_ts FROM slack_threads WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1",
-        agentId,
-      )
-      .toArray()[0];
-    return row === undefined ? undefined : { channel: row.channel, threadTs: row.thread_ts };
   }
 
   async postSlackReply(
