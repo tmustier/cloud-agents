@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs $JOB_COMMAND once, for at most $JOB_SECONDS, and stays up so its log, exit code and files can be read.
+set -u
+mkdir -p /run/job
+ca=/etc/cloudflare/certs/cloudflare-containers-ca.crt
+tries=0
+until [ -e "$ca" ] || [ "$tries" -ge 100 ]; do tries=$((tries + 1)); sleep 0.2; done
+cp "$ca" /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null 2>&1
+timeout --kill-after=30 "$JOB_SECONDS" bash -euo pipefail -c "$JOB_COMMAND" >/run/job/log 2>&1
+echo $? >/run/job/exit.tmp
+mv /run/job/exit.tmp /run/job/exit
+exec sleep infinity

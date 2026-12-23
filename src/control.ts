@@ -156,6 +156,9 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(
         "CREATE INDEX IF NOT EXISTS idx_egress_owner_agent_ts ON egress_logs (owner, agent_id, ts DESC)",
       );
+      this.ctx.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS jobs (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)",
+      );
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS runners (
 				id TEXT PRIMARY KEY,
 				owner TEXT NOT NULL,
@@ -1051,6 +1054,25 @@ export class Control extends DurableObject<Env> {
       throw new Error(`Failed to save runner ${id}`);
     }
     return { runner: saved, token };
+  }
+
+  registerJob(name: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR IGNORE INTO jobs (name, created_at) VALUES (?, ?)",
+      name,
+      Date.now(),
+    );
+  }
+
+  removeJob(name: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM jobs WHERE name = ?", name);
+  }
+
+  jobNames(): Array<string> {
+    return this.ctx.storage.sql
+      .exec<{ name: string }>("SELECT name FROM jobs ORDER BY name")
+      .toArray()
+      .map(({ name }) => name);
   }
 
   getRunner(owner: string, id: string): RunnerRecord | undefined {
