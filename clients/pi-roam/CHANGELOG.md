@@ -1,3 +1,10 @@
+## [0.13.0]
+
+### Added
+
+- What an agent watches on GitHub, under its message box: open it there, or stop watching it. The list marks agents that
+  wait for such news.
+
 ## [0.12.0]
 
 ### Added

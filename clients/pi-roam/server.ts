@@ -29,7 +29,7 @@ import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
 type Context = Ctx<PiRoamPrincipal>;
 
 const Snapshot = cloudPlugin.thingValue(ConnectionKind, "snapshot", {
-	version: 4,
+	version: 5,
 	schema: obj({ agents: arr(AgentRow), approvals: arr(ApprovalRow), refreshedAt: num(), error: str() }),
 	empty: { agents: [], approvals: [], refreshedAt: 0, error: "" },
 	migrate: (old: JsonValue) => ({
@@ -122,6 +122,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					send: ({ agent, text, steer }, ctx) => change(ctx, (api) => api.send(agent, text, steer)),
 					abort: ({ agent }, ctx) => change(ctx, (api) => api.abort(agent)),
 					stop: ({ agent, tree }, ctx) => change(ctx, (api) => api.stop(agent, tree)),
+					unwatch: ({ agent, url }, ctx) => change(ctx, (api) => api.unwatch(agent, url)),
 					archive: ({ agent }, ctx) => change(ctx, (api) => api.archive(agent)),
 					restore: ({ agent }, ctx) => change(ctx, (api) => api.restore(agent)),
 					decide: ({ key, allow, reason }, ctx) => change(ctx, (api) => api.decide(key, allow, reason)),

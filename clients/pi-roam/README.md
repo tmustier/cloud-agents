@@ -28,6 +28,8 @@ approve cloud agents.
   running for 15 minutes after you leave, and shows in one window at a time. Needs Use.
 - **Archive:** hides an agent and the agents it started, once none of them is running. They wait under **Archived** at
   the end of the list; Restore, or a new message, brings them back.
+- **Watches:** what an agent waits for on GitHub, under its message box in Agents and in the coding app, each with a link
+  and a cross that ends it. An eye in the list marks agents that wait.
 - **Approvals:** gated tool calls with their arguments, Approve or Refuse; also under the box for a new agent.
 
 ## Who may do what

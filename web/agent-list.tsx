@@ -1,3 +1,4 @@
+import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { useEffect, useMemo, useState } from "react";
 import { groupsOf, matching } from "../clients/pi-roam/agent-groups.ts";
 import type { GroupKey } from "../clients/pi-roam/agent-groups.ts";
@@ -155,6 +156,12 @@ function Status({ node }: { node: AgentNode }) {
       return <span className="attention">waiting for approval</span>;
     case "failed":
       return <span className="failed">failed</span>;
+    case "watching":
+      return (
+        <span className="watching" role="img" aria-label="waiting for news from GitHub">
+          <VisibilityIcon />
+        </span>
+      );
     default:
       return <time>{ago(node.agent.createdAt)}</time>;
   }

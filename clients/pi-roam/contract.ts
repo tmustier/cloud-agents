@@ -35,6 +35,7 @@ export const AgentRow = obj({
 	activity: opt(str()),
 	parentId: opt(str()),
 	target: opt(str()),
+	watches: opt(arr(str())),
 	pendingApprovals: num(),
 	usageCost: num(),
 	createdAt: num(),
@@ -111,6 +112,8 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		archive: method(AgentArg),
 		restore: method(AgentArg),
 		stop: method(obj({ agent: str({ max: 100 }), tree: bool() })),
+		/** Ends the agent's watch of an address on GitHub. */
+		unwatch: method(obj({ agent: str({ max: 100 }), url: str({ max: 500 }) })),
 		/** Where this person's page attaches to an agent's terminal, once within a minute. */
 		terminal: method(obj({ workspace: WorkspaceId, agent: str({ max: 100 }) }), obj({ url: str() })),
 		/** The agent a Pi session here runs in, if it runs in the cloud. */
@@ -139,6 +142,7 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 				"send",
 				"abort",
 				"stop",
+				"unwatch",
 				"archive",
 				"restore",
 				"decide",

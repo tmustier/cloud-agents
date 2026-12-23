@@ -1,5 +1,11 @@
 import { IconButton } from "@earendil-works/elanor-react";
-import { ArchiveIcon, ChevronRightIcon, UnarchiveIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	ArchiveIcon,
+	ChevronRightIcon,
+	UnarchiveIcon,
+	useMessages,
+	VisibilityIcon,
+} from "@earendil-works/pi-roam/v1/web";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { groupsOf, matching } from "./agent-groups.ts";
@@ -183,6 +189,18 @@ function RowEnd({ mark, agent }: { readonly mark: Mark; readonly agent: AgentRow
 			return (
 				<span className={styles.failed} data-cloud-mark="failed">
 					{t("failed")}
+				</span>
+			);
+		case "watching":
+			return (
+				<span
+					className={styles.watching}
+					data-cloud-mark="watching"
+					role="img"
+					aria-label={t("watching")}
+					title={t("watching")}
+				>
+					<VisibilityIcon />
 				</span>
 			);
 		case "none":

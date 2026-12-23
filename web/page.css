@@ -457,6 +457,45 @@ button {
   background: var(--semantic-color-background-canvas);
 }
 
+.watches {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 12px 8px;
+}
+
+.watches a {
+  color: inherit;
+  text-decoration: none;
+}
+
+@media (pointer: coarse) {
+  .watches {
+    row-gap: 16px;
+  }
+
+  .watches button {
+    position: relative;
+  }
+
+  .watches button::after {
+    position: absolute;
+    inset: -8px -10px;
+    content: "";
+  }
+}
+
+.watching {
+  display: flex;
+  color: var(--quiet);
+}
+
+.watching svg {
+  inline-size: 18px;
+  block-size: 18px;
+}
+
 .box {
   flex: none;
   padding: 0 12px calc(6px + env(safe-area-inset-bottom));

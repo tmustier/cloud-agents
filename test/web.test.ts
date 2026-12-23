@@ -115,7 +115,13 @@ describe("what the page may ask for", () => {
     for (const path of ["/models", "/files/f1", "/agents/a1/entries/4/images/0"]) {
       expect(ask("GET", `/api${path}`)).toBeUndefined();
     }
-    for (const path of ["/files", "/agents/a1/settings", "/agents/a1/name", "/agents/a1/compact"]) {
+    for (const path of [
+      "/files",
+      "/agents/a1/settings",
+      "/agents/a1/name",
+      "/agents/a1/compact",
+      "/agents/a1/watches",
+    ]) {
       expect(ask("POST", `/api${path}`, own)).toBeUndefined();
     }
     expect(ask("GET", "/api/files")).toBe("not available here");

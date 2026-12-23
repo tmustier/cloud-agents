@@ -18,6 +18,7 @@ import { MessageBox } from "./message-box.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { Notice } from "./notice.tsx";
+import { WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
@@ -264,6 +265,11 @@ export function Chat({
               <ArrowDownwardIcon />
             </IconButton>
           )}
+          <WatchChips
+            watches={agent?.watches ?? []}
+            disabled={action.pending}
+            onStop={(url) => act(() => api.unwatch(id, url))}
+          />
           <MessageBox
             key={id}
             draft={id}

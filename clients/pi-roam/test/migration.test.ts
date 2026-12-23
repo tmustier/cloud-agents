@@ -79,6 +79,7 @@ const oldServer = defineFacet((host) => {
 				archive: none,
 				restore: none,
 				stop: none,
+				unwatch: none,
 				decide: none,
 				configure: none,
 				importFromCli: none,

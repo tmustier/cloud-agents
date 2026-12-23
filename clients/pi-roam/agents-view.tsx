@@ -13,13 +13,14 @@ import {
 	useMessages,
 	useNarrowViewport,
 } from "@earendil-works/pi-roam/v1/web";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { AgentChat } from "./agent-chat.tsx";
 import { AgentList } from "./agent-list.tsx";
 import { AgentSession } from "./agent-session.tsx";
 import { ancestorsOf, withLive } from "./agent-tree.ts";
 import styles from "./agents-view.module.css";
 import type { AgentRow, ConnectionKind, Screen } from "./contract.ts";
+import { useFreshList } from "./fresh-list.ts";
 import { messages } from "./messages.ts";
 import { StartScreen } from "./start-screen.tsx";
 import { TitleSpan } from "./title-span.tsx";
@@ -31,34 +32,10 @@ export type Props = ThingViewProps<
 >;
 export type Held = Props["held"];
 
-const LIST_EVERY_MS = 5_000; // agent-default (not a user rule): 2026-12-21
-
-function useEvery(ms: number, key: string, tick: () => void) {
-	const latest = useRef(tick);
-	latest.current = tick;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `key` restarts it.
-	useEffect(() => {
-		const run = () => {
-			if (document.visibilityState === "visible") latest.current();
-		};
-		run();
-		const timer = setInterval(run, ms);
-		document.addEventListener("visibilitychange", run);
-		return () => {
-			clearInterval(timer);
-			document.removeEventListener("visibilitychange", run);
-		};
-	}, [ms, key]);
-}
-
 export function AgentsScreen({ held, route, thing, workspace }: Props) {
 	const { url, hasToken } = held.data;
 	const configured = url !== "" && hasToken;
-	const poll = useAction(held);
-	const read = held.can.read;
-	useEvery(LIST_EVERY_MS, String(configured), () => {
-		if (configured && read !== undefined) void poll.overlap((ctx) => read.refresh(ctx));
-	});
+	useFreshList(held.can.read, configured);
 	const narrow = useNarrowViewport();
 	const href = useLinkHref();
 	const { t } = useMessages(messages);

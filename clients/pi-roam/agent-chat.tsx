@@ -36,6 +36,7 @@ import { messageText } from "./start-screen.tsx";
 import { TerminalPane } from "./terminal-pane.tsx";
 import type { TimelineEntry } from "./timeline.ts";
 import { TitleSpan } from "./title-span.tsx";
+import { WatchChips } from "./watch-chips.tsx";
 
 const AT_END = 48; // agent-default (not a user rule): 2026-12-21
 
@@ -342,6 +343,9 @@ export function AgentChat({
 					</div>
 					<TranscriptDock>
 						<ErrorLine text={action.error ?? (problem === "" ? undefined : t("reconnecting", problem))} />
+						<div className={styles.watches}>
+							<WatchChips agent={id} watches={agent?.watches ?? []} use={use} />
+						</div>
 						{use !== undefined && (
 							<Composer
 								draft={`cloud/${connection}/${id}`}

@@ -190,3 +190,13 @@
 		font: var(--semantic-typography-ui-primary);
 	}
 }
+
+.watching {
+	display: flex;
+	color: var(--semantic-color-text-secondary);
+}
+
+.watching > svg {
+	inline-size: 16px;
+	block-size: 16px;
+}

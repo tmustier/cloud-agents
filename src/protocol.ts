@@ -115,6 +115,8 @@ export type AgentRecord = {
   usageCost: number;
   updatedAt: number;
   archivedAt?: number;
+  /** The addresses on GitHub whose news wakes it. */
+  watches?: Array<string>;
 };
 
 export type ChildResultPayload = {

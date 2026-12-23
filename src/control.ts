@@ -853,6 +853,7 @@ export class Control extends DurableObject<Env> {
 
   /** Newest first; archived agents only when asked for. */
   listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
+    const watched = this.#watches.addresses();
     return this.ctx.storage.sql
       .exec<AgentSqlRow>(
         "SELECT * FROM agents WHERE owner = ? AND (? OR archived_at IS NULL) ORDER BY created_at DESC",
@@ -860,7 +861,11 @@ export class Control extends DurableObject<Env> {
         includeArchived ? 1 : 0,
       )
       .toArray()
-      .map(toAgentRecord);
+      .map((row) => {
+        const record = toAgentRecord(row);
+        const watches = watched.get(record.id);
+        return watches === undefined ? record : { ...record, watches };
+      });
   }
 
   /** Archives `rootId` and every agent below it, or none of them while one is busy. */

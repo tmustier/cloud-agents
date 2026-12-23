@@ -17,7 +17,7 @@ import {
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
-import { entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { composerPart, entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import styles from "./agent-chat.module.css";
 import { AgentsScreen } from "./agents-view.tsx";
@@ -27,6 +27,7 @@ import { DesktopPane } from "./contract.web.ts";
 import { DesktopInBar, DesktopInHeader, DesktopView } from "./desktop-pane.tsx";
 import { messages } from "./messages.ts";
 import { cloudPlugin } from "./plugin.ts";
+import { WatchesBelow } from "./watch-chips.tsx";
 
 export default defineFacet((_host, self) => {
 	thingPage(self, ConnectionKind, {
@@ -65,6 +66,7 @@ export default defineFacet((_host, self) => {
 			opens: "open",
 		}),
 	]);
+	composerPart(self, { slot: "below", part: cloudPlugin.id("watches"), component: WatchesBelow });
 	entryRenderer(self, MessageEntry, CloudMessage);
 	self.contribute(Translations, messages.translations);
 });

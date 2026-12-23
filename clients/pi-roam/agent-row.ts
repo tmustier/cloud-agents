@@ -10,6 +10,8 @@ export type AgentRow = {
 	readonly parentId?: string | undefined;
 	/** Where it works when that is no sandbox: `runner:<id>`. */
 	readonly target?: string | undefined;
+	/** The addresses on GitHub whose news wakes it. */
+	readonly watches?: string[] | undefined;
 	readonly pendingApprovals: number;
 	readonly usageCost: number;
 	readonly createdAt: number;

@@ -129,6 +129,15 @@ export class GitHubWatches extends LifecycleCapability {
     return `Watching ${url}. You will be woken when a check fails and when all have finished, by reviews and comments, and when it is merged or closed. ${now}.`;
   }
 
+  /** The addresses each agent watches. */
+  addresses(): Map<string, Array<string>> {
+    const found = new Map<string, Array<string>>();
+    for (const { agentId, url } of this.#all()) {
+      found.set(agentId, [...(found.get(agentId) ?? []), url]);
+    }
+    return found;
+  }
+
   list(agentId: string): Array<Watch> {
     return this.#all().filter((watch) => watch.agentId === agentId);
   }
