@@ -58,7 +58,7 @@ async function restoreAgent(api: WorkerApi, agent: string): Promise<void> {
 }
 
 /** The Worker a session is placed at. Throws while its connection isn't set up. */
-export async function placementApi({ connection }: Placement, fetchImpl: FetchLike, ctx: Context) {
+export async function placementApi({ connection }: Pick<Placement, "connection">, fetchImpl: FetchLike, ctx: Context) {
 	const address = await ctx.get(WorkerAddress, { connection: connection as ConnectionId });
 	const { url, token } = await address.read({}, ctx);
 	return workerApi(fetchImpl, url, token);

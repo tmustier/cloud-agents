@@ -19,11 +19,10 @@ import { serveCloudRepositories } from "./cloud-repositories.ts";
 import { SessionPlacement, serveCloudSessions } from "./cloud-sessions.ts";
 import { apiOf, piVault, TokenRef, type TokenVault, Url } from "./connection.ts";
 import { AgentRow, ApprovalRow, CloudMachine, ConnectionKind } from "./contract.ts";
-import { serveAgentFeed } from "./feed.ts";
-import { agentOf } from "./placements.ts";
+import { agentOf, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
-import { SessionList, serveSessionList } from "./session-list.ts";
-import { desktopPath, serveSockets, terminalPath } from "./socket-relay.ts";
+import { serveSessionList } from "./session-list.ts";
+import { desktopPath, serveSockets } from "./socket-relay.ts";
 import { serveWorkerAddress } from "./worker-address.ts";
 import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
 
@@ -53,7 +52,6 @@ async function socketUrl(path: string, ctx: Context) {
 
 export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault = piVault) {
 	return defineFacet((host) => {
-		serveAgentFeed(host, fetchImpl, vault);
 		serveWorkerAddress(host, vault);
 		serveSockets(host);
 		serveCloudSessions(host, fetchImpl);
@@ -66,6 +64,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 		thingServer(host, ConnectionKind, {
 			values: [Url, TokenRef, Snapshot],
 			implement: ({ thing, self }) => {
+				const placements = self.get(PlacementStore, {});
 				const url = Url.at(self, thing);
 				const tokenRef = TokenRef.at(self, thing);
 				const snapshot = Snapshot.at(self, thing);
@@ -114,28 +113,11 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					agents: () => self.derive([snapshot.value], ([s]) => s.agents),
 					approvals: () => self.derive([snapshot.value], ([s]) => s.approvals),
 					refreshedAt: () => self.derive([snapshot.value], ([s]) => s.refreshedAt),
+					sessions: () => self.derive([placements.inCloud], ([value]) => value),
 					refresh: (ctx) => refresh(ctx),
-					session: async (args, ctx) => (await ctx.get(SessionList, { connection: thing })).open(args, ctx),
-					start: async (input, ctx) => {
-						const id = await withApi(ctx, (api) => api.start(input));
-						await refresh(ctx);
-						return id;
-					},
-					repositories: (_args, ctx) => withApi(ctx, (api) => api.repositories()),
-					startIn: async ({ repo }, ctx) => {
-						const agent = await withApi(ctx, (api) => api.startIn(repo));
-						await refresh(ctx);
-						return agent;
-					},
-					send: ({ agent, text, steer }, ctx) => change(ctx, (api) => api.send(agent, text, steer)),
-					abort: ({ agent }, ctx) => change(ctx, (api) => api.abort(agent)),
-					stop: ({ agent, tree }, ctx) => change(ctx, (api) => api.stop(agent, tree)),
 					unwatch: ({ agent, url }, ctx) => change(ctx, (api) => api.unwatch(agent, url)),
 					unschedule: ({ agent, id }, ctx) => change(ctx, (api) => api.unschedule(agent, id)),
-					archive: ({ agent }, ctx) => change(ctx, (api) => api.archive(agent)),
-					restore: ({ agent }, ctx) => change(ctx, (api) => api.restore(agent)),
 					decide: ({ key, allow, reason }, ctx) => change(ctx, (api) => api.decide(key, allow, reason)),
-					terminal: ({ workspace, agent }, ctx) => socketUrl(terminalPath(workspace, thing, agent), ctx),
 					agentOf: async ({ session }, ctx) => {
 						const { placement } = await ctx.get(SessionPlacement, { session });
 						// Settled as the session first starts, which showing it does.

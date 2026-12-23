@@ -1,0 +1,25 @@
+.sent {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.file {
+	align-self: flex-end;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+.picture {
+	align-self: flex-end;
+	max-inline-size: min(320px, 100%);
+}
+
+.picture img {
+	display: block;
+	inline-size: auto;
+	max-inline-size: 100%;
+	block-size: auto;
+	max-block-size: 320px;
+	border-radius: 4px;
+}

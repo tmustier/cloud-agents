@@ -1,0 +1,137 @@
+.said {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* Pi's own chats set answers in the interface's typeface, at the sizes of prose. */
+.answer {
+	--semantic-typography-prose-primary-font-family: var(--semantic-typography-ui-primary-font-family);
+	--semantic-typography-prose-secondary-font-family: var(--semantic-typography-ui-secondary-font-family);
+	--semantic-typography-code-primary: var(--semantic-typography-code-secondary);
+
+	overflow-wrap: anywhere;
+}
+
+.answer :is(th, td) {
+	overflow-wrap: normal;
+}
+
+.muted,
+.label,
+.note {
+	color: var(--semantic-color-text-secondary);
+}
+
+.fold,
+.marker {
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.fold > summary {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-block-size: 28px;
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+	list-style: none;
+}
+
+.fold > summary::-webkit-details-marker {
+	display: none;
+}
+
+.fold > summary:hover,
+.fold[open] > summary {
+	color: var(--semantic-color-text-primary);
+}
+
+.fold > summary > svg {
+	flex: none;
+	inline-size: 16px;
+	block-size: 16px;
+}
+
+.chevron {
+	transition: rotate var(--semantic-transition-movement-disclosure);
+}
+
+.fold[open] > summary > .chevron {
+	rotate: 90deg;
+}
+
+.marker > summary {
+	color: var(--semantic-color-text-secondary);
+	text-align: center;
+	cursor: pointer;
+}
+
+.tool {
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.gist {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.argument {
+	font: var(--semantic-typography-code-secondary);
+}
+
+.note,
+.failed {
+	flex: none;
+}
+
+.failed {
+	color: var(--semantic-color-text-negative);
+}
+
+.inside {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-inline-start: 7px;
+	padding: 4px 0 4px 16px;
+	border-inline-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.thought {
+	color: var(--semantic-color-text-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.code {
+	margin: 0;
+	padding: 8px 10px;
+	max-block-size: 360px;
+	overflow: auto;
+	border-radius: 8px;
+	background: color-mix(in srgb, currentcolor 6%, transparent);
+	font: var(--semantic-typography-code-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.tail {
+	max-block-size: 9lh;
+	margin: 6px 0 0 12px;
+}
+
+.patch {
+	display: block;
+	min-block-size: 1lh;
+}
+
+.patch[data-change="+"] {
+	background: var(--semantic-color-background-fill-ghost-positive-active);
+}
+
+.patch[data-change="-"] {
+	background: var(--semantic-color-background-fill-ghost-negative-active);
+}

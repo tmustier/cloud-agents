@@ -1,25 +1,19 @@
 import { Button, Heading, Text } from "@earendil-works/elanor-react";
 import { CodeText, ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
-import type { Held } from "./agents-view.tsx";
 import styles from "./approvals.module.css";
-import type { AgentRow, ApprovalRow } from "./contract.ts";
+import type { ApprovalRow } from "./contract.ts";
+import type { Cloud } from "./in-cloud.tsx";
 import { messages } from "./messages.ts";
 
 export function Approvals({
-	held,
+	use,
 	approvals,
-	agents,
-	onOpen,
 }: {
-	readonly held: Held;
+	readonly use: Cloud["use"] | undefined;
 	readonly approvals: readonly ApprovalRow[];
-	readonly agents: readonly AgentRow[];
-	readonly onOpen?: (id: string) => void;
 }) {
 	const { t } = useMessages(messages);
-	const action = useAction(held);
-	const use = held.can.use;
-	const names = new Map(agents.map((a) => [a.id, a.name]));
+	const action = useAction();
 	return (
 		<section className={styles.approvals}>
 			<Heading level={2} size={6}>
@@ -29,14 +23,6 @@ export function Approvals({
 				<div key={approval.key} className={styles.approval} data-cloud-approval={approval.key}>
 					<Text>
 						<strong>{approval.tool}</strong>
-						{" · "}
-						{onOpen ? (
-							<button type="button" className={styles.link} onClick={() => onOpen(approval.agentId)}>
-								{names.get(approval.agentId) ?? approval.agentId.slice(0, 8)}
-							</button>
-						) : (
-							(names.get(approval.agentId) ?? approval.agentId.slice(0, 8))
-						)}
 					</Text>
 					<Asked approval={approval} />
 					{use !== undefined && (

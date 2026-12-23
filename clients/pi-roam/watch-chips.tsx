@@ -8,6 +8,7 @@ import {
 	VisibilityIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import { Approvals } from "./approvals.tsx";
 import { ConnectionKind } from "./contract.ts";
 import { useFreshList } from "./fresh-list.ts";
 import { type Cloud, InCloud } from "./in-cloud.tsx";
@@ -16,10 +17,10 @@ import type { ScheduleRow } from "./schedule-label.ts";
 import styles from "./watch-chips.module.css";
 import { watchLabel } from "./watch-label.ts";
 
-const READ = ["agents"] as const;
+const READ = ["agents", "approvals"] as const;
 
-/** What wakes a cloud session's agent, news and schedules, under its message box. */
-export function WatchesBelow({ where }: ComposerButtonProps) {
+/** What a cloud session's agent waits for, under its message box: approvals, news and schedules. */
+export function WaitsBelow({ where }: ComposerButtonProps) {
 	if (where.session === undefined) return null;
 	return (
 		<InCloud session={where.session} otherwise={() => null}>
@@ -33,10 +34,16 @@ function OfAgent({ agent, pi, thing, use }: Cloud) {
 	const held = hold.kind === "ready" ? hold.held : undefined;
 	useFreshList(held?.can.read, true);
 	const row = held?.data.agents.find((one) => one.id === agent);
-	return <WatchChips agent={agent} watches={row?.watches} schedules={row?.schedules} use={use} />;
+	const approvals = held?.data.approvals.filter((one) => one.agentId === agent) ?? [];
+	return (
+		<>
+			{approvals.length > 0 && <Approvals use={use} approvals={approvals} />}
+			<WatchChips agent={agent} watches={row?.watches} schedules={row?.schedules} use={use} />
+		</>
+	);
 }
 
-export function WatchChips({
+function WatchChips({
 	agent,
 	watches = [],
 	schedules = [],

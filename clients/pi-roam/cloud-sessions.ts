@@ -3,6 +3,7 @@ import {
 	type Ctx,
 	contribute,
 	type FacetHost,
+	type Host,
 	method,
 	obj,
 	type PiRoamPrincipal,
@@ -12,12 +13,19 @@ import {
 	until,
 	webSocketLink,
 } from "@earendil-works/pi-roam/v1";
-import { callerKey, Gives, ServerRuntime, SessionAccess, WorkerRunnerWraps } from "@earendil-works/pi-roam/v1/server";
+import {
+	callerKey,
+	Gives,
+	OneThing,
+	ServerRuntime,
+	SessionAccess,
+	WorkerRunnerWraps,
+} from "@earendil-works/pi-roam/v1/server";
 import { MachineHosts } from "@earendil-works/pi-roam/v1/server/environments";
-import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentKind, ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { ArchiveSync, archiveAgent, placementApi, serveArchiveSync } from "./cloud-archive.ts";
-import { cloudConnector } from "./cloud-machine.ts";
-import { agentIn } from "./cloud-paths.ts";
+import { cloudConnector, isSessionFolder } from "./cloud-machine.ts";
+import { agentIn, folderOfAgent, HOME, repoIn } from "./cloud-paths.ts";
 import { CloudMachine, type ConnectionId, ConnectionKind } from "./contract.ts";
 import { agentOf, HERE, Placement, PlacementStore, servePlacements } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
@@ -71,7 +79,10 @@ export function serveCloudSessions(
 			}, BACKGROUND_CONTEXT);
 		self.contribute(
 			MachineHosts,
-			cloudConnector(() => new Sandboxes({ address, connect })),
+			cloudConnector(
+				() => new Sandboxes({ address, connect }),
+				() => repositories(runtime.value.host, fetchImpl),
+			),
 		);
 	});
 
@@ -95,9 +106,8 @@ export function serveCloudSessions(
 				const worker = await runtime.value.host.root(async (root) => {
 					const kept = await root.get(SessionPlacement, { session });
 					const saved = await until(kept.placement, (value) => value !== undefined, root);
-					const placement = saved.at === "unknown" ? await placementOf(root, session) : saved;
+					const placement = saved.at === "unknown" ? await settled(root, session, fetchImpl) : saved;
 					if (placement === undefined) return undefined;
-					if (saved.at === "unknown") await kept.settle(placement, root);
 					if (placement.at !== "cloud") return undefined;
 					const connection = await root.get(WorkerAddress, { connection: placement.connection as ConnectionId });
 					return { ...(await connection.read({}, root)), agent: placement.agent };
@@ -145,17 +155,53 @@ export function serveCloudSessions(
 	});
 }
 
-/** `undefined` while Pi has no agent for the session, as when it is archived: nothing to settle yet. */
-async function placementOf(ctx: Ctx<PiRoamPrincipal>, session: SessionId): Promise<Placement | undefined> {
+/** The repositories last fetched, for the lists a person types into. */
+let known: { readonly at: number; readonly repos: Promise<readonly string[]> } | undefined;
+const KNOWN_MS = 60_000; // agent-default (not a user rule): 2026-12-23
+
+function repositories(host: Host<PiRoamPrincipal>, fetchImpl: FetchLike): Promise<readonly string[]> {
+	if (known !== undefined && Date.now() - known.at < KNOWN_MS) return known.repos;
+	const repos = host.root(async (root) => {
+		const connection = (await root.get(OneThing, { kind: ConnectionKind.name })).thing.value as ConnectionId;
+		return (await placementApi({ connection }, fetchImpl, root)).repositories();
+	}, BACKGROUND_CONTEXT);
+	known = { at: Date.now(), repos };
+	repos.catch(() => {
+		known = undefined;
+	});
+	return repos;
+}
+
+/**
+ * Settles where a session lives at its first start, giving one started on a repository, or on no folder of its own, that
+ * folder. `undefined` while Pi has no agent for it, as when it is archived: nothing to settle yet.
+ */
+async function settled(
+	ctx: Ctx<PiRoamPrincipal>,
+	session: SessionId,
+	fetchImpl: FetchLike,
+): Promise<Placement | undefined> {
+	const kept = await ctx.get(SessionPlacement, { session });
 	const caller = callerKey({ kind: "worker", session });
 	const access = await ctx.get(SessionAccess, { session, callerKey: caller });
 	const answer = await until(access.answer, (value) => value !== undefined, ctx);
 	if (answer === null) return undefined;
-	const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: answer.agentThing });
-	const location = await until(agent.location, (value) => value !== undefined, ctx);
-	if (location === null) return HERE;
+	const agentThing = await ctx.get(AgentKind.contract, { workspace: session, thing: answer.agentThing });
+	const location = await until(agentThing.location, (value) => value !== undefined, ctx);
 	const gives = await ctx.get(Gives, { workspace: session, callerKey: caller });
-	return placementAt(location, await until(gives.answers, (value) => value !== undefined, ctx));
+	const given = await until(gives.answers, (value) => value !== undefined, ctx);
+	const placement = location === null ? HERE : placementAt(location, given);
+	if (location === null || placement.at !== "cloud" || isSessionFolder(location.folder)) {
+		await kept.settle(placement, ctx);
+		return placement;
+	}
+	const repo = repoIn(location.folder);
+	const agent = repo === "" ? "" : await (await placementApi(placement, fetchImpl, ctx)).startIn(repo);
+	const own = { ...placement, agent };
+	await kept.settle(own, ctx);
+	const folder = agent === "" ? `${HOME}/scratch/${session}` : folderOfAgent(agent);
+	await agentThing.moveLocation?.({ conversation: ROOT_MAIN, location: { machine: location.machine, folder } }, ctx);
+	return own;
 }
 
 /** Where a session at `location` lives, given the things its agent has (by id). */

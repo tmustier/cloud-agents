@@ -8,44 +8,32 @@ approve cloud agents.
 
 - **Cloud agents** (kind `tmustier.cloud.connection`): one per Pi, at Global. It keeps the Worker's address, the API
   token in Pi's vault, and the last agent and approval lists.
-- **The Cloud agents app** (`?app=tmustier.cloud.agents`) and an **Agents** link in the title bar of every page.
-- **The agents:** a sidebar beside the open agent on a wide window, the first screen on a phone. Agents stand under
-  the agent that started them, and folding a parent keeps its children's approvals, runs and failures visible on it.
-  Those that need you come first, then those at work, then the rest by the day they started. Search finds agents by
-  name or task, archived ones too. Refreshed every 5 s while shown.
-- **The Cloud machine** (kind `tmustier.cloud.machine`): in the coding app, choose **Choose a folder… → Cloud → Scratch
-  folder** and the session runs in its own agent on Cloudflare, in Pi's own chat. It keeps working while this Pi is off.
-  Where a session runs is settled when it first starts; choosing another machine later does not move it. Files,
-  Changes and Terminals beside the chat show its sandbox, waking it if it sleeps. Archiving
-  or restoring the session does the same to its agent. Models need a provider the Worker has a sign-in for.
-- **New agent:** a message box for the task, and a model (those already in use are offered, or type one).
-- **One agent:** a live chat. Answers appear as they are written. What the agent did between two answers is one
-  line that opens to its tool calls, their output and diffs; a running command shows its latest output. Messages sent during a run queue or steer it. Stop ends the run
-  from the message box, or the agent and the agents it started from the header's menu. Its approvals are in the chat.
-- **Changes:** a button in the header counts the lines the agent changed in its workspace and opens their diffs,
-  beside the chat or over it on a phone. They follow the agent while it works and stay readable while its sandbox sleeps.
-- **Terminal:** a shell in the agent's sandbox, waking it if it sleeps, beside the chat or over it on a phone. It keeps
-  running for 15 minutes after you leave, and shows in one window at a time. Needs Use.
-- **Archive:** hides an agent and the agents it started, once none of them is running. They wait under **Archived** at
-  the end of the list; Restore, or a new message, brings them back.
-- **Watches:** what an agent waits for on GitHub, under its message box in Agents and in the coding app, each with a link
-  and a cross that ends it. An eye in the list marks agents that wait.
-- **Schedules:** what an agent does later or repeatedly, beside its watches. Press one for its script, its next run and
-  how the last went; the cross ends it. A calendar in the list marks agents that have one.
-- **Approvals:** gated tool calls with their arguments, Approve or Refuse; also under the box for a new agent.
+- **Where it runs:** under the message box of Pi's start screen, choose this device, another machine or **Cloud**. A cloud
+  session runs in its own agent on Cloudflare, in Pi's own chat, and keeps working while this Pi is off.
+  **Choose a repository…** starts it in one of your GitHub repositories, with a copy of its own. Where a session runs is
+  settled when it first starts; choosing another machine later does not move it. Files, Changes and Terminals beside
+  the chat show its sandbox, waking it if it sleeps. Models need a provider the Worker has a sign-in for.
+- **Every agent in Pi's session list**, wherever it was started, with a cloud before its name. Archiving or restoring
+  the session does the same to its agent, and the other way round. Agents that run on one of your own machines through
+  a runner are not listed.
+- **Under a cloud session's message box:** gated tool calls to approve or refuse, what the agent waits for on GitHub or
+  Cloudflare, and its schedules. Press a schedule for its script, its next run and how the last went; a cross ends it.
+- **Desktop:** the agent's own browser and screen, beside the chat.
+- **Cloud agents** (kind `tmustier.cloud.connection`): one per Pi, in Global's settings. It keeps the Worker's address,
+  the API token in Pi's vault, and the last agent and approval lists.
 
 ## Who may do what
 
 | Role at the connection | Can |
 | --- | --- |
-| Viewer | see agents, transcripts and approvals; refresh |
-| Participant | also start, prompt, steer, abort, stop, archive and decide approvals |
+| Viewer | see agents and approvals; refresh |
+| Participant | also decide approvals, end watches and schedules, and use the desktop |
 | Admin (people) | also set the Worker address and token |
 
 ## Set up
 
 1. Install into a running Pi: `pi-roam plugin install ~/projects/cloud-agents/clients/pi-roam`.
-2. Open **Agents** in the title bar, then **Use the cloud-agents CLI's sign-in** (reads
+2. Open **Settings**, **Cloud agents**, then **Use the cloud-agents CLI's sign-in** (reads
    `~/.config/cloud-agents/config.json` on the Pi's machine) or type the Worker address and an API token.
 
 ## Develop
@@ -67,5 +55,5 @@ source and installing it again does the same without a restart; the connection s
 `timeline.ts` is a copy of the Worker's `src/timeline.ts`; change that one, then copy it here. From the repository's
 root, `npm run check:clients` compares them and runs both commands above.
 
-The Worker needs `GET /agents/:id/stream`, `GET /agents/:id/entries`, `GET /agents/:id/changes`,
-`GET /agents/:id/machine` and `POST /agents/:id/archive`, so deploy it before updating this plugin.
+The Worker needs `GET /sessions/:id/connect`, `GET /repositories` and `POST /agents/:id/archive`, so deploy it before
+updating this plugin.

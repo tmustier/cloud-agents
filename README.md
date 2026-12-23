@@ -165,9 +165,9 @@ Put it on your own domain behind a [Cloudflare Access](https://developers.cloudf
 
 ## Pi Roam client
 
-`clients/pi-roam` is a [Pi Roam](https://pi.dev) plugin that lists agents and shows each one as a live chat, on this Mac or a phone. It has its own dependencies and checks; see its [README](clients/pi-roam/README.md).
+`clients/pi-roam` is a [Pi Roam](https://pi.dev) plugin that starts agents from Pi's own start screen and shows each one as a Pi session, on this Mac or a phone. It has its own dependencies and checks; see its [README](clients/pi-roam/README.md).
 
-It follows `GET /agents/:id/stream`: server-sent events that start with a snapshot of the newest entries and then send each change. `GET /agents/:id/entries?through=N` pages back through older entries, and `GET /agents/:id/entries/:entryId` returns one entry without shortened tool text. The event types are in `src/timeline.ts`, which the plugin keeps a copy of because Pi Roam plugins cannot import files outside their folder. `npm run check:clients` fails when the two differ.
+The phone page follows `GET /agents/:id/stream`: server-sent events that start with a snapshot of the newest entries and then send each change. `GET /agents/:id/entries?through=N` pages back through older entries, and `GET /agents/:id/entries/:entryId` returns one entry without shortened tool text. The event types are in `src/timeline.ts`, which the plugin, whose message rows the page shares, keeps a copy of because Pi Roam plugins cannot import files outside their folder. `npm run check:clients` fails when the two differ.
 
 ### Pi sessions
 

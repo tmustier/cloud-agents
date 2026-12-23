@@ -1,59 +1,56 @@
-import { ButtonLink, Container, Text } from "@earendil-works/elanor-react";
-import { defineFacet, PI_WORKSPACE, Translations, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
-	type AppProps,
-	appView,
+	defineFacet,
+	idOf,
+	PI_WORKSPACE,
+	type Translation,
+	Translations,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import {
 	CloudIcon,
 	ComputerIcon,
-	ErrorLine,
-	HostedView,
-	homePath,
 	pageHold,
-	type RouteShape,
 	thingPage,
-	useLinkHref,
-	useMessages,
+	useThing,
 	useThings,
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
-import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
 import { composerPart, entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useLayoutEffect, useSyncExternalStore } from "react";
-import styles from "./agent-chat.module.css";
-import { AgentsScreen } from "./agents-view.tsx";
+import { useEffect } from "react";
+import { markStyle } from "./cloud-mark.ts";
 import { CloudMessage, MessageEntry } from "./cloud-message.tsx";
-import { CloudApp, CloudMachine, ConnectionKind, ConnectionView, screenRoute } from "./contract.ts";
+import { ConnectionSettings, SETTINGS_READ } from "./connection-settings.tsx";
+import { CloudMachine, type ConnectionId, ConnectionKind } from "./contract.ts";
 import { DesktopPane } from "./contract.web.ts";
 import { DesktopInBar, DesktopInHeader, DesktopView } from "./desktop-pane.tsx";
 import { messages } from "./messages.ts";
 import { cloudPlugin } from "./plugin.ts";
-import { WatchesBelow } from "./watch-chips.tsx";
+import { StartWhere } from "./start-where.tsx";
+import { WaitsBelow } from "./watch-chips.tsx";
+
+const READ_SESSIONS = ["sessions"] as const;
+const NONE: readonly string[] = [];
+
+/** Pi's own words this plugin replaces. */
+const PI_WORDS: readonly Translation[] = [
+	{ namespace: "pi.coding", locale: "en", override: true, messages: { whatToDo: "What should the agent do?" } },
+];
 
 export default defineFacet((_host, self) => {
 	thingPage(self, ConnectionKind, {
 		title: messages.message("kindTitle"),
 		icon: CloudIcon,
-		views: [
-			{
-				id: ConnectionView,
-				title: messages.message("view"),
-				area: "main",
-				component: AgentsScreen,
-				route: screenRoute,
-				read: ["url", "hasToken", "error", "agents", "approvals", "refreshedAt"],
-			},
-		],
+		views: [],
+		configuration: true,
+		settings: { component: ConnectionSettings, read: SETTINGS_READ },
 	});
-	thingPage(self, CloudMachine, { title: messages.message("machineTitle"), icon: CloudIcon, views: [] });
-	appView(self, {
-		id: CloudApp,
-		title: messages.message("appTitle"),
+	thingPage(self, CloudMachine, {
+		title: messages.message("machineTitle"),
 		icon: CloudIcon,
-		component: CloudHome,
-		route: passThrough,
-		extendIntoTitleBar: true,
+		views: [],
+		configuration: true,
 	});
-	pageHold(self, AgentsLink);
+	pageHold(self, CloudMarks);
 	self.contribute(SessionParts, [
 		{ slot: "header", part: cloudPlugin.id("desktop-open"), component: DesktopInHeader },
 		sidePart({
@@ -66,92 +63,38 @@ export default defineFacet((_host, self) => {
 			opens: "open",
 		}),
 	]);
-	composerPart(self, { slot: "below", part: cloudPlugin.id("watches"), component: WatchesBelow });
+	composerPart(self, { slot: "footer", part: cloudPlugin.id("where"), component: StartWhere });
+	composerPart(self, { slot: "below", part: cloudPlugin.id("watches"), component: WaitsBelow });
 	entryRenderer(self, MessageEntry, CloudMessage);
-	self.contribute(Translations, messages.translations);
+	self.contribute(Translations, [...messages.translations, ...PI_WORDS]);
 });
 
-let appsShown = 0;
-const appWatchers = new Set<() => void>();
-
-function appCounted(by: 1 | -1) {
-	appsShown += by;
-	for (const changed of appWatchers) changed();
-}
-
-function watchApp(changed: () => void) {
-	appWatchers.add(changed);
-	return () => {
-		appWatchers.delete(changed);
-	};
-}
-
-function AgentsLink() {
-	const inApp = useSyncExternalStore(watchApp, () => appsShown > 0);
-	const href = useLinkHref();
-	const { t } = useMessages(messages);
-	if (inApp) return null;
-	return (
-		<TitleBarItem>
-			<ButtonLink data-cloud-agents-link density="compact" hierarchy="tertiary" href={href(homePath([], CloudApp))}>
-				{t("view")}
-			</ButtonLink>
-		</TitleBarItem>
-	);
-}
-
-const passThrough: RouteShape<null> = {
-	parse: (segments) => ({ value: null, inner: segments }),
-	format: () => [],
-};
-
-function CloudHome({ route }: AppProps<null>) {
-	useLayoutEffect(() => {
-		appCounted(1);
-		return () => appCounted(-1);
-	}, []);
+/** Marks the sessions that run in the cloud in every list of Pi's. */
+function CloudMarks() {
 	const global = useWorkspace(PI_WORKSPACE, ["info"]);
 	const info = global.kind === "ready" ? global.held.data.info : undefined;
-	const { t } = useMessages(messages);
-	if (info?.present !== true)
-		return (
-			<Container>
-				<Text>{t("loading")}</Text>
-			</Container>
-		);
-	return <Hosted pi={info.workspace} route={route} />;
+	return info?.present === true ? <MarksOn pi={info.workspace} /> : null;
 }
 
-function Hosted({ pi, route }: { readonly pi: WorkspaceId; readonly route: AppProps<null>["route"] }) {
+function MarksOn({ pi }: { readonly pi: WorkspaceId }) {
 	const connections = useThings(pi, { kind: ConnectionKind });
-	const { t } = useMessages(messages);
-	if (connections.kind === "loading")
-		return (
-			<Container>
-				<Text>{t("loading")}</Text>
-			</Container>
-		);
-	if (connections.kind === "failed")
-		return (
-			<Container>
-				<ErrorLine text={connections.error} />
-			</Container>
-		);
-	const thing = connections.kind === "ready" ? connections.rows[0]?.thing : undefined;
-	if (thing === undefined)
-		return (
-			<Container>
-				<Text>{t("noConnection")}</Text>
-			</Container>
-		);
-	return (
-		<div className={styles.app}>
-			<HostedView
-				target={{ kind: "thing", workspace: pi, thing }}
-				view={ConnectionView}
-				piece={route.inner}
-				onPiece={(piece, how) => (how === "push" ? route.go(null, piece) : route.replace(null, piece))}
-			/>
-		</div>
-	);
+	const row = connections.kind === "ready" ? connections.rows[0] : undefined;
+	const thing = row && idOf(ConnectionKind, row);
+	return thing === undefined ? null : <Marks pi={pi} thing={thing} />;
+}
+
+function Marks({ pi, thing }: { readonly pi: WorkspaceId; readonly thing: ConnectionId }) {
+	const hold = useThing(ConnectionKind, pi, thing, READ_SESSIONS);
+	const sessions = hold.kind === "ready" ? hold.held.data.sessions : NONE;
+	useEffect(() => {
+		if (sessions.length === 0) return;
+		// Pi's page allows no inline style.
+		const sheet = new CSSStyleSheet();
+		sheet.replaceSync(markStyle(sessions));
+		document.adoptedStyleSheets.push(sheet);
+		return () => {
+			document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== sheet);
+		};
+	}, [sessions]);
+	return null;
 }

@@ -12,8 +12,8 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { memo, useLayoutEffect, useRef, useState } from "react";
-import styles from "./agent-chat.module.css";
 import { type Call, didOf, gist, isGoing, type Row, type Step, type Steps } from "./chat-model.ts";
+import styles from "./chat-rows.module.css";
 import { messages } from "./messages.ts";
 import type { TimelineEntry } from "./timeline.ts";
 

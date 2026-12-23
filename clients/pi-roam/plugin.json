@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "tmustier.cloud",
-	"version": "0.17.0",
+	"version": "0.18.0",
 	"title": "Cloud agents",
 	"description": "A client for cloud-agents: durable Pi agents on Cloudflare"
 }

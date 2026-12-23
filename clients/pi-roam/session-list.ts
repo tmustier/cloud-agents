@@ -5,12 +5,10 @@ import {
 	type FacetHost,
 	type FolderPath,
 	method,
-	obj,
 	type PiRoamPrincipal,
 	reportError,
-	SessionId,
+	type SessionId,
 	sessionOf,
-	str,
 	until,
 	Workspace,
 	withAbortSignal,
@@ -33,7 +31,7 @@ import { type FetchLike, workerApi } from "./worker-api.ts";
 type Context = Ctx<PiRoamPrincipal>;
 
 const LOOK_MS = 60_000; // agent-default (not a user rule): 2026-12-23
-/** A page that starts an agent in a repository makes its session itself, right after. */
+/** An agent started for a session, in a repository, is not that session's until it is settled. */
 const NEW_MS = 120_000; // agent-default (not a user rule): 2026-12-23
 
 /** Keeps Pi's own session list equal to the agents in use, wherever they were started, archived or restored. */
@@ -41,8 +39,6 @@ export const SessionList = cloudPlugin.local("session-list", {
 	version: 1,
 	params: { connection: ConnectionId },
 	members: {
-		/** The session showing an agent, made if there is none. */
-		open: method(obj({ agent: str(), name: str(), model: str() }), obj({ session: SessionId })),
 		look: method(),
 	},
 });
@@ -155,7 +151,6 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 		};
 
 		return {
-			open: ({ agent, name, model }, ctx) => inTurn(async () => ({ session: await open(agent, name, model, ctx) })),
 			look: (ctx) => inTurn(() => look(ctx)),
 		};
 	});

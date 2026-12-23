@@ -3,7 +3,7 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation, type ImageReference } from "@earendil-works/pi-roam/v1/sessions";
 import { ErrorLine, useAction, useHeld } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useRef, useState } from "react";
-import styles from "./agent-session.module.css";
+import styles from "./cloud-message.module.css";
 
 const NO_READ = [] as const;
 

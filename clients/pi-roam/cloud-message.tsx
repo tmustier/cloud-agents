@@ -1,9 +1,9 @@
 import { type JsonValue, plugin } from "@earendil-works/pi-roam/v1";
 import type { ImageReference } from "@earendil-works/pi-roam/v1/sessions";
 import type { EntryRendererProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import styles from "./agent-session.module.css";
 import { type Row, sentRow } from "./chat-model.ts";
 import { ChatRow } from "./chat-rows.tsx";
+import styles from "./cloud-message.module.css";
 import { Picture } from "./pictures.tsx";
 
 /** The Worker's own entry kind, `cloud.message`. */

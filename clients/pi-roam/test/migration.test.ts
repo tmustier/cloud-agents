@@ -62,6 +62,7 @@ const oldServer = defineFacet((host) => {
 				agents: () => self.derive([snapshot.value], ([s]) => s.agents),
 				approvals: () => self.derive([snapshot.value], ([s]) => s.approvals),
 				refreshedAt: () => self.derive([snapshot.value], ([s]) => s.refreshedAt),
+				sessions: () => self.derive([snapshot.value], () => []),
 				refresh: async (ctx) => {
 					await snapshot.update(
 						() => ({ agents: [agent], approvals: [approval], refreshedAt: 5, error: "" }),
@@ -69,20 +70,8 @@ const oldServer = defineFacet((host) => {
 					);
 					return null;
 				},
-				session: async () => {
-					throw new Error("not in this test");
-				},
-				start: async () => "",
-				startIn: async () => "",
-				repositories: async () => [],
-				terminal: async () => ({ url: "" }),
 				agentOf: async () => ({ agent: null }),
 				desktop: async () => ({ url: "" }),
-				send: none,
-				abort: none,
-				archive: none,
-				restore: none,
-				stop: none,
 				unwatch: none,
 				unschedule: none,
 				decide: none,

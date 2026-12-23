@@ -1,0 +1,23 @@
+.where {
+	display: inline-flex;
+	/* The row aligns its text, but an icon first in a control gives it no text line to align. */
+	align-self: center;
+}
+
+.trigger {
+	font: var(--semantic-typography-ui-secondary);
+	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+}
+
+.trigger > svg,
+.machine > svg {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+}
+
+.machine {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}

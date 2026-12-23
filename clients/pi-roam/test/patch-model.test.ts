@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { screenRoute } from "../contract.ts";
 import { parsePatch, sideRange } from "../patch-model.ts";
 
 const PATCH =
@@ -25,11 +24,4 @@ it("numbers a patch's lines on both sides and keeps lines that look like file he
 	assert.deepEqual([old, added], ["x\n--old\ny\nz", "x\n++new\ny\nz\nw"]);
 	assert.deepEqual(sideRange(rows, "oldIndex", { from: 2, to: 8 }), { from: 1, to: 4 });
 	assert.deepEqual(sideRange(rows, "newIndex", { from: 5, to: 7 }), { from: 0, to: 0 });
-});
-
-it("keeps the open changes in the address", () => {
-	const screen = { kind: "agent", id: "a1", panel: "changes" } as const;
-	assert.deepEqual(screenRoute.format(screen), ["a", "a1", "changes"]);
-	assert.deepEqual(screenRoute.parse(["a", "a1", "changes"]), { value: screen, inner: [] });
-	assert.deepEqual(screenRoute.parse(["a", "a1"]), { value: { kind: "agent", id: "a1" }, inner: [] });
 });

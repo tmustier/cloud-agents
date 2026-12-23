@@ -1,3 +1,13 @@
+## [0.18.0]
+
+### Changed
+
+- Cloud agents have no page of their own any more: they start on Pi's start screen, under **Where it runs**, and open
+  from Pi's session list, where a cloud marks them. Repositories are under **Choose a repository…**.
+- What waits for your approval is under the message box of the session that asks.
+- The connection's address and token are in Pi's Settings, under **Cloud agents**.
+- Pi's start screen asks "What should the agent do?".
+
 ## [0.17.0]
 
 ### Changed

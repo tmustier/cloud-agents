@@ -1,6 +1,5 @@
-import type { AgentChanges, AgentRow, ApprovalRow } from "./contract.ts";
+import type { AgentRow, ApprovalRow } from "./contract.ts";
 import type { ScheduleRow } from "./schedule-label.ts";
-import type { TimelineEntry, TimelinePage } from "./timeline.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -66,34 +65,6 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 				.map(toApproval)
 				.filter((row): row is ApprovalRow => row !== undefined)
 				.sort((a, b) => a.createdAt - b.createdAt),
-		stream: async (agent: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
-			const response = await fetchImpl(`${base}/agents/${id(agent)}/stream`, {
-				headers: { authorization: `Bearer ${token}`, accept: "text/event-stream" },
-				signal,
-			});
-			if (!response.ok) throw await refusal(response);
-			if (response.body === null) throw new Error("The Worker answered an empty stream");
-			return response.body;
-		},
-		entries: async (agent: string, through: number) =>
-			(await call("GET", `/agents/${id(agent)}/entries?through=${through}`)) as TimelinePage,
-		entry: async (agent: string, entry: number) =>
-			(await call("GET", `/agents/${id(agent)}/entries/${entry}`)) as TimelineEntry,
-		changes: async (agent: string): Promise<AgentChanges> => ({
-			repos: [],
-			more: 0,
-			capturedAt: 0,
-			...((await call("GET", `/agents/${id(agent)}/changes`)) as Pick<AgentChanges, "state"> &
-				Partial<AgentChanges>),
-		}),
-		start: async (input: { task: string; name?: string | undefined; model?: string | undefined }) => {
-			const body: Record<string, string> = { task: input.task };
-			if (input.name) body.name = input.name;
-			if (input.model) body.model = input.model;
-			const record = (await call("POST", "/agents", body)) as { id?: unknown };
-			if (typeof record.id !== "string") throw new Error("The Worker started no agent");
-			return record.id;
-		},
 		repositories: async (): Promise<string[]> =>
 			list(await call("GET", "/repositories")).flatMap((row) => text(record(row)?.repo) || []),
 		startIn: async (repo: string): Promise<string> => {
@@ -101,9 +72,6 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 			if (made === "") throw new Error("The Worker started no agent");
 			return made;
 		},
-		send: (agent: string, text: string, steer: boolean) =>
-			call("POST", `/agents/${id(agent)}/messages`, { text, steer }),
-		abort: (agent: string) => call("POST", `/agents/${id(agent)}/abort`, {}),
 		stop: (agent: string, tree: boolean) => call("POST", `/agents/${id(agent)}/stop`, { tree }),
 		unwatch: (agent: string, url: string) => call("POST", `/agents/${id(agent)}/watches`, { stop: url }),
 		unschedule: (agent: string, schedule: string) =>

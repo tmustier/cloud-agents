@@ -1,6 +1,7 @@
 import {
 	arr,
 	bool,
+	type Ctx,
 	type FacetHost,
 	keyed,
 	method,
@@ -48,6 +49,8 @@ export const PlacementStore = cloudPlugin.local("placement-store", {
 	members: {
 		sessions: keyed(Placement),
 		cloud: method(obj({}), arr(SessionId)),
+		/** The same, followed. */
+		inCloud: arr(SessionId),
 		placement: method(obj({ session: SessionId }), Placement),
 		/** The session showing an agent, if there is one. */
 		showing: method(obj({ agent: str() }), obj({ session: union([SessionId, nul()]) })),
@@ -59,16 +62,22 @@ export const PlacementStore = cloudPlugin.local("placement-store", {
 export function servePlacements(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(PlacementStore, (_params, self) => {
 		const sessions = self.document(PlacementsDocument);
+		const inCloud = self.writable<SessionId[]>([]);
+		const cloud = async (ctx: Ctx<PiRoamPrincipal>) => {
+			const found: SessionId[] = [];
+			for await (const key of sessions.keys(ctx)) {
+				// Every key was written by `set`, as a session's id.
+				if ((await sessions.get(key, ctx))?.at === "cloud") found.push(key as SessionId);
+			}
+			return found;
+		};
+		self.onLive(async (ctx) => {
+			inCloud.set(await cloud(ctx));
+		});
 		return {
 			sessions,
-			cloud: async (_args, ctx) => {
-				const found: SessionId[] = [];
-				for await (const key of sessions.keys(ctx)) {
-					// Every key was written by `set`, as a session's id.
-					if ((await sessions.get(key, ctx))?.at === "cloud") found.push(key as SessionId);
-				}
-				return found;
-			},
+			cloud: (_args, ctx) => cloud(ctx),
+			inCloud: self.derive([inCloud], ([value]) => value),
 			placement: async ({ session }, ctx) => (await sessions.get(session, ctx)) ?? HERE,
 			showing: async ({ agent }, ctx) => {
 				// A session's own agent has its id.
@@ -80,10 +89,12 @@ export function servePlacements(host: FacetHost<PiRoamPrincipal>): void {
 			},
 			set: async ({ session, placement }, ctx) => {
 				await sessions.change(session, (draft) => void Object.assign(draft, placement), ctx);
+				inCloud.set(await cloud(ctx));
 				return null;
 			},
 			clear: async ({ session }, ctx) => {
 				await sessions.retire(session, ctx);
+				inCloud.set(await cloud(ctx));
 				return null;
 			},
 		};

@@ -3,7 +3,7 @@ import type { FolderPath } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv, Result } from "@earendil-works/pi-roam/v1/server";
 import { FileError } from "@earendil-works/pi-roam/v1/server";
 import type { KeptTerminals, MachineConnector } from "@earendil-works/pi-roam/v1/server/environments";
-import { HOME, SESSION } from "./cloud-paths.ts";
+import { HOME, repoIn, SESSION } from "./cloud-paths.ts";
 import { CloudMachine } from "./contract.ts";
 import { gone, type Sandboxes } from "./sandboxes.ts";
 
@@ -14,17 +14,20 @@ const SESSION_FOLDER = new RegExp(`^${HOME}/(?:scratch|agents)/${SESSION}$`);
 /** The id of the Cloud machine's files, which tells them from other machines'. */
 export const CLOUD_FILES = "tmustier.cloud";
 
-const OWN_FOLDER = "Each cloud session has a folder of its own: choose Scratch folder.";
+const OWN_FOLDER = "Each cloud session has a folder of its own: choose Scratch folder or a repository.";
+
+/** The GitHub repositories to offer as folders, `owner/name`, last worked in first. */
+export type Repositories = () => Promise<readonly string[]>;
 
 /** The machine cloud sessions work on. A path on it says whose sandbox it is in. */
-export function cloudConnector(sandboxes: () => Sandboxes): MachineConnector {
+export function cloudConnector(sandboxes: () => Sandboxes, repositories: Repositories): MachineConnector {
 	return {
 		kind: CloudMachine.name,
 		connect: async () => {
 			const open = sandboxes();
 			return {
 				host: {
-					env: cloudFiles((session) => open.files(session)),
+					env: cloudFiles((session) => open.files(session), repositories),
 					// Pi Roam brands full paths and exports no parser for them.
 					home: HOME as FolderPath,
 					hidden: [],
@@ -53,7 +56,30 @@ export function sessionOf(path: string): string | undefined {
 type Failure = { readonly ok: false; readonly error: FileError };
 const refuse = (error: FileError): Failure => ({ ok: false, error });
 
-export function cloudFiles(files: (session: string) => ExecutionEnv): ExecutionEnv {
+type Value<T> = T extends { readonly ok: true; readonly value: infer V } ? V : never;
+type FileInfo = Value<Awaited<ReturnType<ExecutionEnv["fileInfo"]>>>;
+type DirReader = Value<Awaited<ReturnType<ExecutionEnv["openDirReader"]>>>;
+
+const directory = (path: string): FileInfo => ({
+	name: posix.basename(path),
+	path,
+	kind: "directory",
+	size: 0,
+	mtimeMs: 0,
+});
+
+/** The folders above the sessions' own: home, each repository's owner, each repository. */
+async function offered(path: string, repositories: Repositories): Promise<readonly FileInfo[] | undefined> {
+	const repos = await repositories();
+	if (path === HOME) {
+		return [...new Set(repos.map((repo) => posix.dirname(repo)))].map((owner) => directory(`${HOME}/${owner}`));
+	}
+	const below = repos.filter((repo) => `${HOME}/${posix.dirname(repo)}` === path);
+	if (below.length > 0) return below.map((repo) => directory(`${HOME}/${repo}`));
+	return repos.includes(repoIn(path)) ? [] : undefined;
+}
+
+export function cloudFiles(files: (session: string) => ExecutionEnv, repositories: Repositories): ExecutionEnv {
 	const done = async () => ({ ok: true as const, value: undefined });
 	const unplaced = (path?: string) => refuse(new FileError("not_supported", OWN_FOLDER, path));
 	/** Runs `use` where `path` is. */
@@ -65,6 +91,20 @@ export function cloudFiles(files: (session: string) => ExecutionEnv): ExecutionE
 		const session = sessionOf(full);
 		return session === undefined ? unplaced(full) : use(files(session), full);
 	};
+	/** Runs `use` on what is offered at `path`, else `inside` where `path` is in a session's sandbox. */
+	const above = async <T>(
+		path: string,
+		use: (entries: readonly FileInfo[], path: string) => T,
+		inside: (env: ExecutionEnv, path: string) => Promise<Result<T, FileError>>,
+	): Promise<Result<T, FileError>> => {
+		const full = posix.resolve(HOME, path);
+		if (sessionOf(full) !== undefined) return at(full, inside);
+		if (full !== HOME && !full.startsWith(`${HOME}/`)) return unplaced(full);
+		const entries = await offered(full, repositories);
+		return entries === undefined
+			? refuse(new FileError("not_found", "There is no such repository.", full))
+			: { ok: true, value: use(entries, full) };
+	};
 	// A session's folder is always there, so asking for it wakes no sandbox.
 	return {
 		id: CLOUD_FILES,
@@ -74,20 +114,53 @@ export function cloudFiles(files: (session: string) => ExecutionEnv): ExecutionE
 		canonicalPath: async (path, context) =>
 			isSessionFolder(path)
 				? { ok: true, value: posix.resolve(HOME, path) }
-				: at(path, (env, full) => env.canonicalPath(full, context)),
-		exists: async (path, context) =>
-			isSessionFolder(path) ? { ok: true, value: true } : at(path, (env, full) => env.exists(full, context)),
+				: above(
+						path,
+						(_entries, full) => full,
+						(env, full) => env.canonicalPath(full, context),
+					),
+		exists: async (path, context) => {
+			if (isSessionFolder(path)) return { ok: true, value: true };
+			const found = await above(
+				path,
+				() => true,
+				(env, full) => env.exists(full, context),
+			);
+			return !found.ok && found.error.code === "not_found" ? { ok: true, value: false } : found;
+		},
 		fileInfo: async (path, context) => {
-			if (!isSessionFolder(path)) return at(path, (env, full) => env.fileInfo(full, context));
-			const full = posix.resolve(HOME, path);
-			return { ok: true, value: { name: posix.basename(full), path: full, kind: "directory", size: 0, mtimeMs: 0 } };
+			if (isSessionFolder(path)) return { ok: true, value: directory(posix.resolve(HOME, path)) };
+			return above(
+				path,
+				(_entries, full) => directory(full),
+				(env, full) => env.fileInfo(full, context),
+			);
 		},
 		createDir: async (path, options, context) =>
 			isSessionFolder(path) ? done() : at(path, (env, full) => env.createDir(full, options, context)),
-		listDir: (path, context) => at(path, (env, full) => env.listDir(full, context)),
-		openDirReader: (path, context) => at(path, (env, full) => env.openDirReader(full, context)),
-		listFiles: (path, options, context) =>
-			at(path, async (env, full) => (await env.listFiles?.(full, options, context)) ?? unplaced(full)),
+		listDir: (path, context) =>
+			above(
+				path,
+				(entries) => [...entries],
+				(env, full) => env.listDir(full, context),
+			),
+		openDirReader: (path, context) =>
+			above(
+				path,
+				(entries): DirReader => ({
+					next: async () => ({ ok: true, value: { entries: [...entries], done: true } }),
+					close: async () => {},
+				}),
+				(env, full) => env.openDirReader(full, context),
+			),
+		listFiles: async (path, options, context) => {
+			const full = posix.resolve(HOME, path);
+			if (full !== HOME) {
+				return at(full, async (env) => (await env.listFiles?.(full, options, context)) ?? unplaced(full));
+			}
+			const entries = (await repositories()).map((repo) => ({ path: repo, kind: "directory" as const }));
+			return { ok: true, value: { entries, truncated: false } };
+		},
 		openFileSearch: (path, options, context) =>
 			at(path, async (env, full) => (await env.openFileSearch?.(full, options, context)) ?? unplaced(full)),
 		readTextFile: (path, context) => at(path, (env, full) => env.readTextFile(full, context)),

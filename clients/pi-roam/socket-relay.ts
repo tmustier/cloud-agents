@@ -5,7 +5,6 @@ import {
 	type FacetHost,
 	obj,
 	oneOf,
-	opt,
 	type PiRoamPrincipal,
 	type Static,
 	str,
@@ -17,25 +16,18 @@ import { cloudPlugin } from "./plugin.ts";
 import { CLOSED } from "./terminal-protocol.ts";
 import { WorkerAddress } from "./worker-address.ts";
 
-const PATH = cloudPlugin.route("terminal");
-const DESKTOP_PATH = cloudPlugin.route("desktop");
+const PATH = cloudPlugin.route("desktop");
 /** A viewer this far behind is dropped; it connects again at the present picture. */
 const BACKLOG_BYTES = 4 * 1024 * 1024; // agent-default (not a user rule): 2026-12-23
 
 const AgentId = str({ min: 1, max: 100 });
 const Channel = oneOf("stream", "control");
 type Channel = Static<typeof Channel>;
-/** With a channel, one of the desktop's sockets; without, the terminal's. */
-const Where = obj({ workspace: WorkspaceId, connection: ConnectionId, agent: AgentId, channel: opt(Channel) });
-
-/** Where a page attaches to an agent's terminal: the whole address is in the path, which a sign-in token covers. */
-export function terminalPath(workspace: WorkspaceId, connection: ConnectionId, agent: string): string {
-	return `${PATH}/${[workspace, connection, agent].map(encodeURIComponent).join("/")}`;
-}
+const Where = obj({ workspace: WorkspaceId, connection: ConnectionId, agent: AgentId, channel: Channel });
 
 /** Where a page opens one of the sockets of an agent's desktop. */
 export function desktopPath(workspace: WorkspaceId, connection: ConnectionId, agent: string, channel: Channel): string {
-	return `${DESKTOP_PATH}/${[workspace, connection, agent, channel].map(encodeURIComponent).join("/")}`;
+	return `${PATH}/${[workspace, connection, agent, channel].map(encodeURIComponent).join("/")}`;
 }
 
 /** Relays a page's sockets to the Worker's, so the Worker's token stays on this machine. */
@@ -43,9 +35,7 @@ export function serveSockets(host: FacetHost<PiRoamPrincipal>): void {
 	contribute(host, cloudPlugin.id("sockets"), (self) => {
 		self.contribute(Http, {
 			sockets: {
-				[`${PATH}/:workspace/:connection/:agent`]: (socket, request, ctx) => relay(socket, request, ctx),
-				[`${DESKTOP_PATH}/:workspace/:connection/:agent/:channel`]: (socket, request, ctx) =>
-					relay(socket, request, ctx),
+				[`${PATH}/:workspace/:connection/:agent/:channel`]: (socket, request, ctx) => relay(socket, request, ctx),
 			},
 		});
 	});
@@ -61,7 +51,7 @@ const connectToWorker: Connect = (url, token) => {
 
 export async function relay(
 	socket: Pick<WebSocketHandle, "on" | "once" | "send" | "close" | "readyState" | "OPEN" | "bufferedAmount">,
-	request: Pick<HttpRequest, "params" | "query">,
+	request: Pick<HttpRequest, "params">,
 	ctx: Ctx,
 	connect: Connect = connectToWorker,
 ): Promise<void> {
@@ -104,11 +94,7 @@ export async function relay(
 	const address = await ctx.get(WorkerAddress, { connection });
 	const { url, token } = await address.read({}, ctx).finally(() => address.release());
 	if (socket.readyState !== socket.OPEN) return;
-	const base = `${url.replace(/^http/, "ws")}/agents/${encodeURIComponent(agent)}`;
-	const target = new URL(channel === undefined ? `${base}/terminal` : `${base}/desktop/${channel}`);
-	if (channel === undefined) {
-		for (const name of ["cols", "rows"]) target.searchParams.set(name, request.query.get(name) ?? "");
-	}
+	const target = new URL(`${url.replace(/^http/, "ws")}/agents/${encodeURIComponent(agent)}/desktop/${channel}`);
 	const opened = connect(target, token);
 	upstream = opened;
 	opened.binaryType = "arraybuffer";
@@ -117,7 +103,7 @@ export async function relay(
 	});
 	opened.addEventListener("message", ({ data }) => {
 		if (socket.readyState !== socket.OPEN) return;
-		if (channel !== undefined && socket.bufferedAmount > BACKLOG_BYTES) socket.close(1013, "too far behind");
+		if (socket.bufferedAmount > BACKLOG_BYTES) socket.close(1013, "too far behind");
 		else socket.send(data as string | ArrayBuffer);
 	});
 	opened.addEventListener("close", ({ code, reason }) => {
