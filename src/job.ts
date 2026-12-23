@@ -22,6 +22,7 @@ export type JobStatus = {
   nextRunAt?: number;
   hoursThisMonth: number;
   runs: Array<JobRun>;
+  disk?: SavedDisk;
 };
 
 type ActiveRun = { id: string; startedAt: number; spec: JobSpec };
@@ -38,6 +39,9 @@ const RETRY_LOST_MS = 5 * 60_000;
 const KEPT_RUNS = 200;
 const TAIL_BYTES = 4000;
 const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
+
+/** The disk a job's last successful run left. Only the image it was made from can start with it. */
+type SavedDisk = { snapshot: string; image: string; savedAt: number; saveMs: number };
 
 type RunRow = {
   id: string;
@@ -115,7 +119,7 @@ export class Job extends DurableObject<Env> {
       await this.env.FILES.delete(this.#logKey(id));
     }
     this.ctx.storage.sql.exec("DELETE FROM runs");
-    for (const key of ["spec", "nextRunAt", "owner"]) {
+    for (const key of ["spec", "nextRunAt", "owner", "disk"]) {
       this.ctx.storage.kv.delete(key);
     }
   }
@@ -178,8 +182,7 @@ export class Job extends DurableObject<Env> {
     if (image === undefined) {
       throw new Error("The jobs image is not bound");
     }
-    container.start({
-      image,
+    const options = {
       instance: spec.size,
       // Only what the interceptors above pass on.
       enableInternet: false,
@@ -196,7 +199,27 @@ export class Job extends DurableObject<Env> {
         JOB_COMMAND: spec.command,
         JOB_SECONDS: String(spec.maxMinutes * 60),
       },
-    });
+    };
+    const disk = spec.keepDisk === true ? this.ctx.storage.kv.get<SavedDisk>("disk") : undefined;
+    let restored = false;
+    if (disk?.image === image) {
+      const startedAt = Date.now();
+      try {
+        container.start({ ...options, containerSnapshot: { id: disk.snapshot } });
+        await this.#read(["true"]);
+        restored = true;
+        this.#report("job_disk_restored", { run: id, ms: Date.now() - startedAt });
+      } catch (error) {
+        this.#report("job_disk_lost", { run: id, error: formatError(error) });
+        this.ctx.storage.kv.delete("disk");
+        if (container.running) {
+          await container.destroy("could not start from the saved disk");
+        }
+      }
+    }
+    if (!restored) {
+      container.start({ ...options, image });
+    }
     await container.setInactivityTimeout(INACTIVITY_MS);
     this.#watch(id);
     this.#report("job_started", { run: id });
@@ -271,6 +294,9 @@ export class Job extends DurableObject<Env> {
       } catch (error) {
         this.#report("job_log_failed", { run: run.id, error: formatError(error) });
       }
+      if (outcome === "done" && run.spec.keepDisk === true) {
+        await this.#saveDisk(run.id);
+      }
       await container.destroy(`run ${outcome}`);
     }
     const ended: JobRun = {
@@ -286,6 +312,29 @@ export class Job extends DurableObject<Env> {
     this.#record(ended);
     this.ctx.storage.kv.delete("active");
     await this.#prune();
+  }
+
+  /** A failure only costs the next run its head start. */
+  async #saveDisk(run: string): Promise<void> {
+    const image = this.#container().images["jobs"];
+    const startedAt = Date.now();
+    try {
+      // The next run would otherwise find this one's exit code.
+      await this.#read(["sh", "-c", "rm -rf /run/job && sync"]);
+      const { id } = await this.#container().snapshotContainer({ name: `job-${startedAt}` });
+      if (image !== undefined) {
+        const saved: SavedDisk = {
+          snapshot: id,
+          image,
+          savedAt: Date.now(),
+          saveMs: Date.now() - startedAt,
+        };
+        this.ctx.storage.kv.put("disk", saved);
+        this.#report("job_disk_saved", { run, ms: saved.saveMs });
+      }
+    } catch (error) {
+      this.#report("job_disk_not_saved", { run, error: formatError(error) });
+    }
   }
 
   #record(run: JobRun): void {
@@ -361,6 +410,10 @@ export class Job extends DurableObject<Env> {
     const active = this.#active();
     if (active !== undefined) {
       status.running = { id: active.id, startedAt: active.startedAt };
+    }
+    const disk = this.ctx.storage.kv.get<SavedDisk>("disk");
+    if (disk !== undefined) {
+      status.disk = disk;
     }
     const nextRunAt = this.ctx.storage.kv.get<number>("nextRunAt");
     if (nextRunAt !== undefined) {

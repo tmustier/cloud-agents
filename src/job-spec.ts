@@ -25,7 +25,7 @@ export type JobSize = { vcpu: number; memoryMib: number; diskMb: number };
 
 export type JobSpec = {
   name: string;
-  /** Run by bash in an empty container. */
+  /** Run by bash, in an empty container unless `keepDisk` is set. */
   command: string;
   schedule: JobSchedule;
   enabled: boolean;
@@ -39,6 +39,11 @@ export type JobSpec = {
   credentials: Array<JobCredential>;
   /** A file the job leaves for new sandboxes to load as their knowledge base. */
   knowledgeBase?: string;
+  /**
+   * Start each run with the disk the last successful one left. A new image, or a snapshot Cloudflare no longer has,
+   * means an empty disk again, so the command has to work with either.
+   */
+  keepDisk?: boolean;
 };
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -86,6 +91,13 @@ export function parseJobSpec(name: string, value: unknown): JobSpec {
       throw new Error("knowledgeBase must be an absolute path");
     }
     spec.knowledgeBase = knowledgeBase;
+  }
+  const keepDisk = value["keepDisk"];
+  if (keepDisk !== undefined) {
+    if (typeof keepDisk !== "boolean") {
+      throw new Error("keepDisk must be true or false");
+    }
+    spec.keepDisk = keepDisk;
   }
   return spec;
 }
