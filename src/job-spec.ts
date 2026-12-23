@@ -162,9 +162,9 @@ function parseCredentials(value: unknown): Array<JobCredential> {
   });
 }
 
-/** Whether `path` lies under `prefix`. Encoded slashes and dots could name another folder upstream, so they do not. */
+/** Whether `path` is the folder `prefix` or lies under it. Encoded slashes and dots could name another folder upstream, so they do not. */
 export function isUnderPrefix(path: string, prefix: string): boolean {
-  return path.startsWith(prefix) && !/%2e|%5c|\\|(^|\/)\.\.?(\/|$)/i.test(path);
+  return `${path}/`.startsWith(prefix) && !/%2e|%5c|\\|(^|\/)\.\.?(\/|$)/i.test(path);
 }
 
 /** The first time after `after` that the job is due. */

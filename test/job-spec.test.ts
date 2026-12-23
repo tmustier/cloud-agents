@@ -52,6 +52,8 @@ describe("job settings", () => {
   it("keeps a credential to its own path", () => {
     expect(isUnderPrefix("/me/repo.git/info/refs", "/me/repo.git/")).toBe(true);
     expect(isUnderPrefix("/me/other.git/info/refs", "/me/repo.git/")).toBe(false);
+    expect(isUnderPrefix("/bucket", "/bucket/")).toBe(true);
+    expect(isUnderPrefix("/bucket-2/key", "/bucket/")).toBe(false);
     expect(isUnderPrefix("/bucket/../other/key", "/bucket/")).toBe(false);
     expect(isUnderPrefix("/bucket/%2e%2e/other/key", "/bucket/")).toBe(false);
   });
