@@ -28,5 +28,10 @@ if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
   CLOUDFLARE_API_TOKEN="$(npx wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')"
   export CLOUDFLARE_API_TOKEN
 fi
+# GitHub's webhooks need an address without a sign-in, which the custom domain has.
+subdomain="$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+  | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).result.subdomain)')"
+export WORKER_ORIGIN="https://${CLOUD_AGENTS_WORKER:-cloud-agents}.$subdomain.workers.dev"
 # --force: this script is the only way the Worker is deployed, so there is no remote change to protect.
 exec npx cf deploy --force "$@"

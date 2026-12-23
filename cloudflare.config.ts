@@ -50,6 +50,7 @@ export default defineConfig({
     env: {
       OWNER: bindings.text(owner),
       API_TOKEN: bindings.secret(),
+      WORKER_ORIGIN: bindings.text(process.env["WORKER_ORIGIN"] ?? ""),
       ASSETS: bindings.assets(),
       ACCESS_TEAM_DOMAIN: bindings.text(process.env["ACCESS_TEAM_DOMAIN"] ?? ""),
       ACCESS_AUD: bindings.text(process.env["ACCESS_AUD"] ?? ""),

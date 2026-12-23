@@ -6,6 +6,7 @@ import { controlNameForOwner, extractBearerToken, timingSafeEqualStrings } from 
 import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
+import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
@@ -60,6 +61,14 @@ export default {
     }
     if (url.pathname === "/slack/events" && request.method === "POST") {
       return handleSlackEvents(request, env, ctx);
+    }
+    const gitHubOwner = /^\/github\/events\/([^/]+)$/.exec(url.pathname)?.[1];
+    if (gitHubOwner !== undefined && request.method === "POST") {
+      return answerGitHub(
+        request,
+        controlForOwner(decodeURIComponent(gitHubOwner), env.OWNER),
+        ctx,
+      );
     }
     if (url.pathname === "/slack/interactions" && request.method === "POST") {
       return handleSlackInteractions(request, env, ctx);
@@ -611,6 +620,17 @@ async function answerApi(
         await agent.rename(name.trim());
         return json({ ok: true });
       }
+      if (action === "watches" && parts.length === 3) {
+        if (request.method === "GET") {
+          return json(await control.gitHubWatches(id));
+        }
+        if (request.method === "POST") {
+          const { stop } = await readOptionalJsonObject(request);
+          return typeof stop === "string"
+            ? json({ stopped: (await control.unwatchGitHub(id, stop)).length })
+            : json({ error: "stop is required: the url of a watch" }, 400);
+        }
+      }
       if (request.method === "POST" && action === "compact") {
         return (await agent.compact())
           ? json({ ok: true })
@@ -630,6 +650,9 @@ async function answerApi(
       }
       if (request.method === "POST" && action === "archive") {
         const result = await control.archiveAgentTree(owner, id);
+        for (const archived of result.archived) {
+          await control.unwatchGitHub(archived);
+        }
         return result.busy.length > 0
           ? json({ error: `still running: ${result.busy.join(", ")}` }, 409)
           : json({ archived: result.archived });

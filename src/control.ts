@@ -11,6 +11,9 @@ import { CONNECTORS, Connectors, connectorById } from "./connectors";
 import type { CatalogTool } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential } from "./parse";
+import { GitHubWatches } from "./github-watches";
+import type { Watch } from "./github-watches";
+import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { modelProviders } from "./models";
@@ -85,6 +88,7 @@ export class Control extends DurableObject<Env> {
   #locks = new Map<string, Promise<unknown>>();
   readonly connectors: Connectors;
   readonly lifecycle: Lifecycle<Env>;
+  readonly #watches: GitHubWatches;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -92,6 +96,11 @@ export class Control extends DurableObject<Env> {
       ctx.storage,
       () => this.#origin(),
       (id) => this.secret(this.#owner(), `connector:${id}`),
+    );
+    this.#watches = new GitHubWatches(
+      ctx.storage.sql,
+      () => this.secret(this.#owner(), "github"),
+      () => `${env.WORKER_ORIGIN}/github/events/${encodeURIComponent(this.#owner())}`,
     );
     this.connectors.mcp.configureOAuthCallback({
       customHandler: (result) =>
@@ -1062,6 +1071,45 @@ export class Control extends DurableObject<Env> {
       throw new Error(`Failed to save runner ${id}`);
     }
     return { runner: saved, token };
+  }
+
+  /** Starts a watch for an agent. Refusals come back as text, for the agent to read. */
+  async watchGitHub(
+    agentId: string,
+    target: WatchTarget,
+  ): Promise<{ text: string; isError: boolean }> {
+    try {
+      return { text: await this.#watches.add(agentId, target), isError: false };
+    } catch (error) {
+      return { text: formatError(error), isError: true };
+    }
+  }
+
+  gitHubWatches(agentId: string): Array<Watch> {
+    return this.#watches.list(agentId);
+  }
+
+  unwatchGitHub(agentId: string, url?: string): Promise<Array<Watch>> {
+    return this.#watches.remove(agentId, url);
+  }
+
+  gitHubHook(hookId: number): { repo: string; secret: string } | undefined {
+    return this.#watches.hook(hookId);
+  }
+
+  /** The watches a delivery is news for, and what to tell them. */
+  async gitHubNews(
+    repo: string,
+    news: GitHubNews,
+  ): Promise<{ watches: Array<Watch>; text: string; key: string; final: boolean } | undefined> {
+    if (news.kind === "message") {
+      const { number, text, key, final } = news;
+      return { watches: this.#watches.watching(repo, { numbers: [number] }), text, key, final };
+    }
+    const watches = this.#watches.watching(repo, news);
+    const done =
+      watches.length === 0 ? undefined : await this.#watches.finishedChecks(repo, news.sha);
+    return done === undefined ? undefined : { watches, ...done, final: false };
   }
 
   registerJob(name: string): void {

@@ -94,6 +94,7 @@ const USAGE = `cloud-agents <command>
   wait <id> <operationId>       Wait for one operation to settle
   abort <id>                    Stop the agent's current work
   stop [--tree] <id>            Abort an agent and stop its sandbox (--tree includes children)
+  watches <id> [--stop <url>]   What wakes the agent on GitHub, or end one of these
   archive <id>                  Hide an agent and its children; a new message brings one back
   restore <id>                  Bring an archived agent and its children back
   checkpoint-sandbox <id>       Save the agent's /workspace to R2 and container snapshot now
@@ -564,6 +565,18 @@ async function main(argv: Array<string>): Promise<void> {
       const tree = flag(rest, "--tree");
       const [id] = positional(rest);
       console.log(JSON.stringify(await api("POST", `/agents/${need(id)}/stop`, { tree })));
+      return;
+    }
+    case "watches": {
+      const stop = option(rest, "--stop");
+      const path = `/agents/${need(positional(rest)[0])}/watches`;
+      if (stop !== undefined) {
+        console.log(JSON.stringify(await api("POST", path, { stop })));
+        return;
+      }
+      for (const watch of await apiArray("GET", path)) {
+        console.log(isJsonObject(watch) ? watch["url"] : watch);
+      }
       return;
     }
     case "archive":
