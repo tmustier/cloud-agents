@@ -68,13 +68,3 @@ export function useCloudMaker(workspace: WorkspaceId): CloudMaker {
 					},
 	};
 }
-
-/** Pi's name for an agent's model, or what a new session would use: the agent keeps its own either way. */
-export function choiceFor(model: string, { models, usual }: CloudMaker): ModelChoice | null {
-	const id = model.slice(model.indexOf("/") + 1);
-	const provider = models?.find((row) => row.models.some((info) => info.model === id));
-	const info = provider?.models.find((one) => one.model === id);
-	return provider === undefined || info === undefined
-		? usual
-		: { provider: provider.provider, model: info.model, thinking: usual?.thinking ?? "medium" };
-}

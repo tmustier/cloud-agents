@@ -115,8 +115,11 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 	},
 	methods: {
 		refresh: method(),
-		/** The Pi session showing an agent, if there is one. */
-		session: method(AgentArg, obj({ session: union([SessionId, nul()]) })),
+		/** The Pi session showing an agent, made if there is none. */
+		session: method(
+			obj({ agent: str({ max: 100 }), name: str({ max: 200 }), model: str({ max: 200 }) }),
+			obj({ session: SessionId }),
+		),
 		start: method(
 			obj({ task: str({ max: 20000 }), name: opt(str({ max: 200 })), model: opt(str({ max: 200 })) }),
 			str(),

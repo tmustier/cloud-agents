@@ -1,0 +1,191 @@
+import {
+	BACKGROUND_CONTEXT,
+	type Ctx,
+	contribute,
+	type FacetHost,
+	type FolderPath,
+	method,
+	obj,
+	type PiRoamPrincipal,
+	reportError,
+	SessionId,
+	sessionOf,
+	str,
+	until,
+	Workspace,
+	withAbortSignal,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { SessionStart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { isSession } from "./agent-tree.ts";
+import { folderOfAgent } from "./cloud-paths.ts";
+import { CloudMachine, ConnectionId, ConnectionKind } from "./contract.ts";
+import { pause } from "./pause.ts";
+import { agentOf, PlacementStore } from "./placements.ts";
+import { cloudPlugin } from "./plugin.ts";
+import { WorkerAddress } from "./worker-address.ts";
+import { type FetchLike, workerApi } from "./worker-api.ts";
+
+type Context = Ctx<PiRoamPrincipal>;
+
+const LOOK_MS = 60_000; // agent-default (not a user rule): 2026-12-23
+/** A page that starts an agent in a repository makes its session itself, right after. */
+const NEW_MS = 120_000; // agent-default (not a user rule): 2026-12-23
+
+/** Keeps Pi's own session list equal to the agents in use, wherever they were started, archived or restored. */
+export const SessionList = cloudPlugin.local("session-list", {
+	version: 1,
+	params: { connection: ConnectionId },
+	members: {
+		/** The session showing an agent, made if there is none. */
+		open: method(obj({ agent: str(), name: str(), model: str() }), obj({ session: SessionId })),
+		look: method(),
+	},
+});
+
+export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: FetchLike): void {
+	host.serve(SessionList, ({ connection }, self) => {
+		const store = self.get(PlacementStore, {});
+		const things = self.get(Things, {});
+		const machine = self.get(OneThing, { kind: CloudMachine.name }).thing;
+		const runtime = self.registry(ServerRuntime);
+		const address = self.get(WorkerAddress, { connection });
+		let turn: Promise<unknown> = Promise.resolve();
+		const inTurn = <T>(fn: () => Promise<T>): Promise<T> => {
+			const run = turn.then(fn);
+			turn = run.catch(() => {});
+			return run;
+		};
+
+		/** Pi's name for an agent's model, or any it offers: the agent keeps its own either way, and Pi then shows it. */
+		const choiceFor = async (model: string, ctx: Context): Promise<ModelChoice | null> =>
+			runtime.value.host.root(async (root) => {
+				const offered = await root.get(SessionModels, { workspace: await things.pi({}, root), agents: "new" });
+				await until(offered.complete, (complete) => complete, root);
+				const rows = (await offered.list?.({}, root)) ?? [];
+				const id = model.slice(model.indexOf("/") + 1);
+				const all = rows.flatMap(({ provider, models }) => models.map((info) => ({ provider, model: info.model })));
+				const found = all.find((one) => one.model === id) ?? all[0];
+				return found === undefined ? null : { ...found, thinking: "medium" };
+			}, ctx);
+
+		const open = async (agent: string, name: string, model: string, ctx: Context): Promise<SessionId> => {
+			const known = await store.showing({ agent }, ctx);
+			if (known.session !== null) return known.session;
+			const { workspace } = await makeWorkspace(
+				things,
+				SessionWorkspace,
+				{
+					workspace: await things.pi({}, ctx),
+					name: name.slice(0, 200),
+					input: {
+						model: await choiceFor(model, ctx),
+						location: {
+							kind: "folder",
+							// Pi Roam brands machine ids and full paths and exports no parser for them.
+							location: {
+								machine: machine.value as string as MachineId,
+								folder: folderOfAgent(agent) as FolderPath,
+							},
+						},
+					},
+					by: { kind: "person", person: await things.owner({}, ctx) },
+				},
+				ctx,
+			);
+			const session = sessionOf(workspace);
+			await store.set({ session, placement: { at: "cloud", connection, agent, archived: false } }, ctx);
+			return session;
+		};
+
+		/** Its agent then tells Pi its model and when it last worked. */
+		const start = (session: SessionId, ctx: Context) =>
+			runtime.value.host
+				.root(async (root) => void (await root.get(SessionStart, { session })), ctx)
+				.catch((error: unknown) => reportError(`cloud-agents: ${session}: could not start`, error, ctx));
+
+		const archive = (session: SessionId, archived: boolean, ctx: Context) =>
+			runtime.value.host.root(async (root) => {
+				const pi = await root.get(Workspace, { workspace: await things.pi({}, root) });
+				await withTicks(pi, "move")?.archiveWorkspace({ workspace: session, archived }, root);
+			}, ctx);
+
+		/** What Pi last knew of the agents its sessions show, by the agent's id. */
+		const placed = async (ctx: Context) => {
+			const found = new Map<string, { readonly session: SessionId; readonly archived: boolean }>();
+			for (const session of await store.cloud({}, ctx)) {
+				const placement = await store.placement({ session }, ctx);
+				if (placement.connection === connection) {
+					found.set(agentOf(session, placement), { session, archived: placement.archived });
+				}
+			}
+			return found;
+		};
+
+		const look = async (ctx: Context) => {
+			const before = await placed(ctx);
+			const { url, token } = await address.read({}, ctx);
+			const agents = await workerApi(fetchImpl, url, token).agents();
+			const now = await placed(ctx);
+			for (const agent of agents) {
+				const known = now.get(agent.id);
+				const archived = agent.archivedAt !== undefined;
+				if (known === undefined) {
+					if (!isSession(agent) || agent.createdAt > Date.now() - NEW_MS) continue;
+					await start(await open(agent.id, agent.name, agent.model, ctx), ctx);
+				} else if (known.archived !== archived && before.get(agent.id)?.archived === known.archived) {
+					// Set first, so that `ArchiveSync` finds nothing to tell the agent.
+					const placement = await store.placement({ session: known.session }, ctx);
+					await store.set({ session: known.session, placement: { ...placement, archived } }, ctx);
+					const [state] = await things.archivedOf({ workspaces: [known.session] }, ctx);
+					if (state === undefined || state.archived === archived) continue;
+					try {
+						await archive(known.session, archived, ctx);
+					} catch (error) {
+						await store.set({ session: known.session, placement }, ctx);
+						throw error;
+					}
+				}
+			}
+			return null;
+		};
+
+		return {
+			open: ({ agent, name, model }, ctx) => inTurn(async () => ({ session: await open(agent, name, model, ctx) })),
+			look: (ctx) => inTurn(() => look(ctx)),
+		};
+	});
+
+	contribute(host, cloudPlugin.id("session-list-looks"), (self) => {
+		const connection = self.get(OneThing, { kind: ConnectionKind.name }).thing;
+		const ended = new AbortController();
+		const run = async () => {
+			while (!ended.signal.aborted) {
+				await pause(LOOK_MS, ended.signal);
+				if (ended.signal.aborted || connection.value === "") continue;
+				await runtime.value.host
+					.root(
+						async (ctx) =>
+							(await ctx.get(SessionList, { connection: connection.value as ConnectionId })).look(ctx),
+						withAbortSignal(ended.signal, BACKGROUND_CONTEXT),
+					)
+					.catch((error: unknown) => {
+						if (!ended.signal.aborted)
+							reportError("cloud-agents: could not match Pi's sessions to the agents", error);
+					});
+			}
+		};
+		const runtime = self.registry(ServerRuntime);
+		self.open(
+			async () => {
+				run().catch((error) => reportError("cloud-agents: the session list", error));
+				return null;
+			},
+			() => ended.abort(),
+		);
+	});
+}

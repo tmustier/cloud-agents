@@ -48,6 +48,7 @@ export const PlacementStore = cloudPlugin.local("placement-store", {
 	members: {
 		sessions: keyed(Placement),
 		cloud: method(obj({}), arr(SessionId)),
+		placement: method(obj({ session: SessionId }), Placement),
 		/** The session showing an agent, if there is one. */
 		showing: method(obj({ agent: str() }), obj({ session: union([SessionId, nul()]) })),
 		set: method(obj({ session: SessionId, placement: Placement })),
@@ -68,6 +69,7 @@ export function servePlacements(host: FacetHost<PiRoamPrincipal>): void {
 				}
 				return found;
 			},
+			placement: async ({ session }, ctx) => (await sessions.get(session, ctx)) ?? HERE,
 			showing: async ({ agent }, ctx) => {
 				// A session's own agent has its id.
 				if ((await sessions.get(agent, ctx))?.at === "cloud") return { session: agent as SessionId };

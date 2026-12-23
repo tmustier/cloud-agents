@@ -78,3 +78,7 @@ export function withLive(
 			: agent,
 	);
 }
+
+/** Whether Pi shows an agent as a session of its own. */
+export const isSession = ({ archivedAt, target }: AgentRow): boolean =>
+	archivedAt === undefined && target?.startsWith("runner:") !== true;

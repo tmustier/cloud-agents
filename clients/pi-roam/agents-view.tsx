@@ -18,7 +18,7 @@ import { useCallback, useMemo, useState } from "react";
 import { AgentChat } from "./agent-chat.tsx";
 import { AgentList } from "./agent-list.tsx";
 import { AgentSession } from "./agent-session.tsx";
-import { ancestorsOf, withLive } from "./agent-tree.ts";
+import { ancestorsOf, isSession, withLive } from "./agent-tree.ts";
 import styles from "./agents-view.module.css";
 import type { AgentRow, ConnectionKind, Screen } from "./contract.ts";
 import { useFreshList } from "./fresh-list.ts";
@@ -157,7 +157,6 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 				id={screen.id}
 				agent={shown}
 				made={screen.id === started?.agent ? started.session : undefined}
-				workspace={workspace}
 				onBack={onBack}
 				onOpen={(id) => route.go({ kind: "agent", id })}
 			/>
@@ -210,9 +209,6 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 }
 
 /** An archived agent is only read, and one on a machine of the person's own has no sandbox for a Pi session. */
-const isSession = ({ archivedAt, target }: AgentRow): boolean =>
-	archivedAt === undefined && target?.startsWith("runner:") !== true;
-
 function Setup({ held }: { readonly held: Held }) {
 	const { t } = useMessages(messages);
 	const { url, hasToken, error } = held.data;

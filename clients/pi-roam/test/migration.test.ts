@@ -69,7 +69,9 @@ const oldServer = defineFacet((host) => {
 					);
 					return null;
 				},
-				session: async () => ({ session: null }),
+				session: async () => {
+					throw new Error("not in this test");
+				},
 				start: async () => "",
 				startIn: async () => "",
 				repositories: async () => [],

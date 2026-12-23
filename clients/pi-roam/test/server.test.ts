@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, type SessionId, sessionOf, until } from "@earendil-works/pi-roam/v1";
+import { Things } from "@earendil-works/pi-roam/v1/server";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { ArchiveSync } from "../cloud-archive.ts";
 import { SessionPlacement } from "../cloud-sessions.ts";
@@ -11,6 +12,7 @@ import { AgentFeed, ConnectionKind } from "../contract.ts";
 import { PlacementStore } from "../placements.ts";
 import { cloudPlugin } from "../plugin.ts";
 import { connectionServer } from "../server.ts";
+import { SessionList } from "../session-list.ts";
 import { relay } from "../socket-relay.ts";
 import { IDLE, type TimelineEvent } from "../timeline.ts";
 
@@ -296,6 +298,40 @@ it("archives and restores a cloud session's agent with the session, stopping one
 		await k.things.setArchived({ parent: k.pi, workspace, archived: false }, ctx);
 		await settled(false);
 		assert.deepEqual(posts(), [`${path}/restore`]);
+	}, context);
+});
+
+it("archives and restores a session whose agent was archived or restored elsewhere, telling the agent nothing", async () => {
+	const { connection } = await as("admin");
+	const workspace = await k.workspace("01a29e82-ee51-77d1-a846-da127078d74d" as SessionId);
+	const session = sessionOf(workspace);
+	await k.role(workspace, workspace, { kind: "agent", session }, "editor");
+	const ann = await k.person("Ann");
+	await k.role(k.pi, connection, { kind: "person", person: ann.person }, "admin");
+	await k.holding(ann, k.pi, connection, (ref, ctx) =>
+		ref.configure!({ url: "https://worker.example", token: "secret-token" }, ctx),
+	);
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PlacementStore, {});
+		await store.set({ session, placement: { at: "cloud", connection, agent: "a1", archived: false } }, ctx);
+		await ctx.get(ArchiveSync, { session });
+		const list = await ctx.get(SessionList, { connection });
+		const things = await ctx.get(Things, {});
+		const archived = async () => (await things.archivedOf({ workspaces: [workspace] }, ctx))[0]?.archived;
+		worker.calls = [];
+		worker.agents = [{ ...agent("a1", 1), archivedAt: 5 }];
+		await list.look(ctx);
+		assert.equal(await archived(), true);
+		worker.agents = [agent("a1", 1)];
+		await list.look(ctx);
+		assert.equal(await archived(), false);
+		await k.things.setArchived({ parent: k.pi, workspace, archived: true }, ctx);
+		await list.look(ctx);
+		assert.equal(await archived(), true);
+		assert.deepEqual(
+			worker.calls.filter((call) => call.startsWith("POST")).filter((call) => !call.endsWith("/a1/archive")),
+			[],
+		);
 	}, context);
 });
 

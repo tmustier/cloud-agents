@@ -1,3 +1,14 @@
+## [0.17.0]
+
+### Changed
+
+- Pi's own session list shows every cloud agent in use, wherever it was started, not only those opened in Pi before.
+
+### Fixed
+
+- An agent archived or restored on the web page, in the CLI or in Slack is archived or restored in Pi too, within a
+  minute.
+
 ## [0.16.0]
 
 ### Added

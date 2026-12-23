@@ -20,8 +20,9 @@ import { SessionPlacement, serveCloudSessions } from "./cloud-sessions.ts";
 import { apiOf, piVault, TokenRef, type TokenVault, Url } from "./connection.ts";
 import { AgentRow, ApprovalRow, CloudMachine, ConnectionKind } from "./contract.ts";
 import { serveAgentFeed } from "./feed.ts";
-import { agentOf, PlacementStore } from "./placements.ts";
+import { agentOf } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
+import { SessionList, serveSessionList } from "./session-list.ts";
 import { desktopPath, serveSockets, terminalPath } from "./socket-relay.ts";
 import { serveWorkerAddress } from "./worker-address.ts";
 import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
@@ -56,6 +57,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 		serveWorkerAddress(host, vault);
 		serveSockets(host);
 		serveCloudSessions(host, fetchImpl);
+		serveSessionList(host, fetchImpl);
 		serveCloudRepositories(host);
 		thingServer(host, CloudMachine, {
 			implement: ({ thing, self }) => ({ status: machineStatus(self, thing) }),
@@ -113,7 +115,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					approvals: () => self.derive([snapshot.value], ([s]) => s.approvals),
 					refreshedAt: () => self.derive([snapshot.value], ([s]) => s.refreshedAt),
 					refresh: (ctx) => refresh(ctx),
-					session: async ({ agent }, ctx) => (await ctx.get(PlacementStore, {})).showing({ agent }, ctx),
+					session: async (args, ctx) => (await ctx.get(SessionList, { connection: thing })).open(args, ctx),
 					start: async (input, ctx) => {
 						const id = await withApi(ctx, (api) => api.start(input));
 						await refresh(ctx);

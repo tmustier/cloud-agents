@@ -21,6 +21,7 @@ import { callerKey, Gives, ServerRuntime } from "@earendil-works/pi-roam/v1/serv
 import { trimmed } from "./chat-model.ts";
 import { apiOf, TokenRef, type TokenVault, Url } from "./connection.ts";
 import { AgentChanges, AgentFeed, AgentTimeline, ConnectionId, ConnectionKind, Entry, EntryPage } from "./contract.ts";
+import { pause } from "./pause.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { applyTimelineEvent, readTimelineEvents, type Timeline } from "./timeline.ts";
 import type { FetchLike } from "./worker-api.ts";
@@ -175,15 +176,3 @@ const reader: Admit<typeof AgentFeed, PiRoamPrincipal> = ({ workspace, connectio
 		return answer?.kind === ConnectionKind.name && answer.ticks.includes("read") ? OPEN : CLOSED;
 	});
 };
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-	return new Promise((resolve) => {
-		const done = () => {
-			clearTimeout(timer);
-			signal.removeEventListener("abort", done);
-			resolve();
-		};
-		const timer = setTimeout(done, ms);
-		signal.addEventListener("abort", done);
-	});
-}
