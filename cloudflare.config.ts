@@ -46,7 +46,7 @@ export default defineConfig({
     // Cloudflare turns this address off once there is a custom domain; Pi, the CLI and runners use it.
     workersDev: true,
     domains,
-    observability: { enabled: true },
+    observability: { enabled: true, issues: { enabled: true } },
     env: {
       OWNER: bindings.text(owner),
       API_TOKEN: bindings.secret(),
