@@ -159,7 +159,7 @@ function Status({ node }: { node: AgentNode }) {
       return <span className="failed">failed</span>;
     case "watching":
       return (
-        <span className="watching" role="img" aria-label="waiting for news from GitHub">
+        <span className="watching" role="img" aria-label="watching for news">
           <VisibilityIcon />
         </span>
       );

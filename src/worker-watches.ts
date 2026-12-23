@@ -1,0 +1,56 @@
+import { workerIssuesUrl } from "./worker-watch";
+import type { WorkerIssue } from "./worker-watch";
+
+/** Who is woken when a Worker of the owner's Cloudflare account fails. */
+export class WorkerWatches {
+  readonly #sql: SqlStorage;
+  readonly #hear: (agentId: string, id: string, text: string) => Promise<void>;
+
+  constructor(sql: SqlStorage, hear: (agentId: string, id: string, text: string) => Promise<void>) {
+    this.#sql = sql;
+    this.#hear = hear;
+    sql.exec(`CREATE TABLE IF NOT EXISTS worker_watches (
+      agent_id TEXT NOT NULL, worker TEXT NOT NULL, PRIMARY KEY (agent_id, worker))`);
+  }
+
+  add(agentId: string, worker: string): void {
+    this.#sql.exec(
+      "INSERT OR IGNORE INTO worker_watches (agent_id, worker) VALUES (?, ?)",
+      agentId,
+      worker,
+    );
+  }
+
+  all(): Array<{ agentId: string; worker: string; url: string }> {
+    return this.#sql
+      .exec<{ agent_id: string; worker: string }>("SELECT * FROM worker_watches ORDER BY rowid")
+      .toArray()
+      .map(({ agent_id: agentId, worker }) => ({ agentId, worker, url: workerIssuesUrl(worker) }));
+  }
+
+  /** Ends the agent's watch of `url`, or all of them. */
+  remove(agentId: string, url?: string): Array<{ url: string }> {
+    const ended = this.all().filter(
+      (watch) => watch.agentId === agentId && (url === undefined || watch.url === url),
+    );
+    for (const { worker } of ended) {
+      this.#sql.exec(
+        "DELETE FROM worker_watches WHERE agent_id = ? AND worker = ?",
+        agentId,
+        worker,
+      );
+    }
+    return ended;
+  }
+
+  async tell({ id, workers, text }: WorkerIssue): Promise<void> {
+    const agents = new Set(
+      this.all()
+        .filter(({ worker }) => workers.includes(worker))
+        .map(({ agentId }) => agentId),
+    );
+    for (const agentId of agents) {
+      await this.#hear(agentId, `cloudflare:${id}`, text);
+    }
+  }
+}

@@ -12,6 +12,8 @@ import type { CatalogTool } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential } from "./parse";
 import { GitHubWatches } from "./github-watches";
+import type { WorkerIssue } from "./worker-watch";
+import { WorkerWatches } from "./worker-watches";
 import type { Watch } from "./github-watches";
 import type { Schedule } from "./schedule";
 import type { GitHubNews, WatchTarget } from "./github-watch";
@@ -90,6 +92,7 @@ export class Control extends DurableObject<Env> {
   readonly connectors: Connectors;
   readonly lifecycle: Lifecycle<Env>;
   readonly #watches: GitHubWatches;
+  readonly #workerWatches: WorkerWatches;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -102,7 +105,10 @@ export class Control extends DurableObject<Env> {
       ctx.storage.sql,
       () => this.secret(this.#owner(), "github"),
       () => `${env.WORKER_ORIGIN}/github/events/${encodeURIComponent(this.#owner())}`,
-      (agentId, id, text) => exports.Agent.getByName(agentId).hear(id, text),
+      (agentId, id, text) => exports.Agent.getByName(agentId).hear("GitHub", id, text),
+    );
+    this.#workerWatches = new WorkerWatches(ctx.storage.sql, (agentId, id, text) =>
+      exports.Agent.getByName(agentId).hear("Cloudflare", id, text),
     );
     this.connectors.mcp.configureOAuthCallback({
       customHandler: (result) =>
@@ -856,6 +862,9 @@ export class Control extends DurableObject<Env> {
   /** Newest first; archived agents only when asked for. */
   listAgents(owner: string, includeArchived = false): Array<AgentRecord> {
     const watched = this.#watches.addresses();
+    for (const { agentId, url } of this.#workerWatches.all()) {
+      watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
+    }
     return this.ctx.storage.sql
       .exec<AgentSqlRow>(
         "SELECT * FROM agents WHERE owner = ? AND (? OR archived_at IS NULL) ORDER BY created_at DESC",
@@ -1107,8 +1116,40 @@ export class Control extends DurableObject<Env> {
     return this.#watches.list(agentId);
   }
 
+  /** Starts a watch of a Worker; false when no alerts can arrive. */
+  watchWorker(agentId: string, worker: string): boolean {
+    if (this.cloudflareAlertsSecret() === undefined) {
+      return false;
+    }
+    this.#workerWatches.add(agentId, worker);
+    return true;
+  }
+
+  workerWatches(agentId: string): Array<{ url: string }> {
+    return this.#workerWatches.all().filter((watch) => watch.agentId === agentId);
+  }
+
+  unwatchWorkers(agentId: string, url?: string): Array<{ url: string }> {
+    return this.#workerWatches.remove(agentId, url);
+  }
+
+  /** What Cloudflare sends with its alerts, once the owner has set them up. */
+  cloudflareAlertsSecret(): string | undefined {
+    return this.secret(this.#owner(), "cloudflare-alerts");
+  }
+
+  workerFailed(issue: WorkerIssue): Promise<void> {
+    return this.#workerWatches.tell(issue);
+  }
+
   unwatchGitHub(agentId: string, url?: string): Promise<Array<Watch>> {
     return this.#watches.remove(agentId, url);
+  }
+
+  /** Ends the agent's watch of `url`, wherever it is, or all of them. */
+  async unwatch(agentId: string, url?: string): Promise<number> {
+    const workers = this.unwatchWorkers(agentId, url);
+    return workers.length + (await this.unwatchGitHub(agentId, url)).length;
   }
 
   gitHubHook(hookId: number): { repo: string; secret: string } | undefined {

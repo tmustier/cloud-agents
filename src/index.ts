@@ -6,6 +6,7 @@ import { controlNameForOwner, extractBearerToken, timingSafeEqualStrings } from 
 import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
+import { answerCloudflare } from "./cloudflare-events";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
@@ -69,6 +70,10 @@ export default {
         controlForOwner(decodeURIComponent(gitHubOwner), env.OWNER),
         ctx,
       );
+    }
+    const alertsOwner = /^\/cloudflare\/events\/([^/]+)$/.exec(url.pathname)?.[1];
+    if (alertsOwner !== undefined && request.method === "POST") {
+      return answerCloudflare(request, controlForOwner(decodeURIComponent(alertsOwner), env.OWNER));
     }
     if (url.pathname === "/slack/interactions" && request.method === "POST") {
       return handleSlackInteractions(request, env, ctx);
@@ -622,12 +627,12 @@ async function answerApi(
       }
       if (action === "watches" && parts.length === 3) {
         if (request.method === "GET") {
-          return json(await control.gitHubWatches(id));
+          return json([...(await control.gitHubWatches(id)), ...(await control.workerWatches(id))]);
         }
         if (request.method === "POST") {
           const { stop } = await readOptionalJsonObject(request);
           return typeof stop === "string"
-            ? json({ stopped: (await control.unwatchGitHub(id, stop)).length })
+            ? json({ stopped: await control.unwatch(id, stop) })
             : json({ error: "stop is required: the url of a watch" }, 400);
         }
       }
@@ -662,7 +667,7 @@ async function answerApi(
       if (request.method === "POST" && action === "archive") {
         const result = await control.archiveAgentTree(owner, id);
         for (const archived of result.archived) {
-          await control.unwatchGitHub(archived);
+          await control.unwatch(archived);
           if ((await control.agent(owner, archived))?.schedules !== undefined) {
             await exports.Agent.getByName(archived).unschedule();
           }

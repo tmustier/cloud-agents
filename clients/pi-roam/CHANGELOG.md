@@ -1,3 +1,9 @@
+## [0.15.0]
+
+### Added
+
+- The Cloudflare Workers an agent watches for failures, beside what it watches on GitHub.
+
 ## [0.14.0]
 
 ### Added
