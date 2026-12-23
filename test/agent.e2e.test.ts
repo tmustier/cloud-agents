@@ -887,6 +887,51 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(blockedHit).toBeDefined();
   });
 
+  it("runs a job in its own container, with its credentials and hosts only", async () => {
+    const spec = {
+      command: [
+        "git ls-remote https://github.com/tmustier/cloud-agents.git HEAD | grep -q HEAD && echo own-repo-ok",
+        "! git ls-remote https://github.com/tmustier/how-i-ai.git HEAD 2>/dev/null && echo other-repo-refused",
+        "! curl -fsS https://example.com >/dev/null 2>&1 && echo other-host-refused",
+        "! env -u JOB_COMMAND env | grep -qE 'gh[opsu]_|github_pat_' && echo no-token",
+        "exit 3",
+      ].join("\n"),
+      schedule: { everyMinutes: 10_000 },
+      size: { vcpu: 1, memoryMib: 1024, diskMb: 2000 },
+      maxMinutes: 5,
+      maxHoursPerMonth: 1,
+      allowedDomains: ["github.com"],
+      credentials: [
+        {
+          host: "github.com",
+          pathPrefix: "/tmustier/cloud-agents.git/",
+          auth: "basic-token",
+          credential: "github",
+        },
+      ],
+    };
+    expect((await api("PUT", "/jobs/bad", { ...spec, maxMinutes: 0 })).status).toBe(400);
+    expect((await api("PUT", "/jobs/probe", spec)).status).toBe(200);
+    expect((await api("POST", "/jobs/probe/run")).status).toBe(200);
+    expect((await api("POST", "/jobs/probe/run")).status).toBe(409);
+    const last = await vi.waitUntil(
+      async () => {
+        const { json } = await api("GET", "/jobs/probe");
+        return isJsonObject(json) && Array.isArray(json["runs"]) ? json["runs"][0] : undefined;
+      },
+      { timeout: 240_000, interval: 5000 },
+    );
+    expect(last).toMatchObject({ outcome: "failed", exitCode: 3 });
+    const log = await fetch(`${workerUrl}/jobs/probe/log`, {
+      headers: { authorization: `Bearer ${apiToken}` },
+    });
+    expect(await log.text()).toBe(
+      "own-repo-ok\nother-repo-refused\nother-host-refused\nno-token\n",
+    );
+    expect((await api("DELETE", "/jobs/probe")).status).toBe(200);
+    expect((await api("GET", "/jobs/probe")).status).toBe(404);
+  });
+
   it("isolates multi-user tenants and revokes user tokens cleanly", async () => {
     const me = await api("GET", "/whoami");
     expect(me.status).toBe(200);

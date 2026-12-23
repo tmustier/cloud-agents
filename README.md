@@ -20,6 +20,7 @@ Durable Pi agents on Cloudflare. Start as many as you like from the command line
 - **Skills** (`container/skills.json`, `src/skills.ts`). `scripts/prepare-skills.mjs` fetches the pinned skills at deploy, adds the ones written for cloud agents (`container/own-skills`), the image has them in `/opt/skills` with the programs they use, and every sandbox agent is told their names and descriptions (`src/skills.json`, written by the same script). To update or add one, change the pins and deploy.
 - **Desktop** (`container/desktop/`, `Sandbox.openDesktop`). A sandbox starts a [labwc](https://labwc.github.io) desktop with Chrome the first time its agent or a viewer needs one. The agent drives Chrome with `agent-browser`. A viewer watches and takes over through [Waymote](https://github.com/rockorager/waymote), whose `stream` and `control` WebSockets are `GET /agents/:id/desktop/{stream,control}`. A web page's requests to GitHub never get the owner's credentials (`isFromBrowser`).
 - **Knowledge base** (`container/kb`, `scripts/publish-kb.sh`, `scripts/install-kb-publisher.sh`). A snapshot of the searchable part of a knowledge base repository (`KB_REPO_DIR`) sits in R2. Each sandbox streams it in when it starts, with no network or credential inside the sandbox, so `kb find` and `kb show` work in bash. `publish-kb.sh` checks `origin/main` and uploads only when the revision advances; `install-kb-publisher.sh` installs an hourly macOS LaunchAgent (`<LAUNCHD_LABEL_PREFIX>.cloud-agents-publish-kb`) to keep it current automatically. Images and recordings (`kb media`) are not included.
+- **Scheduled jobs** (`src/job.ts`, `src/job-egress.ts`). Scripts that run on a schedule in their own containers, within time and monthly limits. See [Scheduled jobs](#scheduled-jobs).
 - **Owners from the start.** Every agent, credential, file, egress log, approval and runner is isolated inside its owner's `Control` DO (`control` for the primary owner, `owner:<id>` for team members). Add users with `cloud-agents users add` and issue per-user tokens with `cloud-agents tokens create`.
 
 ## Use it
@@ -106,6 +107,24 @@ cloud-agents start --target runner:mac --wait "Check git status across ~/project
 cloud-agents start --allow-domain github.com --allow-domain api.github.com --wait "Check GitHub access"
 cloud-agents egress                               # inspect allowed/blocked sandbox egress
 ```
+
+## Scheduled jobs
+
+A job runs a command on a schedule in a fresh container of its own (`src/job.ts`, image in `container-jobs/`). No agent is involved, though a script may call a model through Pi, which the image has. Use one for work that is a script, and an agent for work that needs judgement.
+
+```sh
+cloud-agents jobs                           # last run, next run and hours this month
+cloud-agents jobs push jobs.json            # create or update the jobs in a file: { "<name>": { ... } }
+cloud-agents jobs run <name>                # run now, also when it is off
+cloud-agents jobs log <name> [runId]
+cloud-agents jobs show <name>
+```
+
+`src/job-spec.ts` describes the settings. A job is off until `enabled` is true. It must have a limit for one run (`maxMinutes`) and for a month (`maxHoursPerMonth`), which bound what it can cost. Runs of one job never overlap. A run that Cloudflare cuts short is tried again once, so a command must be safe to repeat.
+
+The container reaches only `allowedDomains`. For hosts in `credentials`, `JobEgress` (`src/job-egress.ts`) adds the credential on the way out and refuses other paths, so the container never holds it. An `s3` credential is stored as `<access key id>:<secret>`; give the job's S3 client any placeholder key. `cloud-agents creds push <name> --from <file>` stores one. A `chatgpt` credential is a ChatGPT sign-in made for the cloud (`pi-ai login openai-codex`, then `cloud-agents creds push openai-codex`); do not copy one from another machine, because renewing it in one place signs the other out. Pi in the container needs a placeholder token that names any account.
+
+A failed run logs a `job_failed` event and shows in `cloud-agents jobs`. Nothing sends a message.
 
 ## Changes
 

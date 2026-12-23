@@ -42,14 +42,7 @@ if [ "$force" -eq 0 ] && [ -f "$state_file" ] && [ "$(cat "$state_file")" = "$fu
   exit 0
 fi
 
-# Raw originals that items read from (`original_path`), wherever they live; kb opens them when it indexes.
-git -C "$store" grep -h -o '"original_path": *"[^"]*"' origin/main -- works x \
-  | sed -E 's/.*"original_path": *"([^"]*)"/\1/' | grep -v '^works/\|^x/' | sort -u > "$out/originals"
-kb_name="$(basename "$(git -C "$store" remote get-url origin)" .git)"
-git -C "$store" archive --format=tar \
-  --add-virtual-file="REVISION:$kb_name $short_rev, published $(date -u +%Y-%m-%dT%H:%M:%SZ)
-" origin/main x works scripts collections ':(glob)raw/x-inbox/*/folder-membership.json' $(cat "$out/originals") \
-  | zstd -q -T0 -12 -o "$out/kb-store.tar.zst"
+"$(dirname "$0")/../container-jobs/pack-kb" "$store" "$out/kb-store.tar.zst"
 
 cd "$(dirname "$0")/.."
 attempt=1

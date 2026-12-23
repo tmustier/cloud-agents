@@ -1,0 +1,434 @@
+import { DurableObject, exports } from "cloudflare:workers";
+import { formatError } from "./parse";
+import { monthOf, nextRun } from "./job-spec";
+import type { JobSpec } from "./job-spec";
+import { KB_OBJECT } from "./sandbox";
+
+export type JobOutcome = "done" | "failed" | "timed out" | "stopped" | "lost" | "over budget";
+
+export type JobRun = {
+  id: string;
+  startedAt: number;
+  endedAt: number;
+  outcome: JobOutcome;
+  exitCode?: number;
+  /** The end of its log. */
+  tail: string;
+};
+
+export type JobStatus = {
+  spec: JobSpec;
+  running?: { id: string; startedAt: number };
+  nextRunAt?: number;
+  hoursThisMonth: number;
+  runs: Array<JobRun>;
+};
+
+type ActiveRun = { id: string; startedAt: number; spec: JobSpec };
+
+// agent-default (not a user rule): 2026-12-23 — how often a running job is looked at.
+const POLL_MS = 60_000;
+// agent-default (not a user rule): 2026-12-23 — how long the container outlives this object's last look at it.
+const INACTIVITY_MS = 30 * 60_000;
+// agent-default (not a user rule): 2026-12-23 — for the container to start, and for its results to be fetched.
+const GRACE_MS = 15 * 60_000;
+// agent-default (not a user rule): 2026-12-23 — a run whose container Cloudflare stopped is tried again once, this soon.
+const RETRY_LOST_MS = 5 * 60_000;
+// agent-default (not a user rule): 2026-12-23 — runs kept, with their logs.
+const KEPT_RUNS = 200;
+const TAIL_BYTES = 4000;
+const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
+
+type RunRow = {
+  id: string;
+  started_at: number;
+  ended_at: number;
+  outcome: JobOutcome;
+  exit_code: number | null;
+  tail: string;
+};
+
+/** One owner's scheduled job: runs a command in a fresh container when it is due, never two at once. */
+export class Job extends DurableObject<Env> {
+  #watched: string | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    const { container } = ctx;
+    if (container?.running === true) {
+      void ctx.blockConcurrencyWhile(() => container.setInactivityTimeout(INACTIVITY_MS));
+    }
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS runs (
+      id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, outcome TEXT NOT NULL,
+      exit_code INTEGER, tail TEXT NOT NULL)`);
+  }
+
+  async configure(owner: string, spec: JobSpec): Promise<JobStatus> {
+    this.ctx.storage.kv.put("owner", owner);
+    this.ctx.storage.kv.put("spec", spec);
+    if (spec.enabled) {
+      this.ctx.storage.kv.put("nextRunAt", nextRun(spec.schedule, Date.now()));
+    } else {
+      this.ctx.storage.kv.delete("nextRunAt");
+    }
+    await this.#setAlarm();
+    return this.#status(spec);
+  }
+
+  status(): JobStatus | undefined {
+    const spec = this.#spec();
+    return spec === undefined ? undefined : this.#status(spec);
+  }
+
+  /** Starts a run now, also of a job that is not enabled. */
+  async runNow(): Promise<{ id?: string; error?: string }> {
+    const spec = this.#spec();
+    if (spec === undefined) {
+      return { error: "no such job" };
+    }
+    if (this.#active() !== undefined) {
+      return { error: "already running" };
+    }
+    // Set first, so a run that fails to start is still looked at.
+    await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
+    const id = await this.#begin(spec);
+    await this.#setAlarm();
+    return id === undefined ? { error: "this month's hours are used up" } : { id };
+  }
+
+  async stopRun(): Promise<boolean> {
+    const run = this.#active();
+    if (run === undefined) {
+      return false;
+    }
+    await this.#finish(run, "stopped");
+    await this.#setAlarm();
+    return true;
+  }
+
+  async remove(): Promise<void> {
+    await this.stopRun();
+    await this.ctx.storage.deleteAlarm();
+    for (const { id } of this.ctx.storage.sql
+      .exec<{ id: string }>("SELECT id FROM runs")
+      .toArray()) {
+      await this.env.FILES.delete(this.#logKey(id));
+    }
+    this.ctx.storage.sql.exec("DELETE FROM runs");
+    for (const key of ["spec", "nextRunAt", "owner"]) {
+      this.ctx.storage.kv.delete(key);
+    }
+  }
+
+  /** A run's whole log: from its container while it runs, from R2 afterwards. */
+  async log(runId?: string): Promise<Response | undefined> {
+    const run = this.#active();
+    if (run !== undefined && (runId === undefined || runId === run.id)) {
+      const proc = await this.#container().exec(["sh", "-c", "cat /run/job/log 2>/dev/null"]);
+      return new Response(proc.stdout);
+    }
+    const id = runId ?? this.#runs()[0]?.id;
+    const object = id === undefined ? null : await this.env.FILES.get(this.#logKey(id));
+    return object === null ? undefined : new Response(object.body);
+  }
+
+  override async alarm(): Promise<void> {
+    // Cloudflare gives up on an alarm that keeps failing, which would end the schedule.
+    await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
+    try {
+      const run = this.#active();
+      const spec = this.#spec();
+      const due = this.ctx.storage.kv.get<number>("nextRunAt");
+      if (run !== undefined) {
+        await this.#check(run);
+      } else if (spec !== undefined && due !== undefined && due <= Date.now()) {
+        this.ctx.storage.kv.put("nextRunAt", nextRun(spec.schedule, Date.now()));
+        await this.#begin(spec);
+      }
+    } catch (error) {
+      this.#report("job_check_failed", { error: formatError(error) });
+      return;
+    }
+    await this.#setAlarm();
+  }
+
+  async #begin(spec: JobSpec): Promise<string | undefined> {
+    const id = new Date().toISOString().replaceAll(/[:.]/g, "-");
+    const now = Date.now();
+    if (this.#hours(monthOf(now)) >= spec.maxHoursPerMonth) {
+      this.#record({ id, startedAt: now, endedAt: now, outcome: "over budget", tail: "" });
+      return undefined;
+    }
+    this.ctx.storage.kv.put("active", { id, startedAt: now, spec } satisfies ActiveRun);
+    const container = this.#container();
+    if (container.running) {
+      await container.destroy("left over from an earlier run");
+    }
+    const egress = exports.JobEgress({
+      props: {
+        owner: this.#owner(),
+        job: spec.name,
+        allowedDomains: spec.allowedDomains,
+        credentials: spec.credentials,
+      },
+    });
+    await container.interceptAllOutboundHttp(egress);
+    await container.interceptOutboundHttps("*", egress);
+    const image = container.images["jobs"];
+    if (image === undefined) {
+      throw new Error("The jobs image is not bound");
+    }
+    container.start({
+      image,
+      instance: spec.size,
+      // Only what the interceptors above pass on.
+      enableInternet: false,
+      entrypoint: ["/usr/local/bin/run-job"],
+      env: {
+        HOME: "/root",
+        LANG: "C.UTF-8",
+        PYTHONUNBUFFERED: "1",
+        GIT_TERMINAL_PROMPT: "0",
+        SSL_CERT_FILE: CA_BUNDLE,
+        REQUESTS_CA_BUNDLE: CA_BUNDLE,
+        AWS_CA_BUNDLE: CA_BUNDLE,
+        ...spec.env,
+        JOB_COMMAND: spec.command,
+        JOB_SECONDS: String(spec.maxMinutes * 60),
+      },
+    });
+    await container.setInactivityTimeout(INACTIVITY_MS);
+    this.#watch(id);
+    this.#report("job_started", { run: id });
+    return id;
+  }
+
+  /** Notes why the container stops. Watching also keeps this object, and so the container, from being let go. */
+  #watch(id: string): void {
+    if (this.#watched === id) {
+      return;
+    }
+    this.#watched = id;
+    this.ctx.waitUntil(
+      this.#container()
+        .monitor()
+        .then(
+          () => "the container exited",
+          (error: unknown) => formatError(error),
+        )
+        .then((reason) => {
+          this.#watched = undefined;
+          if (this.#active()?.id === id) {
+            this.ctx.storage.kv.put("stopped", { id, reason });
+            this.#report("job_container_stopped", { run: id, reason });
+          }
+        }),
+    );
+  }
+
+  async #check(run: ActiveRun): Promise<void> {
+    const container = this.#container();
+    if (!container.running) {
+      const lostBefore = this.#runs()[0]?.outcome === "lost";
+      await this.#finish(run, "lost");
+      if (!lostBefore && this.#spec()?.enabled === true) {
+        this.ctx.storage.kv.put("nextRunAt", Date.now() + RETRY_LOST_MS);
+      }
+      return;
+    }
+    if (Date.now() > run.startedAt + run.spec.maxMinutes * 60_000 + GRACE_MS) {
+      await this.#finish(run, "timed out");
+      return;
+    }
+    await container.setInactivityTimeout(INACTIVITY_MS);
+    this.#watch(run.id);
+    const exit = await this.#read(["sh", "-c", "cat /run/job/exit 2>/dev/null || true"]);
+    if (exit.trim() === "") {
+      return;
+    }
+    const exitCode = Number(exit.trim());
+    if (exitCode === 0 && run.spec.knowledgeBase !== undefined) {
+      await this.#publishKnowledgeBase(run.spec.knowledgeBase);
+    }
+    const outcome =
+      exitCode === 0 ? "done" : exitCode === 124 || exitCode === 137 ? "timed out" : "failed";
+    await this.#finish(run, outcome, exitCode);
+  }
+
+  async #publishKnowledgeBase(path: string): Promise<void> {
+    await this.#store(path, (body) => this.env.KB.put(KB_OBJECT, body));
+  }
+
+  async #finish(run: ActiveRun, outcome: JobOutcome, exitCode?: number): Promise<void> {
+    const container = this.#container();
+    const stopped = this.ctx.storage.kv.get<{ id: string; reason: string }>("stopped");
+    let tail = outcome === "lost" && stopped?.id === run.id ? stopped.reason : "";
+    if (container.running) {
+      try {
+        const log = "/run/job/log";
+        tail = await this.#read(["sh", "-c", `tail -c ${TAIL_BYTES} ${log} 2>/dev/null || true`]);
+        await this.#store(log, (body) => this.env.FILES.put(this.#logKey(run.id), body));
+      } catch (error) {
+        this.#report("job_log_failed", { run: run.id, error: formatError(error) });
+      }
+      await container.destroy(`run ${outcome}`);
+    }
+    const ended: JobRun = {
+      id: run.id,
+      startedAt: run.startedAt,
+      endedAt: Date.now(),
+      outcome,
+      tail,
+    };
+    if (exitCode !== undefined) {
+      ended.exitCode = exitCode;
+    }
+    this.#record(ended);
+    this.ctx.storage.kv.delete("active");
+    await this.#prune();
+  }
+
+  #record(run: JobRun): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO runs (id, started_at, ended_at, outcome, exit_code, tail) VALUES (?, ?, ?, ?, ?, ?)",
+      run.id,
+      run.startedAt,
+      run.endedAt,
+      run.outcome,
+      run.exitCode ?? null,
+      run.tail,
+    );
+    this.#report(run.outcome === "done" ? "job_done" : "job_failed", {
+      run: run.id,
+      outcome: run.outcome,
+      seconds: Math.round((run.endedAt - run.startedAt) / 1000),
+    });
+  }
+
+  async #prune(): Promise<void> {
+    // A month of runs is always kept, as its hours count towards the limit.
+    const old = this.ctx.storage.sql
+      .exec<{ id: string }>(
+        "SELECT id FROM runs WHERE started_at < ? ORDER BY started_at DESC LIMIT -1 OFFSET ?",
+        Date.now() - 32 * 24 * 60 * 60_000,
+        KEPT_RUNS,
+      )
+      .toArray();
+    for (const { id } of old) {
+      await this.env.FILES.delete(this.#logKey(id));
+      this.ctx.storage.sql.exec("DELETE FROM runs WHERE id = ?", id);
+    }
+  }
+
+  /** Streams a file out of the container; R2 needs its length up front. */
+  async #store(
+    path: string,
+    put: (body: ReadableStream) => Promise<R2Object | null>,
+  ): Promise<void> {
+    const size = Number(await this.#read(["stat", "-c", "%s", path]));
+    if (!Number.isInteger(size) || size <= 0) {
+      throw new Error(`${path} is missing or empty`);
+    }
+    const proc = await this.#container().exec(["cat", path]);
+    if (proc.stdout === null) {
+      throw new Error("Container exec did not expose stdout");
+    }
+    await put(proc.stdout.pipeThrough(new FixedLengthStream(size)));
+  }
+
+  async #read(command: Array<string>): Promise<string> {
+    const proc = await this.#container().exec(command);
+    return new TextDecoder().decode((await proc.output()).stdout);
+  }
+
+  async #setAlarm(): Promise<void> {
+    const due = this.ctx.storage.kv.get<number>("nextRunAt");
+    if (this.#active() !== undefined) {
+      await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
+    } else if (due === undefined) {
+      await this.ctx.storage.deleteAlarm();
+    } else {
+      await this.ctx.storage.setAlarm(due);
+    }
+  }
+
+  #status(spec: JobSpec): JobStatus {
+    const status: JobStatus = {
+      spec,
+      hoursThisMonth: this.#hours(monthOf(Date.now())),
+      runs: this.#runs(),
+    };
+    const active = this.#active();
+    if (active !== undefined) {
+      status.running = { id: active.id, startedAt: active.startedAt };
+    }
+    const nextRunAt = this.ctx.storage.kv.get<number>("nextRunAt");
+    if (nextRunAt !== undefined) {
+      status.nextRunAt = nextRunAt;
+    }
+    return status;
+  }
+
+  #runs(): Array<JobRun> {
+    return this.ctx.storage.sql
+      .exec<RunRow>("SELECT * FROM runs ORDER BY started_at DESC LIMIT 20")
+      .toArray()
+      .map((row) => {
+        const run: JobRun = {
+          id: row.id,
+          startedAt: row.started_at,
+          endedAt: row.ended_at,
+          outcome: row.outcome,
+          tail: row.tail,
+        };
+        if (row.exit_code !== null) {
+          run.exitCode = row.exit_code;
+        }
+        return run;
+      });
+  }
+
+  #hours(month: string): number {
+    const { ms } = this.ctx.storage.sql
+      .exec<{ ms: number }>(
+        "SELECT COALESCE(SUM(ended_at - started_at), 0) AS ms FROM runs WHERE started_at >= ?",
+        Date.parse(`${month}-01T00:00:00Z`),
+      )
+      .one();
+    return ms / 3_600_000;
+  }
+
+  #report(event: string, details: Record<string, string | number>): void {
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(
+      JSON.stringify({ event, owner: this.#owner(), job: this.#spec()?.name, ...details }),
+    );
+  }
+
+  #logKey(runId: string): string {
+    return `jobs/${this.#owner()}/${this.#spec()?.name ?? "unknown"}/${runId}.log`;
+  }
+
+  #owner(): string {
+    const owner = this.ctx.storage.kv.get<string>("owner");
+    if (owner === undefined) {
+      throw new Error("This job is not configured");
+    }
+    return owner;
+  }
+
+  #spec(): JobSpec | undefined {
+    return this.ctx.storage.kv.get<JobSpec>("spec");
+  }
+
+  #active(): ActiveRun | undefined {
+    return this.ctx.storage.kv.get<ActiveRun>("active");
+  }
+
+  #container(): Container {
+    if (this.ctx.container === undefined) {
+      throw new Error("No container is configured for jobs");
+    }
+    return this.ctx.container;
+  }
+}

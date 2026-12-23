@@ -40,6 +40,9 @@ const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
 /** Hosts whose HTTPS the Worker intercepts to inject credentials without exposing tokens inside the sandbox. */
 export const CREDENTIAL_HOSTS: ReadonlyArray<string> = ["github.com", "api.github.com"];
 
+/** The knowledge base snapshot every new sandbox loads. */
+export { KB_OBJECT };
+
 export type EgressBinding = (init: { props: EgressProps }) => Fetcher;
 
 export type WorkspaceSnapshotRecord = {

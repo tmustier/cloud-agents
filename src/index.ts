@@ -6,6 +6,7 @@ import { controlNameForOwner, extractBearerToken, timingSafeEqualStrings } from 
 import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
+import { answerJobs } from "./jobs-api";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
 import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
@@ -27,6 +28,8 @@ export { Agent } from "./agent";
 export { Control } from "./control";
 export { Directory } from "./directory";
 export { Egress } from "./egress";
+export { Job } from "./job";
+export { JobEgress } from "./job-egress";
 export { Runner } from "./runner";
 
 const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -327,6 +330,9 @@ async function answerApi(
       const agentId = url.searchParams.get("agentId") ?? undefined;
       const limit = Number(url.searchParams.get("limit") ?? 100);
       return json(await control.listEgress(owner, agentId, Number.isFinite(limit) ? limit : 100));
+    }
+    if (parts[0] === "jobs") {
+      return await answerJobs(request, url, owner, control);
     }
     if (parts[0] === "runners") {
       if (request.method === "GET" && parts.length === 1) {

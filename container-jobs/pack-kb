@@ -1,0 +1,18 @@
+#!/bin/sh
+# pack-kb <clone> <file.tar.zst>: the searchable part of a knowledge base repository's origin/main, for sandboxes.
+# The clone is laid out the way the store's own `kb` command expects. Reads the Git objects only.
+set -eu
+store="$1"
+file="$2"
+originals="$(mktemp)"
+trap 'rm -f "$originals"' EXIT
+short_rev="$(git -C "$store" rev-parse --short origin/main)"
+
+# Raw originals that items read from (`original_path`), wherever they live; kb opens them when it indexes.
+git -C "$store" grep -h -o '"original_path": *"[^"]*"' origin/main -- works x \
+  | sed -E 's/.*"original_path": *"([^"]*)"/\1/' | grep -v '^works/\|^x/' | sort -u > "$originals"
+kb_name="$(basename "$(git -C "$store" remote get-url origin)" .git)"
+git -C "$store" archive --format=tar \
+  --add-virtual-file="REVISION:$kb_name $short_rev, published $(date -u +%Y-%m-%dT%H:%M:%SZ)
+" -o "$file.tar" origin/main x works scripts collections ':(glob)raw/x-inbox/*/folder-membership.json' $(cat "$originals")
+zstd -q -f --rm -T0 -12 "$file.tar" -o "$file"

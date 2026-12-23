@@ -25,9 +25,17 @@ const sandbox = defineContainer({
   },
 });
 
+const jobs = defineContainer({
+  name: `${workerName}-jobs`,
+  schedulingPolicy: "durable-object",
+  images: {
+    jobs: { dockerfile: "./container-jobs/Dockerfile" },
+  },
+});
+
 export default defineConfig({
   accountId,
-  containers: [sandbox],
+  containers: [sandbox, jobs],
   worker: {
     name: workerName,
     compatibilityDate: "2026-12-01",
@@ -53,6 +61,7 @@ export default defineConfig({
     exports: {
       Agent: exports.durableObject({ storage: "sqlite", container: sandbox }),
       Control: exports.durableObject({ storage: "sqlite" }),
+      Job: exports.durableObject({ storage: "sqlite", container: jobs }),
       Directory: exports.durableObject({ storage: "sqlite" }),
       Runner: exports.durableObject({ storage: "sqlite" }),
     },

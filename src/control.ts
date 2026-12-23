@@ -12,6 +12,7 @@ import type { CatalogTool } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential } from "./parse";
 import { collectDescendants, isAgentBusy } from "./protocol";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { modelProviders } from "./models";
 import type { FileRef, AgentFleetReport, AgentRecord, AgentRunState, FileRecord } from "./protocol";
 import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
@@ -156,6 +157,9 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(
         "CREATE INDEX IF NOT EXISTS idx_egress_owner_agent_ts ON egress_logs (owner, agent_id, ts DESC)",
       );
+      this.ctx.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS jobs (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)",
+      );
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS runners (
 				id TEXT PRIMARY KEY,
 				owner TEXT NOT NULL,
@@ -242,7 +246,8 @@ export class Control extends DurableObject<Env> {
   /** Returns the provider's credential, serialising OAuth refresh per (owner, provider). */
   async credential(owner: string, provider: string): Promise<Credential | undefined> {
     const models = createModels({ credentials: this.#store(owner) });
-    const known = modelProviders().find(({ id }) => id === provider);
+    // Scheduled jobs can use a ChatGPT sign-in; agents are not offered its models.
+    const known = [...modelProviders(), openaiCodexProvider()].find(({ id }) => id === provider);
     if (known !== undefined) {
       models.setProvider(known);
       await models.getAuth(provider);
@@ -257,6 +262,12 @@ export class Control extends DurableObject<Env> {
       return undefined;
     }
     return credential.type === "api_key" ? credential.key : credential.access;
+  }
+
+  /** The same, renewing a sign-in that has run out first. */
+  async renewedSecret(owner: string, provider: string): Promise<string | undefined> {
+    await this.credential(owner, provider);
+    return this.secret(owner, provider);
   }
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */
@@ -1051,6 +1062,25 @@ export class Control extends DurableObject<Env> {
       throw new Error(`Failed to save runner ${id}`);
     }
     return { runner: saved, token };
+  }
+
+  registerJob(name: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR IGNORE INTO jobs (name, created_at) VALUES (?, ?)",
+      name,
+      Date.now(),
+    );
+  }
+
+  removeJob(name: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM jobs WHERE name = ?", name);
+  }
+
+  jobNames(): Array<string> {
+    return this.ctx.storage.sql
+      .exec<{ name: string }>("SELECT name FROM jobs ORDER BY name")
+      .toArray()
+      .map(({ name }) => name);
   }
 
   getRunner(owner: string, id: string): RunnerRecord | undefined {

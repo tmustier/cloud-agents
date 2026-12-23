@@ -1,0 +1,63 @@
+import { exports } from "cloudflare:workers";
+import type { Control } from "./control";
+import { parseJobSpec } from "./job-spec";
+import { formatError } from "./parse";
+
+/** The `/jobs` part of the API, for one owner's scheduled jobs. */
+export async function answerJobs(
+  request: Request,
+  url: URL,
+  owner: string,
+  control: DurableObjectStub<Control>,
+): Promise<Response> {
+  const [, name, action] = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const { method } = request;
+  if (name === undefined) {
+    if (method !== "GET") {
+      return Response.json({ error: "not found" }, { status: 404 });
+    }
+    const statuses = await Promise.all(
+      (await control.jobNames()).map((known) => jobOf(owner, known).status()),
+    );
+    return Response.json(statuses.filter((status) => status !== undefined));
+  }
+  if (method === "PUT" && action === undefined) {
+    let spec;
+    try {
+      spec = parseJobSpec(name, await request.json());
+    } catch (error) {
+      return Response.json({ error: `${name}: ${formatError(error)}` }, { status: 400 });
+    }
+    await control.registerJob(name);
+    return Response.json(await jobOf(owner, name).configure(owner, spec));
+  }
+  if (!(await control.jobNames()).includes(name)) {
+    return Response.json({ error: "no such job" }, { status: 404 });
+  }
+  const job = jobOf(owner, name);
+  switch (`${method} ${action ?? ""}`) {
+    case "GET ":
+      return Response.json(await job.status());
+    case "DELETE ":
+      await job.remove();
+      await control.removeJob(name);
+      return Response.json({ deleted: name });
+    case "POST run": {
+      const started = await job.runNow();
+      return Response.json(started, { status: started.error === undefined ? 200 : 409 });
+    }
+    case "POST stop":
+      return Response.json({ stopped: await job.stopRun() });
+    case "GET log":
+      return (
+        (await job.log(url.searchParams.get("run") ?? undefined)) ??
+        Response.json({ error: "no log" }, { status: 404 })
+      );
+    default:
+      return Response.json({ error: "not found" }, { status: 404 });
+  }
+}
+
+function jobOf(owner: string, name: string) {
+  return exports.Job.getByName(`${owner}:${name}`);
+}

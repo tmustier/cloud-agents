@@ -77,6 +77,12 @@ const USAGE = `cloud-agents <command>
   runners revoke <id>           Revoke a runner and sever its connection
   runner start <id> [--token rnr_...] [--cwd dir]
                                 Run the outbound Mac/Rex runner daemon on this machine
+  jobs                          List scheduled jobs: their last run, next run and hours this month
+  jobs push <file.json>         Create or update the jobs in a file ({ "<name>": { ... } }); leaves others alone
+  jobs show <name>              A job's settings and its recent runs
+  jobs run|stop <name>          Start a run now, or stop the one that is running
+  jobs log <name> [runId]       A run's log (default: the one running, or the last)
+  jobs rm <name>                Delete a job and its history
   egress [agentId] [--limit N]  Show sandbox outbound HTTP/HTTPS egress log
   ls [--all]                    List agents as a fleet tree (--all includes archived ones)
   status <id>                   Busy state, sandbox, failures and spend
@@ -469,6 +475,9 @@ async function main(argv: Array<string>): Promise<void> {
       });
       return;
     }
+    case "jobs":
+      await jobsCommand(rest);
+      return;
     case "ls": {
       const rows = (await apiArray("GET", flag(rest, "--all") ? "/agents?all=1" : "/agents")).map(
         toCliAgentRecord,
@@ -655,6 +664,76 @@ async function main(argv: Array<string>): Promise<void> {
         process.exitCode = 1;
       }
   }
+}
+
+async function jobsCommand(args: Array<string>): Promise<void> {
+  const [action, target, runId] = args;
+  if (action === undefined) {
+    for (const job of await apiArray("GET", "/jobs")) {
+      console.log(describeJob(job));
+    }
+    return;
+  }
+  if (action === "push") {
+    const parsed: unknown = JSON.parse(readFileSync(need(target), "utf8"));
+    if (!isJsonObject(parsed)) {
+      throw new Error("The file must hold a JSON object of jobs by name");
+    }
+    for (const [name, spec] of Object.entries(parsed)) {
+      console.log(describeJob(await apiObject("PUT", `/jobs/${encodeURIComponent(name)}`, spec)));
+    }
+    return;
+  }
+  const path = `/jobs/${encodeURIComponent(need(target))}`;
+  switch (action) {
+    case "show":
+      console.log(JSON.stringify(await api("GET", path), null, 2));
+      return;
+    case "run":
+    case "stop":
+      console.log(JSON.stringify(await api("POST", `${path}/${action}`)));
+      return;
+    case "rm":
+      console.log(JSON.stringify(await api("DELETE", path)));
+      return;
+    case "log": {
+      const { url, token } = loadConfig();
+      const query = runId === undefined ? "" : `?run=${encodeURIComponent(runId)}`;
+      const response = await fetch(`${url}${path}/log${query}`, {
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!response.ok) {
+        throw new Error(`GET ${path}/log: ${response.status} ${await response.text()}`);
+      }
+      process.stdout.write(new Uint8Array(await response.arrayBuffer()));
+      return;
+    }
+    default:
+      throw new Error("usage: cloud-agents jobs [push|show|run|stop|log|rm] ...");
+  }
+}
+
+function minuteOf(value: unknown): string {
+  return typeof value === "number" ? new Date(value).toISOString().slice(0, 16) : "-";
+}
+
+function describeJob(job: JsonObject): string {
+  const spec = isJsonObject(job["spec"]) ? job["spec"] : {};
+  const [last] = Array.isArray(job["runs"]) ? job["runs"].filter(isJsonObject) : [];
+  const minutes =
+    typeof last?.["endedAt"] === "number" && typeof last["startedAt"] === "number"
+      ? ` in ${((last["endedAt"] - last["startedAt"]) / 60_000).toFixed(0)}m`
+      : "";
+  return [
+    String(spec["name"]),
+    isJsonObject(job["running"]) ? "running" : spec["enabled"] === true ? "on" : "off",
+    last === undefined
+      ? "never ran"
+      : `last ${String(last["outcome"])} ${minuteOf(last["startedAt"])}${minutes}`,
+    `next ${minuteOf(job["nextRunAt"])}`,
+    `${Number(job["hoursThisMonth"]).toFixed(1)}/${String(spec["maxHoursPerMonth"])}h this month`,
+  ].join("\t");
 }
 
 async function waitFor(id: string, operationId: string): Promise<void> {
