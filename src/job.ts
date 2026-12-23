@@ -50,8 +50,14 @@ type RunRow = {
 
 /** One owner's scheduled job: runs a command in a fresh container when it is due, never two at once. */
 export class Job extends DurableObject<Env> {
+  #watched: string | undefined;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    const { container } = ctx;
+    if (container?.running === true) {
+      void ctx.blockConcurrencyWhile(() => container.setInactivityTimeout(INACTIVITY_MS));
+    }
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS runs (
       id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, outcome TEXT NOT NULL,
       exit_code INTEGER, tail TEXT NOT NULL)`);
@@ -192,8 +198,32 @@ export class Job extends DurableObject<Env> {
       },
     });
     await container.setInactivityTimeout(INACTIVITY_MS);
+    this.#watch(id);
     this.#report("job_started", { run: id });
     return id;
+  }
+
+  /** Notes why the container stops. Watching also keeps this object, and so the container, from being let go. */
+  #watch(id: string): void {
+    if (this.#watched === id) {
+      return;
+    }
+    this.#watched = id;
+    this.ctx.waitUntil(
+      this.#container()
+        .monitor()
+        .then(
+          () => "the container exited",
+          (error: unknown) => formatError(error),
+        )
+        .then((reason) => {
+          this.#watched = undefined;
+          if (this.#active()?.id === id) {
+            this.ctx.storage.kv.put("stopped", { id, reason });
+            this.#report("job_container_stopped", { run: id, reason });
+          }
+        }),
+    );
   }
 
   async #check(run: ActiveRun): Promise<void> {
@@ -211,6 +241,7 @@ export class Job extends DurableObject<Env> {
       return;
     }
     await container.setInactivityTimeout(INACTIVITY_MS);
+    this.#watch(run.id);
     const exit = await this.#read(["sh", "-c", "cat /run/job/exit 2>/dev/null || true"]);
     if (exit.trim() === "") {
       return;
@@ -230,7 +261,8 @@ export class Job extends DurableObject<Env> {
 
   async #finish(run: ActiveRun, outcome: JobOutcome, exitCode?: number): Promise<void> {
     const container = this.#container();
-    let tail = "";
+    const stopped = this.ctx.storage.kv.get<{ id: string; reason: string }>("stopped");
+    let tail = outcome === "lost" && stopped?.id === run.id ? stopped.reason : "";
     if (container.running) {
       try {
         const log = "/run/job/log";
