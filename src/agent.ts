@@ -36,6 +36,7 @@ import { PiHarness } from "agents/harness/pi";
 import type { PiSubmitOptions } from "agents/harness/pi";
 import { Lifecycle, LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
+import { objectName } from "./object-name.ts";
 import { Approval, approvalExtension } from "./approvals";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { projectText } from "./project";
@@ -277,7 +278,7 @@ export class Agent extends DurableObject<Env> {
     this.sandbox = new Sandbox({
       container: ctx.container,
       id: ctx.id.toString(),
-      agentId: ctx.id.name ?? ctx.id.toString(),
+      agentId: objectName(ctx) ?? ctx.id.toString(),
       loadOwner: () => this.#owner(),
       egress: ctx.exports.Egress,
       kb: env.KB,
@@ -462,7 +463,7 @@ export class Agent extends DurableObject<Env> {
   }
 
   #selfId(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
+    return objectName(this.ctx) ?? this.ctx.id.toString();
   }
 
   async #owner(): Promise<string> {

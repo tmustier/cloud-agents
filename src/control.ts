@@ -38,6 +38,7 @@ import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import type { RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import { buildApprovalBlocks, chunkSlackText, slackPostMessage } from "./slack";
 import type { SlackBlock } from "./slack";
+import { objectName } from "./object-name.ts";
 
 registerLazyOAuthFlows();
 
@@ -110,6 +111,7 @@ export class Control extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    objectName(ctx);
     this.connectors = new Connectors(
       ctx.storage,
       () => this.#origin(),
@@ -406,7 +408,7 @@ export class Control extends DurableObject<Env> {
   }
 
   #owner(): string {
-    return controlOwnerFromName(this.ctx.id.name, this.env.OWNER);
+    return controlOwnerFromName(objectName(this.ctx), this.env.OWNER);
   }
 
   #origin(): string {

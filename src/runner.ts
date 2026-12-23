@@ -7,6 +7,7 @@ import {
   parseRunnerControlMessage,
 } from "./runner-protocol";
 import type { RunnerControlMessage, RunnerPresenceUpdate } from "./runner-protocol";
+import { objectName } from "./object-name.ts";
 
 type DaemonAttachment = {
   role: "daemon";
@@ -44,7 +45,7 @@ export class Runner extends DurableObject<Env> {
     if (stored !== undefined) {
       return stored;
     }
-    const name = this.ctx.id.name ?? "";
+    const name = objectName(this.ctx) ?? "";
     const colon = name.indexOf(":");
     const owner = colon > 0 ? name.slice(0, colon) : this.env.OWNER;
     const runnerId = colon > 0 ? name.slice(colon + 1) : name || "default";
