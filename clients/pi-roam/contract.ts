@@ -26,6 +26,19 @@ import type { RouteShape } from "@earendil-works/pi-roam/v1/web";
 import { messages } from "./messages.ts";
 import { cloudPlugin } from "./plugin.ts";
 
+const ScheduleRow = obj({
+	id: str(),
+	time: union([
+		obj({ everyMinutes: num() }),
+		obj({ at: str(), timeZone: str(), days: opt(arr(num())) }),
+		obj({ once: num() }),
+	]),
+	message: str(),
+	script: opt(str()),
+	nextAt: num(),
+	last: opt(obj({ at: num(), result: str() })),
+});
+
 export const AgentRow = obj({
 	id: str(),
 	name: str(),
@@ -36,6 +49,7 @@ export const AgentRow = obj({
 	parentId: opt(str()),
 	target: opt(str()),
 	watches: opt(arr(str())),
+	schedules: opt(arr(ScheduleRow)),
 	pendingApprovals: num(),
 	usageCost: num(),
 	createdAt: num(),
@@ -109,6 +123,8 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		),
 		send: method(obj({ agent: str({ max: 100 }), text: str({ max: 20000 }), steer: bool() })),
 		abort: method(AgentArg),
+		/** Ends one of the agent's schedules. */
+		unschedule: method(obj({ agent: str({ max: 100 }), id: str({ max: 100 }) })),
 		archive: method(AgentArg),
 		restore: method(AgentArg),
 		stop: method(obj({ agent: str({ max: 100 }), tree: bool() })),
@@ -143,6 +159,7 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 				"abort",
 				"stop",
 				"unwatch",
+				"unschedule",
 				"archive",
 				"restore",
 				"decide",

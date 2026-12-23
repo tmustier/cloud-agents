@@ -323,6 +323,25 @@ describe("ephemeral deployment e2e", () => {
     ).toBe(true);
   });
 
+  it("wakes an agent with what its scheduled script prints", async () => {
+    const { agentId } = await runAgent(
+      "Call the schedule tool once: action add, in_minutes 1, message `Reply with what the script printed, only.`, script `echo tick-$((40 + 2))`. Then end your turn.",
+    );
+    const saysTick = async () =>
+      (await transcript(agentId)).some(
+        ({ role, text }) =>
+          role === "assistant" && typeof text === "string" && /^tick-42$/m.test(text),
+      );
+    const deadline = Date.now() + 150_000;
+    while (!(await saysTick()) && Date.now() < deadline) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 3000);
+      });
+    }
+    expect(await saysTick()).toBe(true);
+    expect((await api("GET", `/agents/${agentId}/schedules`)).json).toEqual([]);
+  });
+
   it("streams a run as it happens, and serves the same entries afterwards", async () => {
     const started = await api("POST", "/agents", {
       model: "anthropic/claude-sonnet-5-5",

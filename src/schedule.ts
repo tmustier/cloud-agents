@@ -1,0 +1,160 @@
+/** When an agent's schedules are due, and what the agent is told. Pure, so tests can use it. */
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { instantOf, nextRun, parseSchedule, within } from "./job-spec";
+
+export type ScheduleTime =
+  | { everyMinutes: number; offsetMinutes: number }
+  /** Local wall-clock time; `days` are the weekdays it is limited to, 0 for Sunday. */
+  | { at: string; timeZone: string; days?: Array<number> }
+  | { once: number };
+
+/** What the last run came to: it woke the agent, its script had nothing to say, or the agent was still busy with the one before. */
+export type ScheduleResult = "woke" | "quiet" | "failed" | "skipped";
+
+export type Schedule = {
+  id: string;
+  time: ScheduleTime;
+  /** What the agent is told when it is woken. */
+  message: string;
+  /** Run by bash in the sandbox. Only what it prints, or its failure, wakes the agent. */
+  script?: string;
+  nextAt: number;
+  last?: { at: number; result: ScheduleResult };
+};
+
+export type NewSchedule = Pick<Schedule, "time" | "message" | "script" | "nextAt"> & {
+  maxMinutes: number;
+};
+
+export type ScriptEnd = { exitCode: number; output: string; errors: string };
+
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const MINUTE_MS = 60_000;
+// agent-default (not a user rule): 2026-12-23 — unless the agent asks for another limit.
+const SCRIPT_MINUTES = 10;
+
+/** Reads a schedule from a tool call. Throws an Error saying what is wrong. */
+export function parseNewSchedule(args: JsonObject, timeZone: string, now: number): NewSchedule {
+  const message = typeof args["message"] === "string" ? args["message"].trim() : "";
+  if (message === "") {
+    throw new Error("message is required: what you are to do when you are woken");
+  }
+  const time = parseTime(args, timeZone, now);
+  const nextAt = nextDue(time, now);
+  if (nextAt === undefined) {
+    throw new Error("that time has already passed");
+  }
+  const limit = args["script_minutes"] ?? SCRIPT_MINUTES;
+  const schedule: NewSchedule = {
+    time,
+    message,
+    nextAt,
+    maxMinutes: within(limit, "script_minutes", 24 * 60),
+  };
+  const { script } = args;
+  if (typeof script === "string" && script.trim() !== "") {
+    schedule.script = script;
+  }
+  return schedule;
+}
+
+function parseTime(args: JsonObject, defaultZone: string, now: number): ScheduleTime {
+  const { every_minutes: every, in_minutes: wait, at, date, days } = args;
+  if ([every, wait, at].filter((value) => value !== undefined).length !== 1) {
+    throw new Error("give one of every_minutes, in_minutes or at");
+  }
+  if (wait !== undefined) {
+    return { once: now + within(wait, "in_minutes", 366 * 24 * 60) * MINUTE_MS };
+  }
+  if (every !== undefined) {
+    // Counted from now rather than from the full hour, when everything else is due.
+    const offsetMinutes = Math.floor(now / MINUTE_MS);
+    const parsed = parseSchedule({ everyMinutes: every, offsetMinutes });
+    if ("everyMinutes" in parsed) {
+      return parsed;
+    }
+  }
+  const local = parseSchedule({ at, timeZone: args["time_zone"] ?? defaultZone });
+  if (!("at" in local)) {
+    throw new Error("at must be HH:MM");
+  }
+  if (date !== undefined) {
+    const wall = typeof date === "string" ? Date.parse(`${date}T${local.at}:00Z`) : Number.NaN;
+    if (Number.isNaN(wall) || days !== undefined) {
+      throw new Error("date must be YYYY-MM-DD, without days");
+    }
+    return { once: instantOf(wall, local.timeZone) };
+  }
+  const time = { at: local.at, timeZone: local.timeZone };
+  if (days === undefined) {
+    return time;
+  }
+  const numbers = Array.isArray(days) ? days.map((day) => DAYS.indexOf(String(day))) : [];
+  if (numbers.length === 0 || numbers.includes(-1)) {
+    throw new Error(`days must be a list of ${DAYS.join(", ")}`);
+  }
+  return { ...time, days: [...new Set(numbers)].toSorted((a, b) => a - b) };
+}
+
+/** The first time after `after` that it is due; undefined when there is none. */
+export function nextDue(time: ScheduleTime, after: number): number | undefined {
+  if ("once" in time) {
+    return time.once > after ? time.once : undefined;
+  }
+  if ("everyMinutes" in time) {
+    return nextRun(time, after);
+  }
+  const { at, timeZone, days } = time;
+  return days === undefined
+    ? nextRun({ at, timeZone }, after)
+    : Math.min(...days.map((weekday) => nextRun({ at, timeZone, weekday }, after)));
+}
+
+export function describeTime(time: ScheduleTime): string {
+  if ("once" in time) {
+    return `once, at ${new Date(time.once).toISOString()}`;
+  }
+  if ("everyMinutes" in time) {
+    return time.everyMinutes === 1 ? "every minute" : `every ${time.everyMinutes} minutes`;
+  }
+  const days = time.days?.map((day) => DAYS[day]).join(", ") ?? "every day";
+  return `${days} at ${time.at} ${time.timeZone}`;
+}
+
+/** One line for the agent's own list. */
+export function describeSchedule({ id, time, message, script, nextAt, last }: Schedule): string {
+  const ran =
+    last === undefined ? "" : `; last ${new Date(last.at).toISOString()} (${last.result})`;
+  return `${id}: ${describeTime(time)}${script === undefined ? "" : ", with a script"}; next ${new Date(nextAt).toISOString()}${ran}\n  ${message}`;
+}
+
+/** Whether a finished script has something for the agent. */
+export function resultOf({ exitCode, output }: ScriptEnd): ScheduleResult {
+  if (exitCode !== 0) {
+    return "failed";
+  }
+  return output.trim() === "" ? "quiet" : "woke";
+}
+
+export function wakeText(schedule: Schedule, end?: ScriptEnd): string {
+  const from = `Your schedule ${schedule.id} (${describeTime(schedule.time)})`;
+  if (end === undefined) {
+    return `${schedule.message}\n\n${from}.`;
+  }
+  if (end.exitCode === 0) {
+    return `${schedule.message}\n\n${from} ran its script, which printed:\n\n${end.output.trim()}`;
+  }
+  const next =
+    "once" in schedule.time
+      ? ""
+      : " Fix or stop it. It keeps running when due, but you won't hear of more failures until it has worked again.";
+  const why = end.exitCode === 124 || end.exitCode === 137 ? "ran out of time" : "failed";
+  return [
+    `${from}: its script ${why} (exit code ${end.exitCode}).${next}`,
+    end.output.trim(),
+    end.errors.trim(),
+    `It is there for this: ${schedule.message}`,
+  ]
+    .filter((part) => part !== "")
+    .join("\n\n");
+}

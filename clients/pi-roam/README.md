@@ -30,6 +30,8 @@ approve cloud agents.
   the end of the list; Restore, or a new message, brings them back.
 - **Watches:** what an agent waits for on GitHub, under its message box in Agents and in the coding app, each with a link
   and a cross that ends it. An eye in the list marks agents that wait.
+- **Schedules:** what an agent does later or repeatedly, beside its watches. Press one for its script, its next run and
+  how the last went; the cross ends it. A calendar in the list marks agents that have one.
 - **Approvals:** gated tool calls with their arguments, Approve or Refuse; also under the box for a new agent.
 
 ## Who may do what

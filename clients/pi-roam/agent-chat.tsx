@@ -344,7 +344,7 @@ export function AgentChat({
 					<TranscriptDock>
 						<ErrorLine text={action.error ?? (problem === "" ? undefined : t("reconnecting", problem))} />
 						<div className={styles.watches}>
-							<WatchChips agent={id} watches={agent?.watches ?? []} use={use} />
+							<WatchChips agent={id} watches={agent?.watches} schedules={agent?.schedules} use={use} />
 						</div>
 						{use !== undefined && (
 							<Composer

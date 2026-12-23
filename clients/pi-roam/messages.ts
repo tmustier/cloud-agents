@@ -1,5 +1,6 @@
 import type { Did } from "./chat-model.ts";
 import { cloudPlugin } from "./plugin.ts";
+import { moment, RESULTS, type ScheduleRow, scheduleLabel } from "./schedule-label.ts";
 
 /** The parts that happened as one sentence, or `none`. */
 function sentence(none: string, parts: readonly (readonly [number, string])[]): string {
@@ -92,6 +93,12 @@ export const messages = cloudPlugin.messages({
 		parked: "waiting",
 		failed: "failed",
 		watching: "Waiting for news from GitHub",
+		scheduled: "Has a schedule",
+		schedule: (row: ScheduleRow) => scheduleLabel(row, "en"),
+		unschedule: (when: string) => `Stop the schedule: ${when}`,
+		scheduleNext: (at: number) => `Next: ${moment(at, "en")}`,
+		scheduleLast: (at: number, result: string) => `Last: ${moment(at, "en")}, ${RESULTS.en[result] ?? result}`,
+		scheduleScript: "Wakes the agent only if this script prints something or fails:",
 		watches: (what: string) => `Watching ${what}`,
 		unwatch: (what: string) => `Stop watching ${what}`,
 		placeholder: "Message this agent…",
@@ -220,6 +227,12 @@ export const messages = cloudPlugin.messages({
 		parked: "wartet",
 		failed: "fehlgeschlagen",
 		watching: "Wartet auf Neues von GitHub",
+		scheduled: "Hat einen Zeitplan",
+		schedule: (row: ScheduleRow) => scheduleLabel(row, "de"),
+		unschedule: (when: string) => `Zeitplan beenden: ${when}`,
+		scheduleNext: (at: number) => `Nächstes Mal: ${moment(at, "de")}`,
+		scheduleLast: (at: number, result: string) => `Zuletzt: ${moment(at, "de")}, ${RESULTS.de[result] ?? result}`,
+		scheduleScript: "Weckt den Agenten nur, wenn dieses Skript etwas ausgibt oder fehlschlägt:",
 		watches: (what: string) => `Beobachtet ${what}`,
 		unwatch: (what: string) => `${what} nicht mehr beobachten`,
 		placeholder: "Nachricht an diesen Agenten…",

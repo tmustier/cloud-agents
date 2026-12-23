@@ -2,3 +2,41 @@
 	color: inherit;
 	text-decoration: none;
 }
+
+.when {
+	all: unset;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.when:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+}
+
+.detail {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-inline-size: min(420px, calc(100vw - 64px));
+	max-block-size: 50vh;
+	overflow: auto;
+	font: var(--semantic-typography-ui-secondary);
+	overflow-wrap: anywhere;
+}
+
+.detail p {
+	margin: 0;
+	white-space: pre-wrap;
+}
+
+.detail .quiet {
+	color: var(--semantic-color-text-secondary);
+}
+
+.script {
+	margin: 0;
+	font: var(--semantic-typography-code-secondary);
+	white-space: pre-wrap;
+}

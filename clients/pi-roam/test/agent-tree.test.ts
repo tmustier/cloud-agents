@@ -51,6 +51,8 @@ it("marks a folded parent with what its children need", () => {
 	assert.deepEqual(mark({ status: "failed" }, true), { kind: "failed" });
 	const watches = ["https://github.com/o/r/pull/6"];
 	assert.deepEqual(mark({ watches }, true), { kind: "watching" });
+	const schedules = [{ id: "s1", time: { everyMinutes: 5 }, message: "", nextAt: 1 }];
+	assert.deepEqual(mark({ watches, schedules }, true), { kind: "scheduled" });
 	assert.deepEqual(mark({ status: "running", watches }, true), { kind: "running" });
 	assert.deepEqual(mark({ status: "running", pendingApprovals: 2 }, false), { kind: "none" });
 });

@@ -1,6 +1,7 @@
 import { IconButton } from "@earendil-works/elanor-react";
 import {
 	ArchiveIcon,
+	CalendarMonthIcon,
 	ChevronRightIcon,
 	UnarchiveIcon,
 	useMessages,
@@ -192,15 +193,16 @@ function RowEnd({ mark, agent }: { readonly mark: Mark; readonly agent: AgentRow
 				</span>
 			);
 		case "watching":
+		case "scheduled":
 			return (
 				<span
 					className={styles.watching}
-					data-cloud-mark="watching"
+					data-cloud-mark={mark.kind}
 					role="img"
-					aria-label={t("watching")}
-					title={t("watching")}
+					aria-label={t(mark.kind)}
+					title={t(mark.kind)}
 				>
-					<VisibilityIcon />
+					{mark.kind === "watching" ? <VisibilityIcon /> : <CalendarMonthIcon />}
 				</span>
 			);
 		case "none":

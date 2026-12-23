@@ -5,7 +5,7 @@ const API = "/api";
 const READS =
   /^\/(?:models|files\/[\w-]{1,100}|agents(?:\/[\w-]{1,100}(?:\/(?:stream|changes|files|entries(?:\/\d+(?:\/images\/\d+)?)?))?)?)$/;
 const WRITES =
-  /^\/(?:files|agents(?:\/[\w-]{1,100}\/(?:messages|settings|name|compact|abort|stop|archive|restore|desktop|watches))?)$/;
+  /^\/(?:files|agents(?:\/[\w-]{1,100}\/(?:messages|settings|name|compact|abort|stop|archive|restore|desktop|watches|schedules))?)$/;
 const SOCKETS = /^\/agents\/[\w-]{1,100}\/desktop\/(?:stream|control)$/;
 
 // agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.

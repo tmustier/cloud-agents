@@ -13,6 +13,7 @@ import type { WorkspaceChanges } from "./changes";
 import type { EgressProps } from "./egress";
 import type { DaemonProcess } from "./machine";
 import { formatError } from "./parse";
+import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
 
 export const SANDBOX_CWD = "/workspace";
@@ -63,6 +64,11 @@ const MAX_LISTED = 5000;
 const CHANGES_TIMEOUT_S = 15;
 
 const SHELL_PATH = "/run/terminal-shell";
+
+// agent-default (not a user rule): 2026-12-23 — how much of a script's output its agent is sent.
+const SCRIPT_OUTPUT_BYTES = 16_000;
+
+const scriptFolder = (id: string) => `/run/schedules/${id}`;
 
 function inPattern(path: string): string {
   return path.replaceAll("/", String.raw`\/`);
@@ -155,6 +161,8 @@ export class Sandbox {
   #current: { gen: number; connection: Connection; env: ExecutionEnv } | undefined;
   #active = 0;
   #idle: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the container was started for a script and nothing else has used it since. */
+  #onlyScripts = false;
 
   constructor(options: {
     container: Container;
@@ -291,6 +299,96 @@ export class Sandbox {
       .fetch(`http://127.0.0.1:${DESKTOP_PORT}/${channel}`, {
         headers: { upgrade: "websocket", authorization: `Bearer ${token}` },
       });
+  }
+
+  /** Starts a script that goes on by itself, waking the sandbox. */
+  async startScript(id: string, script: string, seconds: number): Promise<void> {
+    await this.#start(this.#epoch, true);
+    const folder = scriptFolder(id);
+    const run = [
+      `echo $$ > ${folder}/pid`,
+      AWAIT_READY,
+      `touch ${folder}/started`,
+      `timeout -k 10 ${seconds} bash -c "$SCHEDULED_SCRIPT" > ${folder}/out 2> ${folder}/err`,
+      `echo $? > ${folder}/exit.tmp`,
+      `mv ${folder}/exit.tmp ${folder}/exit`,
+    ].join("; ");
+    const proc = await this.#container.exec(
+      [
+        "sh",
+        "-c",
+        `rm -rf ${folder} && mkdir -p ${folder} && { setsid sh -c '${run}' < /dev/null > /dev/null 2>&1 & }`,
+      ],
+      { cwd: this.#folder(), env: { ...SHELL_ENV, SCHEDULED_SCRIPT: script } },
+    );
+    if ((await proc.exitCode) !== 0) {
+      throw new Error("The script did not start");
+    }
+  }
+
+  async lookAtScript(id: string): Promise<ScriptEnd | "running" | "gone"> {
+    if (!this.#container.running) {
+      return "gone";
+    }
+    const folder = scriptFolder(id);
+    const state = await this.#read(
+      `if [ -e ${folder}/exit ]; then cat ${folder}/exit; find ${SANDBOX_CWD}/ -newer ${folder}/started -print -quit; elif [ -e ${folder}/pid ]; then echo running; else echo gone; fi`,
+    );
+    const [first = "", changed = ""] = state.split("\n");
+    if (first === "running" || first === "gone") {
+      return first;
+    }
+    if (changed !== "") {
+      this.#markUnsaved();
+    }
+    const size = Number(await this.#read(`stat -c %s ${folder}/out`));
+    const output = await this.#read(`head -c ${SCRIPT_OUTPUT_BYTES} ${folder}/out`);
+    return {
+      exitCode: Number(first),
+      output:
+        size > SCRIPT_OUTPUT_BYTES
+          ? `${output}\n… (${size} bytes in all, in ${folder}/out)`
+          : output,
+      errors: await this.#read(`tail -c ${SCRIPT_OUTPUT_BYTES} ${folder}/err`),
+    };
+  }
+
+  async killScript(id: string): Promise<void> {
+    if (this.#container.running) {
+      this.#markUnsaved();
+      const folder = scriptFolder(id);
+      await this.#read(
+        `[ ! -e ${folder}/pid ] || pkill -KILL -s "$(cat ${folder}/pid)"; rm -rf ${folder}`,
+      );
+    }
+  }
+
+  /** Puts a sandbox that only scripts have used back to sleep, as they may run often. */
+  async restAfterScripts(): Promise<void> {
+    if (!this.#onlyScripts || !this.#container.running) {
+      return;
+    }
+    if (this.dirty) {
+      await this.saveWorkspace();
+    }
+    // Someone may have come meanwhile.
+    if (!this.#onlyScripts || this.#starting !== undefined) {
+      return;
+    }
+    const going = this.#container.destroy("its scripts have finished");
+    this.#starting = going;
+    try {
+      await going;
+    } finally {
+      if (this.#starting === going) {
+        this.#starting = undefined;
+      }
+    }
+  }
+
+  async #read(command: string): Promise<string> {
+    const proc = await this.#container.exec(["sh", "-c", command]);
+    return new TextDecoder().decode((await proc.output()).stdout);
   }
 
   env(): ExecutionEnv {
@@ -493,7 +591,12 @@ export class Sandbox {
     return exitCode === 0 ? Number(text.trim()) : 0;
   }
 
-  async #start(epoch: number): Promise<void> {
+  async #start(epoch: number, isForScript = false): Promise<void> {
+    if (!isForScript) {
+      this.#onlyScripts = false;
+    } else if (!this.#container.running && this.#starting === undefined) {
+      this.#onlyScripts = true;
+    }
     if (this.#starting !== undefined) {
       await this.#starting;
     }

@@ -13,6 +13,7 @@ import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential } from "./parse";
 import { GitHubWatches } from "./github-watches";
 import type { Watch } from "./github-watches";
+import type { Schedule } from "./schedule";
 import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
@@ -140,6 +141,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "target", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "cwd", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "archived_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "schedules", "TEXT");
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -909,6 +911,16 @@ export class Control extends DurableObject<Env> {
     );
   }
 
+  /** Keeps an agent's schedules for the list of agents. The agent itself runs them. */
+  setSchedules(owner: string, id: string, schedules: ReadonlyArray<Schedule>): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE agents SET schedules = ? WHERE owner = ? AND id = ?",
+      schedules.length === 0 ? null : JSON.stringify(schedules),
+      owner,
+      id,
+    );
+  }
+
   setAgentModel(owner: string, id: string, model: string): void {
     this.ctx.storage.sql.exec(
       "UPDATE agents SET model = ? WHERE owner = ? AND id = ?",
@@ -1206,6 +1218,7 @@ type AgentSqlRow = {
   usage_cost: number | null;
   updated_at: number | null;
   archived_at: number | null;
+  schedules: string | null;
 };
 
 type FileSqlRow = {
@@ -1298,6 +1311,10 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.archived_at !== null) {
     record.archivedAt = row.archived_at;
+  }
+  if (row.schedules !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setSchedules` alone.
+    record.schedules = JSON.parse(row.schedules);
   }
   if (row.allowed_domains !== null) {
     const parsed: unknown = JSON.parse(row.allowed_domains);

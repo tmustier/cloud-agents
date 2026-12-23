@@ -486,6 +486,32 @@ button {
   }
 }
 
+.when {
+  max-inline-size: 100%;
+  overflow: hidden;
+  padding: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-inline-size: min(420px, calc(100vw - 64px));
+  max-block-size: 60vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.schedule p {
+  white-space: pre-wrap;
+}
+
+.schedule .code {
+  flex: none;
+}
+
 .watching {
   display: flex;
   color: var(--quiet);

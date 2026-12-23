@@ -170,6 +170,7 @@ it("lets a Participant start, prompt, steer, stop and decide, each followed by a
 		await ref.abort!({ agent: id }, ctx);
 		await ref.stop!({ agent: id, tree: true }, ctx);
 		await ref.unwatch!({ agent: id, url: "https://github.com/o/r/pull/6" }, ctx);
+		await ref.unschedule!({ agent: id, id: "s1" }, ctx);
 		await ref.archive!({ agent: id }, ctx);
 		await ref.restore!({ agent: id }, ctx);
 		await ref.decide!({ key: "k1", allow: false, reason: "no" }, ctx);
@@ -181,6 +182,7 @@ it("lets a Participant start, prompt, steer, stop and decide, each followed by a
 			"POST /agents/new-2/abort {}",
 			'POST /agents/new-2/stop {"tree":true}',
 			'POST /agents/new-2/watches {"stop":"https://github.com/o/r/pull/6"}',
+			'POST /agents/new-2/schedules {"stop":"s1"}',
 			"POST /agents/new-2/archive",
 			"POST /agents/new-2/restore",
 			'POST /approvals/k1 {"allow":false,"reason":"no"}',

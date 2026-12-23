@@ -119,5 +119,7 @@ export const api = {
   stopTree: (id: string) => change(`/agents/${id}/stop`, { tree: true }),
   archive: (id: string) => change(`/agents/${id}/archive`),
   unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),
+  unschedule: (id: string, schedule: string) =>
+    change(`/agents/${id}/schedules`, { stop: schedule }),
   restore: (id: string) => change(`/agents/${id}/restore`),
 };

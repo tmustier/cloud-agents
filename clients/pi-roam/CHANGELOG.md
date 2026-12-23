@@ -1,3 +1,10 @@
+## [0.14.0]
+
+### Added
+
+- An agent's schedules, beside what it watches: when it is next due, what it does, how the last run went, and a cross to
+  stop it. The list marks agents that have one with a calendar.
+
 ## [0.13.0]
 
 ### Added

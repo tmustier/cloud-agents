@@ -1,4 +1,5 @@
 import type { AgentChanges, AgentRow, ApprovalRow } from "./contract.ts";
+import type { ScheduleRow } from "./schedule-label.ts";
 import type { TimelineEntry, TimelinePage } from "./timeline.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -98,6 +99,8 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 		abort: (agent: string) => call("POST", `/agents/${id(agent)}/abort`, {}),
 		stop: (agent: string, tree: boolean) => call("POST", `/agents/${id(agent)}/stop`, { tree }),
 		unwatch: (agent: string, url: string) => call("POST", `/agents/${id(agent)}/watches`, { stop: url }),
+		unschedule: (agent: string, schedule: string) =>
+			call("POST", `/agents/${id(agent)}/schedules`, { stop: schedule }),
 		archive: (agent: string) => call("POST", `/agents/${id(agent)}/archive`),
 		startDesktop: (agent: string) => call("POST", `/agents/${id(agent)}/desktop`, {}, DESKTOP_TIMEOUT_MS),
 		restore: (agent: string) => call("POST", `/agents/${id(agent)}/restore`),
@@ -130,12 +133,38 @@ function toAgent(value: unknown): AgentRow | undefined {
 		...(typeof r.parentId === "string" ? { parentId: r.parentId } : {}),
 		...(typeof r.target === "string" ? { target: r.target } : {}),
 		...(Array.isArray(r.watches) ? { watches: r.watches.filter((url) => typeof url === "string") } : {}),
+		...(Array.isArray(r.schedules) ? { schedules: r.schedules.flatMap(toSchedule) } : {}),
 		pendingApprovals: number(r.pendingApprovals),
 		usageCost: number(r.usageCost),
 		createdAt: number(r.createdAt),
 		updatedAt: number(r.updatedAt),
 		...(typeof r.archivedAt === "number" ? { archivedAt: r.archivedAt } : {}),
 	};
+}
+
+function toSchedule(value: unknown): ScheduleRow[] {
+	const r = record(value);
+	const time = toTime(record(r?.time));
+	if (r === undefined || time === undefined || typeof r.id !== "string") return [];
+	const last = record(r.last);
+	return [
+		{
+			id: r.id,
+			time,
+			message: text(r.message),
+			...(typeof r.script === "string" ? { script: r.script } : {}),
+			nextAt: number(r.nextAt),
+			...(last === undefined ? {} : { last: { at: number(last.at), result: text(last.result) } }),
+		},
+	];
+}
+
+function toTime(r: Record<string, unknown> | undefined): ScheduleRow["time"] | undefined {
+	if (typeof r?.once === "number") return { once: r.once };
+	if (typeof r?.everyMinutes === "number") return { everyMinutes: r.everyMinutes };
+	if (typeof r?.at !== "string" || typeof r.timeZone !== "string") return undefined;
+	const days = Array.isArray(r.days) ? { days: r.days.filter((day) => typeof day === "number") } : {};
+	return { at: r.at, timeZone: r.timeZone, ...days };
 }
 
 function toApproval(value: unknown): ApprovalRow | undefined {

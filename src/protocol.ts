@@ -1,4 +1,5 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type { Schedule } from "./schedule";
 /**
  * Pure runtime-free protocol types and formatting helpers for unified message delivery,
  * parent/child orchestration, R2 file hand-offs, and fleet status.
@@ -117,6 +118,7 @@ export type AgentRecord = {
   archivedAt?: number;
   /** The addresses on GitHub whose news wakes it. */
   watches?: Array<string>;
+  schedules?: Array<Schedule>;
 };
 
 export type ChildResultPayload = {

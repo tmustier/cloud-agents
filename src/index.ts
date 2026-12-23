@@ -631,6 +631,17 @@ async function answerApi(
             : json({ error: "stop is required: the url of a watch" }, 400);
         }
       }
+      if (action === "schedules" && parts.length === 3) {
+        if (request.method === "GET") {
+          return json(await agent.listSchedules());
+        }
+        if (request.method === "POST") {
+          const { stop } = await readOptionalJsonObject(request);
+          return typeof stop === "string"
+            ? json({ stopped: (await agent.unschedule(stop)).length })
+            : json({ error: "stop is required: the id of a schedule" }, 400);
+        }
+      }
       if (request.method === "POST" && action === "compact") {
         return (await agent.compact())
           ? json({ ok: true })
@@ -652,6 +663,9 @@ async function answerApi(
         const result = await control.archiveAgentTree(owner, id);
         for (const archived of result.archived) {
           await control.unwatchGitHub(archived);
+          if ((await control.agent(owner, archived))?.schedules !== undefined) {
+            await exports.Agent.getByName(archived).unschedule();
+          }
         }
         return result.busy.length > 0
           ? json({ error: `still running: ${result.busy.join(", ")}` }, 409)

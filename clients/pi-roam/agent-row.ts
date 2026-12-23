@@ -1,3 +1,5 @@
+import type { ScheduleRow } from "./schedule-label.ts";
+
 /** An agent in the Worker's list (`GET /agents`). */
 export type AgentRow = {
 	readonly id: string;
@@ -12,6 +14,7 @@ export type AgentRow = {
 	readonly target?: string | undefined;
 	/** The addresses on GitHub whose news wakes it. */
 	readonly watches?: string[] | undefined;
+	readonly schedules?: ScheduleRow[] | undefined;
 	readonly pendingApprovals: number;
 	readonly usageCost: number;
 	readonly createdAt: number;

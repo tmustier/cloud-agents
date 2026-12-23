@@ -40,6 +40,7 @@ export type Mark =
 	| { readonly kind: "running" }
 	| { readonly kind: "failed" }
 	| { readonly kind: "watching" }
+	| { readonly kind: "scheduled" }
 	| { readonly kind: "none" };
 
 /** What a row signals; a folded one also speaks for the agents hidden below it. */
@@ -49,6 +50,7 @@ export function markOf(node: AgentNode, folded: boolean): Mark {
 	if (count > 0) return { kind: "approval", count };
 	if (shown.some((agent) => agent.status === "running")) return { kind: "running" };
 	if (shown.some((agent) => agent.status === "failed")) return { kind: "failed" };
+	if (shown.some(({ schedules = [] }) => schedules.length > 0)) return { kind: "scheduled" };
 	return shown.some(({ watches = [] }) => watches.length > 0) ? { kind: "watching" } : { kind: "none" };
 }
 

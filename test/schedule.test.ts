@@ -1,0 +1,89 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { describe, expect, it } from "vite-plus/test";
+import { scheduleLabel } from "../clients/pi-roam/schedule-label.ts";
+import { nextDue, parseNewSchedule, resultOf, wakeText } from "../src/schedule.ts";
+import type { Schedule } from "../src/schedule.ts";
+
+const LONDON = "Europe/London";
+// A Wednesday.
+const NOW = Date.parse("2026-12-23T13:07:30Z");
+const parse = (args: JsonObject) => parseNewSchedule({ message: "Look", ...args }, LONDON, NOW);
+const iso = (at: number | undefined) => (at === undefined ? undefined : new Date(at).toISOString());
+
+describe("when a schedule is due", () => {
+  it("repeats from when it was made", () => {
+    const { time, nextAt } = parse({ every_minutes: 45 });
+    expect(iso(nextAt)).toBe("2026-12-23T13:52:00.000Z");
+    expect(iso(nextDue(time, nextAt))).toBe("2026-12-23T14:37:00.000Z");
+  });
+
+  it("runs once after a while or on a day, in the owner's time zone", () => {
+    const { time, nextAt } = parse({ in_minutes: 20 });
+    expect(iso(nextAt)).toBe("2026-12-23T13:27:30.000Z");
+    expect(nextDue(time, nextAt)).toBeUndefined();
+    expect(iso(parse({ at: "09:00", date: "2027-07-01" }).nextAt)).toBe("2027-07-01T08:00:00.000Z");
+  });
+
+  it("runs on some weekdays, over the weekend and a change of the clocks", () => {
+    const { time, nextAt } = parse({ at: "09:00", days: ["fri", "mon", "tue", "wed", "thu"] });
+    expect(iso(nextAt)).toBe("2026-12-24T09:00:00.000Z");
+    expect(iso(nextDue(time, Date.parse("2026-12-25T10:00:00Z")))).toBe("2026-12-28T09:00:00.000Z");
+    expect(iso(nextDue(time, Date.parse("2027-03-26T10:00:00Z")))).toBe("2027-03-29T08:00:00.000Z");
+  });
+
+  it("refuses what it can't run", () => {
+    const refused: Array<JsonObject> = [
+      {},
+      { every_minutes: 0 },
+      { every_minutes: 5, at: "09:00" },
+      { at: "9am" },
+      { at: "09:00", time_zone: "Mars/Olympus" },
+      { at: "09:00", days: ["monday"] },
+      { at: "09:00", date: "2026-12-01" },
+      { at: "09:00", date: "tomorrow" },
+      { every_minutes: 5, message: " " },
+    ];
+    for (const args of refused) {
+      expect(() => parse(args)).toThrow();
+    }
+  });
+});
+
+describe("a script", () => {
+  const schedule: Schedule = {
+    id: "s1",
+    time: { everyMinutes: 5, offsetMinutes: 0 },
+    message: "Tell me what is new",
+    nextAt: 0,
+  };
+
+  it("wakes the agent only with something to say", () => {
+    expect(resultOf({ exitCode: 0, output: " \n", errors: "a warning" })).toBe("quiet");
+    expect(resultOf({ exitCode: 0, output: "new", errors: "" })).toBe("woke");
+    expect(resultOf({ exitCode: 1, output: "", errors: "" })).toBe("failed");
+  });
+
+  it("passes on what it printed, or why it failed", () => {
+    const news = wakeText(schedule, { exitCode: 0, output: "3 new\n", errors: "a warning" });
+    expect(news).toContain("Tell me what is new");
+    expect(news).toContain("3 new");
+    expect(news).not.toContain("a warning");
+    const failure = wakeText(schedule, { exitCode: 124, output: "", errors: "no route" });
+    expect(failure).toContain("ran out of time");
+    expect(failure).toContain("no route");
+  });
+});
+
+it("labels a schedule briefly, naming the place only when the reader is elsewhere", () => {
+  const label = (time: Parameters<typeof scheduleLabel>[0]["time"], reader = LONDON) =>
+    scheduleLabel({ time }, "en", reader);
+  expect(label({ everyMinutes: 10 })).toBe("Every 10 min");
+  expect(label({ everyMinutes: 120 })).toBe("Every 2 h");
+  const at = { at: "09:00", timeZone: LONDON };
+  expect(label(at)).toBe("Daily at 09:00");
+  expect(label({ ...at, days: [1, 2, 3, 4, 5] })).toBe("Weekdays at 09:00");
+  expect(label({ ...at, days: [1, 4] })).toBe("Mon, Thu at 09:00");
+  expect(label(at, "Asia/Tokyo")).toBe("Daily at 09:00 (London)");
+  expect(label({ once: NOW })).toContain("23 Dec");
+  expect(scheduleLabel({ time: { ...at, days: [2] } }, "de", LONDON)).toBe("Di um 09:00");
+});

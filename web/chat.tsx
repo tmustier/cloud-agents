@@ -267,8 +267,10 @@ export function Chat({
           )}
           <WatchChips
             watches={agent?.watches ?? []}
+            schedules={agent?.schedules ?? []}
             disabled={action.pending}
             onStop={(url) => act(() => api.unwatch(id, url))}
+            onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
           />
           <MessageBox
             key={id}

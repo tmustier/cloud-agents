@@ -90,14 +90,14 @@ export function parseJobSpec(name: string, value: unknown): JobSpec {
   return spec;
 }
 
-function within(value: unknown, name: string, most: number): number {
+export function within(value: unknown, name: string, most: number): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > most) {
     throw new Error(`${name} must be a whole number from 1 to ${most}`);
   }
   return value;
 }
 
-function parseSchedule(value: unknown): JobSchedule {
+export function parseSchedule(value: unknown): JobSchedule {
   if (!isJsonObject(value)) {
     throw new Error("schedule is required");
   }
@@ -228,7 +228,7 @@ function wallClock(instant: number, timeZone: string): number {
   );
 }
 
-function instantOf(wall: number, timeZone: string): number {
+export function instantOf(wall: number, timeZone: string): number {
   const guess = wall - (wallClock(wall, timeZone) - wall);
   // The offset at the guess is the right one, unless the clocks change in between.
   return wall - (wallClock(guess, timeZone) - guess);

@@ -1,3 +1,4 @@
+import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { useEffect, useMemo, useState } from "react";
 import { groupsOf, matching } from "../clients/pi-roam/agent-groups.ts";
@@ -160,6 +161,12 @@ function Status({ node }: { node: AgentNode }) {
       return (
         <span className="watching" role="img" aria-label="waiting for news from GitHub">
           <VisibilityIcon />
+        </span>
+      );
+    case "scheduled":
+      return (
+        <span className="watching" role="img" aria-label="has a schedule">
+          <CalendarMonthIcon />
         </span>
       );
     default:
