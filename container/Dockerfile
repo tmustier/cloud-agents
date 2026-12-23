@@ -19,8 +19,19 @@ RUN git clone --depth 1 --branch 0.9.8 https://github.com/labwc/labwc.git /src/l
 FROM --platform=linux/amd64 debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bash ca-certificates curl file git gh jq less nodejs npm procps python3 python3-pip python3-venv ripgrep unzip zstd \
+      bash build-essential ca-certificates curl file git gh jq less libatomic1 procps python3 python3-pip python3-venv ripgrep sudo unzip xz-utils zstd \
  && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /tmp/node.tar.xz https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz \
+ && echo "382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae  /tmp/node.tar.xz" | sha256sum -c - \
+ && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components 1 --exclude CHANGELOG.md --exclude LICENSE --exclude README.md \
+ && rm /tmp/node.tar.xz \
+ && npm install --global pnpm \
+ && npm cache clean --force
+RUN curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.27.5.linux-amd64.tar.gz \
+ && echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  /tmp/go.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/go.tar.gz -C /usr/local --exclude go/test --exclude go/doc --exclude go/api \
+ && rm /tmp/go.tar.gz \
+ && ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
 # What the skills in skills.json run.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -28,7 +39,7 @@ RUN apt-get update \
       pandoc poppler-utils python-is-python3 qpdf tesseract-ocr zip \
  && rm -rf /var/lib/apt/lists/* \
  && pip install --no-cache-dir --break-system-packages \
-      defusedxml lxml 'markitdown[docx,xlsx]' openpyxl pandas pdf2image pdfplumber pillow pypdf pypdfium2 pytesseract reportlab \
+      defusedxml uv lxml 'markitdown[docx,xlsx]' openpyxl pandas pdf2image pdfplumber pillow pypdf pypdfium2 pytesseract reportlab \
  && npm install --global docx pdf-lib \
  && npm cache clean --force \
  && ln -s "$(npm root --global)" /node_modules

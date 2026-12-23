@@ -1,5 +1,5 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { MessageChip } from "./draft.ts";
@@ -8,6 +8,7 @@ import { BackIcon } from "./icons.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { fittingLevel, ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
+import { RepositoryPicker } from "./repository-picker.tsx";
 
 const LAST = "last-choice";
 
@@ -30,6 +31,14 @@ export function NewAgent({
   onStarted: () => Promise<void>;
 }) {
   const [picked, setPicked] = useState<Choice>();
+  const [repositories, setRepositories] = useState<Array<string>>();
+  const [repo, setRepo] = useState<string | null>(null);
+  useEffect(() => {
+    api.repositories().then(
+      (found) => setRepositories(found.map((one) => one.repo)),
+      () => setRepositories([]),
+    );
+  }, []);
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   return (
@@ -60,22 +69,30 @@ export function NewAgent({
           if (choice === undefined) {
             throw new Error("The models are still loading. Try again in a moment.");
           }
-          const { id } = await api.start({ task: text, files, requestId: key, ...choice });
+          const { id } = await api.start({
+            task: text,
+            files,
+            requestId: key,
+            ...choice,
+            ...(repo !== null && { repo }),
+          });
           await onStarted();
           go(`/a/${id}`, true);
         }}
         footer={
-          choice !== undefined &&
-          models !== undefined && (
-            <ModelPicker
-              models={models.models}
-              value={choice}
-              onChange={(next) => {
-                setPicked(next);
-                localStorage.setItem(LAST, `${next.model} ${next.thinking}`);
-              }}
-            />
-          )
+          <>
+            <RepositoryPicker repositories={repositories} value={repo} onChange={setRepo} />
+            {choice !== undefined && models !== undefined && (
+              <ModelPicker
+                models={models.models}
+                value={choice}
+                onChange={(next) => {
+                  setPicked(next);
+                  localStorage.setItem(LAST, `${next.model} ${next.thinking}`);
+                }}
+              />
+            )}
+          </>
         }
       />
     </section>

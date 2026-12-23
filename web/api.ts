@@ -1,6 +1,6 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { AgentChanges } from "../src/changes.ts";
-import type { AgentRecord, ModelOption } from "../src/protocol.ts";
+import type { AgentRecord, ModelOption, RepositoryOption } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile, TimelinePage } from "../src/timeline.ts";
 
 /** Cloudflare Access wants the person to sign in again. */
@@ -94,6 +94,7 @@ export const api = {
     model: string;
     thinking: string;
     requestId: string;
+    repo?: string;
   }) => write<{ id: string }>("/agents", of),
   /** `messageId` makes a retry after a lost answer send the same message. */
   send: (
@@ -101,6 +102,7 @@ export const api = {
     of: { text: string; files: Array<string>; steer: boolean; id: string },
   ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
   models: () => read<Models>("/models"),
+  repositories: () => read<Array<RepositoryOption>>("/repositories"),
   settings: (id: string, of: { model?: string; thinking?: string }) =>
     change(`/agents/${id}/settings`, of),
   rename: (id: string, name: string) => change(`/agents/${id}/name`, { name }),

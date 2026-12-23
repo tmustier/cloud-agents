@@ -121,6 +121,10 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 			obj({ task: str({ max: 20000 }), name: opt(str({ max: 200 })), model: opt(str({ max: 200 })) }),
 			str(),
 		),
+		/** The GitHub repositories an agent can start in, last worked in first. */
+		repositories: method(obj({}), arr(str())),
+		/** Makes an agent in a repository, for a session to show and give its first message. */
+		startIn: method(obj({ repo: str({ max: 300 }) }), str()),
 		send: method(obj({ agent: str({ max: 100 }), text: str({ max: 20000 }), steer: bool() })),
 		abort: method(AgentArg),
 		/** Ends one of the agent's schedules. */
@@ -155,6 +159,8 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 				"read",
 				"session",
 				"start",
+				"repositories",
+				"startIn",
 				"send",
 				"abort",
 				"stop",

@@ -26,8 +26,8 @@ export function AgentSession({
 	readonly id: string;
 	/** Not in the list yet right after its session was made. */
 	readonly agent: AgentRow | undefined;
-	/** Whether its session was just made here, with the agent's id. */
-	readonly made: boolean;
+	/** Its session, when that was just made here. */
+	readonly made: SessionId | undefined;
 	readonly workspace: WorkspaceId;
 	readonly onBack: (() => void) | undefined;
 	readonly onOpen: (id: string) => void;
@@ -36,11 +36,11 @@ export function AgentSession({
 	const use = held.can.use;
 	const maker = useCloudMaker(workspace);
 	const action = useAction(held);
-	const [session, setSession] = useState(made ? (id as SessionId) : undefined);
+	const [session, setSession] = useState(made);
 	const choice = choiceFor(agent?.model ?? "", maker);
 	const make = maker.make;
 	const name = agent?.name ?? id;
-	const ready = !made && use !== undefined && make !== undefined && choice !== null;
+	const ready = made === undefined && use !== undefined && make !== undefined && choice !== null;
 	const asked = useRef(false);
 	useEffect(() => {
 		if (!ready || asked.current) return;

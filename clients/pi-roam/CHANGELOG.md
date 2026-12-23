@@ -1,3 +1,10 @@
+## [0.16.0]
+
+### Added
+
+- Start an agent in one of your GitHub repositories: pick it below the message box. Its code is cloned and its
+  `.agents/setup` has run before the agent's first command.
+
 ## [0.15.0]
 
 ### Added

@@ -1,4 +1,5 @@
 import { Button, Heading, IconButton, Input, Stack, Text } from "@earendil-works/elanor-react";
+import type { SessionId } from "@earendil-works/pi-roam/v1";
 import {
 	AddIcon,
 	ArrowBackIcon,
@@ -54,7 +55,7 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 	const [search, setSearch] = useState("");
 	const [moving, setMoving] = useState<ReadonlySet<string>>(new Set());
 	const move = useAction(held);
-	const [started, setStarted] = useState<string>();
+	const [started, setStarted] = useState<{ readonly agent: string; readonly session: SessionId }>();
 	const agents = useMemo(() => withLive(held.data.agents, live), [held.data.agents, live]);
 	if (!configured) return <Setup held={held} />;
 	const screen = route.value;
@@ -149,13 +150,13 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 	const onBack = narrow ? toList : undefined;
 	const shown = agents.find((one) => one.id === selected);
 	const main =
-		screen.kind === "agent" && (screen.id === started || (shown !== undefined && isSession(shown))) ? (
+		screen.kind === "agent" && (screen.id === started?.agent || (shown !== undefined && isSession(shown))) ? (
 			<AgentSession
 				key={screen.id}
 				held={held}
 				id={screen.id}
 				agent={shown}
-				made={screen.id === started}
+				made={screen.id === started?.agent ? started.session : undefined}
 				workspace={workspace}
 				onBack={onBack}
 				onOpen={(id) => route.go({ kind: "agent", id })}
@@ -190,9 +191,9 @@ export function AgentsScreen({ held, route, thing, workspace }: Props) {
 						held={held}
 						connection={thing}
 						workspace={workspace}
-						onStarted={(id) => {
-							setStarted(id);
-							route.replace({ kind: "agent", id });
+						onStarted={(agent, session) => {
+							setStarted({ agent, session });
+							route.replace({ kind: "agent", id: agent });
 						}}
 						onOpen={(id) => route.go({ kind: "agent", id })}
 					/>

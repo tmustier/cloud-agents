@@ -1,0 +1,195 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { isJsonObject, parseJsonObject } from "./parse";
+import type { RepositoryOption } from "./protocol";
+
+/** The GitHub repository an agent starts in, as it was then. */
+export type Project = {
+  /** `owner/name` */
+  repo: string;
+  branch: string;
+  /** Who its commits are by. */
+  author: { name: string; login: string; email: string };
+  agentsMd?: string;
+  skills: Array<string>;
+};
+
+export type RepoRef = { repo: string; branch?: string };
+
+const REPO =
+  /^(?:https:\/\/github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?(?:@([\w./-]+))?$/;
+
+/** `owner/name`, `owner/name@branch` or the repository's address. */
+export function parseRepo(text: string): RepoRef | undefined {
+  const [, repo, branch] = REPO.exec(text.trim()) ?? [];
+  if (repo === undefined || repo.split("/").some((part) => /^\.+$/.test(part))) {
+    return undefined;
+  }
+  return branch === undefined ? { repo } : { repo, branch };
+}
+
+const API = "https://api.github.com";
+// agent-default (not a user rule): 2026-12-23
+const GITHUB_TIMEOUT_MS = 10_000;
+// agent-default (not a user rule): 2026-12-23
+const MAX_AGENTS_MD = 50_000;
+
+export type AskGitHub = (path: string, accept?: string) => Promise<Response>;
+
+export function askGitHub(token: string): AskGitHub {
+  return (path, accept = "application/vnd.github+json") =>
+    fetch(`${API}${path}`, {
+      headers: { authorization: `Bearer ${token}`, accept, "user-agent": "cloud-agents" },
+      signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+    });
+}
+
+async function objectOf(response: Response): Promise<JsonObject> {
+  return parseJsonObject(await response.text());
+}
+
+async function listOf(response: Response): Promise<Array<JsonObject>> {
+  const list: unknown = await response.json();
+  return Array.isArray(list) ? list.filter(isJsonObject) : [];
+}
+
+/** Throws what to tell whoever asked. */
+export async function openProject({ repo, branch }: RepoRef, ask: AskGitHub): Promise<Project> {
+  const [found, user] = await Promise.all([ask(`/repos/${repo}`), ask("/user")]);
+  if (!found.ok || !user.ok) {
+    throw new Error(
+      found.status === 404
+        ? `Your GitHub login can't see a repository ${repo}.`
+        : `GitHub answered ${found.ok ? user.status : found.status} about ${repo}.`,
+    );
+  }
+  const [about, me] = await Promise.all([objectOf(found), objectOf(user)]);
+  const at = branch ?? String(about["default_branch"]);
+  const ref = encodeURIComponent(at);
+  if (branch !== undefined && !(await ask(`/repos/${repo}/branches/${ref}`)).ok) {
+    throw new Error(`${repo} has no branch ${branch}.`);
+  }
+  const [agentsMd, skills] = await Promise.all([
+    ask(`/repos/${repo}/contents/AGENTS.md?ref=${ref}`, "application/vnd.github.raw"),
+    ask(`/repos/${repo}/contents/.agents/skills?ref=${ref}`),
+  ]);
+  const login = String(me["login"]);
+  const project: Project = {
+    repo: String(about["full_name"]),
+    branch: at,
+    author: {
+      login,
+      name: typeof me["name"] === "string" ? me["name"] : login,
+      email: `${String(me["id"])}+${login}@users.noreply.github.com`,
+    },
+    skills: skills.ok
+      ? (await listOf(skills)).flatMap((entry) =>
+          entry["type"] === "dir" || entry["type"] === "symlink" ? [String(entry["name"])] : [],
+        )
+      : [],
+  };
+  if (agentsMd.ok) {
+    project.agentsMd = (await agentsMd.text()).slice(0, MAX_AGENTS_MD);
+  }
+  return project;
+}
+
+/** The repositories the owner can push to, last worked in first. */
+export async function listRepositories(ask: AskGitHub): Promise<Array<RepositoryOption>> {
+  const found: Array<RepositoryOption> = [];
+  // GitHub's page size, which a last page falls short of.
+  const size = 100;
+  for (let page = 1; ; page++) {
+    const response = await ask(`/user/repos?sort=pushed&per_page=${size}&page=${page}`);
+    if (!response.ok) {
+      throw new Error(`GitHub answered ${response.status} about your repositories.`);
+    }
+    const rows = await listOf(response);
+    for (const row of rows) {
+      const can = row["permissions"];
+      if (row["archived"] !== true && isJsonObject(can) && can["push"] === true) {
+        found.push({ repo: String(row["full_name"]), private: row["private"] === true });
+      }
+    }
+    if (rows.length < size) {
+      return found;
+    }
+  }
+}
+
+const FOLDER = "/run/project";
+/** Sourced by every shell command of the agent's: puts what the setup script installed on its path. */
+export const PROJECT_ENV = `${FOLDER}/env`;
+const LOG = `${FOLDER}/log`;
+const RESULT = `${FOLDER}/result`;
+/** Outside /run, as it is about what is installed on this machine. */
+const SET_UP = "/var/lib/project-set-up";
+// agent-default (not a user rule): 2026-12-23
+const SETUP_MINUTES = 30;
+
+export const AWAIT_CODE = `while [ -d ${FOLDER} ] && [ ! -e ${FOLDER}/cloned ]; do sleep 0.2; done`;
+/** Waits for the scripts too. Prints why something failed, if it did. */
+export const AWAIT_PROJECT = `while [ -d ${FOLDER} ] && [ ! -e ${RESULT} ]; do sleep 0.2; done; [ ! -e ${RESULT} ] || cat ${RESULT}`;
+
+/** Starts, in a container that just came up, what goes on by itself: the clone, then the repository's own scripts. */
+export function startProject(waitReady: string): string {
+  const work = `
+${waitReady}
+cd /workspace
+git config --global user.name >/dev/null || git config --global user.name "$GIT_NAME"
+git config --global user.email >/dev/null || git config --global user.email "$GITHUB_NOREPLY_EMAIL"
+problem=
+run() {
+  echo "== $1"
+  if [ -x "$1" ]; then timeout -k 10 ${SETUP_MINUTES}m "./$1"; else timeout -k 10 ${SETUP_MINUTES}m bash "$1"; fi
+  code=$?
+  echo "== $1 ended with code $code"
+  [ $code = 0 ] || problem="$1 failed with code $code"
+}
+if [ ! -e .git ] && ! git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" .; then
+  problem="cloning $PROJECT_REPO failed"
+fi
+touch ${FOLDER}/cloned
+if [ -z "$problem" ]; then
+  if [ ! -e ${SET_UP} ] && [ -e .agents/setup ]; then
+    run .agents/setup
+    [ -n "$problem" ] || touch ${SET_UP}
+  fi
+  [ ! -e .agents/resume ] || run .agents/resume
+fi
+printf 'export PATH=%q\\n' "$HOME/.local/bin:$(bash -lic 'printf %s "$PATH"' 2>/dev/null)" > ${PROJECT_ENV}
+printf %s "$problem" > ${RESULT}.tmp
+mv ${RESULT}.tmp ${RESULT}
+`;
+  return `rm -rf ${FOLDER} && mkdir -p ${FOLDER} && cat > ${FOLDER}/start <<'PROJECT_START'\n${work}\nPROJECT_START\n{ setsid bash ${FOLDER}/start < /dev/null > ${LOG} 2>&1 & }`;
+}
+
+export function projectEnv({ repo, branch, author }: Project) {
+  return {
+    PROJECT_REPO: repo,
+    PROJECT_BRANCH: branch,
+    GIT_NAME: author.name,
+    // The names Amp's machines have, which setup scripts look for.
+    GITHUB_NOREPLY_EMAIL: author.email,
+    GITHUB_ACTOR: author.login,
+  };
+}
+
+export function projectText(
+  { repo, branch, agentsMd, skills }: Project,
+  problem: string | undefined,
+): string {
+  return [
+    `You were started in the GitHub repository ${repo}. Its branch ${branch} was cloned into your working directory. If the repository has .agents/setup, that script has run on this machine, and .agents/resume runs each time the machine starts; their output is in ${LOG}. Commits are by your owner unless you set another author.`,
+    problem === undefined
+      ? ""
+      : `Preparing the machine went wrong: ${problem}. Read the log, and mention it to your owner if it matters to the task.`,
+    skills.length === 0
+      ? ""
+      : `The repository has skills for some tasks in .agents/skills: ${skills.join(", ")}. Read a skill's SKILL.md before doing what it is about.`,
+    agentsMd === undefined
+      ? ""
+      : `Its AGENTS.md, as it was when you started:\n<agents_md>\n${agentsMd.trim()}\n</agents_md>`,
+  ]
+    .filter((part) => part !== "")
+    .join("\n\n");
+}

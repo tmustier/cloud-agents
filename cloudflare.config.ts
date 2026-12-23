@@ -60,6 +60,7 @@ export default defineConfig({
       TIME_ZONE: bindings.text(process.env["CLOUD_AGENTS_TIME_ZONE"] || "UTC"),
       KB: bindings.r2({ name: "cloud-agents-kb" }),
       FILES: bindings.r2({ name: "cloud-agents-files" }),
+      VISITS: bindings.d1({ name: "kb-telemetry", id: "00000000-0000-4000-8000-000000000006" }),
     },
     exports: {
       Agent: exports.durableObject({ storage: "sqlite", container: sandbox }),

@@ -50,7 +50,7 @@ node cli/cloud-agents.ts abort <id>
 cloud-agents connectors                     # state and tool counts
 cloud-agents connector-tools                # exactly what agents are offered
 cloud-agents connect notion                 # OAuth: prints a sign-in link
-cloud-agents connect linear --key-cmd "<command that prints your Linear API key>"
+cloud-agents connect linear     # prints a sign-in link
 cloud-agents connect monaco --key-cmd "security find-generic-password -s pi-mcp-monaco-token -w"
 cloud-agents connect superhuman             # OAuth
 ```
@@ -153,7 +153,7 @@ npm test                                        # fast unit tests (Vitest via Vi
 npm run test:e2e                                # deploys a disposable test Worker, runs real agents, deletes it
 ```
 
-The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.json`, renewing it there when it is about to expire, and the GitHub token from `gh auth token`. Set `LINEAR_API_KEY` to include the Linear connector test; without it that test is skipped. It deletes the test Worker and its sandbox images afterwards.
+The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.json`, renewing it there when it is about to expire, and the GitHub token from `gh auth token`. It deletes the test Worker and its sandbox images afterwards.
 
 ## Web page
 
@@ -181,7 +181,7 @@ This runs parts of Pi Roam that it does not export: `vite.config.ts` resolves `p
 
 ## Settings
 
-Copy `.env.example` to `.env` (untracked) and fill it in. `CLOUDFLARE_ACCOUNT_ID` and `CLOUD_AGENTS_OWNER` are required: deploys refuse to run without them, and the e2e test reads them to find the account and its workers.dev subdomain. `KB_REPO_DIR`, `LAUNCHD_LABEL_PREFIX` and `LINEAR_API_KEY` are optional.
+Copy `.env.example` to `.env` (untracked) and fill it in. `CLOUDFLARE_ACCOUNT_ID` and `CLOUD_AGENTS_OWNER` are required: deploys refuse to run without them, and the e2e test reads them to find the account and its workers.dev subdomain. `KB_REPO_DIR` and `LAUNCHD_LABEL_PREFIX` are optional.
 
 ## Deploy
 

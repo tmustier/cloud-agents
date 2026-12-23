@@ -1,3 +1,4 @@
+import type { Project } from "./project";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { Schedule } from "./schedule";
 /**
@@ -81,7 +82,12 @@ export type ModelOption = {
 export type AgentSettings = { model?: string; thinking?: ModelThinkingLevel };
 
 /** What the first message of a new agent brings besides its task. */
-export type FirstMessage = { files?: Array<FileRef>; thinking?: ModelThinkingLevel };
+export type FirstMessage = {
+  files?: Array<FileRef>;
+  thinking?: ModelThinkingLevel;
+  /** Where the agent starts. */
+  project?: Project;
+};
 
 export type AgentFleetReport = {
   status: AgentRunState;
@@ -119,7 +125,11 @@ export type AgentRecord = {
   /** The addresses on GitHub whose news wakes it. */
   watches?: Array<string>;
   schedules?: Array<Schedule>;
+  /** The GitHub repository it started in, `owner/name`. */
+  repo?: string;
 };
+
+export type RepositoryOption = { repo: string; private: boolean };
 
 export type ChildResultPayload = {
   childId: string;

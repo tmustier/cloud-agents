@@ -22,6 +22,7 @@ type StartAgentPayload = {
   model?: string;
   target?: string;
   cwd?: string;
+  repo?: string;
   allowedDomains?: Array<string>;
 };
 type RegisterRunnerPayload = {
@@ -69,7 +70,7 @@ const USAGE = `cloud-agents <command>
                                 Connect a connector. OAuth ones print a sign-in link;
                                 bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
   disconnect <id>               Remove a connector, its sign-in tokens and its stored key
-  start [--name N] [--model provider/model] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--wait] <task...>
+  start [--name N] [--model provider/model] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--wait] <task...>
                                 Start an agent; prints its id
   runners                       List your paired outbound runners (online/offline)
   runners add <id> [--name N] [--cwd dir] [--save]
@@ -335,13 +336,14 @@ async function main(argv: Array<string>): Promise<void> {
       const model = option(rest, "--model");
       const target = option(rest, "--target");
       const cwd = option(rest, "--cwd");
+      const repo = option(rest, "--repo");
       const allowDomains = repeatedOption(rest, "--allow-domain");
       const noInternet = flag(rest, "--no-internet");
       const wait = flag(rest, "--wait");
       const task = positional(rest).join(" ");
       if (task === "") {
         throw new Error(
-          "usage: cloud-agents start [--name N] [--model M] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--wait] <task...>",
+          "usage: cloud-agents start [--name N] [--model M] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--wait] <task...>",
         );
       }
       const payload: StartAgentPayload = { task };
@@ -356,6 +358,9 @@ async function main(argv: Array<string>): Promise<void> {
       }
       if (cwd) {
         payload.cwd = cwd;
+      }
+      if (repo) {
+        payload.repo = repo;
       }
       if (noInternet) {
         payload.allowedDomains = [];

@@ -25,7 +25,7 @@ export const CONNECTORS: ReadonlyArray<Connector> = [
     id: "linear",
     url: "https://mcp.linear.app/mcp",
     description: "Linear issues and projects",
-    auth: "bearer",
+    auth: "oauth",
     access: "read",
   },
   {

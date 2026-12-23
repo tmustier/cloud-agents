@@ -13,6 +13,8 @@ import type { WorkspaceChanges } from "./changes";
 import type { EgressProps } from "./egress";
 import type { DaemonProcess } from "./machine";
 import { formatError } from "./parse";
+import { AWAIT_CODE, AWAIT_PROJECT, PROJECT_ENV, projectEnv, startProject } from "./project";
+import type { Project } from "./project";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
 
@@ -100,6 +102,8 @@ const SHELL_ENV = {
   XDG_RUNTIME_DIR: "/run/desktop/xdg",
   WAYLAND_DISPLAY: "wayland-0",
   DISPLAY: ":0",
+  // Bash reads this file before each command, if it is there.
+  BASH_ENV: PROJECT_ENV,
 };
 
 /** The port of the gateway that container/desktop/desktop starts. */
@@ -133,6 +137,12 @@ class TrackedConnection extends Connection {
   }
 }
 
+type ProjectOptions = {
+  get: () => Project | undefined;
+  /** Hears what went wrong while preparing the machine, or "". */
+  prepared: (problem: string) => void;
+};
+
 type NextFolder = { get: () => string | undefined; take: (folder: string) => void };
 
 /**
@@ -155,6 +165,10 @@ export class Sandbox {
   readonly #folder: () => string;
   readonly #nextFolder: NextFolder;
   readonly #unsaved: UnsavedMark;
+  readonly #project: ProjectOptions;
+  #isPrepared = false;
+  /** Tools that hold a connection they will use once the project is set up. */
+  #waiting = 0;
   #epoch = 0;
   #starting: Promise<void> | undefined;
   #saving: Promise<WorkspaceSnapshotRecord | undefined> | undefined;
@@ -182,7 +196,9 @@ export class Sandbox {
     folder: () => string;
     /** Where the workspace moves once a fresh container starts; until then that is a link to it. */
     nextFolder: NextFolder;
+    project: ProjectOptions;
   }) {
+    this.#project = options.project;
     this.#folder = options.folder;
     this.#nextFolder = options.nextFolder;
     this.#container = options.container;
@@ -201,7 +217,11 @@ export class Sandbox {
       open: async (size) => {
         await this.#start(this.#epoch);
         return this.#container.exec(
-          ["sh", "-c", `${AWAIT_READY}; ${writeShell(this.#folder())}; exec ${SHELL_PATH}`],
+          [
+            "sh",
+            "-c",
+            `${AWAIT_READY}; ${AWAIT_CODE}; ${writeShell(this.#folder())}; exec ${SHELL_PATH}`,
+          ],
           {
             pty: size,
             cwd: this.#folder(),
@@ -250,7 +270,7 @@ export class Sandbox {
       [
         "sh",
         "-c",
-        `${AWAIT_READY}; ${writeShell(this.#folder())}; exec ${PI_ENV} serve --token ${token}`,
+        `${AWAIT_READY}; ${AWAIT_CODE}; ${writeShell(this.#folder())}; exec ${PI_ENV} serve --token ${token}`,
       ],
       {
         stdin: "pipe",
@@ -308,6 +328,7 @@ export class Sandbox {
     const run = [
       `echo $$ > ${folder}/pid`,
       AWAIT_READY,
+      `${AWAIT_PROJECT} > /dev/null`,
       `touch ${folder}/started`,
       `timeout -k 10 ${seconds} bash -c "$SCHEDULED_SCRIPT" > ${folder}/out 2> ${folder}/err`,
       `echo $? > ${folder}/exit.tmp`,
@@ -451,7 +472,7 @@ export class Sandbox {
   /** The workspace's files by path, without those git ignores. Wakes the sandbox. */
   async listFiles(): Promise<Array<string>> {
     await this.#start(this.#epoch);
-    const list = `${AWAIT_READY}; rg --files --hidden --glob '!.git' --sort path | head -n ${MAX_LISTED}`;
+    const list = `${AWAIT_READY}; ${AWAIT_CODE}; rg --files --hidden --glob '!.git' --sort path | head -n ${MAX_LISTED}`;
     const proc = await this.#container.exec(["sh", "-c", list], { cwd: this.#folder() });
     if (proc.stdout === null) {
       throw new Error("Container exec did not expose stdout");
@@ -507,7 +528,11 @@ export class Sandbox {
       return;
     }
     this.#idle = setTimeout(() => {
-      this.#disconnect();
+      if (this.#waiting > 0) {
+        this.#touch();
+      } else {
+        this.#disconnect();
+      }
     }, CONNECTION_IDLE_MS);
   }
 
@@ -673,6 +698,7 @@ export class Sandbox {
             await this.#restoreWorkspaceFromR2(saved.r2Key).catch(() => {});
           }
         }
+        await this.#startProject();
         void this.#loadKb().catch(() => {});
       })();
       this.#starting = run;
@@ -688,6 +714,41 @@ export class Sandbox {
       throw new Error("Sandbox was stopped while starting");
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+  }
+
+  /** Starts the machine ahead of the agent's first command, as its project may take a while to set up. */
+  async prepare(): Promise<void> {
+    await this.#start(this.#epoch);
+  }
+
+  /** Resolves once the machine is up and its project set up, or that failed. */
+  async projectReady(): Promise<void> {
+    if (this.#project.get() === undefined || (this.#isPrepared && this.#container.running)) {
+      return;
+    }
+    this.#waiting++;
+    try {
+      await this.#start(this.#epoch);
+      this.#project.prepared(await this.#read(AWAIT_PROJECT));
+      this.#isPrepared = true;
+    } finally {
+      this.#waiting--;
+      this.#touch();
+    }
+  }
+
+  async #startProject(): Promise<void> {
+    this.#isPrepared = false;
+    const project = this.#project.get();
+    if (project === undefined) {
+      return;
+    }
+    const proc = await this.#container.exec(["sh", "-c", startProject(AWAIT_READY)], {
+      env: { ...SHELL_ENV, ...projectEnv(project) },
+    });
+    if ((await proc.exitCode) !== 0) {
+      throw new Error(`Could not start preparing ${project.repo}`);
+    }
   }
 
   /** Makes the folder a workspace moves to lead to it until it has moved. */

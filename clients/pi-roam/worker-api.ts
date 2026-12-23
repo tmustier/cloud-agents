@@ -94,6 +94,13 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 			if (typeof record.id !== "string") throw new Error("The Worker started no agent");
 			return record.id;
 		},
+		repositories: async (): Promise<string[]> =>
+			list(await call("GET", "/repositories")).flatMap((row) => text(record(row)?.repo) || []),
+		startIn: async (repo: string): Promise<string> => {
+			const made = text(record(await call("POST", "/agents", { repo }))?.id);
+			if (made === "") throw new Error("The Worker started no agent");
+			return made;
+		},
 		send: (agent: string, text: string, steer: boolean) =>
 			call("POST", `/agents/${id(agent)}/messages`, { text, steer }),
 		abort: (agent: string) => call("POST", `/agents/${id(agent)}/abort`, {}),

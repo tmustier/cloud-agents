@@ -119,6 +119,12 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 						await refresh(ctx);
 						return id;
 					},
+					repositories: (_args, ctx) => withApi(ctx, (api) => api.repositories()),
+					startIn: async ({ repo }, ctx) => {
+						const agent = await withApi(ctx, (api) => api.startIn(repo));
+						await refresh(ctx);
+						return agent;
+					},
 					send: ({ agent, text, steer }, ctx) => change(ctx, (api) => api.send(agent, text, steer)),
 					abort: ({ agent }, ctx) => change(ctx, (api) => api.abort(agent)),
 					stop: ({ agent, tree }, ctx) => change(ctx, (api) => api.stop(agent, tree)),

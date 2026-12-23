@@ -30,8 +30,6 @@ function requiredSetting(name: string): string {
 
 const ACCOUNT_ID = requiredSetting("CLOUDFLARE_ACCOUNT_ID");
 const OWNER = requiredSetting("CLOUD_AGENTS_OWNER");
-/** Optional: enables the Linear connector test. */
-const LINEAR_API_KEY = process.env["LINEAR_API_KEY"] || undefined;
 
 async function workersSubdomain(cfToken: string): Promise<string> {
   const response = await fetch(
@@ -196,8 +194,12 @@ describe("ephemeral deployment e2e", () => {
     }
   }
 
-  async function runAgent(task: string): Promise<{ agentId: string; status: string | undefined }> {
-    const started = await api("POST", "/agents", { task, model: "anthropic/claude-sonnet-5-5" });
+  async function runAgent(
+    task: string,
+    repo?: string,
+  ): Promise<{ agentId: string; status: string | undefined }> {
+    const of = { task, model: "anthropic/claude-sonnet-5-5" };
+    const started = await api("POST", "/agents", repo === undefined ? of : { ...of, repo });
     expect(started.status).toBe(201);
     if (
       !isJsonObject(started.json) ||
@@ -297,6 +299,26 @@ describe("ephemeral deployment e2e", () => {
   it("rejects unauthenticated requests", async () => {
     const unauthed = await fetch(`${workerUrl}/agents`);
     expect(unauthed.status).toBe(401);
+  });
+
+  it("starts in a GitHub repository, with its code there", async () => {
+    const missing = await api("POST", "/agents", { task: "Hello", repo: "octocat/no-such-thing" });
+    expect(missing.status).toBe(400);
+    const { agentId, status } = await runAgent(
+      "Run `git remote get-url origin && ls` in bash, then reply with DONE.",
+      "octocat/Hello-World",
+    );
+    expect(status).toBe("done");
+    const lines = await transcript(agentId);
+    expect(
+      lines.some(
+        ({ role, text }) =>
+          role === "tool result" &&
+          typeof text === "string" &&
+          text.includes("octocat/Hello-World") &&
+          text.includes("README"),
+      ),
+    ).toBe(true);
   });
 
   it("runs a real agent that uses bash in its sandbox", async () => {
@@ -429,52 +451,6 @@ describe("ephemeral deployment e2e", () => {
     expect(one.json).toEqual(timeline?.entries.at(-1));
     expect((await api("GET", `/agents/${agentId}/entries/999999`)).status).toBe(404);
   });
-
-  it.skipIf(LINEAR_API_KEY === undefined)(
-    "calls Linear through the stateless Egress proxy (needs LINEAR_API_KEY)",
-    async () => {
-      const linear = LINEAR_API_KEY ?? "";
-      const connected = await api("POST", "/connectors/linear", { key: linear });
-      expect(connected.status).toBe(200);
-      expect(isJsonObject(connected.json) ? connected.json["state"] : undefined).toBe("ready");
-
-      const { agentId, status } = await runAgent(
-        "Use tool_search to load Linear tools and list one Linear team key. Reply with the team key only.",
-      );
-      expect(status).toBe("done");
-      const lines = await transcript(agentId);
-      expect(
-        lines.some(
-          (line) =>
-            line["role"] === "tool call" &&
-            typeof line["text"] === "string" &&
-            line["text"].startsWith("linear__"),
-        ),
-      ).toBe(true);
-      const teamsRes = await fetch("https://api.linear.app/graphql", {
-        method: "POST",
-        headers: { authorization: linear, "content-type": "application/json" },
-        body: JSON.stringify({ query: "{ teams { nodes { key } } }" }),
-      });
-      const teamsJson: unknown = await teamsRes.json();
-      const teamKeys =
-        isJsonObject(teamsJson) &&
-        isJsonObject(teamsJson["data"]) &&
-        isJsonObject(teamsJson["data"]["teams"]) &&
-        Array.isArray(teamsJson["data"]["teams"]["nodes"])
-          ? teamsJson["data"]["teams"]["nodes"]
-              .filter(isJsonObject)
-              .map((team) => team["key"])
-              .filter((key): key is string => typeof key === "string")
-          : [];
-      expect(teamKeys.length).toBeGreaterThan(0);
-      const lastText = lines.at(-1)?.["text"];
-      expect(typeof lastText === "string" && teamKeys.some((key) => lastText.includes(key))).toBe(
-        true,
-      );
-      expect((await api("DELETE", "/connectors/linear")).status).toBe(200);
-    },
-  );
 
   it("reads and remembers more image data than its memory holds", async () => {
     // 60 images of 1.2 MB as base64. Before images were stored apart from the transcript, 30 to 36 ended the agent.

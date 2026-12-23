@@ -1,0 +1,62 @@
+import { SearchableDropdown } from "@earendil-works/elanor-react";
+import { useRef } from "react";
+
+const NONE = "No repository";
+
+/** Where a new agent starts: a GitHub repository, or an empty folder. */
+export function RepositoryPicker({
+  repositories,
+  value,
+  onChange,
+}: {
+  repositories: ReadonlyArray<string> | undefined;
+  value: string | null;
+  onChange: (repo: string | null) => void;
+}) {
+  const popup = useRef<HTMLDivElement>(null);
+  return (
+    <SearchableDropdown.Root
+      items={[NONE, ...(repositories ?? [])]}
+      value={value ?? NONE}
+      autoHighlight
+      onValueChange={(next: string | null) => onChange(next === NONE ? null : next)}
+    >
+      <SearchableDropdown.Trigger
+        aria-label="Repository"
+        variant="ghost"
+        density="compact"
+        className="pick"
+      >
+        <span className="gist">{value?.split("/").at(-1) ?? NONE}</span>
+      </SearchableDropdown.Trigger>
+      <SearchableDropdown.Portal>
+        <SearchableDropdown.Positioner>
+          <SearchableDropdown.Popup
+            ref={popup}
+            aria-label="Choose a repository"
+            // A focused search raises a phone's keyboard over the list.
+            initialFocus={window.matchMedia("(pointer: coarse)").matches ? popup : undefined}
+          >
+            <SearchableDropdown.InputGroup>
+              <SearchableDropdown.Input
+                aria-label="Search repositories"
+                placeholder="Search repositories"
+              />
+            </SearchableDropdown.InputGroup>
+            <SearchableDropdown.Empty>
+              {repositories === undefined ? "Loading…" : "No repository matches."}
+            </SearchableDropdown.Empty>
+            <SearchableDropdown.List aria-label="Repositories">
+              {(repo: string) => (
+                <SearchableDropdown.Item key={repo} value={repo}>
+                  {repo}
+                  <SearchableDropdown.ItemIndicator />
+                </SearchableDropdown.Item>
+              )}
+            </SearchableDropdown.List>
+          </SearchableDropdown.Popup>
+        </SearchableDropdown.Positioner>
+      </SearchableDropdown.Portal>
+    </SearchableDropdown.Root>
+  );
+}

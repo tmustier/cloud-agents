@@ -1,8 +1,8 @@
 import { Heading } from "@earendil-works/elanor-react";
-import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { Context, FolderPath, SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
-import { ErrorLine, PiMark, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ErrorLine, PiMark, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { ModelPicker } from "@earendil-works/pi-roam/v1/web/providers";
 import {
 	AttachDrop,
@@ -12,12 +12,14 @@ import {
 	type SendHow,
 	TranscriptColumn,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Held } from "./agents-view.tsx";
 import { Approvals } from "./approvals.tsx";
+import { folderOfAgent } from "./cloud-paths.ts";
 import { useCloudMaker } from "./cloud-session-make.ts";
 import type { ConnectionId } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { RepositoryPicker } from "./repository-picker.tsx";
 import styles from "./start-screen.module.css";
 
 export function messageText(parts: readonly SendPart[]): string {
@@ -38,7 +40,7 @@ export function StartScreen({
 	readonly held: Held;
 	readonly connection: ConnectionId;
 	readonly workspace: WorkspaceId;
-	readonly onStarted: (id: string) => void;
+	readonly onStarted: (agent: string, session: SessionId) => void;
 	readonly onOpen: (id: string) => void;
 }) {
 	const { t } = useMessages(messages);
@@ -49,29 +51,55 @@ export function StartScreen({
 	const model = picked ?? maker.usual;
 	const where = useMemo(() => ({ workspace }), [workspace]);
 	const composer = useRef<ComposerHandle>(null);
+	const listed = useAction(held);
+	const [repositories, setRepositories] = useState<readonly string[]>();
+	const [repo, setRepo] = useState<string | null>(null);
+	/** Kept for another try when its session could not be made. */
+	const waiting = useRef<{ readonly repo: string; readonly agent: string }>(undefined);
+	const list = use?.repositories;
+	useEffect(() => {
+		if (list === undefined) return;
+		void listed
+			.run((ctx) => list({}, ctx))
+			.then((result) => {
+				if (result.kind === "done") setRepositories(result.value);
+			});
+	}, [list, listed.run]);
 	const footer = (
-		<ModelPicker
-			addProvidersAt={workspace}
-			models={maker.models}
-			onChange={setPicked}
-			value={model}
-			variant="ghost"
-		/>
+		<>
+			<RepositoryPicker repositories={repositories} value={repo} onChange={setRepo} />
+			<ModelPicker
+				addProvidersAt={workspace}
+				models={maker.models}
+				onChange={setPicked}
+				value={model}
+				variant="ghost"
+			/>
+		</>
 	);
 	const send = async (_parts: readonly SendPart[], _how: SendHow, ctx: Context, handOver?: HandOver) => {
 		if (maker.make === undefined) throw new Error(maker.problem ?? t("loading"));
 		if (model === null) throw new Error(t("noModel"));
+		if (repo !== null && use !== undefined && waiting.current?.repo !== repo) {
+			waiting.current = { repo, agent: await use.startIn({ repo }, ctx) };
+		}
+		const agent = repo === null ? undefined : waiting.current?.agent;
 		const session = await maker.make(
 			{
 				name: t("newAgent"),
 				nameFromFirstMessage: true,
 				model,
-				location: (machine) => ({ kind: "scratch", machine }),
+				location: (machine) =>
+					agent === undefined
+						? { kind: "scratch", machine }
+						: // Pi Roam brands full paths and exports no parser for them.
+							{ kind: "folder", location: { machine, folder: folderOfAgent(agent) as FolderPath } },
 			},
 			ctx,
 		);
 		handOver?.(session);
-		onStarted(session);
+		waiting.current = undefined;
+		onStarted(agent ?? session, session);
 	};
 	return (
 		<AttachDrop to={composer}>
@@ -84,7 +112,7 @@ export function StartScreen({
 								{t(use === undefined ? "kindTitle" : "task")}
 							</Heading>
 						</div>
-						<ErrorLine text={maker.problem} />
+						<ErrorLine text={maker.problem ?? listed.error} />
 						{use !== undefined && (
 							<Composer
 								draft={`cloud/${connection}/new`}

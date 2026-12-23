@@ -12,6 +12,10 @@ import type { CatalogTool } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
 import { GitHubWatches } from "./github-watches";
+import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
+import type { AskGitHub, Project } from "./project";
+import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
+import type { VisitRow, VisitsQuery } from "./site-visits";
 import { failuresPath, failuresText } from "./worker-failures";
 import type { FailuresQuery } from "./worker-failures";
 import type { WorkerIssue } from "./worker-watch";
@@ -22,7 +26,14 @@ import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { modelProviders } from "./models";
-import type { FileRef, AgentFleetReport, AgentRecord, AgentRunState, FileRecord } from "./protocol";
+import type {
+  FileRef,
+  AgentFleetReport,
+  AgentRecord,
+  AgentRunState,
+  FileRecord,
+  RepositoryOption,
+} from "./protocol";
 import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import type { RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import { buildApprovalBlocks, chunkSlackText, slackPostMessage } from "./slack";
@@ -68,6 +79,7 @@ export type SpawnAgentInput = {
   target?: string;
   cwd?: string;
   allowedDomains?: Array<string>;
+  repo?: string;
   /** Default: running, as a new agent starts on its task. */
   status?: AgentRunState;
 };
@@ -150,6 +162,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "cwd", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "archived_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "schedules", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "repo", "TEXT");
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -801,11 +814,14 @@ export class Control extends DurableObject<Env> {
     if (input.cwd !== undefined) {
       record.cwd = input.cwd;
     }
+    if (input.repo !== undefined) {
+      record.repo = input.repo;
+    }
     this.ctx.storage.sql.exec(
       `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
-				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       record.id,
       record.owner,
       record.requester,
@@ -826,6 +842,7 @@ export class Control extends DurableObject<Env> {
       0,
       0,
       record.updatedAt,
+      record.repo ?? null,
     );
     return { record, created: true };
   }
@@ -1144,6 +1161,42 @@ export class Control extends DurableObject<Env> {
     return this.#workerWatches.tell(issue);
   }
 
+  #gitHub(): AskGitHub {
+    const token = this.secret(this.#owner(), "github");
+    if (token === undefined) {
+      throw new Error("Your owner hasn't stored a GitHub login yet.");
+    }
+    return askGitHub(token);
+  }
+
+  /** The repository `text` names, or why no agent can start in it. */
+  async openProject(text: string): Promise<{ project: Project } | { error: string }> {
+    const ref = parseRepo(text);
+    if (ref === undefined) {
+      return { error: "Name a GitHub repository as owner/name or owner/name@branch." };
+    }
+    try {
+      return { project: await openProject(ref, this.#gitHub()) };
+    } catch (error) {
+      return { error: formatError(error) };
+    }
+  }
+
+  repositories(): Promise<Array<RepositoryOption>> {
+    return listRepositories(this.#gitHub());
+  }
+
+  /** The sites are those of the owner of this deployment. */
+  async siteVisits(query: VisitsQuery): Promise<{ text: string; isError: boolean }> {
+    if (this.#owner() !== this.env.OWNER) {
+      return { text: "Your owner has no such sites.", isError: true };
+    }
+    const { results } = await this.env.VISITS.prepare(VISITS_SQL)
+      .bind(...visitsParameters(query))
+      .all<VisitRow>();
+    return { text: visitsText(query, results), isError: false };
+  }
+
   /** What Cloudflare has recorded, read with a key of the owner's that can change nothing. */
   async workerFailures(query: FailuresQuery): Promise<{ text: string; isError: boolean }> {
     const key = this.secret(this.#owner(), "cloudflare-observability");
@@ -1269,6 +1322,7 @@ type AgentSqlRow = {
   model: string;
   target: string | null;
   cwd: string | null;
+  repo: string | null;
   allowed_domains: string | null;
   created_at: number;
   status: string | null;
@@ -1370,6 +1424,9 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.cwd !== null) {
     record.cwd = row.cwd;
+  }
+  if (row.repo !== null) {
+    record.repo = row.repo;
   }
   if (row.archived_at !== null) {
     record.archivedAt = row.archived_at;

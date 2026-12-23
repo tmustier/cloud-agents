@@ -1,4 +1,6 @@
 import { exports } from "cloudflare:workers";
+import { PI_SESSION_NAME } from "./agent";
+import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings } from "./access";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "./models";
@@ -307,6 +309,9 @@ async function answerApi(
         models: modelOptions(new Set(signedIn)),
       });
     }
+    if (parts[0] === "repositories" && request.method === "GET" && parts.length === 1) {
+      return json(await control.repositories());
+    }
     if (parts[0] === "files") {
       if (request.method === "POST" && parts.length === 1) {
         return await uploadFile(request, url, owner, env);
@@ -407,8 +412,36 @@ async function answerApi(
       }
       if (request.method === "POST" && parts.length === 1) {
         const body = await readJsonObject(request);
-        if (body === undefined || typeof body["task"] !== "string" || body["task"].trim() === "") {
+        if (body === undefined) {
           return json({ error: "task is required" }, 400);
+        }
+        let project: Project | undefined;
+        if (typeof body["repo"] === "string" && body["repo"].trim() !== "") {
+          if (typeof body["target"] === "string" && body["target"].startsWith("runner")) {
+            return json({ error: "only an agent in a sandbox can start in a repository" }, 400);
+          }
+          const opened = await control.openProject(body["repo"]);
+          if ("error" in opened) {
+            return json({ error: opened.error }, 400);
+          }
+          project = opened.project;
+        }
+        if (typeof body["task"] !== "string" || body["task"].trim() === "") {
+          if (project === undefined) {
+            return json({ error: "task is required" }, 400);
+          }
+          // A Pi session gives it its first message, which also names it.
+          const { record } = await control.spawnAgent({
+            owner,
+            requester: owner,
+            name: PI_SESSION_NAME,
+            task: PI_SESSION_NAME,
+            model: DEFAULT_MODEL,
+            repo: project.repo,
+            status: "idle",
+          });
+          await exports.Agent.getByName(record.id).startIdle(record, project);
+          return json(record, 201);
         }
         const requester =
           typeof body["requester"] === "string" && body["requester"] !== ""
@@ -465,6 +498,10 @@ async function answerApi(
           return json({ error: "no such file" }, 400);
         }
         const first: FirstMessage = {};
+        if (project !== undefined) {
+          first.project = project;
+          spawnInput.repo = project.repo;
+        }
         if (files.length > 0) {
           first.files = files;
         }
