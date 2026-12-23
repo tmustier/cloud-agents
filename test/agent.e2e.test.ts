@@ -342,6 +342,44 @@ describe("ephemeral deployment e2e", () => {
     expect((await api("GET", `/agents/${agentId}/schedules`)).json).toEqual([]);
   });
 
+  it("wakes an agent with a Cloudflare alert that has the secret", async () => {
+    const secret = crypto.randomUUID();
+    const stored = { type: "api_key", key: secret };
+    expect((await api("PUT", "/credentials/cloudflare-alerts", stored)).status).toBe(200);
+    const { agentId } = await runAgent(
+      "Call the worker_watch tool to watch the Worker e2e-shop, then end your turn. When you are woken, reply with only the function name in the error.",
+    );
+    const alert = {
+      alert_type: "workers_observability_real_time_issue",
+      event_id: crypto.randomUUID(),
+      data: {
+        issue: {
+          title: "TypeError · x is undefined · at priceOfTea (index.js)",
+          type: "ISSUE_TYPE_EXCEPTION",
+          services: [{ name: "e2e-shop" }],
+        },
+      },
+    };
+    const send = async (auth: string) => {
+      const response = await fetch(`${workerUrl}/cloudflare/events/${OWNER}`, {
+        method: "POST",
+        headers: { "cf-webhook-auth": auth },
+        body: JSON.stringify(alert),
+      });
+      return response.status;
+    };
+    expect(await send("wrong")).toBe(401);
+    expect(await send(secret)).toBe(200);
+    await vi.waitUntil(
+      async () =>
+        (await transcript(agentId)).some(
+          ({ role, text }) =>
+            role === "assistant" && typeof text === "string" && text.trim() === "priceOfTea",
+        ),
+      { timeout: 90_000, interval: 3000 },
+    );
+  });
+
   it("streams a run as it happens, and serves the same entries afterwards", async () => {
     const started = await api("POST", "/agents", {
       model: "anthropic/claude-sonnet-5-5",
