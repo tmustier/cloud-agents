@@ -49,6 +49,7 @@ export default defineConfig({
     observability: { enabled: true, issues: { enabled: true } },
     env: {
       OWNER: bindings.text(owner),
+      ACCOUNT_ID: bindings.text(accountId ?? ""),
       API_TOKEN: bindings.secret(),
       WORKER_ORIGIN: bindings.text(process.env["WORKER_ORIGIN"] ?? ""),
       ASSETS: bindings.assets(),

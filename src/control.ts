@@ -10,8 +10,10 @@ import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
 import type { CatalogTool } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
-import { formatError, isJsonObject, parseStoredCredential } from "./parse";
+import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
 import { GitHubWatches } from "./github-watches";
+import { failuresPath, failuresText } from "./worker-failures";
+import type { FailuresQuery } from "./worker-failures";
 import type { WorkerIssue } from "./worker-watch";
 import { WorkerWatches } from "./worker-watches";
 import type { Watch } from "./github-watches";
@@ -1140,6 +1142,25 @@ export class Control extends DurableObject<Env> {
 
   workerFailed(issue: WorkerIssue): Promise<void> {
     return this.#workerWatches.tell(issue);
+  }
+
+  /** What Cloudflare has recorded, read with a key of the owner's that can change nothing. */
+  async workerFailures(query: FailuresQuery): Promise<{ text: string; isError: boolean }> {
+    const key = this.secret(this.#owner(), "cloudflare-observability");
+    if (key === undefined) {
+      const text =
+        "Your owner hasn't stored a key for reading failures yet; the README of cloud-agents says how.";
+      return { text, isError: true };
+    }
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${this.env.ACCOUNT_ID}${failuresPath(query)}`,
+      { headers: { authorization: `Bearer ${key}` } },
+    );
+    if (!response.ok) {
+      const text = `Cloudflare answered ${response.status}: ${(await response.text()).slice(0, 500)}`;
+      return { text, isError: true };
+    }
+    return { text: failuresText(query, parseJsonObject(await response.text())), isError: false };
   }
 
   unwatchGitHub(agentId: string, url?: string): Promise<Array<Watch>> {
