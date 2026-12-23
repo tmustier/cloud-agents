@@ -1,0 +1,55 @@
+.pane {
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+	min-inline-size: 0;
+	block-size: 100%;
+	background: var(--semantic-color-background-canvas);
+}
+
+.frame {
+	flex: 1;
+	min-block-size: 0;
+	overflow: hidden;
+}
+
+.frame[data-dim] {
+	opacity: 0.4;
+}
+
+.screen {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+	object-fit: contain;
+	outline: none;
+	touch-action: none;
+	transform-origin: 0 0;
+}
+
+.note {
+	padding: 12px 16px;
+	color: var(--semantic-color-text-secondary);
+}
+
+.pane > .note {
+	position: absolute;
+	inset-block-start: 50%;
+	inset-inline: 0;
+	text-align: center;
+	transform: translateY(-50%);
+}
+
+.keys {
+	display: none;
+	padding: 6px 8px;
+	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+@media (pointer: coarse) {
+	.keys {
+		display: flex;
+	}
+}

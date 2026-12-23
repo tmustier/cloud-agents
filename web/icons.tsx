@@ -29,3 +29,15 @@ export const StopIcon = icon(
 export const MoreIcon = icon(<path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="2.75" />);
 export const ChevronIcon = icon(<path d="M9 6l6 6-6 6" />);
 export const CloseIcon = icon(<path d="M6 6l12 12M18 6L6 18" />);
+export const DesktopIcon = icon(
+  <>
+    <rect x="3.5" y="5" width="17" height="11" rx="1.5" />
+    <path d="M9 19.5h6M12 16v3.5" />
+  </>,
+);
+export const KeyboardIcon = icon(
+  <>
+    <rect x="3" y="6.5" width="18" height="11" rx="2" />
+    <path d="M7 10.25h.01M10.3 10.25h.01M13.7 10.25h.01M17 10.25h.01M9 14h6" />
+  </>,
+);

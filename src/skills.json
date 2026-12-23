@@ -18,5 +18,13 @@
   {
     "name": "xlsx",
     "description": "Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to: open, read, edit, or fix an existing .xlsx, .xlsm, .xltx, .csv, or .tsv file (e.g., adding columns, computing formulas, formatting, charting, cleaning messy data); create a new spreadsheet from scratch or from other data sources; or convert between tabular file formats. Trigger especially when the user references a spreadsheet file by name or path — even casually (like \"the xlsx in my downloads\") — and wants something done to it or produced from it. Also trigger for cleaning or restructuring messy tabular data files (malformed rows, misplaced headers, junk data) into proper spreadsheets. The deliverable must be a spreadsheet file. Do NOT trigger when the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or Google Sheets API integration, even if tabular data is involved."
+  },
+  {
+    "name": "unslop",
+    "description": "Detect repetitive AI defaults for a domain and generate a reusable avoidance profile. Use when asked to \"unslop\", \"de-slop\", \"remove AI patterns\", \"make less generic\", generate an anti-slop profile, or analyze AI output patterns for any domain (writing, landing pages, emails, code, etc.)."
+  },
+  {
+    "name": "visual-verify",
+    "description": "Verify visual changes by rendering them and looking at the result before claiming done. Use after any change to visual output (HTML, CSS, JSX/TSX, PDF generation, email templates, one-pagers), or when the user asks \"does this look right?\", wants a design review, or gives a reference to match. Not for backend, config or other non-rendered changes."
   }
 ]

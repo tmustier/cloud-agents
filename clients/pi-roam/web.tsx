@@ -4,6 +4,7 @@ import {
 	type AppProps,
 	appView,
 	CloudIcon,
+	ComputerIcon,
 	ErrorLine,
 	HostedView,
 	homePath,
@@ -16,13 +17,16 @@ import {
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
-import { entryRenderer } from "@earendil-works/pi-roam/v1/web/transcript";
+import { entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import styles from "./agent-chat.module.css";
 import { AgentsScreen } from "./agents-view.tsx";
 import { CloudMessage, MessageEntry } from "./cloud-message.tsx";
 import { CloudApp, CloudMachine, ConnectionKind, ConnectionView, screenRoute } from "./contract.ts";
+import { DesktopPane } from "./contract.web.ts";
+import { DesktopInBar, DesktopInHeader, DesktopView } from "./desktop-pane.tsx";
 import { messages } from "./messages.ts";
+import { cloudPlugin } from "./plugin.ts";
 
 export default defineFacet((_host, self) => {
 	thingPage(self, ConnectionKind, {
@@ -49,6 +53,18 @@ export default defineFacet((_host, self) => {
 		extendIntoTitleBar: true,
 	});
 	pageHold(self, AgentsLink);
+	self.contribute(SessionParts, [
+		{ slot: "header", part: cloudPlugin.id("desktop-open"), component: DesktopInHeader },
+		sidePart({
+			token: DesktopPane,
+			title: messages.message("desktop"),
+			icon: ComputerIcon,
+			component: DesktopView,
+			commands: DesktopInBar,
+			// Pi's "+" menu can't leave it out of a session on this machine; the button in the bar can.
+			opens: "open",
+		}),
+	]);
 	entryRenderer(self, MessageEntry, CloudMessage);
 	self.contribute(Translations, messages.translations);
 });

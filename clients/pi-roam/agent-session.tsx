@@ -2,7 +2,7 @@ import { IconButton, Text } from "@earendil-works/elanor-react";
 import type { FolderPath, SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ArrowBackIcon, ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import styles from "./agent-session.module.css";
 import type { Held } from "./agents-view.tsx";
 import { Approvals } from "./approvals.tsx";
@@ -10,7 +10,7 @@ import { folderOfAgent } from "./cloud-paths.ts";
 import { choiceFor, useCloudMaker } from "./cloud-session-make.ts";
 import type { AgentRow } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { TitleSpan } from "./title-span.tsx";
+import { TitleSpan, useTitleInset } from "./title-span.tsx";
 
 /** An agent as the Pi session it is, made the first time someone opens an agent that was started elsewhere. */
 export function AgentSession({
@@ -83,10 +83,19 @@ export function AgentSession({
 			{session === undefined ? (
 				action.error === undefined && <Text className={styles.loading}>{t("loading")}</Text>
 			) : (
-				<div className={styles.frame}>
-					<SessionFrame session={session} />
-				</div>
+				<Frame session={session} />
 			)}
+		</div>
+	);
+}
+
+function Frame({ session }: { readonly session: SessionId }) {
+	const element = useRef<HTMLDivElement>(null);
+	const { right } = useTitleInset(element);
+	const style: CSSProperties & { "--title-inset": string } = { "--title-inset": `${right}px` };
+	return (
+		<div ref={element} className={styles.frame} style={style}>
+			<SessionFrame session={session} />
 		</div>
 	);
 }

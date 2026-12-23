@@ -9,8 +9,9 @@ import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import { changedCount, Changes, useChanges } from "./changes.tsx";
 import { ChatRow, Said } from "./chat-rows.tsx";
+import { Desktop } from "./desktop.tsx";
 import { back, go, useAction, useTimeline } from "./hooks.ts";
-import { BackIcon, MoreIcon } from "./icons.tsx";
+import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
 import { Figures } from "./figures.tsx";
 import { MessageBox } from "./message-box.tsx";
@@ -26,12 +27,14 @@ export function Chat({
   agents,
   models,
   showChanges,
+  showDesktop,
   refresh,
 }: {
   id: string;
   agents: ReadonlyArray<AgentRow>;
   models: Models | undefined;
   showChanges: boolean;
+  showDesktop: boolean;
   refresh: () => Promise<void>;
 }) {
   const agent = agents.find((one) => one.id === id);
@@ -149,7 +152,7 @@ export function Chat({
   const parent = agents.find((one) => one.id === agent?.parentId);
   const lastKind = rows.at(-1)?.kind;
   return (
-    <div className="agent" data-changes={showChanges ? "" : undefined}>
+    <div className="agent" data-beside={showChanges || showDesktop ? "" : undefined}>
       <section className="chat" aria-label={agent?.name ?? "Agent"}>
         <header className="bar">
           <button
@@ -171,6 +174,17 @@ export function Chat({
           {count > 0 && (
             <button type="button" className="plain" onClick={() => go(`/a/${id}/changes`)}>
               {count === 1 ? "1 file" : `${count} files`}
+            </button>
+          )}
+          {agent !== undefined && !archived && agent.target?.startsWith("runner:") !== true && (
+            <button
+              type="button"
+              className="icon"
+              aria-label="Desktop"
+              title="Desktop"
+              onClick={() => go(`/a/${id}/desktop`)}
+            >
+              <DesktopIcon />
             </button>
           )}
           <Menu items={items} act={act} />
@@ -287,6 +301,7 @@ export function Chat({
         )}
       </section>
       {showChanges && <Changes id={id} read={changes} />}
+      {showDesktop && <Desktop key={id} id={id} />}
     </div>
   );
 }

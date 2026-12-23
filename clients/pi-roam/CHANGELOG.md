@@ -1,3 +1,10 @@
+## [0.12.0]
+
+### Added
+
+- Desktop, in the window's bar of a cloud session: the agent's own Linux desktop with Chrome, to watch or to use
+  yourself. On a phone, a tap clicks, one finger scrolls and two zoom.
+
 ## [0.11.0]
 
 ### Changed

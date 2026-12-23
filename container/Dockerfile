@@ -1,7 +1,25 @@
+FROM --platform=linux/amd64 debian:trixie-slim AS compositor
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates g++ gcc git hwdata libcairo2-dev libdisplay-info-dev libdrm-dev libinput-dev libliftoff-dev libpango1.0-dev libpixman-1-dev \
+      libseat-dev libudev-dev libwayland-dev libxcb-composite0-dev libxcb-ewmh-dev libxcb-icccm4-dev libxcb-res0-dev \
+      libxcb-xfixes0-dev libxkbcommon-dev libxml2-dev meson pkg-config wayland-protocols xwayland
+# Debian's wlroots has no ext-data-control, which carries the clipboard, and can crash when a viewer scrolls.
+RUN git clone --depth 1 --branch 0.19.3 https://gitlab.freedesktop.org/wlroots/wlroots.git /src/wlroots \
+ && test "$(git -C /src/wlroots rev-parse HEAD)" = 88a869855742281c98c22cab9641b317b8d065ef \
+ && meson setup /src/wlroots/build /src/wlroots --prefix=/usr --libdir=lib --wrap-mode=nofallback --buildtype=release --default-library=static \
+      -Dbackends=drm,libinput -Drenderers= -Dallocators= -Dsession=enabled -Dxwayland=enabled -Dexamples=false \
+ && ninja -C /src/wlroots/build install
+RUN git clone --depth 1 --branch 0.9.8 https://github.com/labwc/labwc.git /src/labwc \
+ && test "$(git -C /src/labwc rev-parse HEAD)" = 42bee04163149e4209517d645435156ca8aff6de \
+ && meson setup /src/labwc/build /src/labwc --prefix=/usr --wrap-mode=nofallback --buildtype=release \
+      -Dxwayland=enabled -Dsvg=disabled -Dicon=disabled -Dnls=disabled -Dman-pages=disabled \
+ && ninja -C /src/labwc/build && strip /src/labwc/build/labwc
+
 FROM --platform=linux/amd64 debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bash ca-certificates curl git gh jq less nodejs npm procps python3 python3-pip python3-venv ripgrep unzip zstd \
+      bash ca-certificates curl file git gh jq less nodejs npm procps python3 python3-pip python3-venv ripgrep unzip zstd \
  && rm -rf /var/lib/apt/lists/*
 # What the skills in skills.json run.
 RUN apt-get update \
@@ -14,6 +32,30 @@ RUN apt-get update \
  && npm install --global docx pdf-lib \
  && npm cache clean --force \
  && ln -s "$(npm root --global)" /node_modules
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      foot grim libcairo2 libdisplay-info2 libinput10 libliftoff0 libnss3-tools libpangocairo-1.0-0 libpixman-1-0 libseat1 libxcb-composite0 \
+      libxcb-ewmh2 libxcb-icccm4 libxcb-res0 libxcb-xfixes0 libxkbcommon0 libxml2 wlr-randr xwayland \
+ && rm -rf /var/lib/apt/lists/* \
+ && npm install --global agent-browser@0.45.1 \
+ && npm cache clean --force
+# Debian's Chromium trails Chrome's security fixes. The version file changes with each release, so a cached layer can't.
+COPY chrome-version /tmp/chrome-version
+RUN curl -fsSL -o /etc/apt/keyrings/google.asc https://dl.google.com/linux/linux_signing_key.pub \
+ && echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google.asc] https://dl.google.com/linux/chrome/deb/ stable main' \
+      > /etc/apt/sources.list.d/google-chrome.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends google-chrome-stable \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /tmp/waymote.tar.gz \
+      https://github.com/rockorager/waymote/releases/download/v0.1.11/waymote-server-0.1.11-linux-x86_64.tar.gz \
+ && echo "e41f3c545ad83313a83eda1f6ef236b3134b6e9b444629f488282b24898e964c  /tmp/waymote.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/waymote.tar.gz -C /usr/local --strip-components 1 --wildcards '*/bin/*' \
+ && rm /tmp/waymote.tar.gz
+COPY --from=compositor /src/labwc/build/labwc /usr/local/bin/labwc
+RUN ! ldd /usr/local/bin/labwc /usr/local/bin/waymote-streamd | grep 'not found'
+COPY desktop/labwc /etc/xdg/labwc
+COPY desktop/desktop desktop/agent-browser /usr/local/sbin/
 COPY skills /opt/skills
 COPY pi-env /usr/local/bin/pi-env
 COPY kb /usr/local/bin/kb

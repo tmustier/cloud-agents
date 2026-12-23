@@ -17,6 +17,15 @@ export type EgressLogEntry = {
   durationMs: number;
 };
 
+/**
+ * Whether a browser sent the request, for a page it shows. Browsers add `sec-fetch-site` to HTTPS requests and
+ * `origin` to WebSockets, and pages can neither set nor remove them; git, gh, curl and Node send neither. Any page may call these hosts, and `api.github.com`
+ * lets every origin read its answers, so such a request must never carry the owner's credentials.
+ */
+export function isFromBrowser(headers: Headers): boolean {
+  return headers.has("sec-fetch-site") || headers.has("origin");
+}
+
 const VALID_DOMAIN_PATTERN =
   /^(\*|(\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)$/;
 

@@ -72,6 +72,8 @@ const oldServer = defineFacet((host) => {
 				session: async () => ({ session: null }),
 				start: async () => "",
 				terminal: async () => ({ url: "" }),
+				agentOf: async () => ({ agent: null }),
+				desktop: async () => ({ url: "" }),
 				send: none,
 				abort: none,
 				archive: none,

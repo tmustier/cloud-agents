@@ -2,6 +2,7 @@ node_modules
 .wrangler/
 .cloudflare/
 container/pi-env
+container/chrome-version
 container/skills/
 .dev.vars
 .env

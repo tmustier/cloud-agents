@@ -67,7 +67,8 @@ main {
 
 .list,
 .chat,
-.changes {
+.changes,
+.desktop {
   display: flex;
   flex-direction: column;
   min-block-size: 0;
@@ -92,7 +93,7 @@ main[data-inside] > .agent {
   min-inline-size: 0;
 }
 
-.agent[data-changes] > .chat {
+.agent[data-beside] > .chat {
   display: none;
 }
 
@@ -738,15 +739,16 @@ dialog form {
 }
 
 @media (width >= 1200px) {
-  .agent[data-changes] {
+  .agent[data-beside] {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 
-  .agent[data-changes] > .chat {
+  .agent[data-beside] > .chat {
     display: flex;
   }
 
-  .changes {
+  .changes,
+  .desktop {
     border-inline-start: var(--line);
   }
 }
@@ -757,4 +759,46 @@ dialog form {
   border-inline-start: 2px solid var(--semantic-color-border-primary);
   color: var(--quiet);
   white-space: pre-wrap;
+}
+
+.desktop {
+  position: relative;
+}
+
+.desktop h1 {
+  flex: 1;
+}
+
+.desktop .screen {
+  flex: 1;
+  min-block-size: 0;
+  overflow: hidden;
+  padding-block-end: env(safe-area-inset-bottom);
+}
+
+.desktop .screen[data-dim] {
+  opacity: 0.4;
+}
+
+.desktop canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  outline: none;
+  touch-action: none;
+  transform-origin: 0 0;
+}
+
+.desktop .note {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline: 16px;
+  text-align: center;
+}
+
+@media (pointer: fine) {
+  .only-touch {
+    display: none;
+  }
 }

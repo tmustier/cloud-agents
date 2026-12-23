@@ -13,6 +13,11 @@
 	min-block-size: 0;
 }
 
+/* Pi's own header of a session another app shows doesn't know that Pi's account button may stand over its end. */
+.frame [data-coding-session-header] {
+	padding-inline-end: var(--title-inset);
+}
+
 .back,
 .loading {
 	flex: none;

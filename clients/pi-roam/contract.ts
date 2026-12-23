@@ -113,6 +113,13 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		stop: method(obj({ agent: str({ max: 100 }), tree: bool() })),
 		/** Where this person's page attaches to an agent's terminal, once within a minute. */
 		terminal: method(obj({ workspace: WorkspaceId, agent: str({ max: 100 }) }), obj({ url: str() })),
+		/** The agent a Pi session here runs in, if it runs in the cloud. */
+		agentOf: method(obj({ session: SessionId }), obj({ agent: union([str(), nul()]) })),
+		/** Starts an agent's desktop. Answers where this person's page opens one of its sockets, once within a minute. */
+		desktop: method(
+			obj({ workspace: WorkspaceId, agent: str({ max: 100 }), channel: oneOf("stream", "control") }),
+			obj({ url: str() }),
+		),
 		decide: method(obj({ key: str({ max: 200 }), allow: bool(), reason: opt(str({ max: 2000 })) })),
 		configure: method(obj({ url: str({ max: 500 }), token: str({ max: 4000 }) })),
 		importFromCli: method(),
@@ -125,7 +132,20 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		},
 		use: {
 			label: messages.message("tickUse"),
-			gives: ["read", "session", "start", "send", "abort", "stop", "archive", "restore", "decide", "terminal"],
+			gives: [
+				"read",
+				"session",
+				"start",
+				"send",
+				"abort",
+				"stop",
+				"archive",
+				"restore",
+				"decide",
+				"terminal",
+				"agentOf",
+				"desktop",
+			],
 			atLeast: participant,
 		},
 		setup: {

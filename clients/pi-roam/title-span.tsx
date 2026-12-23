@@ -1,9 +1,8 @@
 import { useTitleRow, widestFree } from "@earendil-works/pi-roam/v1/web/chrome";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 
-/** A row at the window's top, its content kept clear of what Pi draws there. */
-export function TitleSpan({ className, children }: { readonly className?: string; readonly children: ReactNode }) {
-	const element = useRef<HTMLElement>(null);
+/** How far `element`, at the window's top, must keep its content from its sides to be clear of what Pi draws there. */
+export function useTitleInset(element: RefObject<HTMLElement | null>) {
 	const row = useTitleRow();
 	const [inset, setInset] = useState({ left: 0, right: 0 });
 	useLayoutEffect(() => {
@@ -27,7 +26,14 @@ export function TitleSpan({ className, children }: { readonly className?: string
 			stop();
 			resized.disconnect();
 		};
-	}, [row]);
+	}, [row, element]);
+	return inset;
+}
+
+/** A row at the window's top, its content kept clear of what Pi draws there. */
+export function TitleSpan({ className, children }: { readonly className?: string; readonly children: ReactNode }) {
+	const element = useRef<HTMLElement>(null);
+	const inset = useTitleInset(element);
 	return (
 		<header
 			ref={element}

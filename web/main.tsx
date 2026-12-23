@@ -30,6 +30,7 @@ function Page() {
           agents={agents ?? []}
           models={models}
           showChanges={route.changes}
+          showDesktop={route.desktop}
           refresh={refresh}
         />
       ) : (

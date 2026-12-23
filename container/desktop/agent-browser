@@ -1,0 +1,4 @@
+#!/bin/sh
+# agent-browser on the desktop's Chrome, which it starts if need be.
+desktop >/dev/null || exit
+AGENT_BROWSER_CDP=9222 exec "$(npm prefix --global)/bin/agent-browser" "$@"

@@ -1,0 +1,68 @@
+#!/bin/bash
+# Starts whatever of the desktop isn't running: the screen, Chrome and the gateway that shows it to a viewer.
+# Prints the gateway's token. Usage: desktop
+set -euo pipefail
+
+STATE=/run/desktop
+LOGS=/var/log/desktop
+umask 077
+export HOME=${HOME:-/root} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/desktop/xdg} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}
+mkdir -p "$STATE" "$LOGS" "$XDG_RUNTIME_DIR"
+exec 9>"$STATE/lock"
+flock 9
+
+started() {
+  for _ in $(seq 300); do
+    if "$@" >/dev/null 2>&1; then
+      return
+    fi
+    sleep 0.1
+  done
+  echo "The desktop did not start; see $LOGS" >&2
+  exit 1
+}
+
+run() {
+  local name=$1
+  shift
+  setsid "$@" >"$LOGS/$name.log" 2>&1 </dev/null 9>&- &
+}
+
+if ! pgrep -x labwc >/dev/null; then
+  # A restored sandbox has the sockets and locks of processes that are gone.
+  pkill -x 'waymote-gateway|waymote-streamd|chrome' || true
+  rm -f "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"* /tmp/.X0-lock /tmp/.X11-unix/X0
+  run labwc env -u WAYLAND_DISPLAY -u DISPLAY \
+    WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 labwc
+  started wlr-randr --output HEADLESS-1 --custom-mode 1280x800
+fi
+
+if ! pgrep -x chrome >/dev/null; then
+  # Chrome opens no debugging port on its default profile.
+  profile=$HOME/.config/desktop-chrome
+  # The tabs it had when the sandbox stopped, or an empty one the first time.
+  tabs=--restore-last-session
+  [ -e "$profile" ] || tabs=about:blank
+  rm -f "$profile"/Singleton*
+  if [ ! -e "$HOME/.pki/nssdb/cert9.db" ]; then
+    mkdir -p "$HOME/.pki/nssdb"
+    certutil -d "sql:$HOME/.pki/nssdb" -N --empty-password
+  fi
+  if [ -e /etc/cloudflare/certs/cloudflare-containers-ca.crt ]; then
+    certutil -d "sql:$HOME/.pki/nssdb" -A -t C,, -n sandbox-egress -i /etc/cloudflare/certs/cloudflare-containers-ca.crt
+  fi
+  # Chrome's own sandbox refuses to run as root; --test-type hides its warning about that. Only TCP passes the egress
+  # proxy, so no QUIC.
+  run chrome google-chrome-stable --no-sandbox --test-type --no-first-run --no-default-browser-check \
+    --password-store=basic --hide-crash-restore-bubble --disable-dev-shm-usage --disable-quic \
+    --ozone-platform=wayland --start-maximized --user-data-dir="$profile" --remote-debugging-port=9222 "$tabs"
+fi
+started curl -fsS http://127.0.0.1:9222/json/version
+
+if ! pgrep -x waymote-gateway >/dev/null; then
+  od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$STATE/token"
+  WAYMOTE_TOKEN=$(cat "$STATE/token") run gateway waymote-gateway -listen 0.0.0.0:7420 -audio-source '' \
+    -frame-rate 20 -bitrate 4000 -fixed-width 1280 -fixed-height 800
+  started curl -sS -o /dev/null http://127.0.0.1:7420/
+fi
+cat "$STATE/token"

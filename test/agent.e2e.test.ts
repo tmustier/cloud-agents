@@ -810,6 +810,33 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(interactionRes.status).toBe(409);
   });
 
+  it("starts a desktop and shows it to a viewer", async () => {
+    const started = await api("POST", "/agents", {
+      name: "desktop-e2e",
+      model: "anthropic/claude-sonnet-5-5",
+      task: "Reply with ok. Use no tools.",
+    });
+    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
+    }
+    const agentId = started.json["id"];
+    createdWorkspaceKeys.push(`workspaces/${OWNER}/${agentId}/workspace.tar.zst`);
+    expect((await api("GET", `/agents/${agentId}/desktop/stream`)).status).toBe(426);
+    expect(await api("POST", `/agents/${agentId}/desktop`)).toMatchObject({ status: 200 });
+
+    const socket = openAuthenticatedWebSocket(
+      `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/desktop/stream`,
+      apiToken,
+    );
+    socket.binaryType = "arraybuffer";
+    let frames = 0;
+    socket.addEventListener("message", (event) => {
+      frames += typeof event.data === "string" ? 0 : 1;
+    });
+    await expect.poll(() => frames, { timeout: 60_000, interval: 200 }).toBeGreaterThan(0);
+    socket.close();
+  });
+
   it("enforces sandbox domain allowlist and logs allowed/blocked egress", async () => {
     const start = await api("POST", "/agents", {
       name: "e2e-egress-allowlist",

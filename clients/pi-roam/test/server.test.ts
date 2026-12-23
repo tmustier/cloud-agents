@@ -11,7 +11,7 @@ import { AgentFeed, ConnectionKind } from "../contract.ts";
 import { PlacementStore } from "../placements.ts";
 import { cloudPlugin } from "../plugin.ts";
 import { connectionServer } from "../server.ts";
-import { relay } from "../terminal-relay.ts";
+import { relay } from "../socket-relay.ts";
 import { IDLE, type TimelineEvent } from "../timeline.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -300,6 +300,7 @@ function terminalEnds() {
 	const page = Object.assign(new EventEmitter(), {
 		OPEN: 1 as const,
 		readyState: 1 as 0 | 1 | 2 | 3,
+		bufferedAmount: 0,
 		sent: [] as unknown[],
 		closed: undefined as number | undefined,
 		send: (data: unknown) => void page.sent.push(data),
@@ -354,6 +355,47 @@ it("relays a terminal for a person with Use, until they lose it", async () => {
 		context,
 		{ principal: ann },
 	);
+});
+
+it("relays a desktop, and drops a viewer that falls too far behind", async () => {
+	const { ann, connection } = await as("participant");
+	const { page, upstream, asked, connect } = terminalEnds();
+	const request = {
+		params: { workspace: k.pi, connection, agent: "a1", channel: "stream" },
+		query: new URLSearchParams(),
+	};
+	await k.host.root(
+		async (ctx) => {
+			await relay(page, request, ctx, connect);
+			assert.deepEqual(asked, ["wss://worker.example/agents/a1/desktop/stream secret-token"]);
+			upstream.dispatchEvent(new MessageEvent("message", { data: "frame" }));
+			assert.deepEqual(page.sent, ["frame"]);
+			page.bufferedAmount = 5 * 1024 * 1024;
+			upstream.dispatchEvent(new MessageEvent("message", { data: "frame" }));
+			assert.equal(page.closed, 1013);
+			assert.deepEqual(page.sent, ["frame"]);
+		},
+		context,
+		{ principal: ann },
+	);
+});
+
+it("knows the agent of a session that runs in the cloud", async () => {
+	const { ann, connection } = await as("participant");
+	const own = sessionOf(await k.workspace("01a29e82-ee51-77d1-a846-da127078d700" as SessionId));
+	const shown = sessionOf(await k.workspace("01a29e82-ee51-77d1-a846-da127078d710" as SessionId));
+	const local = sessionOf(await k.workspace("01a29e82-ee51-77d1-a846-da127078d720" as SessionId));
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PlacementStore, {});
+		await store.set({ session: own, placement: { at: "cloud", connection, agent: "", archived: false } }, ctx);
+		await store.set({ session: shown, placement: { at: "cloud", connection, agent: "a1", archived: false } }, ctx);
+		await store.set({ session: local, placement: { at: "here", connection: "", agent: "", archived: false } }, ctx);
+	}, context);
+	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
+		assert.deepEqual(await ref.agentOf!({ session: own }, ctx), { agent: own });
+		assert.deepEqual(await ref.agentOf!({ session: shown }, ctx), { agent: "a1" });
+		assert.deepEqual(await ref.agentOf!({ session: local }, ctx), { agent: null });
+	});
 });
 
 it("opens no terminal for someone who may only read", async () => {

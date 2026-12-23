@@ -16,6 +16,14 @@ import { formatError } from "./parse";
 import { SandboxTerminal } from "./terminal";
 
 export const SANDBOX_CWD = "/workspace";
+
+/** The desktop gateway's WebSockets: its picture, and the viewer's mouse, keys and clipboard. */
+export type DesktopChannel = "stream" | "control";
+
+export function parseDesktopChannel(value: string | undefined): DesktopChannel | undefined {
+  return value === "stream" || value === "control" ? value : undefined;
+}
+
 // agent-default (not a user rule): 2026-12-08 — keep an idle sandbox alive this long after its agent goes quiet.
 const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-08 — close the daemon connection after this long without tool calls so the DO can hibernate.
@@ -24,6 +32,8 @@ const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 const INSTANCE = "standard-2";
 const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 const READY = "/run/sandbox-ready";
+/** Names the image the container runs. A deploy changes the bound image under a running one. */
+const IMAGE = "/run/sandbox-image";
 const PI_ENV = "/usr/local/bin/pi-env";
 const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
 
@@ -77,7 +87,14 @@ const SHELL_ENV = {
   // gh refuses to send authenticated API requests without a token; Egress replaces this placeholder.
   GH_TOKEN: "added-by-egress",
   GIT_TERMINAL_PROMPT: "0",
+  // Where container/desktop/desktop puts the screen, for programs with a window.
+  XDG_RUNTIME_DIR: "/run/desktop/xdg",
+  WAYLAND_DISPLAY: "wayland-0",
+  DISPLAY: ":0",
 };
+
+/** The port of the gateway that container/desktop/desktop starts. */
+const DESKTOP_PORT = 7420;
 
 const KB_OBJECT = "kb-store.tar.zst";
 
@@ -213,7 +230,7 @@ export class Sandbox {
     });
   }
 
-  /** Starts a `pi-env` daemon for a client outside, waking the sandbox. Call `daemonLeft` once it ended. */
+  /** Starts a `pi-env` daemon for a client outside, waking the sandbox. Call `clientLeft` once it ended. */
   async openDaemon(token: string): Promise<DaemonProcess> {
     await this.#start(this.#epoch);
     await this.#linkNextFolder();
@@ -233,12 +250,44 @@ export class Sandbox {
     );
   }
 
-  /** Saves what a daemon's client may have written since the last save. */
-  async daemonLeft(): Promise<void> {
+  /** Saves what someone using the sandbox from outside may have written since the last save. */
+  async clientLeft(): Promise<void> {
     if (this.running) {
       this.#markUnsaved();
       await this.#saveUnsaved();
     }
+  }
+
+  /** Starts the sandbox and its desktop, if need be; the token its gateway asks for. */
+  async startDesktop(): Promise<string> {
+    await this.#start(this.#epoch);
+    this.#markUnsaved();
+    const proc = await this.#container.exec(["sh", "-c", `${AWAIT_READY}; exec desktop`], {
+      cwd: this.#folder(),
+      env: SHELL_ENV,
+    });
+    if (proc.stdout === null || proc.stderr === null) {
+      throw new Error("Container exec did not expose stdio streams");
+    }
+    const [token, errors, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exitCode,
+    ]);
+    if (exitCode !== 0) {
+      throw new Error(errors.trim() || "The desktop did not start");
+    }
+    return token.trim();
+  }
+
+  /** Opens one of the desktop gateway's WebSockets. */
+  async openDesktop(channel: DesktopChannel): Promise<Response> {
+    const token = await this.startDesktop();
+    return this.#container
+      .getTcpPort(DESKTOP_PORT)
+      .fetch(`http://127.0.0.1:${DESKTOP_PORT}/${channel}`, {
+        headers: { upgrade: "websocket", authorization: `Bearer ${token}` },
+      });
   }
 
   env(): ExecutionEnv {
@@ -372,10 +421,7 @@ export class Sandbox {
     if (!this.#container.running) {
       return undefined;
     }
-    const image = this.#container.images.sandbox;
-    if (image === undefined) {
-      return undefined;
-    }
+    const image = await this.#runningImage();
     // A failure to list the changes must not cost the backup; the next read tries again.
     await this.readChanges().catch((error: unknown) => {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -418,6 +464,16 @@ export class Sandbox {
     await this.#saveWorkspaceRecord(record);
     this.#unsaved.set(false);
     return record;
+  }
+
+  /** Empty for a container from before images were written down, whose snapshot then goes unused. */
+  async #runningImage(): Promise<string> {
+    const proc = await this.#container.exec(["sh", "-c", `cat ${IMAGE} 2>/dev/null || true`]);
+    if (proc.stdout === null) {
+      throw new Error("Container exec did not expose stdout");
+    }
+    const [text] = await Promise.all([new Response(proc.stdout).text(), proc.exitCode]);
+    return text.trim();
   }
 
   /** Packs `/workspace` into a file in the container; its size, or 0 when that failed. */
@@ -464,7 +520,7 @@ export class Sandbox {
         const entrypoint = [
           "sh",
           "-c",
-          `cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && touch ${READY}; exec sleep infinity`,
+          `cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; exec sleep infinity`,
         ];
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();

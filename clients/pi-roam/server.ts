@@ -10,18 +10,19 @@ import {
 	obj,
 	type PiRoamPrincipal,
 	str,
+	until,
 } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { machineGone, machineStatus } from "@earendil-works/pi-roam/v1/server/environments";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { serveCloudRepositories } from "./cloud-repositories.ts";
-import { serveCloudSessions } from "./cloud-sessions.ts";
+import { SessionPlacement, serveCloudSessions } from "./cloud-sessions.ts";
 import { apiOf, piVault, TokenRef, type TokenVault, Url } from "./connection.ts";
 import { AgentRow, ApprovalRow, CloudMachine, ConnectionKind } from "./contract.ts";
 import { serveAgentFeed } from "./feed.ts";
-import { PlacementStore } from "./placements.ts";
+import { agentOf, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
-import { serveTerminals, terminalPath } from "./terminal-relay.ts";
+import { desktopPath, serveSockets, terminalPath } from "./socket-relay.ts";
 import { serveWorkerAddress } from "./worker-address.ts";
 import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
 
@@ -39,11 +40,21 @@ const Snapshot = cloudPlugin.thingValue(ConnectionKind, "snapshot", {
 
 const CLI_CONFIG = join(homedir(), ".config", "cloud-agents", "config.json");
 
+/** An address for a page's socket at `path`, which only this sign-in can use, once. */
+async function socketUrl(path: string, ctx: Context) {
+	const principal = ctx.principal;
+	if (principal?.kind !== "person" || principal.signIn === undefined) {
+		throw new Error("This opens only in a signed-in browser.");
+	}
+	const signIns = await ctx.get(SignIns, {});
+	return signIns.urlToken({ signIn: principal.signIn, path }, ctx).finally(() => signIns.release());
+}
+
 export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault = piVault) {
 	return defineFacet((host) => {
 		serveAgentFeed(host, fetchImpl, vault);
 		serveWorkerAddress(host, vault);
-		serveTerminals(host);
+		serveSockets(host);
 		serveCloudSessions(host, fetchImpl);
 		serveCloudRepositories(host);
 		thingServer(host, CloudMachine, {
@@ -114,15 +125,17 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					archive: ({ agent }, ctx) => change(ctx, (api) => api.archive(agent)),
 					restore: ({ agent }, ctx) => change(ctx, (api) => api.restore(agent)),
 					decide: ({ key, allow, reason }, ctx) => change(ctx, (api) => api.decide(key, allow, reason)),
-					terminal: async ({ workspace, agent }, ctx) => {
-						const principal = ctx.principal;
-						if (principal?.kind !== "person" || principal.signIn === undefined) {
-							throw new Error("A terminal opens only in a signed-in browser.");
-						}
-						const signIns = await ctx.get(SignIns, {});
-						return signIns
-							.urlToken({ signIn: principal.signIn, path: terminalPath(workspace, thing, agent) }, ctx)
-							.finally(() => signIns.release());
+					terminal: ({ workspace, agent }, ctx) => socketUrl(terminalPath(workspace, thing, agent), ctx),
+					agentOf: async ({ session }, ctx) => {
+						const { placement } = await ctx.get(SessionPlacement, { session });
+						// Settled as the session first starts, which showing it does.
+						const kept = await until(placement, (value) => value !== undefined && value.at !== "unknown", ctx);
+						const here = kept.at === "cloud" && kept.connection === thing;
+						return { agent: here ? agentOf(session, kept) : null };
+					},
+					desktop: async ({ workspace, agent, channel }, ctx) => {
+						await withApi(ctx, (api) => api.startDesktop(agent));
+						return socketUrl(desktopPath(workspace, thing, agent, channel), ctx);
 					},
 					configure: (args, ctx) => configure(args, ctx),
 					importFromCli: async (ctx) => {

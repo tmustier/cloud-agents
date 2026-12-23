@@ -18,7 +18,13 @@ const STALE_MS = 5000;
 // agent-default (not a user rule): 2026-12-22
 const RETRY_MOST_MS = 15_000;
 
-export type Route = { path: string; id?: string; changes: boolean; fresh: boolean };
+export type Route = {
+  path: string;
+  id?: string;
+  changes: boolean;
+  desktop: boolean;
+  fresh: boolean;
+};
 
 const moved = new EventTarget();
 
@@ -52,8 +58,13 @@ function onMove(listener: () => void) {
 
 export function useRoute(): Route {
   const path = useSyncExternalStore(onMove, () => location.pathname);
-  const found = /^\/a\/([\w-]+)(\/changes)?$/.exec(path);
-  const route = { path, changes: found?.[2] !== undefined, fresh: path === "/new" };
+  const found = /^\/a\/([\w-]+)(?:\/(changes|desktop))?$/.exec(path);
+  const route = {
+    path,
+    changes: found?.[2] === "changes",
+    desktop: found?.[2] === "desktop",
+    fresh: path === "/new",
+  };
   return found?.[1] === undefined ? route : { ...route, id: found[1] };
 }
 

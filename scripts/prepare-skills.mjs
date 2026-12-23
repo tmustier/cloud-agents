@@ -1,11 +1,21 @@
-// Fetches the skills pinned in container/skills.json into the container build context and lists them for the Worker.
+// Puts the skills pinned in container/skills.json, and container/own-skills, into the container build context and lists
+// them for the Worker.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { parse } from "yaml";
 
 const PINS = "container/skills.json";
+const OWN = "container/own-skills";
 const OUT = "container/skills";
 const DONE = join(OUT, ".pins.json");
 const pins = readFileSync(PINS, "utf8");
@@ -29,10 +39,16 @@ if (!existsSync(DONE) || readFileSync(DONE, "utf8") !== pins) {
   writeFileSync(DONE, pins);
 }
 
+const own = readdirSync(OWN);
+for (const name of own) {
+  rmSync(join(OUT, name), { recursive: true, force: true });
+  cpSync(join(OWN, name), join(OUT, name), { recursive: true });
+}
+
 const list = JSON.parse(pins)
-  .flatMap(({ skills }) => skills)
-  .map((skill) => {
-    const name = basename(skill);
+  .flatMap(({ skills }) => skills.map((skill) => basename(skill)))
+  .concat(own)
+  .map((name) => {
     const [, head] = /^---\n([\s\S]*?)\n---/.exec(
       readFileSync(join(OUT, name, "SKILL.md"), "utf8"),
     );

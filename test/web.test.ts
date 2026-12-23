@@ -96,6 +96,21 @@ describe("what the page may ask for", () => {
     }
   });
 
+  it("opens a desktop, only from the page itself", () => {
+    const socket = { upgrade: "websocket" };
+    for (const channel of ["stream", "control"]) {
+      const path = `/api/agents/a1/desktop/${channel}`;
+      expect(ask("GET", path, { ...own, ...socket })).toBeUndefined();
+      expect(ask("GET", path, { origin: "https://evil.example", ...socket })).toBeDefined();
+      expect(ask("GET", path, socket)).toBeDefined();
+      expect(ask("GET", path, own)).toBeDefined();
+    }
+    for (const path of ["terminal", "machine", "stream", "desktop", "desktop/audio"]) {
+      expect(ask("GET", `/api/agents/a1/${path}`, { ...own, ...socket })).toBeDefined();
+    }
+    expect(ask("POST", "/api/agents/a1/desktop", own)).toBeUndefined();
+  });
+
   it("picks models, brings files and shows pictures", () => {
     for (const path of ["/models", "/files/f1", "/agents/a1/entries/4/images/0"]) {
       expect(ask("GET", `/api${path}`)).toBeUndefined();

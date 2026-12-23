@@ -13,6 +13,8 @@ export class SignedOut extends Error {
 
 // agent-default (not a user rule): 2026-12-22
 const TIMEOUT_MS = 30_000;
+// agent-default (not a user rule): 2026-12-23 — a sandbox may have to wake first.
+const DESKTOP_TIMEOUT_MS = 90_000;
 
 async function call(path: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(`/api${path}`, { redirect: "manual", ...init });
@@ -39,12 +41,12 @@ async function read<T>(path: string): Promise<T> {
   return answerOf<T>(response);
 }
 
-async function write<T>(path: string, body: unknown = {}): Promise<T> {
+async function write<T>(path: string, body: unknown = {}, timeout = TIMEOUT_MS): Promise<T> {
   const response = await call(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeout),
   });
   return answerOf<T>(response);
 }
@@ -65,6 +67,9 @@ export const imageUrl = (agent: string, entry: number, index: number) =>
   `/api/agents/${agent}/entries/${entry}/images/${index}`;
 
 export const api = {
+  startDesktop: async (id: string): Promise<void> => {
+    await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
+  },
   agents: async (): Promise<Array<AgentRow>> =>
     (await read<Array<AgentRecord>>("/agents?all=1")).toSorted((a, b) => b.createdAt - a.createdAt),
   stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {

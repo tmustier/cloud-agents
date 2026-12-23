@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   isDomainAllowed,
+  isFromBrowser,
   matchDomainPattern,
   normalizeAllowedDomains,
   resolveChildAllowedDomains,
@@ -57,6 +58,16 @@ describe("egress allowlist policy", () => {
       /not permitted by parent/,
     );
     expect(() => resolveChildAllowedDomains([], ["github.com"])).toThrow(/not permitted by parent/);
+  });
+
+  it("tells a web page's requests from the agent's own", () => {
+    expect(isFromBrowser(new Headers({ "Sec-Fetch-Site": "cross-site" }))).toBe(true);
+    expect(isFromBrowser(new Headers({ "Sec-Fetch-Site": "none" }))).toBe(true);
+    expect(isFromBrowser(new Headers({ origin: "https://evil.example" }))).toBe(true);
+    expect(isFromBrowser(new Headers({ "user-agent": "git/2.47.3" }))).toBe(false);
+    expect(isFromBrowser(new Headers({ "sec-fetch-mode": "cors", "user-agent": "node" }))).toBe(
+      false,
+    );
   });
 
   it("strips query parameters from logged paths", () => {

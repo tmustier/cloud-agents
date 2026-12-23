@@ -4,6 +4,8 @@ import type { TimelineEntry, TimelinePage } from "./timeline.ts";
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 const TIMEOUT_MS = 20_000; // agent-default (not a user rule): 2026-12-21
+/** A sandbox may have to wake first. */
+const DESKTOP_TIMEOUT_MS = 90_000; // agent-default (not a user rule): 2026-12-23
 
 export function normalUrl(url: string): string {
 	const parsed = new URL(url.trim());
@@ -33,7 +35,12 @@ async function refusal(response: Response): Promise<WorkerRefusal> {
 }
 
 export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
-	const call = async (method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> => {
+	const call = async (
+		method: "GET" | "POST",
+		path: string,
+		body?: unknown,
+		timeout = TIMEOUT_MS,
+	): Promise<unknown> => {
 		const response = await fetchImpl(`${base}${path}`, {
 			method,
 			headers: {
@@ -41,7 +48,7 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 				...(body === undefined ? {} : { "content-type": "application/json" }),
 			},
 			...(body === undefined ? {} : { body: JSON.stringify(body) }),
-			signal: AbortSignal.timeout(TIMEOUT_MS),
+			signal: AbortSignal.timeout(timeout),
 		});
 		if (!response.ok) throw await refusal(response);
 		return response.json();
@@ -91,6 +98,7 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 		abort: (agent: string) => call("POST", `/agents/${id(agent)}/abort`, {}),
 		stop: (agent: string, tree: boolean) => call("POST", `/agents/${id(agent)}/stop`, { tree }),
 		archive: (agent: string) => call("POST", `/agents/${id(agent)}/archive`),
+		startDesktop: (agent: string) => call("POST", `/agents/${id(agent)}/desktop`, {}, DESKTOP_TIMEOUT_MS),
 		restore: (agent: string) => call("POST", `/agents/${id(agent)}/restore`),
 		decide: (key: string, allow: boolean, reason?: string) =>
 			call("POST", `/approvals/${encodeURIComponent(key)}`, reason ? { allow, reason } : { allow }),

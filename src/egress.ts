@@ -1,7 +1,7 @@
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
 import { connectorById } from "./connectors";
-import { isDomainAllowed, sanitizeEgressPath } from "./egress-policy";
+import { isDomainAllowed, isFromBrowser, sanitizeEgressPath } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
 import { CREDENTIAL_HOSTS } from "./sandbox";
 
@@ -99,7 +99,11 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const forwarded = new Request(url, request);
     let credential: string | undefined;
     // Only inject GitHub credentials over HTTPS to the exact allowed GitHub hosts.
-    if (url.protocol === "https:" && CREDENTIAL_HOST_SET.has(host)) {
+    if (
+      url.protocol === "https:" &&
+      CREDENTIAL_HOST_SET.has(host) &&
+      !isFromBrowser(request.headers)
+    ) {
       const token = await exports.Control.getByName(
         controlNameForOwner(owner, this.env.OWNER),
       ).secret(owner, "github");

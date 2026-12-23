@@ -4,6 +4,8 @@ import {
 	contribute,
 	type FacetHost,
 	obj,
+	oneOf,
+	opt,
 	type PiRoamPrincipal,
 	type Static,
 	str,
@@ -16,20 +18,35 @@ import { CLOSED } from "./terminal-protocol.ts";
 import { WorkerAddress } from "./worker-address.ts";
 
 const PATH = cloudPlugin.route("terminal");
+const DESKTOP_PATH = cloudPlugin.route("desktop");
+/** A viewer this far behind is dropped; it connects again at the present picture. */
+const BACKLOG_BYTES = 4 * 1024 * 1024; // agent-default (not a user rule): 2026-12-23
 
 const AgentId = str({ min: 1, max: 100 });
-const Where = obj({ workspace: WorkspaceId, connection: ConnectionId, agent: AgentId });
+const Channel = oneOf("stream", "control");
+type Channel = Static<typeof Channel>;
+/** With a channel, one of the desktop's sockets; without, the terminal's. */
+const Where = obj({ workspace: WorkspaceId, connection: ConnectionId, agent: AgentId, channel: opt(Channel) });
 
 /** Where a page attaches to an agent's terminal: the whole address is in the path, which a sign-in token covers. */
 export function terminalPath(workspace: WorkspaceId, connection: ConnectionId, agent: string): string {
 	return `${PATH}/${[workspace, connection, agent].map(encodeURIComponent).join("/")}`;
 }
 
-/** Relays a page's terminal socket to the Worker's, so the Worker's token stays on this machine. */
-export function serveTerminals(host: FacetHost<PiRoamPrincipal>): void {
-	contribute(host, cloudPlugin.id("terminal"), (self) => {
+/** Where a page opens one of the sockets of an agent's desktop. */
+export function desktopPath(workspace: WorkspaceId, connection: ConnectionId, agent: string, channel: Channel): string {
+	return `${DESKTOP_PATH}/${[workspace, connection, agent, channel].map(encodeURIComponent).join("/")}`;
+}
+
+/** Relays a page's sockets to the Worker's, so the Worker's token stays on this machine. */
+export function serveSockets(host: FacetHost<PiRoamPrincipal>): void {
+	contribute(host, cloudPlugin.id("sockets"), (self) => {
 		self.contribute(Http, {
-			sockets: { [`${PATH}/:workspace/:connection/:agent`]: (socket, request, ctx) => relay(socket, request, ctx) },
+			sockets: {
+				[`${PATH}/:workspace/:connection/:agent`]: (socket, request, ctx) => relay(socket, request, ctx),
+				[`${DESKTOP_PATH}/:workspace/:connection/:agent/:channel`]: (socket, request, ctx) =>
+					relay(socket, request, ctx),
+			},
 		});
 	});
 }
@@ -43,7 +60,7 @@ const connectToWorker: Connect = (url, token) => {
 };
 
 export async function relay(
-	socket: Pick<WebSocketHandle, "on" | "once" | "send" | "close" | "readyState" | "OPEN">,
+	socket: Pick<WebSocketHandle, "on" | "once" | "send" | "close" | "readyState" | "OPEN" | "bufferedAmount">,
 	request: Pick<HttpRequest, "params" | "query">,
 	ctx: Ctx,
 	connect: Connect = connectToWorker,
@@ -59,7 +76,7 @@ export async function relay(
 
 	const where = request.params;
 	if (checkValue(Where, where) !== undefined) return socket.close(CLOSED.forbidden, "no such agent");
-	const { workspace, connection, agent } = where as Static<typeof Where>;
+	const { workspace, connection, agent, channel } = where as Static<typeof Where>;
 	// A socket's context names its principal only broadly; this Pi's principals are PiRoamPrincipal.
 	const principal = ctx.principal as PiRoamPrincipal | undefined;
 	if (principal?.kind !== "person") return socket.close(CLOSED.forbidden, "forbidden");
@@ -87,8 +104,11 @@ export async function relay(
 	const address = await ctx.get(WorkerAddress, { connection });
 	const { url, token } = await address.read({}, ctx).finally(() => address.release());
 	if (socket.readyState !== socket.OPEN) return;
-	const target = new URL(`${url.replace(/^http/, "ws")}/agents/${encodeURIComponent(agent)}/terminal`);
-	for (const name of ["cols", "rows"]) target.searchParams.set(name, request.query.get(name) ?? "");
+	const base = `${url.replace(/^http/, "ws")}/agents/${encodeURIComponent(agent)}`;
+	const target = new URL(channel === undefined ? `${base}/terminal` : `${base}/desktop/${channel}`);
+	if (channel === undefined) {
+		for (const name of ["cols", "rows"]) target.searchParams.set(name, request.query.get(name) ?? "");
+	}
 	const opened = connect(target, token);
 	upstream = opened;
 	opened.binaryType = "arraybuffer";
@@ -96,7 +116,9 @@ export async function relay(
 		for (const frame of early.splice(0)) opened.send(frame);
 	});
 	opened.addEventListener("message", ({ data }) => {
-		if (socket.readyState === socket.OPEN) socket.send(data as string | ArrayBuffer);
+		if (socket.readyState !== socket.OPEN) return;
+		if (channel !== undefined && socket.bufferedAmount > BACKLOG_BYTES) socket.close(1013, "too far behind");
+		else socket.send(data as string | ArrayBuffer);
 	});
 	opened.addEventListener("close", ({ code, reason }) => {
 		// 1005, 1006 and 1015 describe a close and can't be sent in one.

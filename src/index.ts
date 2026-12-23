@@ -10,6 +10,7 @@ import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./p
 import { formatFleetTree, isMessageSource } from "./protocol";
 import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import { formatAgentTarget, parseAgentTarget, runnerDoName } from "./runner-protocol";
+import { parseDesktopChannel } from "./sandbox";
 import {
   buildApprovalBlocks,
   buildApprovalResolvedBlocks,
@@ -485,6 +486,24 @@ async function answerApi(
         }
         return await agent.fetch(
           new Request(`https://agent.internal/${action}${url.search}`, {
+            headers: { upgrade: "websocket" },
+          }),
+        );
+      }
+      if (action === "desktop") {
+        const channel = parseDesktopChannel(parts[3]);
+        if (request.method === "POST" && parts[3] === undefined) {
+          const { error } = await agent.startDesktop();
+          return error === undefined ? json({ ok: true }) : json({ error }, 409);
+        }
+        if (request.method !== "GET" || channel === undefined) {
+          return json({ error: "not found" }, 404);
+        }
+        if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+          return json({ error: "websocket upgrade required" }, 426);
+        }
+        return await agent.fetch(
+          new Request(`https://agent.internal/desktop/${channel}`, {
             headers: { upgrade: "websocket" },
           }),
         );
