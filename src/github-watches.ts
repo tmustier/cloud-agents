@@ -1,11 +1,22 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { LifecycleCapability } from "agents/lifecycle";
+import type { LifecycleJobOutcome } from "agents/lifecycle";
 import { generateBearerToken } from "./auth";
-import { WEBHOOK_EVENTS, checksResult, targetUrl } from "./github-watch";
-import type { CheckRun, WatchTarget } from "./github-watch";
-import { isJsonObject } from "./parse";
+import {
+  WEBHOOK_EVENTS,
+  checksNews,
+  readGitHubDelivery,
+  targetUrl,
+  watchMessage,
+} from "./github-watch";
+import type { Check, ChecksNews, GitHubNews, WatchTarget } from "./github-watch";
+import { formatError, isJsonObject } from "./parse";
 
 // agent-default (not a user rule): 2026-12-23 — GitGuardian took 6 s longer than Actions; a delivery has 30 s in all.
 const SETTLE_MS = 15_000;
+// agent-default (not a user rule): 2026-12-23 — about 7 requests per watch each time, of GitHub's 5000 an hour.
+const LOOK_MS = 10 * 60_000;
+const LOOK = "look";
 
 export type Watch = {
   agentId: string;
@@ -14,7 +25,10 @@ export type Watch = {
   number?: number;
   sha?: string;
   url: string;
+  createdAt: number;
 };
+
+type News = { text: string; key: string; final: boolean };
 
 type WatchRow = {
   agent_id: string;
@@ -22,26 +36,61 @@ type WatchRow = {
   number: number | null;
   sha: string | null;
   url: string;
+  created_at: number;
 };
 
-/** Control's part of watching GitHub: who watches what, and the webhook of each watched repository. */
-export class GitHubWatches {
+/**
+ * Control's part of watching GitHub: who watches what, and the webhook of each watched repository. GitHub doesn't
+ * repeat a delivery that failed, so it also looks for itself from time to time.
+ */
+export class GitHubWatches extends LifecycleCapability {
   readonly #sql: SqlStorage;
   readonly #token: () => string | undefined;
   /** Where GitHub sends deliveries. */
   readonly #address: () => string;
+  readonly #hear: (agentId: string, id: string, text: string) => Promise<void>;
   /** One change of a repository's webhook at a time. */
   readonly #turns = new Map<string, Promise<void>>();
 
-  constructor(sql: SqlStorage, token: () => string | undefined, address: () => string) {
+  constructor(
+    sql: SqlStorage,
+    token: () => string | undefined,
+    address: () => string,
+    hear: (agentId: string, id: string, text: string) => Promise<void>,
+  ) {
+    super("github-watches");
     this.#sql = sql;
     this.#token = token;
     this.#address = address;
+    this.#hear = hear;
     sql.exec(`CREATE TABLE IF NOT EXISTS github_hooks (
       repo TEXT PRIMARY KEY, hook_id INTEGER NOT NULL, secret TEXT NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS github_watches (
       agent_id TEXT NOT NULL, url TEXT NOT NULL, repo TEXT NOT NULL, number INTEGER, sha TEXT,
       created_at INTEGER NOT NULL, PRIMARY KEY (agent_id, url))`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS github_heard (
+      agent_id TEXT NOT NULL, url TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (agent_id, url, key))`);
+  }
+
+  override async onStart(): Promise<void> {
+    await this.#planLook();
+  }
+
+  async onJob(): Promise<LifecycleJobOutcome> {
+    const watches = this.#all();
+    for (const repo of new Set(watches.map((watch) => watch.repo))) {
+      await this.#attempt(repo, () =>
+        this.#inTurn(repo, async () => {
+          if (this.#all().some((watch) => watch.repo === repo)) {
+            await this.#ensureHook(repo);
+          }
+        }),
+      );
+    }
+    for (const watch of watches) {
+      await this.#attempt(watch.url, () => this.#look(watch));
+    }
+    return this.#all().length === 0 ? undefined : { rescheduleAt: Date.now() + LOOK_MS };
   }
 
   /** Starts a watch and says how things stand now. */
@@ -52,13 +101,15 @@ export class GitHubWatches {
       );
       const sha = String(commit["sha"]);
       const url = targetUrl(target.repo, { sha });
-      await this.#insert({ agentId, repo: target.repo, sha, url });
-      const done = await this.finishedChecks(target.repo, sha);
-      if (done === undefined) {
-        return `Watching the checks of ${url}. You will be woken once all of them have finished.`;
+      const watch = { agentId, repo: target.repo, sha, url, createdAt: Date.now() };
+      await this.#insert(watch);
+      const news = await this.#settled(target.repo, sha, await this.#checks(target.repo, sha));
+      if (news?.isOver === true) {
+        await this.remove(agentId, url);
+        return `Not watching ${url}, as its checks have already finished. ${news.text}.`;
       }
-      await this.remove(agentId, url);
-      return `Not watching ${url}, as its checks have already finished. ${done.text}.`;
+      this.#keep(watch, news);
+      return `Watching the checks of ${url}. You will be woken if one fails and once all of them have finished.${news === undefined ? "" : ` ${news.text}.`}`;
     }
     const { repo, number } = target;
     const issue = await this.#get(`/repos/${repo}/issues/${number}`);
@@ -67,39 +118,28 @@ export class GitHubWatches {
     if (issue["state"] !== "open") {
       return `Not watching ${url}, as it is already closed.`;
     }
-    await this.#insert({ agentId, repo, number, url });
+    const watch = { agentId, repo, number, url, createdAt: Date.now() };
+    await this.#insert(watch);
     if (!isPull) {
       return `Watching ${url}. You will be woken by comments and when it is closed.`;
     }
-    const head = (await this.#get(`/repos/${repo}/pulls/${number}`))["head"];
-    const { runs, silent } = isJsonObject(head)
-      ? await this.#checks(repo, String(head["sha"]))
-      : { runs: [], silent: [] };
-    const now =
-      checksResult(runs, silent)?.text ??
-      (runs.length === 0 ? "No checks yet" : "Checks are running");
-    return `Watching ${url}. You will be woken when its checks finish, by reviews and comments, and when it is merged or closed. ${now}.`;
+    const { news, count } = await this.#checks(repo, headOf(await this.#pull(repo, number)));
+    this.#keep(watch, news);
+    const now = news?.text ?? (count === 0 ? "No checks yet" : "Checks are running");
+    return `Watching ${url}. You will be woken when a check fails and when all have finished, by reviews and comments, and when it is merged or closed. ${now}.`;
   }
 
   list(agentId: string): Array<Watch> {
-    return this.#sql
-      .exec<WatchRow>(
-        "SELECT * FROM github_watches WHERE agent_id = ? ORDER BY created_at",
-        agentId,
-      )
-      .toArray()
-      .map(watchOf);
+    return this.#all().filter((watch) => watch.agentId === agentId);
   }
 
   /** Ends the agent's watch of `url`, or all of them. */
   async remove(agentId: string, url?: string): Promise<Array<Watch>> {
     const ended = this.list(agentId).filter((watch) => url === undefined || watch.url === url);
     for (const watch of ended) {
-      this.#sql.exec(
-        "DELETE FROM github_watches WHERE agent_id = ? AND url = ?",
-        agentId,
-        watch.url,
-      );
+      for (const table of ["github_watches", "github_heard"]) {
+        this.#sql.exec(`DELETE FROM ${table} WHERE agent_id = ? AND url = ?`, agentId, watch.url);
+      }
     }
     for (const repo of new Set(ended.map((watch) => watch.repo))) {
       await this.#inTurn(repo, () => this.#dropUnusedHook(repo));
@@ -116,59 +156,236 @@ export class GitHubWatches {
       .toArray()[0];
   }
 
-  watching(repo: string, what: { numbers: ReadonlyArray<number>; sha?: string }): Array<Watch> {
-    return this.#sql
-      .exec<WatchRow>("SELECT * FROM github_watches WHERE repo = ?", repo)
-      .toArray()
-      .map(watchOf)
-      .filter(
-        ({ number, sha }) =>
-          (number !== undefined && what.numbers.includes(number)) ||
-          (sha !== undefined && sha === what.sha),
-      );
+  /** Tells the agents a delivery is news for. */
+  async tell(repo: string, news: GitHubNews): Promise<void> {
+    const watches = this.#all().filter((watch) => watch.repo === repo);
+    if (news.kind === "checks") {
+      await this.#tellChecks(repo, news.sha, await this.#watchingCommit(watches, news.sha));
+      return;
+    }
+    for (const watch of watches.filter(({ number }) => number === news.number)) {
+      await this.#tell(watch, news);
+    }
   }
 
-  /** How a commit's checks ended, once they have. */
-  async finishedChecks(repo: string, sha: string) {
-    const first = await this.#checks(repo, sha);
-    const done = checksResult(first.runs, first.silent);
-    if (done === undefined || first.silent.length === 0) {
-      return done;
+  /** A pull request is concerned by the checks of its newest commit. Deliveries name none from forks. */
+  async #watchingCommit(watches: ReadonlyArray<Watch>, sha: string): Promise<Array<Watch>> {
+    const heads = new Map<number, string>();
+    for (const { number, url, repo } of watches) {
+      if (number !== undefined && isPullUrl(url) && !heads.has(number)) {
+        heads.set(number, headOf(await this.#pull(repo, number)));
+      }
     }
-    // One app can finish before another has reported that it started.
+    return watches.filter(
+      (watch) =>
+        watch.sha === sha || (watch.number !== undefined && heads.get(watch.number) === sha),
+    );
+  }
+
+  /** Tells an agent what its deliveries should have, had they all arrived. */
+  async #look(watch: Watch): Promise<void> {
+    const { repo, number, sha } = watch;
+    if (sha !== undefined) {
+      await this.#tellChecks(repo, sha, [watch]);
+      return;
+    }
+    if (number === undefined) {
+      return;
+    }
+    const isPull = isPullUrl(watch.url);
+    const thread = isPull
+      ? await this.#pull(repo, number)
+      : await this.#get(`/repos/${repo}/issues/${number}`);
+    // GitHub's times are in whole seconds.
+    const from = Math.floor(watch.createdAt / 1000) * 1000;
+    const since = `since=${new Date(from).toISOString()}`;
+    const found = (await this.#list(`/repos/${repo}/issues/${number}/comments?${since}`))
+      .filter((comment) => isSince(comment["created_at"], from))
+      .map((comment) =>
+        readGitHubDelivery("issue_comment", { action: "created", issue: thread, comment }),
+      );
+    if (isPull) {
+      const reviews = await this.#list(`/repos/${repo}/pulls/${number}/reviews?`);
+      const comments = await this.#list(`/repos/${repo}/pulls/${number}/comments?${since}`);
+      found.push(
+        ...reviews
+          .filter((review) => isSince(review["submitted_at"], from))
+          .map((review) =>
+            readGitHubDelivery("pull_request_review", {
+              action: "submitted",
+              pull_request: thread,
+              review: { ...review, state: String(review["state"]).toLowerCase() },
+            }),
+          ),
+        ...comments
+          .filter((comment) => isSince(comment["created_at"], from))
+          .map((comment) =>
+            readGitHubDelivery("pull_request_review_comment", {
+              action: "created",
+              pull_request: thread,
+              comment,
+            }),
+          ),
+      );
+    }
+    if (thread["state"] === "closed") {
+      found.push(
+        isPull
+          ? readGitHubDelivery("pull_request", { action: "closed", pull_request: thread })
+          : readGitHubDelivery("issues", { action: "closed", issue: thread }),
+      );
+    }
+    for (const news of found) {
+      if (news?.kind === "message") {
+        await this.#tell(watch, news);
+      }
+    }
+    if (isPull && thread["state"] === "open") {
+      await this.#tellChecks(repo, headOf(thread), [watch]);
+    }
+  }
+
+  async #tellChecks(repo: string, sha: string, watches: ReadonlyArray<Watch>): Promise<void> {
+    if (watches.length === 0) {
+      return;
+    }
+    const now = await this.#checks(repo, sha);
+    const { news } = now;
+    if (news === undefined || watches.every((watch) => this.#hasHeard(watch, news.key))) {
+      return;
+    }
+    const settled = await this.#settled(repo, sha, now);
+    if (settled === undefined) {
+      return;
+    }
+    for (const watch of watches) {
+      // A commit's checks are all there is to hear about it.
+      await this.#tell(watch, { ...settled, final: settled.isOver && watch.sha !== undefined });
+    }
+  }
+
+  async #tell(watch: Watch, { text, key, final }: News): Promise<void> {
+    const { agentId, url } = watch;
+    const isWatched = this.list(agentId).some((other) => other.url === url);
+    if (!isWatched || this.#hasHeard(watch, key)) {
+      return;
+    }
+    await this.#hear(agentId, `github:${url}:${key}`, watchMessage(url, text, final));
+    if (final) {
+      await this.remove(agentId, url);
+    } else {
+      this.#keep(watch, { key });
+    }
+  }
+
+  #hasHeard({ agentId, url }: Watch, key: string): boolean {
+    return (
+      this.#sql
+        .exec(
+          "SELECT 1 FROM github_heard WHERE agent_id = ? AND url = ? AND key = ?",
+          agentId,
+          url,
+          key,
+        )
+        .toArray().length > 0
+    );
+  }
+
+  /** Remembers that the agent knows this. */
+  #keep({ agentId, url }: Watch, news: { key: string } | undefined): void {
+    if (news !== undefined) {
+      this.#sql.exec(
+        "INSERT OR IGNORE INTO github_heard (agent_id, url, key) VALUES (?, ?, ?)",
+        agentId,
+        url,
+        news.key,
+      );
+    }
+  }
+
+  #all(): Array<Watch> {
+    return this.#sql
+      .exec<WatchRow>("SELECT * FROM github_watches ORDER BY created_at")
+      .toArray()
+      .map(watchOf);
+  }
+
+  /** Plans the next look, unless there is one or nothing to look at. */
+  async #planLook(): Promise<void> {
+    const jobs = this.lifecycleServices?.jobs;
+    if (jobs !== undefined && jobs.get(LOOK) === undefined && this.#all().length > 0) {
+      await jobs.push({
+        id: LOOK,
+        fn: LOOK,
+        time: Date.now() + LOOK_MS,
+        singleflight: true,
+        hungTimeoutSeconds: LOOK_MS / 1000,
+      });
+    }
+  }
+
+  /** One failure doesn't keep the rest from being looked at; the next look tries again. */
+  async #attempt(what: string, work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "github_look_failed", what, error: formatError(error) }));
+    }
+  }
+
+  /** One app can finish before another has reported that it started. */
+  async #settled(
+    repo: string,
+    sha: string,
+    now: { news: ChecksNews | undefined; isSilent: boolean },
+  ): Promise<ChecksNews | undefined> {
+    if (now.news?.isOver !== true || !now.isSilent) {
+      return now.news;
+    }
     await scheduler.wait(SETTLE_MS);
-    const { runs, silent } = await this.#checks(repo, sha);
-    return checksResult(runs, silent);
+    return (await this.#checks(repo, sha)).news;
   }
 
   async #checks(
     repo: string,
     sha: string,
-  ): Promise<{ runs: Array<CheckRun>; silent: Array<string> }> {
+  ): Promise<{ news: ChecksNews | undefined; count: number; isSilent: boolean }> {
     const commit = `/repos/${repo}/commits/${sha}`;
-    const suites = await this.#all(`${commit}/check-suites`, "check_suites");
-    // The newest run of every check.
-    const runs = await this.#all(`${commit}/check-runs`, "check_runs");
+    const suites = await this.#list(`${commit}/check-suites?`, "check_suites");
+    // Of both, the newest of every name.
+    const runs = await this.#list(`${commit}/check-runs?`, "check_runs");
+    const statuses = await this.#list(`${commit}/status?`, "statuses");
+    const checks = [
+      ...runs.map(({ id, name, status, conclusion }) =>
+        checkOf(id, name, status === "completed" ? conclusion : undefined),
+      ),
+      ...statuses.map(({ id, context, state }) =>
+        checkOf(id, context, state === "pending" ? undefined : state),
+      ),
+    ];
+    const silent = suites
+      .filter((suite) => suite["status"] !== "completed" && suite["latest_check_runs_count"] === 0)
+      .map(({ app }) => (isJsonObject(app) ? String(app["name"]) : "an unnamed app"));
     return {
-      runs: runs.map(({ id, name, status, conclusion }) => ({
-        id: Number(id),
-        name: String(name),
-        status: String(status),
-        conclusion: typeof conclusion === "string" ? conclusion : null,
-      })),
-      silent: suites
-        .filter(
-          (suite) => suite["status"] !== "completed" && suite["latest_check_runs_count"] === 0,
-        )
-        .map(({ app }) => (isJsonObject(app) ? String(app["name"]) : "an unnamed app")),
+      news: checksNews(sha, checks, silent),
+      count: checks.length,
+      isSilent: silent.length > 0,
     };
   }
 
-  async #all(path: string, key: string): Promise<Array<JsonObject>> {
+  #pull(repo: string, number: number): Promise<JsonObject> {
+    return this.#get(`/repos/${repo}/pulls/${number}`);
+  }
+
+  /** Every page of a list, which some answers have under a key. */
+  async #list(path: string, key?: string): Promise<Array<JsonObject>> {
     const all: Array<JsonObject> = [];
     for (let page = 1; ; page++) {
-      const answer = await this.#get(`${path}?per_page=100&page=${page}`);
-      const found = Array.isArray(answer[key]) ? answer[key].filter(isJsonObject) : [];
+      const response = await this.#read(`${path}&per_page=100&page=${page}`);
+      const answer: unknown = await response.json();
+      const items = key !== undefined && isJsonObject(answer) ? answer[key] : answer;
+      const found = Array.isArray(items) ? items.filter(isJsonObject) : [];
       all.push(...found);
       if (found.length < 100) {
         return all;
@@ -186,9 +403,10 @@ export class GitHubWatches {
         watch.repo,
         watch.number ?? null,
         watch.sha ?? null,
-        Date.now(),
+        watch.createdAt,
       );
     });
+    await this.#planLook();
   }
 
   async #ensureHook(repo: string): Promise<void> {
@@ -196,6 +414,7 @@ export class GitHubWatches {
     if (known !== undefined) {
       const found = await this.#send("GET", `/repos/${repo}/hooks/${known}`);
       if (found.ok) {
+        await this.#updateHook(repo, known, await found.json());
         return;
       }
       if (found.status !== 404) {
@@ -225,6 +444,20 @@ export class GitHubWatches {
       hook["id"],
       secret,
     );
+  }
+
+  /** An older version of this may have asked for fewer events. */
+  async #updateHook(repo: string, id: number, hook: unknown): Promise<void> {
+    const events = isJsonObject(hook) && Array.isArray(hook["events"]) ? hook["events"] : [];
+    if (WEBHOOK_EVENTS.every((event) => events.includes(event))) {
+      return;
+    }
+    const changed = await this.#send("PATCH", `/repos/${repo}/hooks/${id}`, {
+      events: WEBHOOK_EVENTS,
+    });
+    if (!changed.ok) {
+      throw new Error(`GitHub answered ${changed.status} to changing the webhook of ${repo}`);
+    }
   }
 
   async #dropUnusedHook(repo: string): Promise<void> {
@@ -259,6 +492,14 @@ export class GitHubWatches {
   }
 
   async #get(path: string): Promise<JsonObject> {
+    const body: unknown = await (await this.#read(path)).json();
+    if (!isJsonObject(body)) {
+      throw new Error("GitHub gave an unexpected answer");
+    }
+    return body;
+  }
+
+  async #read(path: string): Promise<Response> {
     const response = await this.#send("GET", path);
     if (!response.ok) {
       throw new Error(
@@ -267,11 +508,7 @@ export class GitHubWatches {
           : `GitHub answered ${response.status}`,
       );
     }
-    const body: unknown = await response.json();
-    if (!isJsonObject(body)) {
-      throw new Error("GitHub gave an unexpected answer");
-    }
-    return body;
+    return response;
   }
 
   #send(method: string, path: string, body?: JsonObject): Promise<Response> {
@@ -292,7 +529,12 @@ export class GitHubWatches {
 }
 
 function watchOf(row: WatchRow): Watch {
-  const watch: Watch = { agentId: row.agent_id, repo: row.repo, url: row.url };
+  const watch: Watch = {
+    agentId: row.agent_id,
+    repo: row.repo,
+    url: row.url,
+    createdAt: row.created_at,
+  };
   if (row.number !== null) {
     watch.number = row.number;
   }
@@ -300,4 +542,25 @@ function watchOf(row: WatchRow): Watch {
     watch.sha = row.sha;
   }
   return watch;
+}
+
+function checkOf(id: unknown, name: unknown, conclusion: unknown): Check {
+  const check: Check = { id: Number(id), name: String(name) };
+  if (conclusion !== undefined) {
+    check.conclusion = String(conclusion);
+  }
+  return check;
+}
+
+function headOf(pull: JsonObject): string {
+  return isJsonObject(pull["head"]) ? String(pull["head"]["sha"]) : "";
+}
+
+function isPullUrl(url: string): boolean {
+  return /\/pull\/\d+$/.test(url);
+}
+
+/** False for a review that has no time yet: one still being written. */
+function isSince(time: unknown, from: number): boolean {
+  return typeof time === "string" && Date.parse(time) >= from;
 }

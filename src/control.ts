@@ -101,6 +101,7 @@ export class Control extends DurableObject<Env> {
       ctx.storage.sql,
       () => this.secret(this.#owner(), "github"),
       () => `${env.WORKER_ORIGIN}/github/events/${encodeURIComponent(this.#owner())}`,
+      (agentId, id, text) => exports.Agent.getByName(agentId).hear(id, text),
     );
     this.connectors.mcp.configureOAuthCallback({
       customHandler: (result) =>
@@ -111,7 +112,7 @@ export class Control extends DurableObject<Env> {
           { status: result.authSuccess ? 200 : 400, headers: { "content-type": "text/html" } },
         ),
     });
-    this.lifecycle = Lifecycle.install(this).use(this.connectors.mcp);
+    this.lifecycle = Lifecycle.install(this).use(this.connectors.mcp).use(this.#watches);
     void ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
 				owner TEXT NOT NULL, provider TEXT NOT NULL, credential TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -1097,19 +1098,8 @@ export class Control extends DurableObject<Env> {
     return this.#watches.hook(hookId);
   }
 
-  /** The watches a delivery is news for, and what to tell them. */
-  async gitHubNews(
-    repo: string,
-    news: GitHubNews,
-  ): Promise<{ watches: Array<Watch>; text: string; key: string; final: boolean } | undefined> {
-    if (news.kind === "message") {
-      const { number, text, key, final } = news;
-      return { watches: this.#watches.watching(repo, { numbers: [number] }), text, key, final };
-    }
-    const watches = this.#watches.watching(repo, news);
-    const done =
-      watches.length === 0 ? undefined : await this.#watches.finishedChecks(repo, news.sha);
-    return done === undefined ? undefined : { watches, ...done, final: false };
+  gitHubNews(repo: string, news: GitHubNews): Promise<void> {
+    return this.#watches.tell(repo, news);
   }
 
   registerJob(name: string): void {

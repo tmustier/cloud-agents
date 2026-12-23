@@ -17,20 +17,35 @@ export type GitHubNews =
       /** Nothing more is expected from the issue or pull request. */
       final: boolean;
     }
-  | { kind: "checks"; sha: string; numbers: Array<number> };
+  | { kind: "checks"; sha: string };
 
-export type CheckRun = { id: number; name: string; status: string; conclusion: string | null };
+/** A check run, or a commit status, which is how older integrations report. */
+export type Check = {
+  id: number;
+  name: string;
+  /** Undefined while it runs. */
+  conclusion?: string;
+};
+
+export type ChecksNews = {
+  text: string;
+  key: string;
+  /** Whether all of them have finished. */
+  isOver: boolean;
+};
 
 /** Agents write as their owner, so the author can't tell their comments from the owner's; this can. */
 export const AGENT_MARK = "<!-- cloud-agent -->";
 
 export const WEBHOOK_EVENTS = [
+  "check_run",
   "check_suite",
   "issue_comment",
   "issues",
   "pull_request",
   "pull_request_review",
   "pull_request_review_comment",
+  "status",
 ];
 
 const REPO = String.raw`([\w-]+\/[\w.-]+)`;
@@ -82,7 +97,16 @@ export function readGitHubDelivery(event: string, payload: JsonObject): GitHubNe
   const { action } = payload;
   switch (event) {
     case "check_suite":
-      return action === "completed" ? checksOf(objectOf(payload["check_suite"])) : undefined;
+      return action === "completed"
+        ? checksOf(objectOf(payload["check_suite"])["head_sha"])
+        : undefined;
+    case "check_run": {
+      // One that passed is news only once its suite is complete.
+      const { conclusion, head_sha: sha } = objectOf(payload["check_run"]);
+      return action === "completed" && !isPassing(conclusion) ? checksOf(sha) : undefined;
+    }
+    case "status":
+      return payload["state"] === "pending" ? undefined : checksOf(payload["sha"]);
     case "issue_comment": {
       const comment = objectOf(payload["comment"]);
       return action === "created" && isHeard(comment)
@@ -118,42 +142,59 @@ export function readGitHubDelivery(event: string, payload: JsonObject): GitHubNe
         ? message(
             pull,
             pull["merged"] === true ? "It was merged" : "It was closed without merging",
-            "closed",
+            `closed:${String(pull["closed_at"])}`,
             true,
           )
         : undefined;
     }
-    case "issues":
+    case "issues": {
+      const issue = objectOf(payload["issue"]);
       return action === "closed"
-        ? message(payload["issue"], "It was closed", "closed", true)
+        ? message(issue, "It was closed", `closed:${String(issue["closed_at"])}`, true)
         : undefined;
+    }
     default:
       return undefined;
   }
 }
 
 /**
- * Which checks finished how, once all of them have; undefined while some still run or none exist.
- * `silent` are apps GitHub asked for checks that have not reported any. Some never do.
+ * How a commit's checks stand; undefined while there is nothing to tell. The first failure is told at once, and then
+ * how all of them ended. `silent` are apps GitHub asked for checks that have not reported any. Some never do.
  */
-export function checksResult(
-  runs: ReadonlyArray<CheckRun>,
+export function checksNews(
+  sha: string,
+  checks: ReadonlyArray<Check>,
   silent: ReadonlyArray<string>,
-): { text: string; key: string } | undefined {
-  if (runs.length === 0 || runs.some(({ status }) => status !== "completed")) {
+): ChecksNews | undefined {
+  const running = checks.filter(({ conclusion }) => conclusion === undefined).length;
+  const failed = checks.filter(
+    ({ conclusion }) => conclusion !== undefined && !isPassing(conclusion),
+  );
+  const names = failed.map(({ name, conclusion }) => `${name} (${conclusion})`).join(", ");
+  const commit = sha.slice(0, 7);
+  if (running > 0) {
+    return failed.length === 0
+      ? undefined
+      : {
+          text: `Did not pass on ${commit}: ${names}. ${running} of ${checks.length} checks still running`,
+          key: `failing:${sha}`,
+          isOver: false,
+        };
+  }
+  if (checks.length === 0) {
     return undefined;
   }
-  const failed = runs.filter(({ conclusion }) => !PASSING.has(conclusion ?? ""));
   const result =
     failed.length === 0
-      ? `All ${runs.length} checks passed`
-      : `${failed.length} of ${runs.length} checks did not pass: ${failed
-          .map(({ name, conclusion }) => `${name} (${conclusion ?? "unknown"})`)
-          .join(", ")}`;
-  const text =
-    silent.length === 0 ? result : `${result}. No checks from ${silent.join(", ")} so far`;
-  // A check that runs again gets a new id.
-  return { text, key: `checks:${Math.max(...runs.map(({ id }) => id))}` };
+      ? `All checks passed on ${commit} (${checks.length})`
+      : `${failed.length} of ${checks.length} checks did not pass on ${commit}: ${names}`;
+  return {
+    text: silent.length === 0 ? result : `${result}. No checks from ${silent.join(", ")} so far`,
+    // A check that reports again gets a higher id.
+    key: `checks:${sha}:${checks.reduce((sum, { id }) => sum + id, 0)}`,
+    isOver: true,
+  };
 }
 
 export function watchMessage(url: string, news: string, final: boolean): string {
@@ -171,21 +212,12 @@ export function targetUrl(
   return `https://github.com/${repo}/${path}`;
 }
 
-function checksOf(suite: JsonObject): GitHubNews | undefined {
-  const sha = suite["head_sha"];
-  if (typeof sha !== "string") {
-    return undefined;
-  }
-  const pulls = Array.isArray(suite["pull_requests"])
-    ? suite["pull_requests"].filter(isJsonObject)
-    : [];
-  return {
-    kind: "checks",
-    sha,
-    numbers: pulls
-      .filter((pull) => objectOf(pull["head"])["sha"] === sha)
-      .map((pull) => Number(pull["number"])),
-  };
+function checksOf(sha: unknown): GitHubNews | undefined {
+  return typeof sha === "string" ? { kind: "checks", sha } : undefined;
+}
+
+function isPassing(conclusion: unknown): boolean {
+  return typeof conclusion === "string" && PASSING.has(conclusion);
 }
 
 function message(

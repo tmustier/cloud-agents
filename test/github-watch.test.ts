@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   AGENT_MARK,
-  checksResult,
+  checksNews,
   parseWatchTarget,
   readGitHubDelivery,
   verifyGitHubSignature,
@@ -21,12 +21,10 @@ const comment = (
   },
 });
 
-const run = (id: number, status: string, conclusion: string | null) => ({
-  id,
-  name: `c${id}`,
-  status,
-  conclusion,
-});
+const SHA = "abc1234def";
+
+const check = (id: number, conclusion?: string) =>
+  conclusion === undefined ? { id, name: `c${id}` } : { id, name: `c${id}`, conclusion };
 
 describe("what to watch", () => {
   it("reads links and short names", () => {
@@ -122,24 +120,25 @@ describe("deliveries", () => {
     ).toBeUndefined();
   });
 
-  it("leaves out pull requests that have moved on from the checked commit", () => {
-    const check_suite = {
-      head_sha: "new",
-      pull_requests: [
-        { number: 7, head: { sha: "new" } },
-        { number: 8, head: { sha: "newer" } },
-      ],
-    };
-    expect(readGitHubDelivery("check_suite", { action: "completed", check_suite })).toEqual({
-      kind: "checks",
-      sha: "new",
-      numbers: [7],
-    });
+  it("hears of checks that failed, of finished suites and of commit statuses", () => {
+    const news = { kind: "checks", sha: SHA };
+    const ofRun = (conclusion: string) =>
+      readGitHubDelivery("check_run", {
+        action: "completed",
+        check_run: { head_sha: SHA, conclusion },
+      });
+    expect(ofRun("failure")).toEqual(news);
+    expect(ofRun("success")).toBeUndefined();
+    const check_suite = { head_sha: SHA };
+    expect(readGitHubDelivery("check_suite", { action: "completed", check_suite })).toEqual(news);
+    expect(readGitHubDelivery("status", { sha: SHA, state: "success" })).toEqual(news);
+    expect(readGitHubDelivery("status", { sha: SHA, state: "pending" })).toBeUndefined();
   });
 
   it("says when a pull request ends", () => {
-    const closed = { action: "closed", pull_request: { number: 7, merged: true } };
-    expect(readGitHubDelivery("pull_request", closed)).toMatchObject({
+    const pull_request = { number: 7, merged: true, closed_at: "2026-12-23T11:27:56Z" };
+    expect(readGitHubDelivery("pull_request", { action: "closed", pull_request })).toMatchObject({
+      key: "closed:2026-12-23T11:27:56Z",
       text: "It was merged",
       final: true,
     });
@@ -147,22 +146,35 @@ describe("deliveries", () => {
 });
 
 describe("checks", () => {
-  it("waits for all of them", () => {
-    expect(checksResult([], [])).toBeUndefined();
-    expect(
-      checksResult([run(1, "completed", "failure"), run(2, "queued", null)], []),
-    ).toBeUndefined();
+  it("waits while none has failed", () => {
+    expect(checksNews(SHA, [], [])).toBeUndefined();
+    expect(checksNews(SHA, [check(1, "success"), check(2)], [])).toBeUndefined();
   });
 
-  it("names those that did not pass", () => {
-    const runs = [
-      run(1, "completed", "success"),
-      run(2, "completed", "failure"),
-      run(3, "completed", "skipped"),
-    ];
-    expect(checksResult(runs, ["Docker"])).toEqual({
-      text: "1 of 3 checks did not pass: c2 (failure). No checks from Docker so far",
-      key: "checks:3",
+  it("tells the first failure at once, and once", () => {
+    const first = checksNews(SHA, [check(1, "failure"), check(2), check(3)], []);
+    expect(first).toEqual({
+      text: "Did not pass on abc1234: c1 (failure). 2 of 3 checks still running",
+      key: `failing:${SHA}`,
+      isOver: false,
     });
+    const second = checksNews(SHA, [check(1, "failure"), check(2, "error"), check(3)], []);
+    expect(second?.key).toBe(first?.key);
+  });
+
+  it("tells how all of them ended, again when one reports again", () => {
+    const checks = [check(1, "success"), check(2, "failure"), check(3, "skipped")];
+    const news = checksNews(SHA, checks, ["Docker"]);
+    expect(news).toMatchObject({
+      text: "1 of 3 checks did not pass on abc1234: c2 (failure). No checks from Docker so far",
+      isOver: true,
+    });
+    const again = checksNews(
+      SHA,
+      [check(1, "success"), check(4, "success"), check(3, "skipped")],
+      [],
+    );
+    expect(again?.text).toBe("All checks passed on abc1234 (3)");
+    expect(again?.key).not.toBe(news?.key);
   });
 });

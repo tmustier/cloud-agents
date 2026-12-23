@@ -765,7 +765,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "github_watch",
         description:
-          "Be woken by GitHub instead of polling it. An issue or pull request: when its checks finish, on reviews and comments, and when it is merged or closed. A commit: once, when all its checks have finished. End your turn after starting a watch; the news arrives as a message. Watches last until then, or until you are stopped or archived. The first one in a repository adds a webhook to it, which goes with the last.",
+          "Be woken by GitHub instead of polling it. An issue or pull request: when a check fails and when all have finished, on reviews and comments, and when it is merged or closed. A commit: when a check fails and, last, when all have finished. End your turn after starting a watch; the news arrives as a message. Watches last until then, or until you are stopped or archived. The first one in a repository adds a webhook to it, which goes with the last.",
         parameters: {
           type: "object",
           required: ["action"],
