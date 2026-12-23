@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { isUnderPrefix, nextRun, parseJobSpec } from "../src/job-spec.ts";
+import { chatgptAccount, isUnderPrefix, nextRun, parseJobSpec } from "../src/job-spec.ts";
 
 const at = (iso: string) => Date.parse(iso);
 const due = (schedule: Parameters<typeof nextRun>[0], after: string) =>
   new Date(nextRun(schedule, at(after))).toISOString();
+
+const token = (claims: Record<string, Record<string, string>>) =>
+  `h.${btoa(JSON.stringify(claims))}.s`;
 
 describe("job schedules", () => {
   it("repeats on a fixed grid", () => {
@@ -47,6 +50,14 @@ describe("job settings", () => {
     expect(() =>
       parseJobSpec("a", { ...good, schedule: { at: "07:00", timeZone: "Mars/Base" } }),
     ).toThrow();
+  });
+
+  it("reads the account from a ChatGPT token", () => {
+    expect(
+      chatgptAccount(token({ "https://api.openai.com/auth": { chatgpt_account_id: "acct" } })),
+    ).toBe("acct");
+    expect(chatgptAccount(token({}))).toBeUndefined();
+    expect(chatgptAccount("not a token")).toBeUndefined();
   });
 
   it("keeps a credential to its own path", () => {

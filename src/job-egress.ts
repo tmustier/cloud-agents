@@ -3,7 +3,7 @@ import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
 import { isDomainAllowed, sanitizeEgressPath } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
-import { isUnderPrefix } from "./job-spec";
+import { chatgptAccount, isUnderPrefix } from "./job-spec";
 import type { JobCredential } from "./job-spec";
 
 export type JobEgressProps = {
@@ -76,9 +76,19 @@ export class JobEgress extends WorkerEntrypoint<Env, JobEgressProps> {
 
   async #authorise(url: URL, request: Request, rule: JobCredential): Promise<Request> {
     const { owner } = this.ctx.props;
-    const secret = await exports.Control.getByName(
-      controlNameForOwner(owner, this.env.OWNER),
-    ).secret(owner, rule.credential);
+    const control = exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
+    if (rule.auth === "chatgpt") {
+      const access = await control.renewedSecret(owner, rule.credential);
+      const account = access === undefined ? undefined : chatgptAccount(access);
+      if (access === undefined || account === undefined) {
+        throw new Error(`No ChatGPT sign-in ${rule.credential}`);
+      }
+      const forwarded = new Request(url, request);
+      forwarded.headers.set("authorization", `Bearer ${access}`);
+      forwarded.headers.set("chatgpt-account-id", account);
+      return forwarded;
+    }
+    const secret = await control.secret(owner, rule.credential);
     if (secret === undefined) {
       throw new Error(`No credential ${rule.credential}`);
     }

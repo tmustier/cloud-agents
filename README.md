@@ -109,7 +109,7 @@ cloud-agents egress                               # inspect allowed/blocked sand
 
 ## Scheduled jobs
 
-A job runs a command on a schedule in a fresh container of its own (`src/job.ts`, image in `container-jobs/`). No model or agent is involved. Use one for work that is a script, and an agent for work that needs judgement.
+A job runs a command on a schedule in a fresh container of its own (`src/job.ts`, image in `container-jobs/`). No agent is involved, though a script may call a model through Pi, which the image has. Use one for work that is a script, and an agent for work that needs judgement.
 
 ```sh
 cloud-agents jobs                           # last run, next run and hours this month
@@ -121,7 +121,7 @@ cloud-agents jobs show <name>
 
 `src/job-spec.ts` describes the settings. A job is off until `enabled` is true. It must have a limit for one run (`maxMinutes`) and for a month (`maxHoursPerMonth`), which bound what it can cost. Runs of one job never overlap. A run that Cloudflare cuts short is tried again once, so a command must be safe to repeat.
 
-The container reaches only `allowedDomains`. For hosts in `credentials`, `JobEgress` (`src/job-egress.ts`) adds the credential on the way out and refuses other paths, so the container never holds it. An `s3` credential is stored as `<access key id>:<secret>`; give the job's S3 client any placeholder key. `cloud-agents creds push <name> --from <file>` stores one.
+The container reaches only `allowedDomains`. For hosts in `credentials`, `JobEgress` (`src/job-egress.ts`) adds the credential on the way out and refuses other paths, so the container never holds it. An `s3` credential is stored as `<access key id>:<secret>`; give the job's S3 client any placeholder key. `cloud-agents creds push <name> --from <file>` stores one. A `chatgpt` credential is a ChatGPT sign-in made for the cloud (`pi-ai login openai-codex`, then `cloud-agents creds push openai-codex`); do not copy one from another machine, because renewing it in one place signs the other out. Pi in the container needs a placeholder token that names any account.
 
 A failed run logs a `job_failed` event and shows in `cloud-agents jobs`. Nothing sends a message.
 

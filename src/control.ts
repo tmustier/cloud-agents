@@ -12,6 +12,7 @@ import type { CatalogTool } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential } from "./parse";
 import { collectDescendants, isAgentBusy } from "./protocol";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { modelProviders } from "./models";
 import type { FileRef, AgentFleetReport, AgentRecord, AgentRunState, FileRecord } from "./protocol";
 import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
@@ -245,7 +246,8 @@ export class Control extends DurableObject<Env> {
   /** Returns the provider's credential, serialising OAuth refresh per (owner, provider). */
   async credential(owner: string, provider: string): Promise<Credential | undefined> {
     const models = createModels({ credentials: this.#store(owner) });
-    const known = modelProviders().find(({ id }) => id === provider);
+    // Scheduled jobs can use a ChatGPT sign-in; agents are not offered its models.
+    const known = [...modelProviders(), openaiCodexProvider()].find(({ id }) => id === provider);
     if (known !== undefined) {
       models.setProvider(known);
       await models.getAuth(provider);
@@ -260,6 +262,12 @@ export class Control extends DurableObject<Env> {
       return undefined;
     }
     return credential.type === "api_key" ? credential.key : credential.access;
+  }
+
+  /** The same, renewing a sign-in that has run out first. */
+  async renewedSecret(owner: string, provider: string): Promise<string | undefined> {
+    await this.credential(owner, provider);
+    return this.secret(owner, provider);
   }
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */

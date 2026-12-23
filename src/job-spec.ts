@@ -10,12 +10,13 @@ export type JobSchedule =
 /**
  * A credential the job's egress adds to requests for one HTTPS host. The container never holds it.
  * `s3` signs the request again with the stored key, given as `<access key id>:<secret>`.
+ * `chatgpt` sends a stored ChatGPT sign-in, which Control renews, with its account.
  */
 export type JobCredential = {
   host: string;
   /** Requests outside this path are refused, such as `/owner/repo.git/` or `/bucket/`. */
   pathPrefix: string;
-  auth: "basic-token" | "bearer" | "s3";
+  auth: "basic-token" | "bearer" | "s3" | "chatgpt";
   /** The provider name it is stored under in Control. */
   credential: string;
 };
@@ -154,12 +155,28 @@ function parseCredentials(value: unknown): Array<JobCredential> {
       typeof pathPrefix !== "string" ||
       !/^\/(.*\/)?$/.test(pathPrefix) ||
       typeof credential !== "string" ||
-      (auth !== "basic-token" && auth !== "bearer" && auth !== "s3")
+      (auth !== "basic-token" && auth !== "bearer" && auth !== "s3" && auth !== "chatgpt")
     ) {
       throw new Error("a credential needs host, pathPrefix (/…/), auth and credential");
     }
     return { host: host.toLowerCase(), pathPrefix, auth, credential };
   });
+}
+
+/** The ChatGPT account an access token is for, or undefined if it is not a ChatGPT token. */
+export function chatgptAccount(accessToken: string): string | undefined {
+  const payload = accessToken.split(".")[1];
+  if (payload === undefined) {
+    return undefined;
+  }
+  try {
+    const claims: unknown = JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/")));
+    const auth = isJsonObject(claims) ? claims["https://api.openai.com/auth"] : undefined;
+    const account = isJsonObject(auth) ? auth["chatgpt_account_id"] : undefined;
+    return typeof account === "string" && account !== "" ? account : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether `path` is the folder `prefix` or lies under it. Encoded slashes and dots could name another folder upstream, so they do not. */
