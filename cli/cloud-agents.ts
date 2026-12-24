@@ -83,7 +83,10 @@ const USAGE = `cloud-agents <command>
   jobs show <name>              A job's settings and its recent runs
   jobs run|stop <name>          Start a run now, or stop the one that is running
   jobs log <name> [runId]       A run's log (default: the one running, or the last)
-  jobs rm <name>                Delete a job and its history
+  jobs rm <name>                Delete a job and its history, leaving any watch in place
+  jobs watch <file.json>        Watch the enabled jobs in a file without changing or starting them
+  jobs unwatch <name>           Retire a watch, leaving the job alone
+  jobs watches                  Show the last check and any outstanding alerts
   egress [agentId] [--limit N]  Show sandbox outbound HTTP/HTTPS egress log
   ls [--all]                    List agents as a fleet tree (--all includes archived ones)
   status <id>                   Busy state, sandbox, failures and spend
@@ -702,10 +705,34 @@ async function jobsCommand(args: Array<string>): Promise<void> {
     }
     return;
   }
-  if (action === "push") {
+  if (action === "watches" || action === "unwatch") {
+    const watches =
+      action === "watches"
+        ? await api("GET", "/job-watches")
+        : await api("DELETE", `/job-watches/${encodeURIComponent(need(target))}`);
+    console.log(JSON.stringify(watches, null, 2));
+    return;
+  }
+  if (action === "push" || action === "watch") {
     const parsed: unknown = JSON.parse(readFileSync(need(target), "utf8"));
     if (!isJsonObject(parsed)) {
       throw new Error("The file must hold a JSON object of jobs by name");
+    }
+    if (action === "watch") {
+      const names = Object.entries(parsed).flatMap(([name, spec]) => {
+        if (
+          !isJsonObject(spec) ||
+          (spec["enabled"] !== undefined && typeof spec["enabled"] !== "boolean")
+        ) {
+          throw new Error(`${name}: invalid job or enabled flag`);
+        }
+        return spec["enabled"] === true ? [name] : [];
+      });
+      for (const name of names) {
+        await api("PUT", `/job-watches/${encodeURIComponent(name)}`);
+        console.log(`Watching ${name}`);
+      }
+      return;
     }
     for (const [name, spec] of Object.entries(parsed)) {
       console.log(describeJob(await apiObject("PUT", `/jobs/${encodeURIComponent(name)}`, spec)));
@@ -738,7 +765,9 @@ async function jobsCommand(args: Array<string>): Promise<void> {
       return;
     }
     default:
-      throw new Error("usage: cloud-agents jobs [push|show|run|stop|log|rm] ...");
+      throw new Error(
+        "usage: cloud-agents jobs [push|show|run|stop|log|rm|watch|unwatch|watches] ...",
+      );
   }
 }
 

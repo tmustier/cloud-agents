@@ -11,6 +11,7 @@ import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
+import { JOB_NAME } from "./job-spec";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
 import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
@@ -349,6 +350,19 @@ async function answerApi(
       const agentId = url.searchParams.get("agentId") ?? undefined;
       const limit = Number(url.searchParams.get("limit") ?? 100);
       return json(await control.listEgress(owner, agentId, Number.isFinite(limit) ? limit : 100));
+    }
+    if (parts[0] === "job-watches") {
+      if (parts.length === 1 && request.method === "GET") {
+        return json(await control.jobWatches());
+      }
+      const name = parts[1];
+      if (parts.length !== 2 || !name || !JOB_NAME.test(name)) {
+        return json({ error: "invalid job name" }, 400);
+      }
+      if (request.method === "PUT" || request.method === "DELETE") {
+        return json(await control.watchJob(name, request.method === "PUT"));
+      }
+      return json({ error: "method not allowed" }, 405);
     }
     if (parts[0] === "jobs") {
       return await answerJobs(request, url, owner, control);

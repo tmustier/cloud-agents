@@ -1,6 +1,8 @@
 import { DurableObject, exports } from "cloudflare:workers";
 import { formatError } from "./parse";
 import { monthOf, nextRun } from "./job-spec";
+import { deadline, watchReport } from "./job-watch";
+import type { Cursor, Finished } from "./job-watch";
 import type { JobSpec } from "./job-spec";
 import { KB_OBJECT } from "./sandbox";
 
@@ -31,8 +33,6 @@ type ActiveRun = { id: string; startedAt: number; spec: JobSpec; emptyAt?: numbe
 const POLL_MS = 15_000;
 // agent-default (not a user rule): 2026-12-23 — how long the container outlives this object's last look at it.
 const INACTIVITY_MS = 30 * 60_000;
-// agent-default (not a user rule): 2026-12-23 — for the container to start, and for its results to be fetched.
-const GRACE_MS = 15 * 60_000;
 // agent-default (not a user rule): 2026-12-23 — a run whose container Cloudflare stopped is tried again once, this soon.
 const RETRY_LOST_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-23 — runs kept, with their logs.
@@ -93,6 +93,34 @@ export class Job extends DurableObject<Env> {
     return spec === undefined ? undefined : this.#status(spec);
   }
 
+  /** Only the receipts needed for an owner's watch. No commands, credentials or logs. */
+  review(cursor: Cursor) {
+    const spec = this.#spec();
+    if (spec === undefined) {
+      return undefined;
+    }
+    const active = this.#active();
+    const runs = this.ctx.storage.sql
+      .exec<Finished>(
+        `SELECT id, ended_at AS endedAt, outcome, exit_code AS exitCode FROM runs
+       WHERE rowid >= COALESCE((SELECT rowid FROM runs WHERE id = ?1), 0)
+         AND (id = ?1 OR rowid = (SELECT MAX(rowid) FROM runs) OR outcome NOT IN ('done','stopped'))
+       ORDER BY rowid`,
+        cursor.after ?? null,
+      )
+      .toArray();
+    return watchReport(
+      {
+        enabled: spec.enabled,
+        nextRunAt: this.ctx.storage.kv.get<number>("nextRunAt"),
+        runningUntil: active === undefined ? undefined : deadline(active),
+        lostThrough: this.ctx.storage.kv.get<number>("lostThrough"),
+        runs,
+      },
+      cursor,
+    );
+  }
+
   /** Starts a run now, also of a job that is not enabled. */
   async runNow(): Promise<{ id?: string; error?: string }> {
     const spec = this.#spec();
@@ -127,6 +155,7 @@ export class Job extends DurableObject<Env> {
       .toArray()) {
       await this.env.FILES.delete(this.#logKey(id));
     }
+    this.ctx.storage.kv.put("lostThrough", Date.now());
     this.ctx.storage.sql.exec("DELETE FROM runs");
     for (const key of ["spec", "nextRunAt", "owner", "disk"]) {
       this.ctx.storage.kv.delete(key);
@@ -270,7 +299,7 @@ export class Job extends DurableObject<Env> {
       }
       return;
     }
-    if (Date.now() > run.startedAt + run.spec.maxMinutes * 60_000 + GRACE_MS) {
+    if (Date.now() > deadline(run)) {
       await this.#finish(run, "timed out");
       return;
     }
@@ -371,14 +400,16 @@ export class Job extends DurableObject<Env> {
   async #prune(): Promise<void> {
     // A month of runs is always kept, as its hours count towards the limit.
     const old = this.ctx.storage.sql
-      .exec<{ id: string }>(
-        "SELECT id FROM runs WHERE started_at < ? ORDER BY started_at DESC LIMIT -1 OFFSET ?",
+      .exec<{ id: string; ended_at: number }>(
+        "SELECT id, ended_at FROM runs WHERE started_at < ? ORDER BY started_at DESC LIMIT -1 OFFSET ?",
         Date.now() - 32 * 24 * 60 * 60_000,
         KEPT_RUNS,
       )
       .toArray();
-    for (const { id } of old) {
+    for (const { id, ended_at } of old) {
       await this.env.FILES.delete(this.#logKey(id));
+      const previous = this.ctx.storage.kv.get<number>("lostThrough") ?? 0;
+      this.ctx.storage.kv.put("lostThrough", Math.max(previous, ended_at));
       this.ctx.storage.sql.exec("DELETE FROM runs WHERE id = ?", id);
     }
   }

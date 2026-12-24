@@ -2,7 +2,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 
 const SLACK_MAX_DRIFT_SECONDS = 300;
-const SLACK_MAX_CHUNK_CHARS = 3800;
+export const SLACK_MAX_CHUNK_CHARS = 3800;
 
 export type SlackEvent =
   | { readonly kind: "challenge"; readonly challenge: string }
@@ -355,15 +355,20 @@ export function chunkSlackText(text: string, maxChars = SLACK_MAX_CHUNK_CHARS): 
   return chunks;
 }
 
-export async function slackPostMessage(input: {
-  botToken: string;
-  channel: string;
-  text: string;
-  threadTs?: string;
-  blocks?: Array<SlackBlock>;
-}): Promise<SlackPostResult> {
+export async function slackPostMessage(
+  input: {
+    botToken: string;
+    text: string;
+    threadTs?: string;
+    blocks?: Array<SlackBlock>;
+    signal?: AbortSignal;
+  } & ({ channel: string } | { user: string }),
+): Promise<SlackPostResult> {
+  if ("user" in input && !/^[UW][A-Z0-9]+$/.test(input.user)) {
+    return { ok: false, error: "expected a Slack user ID" };
+  }
   const body: SlackPostBody = {
-    channel: input.channel,
+    channel: "user" in input ? input.user : input.channel,
     text: input.text,
   };
   if (input.threadTs !== undefined) {
@@ -374,6 +379,7 @@ export async function slackPostMessage(input: {
   }
   const response = await fetch("https://slack.com/api/chat.postMessage", {
     method: "POST",
+    signal: input.signal,
     headers: {
       authorization: `Bearer ${input.botToken}`,
       "content-type": "application/json; charset=utf-8",

@@ -130,7 +130,30 @@ The container reaches only `allowedDomains`. For hosts in `credentials`, `JobEgr
 
 With `keepDisk`, a run starts with the disk the last successful run left, and otherwise with an empty one. Use it for a job that would spend its time fetching the same things again. The disk is empty again after a failed run, after a week, or when the jobs image changes. `sync-repo <url> <folder>` in the image works with either: it updates the folder to the latest `main` if it can and clones it if not, throwing away anything there that was not pushed.
 
-A failed run logs a `job_failed` event and shows in `cloud-agents jobs`. Nothing sends a message.
+### Get alerts without leaving a computer on
+
+Link your Slack account and set up the Slack bot first. Use the same file you use to push jobs:
+
+```sh
+cloud-agents jobs watch jobs.json
+cloud-agents jobs watches
+```
+
+The first command watches each job marked `enabled: true`. It does not start jobs or change schedules. Repeat it after adding jobs. It keeps existing watches and their place in the run history. Omitting, disabling or deleting a job does not retire its watch.
+
+The owner's Control object checks each job every 10 minutes. It sends you a Slack message for failures, including those followed by success, and warns if results have disappeared. It also reports missing or disabled jobs, missing start times, starts over 30 minutes late and runs past their deadline. It ignores deliberate stops. After 3 failed attempts to read a job, it reports that it cannot check it. It repeats outstanding problems after 6 hours.
+
+`jobs watches` shows the last check, the last completed run, problems and messages awaiting delivery. Checks continue while Slack is unavailable. Messages can repeat if delivery succeeds just before the Worker stops.
+
+To detect a silent watch, check that `CLOUD_AGENTS_OWNER` in `.env` matches `cloud-agents whoami`. After the first complete check, run this once per job:
+
+```sh
+scripts/alerts.sh --job-watch <name> <email>...
+```
+
+Cloudflare checks the Worker's logs every 5 minutes. It emails you if it finds no complete check of that job in 30 minutes. Reporting a failed job counts as a complete check. A failed read or an undelivered message does not. This monitor needs Cloudflare's logs and notifications to work. It does not test access to the public API.
+
+To retire a watch, check for unsent messages first. Remove its email monitor in Cloudflare, then run `cloud-agents jobs unwatch <name>`. This discards any remaining notices and leaves the job alone.
 
 ## Changes
 

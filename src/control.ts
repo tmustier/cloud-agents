@@ -12,6 +12,7 @@ import type { CatalogTool } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
 import { GitHubWatches } from "./github-watches";
+import { JobWatches } from "./job-watches";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
@@ -108,6 +109,7 @@ export class Control extends DurableObject<Env> {
   readonly lifecycle: Lifecycle<Env>;
   readonly #watches: GitHubWatches;
   readonly #workerWatches: WorkerWatches;
+  readonly #jobWatches: JobWatches;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -135,7 +137,38 @@ export class Control extends DurableObject<Env> {
           { status: result.authSuccess ? 200 : 400, headers: { "content-type": "text/html" } },
         ),
     });
-    this.lifecycle = Lifecycle.install(this).use(this.connectors.mcp).use(this.#watches);
+    this.#jobWatches = new JobWatches({
+      storage: ctx.storage,
+      read: async (name, cursor) =>
+        this.jobNames().includes(name)
+          ? exports.Job.getByName(`${this.#owner()}:${name}`).review(cursor)
+          : undefined,
+      send: async (text, signal, active) => {
+        const owner = this.#owner();
+        const user = await exports.Directory.getByName("directory").user(owner);
+        const botToken = await this.#resolveSlackBotToken(owner);
+        if (!user?.slackUserId || user.disabledAt !== undefined || !botToken) {
+          throw new Error("Slack is not set up");
+        }
+        signal.throwIfAborted();
+        if (!active()) {
+          return;
+        }
+        const sent = await slackPostMessage({ botToken, user: user.slackUserId, text, signal });
+        if (!sent.ok) {
+          throw new Error("Slack did not accept the job alert");
+        }
+      },
+      report: (job, complete) => {
+        const event = complete ? "job_watch_ok" : "job_watch_incomplete";
+        // oxlint-disable-next-line no-console -- Cloudflare Monitors count these events independently of the Worker.
+        console.log(JSON.stringify({ event, owner: this.#owner(), job }));
+      },
+    });
+    this.lifecycle = Lifecycle.install(this)
+      .use(this.connectors.mcp)
+      .use(this.#watches)
+      .use(this.#jobWatches);
     void ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
 				owner TEXT NOT NULL, provider TEXT NOT NULL, credential TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -1246,6 +1279,20 @@ export class Control extends DurableObject<Env> {
 
   gitHubNews(repo: string, news: GitHubNews): Promise<void> {
     return this.#watches.tell(repo, news);
+  }
+
+  async watchJob(name: string, enabled: boolean) {
+    await this.lifecycle.start();
+    if (enabled) {
+      await this.#jobWatches.add(name);
+    } else {
+      await this.#jobWatches.remove(name);
+    }
+    return this.#jobWatches.list();
+  }
+
+  jobWatches() {
+    return this.#jobWatches.list();
   }
 
   registerJob(name: string): void {

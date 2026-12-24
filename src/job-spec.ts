@@ -46,7 +46,7 @@ export type JobSpec = {
   keepDisk?: boolean;
 };
 
-const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+export const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 // Cloudflare's largest instance.
@@ -54,7 +54,7 @@ const LARGEST: JobSize = { vcpu: 4, memoryMib: 12_288, diskMb: 20_000 };
 
 /** Reads a job from untrusted JSON. Throws an Error saying what is wrong. */
 export function parseJobSpec(name: string, value: unknown): JobSpec {
-  if (!NAME.test(name)) {
+  if (!JOB_NAME.test(name)) {
     throw new Error("a job name has lowercase letters, digits and hyphens");
   }
   if (!isJsonObject(value)) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   buildAlertBlocks,
   buildApprovalBlocks,
@@ -8,6 +8,7 @@ import {
   parseSlackEventPayload,
   parseSlackInteractionPayload,
   signSlackRequest,
+  slackPostMessage,
   stripBotMention,
   verifySlackSignature,
 } from "../src/slack";
@@ -15,6 +16,29 @@ import {
 const OWNER_SLACK_ID = "U0OWNER01";
 
 describe("slack helpers", () => {
+  it("never sends private alerts to a channel or an existing conversation ID", async () => {
+    const post = vi.fn(async () => Response.json({ ok: true }));
+    vi.stubGlobal("fetch", post);
+    try {
+      for (const user of ["C123", "G123", "D123", "U1,other", "#chat", ""]) {
+        const reply = await slackPostMessage({ botToken: "test", user, text: "fixture" });
+        expect(reply.ok).toBe(false);
+      }
+      expect(post).not.toHaveBeenCalled();
+      for (const user of [OWNER_SLACK_ID, "W1234"]) {
+        const reply = await slackPostMessage({ botToken: "test", user, text: "fixture" });
+        expect(reply.ok).toBe(true);
+        expect(post).toHaveBeenLastCalledWith(
+          "https://slack.com/api/chat.postMessage",
+          expect.objectContaining({ body: JSON.stringify({ channel: user, text: "fixture" }) }),
+        );
+      }
+      expect(post).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sends an agent's own Markdown, named after the agent", () => {
     const blocks = buildAlertBlocks({ agentName: "kb-view-keeper", text: "**Down** since 18:00" });
     expect(blocks[0]).toEqual({ type: "markdown", text: "**Down** since 18:00" });

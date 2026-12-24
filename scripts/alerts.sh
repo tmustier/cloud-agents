@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Creates or updates the Cloudflare alerts that email when an agent runs out of memory and when the Worker itself fails.
-# Usage: scripts/alerts.sh <email>...
+# Usage: scripts/alerts.sh [--job-watch <name>] <email>...
 set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a
@@ -11,11 +10,15 @@ set +a
 [ $# -gt 0 ] || { echo "usage: $0 <email>..." >&2; exit 1; }
 
 worker="${CLOUD_AGENTS_WORKER:-cloud-agents}"
+operator='>'
+threshold=0
+window=5m
 
 alert() {
   local name="$1" description="$2" condition="$3" body id
   shift 3
-  body="$(WORKER="$worker" NAME="$name" DESCRIPTION="$description" CONDITION="$condition" node - "$@" <<'JS'
+  body="$(WORKER="$worker" NAME="$name" DESCRIPTION="$description" CONDITION="$condition" \
+    OPERATOR="$operator" THRESHOLD="$threshold" WINDOW="$window" node - "$@" <<'JS'
 const { WORKER, NAME, DESCRIPTION, CONDITION, CLOUDFLARE_ACCOUNT_ID } = process.env;
 // agent-default (not a user rule): 2026-12-22 — checked every 5 minutes, repeated hourly while it lasts.
 const query = `SELECT COUNT(*) AS value FROM logs.workersLogs
@@ -32,9 +35,9 @@ console.log(JSON.stringify({
     source: ["sql_api"],
     selectors: [query],
     alert_trigger_preferences: ["threshold"],
-    alert_trigger_preferences_operator: [">"],
-    alert_trigger_preferences_value: ["0"],
-    alert_trigger_preferences_short_window: ["5m"],
+    alert_trigger_preferences_operator: [process.env.OPERATOR],
+    alert_trigger_preferences_value: [process.env.THRESHOLD],
+    alert_trigger_preferences_short_window: [process.env.WINDOW],
     execution_interval: ["5m"],
   },
 }));
@@ -49,6 +52,22 @@ JS
     npx cf alerting policies create --body "$body"
   fi
 }
+
+if [ "$1" = --job-watch ]; then
+  [ "$#" -ge 3 ] || { echo "usage: $0 --job-watch <name> <email>..." >&2; exit 1; }
+  name=$2
+  shift 2
+  : "${CLOUD_AGENTS_OWNER:?Set CLOUD_AGENTS_OWNER in .env}"
+  [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,62}$ && "$CLOUD_AGENTS_OWNER" =~ ^[A-Za-z0-9_.@-]+$ ]] || exit 1
+  # agent-default (not a user rule): 2026-12-24 — three ten-minute checks without a heartbeat.
+  operator='<'
+  threshold=1
+  window=30m
+  alert "$worker: no watchdog check for $CLOUD_AGENTS_OWNER/$name" \
+    "No complete check of $name in 30 minutes. Check cloud-agents jobs watches, Slack delivery and Worker availability. The job itself may be healthy." \
+    "timestamp >= NOW() - INTERVAL '30' MINUTE AND attributes['owner'] = '$CLOUD_AGENTS_OWNER' AND attributes['job'] = '$name' AND attributes['event'] = 'job_watch_ok'" "$@"
+  exit 0
+fi
 
 alert "$worker: agent out of memory" \
   "An agent went over its 128 MB of memory, or its host kept stopping until the run failed. See docs/image-memory-rca.md in tmustier/cloud-agents." \
