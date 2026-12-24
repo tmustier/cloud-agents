@@ -104,6 +104,7 @@ const USAGE = `cloud-agents <command>
   archive <id>                  Hide an agent and its children; a new message brings one back
   restore <id>                  Bring an archived agent and its children back
   checkpoint-sandbox <id>       Save the agent's /workspace to R2 and container snapshot now
+  use-previous-backup <id>      Start the agent's next container from the backup before the latest (again: undo)
   stop-sandbox <id>             Save and stop the agent's container now
   files                         List files stored in R2
   download <fileId> [outPath]   Download a file from R2 (prints to stdout if outPath omitted)
@@ -604,6 +605,11 @@ async function main(argv: Array<string>): Promise<void> {
     case "checkpoint-sandbox":
       console.log(
         JSON.stringify(await api("POST", `/agents/${need(rest[0])}/checkpoint-sandbox`), null, 2),
+      );
+      return;
+    case "use-previous-backup":
+      console.log(
+        JSON.stringify(await api("POST", `/agents/${need(rest[0])}/use-previous-backup`), null, 2),
       );
       return;
     case "stop-sandbox":

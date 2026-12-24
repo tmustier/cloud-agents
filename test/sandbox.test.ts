@@ -1,0 +1,244 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { Sandbox } from "../src/sandbox";
+import type { WorkspaceSnapshotRecord } from "../src/sandbox";
+
+const FOLDER = "workspaces/ada/agent";
+const FIRST = `${FOLDER}/workspace.tar.zst`;
+const SECOND = `${FOLDER}/workspace-2.tar.zst`;
+const ROUTINE_MS = 10 * 60_000;
+
+/** Stands in for a platform object with only the parts used here. */
+function fake<T>(parts: unknown): T {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the point of a fake.
+  return parts as T;
+}
+
+class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
+  constructor(_length: number) {
+    super();
+  }
+}
+
+/** A machine whose workspace is one string, and R2, each of which can be told to fail. */
+function setUp() {
+  const r2 = new Map<string, string>();
+  const state = {
+    files: "",
+    running: false,
+    unsaved: false,
+    restoring: false,
+    record: undefined as WorkspaceSnapshotRecord | undefined,
+    packFails: false,
+    unpackFails: false,
+    hasChanged: true,
+    whileUploading: () => {},
+    notices: new Array<string>(),
+    problems: new Array<string | undefined>(),
+  };
+  const run = async (command: string, stdin: ReadableStream | undefined) => {
+    if (command.includes("codes=")) {
+      return state.packFails ? "" : String(state.files.length);
+    }
+    if (command.includes("zstd -dc | tar -x -C /workspace")) {
+      const packed = await new Response(stdin).text();
+      state.files = state.unpackFails ? packed.slice(0, 2) : packed;
+    }
+    if (command.includes("-cnewer")) {
+      return state.hasChanged ? "/workspace/a\n" : "";
+    }
+    if (command.startsWith("cat /run/sandbox-image")) {
+      return "image";
+    }
+    return "";
+  };
+  const container = {
+    images: { sandbox: "image" },
+    get running() {
+      return state.running;
+    },
+    start: () => {
+      state.running = true;
+      state.files = "";
+    },
+    destroy: async () => {
+      state.running = false;
+    },
+    interceptAllOutboundHttp: async () => {},
+    interceptOutboundHttps: async () => {},
+    setInactivityTimeout: async () => {},
+    snapshotContainer: async () => {
+      throw new Error("no snapshots here");
+    },
+    exec: async (args: Array<string>, options?: { stdin?: ReadableStream }) => {
+      const command = args.at(-1) ?? "";
+      const isFailing =
+        (state.packFails && command.includes("codes=")) ||
+        (state.unpackFails && command.includes("tar -x -C /workspace"));
+      const text =
+        args[0] === "cat" ? state.files : await run(command, options?.stdin ?? undefined);
+      const exitCode = isFailing ? 1 : 0;
+      return {
+        stdout: new Blob([text]).stream(),
+        stderr: new Blob([isFailing ? "it broke" : ""]).stream(),
+        exitCode: Promise.resolve(exitCode),
+        output: async () => ({
+          stdout: new TextEncoder().encode(text).buffer,
+          stderr: new TextEncoder().encode(isFailing ? "it broke" : "").buffer,
+          exitCode,
+        }),
+      };
+    },
+  };
+  const files = {
+    get: async (key: string) => {
+      const text = r2.get(key);
+      return text === undefined ? null : { body: new Blob([text]).stream() };
+    },
+    put: async (key: string, body: ReadableStream) => {
+      state.whileUploading();
+      r2.set(key, await new Response(body).text());
+    },
+  };
+  const sandbox = new Sandbox({
+    container: fake<Container>(container),
+    id: "id",
+    agentId: "agent",
+    loadOwner: async () => "ada",
+    egress: () => fake<Fetcher>({}),
+    kb: fake<R2Bucket>({ get: async () => null }),
+    files: fake<R2Bucket>(files),
+    loadWorkspace: async () => state.record,
+    saveWorkspaceRecord: async (record) => {
+      state.record = record;
+    },
+    saveChanges: async () => {},
+    keepAlive: async () => {},
+    unsaved: { get: () => state.unsaved, set: (on) => void (state.unsaved = on) },
+    restoring: { get: () => state.restoring, set: (on) => void (state.restoring = on) },
+    tellAgent: (text) => void state.notices.push(text),
+    restored: async (problem) => void state.problems.push(problem),
+    folder: () => "/workspace",
+    nextFolder: { get: () => undefined, take: () => {} },
+    project: { get: () => undefined, prepared: () => {} },
+  });
+  return { sandbox, state, r2 };
+}
+
+describe("workspace backups", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.stubGlobal("FixedLengthStream", AnyLengthStream);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the backup before the latest, and can go back to it", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.saveWorkspace();
+    state.files = "two";
+    await sandbox.saveWorkspace();
+    expect([r2.get(FIRST), r2.get(SECOND)]).toEqual(["one", "two"]);
+    expect(state.record).toMatchObject({ r2Key: SECOND, previous: { r2Key: FIRST } });
+
+    await expect(sandbox.usePreviousBackup()).rejects.toThrow("Stop it first");
+    state.running = false;
+    await sandbox.usePreviousBackup();
+    await sandbox.ready();
+    expect(state.files).toBe("one");
+    expect(state.record).toMatchObject({ r2Key: FIRST, previous: { r2Key: SECOND } });
+  });
+
+  it("stops, and leaves the backup alone, when the files can't be restored", async () => {
+    const { sandbox, state, r2 } = setUp();
+    r2.set(FIRST, "work");
+    state.record = { image: "old", r2Key: FIRST, savedAt: 1 };
+    state.unpackFails = true;
+    await expect(sandbox.ready()).rejects.toThrow("could not be restored");
+    expect(state.running).toBe(false);
+    expect(state.problems).toHaveLength(1);
+    await sandbox.saveWorkspace();
+    expect([...r2]).toEqual([[FIRST, "work"]]);
+
+    state.unpackFails = false;
+    await sandbox.ready();
+    expect(state.files).toBe("work");
+    expect(state.problems.at(-1)).toBeUndefined();
+  });
+
+  it("neither uses nor backs up a machine cut off while it got its files", async () => {
+    const { sandbox, state, r2 } = setUp();
+    r2.set(FIRST, "work");
+    Object.assign(state, {
+      record: { image: "old", r2Key: FIRST, savedAt: 1 },
+      running: true,
+      restoring: true,
+      files: "wo",
+    });
+    await expect(sandbox.saveWorkspace()).rejects.toThrow("does not have its files yet");
+    await sandbox.ready();
+    expect(state.files).toBe("work");
+    expect([...r2]).toEqual([[FIRST, "work"]]);
+  });
+
+  it("keeps the last backup when packing fails, and says so", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.saveWorkspace();
+    state.files = "two";
+    state.packFails = true;
+    await expect(sandbox.saveWorkspace()).rejects.toThrow("it broke");
+    expect([...r2]).toEqual([[FIRST, "one"]]);
+    expect(state.record?.r2Key).toBe(FIRST);
+    expect(state.notices).toEqual([expect.stringContaining("failed")]);
+  });
+
+  it("backs up while the agent works, unless nothing changed", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await vi.advanceTimersByTimeAsync(ROUTINE_MS);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(r2.get(FIRST)).toBe("one"));
+
+    await sandbox.clientLeft();
+    state.hasChanged = false;
+    const { size } = r2;
+    const before = state.record?.r2Key;
+    await sandbox.saveWorkspace(true);
+    expect([r2.size, state.record?.r2Key]).toEqual([size, before]);
+  });
+
+  it("still counts changes made during a backup as unsaved", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.whileUploading = () => {
+      state.whileUploading = () => {};
+      void sandbox.killScript("one");
+    };
+    await sandbox.saveWorkspace();
+    expect(sandbox.dirty).toBe(true);
+    await sandbox.saveWorkspace();
+    expect(sandbox.dirty).toBe(false);
+  });
+
+  it("tells the agent when a machine ended with unsaved work, and only then", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.stop();
+    await sandbox.ready();
+    expect(state.notices).toEqual([]);
+
+    state.running = false;
+    await sandbox.ready();
+    expect(state.files).toBe("one");
+    expect(state.notices).toEqual([expect.stringContaining("was replaced")]);
+  });
+});

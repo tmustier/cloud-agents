@@ -168,7 +168,7 @@ describe("ephemeral deployment e2e", () => {
   let cfToken = "";
   let deployed = false;
   const createdFileIds: Array<string> = [];
-  const createdWorkspaceKeys: Array<string> = [];
+  const createdWorkspaces: Array<string> = [];
 
   async function api(
     method: string,
@@ -244,7 +244,7 @@ describe("ephemeral deployment e2e", () => {
     if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
-    createdWorkspaceKeys.push(`workspaces/${OWNER}/${started.json["id"]}/workspace.tar.zst`);
+    createdWorkspaces.push(`workspaces/${OWNER}/${started.json["id"]}`);
     return started.json["id"];
   };
 
@@ -291,7 +291,10 @@ describe("ephemeral deployment e2e", () => {
         for (const fileId of createdFileIds) {
           await api("DELETE", `/files/${fileId}`).catch(() => {});
         }
-        for (const key of createdWorkspaceKeys) {
+        for (const key of createdWorkspaces.flatMap((folder) => [
+          `${folder}/workspace.tar.zst`,
+          `${folder}/workspace-2.tar.zst`,
+        ])) {
           execFileSync(
             "npx",
             ["wrangler", "r2", "object", "delete", `cloud-agents-files/${key}`, "--remote"],
@@ -634,7 +637,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
-    createdWorkspaceKeys.push(`workspaces/${OWNER}/${agentId}/workspace.tar.zst`);
+    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
     const firstOp = started.json["operationId"];
 
     const waitOp = async (opId: string): Promise<{ status?: string; text?: string }> => {
@@ -703,6 +706,33 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(resumed.text?.includes(marker)).toBe(true);
   });
 
+  it("gives an agent its files back, and tells it, when its sandbox ends while it works", async () => {
+    const id = await startNamed(
+      "crash-e2e",
+      "This tests what happens when your own sandbox crashes. Make these bash calls one after the other, each once, whatever happens: first `echo early > /workspace/early`, then `sleep 60`, then `echo late > /workspace/late; sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger; sleep 30`, then `ls /workspace`. Then reply with done.",
+    );
+    await vi.waitUntil(() => isRunning(id, 'bash {"command":"sleep 60"'), {
+      timeout: 120_000,
+      interval: 2000,
+    });
+    await vi.waitUntil(
+      async () => {
+        const { json } = await api("POST", `/agents/${id}/checkpoint-sandbox`);
+        return isJsonObject(json) && isJsonObject(json["workspace"]);
+      },
+      { timeout: 50_000, interval: 5000 },
+    );
+    const listing = await vi.waitUntil(
+      async () =>
+        (await transcript(id))
+          .map((entry) => String(entry["text"]))
+          .find((text) => text.includes("was replaced")),
+      { timeout: 180_000, interval: 5000 },
+    );
+    expect(listing).toMatch(/^early$/m);
+    expect(listing).not.toMatch(/^late$/m);
+  });
+
   it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async () => {
     const started = await api("POST", "/agents", {
       name: "terminal-e2e",
@@ -713,7 +743,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
-    createdWorkspaceKeys.push(`workspaces/${OWNER}/${agentId}/workspace.tar.zst`);
+    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
     expect((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
 
     const connect = () => {
@@ -876,7 +906,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
-    createdWorkspaceKeys.push(`workspaces/${OWNER}/${agentId}/workspace.tar.zst`);
+    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
     expect((await api("GET", `/agents/${agentId}/desktop/stream`)).status).toBe(426);
     expect(await api("POST", `/agents/${agentId}/desktop`)).toMatchObject({ status: 200 });
 
@@ -909,7 +939,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(start.json)}`);
     }
     const agentId = start.json["id"];
-    createdWorkspaceKeys.push(`workspaces/${OWNER}/${agentId}/workspace.tar.zst`);
+    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
 
     let settled: { status: string; text?: string } | undefined;
     const deadline = Date.now() + 180_000;

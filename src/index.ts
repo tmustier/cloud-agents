@@ -735,6 +735,13 @@ async function answerApi(
       if (request.method === "POST" && action === "checkpoint-sandbox") {
         return json({ workspace: (await agent.checkpointSandbox()) ?? null });
       }
+      if (request.method === "POST" && action === "use-previous-backup") {
+        try {
+          return json({ workspace: await agent.usePreviousBackup() });
+        } catch (error) {
+          return json({ error: formatError(error) }, 409);
+        }
+      }
       if (request.method === "POST" && action === "stop-sandbox") {
         await agent.stopSandbox();
         return json({ ok: true });

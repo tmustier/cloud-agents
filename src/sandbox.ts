@@ -56,12 +56,38 @@ export type WorkspaceSnapshotRecord = {
   containerSnapshotId?: string;
   r2Key?: string;
   savedAt: number;
+  /** The backup before this one, in case this one turns out to be bad. */
+  previous?: Backup;
 };
 
-/** Whether `/workspace` may hold work no backup has. Durable, as the container outlives a reset of its object. */
-export type UnsavedMark = { get(): boolean; set(unsaved: boolean): void };
+type Backup = { r2Key: string; savedAt: number };
+
+/** A mark kept in storage, as the container outlives a reset of its object. */
+export type Mark = { get(): boolean; set(on: boolean): void };
 
 const ARCHIVE = "/tmp/.workspace.tar.zst";
+/** As old as the start of the last backup, to tell what changed since. */
+const SAVED = "/run/workspace-saved";
+// agent-default (not a user rule): 2026-12-24 — how often files are backed up while an agent works.
+const SAVE_EVERY_MS = 10 * 60_000;
+// agent-default (not a user rule): 2026-12-24 — tries at restoring a backup before giving up.
+const RESTORE_TRIES = 3;
+
+// tar exits with 1 when a file changed while it read it, which is to be expected while an agent works.
+const PACK = `
+mkdir -p ${SANDBOX_CWD} && touch ${SAVED}.new || exit
+nice -n 10 tar -cf - -C ${SANDBOX_CWD} . | nice -n 10 zstd -q > ${ARCHIVE}
+codes=("\${PIPESTATUS[@]}")
+[ "\${codes[0]}" -le 1 ] && [ "\${codes[1]}" = 0 ] && stat -c %s ${ARCHIVE}`;
+
+const UNPACK = `
+set -o pipefail
+mkdir -p ${SANDBOX_CWD} && find ${SANDBOX_CWD}/ -mindepth 1 -delete && zstd -dc | tar -x -C ${SANDBOX_CWD}`;
+
+function keyAfter(key: string | undefined, folder: string): string {
+  const [first, second] = [`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`];
+  return key === first ? second : first;
+}
 
 // agent-default (not a user rule): 2026-12-21 — longest to look for changes in the workspace.
 // agent-default (not a user rule): 2026-12-22 — how many files a message can be completed from.
@@ -146,11 +172,22 @@ type ProjectOptions = {
   prepared: (problem: string) => void;
 };
 
+function replacedNotice(saved: WorkspaceSnapshotRecord | undefined, hasPrograms: boolean): string {
+  const files =
+    saved === undefined
+      ? `It had no backup, so ${SANDBOX_CWD} starts over.`
+      : `${SANDBOX_CWD} is back as it was at ${new Date(saved.savedAt).toISOString()}; later changes are gone.`;
+  const rest = hasPrograms
+    ? ""
+    : `, and anything outside ${SANDBOX_CWD} is gone, such as programs you installed`;
+  return `Your sandbox stopped unexpectedly and was replaced. ${files} Commands and servers that were running have ended${rest}. Check what is missing before you go on.`;
+}
+
 type NextFolder = { get: () => string | undefined; take: (folder: string) => void };
 
 /**
  * Per-agent Linux sandbox backed by the Durable Object's container and spoken to over `pi-env` stdio.
- * Persists `/workspace` via R2 tar+zstd backups with Cloudflare `snapshotContainer` as a fast path.
+ * Persists `/workspace` via R2 tar+zstd backups, also while the agent works, with Cloudflare `snapshotContainer` as a fast path.
  */
 export class Sandbox {
   readonly #container: Container;
@@ -167,14 +204,20 @@ export class Sandbox {
   readonly terminal: SandboxTerminal;
   readonly #folder: () => string;
   readonly #nextFolder: NextFolder;
-  readonly #unsaved: UnsavedMark;
+  readonly #unsaved: Mark;
+  readonly #restoring: Mark;
+  readonly #tellAgent: (text: string) => void;
+  readonly #restored: (problem: string | undefined) => Promise<void>;
   readonly #project: ProjectOptions;
   #isPrepared = false;
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
   #epoch = 0;
   #starting: Promise<void> | undefined;
-  #saving: Promise<WorkspaceSnapshotRecord | undefined> | undefined;
+  #saving: { isRoutine: boolean; work: Promise<WorkspaceSnapshotRecord | undefined> } | undefined;
+  #routine: ReturnType<typeof setTimeout> | undefined;
+  /** Counts what may have changed files, to notice changes made during a backup. */
+  #marks = 0;
   #current: { gen: number; connection: Connection; env: ExecutionEnv } | undefined;
   #active = 0;
   #idle: ReturnType<typeof setTimeout> | undefined;
@@ -194,7 +237,14 @@ export class Sandbox {
     saveChanges: (changes: WorkspaceChanges) => Promise<void>;
     loadAllowedDomains?: () => Promise<ReadonlyArray<string> | undefined>;
     keepAlive: () => Promise<void>;
-    unsaved: UnsavedMark;
+    /** Whether `/workspace` may hold work no backup has. */
+    unsaved: Mark;
+    /** Whether the container is still being given its files, so that `/workspace` must not be backed up. */
+    restoring: Mark;
+    /** Shows the agent a notice with its next tool result. */
+    tellAgent: (text: string) => void;
+    /** Hears whether the files could be restored. */
+    restored: (problem: string | undefined) => Promise<void>;
     /** The workspace's real path. When it isn't `SANDBOX_CWD`, that is a link to it. */
     folder: () => string;
     /** Where the workspace moves once a fresh container starts; until then that is a link to it. */
@@ -215,6 +265,9 @@ export class Sandbox {
     this.#saveWorkspaceRecord = options.saveWorkspaceRecord;
     this.#saveChanges = options.saveChanges;
     this.#unsaved = options.unsaved;
+    this.#restoring = options.restoring;
+    this.#tellAgent = options.tellAgent;
+    this.#restored = options.restored;
     this.#loadAllowedDomains = options.loadAllowedDomains ?? (async () => undefined);
     this.terminal = new SandboxTerminal({
       open: async (size) => {
@@ -256,19 +309,34 @@ export class Sandbox {
   }
 
   #markUnsaved(): void {
+    // Until a new container has its files, the mark says whether the last one lost any.
+    if (!this.#container.running || this.#restoring.get()) {
+      return;
+    }
+    this.#marks++;
     if (!this.#unsaved.get()) {
       this.#unsaved.set(true);
     }
+    if (this.#routine === undefined) {
+      this.#routine = setTimeout(() => {
+        this.#routine = undefined;
+        void this.#saveRoutinely();
+      }, SAVE_EVERY_MS);
+    }
   }
 
-  async #saveUnsaved(): Promise<void> {
-    if (!this.dirty) {
-      return;
+  /** Backs up while the agent works, as it may not pause for hours and its container can end at any time. */
+  async #saveRoutinely(): Promise<void> {
+    await this.#saveUnsaved(true);
+    if (this.dirty || this.#active > 0) {
+      this.#markUnsaved();
     }
-    await this.saveWorkspace().catch((error: unknown) => {
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify({ event: "save_failed", error: formatError(error) }));
-    });
+  }
+
+  async #saveUnsaved(isRoutine = false): Promise<void> {
+    if (this.dirty) {
+      await this.saveWorkspace(isRoutine).catch(() => {});
+    }
   }
 
   /** Starts a `pi-env` daemon for a client outside, waking the sandbox. Call `clientLeft` once it ended. */
@@ -477,21 +545,33 @@ export class Sandbox {
    * Persists `/workspace` to R2 (durable fallback across image upgrades) and attempts a Cloudflare container snapshot
    * (fast path). Coalesces concurrent calls.
    */
-  async saveWorkspace(): Promise<WorkspaceSnapshotRecord | undefined> {
+  async saveWorkspace(isRoutine = false): Promise<WorkspaceSnapshotRecord | undefined> {
+    while (this.#saving !== undefined) {
+      const { isRoutine: isPartial, work } = this.#saving;
+      if (isRoutine || !isPartial) {
+        return work;
+      }
+      await work.catch(() => {});
+    }
     if (!this.#container.running) {
       return undefined;
     }
-    if (this.#saving !== undefined) {
-      return this.#saving;
-    }
-    const work = this.#doSaveWorkspace();
-    this.#saving = work;
+    const saving = { isRoutine, work: this.#doSaveWorkspace(isRoutine) };
+    this.#saving = saving;
     try {
-      return await work;
-    } finally {
-      if (this.#saving === work) {
-        this.#saving = undefined;
+      return await saving.work;
+    } catch (error) {
+      const reason = formatError(error);
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "save_failed", agentId: this.#agentId, error: reason }));
+      if (this.#container.running && !this.#restoring.get()) {
+        this.#tellAgent(
+          `Backing up ${SANDBOX_CWD} failed, so its latest changes exist only in this sandbox: ${reason}`,
+        );
       }
+      throw error;
+    } finally {
+      this.#saving = undefined;
     }
   }
 
@@ -534,9 +614,7 @@ export class Sandbox {
   }
 
   async stop(): Promise<void> {
-    if (this.#container.running) {
-      await this.saveWorkspace().catch(() => {});
-    }
+    const saved = await this.saveWorkspace().catch(() => {});
     this.#epoch++;
     this.terminal.end();
     this.#disconnect();
@@ -546,6 +624,9 @@ export class Sandbox {
     }
     if (this.#container.running) {
       await this.#container.destroy("stopped by owner");
+    }
+    if (saved !== undefined) {
+      this.#unsaved.set(false);
     }
   }
 
@@ -570,52 +651,96 @@ export class Sandbox {
     this.#active = 0;
   }
 
-  async #doSaveWorkspace(): Promise<WorkspaceSnapshotRecord | undefined> {
-    if (!this.#container.running) {
-      return undefined;
+  async #doSaveWorkspace(isRoutine: boolean): Promise<WorkspaceSnapshotRecord | undefined> {
+    if (this.#restoring.get()) {
+      throw new Error("The sandbox does not have its files yet");
+    }
+    const begun = Date.now();
+    const marks = this.#marks;
+    const wasBusy = this.#active > 0;
+    const existing = await this.#loadWorkspace();
+    if (isRoutine && existing !== undefined && !(await this.#hasChanged())) {
+      const record = { ...existing, savedAt: begun };
+      await this.#saveWorkspaceRecord(record);
+      return record;
     }
     const image = await this.#runningImage();
-    // A failure to list the changes must not cost the backup; the next read tries again.
-    await this.readChanges().catch((error: unknown) => {
-      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify({ event: "changes_failed", error: formatError(error) }));
-    });
-    const existing = await this.#loadWorkspace();
-    let r2Key = existing?.r2Key;
-    const size = await this.#archiveWorkspace();
-    if (size > 0) {
-      const owner = await this.#loadOwner();
-      const key = `workspaces/${owner}/${this.#agentId}/workspace.tar.zst`;
-      const proc = await this.#container.exec(["cat", ARCHIVE]);
-      if (proc.stdout === null) {
-        throw new Error("Container exec did not expose stdout");
-      }
-      // R2 needs the length up front. Streamed, as a workspace can be larger than the Worker's memory.
-      await this.#files.put(key, proc.stdout.pipeThrough(new FixedLengthStream(size)), {
-        httpMetadata: { contentType: "application/zstd" },
-        customMetadata: { owner, agentId: this.#agentId },
+    if (!isRoutine) {
+      // A failure to list the changes must not cost the backup; the next read tries again.
+      await this.readChanges().catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(JSON.stringify({ event: "changes_failed", error: formatError(error) }));
       });
-      r2Key = key;
     }
-    await (
-      await this.#container.exec(["rm", "-f", ARCHIVE])
-    ).exitCode;
-    let containerSnapshotId: string | undefined;
-    try {
-      const snapshot = await this.#container.snapshotContainer({ name: `ws-${Date.now()}` });
-      containerSnapshotId = snapshot.id;
-    } catch {
-      // Snapshot failure never discards the R2 backup or blocks container shutdown.
+    const packing = Date.now();
+    const owner = await this.#loadOwner();
+    const r2Key = keyAfter(existing?.r2Key, `workspaces/${owner}/${this.#agentId}`);
+    const size = await this.#archiveWorkspace();
+    const uploading = Date.now();
+    const proc = await this.#container.exec(["cat", ARCHIVE]);
+    if (proc.stdout === null) {
+      throw new Error("Container exec did not expose stdout");
     }
-    const record: WorkspaceSnapshotRecord = { image, savedAt: Date.now() };
-    if (containerSnapshotId !== undefined) {
-      record.containerSnapshotId = containerSnapshotId;
+    // R2 needs the length up front. Streamed, as a workspace can be larger than the Worker's memory.
+    await this.#files.put(r2Key, proc.stdout.pipeThrough(new FixedLengthStream(size)), {
+      httpMetadata: { contentType: "application/zstd" },
+      customMetadata: { owner, agentId: this.#agentId },
+    });
+    await this.#read(`rm -f ${ARCHIVE}; mv ${SAVED}.new ${SAVED}`);
+    const snapshotting = Date.now();
+    const record: WorkspaceSnapshotRecord = { image, r2Key, savedAt: packing };
+    if (existing?.r2Key !== undefined) {
+      record.previous = { r2Key: existing.r2Key, savedAt: existing.savedAt };
     }
-    if (r2Key !== undefined) {
-      record.r2Key = r2Key;
+    // Routine backups go without: each snapshot is kept for 30 days.
+    if (!isRoutine) {
+      try {
+        const snapshot = await this.#container.snapshotContainer({ name: `ws-${Date.now()}` });
+        record.containerSnapshotId = snapshot.id;
+      } catch {
+        // Snapshot failure never discards the R2 backup or blocks container shutdown.
+      }
     }
     await this.#saveWorkspaceRecord(record);
-    this.#unsaved.set(false);
+    if (marks === this.#marks && !wasBusy) {
+      this.#unsaved.set(false);
+    }
+    const event = {
+      event: "workspace_saved",
+      agentId: this.#agentId,
+      isRoutine,
+      size,
+      packMs: uploading - packing,
+      uploadMs: snapshotting - uploading,
+      snapshotMs: Date.now() - snapshotting,
+    };
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(JSON.stringify(event));
+    return record;
+  }
+
+  /** Whether anything in `/workspace` was written, renamed or removed since the last backup began. */
+  async #hasChanged(): Promise<boolean> {
+    const found = await this.#read(
+      `if [ -e ${SAVED} ]; then find ${SANDBOX_CWD}/ -cnewer ${SAVED} -print -quit; else echo unknown; fi`,
+    );
+    return found.trim() !== "";
+  }
+
+  /** Has the next container start with the backup before the latest, which then takes that one's place. */
+  async usePreviousBackup(): Promise<WorkspaceSnapshotRecord> {
+    if (this.#container.running || this.#starting !== undefined) {
+      throw new Error("The sandbox is running. Stop it first.");
+    }
+    const saved = await this.#loadWorkspace();
+    if (saved?.previous === undefined) {
+      throw new Error("There is no earlier backup");
+    }
+    const record: WorkspaceSnapshotRecord = { image: saved.image, ...saved.previous };
+    if (saved.r2Key !== undefined) {
+      record.previous = { r2Key: saved.r2Key, savedAt: saved.savedAt };
+    }
+    await this.#saveWorkspaceRecord(record);
     return record;
   }
 
@@ -629,18 +754,16 @@ export class Sandbox {
     return text.trim();
   }
 
-  /** Packs `/workspace` into a file in the container; its size, or 0 when that failed. */
+  /** Packs `/workspace` into a file in the container; its size. */
   async #archiveWorkspace(): Promise<number> {
-    const proc = await this.#container.exec([
-      "sh",
-      "-c",
-      `mkdir -p ${SANDBOX_CWD} && tar -cf - -C ${SANDBOX_CWD} . | zstd -q > ${ARCHIVE} && stat -c %s ${ARCHIVE}`,
-    ]);
-    if (proc.stdout === null) {
-      throw new Error("Container exec did not expose stdout");
+    const proc = await this.#container.exec(["bash", "-c", PACK]);
+    const { stdout, stderr, exitCode } = await proc.output();
+    if (exitCode !== 0) {
+      await this.#read(`rm -f ${ARCHIVE}`);
+      const reason = new TextDecoder().decode(stderr).trim().split("\n").at(-1);
+      throw new Error(`Could not pack ${SANDBOX_CWD}: ${reason}`);
     }
-    const [text, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exitCode]);
-    return exitCode === 0 ? Number(text.trim()) : 0;
+    return Number(new TextDecoder().decode(stdout).trim());
   }
 
   async #start(epoch: number, isForScript = false): Promise<void> {
@@ -655,8 +778,13 @@ export class Sandbox {
     if (epoch !== this.#epoch) {
       throw new Error("Sandbox was stopped while starting");
     }
-    if (!this.#container.running) {
+    // A container still marked as being restored was cut off at it, for example by a deploy.
+    if (!this.#container.running || this.#restoring.get()) {
       const run = (async () => {
+        const hasLostWork = this.#unsaved.get();
+        if (this.#container.running) {
+          await this.#container.destroy("its files were not restored");
+        }
         const owner = await this.#loadOwner();
         const allowedDomains = await this.#loadAllowedDomains();
         const egressProps: EgressProps =
@@ -682,6 +810,7 @@ export class Sandbox {
         ];
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
+        this.#restoring.set(true);
         // A snapshot has the workspace where it was.
         const moves = nextFolder !== undefined && saved?.r2Key !== undefined;
         let restoredFromSnapshot = false;
@@ -703,10 +832,7 @@ export class Sandbox {
             if (this.#container.running) {
               await this.#container.destroy("snapshot restore failed").catch(() => {});
             }
-            const cleared: WorkspaceSnapshotRecord = { image: saved.image, savedAt: saved.savedAt };
-            if (saved.r2Key !== undefined) {
-              cleared.r2Key = saved.r2Key;
-            }
+            const { containerSnapshotId: _, ...cleared } = saved;
             await this.#saveWorkspaceRecord(cleared);
           }
         }
@@ -722,11 +848,19 @@ export class Sandbox {
           }
           await this.#linkFolder();
           if (saved?.r2Key !== undefined) {
-            await this.#restoreWorkspaceFromR2(saved.r2Key).catch(() => {});
+            await this.#restoreWorkspace({ r2Key: saved.r2Key, savedAt: saved.savedAt });
           }
+        }
+        this.#restoring.set(false);
+        await this.#restored(undefined);
+        if (hasLostWork) {
+          this.#tellAgent(replacedNotice(saved, restoredFromSnapshot));
         }
         await this.#startProject();
         void this.#loadKb().catch(() => {});
+        if (!isForScript) {
+          this.#markUnsaved();
+        }
       })();
       this.#starting = run;
       try {
@@ -748,15 +882,17 @@ export class Sandbox {
     await this.#start(this.#epoch);
   }
 
-  /** Resolves once the machine is up and its project set up, or that failed. */
-  async projectReady(): Promise<void> {
-    if (this.#project.get() === undefined || (this.#isPrepared && this.#container.running)) {
+  /** Resolves once the machine is up with its files, and its project set up or that failed. */
+  async ready(): Promise<void> {
+    if (this.#isPrepared && this.#container.running && !this.#restoring.get()) {
       return;
     }
     this.#waiting++;
     try {
       await this.#start(this.#epoch);
-      this.#project.prepared(await this.#read(AWAIT_PROJECT));
+      if (this.#project.get() !== undefined) {
+        this.#project.prepared(await this.#read(AWAIT_PROJECT));
+      }
       this.#isPrepared = true;
     } finally {
       this.#waiting--;
@@ -803,16 +939,29 @@ export class Sandbox {
     }
   }
 
-  async #restoreWorkspaceFromR2(r2Key: string): Promise<void> {
-    const object = await this.#files.get(r2Key);
-    if (object === null) {
-      return;
+  /** Leaves no container behind when it fails, as an agent would work in an empty folder and back that up. */
+  async #restoreWorkspace(backup: Backup): Promise<void> {
+    let reason = "";
+    for (let tries = 0; tries < RESTORE_TRIES; tries++) {
+      try {
+        const object = await this.#files.get(backup.r2Key);
+        if (object === null) {
+          throw new Error("it is missing from R2");
+        }
+        const proc = await this.#container.exec(["bash", "-c", UNPACK], { stdin: object.body });
+        const { stderr, exitCode } = await proc.output();
+        if (exitCode === 0) {
+          return;
+        }
+        throw new Error(new TextDecoder().decode(stderr).trim().split("\n").slice(-3).join("; "));
+      } catch (error) {
+        reason = formatError(error);
+      }
     }
-    const proc = await this.#container.exec(
-      ["sh", "-c", `mkdir -p ${SANDBOX_CWD} && zstd -dc | tar -x -C ${SANDBOX_CWD}`],
-      { stdin: object.body },
-    );
-    await proc.exitCode;
+    await this.#container.destroy("its files could not be restored");
+    const problem = `The files saved at ${new Date(backup.savedAt).toISOString()} could not be restored, so the sandbox was not started. The backup is untouched. ${reason}`;
+    await this.#restored(problem);
+    throw new Error(problem);
   }
 
   async #loadKb(): Promise<void> {
