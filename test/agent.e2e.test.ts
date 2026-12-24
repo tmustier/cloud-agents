@@ -969,6 +969,10 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const spec = {
       command: [
         "sync-repo https://github.com/tmustier/cloud-agents.git /root/repo | cut -d: -f1",
+        "cd /root/repo",
+        "stat -c %y README.md > .git/now",
+        "! cmp -s .git/now .git/before || echo files-untouched",
+        "mv .git/now .git/before",
         "echo run >> /root/repo/.git/runs",
         "wc -l < /root/repo/.git/runs",
         "test $(wc -l < /root/repo/.git/runs) -lt 3",
@@ -991,8 +995,8 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect((await api("PUT", "/jobs/disk", spec)).status).toBe(200);
     for (const [outcome, printed] of [
       ["done", "cloned\n1\n"],
-      ["done", "updated\n2\n"],
-      ["failed", "updated\n3\n"],
+      ["done", "updated\nfiles-untouched\n2\n"],
+      ["failed", "updated\nfiles-untouched\n3\n"],
       ["done", "cloned\n1\n"],
     ]) {
       const { json: started } = await api("POST", "/jobs/disk/run");
