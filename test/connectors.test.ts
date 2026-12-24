@@ -4,18 +4,28 @@ import { isJsonObject, parseCredential } from "../src/parse.ts";
 
 describe("connector gating", () => {
   it("allows only read tools on read-only connectors", () => {
+    const monaco = connectorById("monaco");
+    expect(monaco).toBeDefined();
+    if (!monaco) {
+      return;
+    }
+    expect(isRead(monaco, { name: "list_deals" })).toBe(true);
+    expect(gate(monaco, { name: "list_deals" })).toBe("run");
+    expect(gate(monaco, { name: "create_deal" })).toBeUndefined();
+    expect(
+      gate(monaco, { name: "get_thing", annotations: { readOnlyHint: false } }),
+    ).toBeUndefined();
+    expect(gate(monaco, { name: "custom_query", annotations: { readOnlyHint: true } })).toBe("run");
+  });
+
+  it("runs changes in Linear without approval, and marks them as not repeatable", () => {
     const linear = connectorById("linear");
     expect(linear).toBeDefined();
     if (!linear) {
       return;
     }
-    expect(isRead(linear, { name: "list_teams" })).toBe(true);
-    expect(gate(linear, { name: "list_teams" })).toBe("run");
-    expect(gate(linear, { name: "create_issue" })).toBeUndefined();
-    expect(
-      gate(linear, { name: "get_thing", annotations: { readOnlyHint: false } }),
-    ).toBeUndefined();
-    expect(gate(linear, { name: "custom_query", annotations: { readOnlyHint: true } })).toBe("run");
+    expect(gate(linear, { name: "CreateIssue" })).toBe("run");
+    expect(isRead(linear, { name: "CreateIssue" })).toBe(false);
   });
 
   it("handles prefixed verbs on Notion", () => {
@@ -25,7 +35,8 @@ describe("connector gating", () => {
       return;
     }
     expect(isRead(notion, { name: "notion-search" })).toBe(true);
-    expect(gate(notion, { name: "notion-create-page" })).toBeUndefined();
+    expect(isRead(notion, { name: "notion-create-page" })).toBe(false);
+    expect(gate(notion, { name: "notion-create-page" })).toBe("run");
   });
 
   it("does not offer a Slack connector", () => {
