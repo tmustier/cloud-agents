@@ -6,6 +6,9 @@ url=$1 folder=$2
 
 update() {
   rm -f "$folder/.git/index.lock" "$folder/.git/shallow.lock"
+  # A restored disk has new inodes and change times, for which Git would write every file again.
+  git -C "$folder" config core.checkStat minimal
+  git -C "$folder" config core.trustctime false
   git -C "$folder" fetch -q --depth 1 origin main \
     && git -C "$folder" checkout -qf -B main FETCH_HEAD \
     && git -C "$folder" clean -fdq
