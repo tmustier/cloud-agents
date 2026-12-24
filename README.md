@@ -130,6 +130,14 @@ The container reaches only `allowedDomains`. For hosts in `credentials`, `JobEgr
 
 With `keepDisk`, a run starts with the disk the last successful run left, and otherwise with an empty one. Use it for a job that would spend its time fetching the same things again. The disk is empty again after a failed run, after a week, or when the jobs image changes. `sync-repo <url> <folder>` in the image works with either: it updates the folder to the latest `main` if it can and clones it if not, throwing away anything there that was not pushed.
 
+### Wait for a usage limit to reset
+
+If a command can save its progress and run again safely, it can ask the scheduler to wait. First check that `JOB_RETRY_AT_MS_FILE` is set. Only enabled jobs get this variable. Write the earliest retry time to that file as decimal Unix milliseconds, with an optional newline. The time must be after this run started and before the year 10000. Exit 79 only after saving and publishing the work. A missing or invalid time, a disabled job or any other error exit cannot request a retry.
+
+The job shows as `deferred` with its next start time. The container stops. The wait uses no container hours and replaces any scheduled starts before the retry. The scheduler starts the current command afresh, checks its monthly budget and then returns to the normal schedule. Save progress outside the container. A retry cannot rely on the disk from a deferred run.
+
+Updating an enabled job keeps its retry. To cancel the retry and go back to the normal schedule, run `cloud-agents jobs stop <name>`. You can then start a run manually. Switching the job off also cancels the retry. Cancel any pending retries before rolling back to a Worker that does not understand them.
+
 ### Get alerts without leaving a computer on
 
 Link your Slack account and set up the Slack bot first. Use the same file you use to push jobs:

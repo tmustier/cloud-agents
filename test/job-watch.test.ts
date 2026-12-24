@@ -99,6 +99,26 @@ describe("cloud job watches", () => {
     expect(w.messages[1]).not.toContain("run-2");
   });
 
+  it("waits for deferred jobs but reports a missing or missed retry and earlier failures", async () => {
+    const w = laptopOff("kb-build");
+    const runs = [finish(1, "failed", 77), finish(2, "deferred", 79)];
+    const waiting = w.read(runs, { nextRunAt: start + 82 * minute });
+    await w.check(waiting);
+    expect(w.messages).toHaveLength(1);
+    expect(w.messages[0]).toContain("run-1 failed");
+    expect(w.messages[0]).not.toContain("run-2");
+    expect(w.state.problem).toBeUndefined();
+    w.restart();
+    w.advance(81);
+    await w.check(waiting);
+    expect(w.messages).toHaveLength(1);
+    w.advance(32);
+    await w.check(waiting);
+    expect(w.messages[1]).toContain("late");
+    await w.check(w.read(runs, { nextRunAt: undefined }));
+    expect(w.messages[2]).toContain("no next start");
+  });
+
   it("saves the notice before sending, even if the job recovers while delivery is down", async () => {
     const w = laptopOff("kb-build");
     w.available(false);

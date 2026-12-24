@@ -1,12 +1,19 @@
 import { DurableObject, exports } from "cloudflare:workers";
 import { formatError } from "./parse";
-import { monthOf, nextRun } from "./job-spec";
+import { monthOf, nextRun, RETRY_READ_BYTES, retryTime } from "./job-spec";
 import { deadline, watchReport } from "./job-watch";
 import type { Cursor, Finished } from "./job-watch";
 import type { JobSpec } from "./job-spec";
 import { KB_OBJECT } from "./sandbox";
 
-export type JobOutcome = "done" | "failed" | "timed out" | "stopped" | "lost" | "over budget";
+export type JobOutcome =
+  | "done"
+  | "failed"
+  | "timed out"
+  | "stopped"
+  | "lost"
+  | "over budget"
+  | "deferred";
 
 export type JobRun = {
   id: string;
@@ -27,10 +34,18 @@ export type JobStatus = {
   disk?: SavedDisk;
 };
 
-type ActiveRun = { id: string; startedAt: number; spec: JobSpec; emptyAt?: number };
+type ActiveRun = {
+  id: string;
+  startedAt: number;
+  spec: JobSpec;
+  emptyAt?: number;
+  stoppedAt?: number;
+};
 
 // agent-default (not a user rule): 2026-12-24 — how often a running job is looked at. A finished container costs money until then.
 const POLL_MS = 15_000;
+const DEFER_EXIT = 79;
+const RETRY_FILE = "/run/job/retry-at-ms";
 // agent-default (not a user rule): 2026-12-23 — how long the container outlives this object's last look at it.
 const INACTIVITY_MS = 30 * 60_000;
 // agent-default (not a user rule): 2026-12-23 — a run whose container Cloudflare stopped is tried again once, this soon.
@@ -79,10 +94,12 @@ export class Job extends DurableObject<Env> {
   async configure(owner: string, spec: JobSpec): Promise<JobStatus> {
     this.ctx.storage.kv.put("owner", owner);
     this.ctx.storage.kv.put("spec", spec);
-    if (spec.enabled) {
-      this.ctx.storage.kv.put("nextRunAt", nextRun(spec.schedule, Date.now()));
-    } else {
+    if (!spec.enabled) {
       this.ctx.storage.kv.delete("nextRunAt");
+      this.ctx.storage.kv.delete("retryAt");
+    } else if (!this.#waiting()) {
+      this.ctx.storage.kv.delete("retryAt");
+      this.ctx.storage.kv.put("nextRunAt", nextRun(spec.schedule, Date.now()));
     }
     await this.#setAlarm();
     return this.#status(spec);
@@ -104,7 +121,7 @@ export class Job extends DurableObject<Env> {
       .exec<Finished>(
         `SELECT id, ended_at AS endedAt, outcome, exit_code AS exitCode FROM runs
        WHERE rowid >= COALESCE((SELECT rowid FROM runs WHERE id = ?1), 0)
-         AND (id = ?1 OR rowid = (SELECT MAX(rowid) FROM runs) OR outcome NOT IN ('done','stopped'))
+         AND (id = ?1 OR rowid = (SELECT MAX(rowid) FROM runs) OR outcome NOT IN ('done','stopped','deferred'))
        ORDER BY rowid`,
         cursor.after ?? null,
       )
@@ -130,6 +147,9 @@ export class Job extends DurableObject<Env> {
     if (this.#active() !== undefined) {
       return { error: "already running" };
     }
+    if (this.#waiting()) {
+      return { error: "waiting for a retry; stop it before starting another run" };
+    }
     // Set first, so a run that fails to start is still looked at.
     await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
     const id = await this.#begin(spec);
@@ -139,10 +159,19 @@ export class Job extends DurableObject<Env> {
 
   async stopRun(): Promise<boolean> {
     const run = this.#active();
-    if (run === undefined) {
+    const cancelled = this.#waiting();
+    this.ctx.storage.kv.delete("retryAt");
+    const spec = this.#spec();
+    if (cancelled && spec?.enabled) {
+      this.ctx.storage.kv.put("nextRunAt", nextRun(spec.schedule, Date.now()));
+    }
+    if (run === undefined && !cancelled) {
       return false;
     }
-    await this.#finish(run, "stopped");
+    if (run !== undefined) {
+      this.ctx.storage.kv.put("active", { ...run, stoppedAt: run.stoppedAt ?? Date.now() });
+      await this.#finish(run, "stopped");
+    }
     await this.#setAlarm();
     return true;
   }
@@ -157,7 +186,7 @@ export class Job extends DurableObject<Env> {
     }
     this.ctx.storage.kv.put("lostThrough", Date.now());
     this.ctx.storage.sql.exec("DELETE FROM runs");
-    for (const key of ["spec", "nextRunAt", "owner", "disk"]) {
+    for (const key of ["spec", "nextRunAt", "retryAt", "owner", "disk"]) {
       this.ctx.storage.kv.delete(key);
     }
   }
@@ -183,8 +212,9 @@ export class Job extends DurableObject<Env> {
       const due = this.ctx.storage.kv.get<number>("nextRunAt");
       if (run !== undefined) {
         await this.#check(run);
-      } else if (spec !== undefined && due !== undefined && due <= Date.now()) {
+      } else if (spec?.enabled === true && due !== undefined && due <= Date.now()) {
         this.ctx.storage.kv.put("nextRunAt", nextRun(spec.schedule, Date.now()));
+        this.ctx.storage.kv.delete("retryAt");
         await this.#begin(spec);
       }
     } catch (error) {
@@ -205,6 +235,9 @@ export class Job extends DurableObject<Env> {
     const container = this.#container();
     if (container.running) {
       await container.destroy("left over from an earlier run");
+      if (!this.#running(id)) {
+        return id;
+      }
     }
     const egress = exports.JobEgress({
       props: {
@@ -216,9 +249,18 @@ export class Job extends DurableObject<Env> {
     });
     await container.interceptAllOutboundHttp(egress);
     await container.interceptOutboundHttps("*", egress);
+    if (!this.#running(id)) {
+      return id;
+    }
     const image = container.images["jobs"];
     if (image === undefined) {
       throw new Error("The jobs image is not bound");
+    }
+    const commandEnv = { ...spec.env };
+    if (spec.enabled) {
+      commandEnv["JOB_RETRY_AT_MS_FILE"] = RETRY_FILE;
+    } else {
+      delete commandEnv["JOB_RETRY_AT_MS_FILE"];
     }
     const options = {
       instance: spec.size,
@@ -233,7 +275,7 @@ export class Job extends DurableObject<Env> {
         SSL_CERT_FILE: CA_BUNDLE,
         REQUESTS_CA_BUNDLE: CA_BUNDLE,
         AWS_CA_BUNDLE: CA_BUNDLE,
-        ...spec.env,
+        ...commandEnv,
         JOB_COMMAND: spec.command,
         JOB_SECONDS: String(spec.maxMinutes * 60),
       },
@@ -245,13 +287,22 @@ export class Job extends DurableObject<Env> {
       try {
         container.start({ ...options, containerSnapshot: { id: disk.snapshot } });
         await this.#read(["true"]);
+        if (!this.#running(id)) {
+          return id;
+        }
         restored = true;
         this.#report("job_disk_restored", { run: id, ms: Date.now() - startedAt });
       } catch (error) {
+        if (!this.#running(id)) {
+          return id;
+        }
         this.#report("job_disk_lost", { run: id, error: formatError(error) });
         this.ctx.storage.kv.delete("disk");
         if (container.running) {
           await container.destroy("could not start from the saved disk");
+          if (!this.#running(id)) {
+            return id;
+          }
         }
       }
     }
@@ -261,6 +312,9 @@ export class Job extends DurableObject<Env> {
     const emptyAt = restored && disk !== undefined ? disk.emptyAt : now;
     this.ctx.storage.kv.put("active", { id, startedAt: now, spec, emptyAt } satisfies ActiveRun);
     await container.setInactivityTimeout(INACTIVITY_MS);
+    if (!this.#running(id)) {
+      return id;
+    }
     this.#watch(id);
     this.#report("job_started", { run: id });
     return id;
@@ -290,6 +344,10 @@ export class Job extends DurableObject<Env> {
   }
 
   async #check(run: ActiveRun): Promise<void> {
+    if (run.stoppedAt !== undefined) {
+      await this.#finish(run, "stopped");
+      return;
+    }
     const container = this.#container();
     if (!container.running) {
       const lostBefore = this.#runs()[0]?.outcome === "lost";
@@ -310,6 +368,20 @@ export class Job extends DurableObject<Env> {
       return;
     }
     const exitCode = Number(exit.trim());
+    if (exitCode === DEFER_EXIT && run.spec.enabled) {
+      const marker = await this.#read(["head", "-c", String(RETRY_READ_BYTES), RETRY_FILE]);
+      if (!this.#running(run.id)) {
+        return;
+      }
+      const at = retryTime(marker, run.startedAt);
+      if (at !== undefined && this.#spec()?.enabled === true) {
+        this.ctx.storage.kv.put("retryAt", at);
+        this.ctx.storage.kv.put("nextRunAt", at);
+        this.ctx.storage.kv.put("active", { ...run, stoppedAt: Date.now() });
+        await this.#finish(run, "deferred");
+        return;
+      }
+    }
     if (exitCode === 0 && run.spec.knowledgeBase !== undefined) {
       await this.#publishKnowledgeBase(run.spec.knowledgeBase);
     }
@@ -340,12 +412,28 @@ export class Job extends DurableObject<Env> {
         // The disk may be why.
         this.ctx.storage.kv.delete("disk");
       }
+      const closing = this.#active();
+      if (closing?.id !== run.id) {
+        return;
+      }
+      if (closing.stoppedAt !== undefined && container.running) {
+        this.ctx.storage.kv.put("active", { ...closing, stoppedAt: Date.now() });
+      }
       await container.destroy(`run ${outcome}`);
+    }
+    const active = this.#active();
+    if (active?.id !== run.id) {
+      return;
+    }
+    if (active.stoppedAt !== undefined) {
+      const deferred = this.#waiting();
+      outcome = deferred ? "deferred" : "stopped";
+      exitCode = deferred ? DEFER_EXIT : undefined;
     }
     const ended: JobRun = {
       id: run.id,
       startedAt: run.startedAt,
-      endedAt: Date.now(),
+      endedAt: active.stoppedAt ?? Date.now(),
       outcome,
       tail,
     };
@@ -390,7 +478,13 @@ export class Job extends DurableObject<Env> {
       run.exitCode ?? null,
       run.tail,
     );
-    this.#report(run.outcome === "done" ? "job_done" : "job_failed", {
+    const event =
+      run.outcome === "deferred"
+        ? "job_deferred"
+        : run.outcome === "done"
+          ? "job_done"
+          : "job_failed";
+    this.#report(event, {
       run: run.id,
       outcome: run.outcome,
       seconds: Math.round((run.endedAt - run.startedAt) / 1000),
@@ -433,6 +527,11 @@ export class Job extends DurableObject<Env> {
   async #read(command: Array<string>): Promise<string> {
     const proc = await this.#container().exec(command);
     return new TextDecoder().decode((await proc.output()).stdout);
+  }
+
+  #waiting(): boolean {
+    const retry = this.ctx.storage.kv.get<number>("retryAt");
+    return retry !== undefined && retry === this.ctx.storage.kv.get<number>("nextRunAt");
   }
 
   async #setAlarm(): Promise<void> {
@@ -517,6 +616,11 @@ export class Job extends DurableObject<Env> {
 
   #spec(): JobSpec | undefined {
     return this.ctx.storage.kv.get<JobSpec>("spec");
+  }
+
+  #running(id: string): boolean {
+    const active = this.#active();
+    return active?.id === id && active.stoppedAt === undefined;
   }
 
   #active(): ActiveRun | undefined {

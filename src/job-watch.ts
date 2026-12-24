@@ -35,7 +35,7 @@ export type JobWatch = Cursor & {
 };
 
 function failed(run: Finished): boolean {
-  return run.outcome !== "done" && run.outcome !== "stopped";
+  return run.outcome !== "done" && run.outcome !== "stopped" && run.outcome !== "deferred";
 }
 
 /** Runs arrive in completion order, with the cursor and newest result even if they succeeded. */

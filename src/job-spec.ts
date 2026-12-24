@@ -196,6 +196,19 @@ export function isUnderPrefix(path: string, prefix: string): boolean {
   return `${path}/`.startsWith(prefix) && !/%2e|%5c|\\|(^|\/)\.\.?(\/|$)/i.test(path);
 }
 
+const LAST_RETRY = Date.parse("9999-12-31T23:59:59.999Z");
+/** Allow a trailing newline and read one more byte to detect an oversized marker. */
+export const RETRY_READ_BYTES = String(LAST_RETRY).length + 2;
+
+/** The retry must be a decimal Unix timestamp in milliseconds after the command started. */
+export function retryTime(marker: string, startedAt: number): number | undefined {
+  if (!/^[1-9]\d*\n?$/.test(marker)) {
+    return undefined;
+  }
+  const at = Number(marker);
+  return at > startedAt && at <= LAST_RETRY ? at : undefined;
+}
+
 /** The first time after `after` that the job is due. */
 export function nextRun(schedule: JobSchedule, after: number): number {
   if ("everyMinutes" in schedule) {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { chatgptAccount, isUnderPrefix, nextRun, parseJobSpec } from "../src/job-spec.ts";
+import {
+  chatgptAccount,
+  isUnderPrefix,
+  nextRun,
+  parseJobSpec,
+  retryTime,
+} from "../src/job-spec.ts";
 
 const at = (iso: string) => Date.parse(iso);
 const due = (schedule: Parameters<typeof nextRun>[0], after: string) =>
@@ -13,6 +19,25 @@ describe("job schedules", () => {
     const everyTwoHours = { everyMinutes: 120, offsetMinutes: 60 };
     expect(due(everyTwoHours, "2026-12-23T02:10:00Z")).toBe("2026-12-23T03:00:00.000Z");
     expect(due(everyTwoHours, "2026-12-23T03:00:00Z")).toBe("2026-12-23T05:00:00.000Z");
+  });
+
+  it("accepts only an unambiguous retry time from this run, including a reset passed during checkpointing", () => {
+    const started = at("2026-12-24T01:40:00Z");
+    const reset = at("2026-12-24T03:02:30Z");
+    expect(retryTime(`${reset}\n`, started)).toBe(reset);
+    expect(retryTime(String(started + 1), started)).toBe(started + 1);
+    for (const invalid of [
+      "",
+      "tomorrow",
+      "1e14",
+      "999999999999999",
+      `${reset}.5`,
+      `${reset}\n0`,
+      String(started),
+      String(reset / 1000),
+    ]) {
+      expect(retryTime(invalid, started)).toBeUndefined();
+    }
   });
 
   it("follows the local clock through daylight saving", () => {

@@ -965,6 +965,43 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect((await api("GET", "/jobs/probe")).status).toBe(404);
   });
 
+  it("runs a checkpointed command again at its requested time", async () => {
+    const path = "/jobs/retry";
+    const spec = {
+      enabled: true,
+      command: 'date -d "+1 minute" +%s%3N | tee "$JOB_RETRY_AT_MS_FILE"; exit 79',
+      schedule: {
+        everyMinutes: 1440,
+        offsetMinutes: (Math.floor(Date.now() / 60_000) + 720) % 1440,
+      },
+      size: { vcpu: 1, memoryMib: 1024, diskMb: 2000 },
+      maxMinutes: 5,
+      maxHoursPerMonth: 1,
+      allowedDomains: [],
+    };
+    expect((await api("PUT", path, spec)).status).toBe(200);
+    try {
+      expect((await api("POST", `${path}/run`)).status).toBe(200);
+      const [retry, first] = await vi.waitUntil(
+        async () => {
+          const { json } = await api("GET", path);
+          if (!isJsonObject(json) || !Array.isArray(json["runs"])) {
+            return undefined;
+          }
+          const runs = json["runs"].filter(isJsonObject);
+          return runs.length >= 2 ? runs.slice(-2) : undefined;
+        },
+        { timeout: 240_000, interval: 3000 },
+      );
+      expect(first).toMatchObject({ outcome: "deferred", exitCode: 79 });
+      expect(retry).toMatchObject({ outcome: "deferred", exitCode: 79 });
+      expect(first?.["tail"]).toMatch(/^\d+\n$/);
+      expect(retry?.["startedAt"]).toBeGreaterThanOrEqual(Number(first?.["tail"]));
+    } finally {
+      await api("DELETE", path);
+    }
+  });
+
   it("starts a job with the disk its last run left, and with an empty one after a failure", async () => {
     const spec = {
       command: [
