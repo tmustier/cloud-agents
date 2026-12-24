@@ -965,6 +965,51 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect((await api("GET", "/jobs/probe")).status).toBe(404);
   });
 
+  it("starts a job with the disk its last run left, and with an empty one after a failure", async () => {
+    const spec = {
+      command: [
+        "sync-repo https://github.com/tmustier/cloud-agents.git /root/repo | cut -d: -f1",
+        "echo run >> /root/repo/.git/runs",
+        "wc -l < /root/repo/.git/runs",
+        "test $(wc -l < /root/repo/.git/runs) -lt 3",
+      ].join("\n"),
+      schedule: { everyMinutes: 10_000 },
+      size: { vcpu: 1, memoryMib: 1024, diskMb: 2000 },
+      maxMinutes: 5,
+      maxHoursPerMonth: 1,
+      keepDisk: true,
+      allowedDomains: ["github.com"],
+      credentials: [
+        {
+          host: "github.com",
+          pathPrefix: "/tmustier/cloud-agents.git/",
+          auth: "basic-token",
+          credential: "github",
+        },
+      ],
+    };
+    expect((await api("PUT", "/jobs/disk", spec)).status).toBe(200);
+    for (const [outcome, printed] of [
+      ["done", "cloned\n1\n"],
+      ["done", "updated\n2\n"],
+      ["failed", "updated\n3\n"],
+      ["done", "cloned\n1\n"],
+    ]) {
+      const { json: started } = await api("POST", "/jobs/disk/run");
+      const id = isJsonObject(started) ? started["id"] : undefined;
+      const run = await vi.waitUntil(
+        async () => {
+          const { json } = await api("GET", "/jobs/disk");
+          const runs = isJsonObject(json) && Array.isArray(json["runs"]) ? json["runs"] : [];
+          return runs.filter(isJsonObject).find((row) => row["id"] === id);
+        },
+        { timeout: 240_000, interval: 3000 },
+      );
+      expect(run).toMatchObject({ outcome, tail: printed });
+    }
+    expect((await api("DELETE", "/jobs/disk")).status).toBe(200);
+  });
+
   it("isolates multi-user tenants and revokes user tokens cleanly", async () => {
     const me = await api("GET", "/whoami");
     expect(me.status).toBe(200);
