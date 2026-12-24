@@ -322,6 +322,7 @@ export class Agent extends DurableObject<Env> {
         props: { owner: await this.#owner(), agentId: this.#selfId(), target: connectorId },
       }),
     );
+    void ctx.blockConcurrencyWhile(() => this.sandbox.keepAfterRestart());
     this.sync = new AgentSyncCapability(async () => {
       if (await this.#reconcile()) {
         return REPLY_RETRY_MS;

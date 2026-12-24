@@ -237,6 +237,13 @@ export class Sandbox {
     });
   }
 
+  /** A container outlives its object's restart, for example after a deploy, but the timeout it was given does not. */
+  async keepAfterRestart(): Promise<void> {
+    if (this.#container.running) {
+      await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+    }
+  }
+
   get running(): boolean {
     return this.#container.running;
   }
