@@ -1,3 +1,10 @@
+## [0.19.0]
+
+### Added
+
+- Pi's **Archive** also lists the archived cloud agents, read from the cloud and marked with a cloud. Clicking one
+  restores and opens it.
+
 ## [0.18.0]
 
 ### Changed

@@ -15,8 +15,10 @@ import {
 	useThings,
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
+import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { composerPart, entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect } from "react";
+import { ArchiveSection } from "./archive-section.tsx";
 import { markStyle } from "./cloud-mark.ts";
 import { CloudMessage, MessageEntry } from "./cloud-message.tsx";
 import { ConnectionSettings, SETTINGS_READ } from "./connection-settings.tsx";
@@ -24,12 +26,14 @@ import { CloudMachine, type ConnectionId, ConnectionKind } from "./contract.ts";
 import { DesktopPane } from "./contract.web.ts";
 import { DesktopInBar, DesktopInHeader, DesktopView } from "./desktop-pane.tsx";
 import { messages } from "./messages.ts";
+import { addStyle } from "./page-style.ts";
+import type { CloudSession } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 import { StartWhere } from "./start-where.tsx";
 import { WaitsBelow } from "./watch-chips.tsx";
 
 const READ_SESSIONS = ["sessions"] as const;
-const NONE: readonly string[] = [];
+const NONE: readonly CloudSession[] = [];
 
 /** Pi's own words this plugin replaces. */
 const PI_WORDS: readonly Translation[] = [
@@ -51,6 +55,9 @@ export default defineFacet((_host, self) => {
 		configuration: true,
 	});
 	pageHold(self, CloudMarks);
+	self.contribute(CodingRailSections, [
+		{ slot: "body", part: cloudPlugin.id("archive"), order: 51, component: ArchiveSection },
+	]);
 	self.contribute(SessionParts, [
 		{ slot: "header", part: cloudPlugin.id("desktop-open"), component: DesktopInHeader },
 		sidePart({
@@ -88,13 +95,7 @@ function Marks({ pi, thing }: { readonly pi: WorkspaceId; readonly thing: Connec
 	const sessions = hold.kind === "ready" ? hold.held.data.sessions : NONE;
 	useEffect(() => {
 		if (sessions.length === 0) return;
-		// Pi's page allows no inline style.
-		const sheet = new CSSStyleSheet();
-		sheet.replaceSync(markStyle(sessions));
-		document.adoptedStyleSheets.push(sheet);
-		return () => {
-			document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== sheet);
-		};
+		return addStyle(markStyle(sessions.map(({ session }) => session)));
 	}, [sessions]);
 	return null;
 }

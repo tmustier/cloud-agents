@@ -72,6 +72,9 @@ const oldServer = defineFacet((host) => {
 				},
 				agentOf: async () => ({ agent: null }),
 				desktop: async () => ({ url: "" }),
+				restore: async () => {
+					throw new Error("not in this test");
+				},
 				unwatch: none,
 				unschedule: none,
 				decide: none,

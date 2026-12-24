@@ -21,7 +21,7 @@ import { apiOf, piVault, TokenRef, type TokenVault, Url } from "./connection.ts"
 import { AgentRow, ApprovalRow, CloudMachine, ConnectionKind } from "./contract.ts";
 import { agentOf, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
-import { serveSessionList } from "./session-list.ts";
+import { SessionList, serveSessionList } from "./session-list.ts";
 import { desktopPath, serveSockets } from "./socket-relay.ts";
 import { serveWorkerAddress } from "./worker-address.ts";
 import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
@@ -115,6 +115,12 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					refreshedAt: () => self.derive([snapshot.value], ([s]) => s.refreshedAt),
 					sessions: () => self.derive([placements.inCloud], ([value]) => value),
 					refresh: (ctx) => refresh(ctx),
+					restore: async ({ agent }, ctx) => {
+						const list = await ctx.get(SessionList, { connection: thing });
+						const shown = await list.restore({ agent }, ctx);
+						await refresh(ctx);
+						return shown;
+					},
 					unwatch: ({ agent, url }, ctx) => change(ctx, (api) => api.unwatch(agent, url)),
 					unschedule: ({ agent, id }, ctx) => change(ctx, (api) => api.unschedule(agent, id)),
 					decide: ({ key, allow, reason }, ctx) => change(ctx, (api) => api.decide(key, allow, reason)),

@@ -225,10 +225,12 @@ it("archives and restores a session whose agent was archived or restored elsewhe
 		await k.things.setArchived({ parent: k.pi, workspace, archived: true }, ctx);
 		await list.look(ctx);
 		assert.equal(await archived(), true);
-		assert.deepEqual(
-			worker.calls.filter((call) => call.startsWith("POST")).filter((call) => !call.endsWith("/a1/archive")),
-			[],
-		);
+		const posts = () =>
+			worker.calls.filter((call) => call.startsWith("POST")).filter((call) => !call.endsWith("/a1/archive"));
+		assert.deepEqual(posts(), []);
+		assert.deepEqual(await list.restore({ agent: "a1" }, ctx), { session });
+		assert.equal(await archived(), false);
+		assert.deepEqual(posts(), ["POST /agents/a1/restore"]);
 	}, context);
 });
 

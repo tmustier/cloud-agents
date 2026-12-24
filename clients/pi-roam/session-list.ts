@@ -5,10 +5,12 @@ import {
 	type FacetHost,
 	type FolderPath,
 	method,
+	obj,
 	type PiRoamPrincipal,
 	reportError,
-	type SessionId,
+	SessionId,
 	sessionOf,
+	str,
 	until,
 	Workspace,
 	withAbortSignal,
@@ -40,6 +42,8 @@ export const SessionList = cloudPlugin.local("session-list", {
 	params: { connection: ConnectionId },
 	members: {
 		look: method(),
+		/** Restores an agent. Answers the session showing it, made if there is none. */
+		restore: method(obj({ agent: str() }), obj({ session: SessionId })),
 	},
 });
 
@@ -122,6 +126,35 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 			return found;
 		};
 
+		/** Makes Pi's session as archived, or not, as the Worker says its agent is. */
+		const follow = async (session: SessionId, archived: boolean, ctx: Context) => {
+			// Set first, so that `ArchiveSync` finds nothing to tell the agent.
+			const placement = await store.placement({ session }, ctx);
+			await store.set({ session, placement: { ...placement, archived } }, ctx);
+			const [state] = await things.archivedOf({ workspaces: [session] }, ctx);
+			if (state === undefined || state.archived === archived) return;
+			try {
+				await archive(session, archived, ctx);
+			} catch (error) {
+				await store.set({ session, placement }, ctx);
+				throw error;
+			}
+		};
+
+		const restore = async (id: string, ctx: Context): Promise<SessionId> => {
+			const { url, token } = await address.read({}, ctx);
+			const api = workerApi(fetchImpl, url, token);
+			await api.restore(id);
+			const known = (await placed(ctx)).get(id);
+			if (known !== undefined) {
+				await follow(known.session, false, ctx);
+				return known.session;
+			}
+			const agent = (await api.agents()).find((one) => one.id === id);
+			if (agent === undefined) throw new Error("There is no such agent.");
+			return open(agent.id, agent.name, agent.model, ctx);
+		};
+
 		const look = async (ctx: Context) => {
 			const before = await placed(ctx);
 			const { url, token } = await address.read({}, ctx);
@@ -134,17 +167,7 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 					if (!isSession(agent) || agent.createdAt > Date.now() - NEW_MS) continue;
 					await start(await open(agent.id, agent.name, agent.model, ctx), ctx);
 				} else if (known.archived !== archived && before.get(agent.id)?.archived === known.archived) {
-					// Set first, so that `ArchiveSync` finds nothing to tell the agent.
-					const placement = await store.placement({ session: known.session }, ctx);
-					await store.set({ session: known.session, placement: { ...placement, archived } }, ctx);
-					const [state] = await things.archivedOf({ workspaces: [known.session] }, ctx);
-					if (state === undefined || state.archived === archived) continue;
-					try {
-						await archive(known.session, archived, ctx);
-					} catch (error) {
-						await store.set({ session: known.session, placement }, ctx);
-						throw error;
-					}
+					await follow(known.session, archived, ctx);
 				}
 			}
 			return null;
@@ -152,6 +175,7 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 
 		return {
 			look: (ctx) => inTurn(() => look(ctx)),
+			restore: ({ agent }, ctx) => inTurn(async () => ({ session: await restore(agent, ctx) })),
 		};
 	});
 

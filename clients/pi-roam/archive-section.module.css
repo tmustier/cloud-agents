@@ -1,0 +1,168 @@
+/* The look of Pi's own Archive (`plugins/coding/rail.module.css`), which exports none of it. */
+.line {
+	position: relative;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) fit-content(40%);
+	align-items: center;
+	column-gap: var(--semantic-dimension-space-control-gap-large);
+	min-block-size: var(--semantic-dimension-size-medium);
+	min-inline-size: 0;
+	padding-inline: var(--rail-row-start) var(--rail-row-end);
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.fold {
+	grid-template-columns: var(--semantic-dimension-size-icon) minmax(0, 1fr) auto;
+	inline-size: 100%;
+	padding-block: 0;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	text-align: start;
+}
+
+.lead,
+.cloud,
+.chevron {
+	display: inline-flex;
+	flex: none;
+	color: var(--semantic-color-icon-secondary);
+}
+
+.chevron {
+	transition: rotate var(--semantic-transition-movement-disclosure);
+}
+
+[aria-expanded="false"] > .chevron {
+	rotate: -90deg;
+}
+
+.rows {
+	gap: 0;
+	padding-inline-start: var(--semantic-dimension-size-icon);
+}
+
+.name {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 6px;
+	min-inline-size: 0;
+	padding: 0;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	text-align: start;
+}
+
+.restore {
+	position: static;
+	background: transparent;
+}
+
+/* The whole line restores, under the line's own controls. */
+.restore::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+}
+
+.restore:focus-visible {
+	outline: none;
+}
+
+.line:has(> .restore:focus-visible) {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+.line[data-pending] {
+	opacity: 0.6;
+}
+
+.cloud > svg {
+	inline-size: 16px;
+	block-size: 16px;
+}
+
+.text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.place {
+	flex: none;
+	color: var(--semantic-color-text-tertiary, var(--semantic-color-text-secondary));
+}
+
+.end {
+	display: grid;
+	align-items: center;
+	justify-items: end;
+}
+
+.end > * {
+	grid-area: 1 / 1;
+}
+
+.time {
+	font: var(--semantic-typography-ui-tertiary, var(--semantic-typography-ui-secondary));
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-secondary);
+}
+
+.delete {
+	z-index: 1;
+	opacity: 0;
+}
+
+.note {
+	padding-inline: calc(var(--rail-row-start) + var(--semantic-dimension-size-icon)) var(--rail-row-end);
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.more {
+	margin-inline-start: var(--semantic-dimension-size-icon);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+@media (hover: hover) {
+	.line:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+
+	.line:hover .delete,
+	.line:focus-within .delete {
+		opacity: 1;
+	}
+
+	.line:hover .delete:not(:only-child),
+	.line:focus-within .delete:not(:only-child) {
+		background: var(--semantic-color-background-canvas);
+	}
+}
+
+@media (hover: none) {
+	.end:has(.delete) {
+		grid-auto-flow: column;
+	}
+
+	.end > * {
+		grid-area: auto;
+	}
+
+	.delete {
+		opacity: 1;
+	}
+}
+
+@media (width < 48rem) {
+	.line {
+		min-block-size: var(--semantic-dimension-size-large);
+	}
+
+	.fold,
+	.name {
+		font: var(--semantic-typography-ui-primary);
+	}
+}

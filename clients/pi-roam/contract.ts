@@ -19,6 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import { messages } from "./messages.ts";
+import { CloudSession } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
 
 const ScheduleRow = obj({
@@ -73,10 +74,12 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		approvals: arr(ApprovalRow),
 		refreshedAt: num(),
 		/** The Pi sessions that run in the cloud. */
-		sessions: arr(SessionId),
+		sessions: arr(CloudSession),
 	},
 	methods: {
 		refresh: method(),
+		/** Restores an archived agent. Answers the session that shows it. */
+		restore: method(obj({ agent: str({ max: 100 }) }), obj({ session: SessionId })),
 		/** Ends one of the agent's schedules. */
 		unschedule: method(obj({ agent: str({ max: 100 }), id: str({ max: 100 }) })),
 		/** Ends the agent's watch of an address on GitHub. */
@@ -100,7 +103,7 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 		},
 		use: {
 			label: messages.message("tickUse"),
-			gives: ["read", "unwatch", "unschedule", "decide", "agentOf", "desktop"],
+			gives: ["read", "restore", "unwatch", "unschedule", "decide", "agentOf", "desktop"],
 			atLeast: participant,
 		},
 		setup: {
