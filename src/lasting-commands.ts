@@ -1,0 +1,144 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { Extension, ToolRegistration } from "@earendil-works/pi-durable";
+import { ExecutionError, err } from "@earendil-works/pi-durable/env";
+import type {
+  ExecutionEnv,
+  Result,
+  ShellExecOptions,
+  ShellExecResult,
+} from "@earendil-works/pi-durable/env";
+import { RemoteExecutionEnv } from "@earendil-works/pi-env";
+import type { RemoteExecutionEnvOptions } from "@earendil-works/pi-env";
+
+const COMMANDS = "/run/commands";
+// agent-default (not a user rule): 2026-12-24 — how long a finished command's output is kept, in minutes.
+const KEPT_MINUTES = 10;
+
+/** Which run of a command to start, or to follow if a restart cut off the one following it. */
+export type CommandRun = { id: string; isRestarted: boolean };
+
+const folderOf = (id: string) => `${COMMANDS}/${id}`;
+
+// Whoever follows a command waits for its lock: after a restart nobody reaps it, so its pid stays in use once it ends.
+const RUN = String.raw`
+exec 9> "$1/lock"; flock 9
+echo $$ > "$1/pid.tmp"; mv "$1/pid.tmp" "$1/pid"
+merged='exec 2>&1; exec "$@"'
+if [ -n "$3" ]; then
+  begun=$(date +%s%3N)
+  timeout -s KILL "$3" sh -c "$merged" sh bash -c "$2" 9>&-; code=$?
+  if [ "$code" = 137 ] && [ $(($(date +%s%3N) - begun)) -ge "$4" ]; then touch "$1/timed-out"; fi
+else
+  sh -c "$merged" sh bash -c "$2" 9>&-; code=$?
+fi
+echo "$code" > "$1/exit.tmp"; mv "$1/exit.tmp" "$1/exit"
+`;
+
+const START = String.raw`
+find ${COMMANDS} -mindepth 2 -maxdepth 2 -name pid -mmin +${KEPT_MINUTES} -printf '%h\n' 2>/dev/null | while read -r old; do
+  [ -n "$(find "$old/exit" -mmin -${KEPT_MINUTES} 2>/dev/null)" ] || flock -n "$old/lock" rm -rf "$old"
+done
+mkdir -p "$1"
+setsid sh -c "$5" sh "$1" "$2" "$3" "$4" < /dev/null > "$1/out" 2> /dev/null &
+`;
+
+const FOLLOW = String.raw`
+tries=0
+while [ ! -e "$1/pid" ] && [ "$tries" -lt 100 ]; do sleep 0.05; tries=$((tries + 1)); done
+flock "$1/lock" true &
+tail -c +1 -f -s 0.05 --pid=$! "$1/out" 2>/dev/null
+exit "$(cat "$1/exit" 2>/dev/null || echo 137)"
+`;
+
+/** Ends everything the command started, also what outlived its shell. */
+export const killCommand = (id: string) =>
+  `[ ! -e ${folderOf(id)}/pid ] || pkill -KILL -s "$(cat ${folderOf(id)}/pid)"`;
+
+/**
+ * Runs a command apart from the connection that asked for it, so that it goes on when a deploy restarts the agent's
+ * object, and the agent can follow it again from its first output.
+ */
+export class LastingEnv extends RemoteExecutionEnv {
+  readonly #run: CommandRun;
+  readonly #kill: (id: string) => Promise<void>;
+
+  constructor(
+    options: RemoteExecutionEnvOptions,
+    run: CommandRun,
+    kill: (id: string) => Promise<void>,
+  ) {
+    super(options);
+    this.#run = run;
+    this.#kill = kill;
+  }
+
+  override async exec(
+    command: string | ReadonlyArray<string>,
+    options: ShellExecOptions | undefined,
+    context: Context,
+  ): Promise<Result<ShellExecResult, ExecutionError>> {
+    if (typeof command !== "string") {
+      return super.exec(command, options, context);
+    }
+    const { id, isRestarted } = this.#run;
+    const folder = folderOf(id);
+    if (isRestarted) {
+      const kept = await this.exists(folder, context);
+      if (!kept.ok || !kept.value) {
+        return err(
+          new ExecutionError(
+            "unknown",
+            "The command was interrupted and may have partially run: the sandbox it ran in is gone",
+          ),
+        );
+      }
+    }
+    const { timeout, ...rest } = options ?? {};
+    const seconds = timeout === undefined ? "" : String(timeout);
+    const milliseconds = timeout === undefined ? "" : String(Math.floor(timeout * 1000));
+    const script = isRestarted ? FOLLOW : START + FOLLOW;
+    const result = await super.exec(
+      ["sh", "-c", script, "sh", folder, command, seconds, milliseconds, RUN],
+      rest,
+      context,
+    );
+    if (!result.ok) {
+      await this.#kill(id);
+      return result;
+    }
+    if (result.value.exitCode === 137 && timeout !== undefined) {
+      const isTimedOut = await this.exists(`${folder}/timed-out`, context);
+      if (isTimedOut.ok && isTimedOut.value) {
+        const error = new ExecutionError("timeout", `timeout:${timeout}`);
+        if (result.value.spillPath !== undefined) {
+          error.spillPath = result.value.spillPath;
+        }
+        return err(error);
+      }
+    }
+    return result;
+  }
+}
+
+/** `extension`, its `bash` following the same run of a command again after a restart. */
+export function withLastingCommands(
+  extension: Extension<ToolRegistration>,
+  envFor: (run: CommandRun) => ExecutionEnv,
+): Extension<ToolRegistration> {
+  const tools = extension.tools?.map((tool): ToolRegistration => {
+    if (tool.name !== "bash") {
+      return tool;
+    }
+    return {
+      ...tool,
+      replay: "safe",
+      execute: async (args, api, context) => {
+        const earlier = await api.memo<string>("command", context);
+        const id = earlier ?? (await api.memo("command", crypto.randomUUID(), context));
+        const env = envFor({ id, isRestarted: earlier !== undefined });
+        return tool.execute(args, { ...api, env }, context);
+      },
+    };
+  });
+  return tools === undefined ? extension : { ...extension, tools };
+}

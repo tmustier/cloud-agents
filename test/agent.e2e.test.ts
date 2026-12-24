@@ -235,10 +235,25 @@ describe("ephemeral deployment e2e", () => {
     return Array.isArray(res.json) ? res.json.filter(isJsonObject) : [];
   }
 
-  beforeAll(async () => {
-    cfToken = resolveCloudflareToken();
-    workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
-    writeFileSync(secretsFile, `API_TOKEN=${apiToken}\n`, { mode: 0o600 });
+  const startNamed = async (name: string, task: string) => {
+    const started = await api("POST", "/agents", {
+      name,
+      task,
+      model: "anthropic/claude-sonnet-5-5",
+    });
+    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
+    }
+    createdWorkspaceKeys.push(`workspaces/${OWNER}/${started.json["id"]}/workspace.tar.zst`);
+    return started.json["id"];
+  };
+
+  const isRunning = async (id: string, tool: string) =>
+    (await transcript(id)).some(
+      (entry) => entry["role"] === "tool call" && String(entry["text"]).startsWith(tool),
+    );
+
+  function deploy(settings: Record<string, string> = {}): void {
     execFileSync(join(ROOT, "scripts", "deploy.sh"), ["--secrets-file", secretsFile], {
       cwd: ROOT,
       env: {
@@ -247,9 +262,17 @@ describe("ephemeral deployment e2e", () => {
         CLOUD_AGENTS_WORKER: workerName,
         CLOUDFLARE_API_TOKEN: cfToken,
         CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+        ...settings,
       },
       stdio: "inherit",
     });
+  }
+
+  beforeAll(async () => {
+    cfToken = resolveCloudflareToken();
+    workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
+    writeFileSync(secretsFile, `API_TOKEN=${apiToken}\n`, { mode: 0o600 });
+    deploy();
     deployed = true;
     await waitUntilStatus(`${workerUrl}/agents`, 401);
 
@@ -1237,5 +1260,41 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       daemon.kill("SIGTERM");
       rmSync(runnerDir, { recursive: true, force: true });
     }
+  });
+
+  // Cloudflare lets a busy object run its old code for up to 5 minutes before it restarts it on the new one.
+  it("finishes the work a deploy interrupts", async () => {
+    const lasting = "for i in $(seq 1 420); do echo $i; sleep 1; done";
+    const command = await startNamed(
+      "deploy-command",
+      `Run exactly this as one bash call with a timeout of 900 seconds, and reply with its last two lines: ${lasting}; echo "followed for $(ps -o etimes= -C tail | sort -n | head -1) seconds"; echo lasted`,
+    );
+    const script = await startNamed(
+      "deploy-script",
+      `Use the schedule tool once with in_minutes 1, script_minutes 15 and this script: ${lasting} > /dev/null; echo script-lasted. Then end your turn. When it wakes you, reply with exactly what it printed.`,
+    );
+    await vi.waitUntil(
+      async () => (await isRunning(command, "bash")) && (await isRunning(script, "schedule")),
+      { timeout: 120_000, interval: 5000 },
+    );
+    deploy({ CLOUD_AGENTS_TIME_ZONE: "Europe/Paris" });
+
+    const results = await vi.waitUntil(
+      async () => {
+        const entries = [...(await transcript(command)), ...(await transcript(script))];
+        const texts = entries.flatMap((entry) =>
+          entry["role"] === "user" || entry["role"] === "tool call" ? [] : [String(entry["text"])],
+        );
+        return texts.some((text) => /^lasted$/m.test(text)) &&
+          texts.some((text) => text.includes("which printed:\n\nscript-lasted"))
+          ? { entries, texts }
+          : undefined;
+      },
+      { timeout: 720_000, interval: 10_000 },
+    );
+    expect(results.entries.filter((entry) => entry["role"] === "tool error")).toEqual([]);
+    const followed = /^followed for +(\d+) seconds$/m.exec(results.texts.join("\n"))?.[1];
+    // Shorter than the command itself, so the agent did restart and follow it again.
+    expect(Number(followed)).toBeLessThan(400);
   });
 });

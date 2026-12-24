@@ -2,6 +2,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type {
   ConnectionOptions,
+  RemoteExecutionEnvOptions,
   Reply,
   RequestOptions,
   Transport,
@@ -10,6 +11,8 @@ import type {
 import script from "../container/changes.py?raw";
 import { parseWorkspaceChanges } from "./changes";
 import type { WorkspaceChanges } from "./changes";
+import { LastingEnv, killCommand } from "./lasting-commands";
+import type { CommandRun } from "./lasting-commands";
 import type { EgressProps } from "./egress";
 import type { DaemonProcess } from "./machine";
 import { formatError } from "./parse";
@@ -420,6 +423,28 @@ export class Sandbox {
   }
 
   env(): ExecutionEnv {
+    return this.#connect().env;
+  }
+
+  /** The environment for one command that outlives a restart of the agent's object. */
+  envForCommand(run: CommandRun): ExecutionEnv {
+    return new LastingEnv(this.#envOptions(this.#connect().connection), run, async (id) => {
+      if (this.#container.running) {
+        await this.#read(killCommand(id));
+      }
+    });
+  }
+
+  #envOptions(connection: Connection): RemoteExecutionEnvOptions {
+    return {
+      connection,
+      id: `sandbox:${this.#id}`,
+      cwd: this.#folder(),
+      shellEnv: SHELL_ENV,
+    };
+  }
+
+  #connect(): { connection: Connection; env: ExecutionEnv } {
     if (this.#current === undefined) {
       const gen = ++this.#epoch;
       const connection = new TrackedConnection(
@@ -440,17 +465,12 @@ export class Sandbox {
           this.#touch();
         },
       );
-      const env = new RemoteExecutionEnv({
-        connection,
-        id: `sandbox:${this.#id}`,
-        cwd: this.#folder(),
-        shellEnv: SHELL_ENV,
-      });
+      const env = new RemoteExecutionEnv(this.#envOptions(connection));
       this.#current = { gen, connection, env };
       this.#active = 0;
     }
     this.#touch();
-    return this.#current.env;
+    return this.#current;
   }
 
   /**

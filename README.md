@@ -231,6 +231,17 @@ To get an email when an agent runs out of memory, or when the Worker itself answ
 
 Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and deployed with the Cloudflare CLI (`cf`). Set `CLOUD_AGENTS_WORKER` to deploy an isolated test copy without touching production. A production deploy refuses to run from a checkout that is missing commits from `origin/main`; set `ALLOW_OUTDATED_DEPLOY=1` to roll back on purpose. `cf` keeps its own sign-in; `scripts/deploy.sh` passes it Wrangler's sign-in instead, so both tools use the same account. The config pins the account ID, so a deploy elsewhere fails. Durable Objects are reached through typed `exports` from `cloudflare:workers`, not bindings.
 
+### Releasing while agents work
+
+There is no need to wait until agents are idle. Cloudflare lets a busy Durable Object run its old code for up to 5 minutes, then restarts it on the new code, where the agent goes on:
+
+- A `bash` command runs apart from the agent (`src/lasting-commands.ts`), which follows it again from its first output after the restart. Scheduled scripts and jobs go on too.
+- An answer the model was writing is asked for again, so its tokens are paid for twice.
+- `write`, `edit` and other tools that change something are not repeated. The agent is told the call was interrupted and may have partially run.
+- A sandbox keeps its image until it next starts, so new code must work with the previous image.
+
+New code must read what the previous release stored: don't rename or remove a stored field, a task or a signal while an agent may still have one. Release an upgrade of `@earendil-works/pi-durable` by itself, as an older version cannot open what a newer one wrote, so it cannot be rolled back.
+
 For local development, put `API_TOKEN=...` in `.dev.vars` and run `npx cf dev`. Containers run in local Docker.
 
 ## Defaults the user did not set

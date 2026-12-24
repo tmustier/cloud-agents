@@ -99,6 +99,7 @@ import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
 import { formatAgentTarget, parseAgentTarget } from "./runner-protocol";
 import type { AgentTarget } from "./runner-protocol";
+import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox } from "./sandbox";
@@ -332,14 +333,20 @@ export class Agent extends DurableObject<Env> {
     this.harness = new PiHarness({
       harness: async ({ storage, context, instrument }) => {
         const images = new SqlImageStore(this.ctx.storage);
-        this.registry.install(
-          startingAfter(() => this.#projectReady(), readImagesSafely(createCodingTools())),
-        );
         this.registry.install(imagesExtension(images));
         this.registry.install(createToolSearchExtension());
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
+        const codingTools = readImagesSafely(createCodingTools());
+        this.registry.install(
+          startingAfter(
+            () => this.#projectReady(),
+            target.kind === "sandbox"
+              ? withLastingCommands(codingTools, (run) => this.sandbox.envForCommand(run))
+              : codingTools,
+          ),
+        );
         const control = this.#controlFor(owner);
         const catalog = await control.connectorCatalog().catch(() => []);
         for (const extension of connectorExtensions(catalog, (tool, args) =>
