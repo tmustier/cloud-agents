@@ -40,8 +40,8 @@ export type JobSpec = {
   /** A file the job leaves for new sandboxes to load as their knowledge base. */
   knowledgeBase?: string;
   /**
-   * Start each run with the disk the last successful one left. A new image, or a snapshot Cloudflare no longer has,
-   * means an empty disk again, so the command has to work with either.
+   * Start each run with the disk the last successful one left. The disk is empty again after a failed run, a week,
+   * a new image or a snapshot Cloudflare no longer has, so the command has to work with either.
    */
   keepDisk?: boolean;
 };

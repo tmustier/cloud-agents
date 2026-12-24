@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs $JOB_COMMAND once, for at most $JOB_SECONDS, and stays up so its log, exit code and files can be read.
 set -u
+rm -rf /run/job # a kept disk has the last run's
 mkdir -p /run/job
 ca=/etc/cloudflare/certs/cloudflare-containers-ca.crt
 tries=0

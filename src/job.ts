@@ -25,10 +25,10 @@ export type JobStatus = {
   disk?: SavedDisk;
 };
 
-type ActiveRun = { id: string; startedAt: number; spec: JobSpec };
+type ActiveRun = { id: string; startedAt: number; spec: JobSpec; emptyAt?: number };
 
-// agent-default (not a user rule): 2026-12-23 — how often a running job is looked at.
-const POLL_MS = 60_000;
+// agent-default (not a user rule): 2026-12-24 — how often a running job is looked at. A finished container costs money until then.
+const POLL_MS = 15_000;
 // agent-default (not a user rule): 2026-12-23 — how long the container outlives this object's last look at it.
 const INACTIVITY_MS = 30 * 60_000;
 // agent-default (not a user rule): 2026-12-23 — for the container to start, and for its results to be fetched.
@@ -37,11 +37,20 @@ const GRACE_MS = 15 * 60_000;
 const RETRY_LOST_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-23 — runs kept, with their logs.
 const KEPT_RUNS = 200;
+// agent-default (not a user rule): 2026-12-24 — a kept disk starts again from empty this often, so nothing piles up on it.
+const DISK_LIFE_MS = 7 * 24 * 60 * 60_000;
 const TAIL_BYTES = 4000;
 const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 
 /** The disk a job's last successful run left. Only the image it was made from can start with it. */
-type SavedDisk = { snapshot: string; image: string; savedAt: number; saveMs: number };
+type SavedDisk = {
+  snapshot: string;
+  image: string;
+  /** When the first run on this disk started, with an empty one. */
+  emptyAt: number;
+  savedAt: number;
+  saveMs: number;
+};
 
 type RunRow = {
   id: string;
@@ -52,7 +61,7 @@ type RunRow = {
   tail: string;
 };
 
-/** One owner's scheduled job: runs a command in a fresh container when it is due, never two at once. */
+/** One owner's scheduled job: runs a command in a container of its own when it is due, never two at once. */
 export class Job extends DurableObject<Env> {
   #watched: string | undefined;
 
@@ -202,7 +211,7 @@ export class Job extends DurableObject<Env> {
     };
     const disk = spec.keepDisk === true ? this.ctx.storage.kv.get<SavedDisk>("disk") : undefined;
     let restored = false;
-    if (disk?.image === image) {
+    if (disk?.image === image && now - disk.emptyAt < DISK_LIFE_MS) {
       const startedAt = Date.now();
       try {
         container.start({ ...options, containerSnapshot: { id: disk.snapshot } });
@@ -220,6 +229,8 @@ export class Job extends DurableObject<Env> {
     if (!restored) {
       container.start({ ...options, image });
     }
+    const emptyAt = restored && disk !== undefined ? disk.emptyAt : now;
+    this.ctx.storage.kv.put("active", { id, startedAt: now, spec, emptyAt } satisfies ActiveRun);
     await container.setInactivityTimeout(INACTIVITY_MS);
     this.#watch(id);
     this.#report("job_started", { run: id });
@@ -295,7 +306,10 @@ export class Job extends DurableObject<Env> {
         this.#report("job_log_failed", { run: run.id, error: formatError(error) });
       }
       if (outcome === "done" && run.spec.keepDisk === true) {
-        await this.#saveDisk(run.id);
+        await this.#saveDisk(run);
+      } else if (outcome === "failed" || outcome === "timed out") {
+        // The disk may be why.
+        this.ctx.storage.kv.delete("disk");
       }
       await container.destroy(`run ${outcome}`);
     }
@@ -315,25 +329,25 @@ export class Job extends DurableObject<Env> {
   }
 
   /** A failure only costs the next run its head start. */
-  async #saveDisk(run: string): Promise<void> {
+  async #saveDisk(run: ActiveRun): Promise<void> {
     const image = this.#container().images["jobs"];
     const startedAt = Date.now();
     try {
-      // The next run would otherwise find this one's exit code.
-      await this.#read(["sh", "-c", "rm -rf /run/job && sync"]);
+      await this.#read(["sync"]);
       const { id } = await this.#container().snapshotContainer({ name: `job-${startedAt}` });
       if (image !== undefined) {
         const saved: SavedDisk = {
           snapshot: id,
           image,
+          emptyAt: run.emptyAt ?? run.startedAt,
           savedAt: Date.now(),
           saveMs: Date.now() - startedAt,
         };
         this.ctx.storage.kv.put("disk", saved);
-        this.#report("job_disk_saved", { run, ms: saved.saveMs });
+        this.#report("job_disk_saved", { run: run.id, ms: saved.saveMs });
       }
     } catch (error) {
-      this.#report("job_disk_not_saved", { run, error: formatError(error) });
+      this.#report("job_disk_not_saved", { run: run.id, error: formatError(error) });
     }
   }
 

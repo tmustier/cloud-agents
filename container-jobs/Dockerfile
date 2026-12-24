@@ -12,5 +12,5 @@ RUN pip install --no-cache-dir --break-system-packages 'boto3>=1.36,<2' pillow==
  && npm install --global --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0 \
  && npm cache clean --force \
  && pi --version
-COPY run-job pack-kb /usr/local/bin/
+COPY run-job pack-kb sync-repo /usr/local/bin/
 WORKDIR /root

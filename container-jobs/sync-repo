@@ -1,0 +1,27 @@
+#!/bin/sh
+# Makes FOLDER the latest main of the repository at URL, from what a kept disk already has if it can.
+# Anything there that is not on main is thrown away, except in .git and in ignored files.
+set -eu
+url=$1 folder=$2
+
+update() {
+  rm -f "$folder/.git/index.lock" "$folder/.git/shallow.lock"
+  git -C "$folder" fetch -q --depth 1 origin main \
+    && git -C "$folder" checkout -qf -B main FETCH_HEAD \
+    && git -C "$folder" clean -fdq
+}
+
+if [ -d "$folder/.git" ] && [ "$(git -C "$folder" remote get-url origin)" = "$url" ] && update; then
+  how=updated
+else
+  tries=0
+  until rm -rf "$folder" && git clone -q --depth 1 --branch main "$url" "$folder"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 3 ] || exit 1
+    sleep 20
+  done
+  # Git would tidy up in the background, while the disk is being saved.
+  git -C "$folder" config gc.auto 0
+  how=cloned
+fi
+git -C "$folder" log -1 --format="$how: main is %h from %cI"
