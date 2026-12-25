@@ -153,15 +153,15 @@ The owner's Control object checks each job every 10 minutes. It sends you a Slac
 
 `jobs watches` shows the last check, the last completed run, problems and messages awaiting delivery. Checks continue while Slack is unavailable. Messages can repeat if delivery succeeds just before the Worker stops.
 
-To detect a silent watch, check that `CLOUD_AGENTS_OWNER` in `.env` matches `cloud-agents whoami`. After the first complete check, run this once per job:
+To detect a silent watch, check that `CLOUD_AGENTS_OWNER` in `.env` matches `cloud-agents whoami`. After the first complete check, run this once:
 
 ```sh
-scripts/alerts.sh --job-watch <name> <email>...
+scripts/alerts.sh --job-watch <email>...
 ```
 
-Cloudflare checks the Worker's logs every 5 minutes. It emails you if it finds no complete check of that job in 30 minutes. Reporting a failed job counts as a complete check. A failed read or an undelivered message does not. This monitor needs Cloudflare's logs and notifications to work. It does not test access to the public API.
+Cloudflare checks the Worker's logs every 5 minutes. It emails you if it finds no complete check of any job in 30 minutes. One alert covers all jobs, as Cloudflare allows an account 5 of this kind, so it does not notice when only one job goes unchecked; Slack reports a job that cannot be read. Reporting a failed job counts as a complete check. A failed read or an undelivered message does not. This monitor needs Cloudflare's logs and notifications to work. It does not test access to the public API.
 
-To retire a watch, check for unsent messages first. Remove its email monitor in Cloudflare, then run `cloud-agents jobs unwatch <name>`. This discards any remaining notices and leaves the job alone.
+To retire a watch, check for unsent messages first. Then run `cloud-agents jobs unwatch <name>`. If it was the last one, first remove the email alert in Cloudflare. This discards any remaining notices and leaves the job alone.
 
 ## Changes
 

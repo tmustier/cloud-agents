@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/alerts.sh [--job-watch <name>] <email>...
+# Usage: scripts/alerts.sh [--job-watch] <email>...
 set -euo pipefail
 cd "$(dirname "$0")/.."
 set -a
@@ -54,18 +54,18 @@ JS
 }
 
 if [ "$1" = --job-watch ]; then
-  [ "$#" -ge 3 ] || { echo "usage: $0 --job-watch <name> <email>..." >&2; exit 1; }
-  name=$2
-  shift 2
+  [ "$#" -ge 2 ] || { echo "usage: $0 --job-watch <email>..." >&2; exit 1; }
+  shift
   : "${CLOUD_AGENTS_OWNER:?Set CLOUD_AGENTS_OWNER in .env}"
-  [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,62}$ && "$CLOUD_AGENTS_OWNER" =~ ^[A-Za-z0-9_.@-]+$ ]] || exit 1
+  [[ "$CLOUD_AGENTS_OWNER" =~ ^[A-Za-z0-9_.@-]+$ ]] || exit 1
   # agent-default (not a user rule): 2026-12-24 — three ten-minute checks without a heartbeat.
   operator='<'
   threshold=1
   window=30m
-  alert "$worker: no watchdog check for $CLOUD_AGENTS_OWNER/$name" \
-    "No complete check of $name in 30 minutes. Check cloud-agents jobs watches, Slack delivery and Worker availability. The job itself may be healthy." \
-    "timestamp >= NOW() - INTERVAL '30' MINUTE AND attributes['owner'] = '$CLOUD_AGENTS_OWNER' AND attributes['job'] = '$name' AND attributes['event'] = 'job_watch_ok'" "$@"
+  # One for all jobs, as Cloudflare allows an account 5 alerts of this kind.
+  alert "$worker: job watch is silent" \
+    "No scheduled job was checked in 30 minutes. See cloud-agents jobs watches, Slack delivery and Worker availability. The jobs themselves may be healthy." \
+    "timestamp >= NOW() - INTERVAL '30' MINUTE AND attributes['owner'] = '$CLOUD_AGENTS_OWNER' AND attributes['event'] = 'job_watch_ok'" "$@"
   exit 0
 fi
 
