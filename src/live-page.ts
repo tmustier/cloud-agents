@@ -61,7 +61,7 @@ const SCRIPT = `(() => {
     onRestore: (hear) => { heard.restore.push(hear); if (restored) hear(restored.state); },
     onSent: (hear) => { heard.sent.push(hear); },
   };
-  Object.defineProperty(globalThis, "pi", { value: Object.freeze(pi) });
+  Object.defineProperty(globalThis, "pi", { value: Object.freeze(pi), configurable: true });
   addEventListener("DOMContentLoaded", () => {
     const measure = () => post({ kind: "height", height: Math.ceil(document.body.getBoundingClientRect().height) });
     new ResizeObserver(measure).observe(document.body);
