@@ -243,9 +243,14 @@ To retire a watch, check for unsent messages first. Then run `cloud-agents jobs 
 npm run check                                   # cf workers types + Vite+ fmt, type-aware oxlint, tsc
 npm run check:specs                             # model-check TLA+ state machines in specs/ via everystate
 npm test                                        # fast unit tests (Vitest via Vite+)
+npm run test:offline                            # the Worker and its page on this machine, with a stand-in model
 npm run test:e2e                                # deploys a disposable test Worker, runs real agents, deletes it
 npm run test:e2e:smoke                          # page or documentation only; see AGENTS.md
 ```
+
+`npm run test:offline` takes under two minutes and needs Chrome, but no Docker, Cloudflare or model. See [Local development](#local-development) for what it stands in for.
+
+`.github/workflows/checks.yml` runs all of these except the e2e tests for every pull request and for `main`, and builds both images without pushing them. It has no secrets. A cloud agent can run the e2e tests in its own sandbox: see [docs/overnight/devloop/e2e.md](docs/overnight/devloop/e2e.md).
 
 The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.json`, renewing it there when it is about to expire, and the GitHub token from `gh auth token`. It deletes the test Worker and its containers afterwards. Content-addressed images are shared with other deployments.
 
@@ -343,7 +348,17 @@ There is no need to wait until agents are idle. Cloudflare lets a busy Durable O
 
 New code must read what the previous release stored: don't rename or remove a stored field, a task or a signal while an agent may still have one. Release an upgrade of `@earendil-works/pi-durable` by itself, as an older version cannot open what a newer one wrote, so it cannot be rolled back.
 
-For local development, put `API_TOKEN=...` in `.dev.vars` and run `npx cf dev`. Containers run in local Docker.
+### Local development
+
+`npm run dev:offline` runs the Worker and its page at `http://localhost:8788` without Docker, a sign-in or a network connection. It leaves the containers out and answers for the rest itself (`offline/`):
+
+- **The model** repeats your message. Lines such as `/schedule {"action":"list"}` in it are the tools it calls, one after the other.
+- **Superhuman** has two tools: `/superhuman__list_threads {}` runs at once and `/superhuman__send_email {"to":"a@example.com","body":"Hello"}` waits for your approval. First load them with `/tool_search {"query":"superhuman send email"}`.
+- **Any other host** is refused.
+
+Its data is in `.cloudflare/offline`. Agents have no sandbox there and are told so; an agent on a runner works on your machine. Only the development server has this mode: a build refuses it.
+
+For local containers, put `API_TOKEN=...` in `.dev.vars` and run `npx cf dev` with Docker running.
 
 ## Defaults the user did not set
 

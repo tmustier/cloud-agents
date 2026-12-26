@@ -28,12 +28,13 @@ If our own code needs a comment to explain something surprising, rename or restr
 npm run check       # regenerates cf types, runs oxfmt check + type-aware oxlint + tsc via Vite+
 npm run check:specs # model-checks TLA+ specs under specs/ with everystate
 npm test            # fast unit tests (Vitest via Vite+)
+npm run test:offline # the Worker and its page here, with a stand-in model; no Docker or sign-in
 npm run test:e2e    # deploys a disposable test Worker, runs real agents, and deletes the Worker
 npm run test:e2e:smoke # page and docs only; still deploys and runs real agents
 npm run fmt         # formats code with oxfmt via Vite+
 ```
 
-Run `npm run check` and `npm test` after every change. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
+Run `npm run check` and `npm test` after every change, and `npm run test:offline` after one to the Worker or page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
 
 ## Releasing
 

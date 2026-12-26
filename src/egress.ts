@@ -256,7 +256,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         entry.credential = credential;
       }
       this.#logEgress(entry);
-      return response;
+      return response.webSocket ? upgraded(response) : response;
     } catch {
       const entry: EgressLogEntry = {
         owner,
@@ -366,6 +366,14 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const control = exports.Control.getByName(controlNameForOwner(entry.owner, this.env.OWNER));
     this.ctx.waitUntil(logEgress(control, entry));
   }
+}
+
+/** Cloudflare adds these headers on the way into a container; with both twice, Node refuses the WebSocket. */
+function upgraded(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.delete("connection");
+  headers.delete("upgrade");
+  return new Response(null, { status: 101, headers, webSocket: response.webSocket });
 }
 
 function forwardWithBearer(url: URL, request: Request, token: string): Promise<Response> {
