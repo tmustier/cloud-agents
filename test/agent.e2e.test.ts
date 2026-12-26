@@ -74,8 +74,7 @@ function resolveCloudflareToken(): string {
  * Anthropic replaces the refresh token on every refresh, so a test Worker that refreshed this login
  * would take the only valid token with it when deleted. Refresh here, and never upload the token.
  */
-async function anthropicTestCredential(): Promise<JsonObject> {
-  const path = join(homedir(), ".config", "cloud-agents", "trial-auth.json");
+async function anthropicTestCredential(path: string): Promise<JsonObject> {
   const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
   const saved = isJsonObject(parsed) ? parsed["anthropic"] : undefined;
   if (
@@ -106,6 +105,15 @@ async function anthropicTestCredential(): Promise<JsonObject> {
   }
   return { type: "oauth", access, refresh: "kept-by-the-test", expires };
 }
+
+// agent-default (not a user rule): 2026-12-26 — a full run takes about nine minutes.
+const LOGIN_LEFT_MS = 20 * 60_000;
+const TEST_LOGIN = join(homedir(), ".config", "cloud-agents", "trial-auth.json");
+/** A cloud agent runs these tests in its sandbox, where only `Egress` knows its GitHub token. */
+const isInSandbox = process.env["GH_TOKEN"] === "added-by-egress";
+const GITHUB_TOKEN =
+  process.env["E2E_GITHUB_TOKEN"] ??
+  (isInSandbox ? undefined : readLocalKey("gh", ["auth", "token"]));
 
 function readLocalKey(command: string, args: Array<string>): string {
   return execFileSync(command, args, { encoding: "utf8" }).trim();
@@ -274,6 +282,36 @@ describe.concurrent("ephemeral deployment e2e", () => {
     });
   }
 
+  const usesGitHub = { skip: GITHUB_TOKEN === undefined };
+
+  /** With this machine's test login, or else by the cloud agent that runs these tests and reads their output. */
+  async function signInToModel() {
+    if (existsSync(TEST_LOGIN)) {
+      const anthropic = await anthropicTestCredential(TEST_LOGIN);
+      expect((await api("PUT", "/credentials/anthropic", anthropic)).status).toBe(200);
+      return;
+    }
+    process.stderr.write(
+      `\nWaiting for a model sign-in. Call test_copy_login with worker ${workerName} and token ${apiToken}\n`,
+    );
+    const lent = await vi.waitUntil(
+      async () => {
+        const { json } = await api("GET", "/credentials");
+        return Array.isArray(json)
+          ? json.filter(isJsonObject).find(({ provider }) => provider === "anthropic")
+          : undefined;
+      },
+      // agent-default (not a user rule): 2026-12-26
+      { timeout: 600_000, interval: 2000 },
+    );
+    const expires = Number(lent["expires"]);
+    if (expires < Date.now() + LOGIN_LEFT_MS) {
+      throw new Error(
+        `That sign-in ends at ${new Date(expires).toISOString()}, before these tests might. Run them after that, when a new one can be lent.`,
+      );
+    }
+  }
+
   let interrupted: { command: string; script: string } | undefined;
 
   // Cloudflare lets busy objects run the old version for up to five minutes after a deploy.
@@ -312,12 +350,11 @@ describe.concurrent("ephemeral deployment e2e", () => {
     deployed = true;
     await waitUntilStatus(`${workerUrl}/agents`, 401);
 
-    const anthropic = await anthropicTestCredential();
-    const github = readLocalKey("gh", ["auth", "token"]);
-    expect((await api("PUT", "/credentials/anthropic", anthropic)).status).toBe(200);
-    expect((await api("PUT", "/credentials/github", { type: "api_key", key: github })).status).toBe(
-      200,
-    );
+    await signInToModel();
+    if (GITHUB_TOKEN !== undefined) {
+      const github = { type: "api_key", key: GITHUB_TOKEN };
+      expect((await api("PUT", "/credentials/github", github)).status).toBe(200);
+    }
     if (suite.tasks.some((task) => task.mode === "run" && task.tags?.includes("redeploy"))) {
       interrupted = await interruptWork();
     }
@@ -364,7 +401,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
       );
       await Promise.all([
         waitUntilStatus(`${workerUrl}/agents`, 404),
-        ...keys.map((key) => deleteWorkspace(key, cfToken)),
+        // A sandbox's Cloudflare login may not delete objects; the test bucket's expire after a day.
+        ...(isInSandbox ? [] : keys).map((key) => deleteWorkspace(key, cfToken)),
       ]);
     }
   }
@@ -427,7 +465,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(unauthed.status).toBe(401);
   });
 
-  it("starts in a GitHub repository, with its code there", async () => {
+  it("starts in a GitHub repository, with its code there", usesGitHub, async () => {
     const repo = "octocat/Spoon-Knife";
     const missing = await api("POST", "/agents", { task: "Hello", repo: "octocat/no-such-thing" });
     expect(missing.status).toBe(400);
@@ -448,73 +486,75 @@ describe.concurrent("ephemeral deployment e2e", () => {
     ).toBe(true);
   });
 
-  it("gives an agent the secrets of the repository it runs in, and pages in its Chrome none", async ({
-    expect,
-  }) => {
-    const repo = "octocat/Hello-World";
-    const hidden = randomBytes(12).toString("hex");
-    const plain = randomBytes(12).toString("hex");
-    const use = { kind: "proxy", hosts: ["postman-echo.com/headers"], header: "X-E2E-Key" };
-    const put = async (name: string, body: JsonObject) =>
-      (await api("PUT", `/secrets/${name}?repo=${encodeURIComponent(repo)}`, body)).status;
-    expect(await put("E2E_HIDDEN", { value: hidden, use })).toBe(200);
-    expect(await put("E2E_PLAIN", { value: plain, use: { kind: "env" } })).toBe(200);
-    expect(JSON.stringify((await api("GET", "/secrets")).json)).not.toContain(hidden);
+  it(
+    "gives an agent the secrets of the repository it runs in, and pages in its Chrome none",
+    usesGitHub,
+    async ({ expect }) => {
+      const repo = "octocat/Hello-World";
+      const hidden = randomBytes(12).toString("hex");
+      const plain = randomBytes(12).toString("hex");
+      const use = { kind: "proxy", hosts: ["postman-echo.com/headers"], header: "X-E2E-Key" };
+      const put = async (name: string, body: JsonObject) =>
+        (await api("PUT", `/secrets/${name}?repo=${encodeURIComponent(repo)}`, body)).status;
+      expect(await put("E2E_HIDDEN", { value: hidden, use })).toBe(200);
+      expect(await put("E2E_PLAIN", { value: plain, use: { kind: "env" } })).toBe(200);
+      expect(JSON.stringify((await api("GET", "/secrets")).json)).not.toContain(hidden);
 
-    // The echo shows the value, which is why it is sent through a filter.
-    const probe = [
-      'echo "tool sees $E2E_HIDDEN"',
-      "echo plain=$(printf %s $E2E_PLAIN | sha256sum | cut -c1-16)",
-      "echo sent=$(curl -s https://postman-echo.com/headers | jq -j '.headers[\"x-e2e-key\"]' | sha256sum | cut -c1-16)",
-    ].join("; ");
-    const page = [
-      "agent-browser open https://postman-echo.com/headers > /dev/null",
-      "agent-browser get text body > /tmp/page",
-      "echo page=$(grep -c user-agent /tmp/page)-$(grep -c x-e2e-key /tmp/page)",
-    ].join("; ");
-    const { agentId, status } = await runAgent(
-      [
-        `Run this in bash, exactly: ${probe}`,
-        `Then run this in bash, exactly: ${page}`,
-        "Then call agent_start twice, both with wait true and the task between the lines. The first call has no other arguments. The second also has",
-        `repo ${repo}`,
-        `---\nRun this in bash, exactly: ${probe}\nThen reply with DONE.\n---`,
-        "Then reply with DONE.",
-      ].join("\n"),
-      { model: SONNET, repo },
-    );
-    expect(status).toBe("done");
-    const has = ["tool sees added-by-egress", `plain=${digest(plain)}`, `sent=${digest(hidden)}`];
-    const own = await resultsOf(agentId);
-    for (const line of [...has, "page=1-0"]) {
-      expect(own).toContain(line);
-    }
-    const agents = (await api("GET", "/agents")).json;
-    const children = Array.isArray(agents)
-      ? agents.filter(isJsonObject).filter((one) => one["parentId"] === agentId)
-      : [];
-    expect(children).toHaveLength(2);
-    for (const child of children) {
-      const results = await resultsOf(String(child["id"]));
-      expect(results).toContain("plain=");
-      expect(has.filter((line) => results.includes(line))).toEqual(
-        child["repo"] === repo ? has : [],
+      // The echo shows the value, which is why it is sent through a filter.
+      const probe = [
+        'echo "tool sees $E2E_HIDDEN"',
+        "echo plain=$(printf %s $E2E_PLAIN | sha256sum | cut -c1-16)",
+        "echo sent=$(curl -s https://postman-echo.com/headers | jq -j '.headers[\"x-e2e-key\"]' | sha256sum | cut -c1-16)",
+      ].join("; ");
+      const page = [
+        "agent-browser open https://postman-echo.com/headers > /dev/null",
+        "agent-browser get text body > /tmp/page",
+        "echo page=$(grep -c user-agent /tmp/page)-$(grep -c x-e2e-key /tmp/page)",
+      ].join("; ");
+      const { agentId, status } = await runAgent(
+        [
+          `Run this in bash, exactly: ${probe}`,
+          `Then run this in bash, exactly: ${page}`,
+          "Then call agent_start twice, both with wait true and the task between the lines. The first call has no other arguments. The second also has",
+          `repo ${repo}`,
+          `---\nRun this in bash, exactly: ${probe}\nThen reply with DONE.\n---`,
+          "Then reply with DONE.",
+        ].join("\n"),
+        { model: SONNET, repo },
       );
-    }
-    expect(children.filter((child) => child["repo"] === repo)).toHaveLength(1);
+      expect(status).toBe("done");
+      const has = ["tool sees added-by-egress", `plain=${digest(plain)}`, `sent=${digest(hidden)}`];
+      const own = await resultsOf(agentId);
+      for (const line of [...has, "page=1-0"]) {
+        expect(own).toContain(line);
+      }
+      const agents = (await api("GET", "/agents")).json;
+      const children = Array.isArray(agents)
+        ? agents.filter(isJsonObject).filter((one) => one["parentId"] === agentId)
+        : [];
+      expect(children).toHaveLength(2);
+      for (const child of children) {
+        const results = await resultsOf(String(child["id"]));
+        expect(results).toContain("plain=");
+        expect(has.filter((line) => results.includes(line))).toEqual(
+          child["repo"] === repo ? has : [],
+        );
+      }
+      expect(children.filter((child) => child["repo"] === repo)).toHaveLength(1);
 
-    // One set while the agent has its machine reaches it with the next message.
-    expect(await put("E2E_LATER", { value: "in-time", use: { kind: "env" } })).toBe(200);
-    await api("POST", `/agents/${agentId}/messages`, {
-      text: 'Run `echo "later $E2E_LATER"` in bash and reply with its output.',
-    });
-    await expect
-      .poll(async () => JSON.stringify(await transcript(agentId)), {
-        timeout: 120_000,
-        interval: 3000,
-      })
-      .toContain("later in-time");
-  });
+      // One set while the agent has its machine reaches it with the next message.
+      expect(await put("E2E_LATER", { value: "in-time", use: { kind: "env" } })).toBe(200);
+      await api("POST", `/agents/${agentId}/messages`, {
+        text: 'Run `echo "later $E2E_LATER"` in bash and reply with its output.',
+      });
+      await expect
+        .poll(async () => JSON.stringify(await transcript(agentId)), {
+          timeout: 120_000,
+          interval: 3000,
+        })
+        .toContain("later in-time");
+    },
+  );
 
   it("starts the next agent of a repository from its setup, without the last one's work", async () => {
     const repo = "tmustier/cloud-agents";
@@ -1003,38 +1043,48 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       see: (text: string) =>
         check.poll(() => seen, { timeout: 120_000, interval: 200 }).toContain(text),
       close: () => socket.close(),
-      closed: () => check.poll(() => closed, { timeout: 60_000 }),
+      ended: async () => {
+        await check.poll(() => seen, { timeout: 60_000 }).toContain('{"type":"exit"');
+        if (!isInSandbox) {
+          // A sandbox's network keeps a WebSocket's connection open after both ends have closed it.
+          await check.poll(() => closed, { timeout: 60_000 }).toBe(4000);
+        }
+      },
     };
   }
 
-  it("validates and registers the profile and route of a repository-only agent once", async () => {
-    const profile = "profile-idle";
-    const input = {
-      repo: "octocat/git-consortium",
-      requestId: randomUUID(),
-      profile,
-      network: "on",
-    };
-    expect((await api("POST", "/agents", input)).status).toBe(400);
-    expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
-    try {
-      expect((await api("POST", "/agents", { ...input, network: "bad/id" })).status).toBe(400);
-      const started = await api("POST", "/agents", input);
-      if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
-        throw new Error(`Could not start idle sandbox: ${started.status}`);
-      }
-      const id = started.json["id"];
+  it(
+    "validates and registers the profile and route of a repository-only agent once",
+    usesGitHub,
+    async () => {
+      const profile = "profile-idle";
+      const input = {
+        repo: "octocat/git-consortium",
+        requestId: randomUUID(),
+        profile,
+        network: "on",
+      };
+      expect((await api("POST", "/agents", input)).status).toBe(400);
+      expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
       try {
-        expect(await api("POST", "/agents", input)).toMatchObject({ status: 200, json: { id } });
-        expect((await api("GET", `/agents/${id}/profile`)).json).toEqual({ profile });
-        expect((await api("GET", `/agents/${id}/network`)).json).toMatchObject({ route: "on" });
+        expect((await api("POST", "/agents", { ...input, network: "bad/id" })).status).toBe(400);
+        const started = await api("POST", "/agents", input);
+        if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+          throw new Error(`Could not start idle sandbox: ${started.status}`);
+        }
+        const id = started.json["id"];
+        try {
+          expect(await api("POST", "/agents", input)).toMatchObject({ status: 200, json: { id } });
+          expect((await api("GET", `/agents/${id}/profile`)).json).toEqual({ profile });
+          expect((await api("GET", `/agents/${id}/network`)).json).toMatchObject({ route: "on" });
+        } finally {
+          await api("POST", `/agents/${id}/stop-sandbox`);
+        }
       } finally {
-        await api("POST", `/agents/${id}/stop-sandbox`);
+        await api("DELETE", `/profiles/${profile}`);
       }
-    } finally {
-      await api("DELETE", `/profiles/${profile}`);
-    }
-  });
+    },
+  );
 
   it("browses directly with routing off while another HTTP server occupies the proxy port", async ({
     expect,
@@ -1059,7 +1109,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       );
       await shell.see('"Example Domain"');
       await shell.see("direct-ok");
-      await shell.closed().toBe(4000);
+      await shell.ended();
     } finally {
       shell.close();
       await api("POST", `/agents/${id}/stop-sandbox`);
@@ -1088,7 +1138,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
           `agent-browser open https://example.com && agent-browser eval '${script}'; exit\r`,
         );
         await shell.see(proof);
-        await shell.closed().toBe(4000);
+        await shell.ended();
       } finally {
         shell.close();
         expect((await api("POST", `/agents/${id}/stop-sandbox`)).status).toBe(200);
@@ -1136,7 +1186,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     second.type("echo again-$X; exit 3\r");
     await second.see("again-kept42");
     await second.see('{"type":"exit","code":3}');
-    await second.closed().toBe(4000);
+    await second.ended();
 
     expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
     expect((await api("GET", `/agents/${agentId}/changes`)).json).toMatchObject({
@@ -1317,55 +1367,57 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(blockedHit).toBeDefined();
   });
 
-  it("runs a job in its own container, with its credentials and hosts only", async ({
-    onTestFinished,
-  }) => {
-    const spec = {
-      command: [
-        "sync-repo https://github.com/tmustier/cloud-agents.git /root/repo | grep -q '^cloned:'",
-        "git -C /root/repo rev-parse --verify HEAD >/dev/null && echo own-repo-ok",
-        "! git ls-remote https://github.com/tmustier/how-i-ai.git HEAD 2>/dev/null && echo other-repo-refused",
-        "! curl -fsS https://example.com >/dev/null 2>&1 && echo other-host-refused",
-        "! env -u JOB_COMMAND env | grep -qE 'gh[opsu]_|github_pat_' && echo no-token",
-        "exit 3",
-      ].join("\n"),
-      schedule: { everyMinutes: 10_000 },
-      size: { vcpu: 1, memoryMib: 1024, diskMb: 2000 },
-      maxMinutes: 5,
-      maxHoursPerMonth: 1,
-      allowedDomains: ["github.com"],
-      credentials: [
-        {
-          host: "github.com",
-          pathPrefix: "/tmustier/cloud-agents.git/",
-          auth: "basic-token",
-          credential: "github",
+  it(
+    "runs a job in its own container, with its credentials and hosts only",
+    usesGitHub,
+    async ({ onTestFinished }) => {
+      const spec = {
+        command: [
+          "sync-repo https://github.com/tmustier/cloud-agents.git /root/repo | grep -q '^cloned:'",
+          "git -C /root/repo rev-parse --verify HEAD >/dev/null && echo own-repo-ok",
+          "! git ls-remote https://github.com/tmustier/how-i-ai.git HEAD 2>/dev/null && echo other-repo-refused",
+          "! curl -fsS https://example.com >/dev/null 2>&1 && echo other-host-refused",
+          "! env -u JOB_COMMAND env | grep -qE 'gh[opsu]_|github_pat_' && echo no-token",
+          "exit 3",
+        ].join("\n"),
+        schedule: { everyMinutes: 10_000 },
+        size: { vcpu: 1, memoryMib: 1024, diskMb: 2000 },
+        maxMinutes: 5,
+        maxHoursPerMonth: 1,
+        allowedDomains: ["github.com"],
+        credentials: [
+          {
+            host: "github.com",
+            pathPrefix: "/tmustier/cloud-agents.git/",
+            auth: "basic-token",
+            credential: "github",
+          },
+        ],
+      };
+      expect((await api("PUT", "/jobs/bad", { ...spec, maxMinutes: 0 })).status).toBe(400);
+      expect((await api("PUT", "/jobs/probe", spec)).status).toBe(200);
+      onTestFinished(async () => {
+        expect((await api("DELETE", "/jobs/probe")).status).toBe(200);
+        expect((await api("GET", "/jobs/probe")).status).toBe(404);
+      });
+      expect((await api("POST", "/jobs/probe/run")).status).toBe(200);
+      expect((await api("POST", "/jobs/probe/run")).status).toBe(409);
+      const last = await vi.waitUntil(
+        async () => {
+          const { json } = await api("GET", "/jobs/probe");
+          return isJsonObject(json) && Array.isArray(json["runs"]) ? json["runs"][0] : undefined;
         },
-      ],
-    };
-    expect((await api("PUT", "/jobs/bad", { ...spec, maxMinutes: 0 })).status).toBe(400);
-    expect((await api("PUT", "/jobs/probe", spec)).status).toBe(200);
-    onTestFinished(async () => {
-      expect((await api("DELETE", "/jobs/probe")).status).toBe(200);
-      expect((await api("GET", "/jobs/probe")).status).toBe(404);
-    });
-    expect((await api("POST", "/jobs/probe/run")).status).toBe(200);
-    expect((await api("POST", "/jobs/probe/run")).status).toBe(409);
-    const last = await vi.waitUntil(
-      async () => {
-        const { json } = await api("GET", "/jobs/probe");
-        return isJsonObject(json) && Array.isArray(json["runs"]) ? json["runs"][0] : undefined;
-      },
-      { timeout: 240_000, interval: POLL_MS },
-    );
-    expect(last).toMatchObject({ outcome: "failed", exitCode: 3 });
-    const log = await fetch(`${workerUrl}/jobs/probe/log`, {
-      headers: { authorization: `Bearer ${apiToken}` },
-    });
-    expect(await log.text()).toBe(
-      "own-repo-ok\nother-repo-refused\nother-host-refused\nno-token\n",
-    );
-  });
+        { timeout: 240_000, interval: POLL_MS },
+      );
+      expect(last).toMatchObject({ outcome: "failed", exitCode: 3 });
+      const log = await fetch(`${workerUrl}/jobs/probe/log`, {
+        headers: { authorization: `Bearer ${apiToken}` },
+      });
+      expect(await log.text()).toBe(
+        "own-repo-ok\nother-repo-refused\nother-host-refused\nno-token\n",
+      );
+    },
+  );
 
   it("runs a checkpointed command again at its requested time", async () => {
     const path = "/jobs/retry";

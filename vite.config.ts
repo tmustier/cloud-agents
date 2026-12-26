@@ -2,11 +2,11 @@ import { join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { defineConfig } from "vite-plus";
-import { offlineOptions } from "./offline/config.ts";
+import { pluginOptions } from "./offline/config.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig((run) => ({
   publicDir: "web/public",
   resolve: {
     alias: [
@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => ({
       },
     ],
   },
-  plugins: process.env["VITEST"] ? [] : [cloudflare(mode === "offline" ? offlineOptions() : {})],
+  plugins: process.env["VITEST"] ? [] : [cloudflare(pluginOptions(run))],
   fmt: {
     ignorePatterns: [".cloudflare/**", ".wrangler/**", "clients/**", "container/**", "docs/**"],
   },

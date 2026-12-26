@@ -3,7 +3,13 @@ import type { CloudflareConfig, PluginConfig } from "@cloudflare/vite-plugin";
 type WorkerExports = NonNullable<NonNullable<CloudflareConfig["worker"]>["exports"]>;
 
 /** `cf dev --mode offline`: without containers, with stand-ins for what is outside the Worker, and data of its own. */
-export function offlineOptions(): PluginConfig {
+export function pluginOptions({ command, mode }: { command: string; mode: string }): PluginConfig {
+  if (mode !== "offline") {
+    return {};
+  }
+  if (command !== "serve") {
+    throw new Error("Offline mode is only for development: it can't be built or deployed");
+  }
   return {
     config: withoutContainers,
     persistState: { path: process.env["OFFLINE_STATE"] || ".cloudflare/offline" },

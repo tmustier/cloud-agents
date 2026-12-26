@@ -4,7 +4,8 @@ import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 type Turn = { text?: string; call?: { name: string; input: JsonObject } };
 
 const CALL = /^\/([\w-]+) (\{.*\})$/gm;
-const WORDS_MS = 30;
+// agent-default (not a user rule): 2026-12-26 — slow enough to see an answer arrive.
+const WORD_MS = 30;
 
 /**
  * Stands in for Anthropic's Messages API. A message's lines such as `/bash {"command":"ls"}` are the tools the model
@@ -79,7 +80,7 @@ function events(model: string, { text, call }: Turn): ReadableStream<Uint8Array>
     await send("content_block_start", { index, content_block });
     for (const delta of deltas) {
       await send("content_block_delta", { index, delta });
-      await scheduler.wait(WORDS_MS);
+      await scheduler.wait(WORD_MS);
     }
     await send("content_block_stop", { index });
   };

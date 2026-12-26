@@ -36,7 +36,7 @@ echo "$code" > "$1/exit.tmp"; mv "$1/exit.tmp" "$1/exit"
 
 const START = String.raw`
 find ${COMMANDS} -mindepth 2 -maxdepth 2 -name pid -mmin +${KEPT_MINUTES} -printf '%h\n' 2>/dev/null | while read -r old; do
-  [ -n "$(find "$old/exit" -mmin -${KEPT_MINUTES} 2>/dev/null)" ] || flock -n "$old/lock" rm -rf "$old"
+  [ -n "$(find "$old/exit" -mmin -${KEPT_MINUTES} 2>/dev/null)" ] || flock -n "$old/lock" rm -rf "$old" 2>/dev/null
 done
 mkdir -p "$1"
 setsid sh -c "$5" sh "$1" "$2" "$3" "$4" < /dev/null > "$1/out" 2> /dev/null &
