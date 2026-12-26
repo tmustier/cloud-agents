@@ -101,6 +101,14 @@ export const api = {
     return answerOf<Array<string>>(await call(`/agents/${id}/files`));
   },
   approvals: () => read<Array<Approval>>("/approvals"),
+  /** The key to subscribe a browser with, and whether the one at `endpoint` is notified. */
+  push: (endpoint?: string) =>
+    read<{ key: string; on: boolean }>(
+      `/push${endpoint === undefined ? "" : `?endpoint=${encodeURIComponent(endpoint)}`}`,
+    ),
+  /** Notifies this browser from now on. Fails when the first notification can't be sent. */
+  pushOn: (device: { endpoint: string; p256dh: string; auth: string }) => change("/push", device),
+  pushOff: (endpoint: string) => change("/push/remove", { endpoint }),
   decide: ({ key, agentId, taskId }: Approval, allow: boolean) =>
     change(`/approvals/${key}`, { allow, agentId, taskId }),
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),

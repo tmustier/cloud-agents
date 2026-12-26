@@ -255,6 +255,22 @@ button {
   scale: 0.92;
 }
 
+.icon[data-on] {
+  color: var(--semantic-color-focus-ring);
+}
+
+.notify {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 10px;
+  max-inline-size: min(320px, calc(100vw - 48px));
+}
+
+.notify .notice {
+  margin: 0;
+}
+
 .scroll {
   flex: 1;
   min-block-size: 0;
@@ -1923,6 +1939,7 @@ button.number {
 .chat button[data-hierarchy]:not([data-icon-button]),
 .list button[data-hierarchy]:not([data-icon-button]),
 .changes button[data-hierarchy]:not([data-icon-button]),
+.notify button[data-hierarchy]:not([data-icon-button]),
 dialog button[data-hierarchy]:not([data-icon-button]) {
   border-radius: 999px;
   padding-inline: 16px;
@@ -1931,6 +1948,7 @@ dialog button[data-hierarchy]:not([data-icon-button]) {
 .chat button[data-hierarchy="secondary"]:not([data-icon-button]),
 .list button[data-hierarchy="secondary"]:not([data-icon-button]),
 .changes button[data-hierarchy="secondary"]:not([data-icon-button]),
+.notify button[data-hierarchy="secondary"]:not([data-icon-button]),
 dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   --button-fill: var(--fill);
   --button-fill-hover: var(--semantic-color-background-fill-secondary-hover);

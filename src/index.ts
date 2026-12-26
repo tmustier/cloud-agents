@@ -39,6 +39,7 @@ import {
   slackRespondToInteraction,
   verifySlackSignature,
 } from "./slack";
+import { parsePushDevice } from "./web-push";
 import { webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 
@@ -303,6 +304,33 @@ async function answerApi(
           }
         }
         return json(result);
+      }
+    }
+    if (parts[0] === "push") {
+      if (request.method === "GET" && parts.length === 1) {
+        const endpoint = url.searchParams.get("endpoint");
+        return json({
+          key: await control.pushKey(),
+          on: endpoint !== null && (await control.hasPushDevice(endpoint)),
+        });
+      }
+      const body = request.method === "POST" ? await readJsonObject(request) : undefined;
+      if (body !== undefined && parts.length === 1) {
+        const device = parsePushDevice(body);
+        if (device === undefined) {
+          return json({ error: "not a browser's push subscription" }, 400);
+        }
+        const told = await control.addPushDevice(device);
+        return told.kind === "delivered"
+          ? json({ ok: true })
+          : json({ error: `The first notification could not be sent: ${told.why}` }, 502);
+      }
+      if (body !== undefined && parts.length === 2 && parts[1] === "remove") {
+        if (typeof body["endpoint"] !== "string") {
+          return json({ error: "endpoint is required" }, 400);
+        }
+        await control.removePushDevice(body["endpoint"]);
+        return json({ ok: true });
       }
     }
     if (parts[0] === "approvals") {

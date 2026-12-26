@@ -16,6 +16,7 @@ import { ChevronIcon, NewIcon, SearchIcon, SendIcon } from "./icons.tsx";
 import { fetchAhead } from "./kept.ts";
 import { AT_ONCE } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
+import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
 import { startedWords } from "./started.ts";
 import { followSwipes } from "./swipe.ts";
@@ -117,6 +118,7 @@ export function AgentList({
           >
             <SearchIcon />
           </button>
+          <Notifications />
           <button type="button" className="icon" aria-label="Usage" onClick={() => go("/usage")}>
             <BarChartIcon />
           </button>
