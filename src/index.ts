@@ -750,6 +750,7 @@ async function answerApi(
     }
     if (parts[0] === "agents") {
       if (request.method === "GET" && parts.length === 1) {
+        await control.archiveQuiet(owner);
         const own = await control.listAgents(owner, url.searchParams.get("all") === "1");
         if (url.searchParams.get("shared") !== "1") {
           return json(own);
@@ -1219,13 +1220,7 @@ async function answerApi(
         return json({ stopped: ids, warnings: warnings.length ? warnings : undefined });
       }
       if (request.method === "POST" && action === "archive") {
-        const result = await control.archiveAgentTree(owner, id);
-        for (const archived of result.archived) {
-          await control.unwatch(archived);
-          if ((await control.agent(owner, archived))?.schedules !== undefined) {
-            await exports.Agent.getByName(archived).unschedule();
-          }
-        }
+        const result = await control.archive(owner, id);
         return result.busy.length > 0
           ? json({ error: `still running: ${result.busy.join(", ")}` }, 409)
           : json({ archived: result.archived });

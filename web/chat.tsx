@@ -3,7 +3,8 @@ import { Button, Drawer, Input } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { canArchive } from "../clients/pi-roam/agent-tree.ts";
+import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
+import { ancestorsOf, canArchive } from "../clients/pi-roam/agent-tree.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { rowsOf, withoutEnvelope, withTurns, writtenBy } from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
@@ -298,6 +299,8 @@ export function Chat({
   ]);
   const parent = agents.find((one) => one.id === agent?.parentId);
   const news = useMemo(() => withNews(agents, id), [agents, id]);
+  const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
+  const isLanded = landedOf(landingsOf(family))?.over === true;
   const post = ({ text, files, key }: Sent, steer: boolean, sendsDraft: boolean) => {
     atEnd.current = true;
     return send(key, text, async () => {
@@ -496,6 +499,15 @@ export function Chat({
               shipping={agent?.watches?.some((url) => url.includes("/pull/")) === true}
               next={narrow && agent?.needsYou === undefined ? news[0] : undefined}
               onNext={(next) => go(`/a/${next}`, true)}
+              onArchive={
+                isLanded && !archived && canArchive(agents, id)
+                  ? async () => {
+                      await api.archive(id);
+                      await refresh();
+                      go(news[0] === undefined ? "/" : `/a/${news[0].id}`, true);
+                    }
+                  : undefined
+              }
               onEdit={(text) => {
                 composer.current?.insert(text, { space: true });
                 composer.current?.focus();

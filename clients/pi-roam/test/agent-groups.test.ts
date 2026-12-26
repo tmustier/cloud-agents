@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { groupsOf, matching } from "../agent-groups.ts";
-import type { AgentRow } from "../agent-row.ts";
+import { groupsOf, hold, matching } from "../agent-groups.ts";
+import { landedOf, landingsOf } from "../agent-landing.ts";
+import type { AgentLanding, AgentRow } from "../agent-row.ts";
+import type { AgentNode } from "../agent-tree.ts";
 import { modelName } from "../model-name.ts";
 
 const NOON = new Date(2026, 11, 22, 12).getTime();
@@ -20,65 +22,78 @@ const agent = (id: string, hoursAgo: number, more: Partial<AgentRow> = {}): Agen
 	...more,
 });
 
+const ids = (nodes: readonly AgentNode[]) => nodes.map((node) => node.agent.id);
 const shown = (agents: readonly AgentRow[]) =>
-	groupsOf(agents, NOON).map(({ kind, project, nodes }) => [
+	groupsOf(agents, NOON).map(({ kind, project, nodes, resting }) => [
 		project?.name ?? kind,
-		nodes.map((node) => node.agent.id),
+		ids(nodes),
+		...(resting.length > 0 ? [ids(resting)] : []),
 	]);
 
-const app = { id: "1", name: "App" };
-const site = { id: "2", name: "Site" };
+const APP = { project: { id: "1", name: "App" }, repo: "o/app" } as const;
 
-it("puts what waits for the person first, projects in the middle and what is over last", () => {
+it("keeps every agent under its project whatever it does, the one written to last first among equals", () => {
+	const app = APP;
 	const watches = ["https://github.com/o/r/pull/6"];
 	assert.deepEqual(
 		shown([
-			agent("quiet", 24 * 30, { project: app }),
-			agent("read", 24 * 3, { project: app, repo: "o/app" }),
+			agent("read", 2, app),
+			agent("read-asked", 48, { ...app, askedAt: NOON - HOUR }),
+			agent("works", 3, { ...app, status: "running" }),
+			agent("works-asked", 48, { ...app, status: "running", askedAt: NOON - HOUR }),
+			agent("unread", 24 * 30, { ...app, unread: true }),
+			agent("asks", 24, { ...app, needsYou: "question", unread: true }),
+			agent("failed", 20, { ...app, needsYou: "failure" }),
+			agent("watches", 5, { ...app, watches }),
+			agent("quiet", 24 * 30, app),
+			agent("keeper", 24 * 30, { ...app, watches }),
 			agent("loose", 5, { repo: "o/other" }),
-			agent("fresh", 2, { project: site }),
 			agent("fixed", 24 * 30, { pinned: true, status: "running" }),
-			agent("parent", 24 * 30, { project: app }),
-			agent("child", 1, { parentId: "parent", status: "running" }),
-			agent("asks", 24 * 30, { needsYou: "question", pinned: true, watches }),
-			agent("waits", 1, { watches, unread: true }),
 			agent("gone", 1, { archivedAt: NOON, needsYou: "failure" }),
 		]),
 		[
-			["needsYou", ["asks"]],
 			["pinned", ["fixed"]],
-			["atWork", ["parent"]],
-			["Site", ["fresh"]],
+			[
+				"App",
+				["failed", "asks", "unread", "works-asked", "works", "read-asked", "read", "watches"],
+				["quiet", "keeper"],
+			],
 			["project", ["loose"]],
-			["App", ["read"]],
-			["waiting", ["waits"]],
-			["older", ["quiet"]],
 			["archived", ["gone"]],
 		],
 	);
 });
 
-it("shows an agent among those that need the person when one below it does, and keeps an unread one out of Older", () => {
+it("places a family by what one below needs, and pins it with one below", () => {
 	assert.deepEqual(
 		shown([
+			agent("other", 1),
 			agent("parent", 24 * 30),
 			agent("child", 24 * 30, { parentId: "parent", needsYou: "approval" }),
-			agent("unread", 24 * 30, { unread: true, project: app }),
+			agent("top", 2),
+			agent("below", 1, { parentId: "top", pinned: true }),
 		]),
 		[
-			["needsYou", ["parent"]],
-			["App", ["unread"]],
+			["pinned", ["top"]],
+			["project", ["parent", "other"]],
 		],
 	);
 });
 
-it("moves a family up when an agent below is pinned", () => {
-	const agents = [agent("parent", 2), agent("child", 1, { parentId: "parent", pinned: true })];
-	assert.deepEqual(shown(agents), [["pinned", ["parent"]]]);
+it("leaves the agent on screen where it was when it is read, and lets news move it up", () => {
+	const before = [agent("other", 1, { status: "running" }), agent("open", 2, { unread: true })];
+	const held = hold(before, "open");
+	const read = [agent("other", 1, { status: "running" }), agent("open", 2)];
+	const order = (agents: readonly AgentRow[], of?: typeof held) =>
+		groupsOf(agents, NOON, of).map(({ nodes }) => ids(nodes));
+	assert.deepEqual(order(read, held), [["open", "other"]]);
+	assert.deepEqual(order(read), [["other", "open"]]);
+	const asks = [agent("other", 1, { unread: true }), agent("open", 2, { needsYou: "question" })];
+	assert.deepEqual(order(asks, held), [["open", "other"]]);
 });
 
 it("finds agents by their project", () => {
-	const agents = [agent("one", 1, { project: app }), agent("two", 2, { project: site })];
+	const agents = [agent("one", 1, APP), agent("two", 2, { project: { id: "2", name: "Site" } })];
 	assert.deepEqual(
 		matching(agents, "site").map((one) => one.id),
 		["two"],
@@ -105,11 +120,11 @@ it("names models in words", () => {
 	);
 });
 
-it("keeps what other members shared in a group of its own, whatever its state", () => {
+it("keeps what other members shared in a group of its own", () => {
 	assert.deepEqual(
 		shown([
-			agent("mine", 1, { project: app }),
-			agent("theirs", 2, { project: app, owner: "bob", access: "view" }),
+			agent("mine", 1, APP),
+			agent("theirs", 2, { ...APP, owner: "bob", access: "view" }),
 			agent("busy", 3, { owner: "bob", access: "prompt", status: "running" }),
 			agent("below", 1, { owner: "bob", access: "prompt", parentId: "busy" }),
 		]),
@@ -118,4 +133,79 @@ it("keeps what other members shared in a group of its own, whatever its state", 
 			["shared", ["busy", "theirs"]],
 		],
 	);
+});
+
+const landing = (stage: AgentLanding["stage"], more: Partial<AgentLanding> = {}): AgentLanding => ({
+	...APP,
+	branch: "fix",
+	stage,
+	over: stage === "released" || stage === "closed",
+	...more,
+});
+
+it("rests a question the person saw after three days, counted from when they last looked, but never an approval", () => {
+	const asks = { needsYou: "question", ...APP } as const;
+	assert.deepEqual(
+		shown([
+			agent("seen", 24 * 2, asks),
+			agent("left", 24 * 4, asks),
+			agent("looked", 24 * 30, { ...asks, seenAt: NOON - HOUR }),
+			agent("approval", 24 * 40, { needsYou: "approval", ...APP }),
+		]),
+		[["App", ["seen", "looked", "approval"], ["left"]]],
+	);
+});
+
+it("rests an agent once every branch of its family is as far as it can get, unless it has news or waits for some", () => {
+	const app = APP;
+	const landings = [landing("released", { pull: 12 })];
+	assert.deepEqual(
+		shown([
+			agent("released", 1, { ...app, landings }),
+			agent("unread", 2, { ...app, landings, unread: true }),
+			agent("watches", 3, { ...app, landings, watches: ["https://github.com/o/app/pull/6"] }),
+			agent("split", 4, { ...app, landings }),
+			agent("behind", 4, { parentId: "split", landings: [landing("merged", { branch: "late" })] }),
+		]),
+		[["App", ["unread", "watches", "split"], ["released"]]],
+	);
+});
+
+it("says how far branches have got: the ones furthest from the end, or how they ended", () => {
+	const said = (...landings: AgentLanding[]) => landedOf(landings);
+	assert.equal(said(), undefined);
+	assert.deepEqual(said(landing("released", { pull: 12 })), { label: "PR 12 released", over: true });
+	assert.deepEqual(said(landing("released", { pull: 12 }), landing("released", { pull: 13 })), {
+		label: "Released",
+		over: true,
+	});
+	assert.deepEqual(said(landing("merged", { over: true })), { label: "Merged", over: true });
+	assert.deepEqual(said(landing("merged", { pull: 4 })), { label: "PR 4 merged, not released", over: false });
+	assert.deepEqual(said(landing("closed", { pull: 9 }), landing("merged", { pull: 4, over: true })), {
+		label: "PR 4 merged",
+		over: true,
+	});
+	assert.deepEqual(said(landing("released", { pull: 12 }), landing("open", { pull: 7 })), {
+		label: "PR 7 open",
+		over: false,
+	});
+	assert.deepEqual(said(landing("open", { pull: 7 }), landing("open", { pull: 8 })), {
+		label: "2 PRs open",
+		over: false,
+	});
+	assert.deepEqual(said(landing("open", { pull: 7 }), landing("pushed", { branch: "review-26" })), {
+		label: "On review-26, not merged",
+		over: false,
+	});
+	assert.deepEqual(said(landing("pushed", { pull: 5 })), { label: "PR 5 not on the main branch", over: false });
+	assert.deepEqual(said(landing("unpushed"), landing("unpushed", { branch: "b" })), {
+		label: "2 branches not pushed",
+		over: false,
+	});
+});
+
+it("counts a branch once though an agent and one below it both worked on it", () => {
+	const both = [landing("open", { pull: 7 })];
+	const family = [agent("parent", 1, { landings: both }), agent("child", 1, { landings: both })];
+	assert.deepEqual(landedOf(landingsOf(family)), { label: "PR 7 open", over: false });
 });

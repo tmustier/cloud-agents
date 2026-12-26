@@ -1,3 +1,4 @@
+import type { BranchHead } from "./landing.ts";
 import { isJsonObject } from "./parse.ts";
 
 export type ChangedFile = {
@@ -22,6 +23,8 @@ export type WorkspaceChanges = {
   /** Changed files left out of `repos`. */
   more: number;
   capturedAt: number;
+  /** The branches that end in a commit made here; missing when they could not be read, and from what a release before this field saved. */
+  branches?: Array<BranchHead>;
 };
 
 /** `GET /agents/:id/changes`. `live` was read from the running sandbox, `saved` after its last run. */

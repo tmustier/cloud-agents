@@ -72,6 +72,7 @@ const agents = [
     unread: true,
     needsYou: "question",
     activity: "Asks whether to merge pull request 12",
+    landings: [{ repo: APP, branch: "devloop", stage: "open", pull: 12, over: false }],
     replies: ["Merge PR #12", "Show me the skipped tests", "Hold, not yet"],
     usageInput: 477_300,
     usageCost: 12.23,
@@ -81,6 +82,7 @@ const agents = [
     unread: true,
     needsYou: "question",
     activity: "Asks whether to open a pull request",
+    landings: [{ repo: APP, branch: "rain-alerts", stage: "pushed", over: false }],
     replies: ["Yes", "No"],
   }),
   agent("failed", "Upgrade the map library", 25 * MINUTE, {
@@ -123,21 +125,31 @@ const agents = [
     repo: APP,
     unread: true,
     activity: "Merged, checks green",
+    landings: [{ repo: APP, branch: "dark-charts", stage: "released", pull: 38, over: true }],
   }),
   agent("choice", "Pick a font for the headings", 5 * HOUR, {
     repo: SITE,
+    needsYou: "question",
+    seenAt: now - 4 * HOUR,
     activity: "Offers three fonts to choose from",
     replies: ["Use Inter", "Use Literata", "Show me both"],
   }),
   agent("typo", "Typos on the about page", DAY, {
     repo: SITE,
     activity: "Fixed 4 typos and pushed them to main",
+    landings: [{ repo: SITE, branch: "main", stage: "merged", over: true }],
+  }),
+  agent("footer", "Footer links", 2 * DAY, {
+    repo: SITE,
+    activity: "Ready for you to merge, pull request 9",
+    landings: [{ repo: SITE, branch: "footer", stage: "merged", pull: 9, over: true }],
   }),
   agent("trip", "Trains to Lisbon", 2 * DAY, { activity: "Found 2 routes under 24 hours" }),
   agent("pull", "Faster start-up", 3 * HOUR, {
     repo: APP,
     watches: [PULL],
     activity: "Opened a pull request, waits for its checks",
+    landings: [{ repo: APP, branch: "faster-start", stage: "open", pull: 41, over: false }],
   }),
   agent("trip", "Two weeks from Sydney to Cairns", 6 * HOUR, {
     project: inProject("p-trip"),
@@ -555,10 +567,7 @@ const WRITES = {
     }
   },
   seen: (one, { through }) =>
-    Object.assign(one, {
-      unread: through === 0,
-      ...(through > 0 && one.needsYou !== "approval" && { needsYou: undefined }),
-    }),
+    Object.assign(one, { unread: through === 0, ...(through > 0 && { seenAt: Date.now() }) }),
   pin: (one, { pinned }) => Object.assign(one, { pinned }),
   name: (one, { name }) => Object.assign(one, { name }),
   abort: (one) => Object.assign(one, { status: "idle", activity: undefined }),

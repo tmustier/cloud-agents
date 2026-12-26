@@ -5,7 +5,8 @@ import { adoptOldDrafts, namesIn, saveDrafts } from "./draft.ts";
  * that tells nothing, such as which groups are folded. Drafts, the list and chats live on the Worker and, while a
  * tab is open, in that tab.
  */
-const LASTING = /^(?:last-choice|(?:folded|started|last-project|last-repository)\/[\da-f]{8})$/;
+const LASTING =
+  /^(?:last-choice|(?:folded|started|resting|last-project|last-repository)\/[\da-f]{8})$/;
 
 /** A short mark for `text` that tells it from others but not what it says. */
 export function markOf(text: string): string {

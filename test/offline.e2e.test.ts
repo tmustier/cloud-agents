@@ -267,6 +267,45 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await listed()).toContain(id);
   });
 
+  it("archives agents for their owner, and ends what would wake them", async () => {
+    const done = await start(
+      '/schedule {"action":"add","in_minutes":600,"message":"Later"}\n/agent_start {"task":"Say cheese","wait":true}',
+    );
+    await says(done, "assistant", "It returned: Child agent");
+    await vi.waitUntil(
+      async () => (await rows("/agents")).find((row) => row["id"] === done)?.["status"] === "idle",
+      WAIT,
+    );
+    const other = await start(`/agents_list {}\n/agent_archive {"ids":["${done}","nobody"]}`);
+    await says(other, "tool result", "schedules:1");
+    await says(other, "tool error", "and 1 below it");
+    await says(other, "tool error", "No agent nobody");
+    expect(await listed()).not.toContain(done);
+    expect(await rows(`/agents/${done}/schedules`)).toEqual([]);
+  });
+
+  it("archives an agent that asks for it once its turn has ended, and a message brings it back", async () => {
+    const id = await start("/agent_archive {}");
+    await says(id, "assistant", "once this turn has ended");
+    await vi.waitUntil(async () => !(await listed()).includes(id), WAIT);
+    await worker.api("POST", `/agents/${id}/messages`, { text: "One more thing" });
+    await says(id, "assistant", "You said: One more thing");
+    await vi.waitUntil(
+      async () => (await rows("/agents")).find((row) => row["id"] === id)?.["status"] === "idle",
+      WAIT,
+    );
+    expect((await rows("/agents")).find((row) => row["id"] === id)?.["askedAt"]).toBeGreaterThan(0);
+    expect(await listed()).toContain(id);
+  });
+
+  it("keeps an agent that asked to be archived while one it started is at work", async () => {
+    const id = await start(
+      `/agent_start {"task":${JSON.stringify(mail("ada@example.com"))}}\n/agent_archive {}`,
+    );
+    await says(id, "tool error", "Still at work");
+    expect(await listed()).toContain(id);
+  });
+
   it("answers Pi in its own session protocol, for a session of Pi's that runs here", async () => {
     const status = await new Promise<number | undefined>((resolve, reject) => {
       const asked = request(`${worker.url}/sessions/${randomUUID()}/connect`, {
@@ -538,9 +577,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     try {
       await shows("Uses an API key, paid by use,");
+      await page.run(
+        `(() => { window.signInsStarted = 0; const send = window.fetch; window.fetch = (...of) => { if (String(of[0]).endsWith("/api/logins") && of[1]?.method === "POST") window.signInsStarted++; return send(...of); }; })()`,
+      );
       const claude = within("Models", "Anthropic (Claude Pro/Max)");
       await press(claude, "Sign in");
       await shows("Open claude.ai");
+      expect((await page.run("window.signInsStarted")).value).toBe(1);
       const link = await page.run(`${claude}.querySelector('.fields a').href`);
       expect(String(link.value)).toMatch(
         /^https:\/\/claude\.ai\/oauth\/authorize\?.*code_challenge=/,

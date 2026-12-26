@@ -1,0 +1,319 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  findLanding,
+  finishLineOf,
+  LandingBook,
+  lookAgainAt,
+  parseBranchHeads,
+} from "../src/landing.ts";
+import type { BranchHead } from "../src/landing.ts";
+import type { AskGitHub } from "../src/project.ts";
+import { nodeSql } from "./node-sql.ts";
+
+const sha = (letter: string) => letter.repeat(40);
+const HEAD = sha("a");
+const SQUASHED = sha("b");
+const REPO = "ada/app";
+const branch = (more: Partial<BranchHead> = {}): BranchHead => ({
+  repo: REPO,
+  branch: "fix",
+  head: HEAD,
+  pushed: true,
+  ...more,
+});
+
+type Pull = { number: number; state: string; head: string; mergedAs?: string };
+
+/** GitHub with one repository: which commits each branch or commit holds, and its pull requests. */
+function github(has: {
+  holds?: Record<string, Array<string>>;
+  pulls?: Array<Pull>;
+  release?: boolean;
+  /** Commits that share no history with any branch. */
+  apart?: Array<string>;
+  down?: boolean;
+}) {
+  const asked: Array<string> = [];
+  const answer = (path: string): Response => {
+    if (has.down === true) {
+      return new Response("", { status: 503 });
+    }
+    if (path === `/repos/${REPO}`) {
+      return Response.json({ default_branch: "main" });
+    }
+    if (path === `/repos/${REPO}/branches/release`) {
+      return has.release === true ? Response.json({}) : new Response("", { status: 404 });
+    }
+    if (path.startsWith(`/repos/${REPO}/pulls?`)) {
+      expect(path).toContain("head=ada%3Afix");
+      return Response.json(
+        (has.pulls ?? []).map((pull) => ({
+          number: pull.number,
+          state: pull.state,
+          head: { sha: pull.head },
+          merged_at: pull.mergedAs === undefined ? null : "2026-12-26T05:33:35Z",
+          merge_commit_sha: pull.mergedAs ?? sha("0"),
+        })),
+      );
+    }
+    const [, base, commit] = /\/compare\/(.+)\.\.\.([0-9a-f]+)\?/.exec(path) ?? [];
+    if (commit !== undefined && has.apart?.includes(commit) === true) {
+      return Response.json(
+        { message: `No common ancestor between ${base} and ${commit}.` },
+        { status: 404 },
+      );
+    }
+    const held = has.holds?.[base ?? ""];
+    const known = Object.values(has.holds ?? {}).flat();
+    if (commit === undefined || !known.includes(commit)) {
+      return new Response("", { status: 404 });
+    }
+    return Response.json({ status: held?.includes(commit) === true ? "behind" : "diverged" });
+  };
+  const ask: AskGitHub = (path) => {
+    asked.push(path);
+    return Promise.resolve(answer(path));
+  };
+  return { ask, asked };
+}
+
+const landing = async (has: Parameters<typeof github>[0], of: BranchHead = branch()) => {
+  const { ask } = github(has);
+  return findLanding(of, await finishLineOf(REPO, ask), ask);
+};
+
+describe("the branches a sandbox names", () => {
+  it("keeps the ones that are whole and leaves out the rest", () => {
+    const good = { repo: REPO, branch: "fix/a", head: HEAD, pushed: true };
+    expect(
+      parseBranchHeads(
+        JSON.stringify([
+          good,
+          { ...good, pushed: "yes" },
+          { ...good, repo: "ada/app@main" },
+          { ...good, repo: "../x/y" },
+          { ...good, head: "abc" },
+          { ...good, branch: "" },
+          "fix",
+        ]),
+      ),
+    ).toEqual([good, { ...good, pushed: false }]);
+    expect(parseBranchHeads("{}")).toEqual([]);
+    expect(() => parseBranchHeads("")).toThrow();
+  });
+});
+
+describe("how far a branch has got", () => {
+  it("is unpushed without asking GitHub while the sandbox knows of no copy there", async () => {
+    const { ask, asked } = github({});
+    expect(await findLanding(branch({ pushed: false }), { main: "main" }, ask)).toEqual({
+      stage: "unpushed",
+      over: false,
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("follows a pull request from open to merged, and to released where a release branch exists", async () => {
+    const open = { number: 7, state: "open", head: HEAD };
+    const merged = { number: 7, state: "closed", head: HEAD, mergedAs: SQUASHED };
+    expect(await landing({ pulls: [open], holds: { main: [] } })).toEqual({
+      stage: "open",
+      pull: 7,
+      over: false,
+    });
+    expect(await landing({ pulls: [merged], holds: { main: [SQUASHED] } })).toEqual({
+      stage: "merged",
+      pull: 7,
+      over: true,
+    });
+    const held = { pulls: [merged], release: true };
+    expect(await landing({ ...held, holds: { main: [SQUASHED], release: [] } })).toEqual({
+      stage: "merged",
+      pull: 7,
+      over: false,
+    });
+    expect(await landing({ ...held, holds: { main: [SQUASHED], release: [SQUASHED] } })).toEqual({
+      stage: "released",
+      pull: 7,
+      over: true,
+    });
+  });
+
+  it("counts a pull request merged into another branch as not merged yet", async () => {
+    const merged = { number: 5, state: "closed", head: HEAD, mergedAs: SQUASHED };
+    expect(await landing({ pulls: [merged], holds: { main: [], base: [SQUASHED] } })).toEqual({
+      stage: "pushed",
+      pull: 5,
+      over: false,
+    });
+  });
+
+  it("is over when its pull request was closed, unless the commit got in another way", async () => {
+    const closed = { number: 9, state: "closed", head: HEAD };
+    expect(await landing({ pulls: [closed], holds: { main: [], fix: [HEAD] } })).toEqual({
+      stage: "closed",
+      pull: 9,
+      over: true,
+    });
+    expect(await landing({ pulls: [closed], holds: { main: [HEAD] } })).toEqual({
+      stage: "merged",
+      pull: 9,
+      over: true,
+    });
+  });
+
+  it("goes by the commit when there is no pull request", async () => {
+    expect(await landing({ holds: { main: [HEAD] } })).toEqual({ stage: "merged", over: true });
+    expect(await landing({ holds: { main: [], fix: [HEAD] } })).toEqual({
+      stage: "pushed",
+      over: false,
+    });
+    expect(await landing({ holds: { main: [] } })).toEqual({ stage: "unpushed", over: false });
+    expect(await landing({ holds: { main: [] }, apart: [HEAD] })).toEqual({
+      stage: "pushed",
+      over: false,
+    });
+  });
+
+  it("takes the newest pull request of the branch when others added commits to it, but not for later work", async () => {
+    const theirs = sha("c");
+    const merged = { number: 7, state: "closed", head: theirs, mergedAs: SQUASHED };
+    const older = { number: 3, state: "closed", head: sha("d") };
+    expect(
+      await landing({ pulls: [merged, older], holds: { main: [SQUASHED], [theirs]: [HEAD] } }),
+    ).toEqual({ stage: "merged", pull: 7, over: true });
+    expect(
+      await landing({
+        pulls: [merged, older],
+        holds: { main: [SQUASHED], [theirs]: [], fix: [HEAD] },
+      }),
+    ).toEqual({ stage: "pushed", over: false });
+  });
+
+  it("has no release branch where the default branch is the one called release", async () => {
+    const { ask } = github({ release: true });
+    expect(await finishLineOf(REPO, ask)).toEqual({ main: "main", release: "release" });
+    const renamed: AskGitHub = (path) =>
+      Promise.resolve(Response.json(path.endsWith(REPO) ? { default_branch: "release" } : {}));
+    expect(await finishLineOf(REPO, renamed)).toEqual({ main: "release" });
+  });
+
+  it("throws when GitHub can't say", async () => {
+    await expect(landing({ down: true })).rejects.toThrow("GitHub answered 503");
+  });
+});
+
+/** A book whose GitHub can change under it. */
+const book = (has: Parameters<typeof github>[0], archived: ReadonlySet<string> = new Set()) => {
+  const state = { has };
+  const kept = new LandingBook(
+    nodeSql(),
+    () => (path) => github(state.has).ask(path),
+    (agentId) => archived.has(agentId),
+  );
+  return { kept, state };
+};
+
+describe("the book of branches", () => {
+  const MINUTE = 60_000;
+  it("asks about a new branch at once, and again later until nothing more is expected", async () => {
+    const open = { number: 7, state: "open", head: HEAD };
+    const { kept, state } = book({ pulls: [open], holds: { main: [] } });
+    expect(kept.nextLookAt()).toBeUndefined();
+    kept.report("a1", [branch()], 1000);
+    expect(kept.all()).toEqual(new Map());
+    expect(kept.nextLookAt()).toBe(1000);
+    await kept.look(1000);
+    expect(kept.all().get("a1")).toEqual([
+      { repo: REPO, branch: "fix", stage: "open", pull: 7, over: false },
+    ]);
+    expect(kept.nextLookAt()).toBe(1000 + 2 * MINUTE);
+
+    state.has = {
+      pulls: [{ ...open, state: "closed", mergedAs: SQUASHED }],
+      holds: { main: [SQUASHED] },
+    };
+    await kept.look(1000 + MINUTE);
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("open");
+    await kept.look(1000 + 2 * MINUTE);
+    expect(kept.all().get("a1")).toEqual([
+      { repo: REPO, branch: "fix", stage: "merged", pull: 7, over: true },
+    ]);
+    expect(kept.nextLookAt()).toBeUndefined();
+  });
+
+  it("keeps what it knew when GitHub can't say, and asks again", async () => {
+    const { kept, state } = book({ holds: { main: [], fix: [HEAD] } });
+    kept.report("a1", [branch()], 0);
+    await kept.look(0);
+    state.has = { down: true };
+    await kept.look(10 * MINUTE);
+    expect(kept.all().get("a1")?.[0]).toMatchObject({ stage: "pushed", over: false });
+    expect(kept.nextLookAt()).toBe(12 * MINUTE);
+  });
+
+  it("starts over when a branch moved, and not when it is reported as it was or no longer as pushed", async () => {
+    const { kept } = book({ holds: { main: [HEAD] } });
+    kept.report("a1", [branch()], 0);
+    await kept.look(0);
+    kept.report("a1", [branch()], 500);
+    kept.report("a1", [branch({ pushed: false })], 600);
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("merged");
+    kept.report("a1", [branch({ head: sha("e"), pushed: false })], 900);
+    expect(kept.all().get("a1")).toEqual([
+      { repo: REPO, branch: "fix", stage: "unpushed", over: false },
+    ]);
+    expect(kept.nextLookAt()).toBeUndefined();
+    kept.report("a1", [branch({ head: sha("e") })], 950);
+    expect(kept.all().get("a1")).toBeUndefined();
+    expect(kept.nextLookAt()).toBe(950);
+  });
+
+  it("forgets a branch that was only ever in the sandbox once the sandbox no longer names it", async () => {
+    const { kept } = book({ holds: { main: [], fix: [HEAD] } });
+    kept.report("a1", [branch(), branch({ branch: "draft", head: sha("e"), pushed: false })], 0);
+    kept.report("a2", [branch({ branch: "other", head: sha("f"), pushed: false })], 0);
+    await kept.look(0);
+    kept.report("a1", [], 100);
+    expect(kept.all().get("a1")).toEqual([
+      { repo: REPO, branch: "fix", stage: "pushed", over: false },
+    ]);
+    expect(kept.all().get("a2")).toHaveLength(1);
+  });
+
+  it("leaves an archived agent's branches as they are", async () => {
+    const archived = new Set<string>();
+    const { kept, state } = book({ holds: { main: [], fix: [HEAD] } }, archived);
+    kept.report("a1", [branch()], 0);
+    await kept.look(0);
+    archived.add("a1");
+    state.has = { holds: { main: [HEAD] } };
+    expect(kept.nextLookAt()).toBeUndefined();
+    await kept.look(60 * MINUTE);
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("pushed");
+    archived.delete("a1");
+    await kept.look(60 * MINUTE);
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("merged");
+  });
+
+  it("knows what was never pushed without a GitHub login, and waits with the rest", async () => {
+    const kept = new LandingBook(
+      nodeSql(),
+      () => undefined,
+      () => false,
+    );
+    kept.report("a1", [branch({ pushed: false }), branch({ branch: "sent", head: sha("e") })], 0);
+    await kept.look(0);
+    expect(kept.all().get("a1")).toEqual([
+      { repo: REPO, branch: "fix", stage: "unpushed", over: false },
+    ]);
+    expect(kept.nextLookAt()).toBeUndefined();
+  });
+
+  it("asks less often about what has been as it is for long", () => {
+    const HOUR = 60 * MINUTE;
+    expect(lookAgainAt(0, 0)).toBe(2 * MINUTE);
+    expect(lookAgainAt(0, 2 * HOUR)).toBe(2 * HOUR + 6 * MINUTE);
+    expect(lookAgainAt(0, 100 * HOUR)).toBe(101 * HOUR);
+  });
+});

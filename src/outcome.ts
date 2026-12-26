@@ -294,7 +294,10 @@ type Attention = Pick<AgentRecord, "status" | "pendingApprovals"> & {
   needsAnswer: boolean;
 };
 
-/** Whether an agent said something its owner hasn't seen, and whether that waits for them. */
+/**
+ * Whether an agent said something its owner hasn't seen, and whether it waits for them. A question or a failure waits
+ * until the agent runs again, seen or not.
+ */
 export function attentionOf({
   status,
   pendingApprovals,
@@ -306,14 +309,16 @@ export function attentionOf({
   if (pendingApprovals > 0) {
     return { needsYou: "approval" };
   }
-  const unread = seenThrough === 0 || (owed && (saidThrough ?? 0) > (seenThrough ?? 0));
-  if (!unread || status === "running" || status === "waiting_approval") {
+  if (status === "running" || status === "waiting_approval") {
     return {};
   }
-  if (status === "failed") {
-    return { unread, needsYou: "failure" };
-  }
-  return needsAnswer ? { unread, needsYou: "question" } : { unread };
+  const unread = seenThrough === 0 || (owed && (saidThrough ?? 0) > (seenThrough ?? 0));
+  const waits = unread || (owed && saidThrough !== undefined);
+  const needsYou = status === "failed" ? "failure" : needsAnswer ? "question" : undefined;
+  return {
+    ...(unread && { unread }),
+    ...(waits && status !== "stopped" && needsYou !== undefined && { needsYou }),
+  };
 }
 
 // Slack takes 12,000 characters in such a message; a question stands at the end of a long answer.

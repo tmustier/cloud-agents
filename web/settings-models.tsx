@@ -113,21 +113,28 @@ function SignIn({
     let isShown = true;
     let started: string | undefined;
     const forget = (id: string) => void api.cancelLogin(id).catch(() => {});
-    api.startLogin(provider, method).then(
-      (first) => {
-        started = first.id;
-        if (isShown) {
-          setStep(first);
-        } else {
-          forget(first.id);
-        }
-      },
-      (error: unknown) => {
-        if (isShown) {
-          setProblem(problemOf(error));
-        }
-      },
-    );
+    // React's StrictMode runs an effect, undoes it and runs it again at once. Two sign-ins started so can reach the
+    // Worker in either order, and the later one there ends the other, which may be the one shown.
+    queueMicrotask(() => {
+      if (!isShown) {
+        return;
+      }
+      api.startLogin(provider, method).then(
+        (first) => {
+          started = first.id;
+          if (isShown) {
+            setStep(first);
+          } else {
+            forget(first.id);
+          }
+        },
+        (error: unknown) => {
+          if (isShown) {
+            setProblem(problemOf(error));
+          }
+        },
+      );
+    });
     return () => {
       isShown = false;
       setStep(undefined);
