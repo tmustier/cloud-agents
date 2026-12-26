@@ -85,10 +85,14 @@ export type Steps = { readonly kind: "steps"; readonly key: string; readonly ste
 
 export type StartedAgent = { readonly callId: string; readonly name: string };
 
+/** The same thing before and after the agent's work, as two pictures or two recordings. */
+export type Change = { readonly what: string; readonly before: TimelineFile; readonly after: TimelineFile };
+
 /** What steps left behind to look at. It stays in view when the steps are folded away. */
 export type Made = {
 	readonly kind: "made";
 	readonly key: string;
+	readonly changes: readonly Change[];
 	readonly files: readonly TimelineFile[];
 	/** Pictures its tools returned. */
 	readonly pictures: readonly Picture[];
@@ -301,6 +305,7 @@ function gathered(rows: readonly Lasting[], turn: string): Made[] {
 	const made = rows.filter((row) => row.kind === "made");
 	const spoken = rows.filter((row) => row.kind === "image");
 	return madeRow(turn, {
+		changes: made.flatMap(({ changes }) => changes),
 		files: made.flatMap(({ files }) => files),
 		pictures: [...spoken, ...made.flatMap(({ pictures }) => pictures)],
 		agents: made.flatMap(({ agents }) => agents),
@@ -310,25 +315,43 @@ function gathered(rows: readonly Lasting[], turn: string): Made[] {
 function madeBy(steps: readonly Step[], key: string): Made[] {
 	const calls = steps.filter((step) => step.kind === "call");
 	return madeRow(key, {
+		changes: calls.flatMap(shownChange),
 		files: calls.flatMap(sentFile),
 		pictures: calls.flatMap(({ pictures = [] }) => pictures),
 		agents: calls.flatMap(startedAgent),
 	});
 }
 
-function madeRow(key: string, things: Pick<Made, "files" | "pictures" | "agents">): Made[] {
-	const { files, pictures, agents } = things;
-	return files.length + pictures.length + agents.length === 0 ? [] : [{ kind: "made", key: `made-${key}`, ...things }];
+function madeRow(key: string, things: Omit<Made, "kind" | "key">): Made[] {
+	const { changes, files, pictures, agents } = things;
+	return changes.length + files.length + pictures.length + agents.length === 0
+		? []
+		: [{ kind: "made", key: `made-${key}`, ...things }];
 }
 
-/** The file a finished `send_file` kept, from the Worker's `formatSentFile`. */
-function sentFile(call: Call): TimelineFile[] {
-	if (call.name !== "send_file" || call.status !== "done") return [];
-	const sent = /^Uploaded file "(.*)" \((\d+) bytes, (.*)\)\. fileId=([\w-]+)/.exec(call.output);
+/** A file as the Worker's `formatSentFile` names it. */
+function namedFile(text: string | undefined): TimelineFile | undefined {
+	const sent = /^Uploaded file "(.*)" \((\d+) bytes, (.*)\)\. fileId=([\w-]+)/.exec(text ?? "");
 	const [, name, bytes, contentType, id] = sent ?? [];
 	return name === undefined || contentType === undefined || id === undefined
-		? []
-		: [{ id, name, contentType, size: Number(bytes) }];
+		? undefined
+		: { id, name, contentType, size: Number(bytes) };
+}
+
+/** The file a finished `send_file` kept. */
+function sentFile(call: Call): TimelineFile[] {
+	const file = call.name === "send_file" && call.status === "done" ? namedFile(call.output) : undefined;
+	return file === undefined ? [] : [file];
+}
+
+/** What a finished `show_change` showed, from the Worker's `formatShownChange`. */
+function shownChange(call: Call): Change[] {
+	if (call.name !== "show_change" || call.status !== "done") return [];
+	const shown = /^Showing before and after: (.*)\nBefore: (.*)\nAfter: (.*)$/.exec(call.output);
+	const what = shown?.[1];
+	const before = namedFile(shown?.[2]);
+	const after = namedFile(shown?.[3]);
+	return what === undefined || before === undefined || after === undefined ? [] : [{ what, before, after }];
 }
 
 function startedAgent(call: Call): StartedAgent[] {
