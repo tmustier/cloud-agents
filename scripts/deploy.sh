@@ -11,6 +11,9 @@ if [ -f .env ]; then
 fi
 : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in .env (see .env.example)}"
 export CLOUDFLARE_ACCOUNT_ID
+if [[ "${CLOUD_AGENTS_WORKER:-}" == cloud-agents-test-* && -n "${E2E_TIME_ZONE:-}" ]]; then
+  export CLOUD_AGENTS_TIME_ZONE="$E2E_TIME_ZONE"
+fi
 if [ "${CLOUD_AGENTS_WORKER:-cloud-agents}" = cloud-agents ] && [ "${ALLOW_OUTDATED_DEPLOY:-}" != 1 ]; then
   if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
     git fetch --quiet --unshallow origin || true

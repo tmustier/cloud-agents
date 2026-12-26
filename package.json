@@ -18,7 +18,8 @@
     "check:clients": "cmp src/timeline.ts clients/pi-roam/timeline.ts && cd clients/pi-roam && npm run check && npm test",
     "test": "vp test run",
     "test:offline": "SUITE=offline vp test run --test-timeout=60000 --hook-timeout=240000",
-    "test:e2e": "SUITE=agent vp test run --test-timeout=900000 --hook-timeout=900000"
+    "test:e2e": "SUITE=agent vp test run --test-timeout=900000 --hook-timeout=900000 --reporter=verbose",
+    "test:e2e:smoke": "npm run test:e2e -- --tagsFilter smoke"
   },
   "dependencies": {
     "@earendil-works/chord": "^1.11.0",
