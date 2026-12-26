@@ -286,7 +286,7 @@ To retire a watch, check for unsent messages first. Then run `cloud-agents jobs 
 
 ## Archive
 
-`cloud-agents archive <id>` (`POST /agents/:id/archive`) hides an agent and the agents it started. Nothing is deleted. It is refused while one of them is running or waiting for an approval. A new message brings that agent back by itself, and `cloud-agents restore <id>` brings the whole group back. `cloud-agents ls --all` (`GET /agents?all=1`) includes archived agents.
+`cloud-agents archive <id>` (`POST /agents/:id/archive`) hides an agent and the agents it started. Nothing is deleted. It is refused while one of them is running or waiting for an approval. A new message brings that agent back by itself, and `cloud-agents restore <id>` brings the whole group back. Agents can do the same with `agent_archive`, when their owner or their task asks for it. An agent that archives itself leaves the list once its turn has ended, unless the turn failed, asks its owner something or was followed by another message. Archiving ends an agent's schedules and watches, and restoring it doesn't bring them back. `cloud-agents ls --all` (`GET /agents?all=1`) includes archived agents.
 
 ## Checks and tests
 
