@@ -79,7 +79,7 @@ async function anthropicTestCredential(): Promise<JsonObject> {
     throw new Error(`Missing anthropic OAuth credential in ${path}`);
   }
   let { access, expires } = saved;
-  // agent-default (not a user rule): 2026-12-22 — a full run takes about 7 minutes.
+  // agent-default (not a user rule): 2026-12-22
   if (expires < Date.now() + 60 * 60_000) {
     const oauth = anthropicProvider().auth.oauth;
     if (oauth === undefined) {
@@ -130,32 +130,13 @@ async function waitUntilStatus(
   throw new Error(`${url} did not return ${expectedStatus} within ${timeoutMs}ms`);
 }
 
-/** Deleting the Worker leaves its sandbox images in the registry, so remove them too. */
-function deleteTestImages(workerName: string, cfToken: string): void {
-  const env = { ...process.env, CLOUDFLARE_API_TOKEN: cfToken, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID };
-  const listed: unknown = JSON.parse(
-    execFileSync(
-      "npx",
-      ["wrangler", "containers", "images", "list", "--json", "--filter", `${workerName}-`],
-      { cwd: ROOT, env, encoding: "utf8" },
-    ),
+async function deleteWorkspace(key: string, cfToken: string): Promise<void> {
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/r2/buckets/cloud-agents-files/objects/${key}`,
+    { method: "DELETE", headers: { authorization: `Bearer ${cfToken}` } },
   );
-  const images = Array.isArray(listed) ? listed.filter(isJsonObject) : [];
-  for (const image of images) {
-    const name = image["name"];
-    const tags = Array.isArray(image["tags"]) ? image["tags"] : [];
-    if (typeof name !== "string" || !name.includes(`${workerName}-`)) {
-      continue;
-    }
-    for (const tag of tags) {
-      if (typeof tag === "string") {
-        execFileSync("npx", ["wrangler", "containers", "images", "delete", `${name}:${tag}`], {
-          cwd: ROOT,
-          env,
-          stdio: "ignore",
-        });
-      }
-    }
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`Could not delete ${key} (${response.status})`);
   }
 }
 
@@ -169,10 +150,8 @@ describe("ephemeral deployment e2e", () => {
   const apiToken = randomBytes(24).toString("hex");
   const secretDir = mkdtempSync(join(tmpdir(), "cloud-agents-e2e-"));
   const secretsFile = join(secretDir, "secrets.env");
-  let cfToken = "";
   let deployed = false;
-  const createdFileIds: Array<string> = [];
-  const createdWorkspaces: Array<string> = [];
+  const smoke = { tags: "smoke" };
 
   async function api(
     method: string,
@@ -254,7 +233,6 @@ describe("ephemeral deployment e2e", () => {
     if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
-    createdWorkspaces.push(`workspaces/${OWNER}/${started.json["id"]}`);
     return started.json["id"];
   };
 
@@ -263,7 +241,7 @@ describe("ephemeral deployment e2e", () => {
       (entry) => entry["role"] === "tool call" && String(entry["text"]).startsWith(tool),
     );
 
-  function deploy(settings: Record<string, string> = {}): void {
+  function deploy(cfToken: string, settings: Record<string, string> = {}): void {
     execFileSync(join(ROOT, "scripts", "deploy.sh"), ["--secrets-file", secretsFile], {
       cwd: ROOT,
       env: {
@@ -279,14 +257,13 @@ describe("ephemeral deployment e2e", () => {
   }
 
   beforeAll(async () => {
-    cfToken = resolveCloudflareToken();
+    const cfToken = resolveCloudflareToken();
     workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
     writeFileSync(secretsFile, `API_TOKEN=${apiToken}\n`, { mode: 0o600 });
-    deploy();
+    deploy(cfToken);
     deployed = true;
     await waitUntilStatus(`${workerUrl}/agents`, 401);
 
-    // Every agent test needs these, so upload them once rather than inside the first test.
     const anthropic = await anthropicTestCredential();
     const github = readLocalKey("gh", ["auth", "token"]);
     expect((await api("PUT", "/credentials/anthropic", anthropic)).status).toBe(200);
@@ -295,44 +272,81 @@ describe("ephemeral deployment e2e", () => {
     );
   });
 
+  async function testIds(path: string) {
+    const { status, json } = await api("GET", path);
+    if (!Array.isArray(json)) {
+      throw new Error(`Could not list ${path} (${status})`);
+    }
+    return json.filter(isJsonObject).map((row) => {
+      const id = row["id"];
+      if (typeof id !== "string" || !/^[a-f0-9-]+$/.test(id)) {
+        throw new Error(`Invalid test id in ${path}`);
+      }
+      return id;
+    });
+  }
+
+  async function deleteDeployment() {
+    const keys: Array<string> = [];
+    try {
+      for (const id of await testIds("/agents?all=1")) {
+        const folder = `workspaces/${OWNER}/${id}`;
+        keys.push(`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`);
+      }
+      for (const id of await testIds("/files")) {
+        expect((await api("DELETE", `/files/${id}`)).status).toBe(200);
+      }
+    } finally {
+      const cfToken = resolveCloudflareToken();
+      execFileSync(
+        "npx",
+        ["cf", "workers", "delete", workerName, "--delete-containers", "--force"],
+        {
+          cwd: ROOT,
+          env: {
+            ...process.env,
+            CLOUDFLARE_API_TOKEN: cfToken,
+            CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+          },
+          stdio: "inherit",
+        },
+      );
+      await Promise.all([
+        waitUntilStatus(`${workerUrl}/agents`, 404),
+        ...keys.map((key) => deleteWorkspace(key, cfToken)),
+      ]);
+    }
+  }
+
   afterAll(async () => {
     try {
       if (deployed) {
-        for (const fileId of createdFileIds) {
-          await api("DELETE", `/files/${fileId}`).catch(() => {});
-        }
-        for (const key of createdWorkspaces.flatMap((folder) => [
-          `${folder}/workspace.tar.zst`,
-          `${folder}/workspace-2.tar.zst`,
-        ])) {
-          execFileSync(
-            "npx",
-            ["wrangler", "r2", "object", "delete", `cloud-agents-files/${key}`, "--remote"],
-            { cwd: ROOT, stdio: "ignore" },
-          );
-        }
-        execFileSync(
-          "npx",
-          ["cf", "workers", "delete", workerName, "--delete-containers", "--force"],
-          {
-            cwd: ROOT,
-            env: {
-              ...process.env,
-              CLOUDFLARE_API_TOKEN: cfToken,
-              CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
-            },
-            stdio: "inherit",
-          },
-        );
-        await waitUntilStatus(`${workerUrl}/agents`, 404);
-        deleteTestImages(workerName, cfToken);
+        await deleteDeployment();
       }
     } finally {
       rmSync(secretDir, { recursive: true, force: true });
     }
   });
 
-  it("rejects unauthenticated requests", async () => {
+  it("serves the built page and its script behind the page login", smoke, async () => {
+    expect((await fetch(workerUrl)).status).toBe(401);
+    const headers = { authorization: `Bearer ${apiToken}` };
+    const page = await fetch(workerUrl, { headers });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    const script = /<script[^>]* src="(\/assets\/[\w.-]+\.js)"/.exec(await page.text())?.[1];
+    if (script === undefined) {
+      throw new Error("The deployed page has no bundled script");
+    }
+    const bundle = await fetch(`${workerUrl}${script}`, { headers });
+    expect(bundle.status).toBe(200);
+    expect(bundle.headers.get("content-type")).toContain("javascript");
+    expect((await bundle.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    expect((await api("GET", "/api/agents")).status).toBe(200);
+    expect((await api("GET", "/api/credentials")).status).toBe(403);
+  });
+
+  it("rejects unauthenticated requests", smoke, async () => {
     const unauthed = await fetch(`${workerUrl}/agents`);
     expect(unauthed.status).toBe(401);
   });
@@ -423,7 +437,7 @@ describe("ephemeral deployment e2e", () => {
       .toContain("later in-time");
   });
 
-  it("runs a real agent that uses bash in its sandbox", async () => {
+  it("runs a real agent that uses bash in its sandbox", smoke, async () => {
     const { agentId, status } = await runAgent(
       "Run `cat /etc/hostname > /workspace/host && echo ok` in bash. Reply with the bash output only.",
     );
@@ -536,7 +550,7 @@ describe("ephemeral deployment e2e", () => {
     );
   });
 
-  it("streams a run as it happens, and serves the same entries afterwards", async () => {
+  it("streams a run as it happens, and serves the same entries afterwards", smoke, async () => {
     const started = await api("POST", "/agents", {
       model: "anthropic/claude-sonnet-5-5",
       task: "Run `for i in 1 2 3; do echo line-$i; sleep 1; done` in bash, then write about 800 words on rivers.",
@@ -683,7 +697,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const fileId = typeof uploaded?.["id"] === "string" ? uploaded["id"] : undefined;
     expect(fileId).toBeDefined();
     if (fileId !== undefined) {
-      createdFileIds.push(fileId);
       const raw = await fetch(`${workerUrl}/files/${fileId}`, {
         headers: { authorization: `Bearer ${apiToken}` },
       });
@@ -745,7 +758,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
-    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
     const firstOp = started.json["operationId"];
 
     const waitOp = async (opId: string): Promise<{ status?: string; text?: string }> => {
@@ -851,7 +863,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
-    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
     expect((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
 
     const connect = () => {
@@ -1004,7 +1015,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(interactionRes.status).toBe(409);
   });
 
-  it("starts a desktop and shows it to a viewer", async () => {
+  it("starts a desktop and shows it to a viewer", smoke, async () => {
     const started = await api("POST", "/agents", {
       name: "desktop-e2e",
       model: "anthropic/claude-sonnet-5-5",
@@ -1014,7 +1025,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
-    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
     expect((await api("GET", `/agents/${agentId}/desktop/stream`)).status).toBe(426);
     expect(await api("POST", `/agents/${agentId}/desktop`)).toMatchObject({ status: 200 });
 
@@ -1047,7 +1057,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(start.json)}`);
     }
     const agentId = start.json["id"];
-    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
 
     let settled: { status: string; text?: string } | undefined;
     const deadline = Date.now() + 180_000;
@@ -1212,7 +1221,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect((await api("DELETE", "/jobs/disk")).status).toBe(200);
   });
 
-  it("isolates multi-user tenants and revokes user tokens cleanly", async () => {
+  it("isolates multi-user tenants and revokes user tokens cleanly", smoke, async () => {
     const me = await api("GET", "/whoami");
     expect(me.status).toBe(200);
     expect(isJsonObject(me.json) ? me.json["owner"] : undefined).toBe(OWNER);
@@ -1415,7 +1424,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       async () => (await isRunning(command, "bash")) && (await isRunning(script, "schedule")),
       { timeout: 120_000, interval: 5000 },
     );
-    deploy({ CLOUD_AGENTS_TIME_ZONE: "Europe/Paris" });
+    deploy(resolveCloudflareToken(), { CLOUD_AGENTS_TIME_ZONE: "Europe/Paris" });
 
     const results = await vi.waitUntil(
       async () => {

@@ -208,9 +208,10 @@ npm run check                                   # cf workers types + Vite+ fmt, 
 npm run check:specs                             # model-check TLA+ state machines in specs/ via everystate
 npm test                                        # fast unit tests (Vitest via Vite+)
 npm run test:e2e                                # deploys a disposable test Worker, runs real agents, deletes it
+npm run test:e2e:smoke                          # page or documentation only; see AGENTS.md
 ```
 
-The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.json`, renewing it there when it is about to expire, and the GitHub token from `gh auth token`. It deletes the test Worker and its sandbox images afterwards.
+The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.json`, renewing it there when it is about to expire, and the GitHub token from `gh auth token`. It deletes the test Worker and its containers afterwards. Content-addressed images are shared with other deployments.
 
 ## Web page
 
