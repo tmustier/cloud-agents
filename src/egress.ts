@@ -40,6 +40,9 @@ const secretHostsOf = new Map<string, { until: number; hosts: ReadonlyArray<stri
  * and agent MCP clients (`target: <connector>`).
  * Credentials stay in Control and are injected only for HTTPS requests to matching credential hosts or connector origins.
  */
+/** Cloudflare's GraphQL analytics, which every agent may read with the owner's read-only key. */
+const CLOUDFLARE_ANALYTICS_PATH = "/client/v4/graphql";
+
 export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -377,6 +380,17 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           "authorization",
           host === "github.com" ? `Basic ${btoa(`x-access-token:${token}`)}` : `Bearer ${token}`,
         );
+      }
+    }
+    if (
+      host === "api.cloudflare.com" &&
+      path === CLOUDFLARE_ANALYTICS_PATH &&
+      !headers.has("authorization")
+    ) {
+      const key = await this.#control().secret(this.ctx.props.owner, "cloudflare-analytics");
+      if (key !== undefined) {
+        added.push("cloudflare-analytics");
+        headers.set("authorization", `Bearer ${key}`);
       }
     }
     return added.length === 0 ? undefined : added.join(", ");
