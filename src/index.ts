@@ -6,7 +6,12 @@ import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings } from "./access";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "./models";
-import { controlNameForOwner, extractBearerToken, timingSafeEqualStrings } from "./auth";
+import {
+  controlNameForOwner,
+  extractBearerToken,
+  searchNameForOwner,
+  timingSafeEqualStrings,
+} from "./auth";
 import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
@@ -340,6 +345,23 @@ async function answerApi(
         default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
         models: modelOptions(new Set(signedIn)),
       });
+    }
+    if (parts[0] === "limits" && request.method === "GET" && parts.length === 1) {
+      return json((await control.claudeLimits(owner)) ?? null);
+    }
+    if (parts[0] === "usage-report" && request.method === "GET" && parts.length === 1) {
+      const days = url.searchParams.get("days") ?? "";
+      // agent-default (not a user rule): 2026-12-26 — the most days one answer lists.
+      return /^[1-9]\d{0,2}$/.test(days)
+        ? json(await control.usageReport(owner, Number(days)))
+        : json({ error: "days must be a number from 1 to 999" }, 400);
+    }
+    if (parts[0] === "search" && request.method === "GET" && parts.length === 1) {
+      return json(
+        await exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(
+          url.searchParams.get("q") ?? "",
+        ),
+      );
     }
     if (parts[0] === "repositories" && request.method === "GET" && parts.length === 1) {
       return json(await control.repositories());
@@ -679,6 +701,9 @@ async function answerApi(
       }
       if (request.method === "GET" && action === "files") {
         return json(await agent.files());
+      }
+      if (request.method === "GET" && action === "usage") {
+        return json(await agent.usage());
       }
       if (request.method === "GET" && action === "changes") {
         return json(await agent.changes());

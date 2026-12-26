@@ -19,6 +19,8 @@ import { back, go, useAction, useEndSeen, useSeen, useTarget, useTimeline } from
 import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
 import { Figures } from "./figures.tsx";
+import { useOffered } from "./offered.ts";
+import { AgentUsageDialog } from "./agent-usage.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
@@ -78,6 +80,7 @@ export function Chat({
   useSeen(id, read, agent?.unread === true, refresh);
   const composer = useRef<ComposerActions<MessageChip>>(null);
   const [renaming, setRenaming] = useState(false);
+  const [showUsage, setShowUsage] = useState(false);
   const [picked, setPicked] = useState<Choice>();
   const toEnd = useCallback(() => {
     const element = scroller.current;
@@ -210,6 +213,7 @@ export function Chat({
         go("/");
       },
     },
+    { name: "usage", label: "Tokens and cost", run: async () => setShowUsage(true) },
     ...(busy
       ? [{ name: "stop", label: "Stop it and its agents", run: () => api.stopTree(id) }]
       : [{ name: "compact", label: "Compact the conversation", run: () => api.compact(id) }]),
@@ -223,6 +227,15 @@ export function Chat({
     ...approvals,
     waiting: approvals.waiting.filter((approval) => approval.agentId === id),
   };
+  const hasDesktop =
+    agent !== undefined && !archived && agent.target?.startsWith("runner:") !== true;
+  useOffered([
+    ...commands,
+    { name: "changes", label: "Show changed files", run: () => go(`/a/${id}/changes`) },
+    ...(hasDesktop
+      ? [{ name: "desktop", label: "Show its desktop", run: () => go(`/a/${id}/desktop`) }]
+      : []),
+  ]);
   const parent = agents.find((one) => one.id === agent?.parentId);
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
@@ -242,7 +255,7 @@ export function Chat({
             {parent !== undefined && <AgentLink agent={parent.id}>{parent.name}</AgentLink>}
             <h1>{agent?.name ?? "Agent"}</h1>
           </div>
-          {agent !== undefined && !archived && agent.target?.startsWith("runner:") !== true && (
+          {hasDesktop && (
             <button
               type="button"
               className="icon"
@@ -380,12 +393,16 @@ export function Chat({
                     cached={measured?.cached}
                     size={models.models.find((one) => one.id === choice.model)?.contextWindow}
                     spent={agent?.usageCost ?? 0}
+                    onUsage={() => setShowUsage(true)}
                   />
                 </>
               )
             }
           />
         </div>
+        {showUsage && (
+          <AgentUsageDialog id={id} agents={agents} onClose={() => setShowUsage(false)} />
+        )}
         {renaming && agent !== undefined && (
           <Rename
             name={agent.name}

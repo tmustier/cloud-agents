@@ -574,6 +574,27 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(seen?.["updatedAt"]).toBe(asked?.["updatedAt"]);
   });
 
+  const read = async (path: string) => (await api("GET", path)).json;
+
+  it("records what a run used, finds what was said, and reads the subscription's limits", async ({
+    expect,
+  }) => {
+    const { agentId } = await runAgent("Reply with only: The heron landed on pier nineteen.");
+    const poll = { timeout: 60_000, interval: 1000 };
+    await expect
+      .poll(() => read("/search?q=heron%20ninet"), poll)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ agentId })]));
+    await expect
+      .poll(() => read("/usage-report?days=1"), poll)
+      .toMatchObject({ rows: expect.arrayContaining([expect.objectContaining({ agentId })]) });
+    expect(await read(`/agents/${agentId}/usage`)).toMatchObject({
+      models: expect.arrayContaining([expect.objectContaining({ requests: 1 })]),
+    });
+    expect(await read("/limits")).toMatchObject({
+      windows: expect.arrayContaining([expect.objectContaining({ hours: 168 })]),
+    });
+  });
+
   it("wakes an agent with what its scheduled script prints", async ({ expect }) => {
     const { agentId, status } = await runAgent(
       "Call the schedule tool once: action add, in_minutes 1, message `Reply with what the script printed, only.`, script `echo tick-$((40 + 2))`. Then end your turn.",

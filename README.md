@@ -253,6 +253,10 @@ The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.jso
 
 The Worker serves a page for phones and browsers (`web/`): every agent, its live chat, sending with files and pictures, choosing the model and thinking level, stopping, starting, renaming, compacting, archiving, approving, and changed files with comments on their lines. It needs neither Pi nor a Mac that is awake. The list puts what needs you first, then pinned agents and those at work, then one group for each repository.
 
+⌘K (Ctrl+K elsewhere), or the search above the list, finds agents by name, by task and by what was said in them, and runs actions: ⌥⏎ starts an agent, ⌃⌥↑ and ⌃⌥↓ go through the list, ⇧⌘E archives. While a message is being written, or in another field or dialog, only ⌘K acts. Each owner has an index in a Durable Object of its own (`src/said.ts`, `searchNameForOwner`), so it can never fill the storage of `Control`: messages and answers, without tool output, added when a run ends. It can be made again from the transcripts. An agent that has not run since this was added joins the index when it is next opened or `cloud-agents status <id>` reads it.
+
+Usage shows tokens and cost by day, model and agent, from what each agent reports to `Control` (`src/usage.ts`), beginning when this was first deployed. Costs are at list price. The model picker shows what is left of a Claude subscription, from headers that Anthropic sends with each answer but does not document; it shows nothing when they are missing.
+
 Buttons above the message box offer the likely replies, **Ship** and **Review**. Yes and No are sent at once; any other reply goes into the message box first, as a model wrote it. Ship asks the agent to follow `.agents/ship.md` in the repository, or without one to open a pull request and watch its checks.
 
 `node scripts/preview-page.mjs [port]` builds the page and serves it with invented agents, without Docker or Cloudflare.
