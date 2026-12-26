@@ -93,7 +93,13 @@ export function useVoice(options: Voice) {
       samples = await voiceSamples(audio);
       signal.throwIfAborted();
       if (attach) {
-        latest.current.insert(wav(samples));
+        const file = wav(samples);
+        if (file.size > 25_000_000) {
+          throw new Error(
+            "Voice messages can be up to 8 min 40 sec (25 MB). Save this recording and attach a shorter clip.",
+          );
+        }
+        latest.current.insert(file);
         return;
       }
       const parts = [];
