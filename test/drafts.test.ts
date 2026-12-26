@@ -152,3 +152,17 @@ describe("what stays on a device", () => {
     expect(markOf("tmustier/cloud-agents")).not.toBe(markOf("tmustier/cloud-agent"));
   });
 });
+
+it("gives voice-only drafts a task and preserves an accompanying instruction", () => {
+  const file = { id: "clip", name: "voice.wav", contentType: "audio/wav", size: 100 };
+  const chip = { kind: "file" as const, id: "recording", label: file.name, file, voice: true };
+  expect(drafts.toSend([chip, " "])).toEqual({
+    text: "Listen to the attached voice message.",
+    files: [file.id],
+  });
+  expect(drafts.toSend(["Summarise this", chip])).toEqual({
+    text: "Summarise this",
+    files: [file.id],
+  });
+  expect(drafts.toSend([{ ...chip, voice: false }])).toEqual({ text: file.name, files: [file.id] });
+});

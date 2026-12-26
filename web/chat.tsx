@@ -570,6 +570,8 @@ export function Chat({
             <MessageBox
               key={id}
               draft={id}
+              model={choice.model}
+              onTask={(text) => post({ text, files: [], key: crypto.randomUUID() }, false, false)}
               placeholder={isMine ? "Message this agent" : `Message ${ownerName}’s agent`}
               uploadTo={isMine ? undefined : id}
               files={files}

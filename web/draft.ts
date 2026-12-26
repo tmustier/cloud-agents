@@ -7,7 +7,7 @@ import { api } from "./api.ts";
  * a comment on a line it changed.
  */
 export type MessageChip =
-  | { kind: "file"; id: string; label: string; file?: TimelineFile }
+  | { kind: "file"; id: string; label: string; file?: TimelineFile; voice?: boolean }
   | { kind: "quote"; id: string; label: string; text: string }
   | { kind: "path"; id: string; label: string; path: string }
   | { kind: "comment"; id: string; label: string; on: string; code: string; text: string };
@@ -19,6 +19,7 @@ export type Written = { text: string; files: Array<string> };
 /** What is sent: the words with quotes as Markdown, and the ids of the files. */
 export function toSend(message: Message): Written {
   const files: Array<string> = [];
+  let voice = false;
   const text = message
     .map((part) => {
       if (typeof part === "string") {
@@ -36,12 +37,16 @@ export function toSend(message: Message): Written {
       if (part.file !== undefined) {
         files.push(part.file.id);
       }
+      if (part.voice) {
+        voice = true;
+        return "";
+      }
       return part.label;
     })
     .join("")
     .replaceAll(/[ \u00a0]*\n{2,}[ \u00a0]*/g, "\n\n")
     .trim();
-  return { text, files };
+  return { text: voice && !text ? "Listen to the attached voice message." : text, files };
 }
 
 export const uploading = (message: Message): boolean =>

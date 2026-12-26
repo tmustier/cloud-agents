@@ -21,6 +21,7 @@ import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { Suggestions } from "./suggestions.tsx";
 import type { Command } from "./suggestions.tsx";
+import { useVoice } from "./voice.tsx";
 import { upload } from "./uploads.ts";
 
 const touch = window.matchMedia("(pointer: coarse)");
@@ -35,6 +36,8 @@ export type Sent = Written & { key: string };
 /** Keeps what is written until `send` succeeded; a second try carries the same `key`. */
 export function MessageBox({
   draft,
+  model,
+  onTask,
   placeholder,
   send,
   onStop,
@@ -47,6 +50,8 @@ export function MessageBox({
   uploadTo,
 }: {
   draft: string;
+  model: string | undefined;
+  onTask?: (text: string) => Promise<void>;
   placeholder: string;
   send: (message: Sent) => Promise<void>;
   /** Resolves to messages the stop dropped, to write in the box again. */
@@ -127,7 +132,26 @@ export function MessageBox({
   };
 
   const { text, files } = toSend(message);
-  const waiting = uploading(message);
+  const voice = useVoice({
+    model,
+    pending,
+    task: onTask,
+    report: setFailed,
+    insert: (result) => {
+      const chip =
+        typeof result === "string"
+          ? result
+          : { kind: "file" as const, voice: true, id: crypto.randomUUID(), label: result.name };
+      if (!actionsRef.current?.insert(chip, { space: true })) {
+        throw new Error("Couldn’t insert recording.");
+      }
+      if (typeof chip !== "string" && typeof result !== "string") {
+        void attach(chip, result);
+      }
+      actionsRef.current?.focus();
+    },
+  });
+  const waiting = uploading(message) || voice.recording;
   const submit = async () => {
     if (text === "" || waiting) {
       return;
@@ -205,11 +229,13 @@ export function MessageBox({
       <Composer.Panel className="box">
         <Composer.Header>
           <Notice problem={problem ?? failed} />
+          {voice.header}
         </Composer.Header>
         <Composer.InputGroup className="field">
           <Suggestions listFiles={listFiles} commands={commands} actionsRef={actionsRef} />
           <Composer.Attach multiple />
           <Composer.Prompt aria-label={placeholder} placeholder={placeholder} maxRows={12} />
+          {voice.buttons}
           {onStop !== undefined && message.length === 0 && !hasJustSent ? (
             <Composer.Stop
               key="stop"
