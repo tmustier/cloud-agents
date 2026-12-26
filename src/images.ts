@@ -42,7 +42,7 @@ export function requestLimits(model: Pick<Model<Api>, "provider" | "contextWindo
 
 // agent-default (not a user rule): 2026-12-22 — entries read at a time, as older ones may hold megabytes of images.
 const SCAN_PAGE = 4;
-/** Durable Object SQLite limits a value to 2 MB. */
+/** Durable Object SQLite limits a value to 2 MB. A multiple of 4, so each piece of base64 decodes on its own. */
 const CHUNK = 1_000_000;
 
 /** Keeps image data, as base64, outside the transcript. Saving under an id that exists changes nothing. */
@@ -485,11 +485,22 @@ function adviseCropping(result: ToolExecutionResult): ToolExecutionResult {
   return { ...result, diagnostics: [...(result.diagnostics ?? []), advice] };
 }
 
-/** The bytes of an image block, read from `store` when it is kept there. */
-export function imageBytes(image: ImageContent, store: ImageStore): Uint8Array<ArrayBuffer> {
+/** The bytes of an image block, read a piece at a time: a page may ask for dozens at once, which do not fit in memory. */
+export function imageBytes(image: ImageContent, store: ImageStore): ReadableStream<Uint8Array> {
   const ref = parseRef(image.data);
-  const data = ref === undefined ? image.data : [...store.read(ref.id)].join("");
-  return new Uint8Array(Buffer.from(data, "base64"));
+  const pieces = (ref === undefined ? [image.data] : store.read(ref.id))[Symbol.iterator]();
+  return new ReadableStream({
+    type: "bytes",
+    pull(controller) {
+      const next = pieces.next();
+      if (next.done === true) {
+        controller.close();
+        controller.byobRequest?.respond(0);
+      } else {
+        controller.enqueue(new Uint8Array(Buffer.from(next.value, "base64")));
+      }
+    },
+  });
 }
 
 /** `entry` with the data of its stored images, each read from `store` only when asked for: together they may not fit. */

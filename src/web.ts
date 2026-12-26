@@ -8,8 +8,8 @@ const WRITES =
   /^\/(?:files|approvals\/[\da-f]{64}|agents(?:\/[\w-]{1,100}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules))?)$/;
 const SOCKETS = /^\/agents\/[\w-]{1,100}\/desktop\/(?:stream|control)$/;
 
-// agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.
-const FILE_CACHE = "private, max-age=31536000, immutable";
+// agent-default (not a user rule): 2026-12-22 — only for what never changes: built files, named by their content, and pictures and files by id.
+export const FOREVER = "private, max-age=31536000, immutable";
 
 const PAGE_HEADERS = {
   "content-security-policy": [
@@ -76,6 +76,6 @@ export function assetAnswer(response: Response, kind: "page" | "file", hashed = 
   for (const [name, value] of Object.entries(PAGE_HEADERS)) {
     headers.set(name, value);
   }
-  headers.set("cache-control", hashed ? FILE_CACHE : "no-store");
+  headers.set("cache-control", hashed ? FOREVER : "no-store");
   return new Response(response.body, { status: response.status, headers });
 }

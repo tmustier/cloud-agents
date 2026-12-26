@@ -30,7 +30,7 @@ import {
   slackRespondToInteraction,
   verifySlackSignature,
 } from "./slack";
-import { webRefusal, webRequest, assetAnswer } from "./web";
+import { FOREVER, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 
 export { Agent } from "./agent";
@@ -360,6 +360,7 @@ async function answerApi(
         }
         const headers = new Headers({
           "content-type": meta.contentType,
+          "cache-control": FOREVER,
           "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(meta.name).replaceAll("'", "%27")}`,
         });
         return new Response(object.body, { status: 200, headers });

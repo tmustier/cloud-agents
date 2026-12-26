@@ -120,6 +120,7 @@ import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-vie
 import type { TimelineEntry, TimelineEvent, TimelinePage } from "./timeline";
 import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
+import { FOREVER } from "./web";
 import { formatAgentTarget, parseAgentTarget } from "./runner-protocol";
 import type { AgentTarget } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
@@ -2166,7 +2167,7 @@ export class Agent extends DurableObject<Env> {
     return image === undefined
       ? Response.json({ error: "no such image" }, { status: 404 })
       : new Response(imageBytes(image, new SqlImageStore(this.ctx.storage)), {
-          headers: { "content-type": image.mimeType },
+          headers: { "content-type": image.mimeType, "cache-control": FOREVER },
         });
   }
 

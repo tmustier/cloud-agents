@@ -28,6 +28,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   expandBody,
   fitImages,
+  imageBytes,
   imagesExtension,
   providerWithImages,
   readImagesSafely,
@@ -409,4 +410,17 @@ describe("withImageData", () => {
     expect(data).toBe("BBBB");
     expect(read.mock.calls).toEqual([["00000000000000bb"]]);
   });
+});
+
+const block = (of: string) => ({ type: "image" as const, mimeType: "image/png", data: of });
+
+it("sends a stored picture in pieces that join to its bytes", async () => {
+  const store = new MapStore();
+  const data = image(7);
+  store.save("00112233445566aa", data);
+  const whole = Buffer.from(data, "base64");
+  for (const of of [`stored:00112233445566aa:${data.length}`, data]) {
+    const sent = await new Response(imageBytes(block(of), store)).arrayBuffer();
+    expect(Buffer.from(sent).equals(whole)).toBe(true);
+  }
 });
