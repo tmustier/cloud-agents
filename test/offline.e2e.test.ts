@@ -471,7 +471,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const here = { target: "runner:watched", cwd };
       const hung = await start('/bash {"command":"echo begun; sleep 600 && touch late.txt"}', here);
       await says(hung, "tool error", "begun");
-      await says(hung, "assistant", "Stopped a tool call that had blocked you");
+      await says(hung, "assistant", "wut interrupted you: you had been blocked");
       const same = '/bash {"command":"sleep 0.4; echo again"}';
       const loops = await start(Array.from({ length: 60 }, () => same).join("\n"), here);
       await says(loops, "assistant", "it makes the same call again and again");

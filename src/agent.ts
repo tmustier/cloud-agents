@@ -7,6 +7,7 @@ import type {
   Context as PiContext,
   CredentialStore,
   ImageContent,
+  ToolCall,
   Usage,
   UserMessage,
 } from "@earendil-works/pi-ai";
@@ -57,7 +58,7 @@ import {
   JUDGE_MAX_TOKENS,
   JUDGE_RETRIES,
   judgeModelFor,
-  observersFor,
+  LUNA,
   Judging,
   MAX_JUDGED,
   outcomeAlert,
@@ -71,7 +72,7 @@ import { projectText, repoRefusal } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
-import { Watchdog } from "./watchdog";
+import { callText, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
@@ -575,18 +576,11 @@ export class Agent extends DurableObject<Env> {
         work: () => this.#work(),
         entriesFrom: (min) => this.#entriesFrom(min),
         entriesBack: () => this.#entriesBack(),
-        task: async () => (await this.ctx.storage.get<AgentRecord>("record"))?.task ?? "",
         ask: (context, signal) => this.#askObserver(context, signal),
         note: (text) => this.#noteFromWatchdog(text),
         stop: async (calls) => {
           const pi = await this.harness.pi();
           await Promise.all(calls.map((id) => pi.abortTask(id, BACKGROUND_CONTEXT)));
-        },
-        tellOwner: async (text) => {
-          const failed = await (await this.#control()).alertOwner(this.#selfId(), text);
-          if (failed !== undefined) {
-            throw new Error(failed);
-          }
         },
         onError: (error) => {
           // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -2595,51 +2589,62 @@ export class Agent extends DurableObject<Env> {
       return undefined;
     }
     const running: Array<RunningCall<TaskId>> = [];
-    for (const { taskId, callId, name, status, output = "", droppedBytes = 0 } of live.tools ??
-      []) {
+    for (const { taskId, callId, status, output = "", droppedBytes = 0 } of live.tools ?? []) {
       if (taskId === undefined || status !== "running") {
         continue;
       }
       const task = await pi.getTask(taskId, BACKGROUND_CONTEXT);
-      if (task?.startedAt !== undefined) {
+      const call = await this.#toolCall(callId);
+      if (task?.startedAt !== undefined && call !== undefined) {
         const outputSize = droppedBytes + output.length;
-        running.push({ id: taskId, callId, name, startedAt: task.startedAt, output, outputSize });
+        const { startedAt } = task;
+        running.push({ id: taskId, call: callText(call), startedAt, output, outputSize });
       }
     }
-    return { first: Number(live.run.first), running };
+    const written = live.generation?.message?.content ?? [];
+    const partial =
+      written.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n") ||
+      written.flatMap((part) => (part.type === "thinking" ? [part.thinking] : [])).join("\n");
+    return { first: Number(live.run.first), running, partial };
   }
 
-  /** The cheapest models that may see the conversation, until one answers: GPT-6 Luna, then its own maker's small one. */
+  /** A call of the current round. */
+  async #toolCall(callId: string): Promise<ToolCall | undefined> {
+    for await (const { model } of this.#entriesBack()) {
+      const message = model?.find(({ role }) => role === "assistant");
+      if (message?.role === "assistant") {
+        return message.content.find(
+          (part): part is ToolCall => part.type === "toolCall" && part.id === callId,
+        );
+      }
+    }
+    return undefined;
+  }
+
+  /** Asks GPT-6 Luna, or without a ChatGPT sign-in the small model of the agent's own maker. */
   async #askObserver(context: PiContext, signal: AbortSignal): Promise<string> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record === undefined) {
       throw new Error("The agent has no record");
     }
-    const control = this.#controlFor(record.owner);
+    const credential = await this.#controlFor(record.owner).credential(record.owner, LUNA.provider);
     const { provider, modelId } = parseModel(record.model);
-    const failures: Array<string> = [];
-    for (const { provider: from, id } of observersFor({ provider, model: modelId })) {
-      const model = this.#models.getModel(from, id);
-      if (model === undefined || (await control.credential(record.owner, from)) === undefined) {
-        continue;
-      }
-      signal.throwIfAborted();
-      try {
-        const message = await this.#models.completeSimple(model, context, {
-          reasoning: "low",
-          cacheRetention: "none",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(OBSERVE_MS)]),
-        });
-        await this.#bookUsage(model, message.usage);
-        if (message.stopReason === "error" || message.stopReason === "aborted") {
-          throw new Error(message.errorMessage ?? message.stopReason);
-        }
-        return answerText(message);
-      } catch (error) {
-        failures.push(`${id}: ${formatError(error)}`);
-      }
+    const own = judgeModelFor({ provider, model: modelId }) ?? { provider, id: modelId };
+    const { provider: from, id } = credential === undefined ? own : LUNA;
+    const model = this.#models.getModel(from, id);
+    if (model === undefined) {
+      throw new Error(`There is no model ${from}/${id}`);
     }
-    throw new Error(`No model could watch: ${failures.join("; ") || "none is signed in"}`);
+    const message = await this.#models.completeSimple(model, context, {
+      reasoning: "low",
+      cacheRetention: "none",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(OBSERVE_MS)]),
+    });
+    await this.#bookUsage(model, message.usage);
+    if (message.stopReason === "error" || message.stopReason === "aborted") {
+      throw new Error(message.errorMessage ?? message.stopReason);
+    }
+    return answerText(message);
   }
 
   async #noteFromWatchdog(text: string): Promise<void> {

@@ -35,7 +35,7 @@ function observed(messages: ReadonlyArray<unknown>): Turn | undefined {
   if (activity === undefined) {
     return undefined;
   }
-  const [, live = ""] = activity.split("RIGHT NOW, these tools run");
+  const [, live = ""] = activity.split("Tools running right now");
   if (live.includes("sleep 600")) {
     return { text: "HUNG: it only sleeps, go on without it" };
   }

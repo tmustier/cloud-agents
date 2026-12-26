@@ -1,6 +1,5 @@
 import type { Context } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { observersFor } from "../src/outcome.ts";
 import { parseFinding, Watchdog, WATCHDOG_TIMING } from "../src/watchdog.ts";
 import type { RunningCall, Watchable, Watched } from "../src/watchdog.ts";
 
@@ -43,14 +42,13 @@ function agent() {
   };
   const watchable: Watchable<number> = {
     kept: { get: () => kept, put: (watched) => (kept = watched) },
-    work: async () => (state.isWorking ? { first: state.first, running } : undefined),
+    work: async () => (state.isWorking ? { first: state.first, running, partial: "" } : undefined),
     async *entriesFrom(min) {
       yield* entries.slice(min);
     },
     async *entriesBack() {
       yield* entries.toReversed();
     },
-    task: async () => "Keep the tests green",
     ask: async (context) => {
       asked.push(context);
       state.whileAsking();
@@ -61,7 +59,6 @@ function agent() {
       did.push(["stop", calls.join()]);
       running.splice(0);
     },
-    tellOwner: async (text) => void did.push(["tell", text]),
     onError: (error) => {
       throw error;
     },
@@ -109,7 +106,7 @@ describe("the watchdog", () => {
   beforeEach(() => void vi.useFakeTimers({ now: 1_000_000_000 }));
   afterEach(() => void vi.useRealTimers());
 
-  it("nudges an agent in a loop twice, then tells its owner once, and starts afresh at a new message", async () => {
+  it("nudges an agent in a loop at most twice, and starts afresh at a new message", async () => {
     const one = agent();
     one.hears("Fix the import");
     const watchdog = new Watchdog(one.watchable);
@@ -120,14 +117,14 @@ describe("the watchdog", () => {
     expect(one.asked).toEqual([]);
     await pass(2);
     expect(one.did).toEqual([["note", expect.stringContaining("read the import first")]]);
-    for (const expected of ["Keep the tests green", "Fix the import", "npm test", "(FAILED)"]) {
+    for (const expected of ["Fix the import", "npm test", "(FAILED)"]) {
       expect(one.prompt()).toContain(expected);
     }
     for (let n = 0; n < 6; n++) {
       one.calls(5);
       await pass(10);
     }
-    expect(one.did.map(([what]) => what)).toEqual(["note", "note", "tell"]);
+    expect(one.did.map(([what]) => what)).toEqual(["note", "note"]);
     const checks = one.asked.length;
     one.calls(5);
     await pass(20);
@@ -136,15 +133,15 @@ describe("the watchdog", () => {
     one.hears("All checks passed", "webhook");
     one.calls(5);
     await pass(20);
-    expect(one.did).toHaveLength(3);
+    expect(one.did).toHaveLength(2);
     one.hears("Try the other package");
     one.calls(5);
     await pass(20);
-    expect(one.did.map(([what]) => what)).toEqual(["note", "note", "tell", "note"]);
+    expect(one.did.map(([what]) => what)).toEqual(["note", "note", "note"]);
     expect(one.prompt()).not.toContain("Fix the import");
   });
 
-  it("leaves an agent alone that gets on, or that hardly does anything", async () => {
+  it("says nothing to an agent, however long it works, unless the model finds it stuck", async () => {
     const one = agent();
     one.hears("Fix the import");
     new Watchdog(one.watchable).watch(true);
@@ -164,8 +161,7 @@ describe("the watchdog", () => {
     const hang = () =>
       one.running.push({
         id: 7,
-        callId: "call-1",
-        name: "bash",
+        call: 'bash: {"command":"npm start"}',
         startedAt: Date.now(),
         output: "Listening on 3000",
         outputSize: 17,
@@ -186,7 +182,7 @@ describe("the watchdog", () => {
     expect(one.prompt()).toMatch(/no new output for at least (9|10)/);
     hang();
     await pass(40);
-    expect(one.did.slice(2)).toEqual([["tell", expect.stringContaining("looks blocked again")]]);
+    expect(one.did).toHaveLength(2);
   });
 
   it("does nothing with an answer that comes after a new message or the end of the run", async () => {
@@ -198,7 +194,7 @@ describe("the watchdog", () => {
       const isCall = change === "return";
       one.state.verdict = isCall ? "HUNG: sleeps" : "STUCK: loops";
       if (isCall) {
-        const call = { callId: "c", name: "bash", startedAt: Date.now(), output: "" };
+        const call = { call: "bash: {}", startedAt: Date.now(), output: "" };
         one.running.push({ id: 1, ...call, outputSize: 0 });
       } else {
         one.calls(5);
@@ -253,13 +249,4 @@ it("reads only an answer that begins with a finding", () => {
   expect(parseFinding(" hung - it sleeps")).toMatchObject({ kind: "hung" });
   expect(parseFinding("OK")).toBeUndefined();
   expect(parseFinding("The agent is not STUCK: fine")).toBeUndefined();
-});
-
-it("has GPT-6 Luna watch, and then the small model of the agent's own maker", () => {
-  const luna = { provider: "openai-codex", id: "gpt-6-luna" };
-  expect(observersFor({ provider: "anthropic", model: "claude-fable-5-2" })).toEqual([
-    luna,
-    { provider: "anthropic", id: "claude-haiku-5-5" },
-  ]);
-  expect(observersFor({ provider: "openai-codex", model: "gpt-6.3-astra" })).toEqual([luna]);
 });
