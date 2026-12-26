@@ -26,10 +26,8 @@ pass `--agent`, never strip its default components. We add to it only by MCP ser
 2. **Bridge** (`src/antigravity/bridge.mjs`). One Node file without dependencies, written into the sandbox and run
    there. It starts `agy acp`, speaks ACP to it, serves our tools to it as an MCP server, and gives the agent's
    Durable Object a small HTTP interface. Contract below.
-3. **Shadow loop** (Worker). A model provider `antigravity` whose "model call" is the next stretch of `agy`'s turn.
-   Each tool `agy` runs itself appears as a Pi tool call whose result is what `agy` got. Each of *our* tools that
-   `agy` calls over MCP appears as that tool's normal call: Pi runs it as for any model and the result goes back to
-   `agy`. The position in the bridge's event log travels in the tool call ids, so a repeated model call replays.
+3. **Shadow loop** (Worker, `src/antigravity/provider.ts` and what it imports). A model provider `antigravity` whose
+   "model call" is the next stretch of `agy`'s turn. How it works is below.
 4. **Sign-in** (Worker and page). Settings → Models, with the existing `Logins` flow: a link to open, then the code.
    `agy login --no-browser` runs in a container through the tunnel. Its token files go from that sandbox to `Control`
    and from `Control` into sandboxes by the internal host `Egress` answers, as `--env` secrets do; never through an
@@ -49,33 +47,40 @@ environment on to `agy`, `HTTPS_PROXY` included.
   until `agy acp` has answered `initialize`, which the bridge asks at once when it starts. `options` is null until
   a session exists, then what `agy` offers: `[{ id, current, values: [{ value, name }] }]` with the ids `model`,
   `thought_level` and `mode`. That is the only place the models of the account can be read from.
-- `POST /turns` `{ id, prompt, history?, model?, effort?, instructions?, tools }` → `{ turn, from }`. The turn's
+- `POST /turns` `{ id, prompt, history?, missed?, model?, effort?, instructions?, tools }` → `{ turn, from }`. The turn's
   events are those after `from`.
   `id` makes it safe to repeat: a known id changes nothing and answers the same, also after the turn has ended and
   after a restart. `prompt` is ACP content blocks. `tools` are ours, `[{ name, description, inputSchema }]`, served
   to `agy` by MCP from then on. `instructions` is appended to `agy`'s system prompt when a session is made or taken
   up again. `history` is the conversation so far as text; it is used only when the session has to be made anew (a
   replaced sandbox, an agent that used another model before, a session `agy` no longer has), and then goes in front
-  of the prompt as a text block. So leave it out or empty for the first message of a conversation. `model` and
+  of the prompt as a text block. So leave it out or empty for the first message of a conversation. `missed` is what
+  another model did since `agy`'s last turn, used instead when the session is an old one. `model` and
   `effort` are matched against the values or names in `options`, whatever the case; a model `agy` does not offer
   ends the turn with an error that lists those it offers, an effort it does not offer is left as it is. While
-  another turn runs, the prompt steers it (ACP does this) and joins that turn: `turn` is the running one's.
+  another turn runs, the prompt steers it (ACP does this) and joins that turn: `turn` is the running one's. While a
+  cancelled turn is ending, the answer waits for that, as a prompt that joined it would be lost.
 - `GET /events?after=<seq>&wait=<ms>` → `{ events }`, waiting up to `wait` for the first one. Each event has `seq`
   (from 1, never reused), `turn` and `type`:
   - `text` `{ text }` and `thought` `{ text }`: pieces as they come.
-  - `tool` `{ id, title, kind, input, status, output? }`: a tool `agy` runs itself; again whenever it changes, with
+  - `tool` `{ id, first, title, kind, input, status, output? }`: a tool `agy` runs itself; again whenever it changes,
+    `first` being the `seq` of its first event, with
     `status` `running`, `done` or `failed`. `output` is text: what `agy` shows for the call, an edit as removed and
     added lines, or else its raw output. A tool still `running` when the turn ends gets a last event with `failed`
     before the `end`, so every tool is closed.
   - `call` `{ id, name, arguments }`: `agy` called one of ours and waits for `POST /results`. If the turn ends
     first, `agy` is told so as the tool's error.
-  - `end` `{ stop, error?, code?, usage? }`: `stop` is `end`, `cancelled`, `refused`, `length` or `error`. `error`
+  - `result` `{ id }`: that call was answered.
+  - `end` `{ stop, error?, code?, interrupted?, usage? }`: `stop` is `end`, `cancelled`, `refused`, `length` or `error`. `error`
     is the message and `code` the ACP error code when `agy` answered an error: nobody signed in is
     `{ stop: "error", error: "Authentication required", code: -32000 }`. `usage` has those of `inputTokens`,
     `outputTokens`, `totalTokens`, `thoughtTokens`, `cachedReadTokens` and `cachedWriteTokens` that `agy` gave.
-- `POST /results` `{ id, text, isError? }` → `{}`; answers that `call`. Repeating it changes nothing, nor does one
-  for a call whose turn has ended. An id no `call` event had is 404.
+    `interrupted` is true when the bridge was started again while the turn ran.
+- `POST /results` `{ id, text, isError? }` → `{ delivered }`; answers that `call`. Repeating it changes nothing and
+  answers the same. `delivered` is false for a call whose turn ended before it was answered. An id no `call` event had is 404.
 - `POST /cancel` → `{}`; cancels the running turn; it ends with `stop: "cancelled"`. Without one it does nothing.
+  Calls that wait for an answer get an error at once. An `agy` that has not ended the turn after 10 seconds is
+  stopped; the next turn starts it again.
 
 In `BRIDGE_DIR`: `events.jsonl` (the events, one per line), `state.json` (the session, the turn ids, the tools),
 `bridge.log`, `agy-acp.log` (`--log-file`) and `agy-stderr.log`. A bridge that is started again still has the
@@ -111,13 +116,84 @@ of starting a new one", not when it answers each; the tests cover both orders.
 Tests: `test/antigravity-bridge.test.ts` runs the bridge against `test/antigravity/agy-stand-in.mjs`, which speaks
 enough ACP to play a scripted turn.
 
+## The shadow loop
+
+`provider.ts` turns events into Pi's assistant messages, `conversation.ts` reads Pi's transcript for `agy`, `steps.ts`
+is the tools that only wait, `machine.ts` starts the bridge, `models.ts` is the plan's models.
+
+**One request of Pi** posts what `agy` has not heard yet (results of our tools, then each new message as a turn), and
+streams events until `agy` runs a tool or its turn ends.
+
+- *`agy`'s own tools.* The message ends with a call of our `bash`, `read` or `edit` when the step is one, so that every
+  client shows it as such, and otherwise of the tool `antigravity`. Its id (`agy-<epoch>-step-<seq>-<end>`) makes the
+  tool wait for that step at the bridge instead of running anything (`withSteps`). Other models are not told of the
+  tool `antigravity`.
+- *Our tools.* The message ends with a normal call, which Pi runs with approvals, parks and all. The id has the event.
+- *At the same time.* Steps and calls that come within 300 ms of each other share a message, so calls run side by side.
+  A step that is still running when a later call comes gives up waiting and says so: `agy` may be reporting its own
+  call of our tool, and waiting for it would wait forever. A step that is recognised as such a report (server `cloud`
+  and the name of one of our tools in its title or input) is not shown at all.
+
+**Position.** Each message has where it ends as its `responseId`, `<epoch>/<seq>/<turn>`. `epoch` names one start of the
+bridge. Pi leaves failed and interrupted attempts out of what it gives a provider, so a repeated request sees what the
+first saw, posts the same ids, and gets the same stretch from its start. A turn's id is made from its message's time and
+text.
+
+**When a turn is cut off.** After a restart of the bridge or its machine, or when a step was stopped by itself (the
+watchdog does that), `agy` is told so and asked to go on, once in a request. A result of ours that came after its turn
+had ended is told with the next prompt. That is the normal way for one that took more than 30 minutes, as the machine
+sleeps by then.
+
+**Errors.** A lost connection is an `error` whose text makes Pi ask again, which only replays. An error `agy` ended its
+turn with is given as `aborted`, which Pi does not ask again after: it would read the same end of the same turn.
+
+**Stopping.** A stop of the agent cancels `agy`'s turn at once (`stopWith`). The agent also cancels a turn that is still
+open when its run is over for any other reason, from its regular reconcile.
+
+**Tools `agy` gets.** All of the agent's, except `read`, `write`, `edit`, `bash` and `view_image`. `agy` reads the list
+once, so connector tools stay behind `tool_search`, whose answer to `agy` has their schemas added, and are called through
+one extra tool, `call_tool`. Pi sees a call of the real tool either way, so the approval rules hold.
+
+**Instructions.** The agent's whole system prompt goes in the system-prompt append, with a paragraph in front that says
+which of `agy`'s tools stand for the ones it names. `agy` takes it when a session is made or taken up again, so a change
+in between reaches it only then.
+
+**Machine.** `START_BRIDGE` installs the CLI if it is missing, has the sandbox fetch the sign-in itself, writes the
+bridge and starts it with a random token. The token is in the agent's storage and in the bridge's environment, which
+`agy` inherits. It also starts the proxy on 7421 again whenever that is gone, since the desktop ends it when routing is
+switched off; it has the command line the desktop's launcher looks for, so the two share one. No change to the image
+was needed. A bridge is replaced between turns when its code is older than the Worker's, and after `agy` said that
+nobody is signed in.
+
+**No prompts of ours to `agy`.** A compaction of Pi's transcript uses the shortened transcript itself as the summary. The
+provider refuses a request without tools, as judges and observers make. The judge of finished runs only asks a model of
+the agent's own provider, and Antigravity has none that may be asked, so such a run gets the verdict for "no model could
+judge". The watchdog asks GPT-6 Luna and does nothing without a ChatGPT sign-in.
+
+**Models.** `antigravity/default` leaves the choice to the CLI. The others come from what `agy models` printed at the
+sign-in, until a session's `options` replace them for all of the owner's agents.
+
+**Usage.** Booked from each turn's `end`, at no cost, under `antigravity/<model>`. Messages carry none, because Pi would
+take a turn's total for the size of its context and compact far too early. So `sessions_sql` shows zero tokens for them.
+
+Known gaps: only text goes back to `agy` from our tools, an image as `[image]`. Rewinding the conversation in Pi does not
+rewind `agy`'s memory of it. `agy`'s shell commands inherit `HTTPS_PROXY`, so their traffic takes the proxy too, which
+connects them directly unless routing is on.
+
+Tests: `test/antigravity-provider.test.ts` runs a real Pi harness on the real bridge and the stand-in;
+`test/antigravity-machine.test.ts` has the parts without a process.
+
 ## Not known until a real signed-in turn
 
 - Which files `agy` keeps its sign-in in without a keyring, and whether they work in another sandbox.
 - The exact ACP updates `agy` sends for its tools, and how it names MCP tools.
 - Whether a call of one of our tools also comes as a `tool` event (`agy` reporting its own MCP call) beside the
-  `call`. If it does, the shadow loop has to drop one of the two.
-- How long `agy` waits for an MCP tool before giving up: some of ours park for a long time.
+  `call`, and whether `isOwnAccount` recognises it. If not, both show, but nothing blocks.
+- How `agy` names the inputs of its tools. `shownStep` knows some likely names; a step with others shows as
+  `antigravity` with its title.
+- How long `agy` waits for an MCP tool before giving up: some of ours park for a long time. If it gives up, the result
+  reaches it with the next prompt.
+- How `agy models` prints a plan's models, and whether `agy` takes images in a prompt.
 - Whether the system-prompt append and the eager tools take effect as read from the binary, and how usage adds up.
 - When `agy` answers the two prompts of a steered turn.
 - Whether its model traffic uses the proxy like its sign-in does, and all hosts it needs.
