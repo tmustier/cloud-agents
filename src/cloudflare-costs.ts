@@ -529,6 +529,30 @@ export class CloudflareLedger {
     return costs;
   }
 
+  /**
+   * What made the account's costs on `day` jump, or that the day was dear; undefined when neither. Only once that day
+   * is over and Cloudflare has had time to count it.
+   */
+  jump(day: string): Jump | undefined {
+    const before = utcDay(Date.parse(day) - JUMP_BASELINE_DAYS * DAY_MS);
+    const costs = new Map<string, Map<Meter["product"], number>>();
+    for (const { day: on, meter, quantity } of this.#sql
+      .exec<{ day: string; meter: string; quantity: number }>(
+        "SELECT day, meter, SUM(quantity) AS quantity FROM cloudflare_usage WHERE day >= ? AND day <= ? GROUP BY day, meter",
+        before,
+        day,
+      )
+      .toArray()) {
+      if (isMeterName(meter)) {
+        const products = costs.get(on) ?? new Map<Meter["product"], number>();
+        const { product } = METERS[meter];
+        products.set(product, (products.get(product) ?? 0) + dayCost(METERS[meter], quantity, on));
+        costs.set(on, products);
+      }
+    }
+    return jumpOf(day, costs);
+  }
+
   /** What `ids` cost Cloudflare, each, on every day kept. */
   spentBy(ids: ReadonlyArray<string>): Map<string, number> {
     const spent = new Map<string, number>();
@@ -642,6 +666,67 @@ function rowOf(
     row.job = subject.slice("job:".length);
   }
   return row;
+}
+
+// agent-default (not a user rule): 2026-12-26 — days a product's usual cost is the median of.
+const JUMP_BASELINE_DAYS = 7;
+// agent-default (not a user rule): 2026-12-26 — a product jumps when a day costs this many times its usual and at least this much.
+const JUMP_TIMES = 3;
+const JUMP_LEAST = 3;
+// agent-default (not a user rule): 2026-12-26 — a day of the whole account costing this much (about $300 a month) is told about anyway.
+const DEAR_DAY = 10;
+
+const NAMES = new Map([
+  ["containers", "Containers"],
+  ["durableObjects", "Durable Objects"],
+  ["workers", "Workers"],
+  ["r2", "R2"],
+  ["d1", "D1"],
+  ["builds", "Workers Builds"],
+]);
+
+const money = (value: number) => `$${value.toFixed(2)}`;
+
+function median(values: Array<number>): number {
+  const sorted = values.toSorted((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length === 0
+    ? 0
+    : sorted.length % 2 === 1
+      ? (sorted[middle] ?? 0)
+      : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+}
+
+/** What to tell of `day`: the products whose cost jumped against the days before it in `costs`, or a dear day. */
+export type Jump = { text: string; jumped: boolean };
+
+export function jumpOf(
+  day: string,
+  costs: ReadonlyMap<string, ReadonlyMap<string, number>>,
+): Jump | undefined {
+  const today = costs.get(day) ?? new Map<string, number>();
+  const earlier = [...costs].flatMap(([on, products]) => (on < day ? [products] : []));
+  const lines = [...today].flatMap(([product, cost]) => {
+    const usual = median(
+      Array.from({ length: JUMP_BASELINE_DAYS }, (_, index) => earlier[index]?.get(product) ?? 0),
+    );
+    return cost >= JUMP_LEAST && cost >= JUMP_TIMES * usual ? [{ product, cost, usual }] : [];
+  });
+  const total = [...today.values()].reduce((sum, cost) => sum + cost, 0);
+  if (lines.length === 0 && total < DEAR_DAY) {
+    return undefined;
+  }
+  const parts = lines
+    .toSorted((a, b) => b.cost - a.cost)
+    .map(
+      ({ product, cost, usual }) =>
+        `${NAMES.get(product) ?? product} ${money(cost)} (usually ${money(usual)} a day)`,
+    );
+  const text =
+    parts.length === 0
+      ? `Cloudflare cost ${money(total)} on ${day} at list price, as much as on the days before.`
+      : `Cloudflare cost ${money(total)} on ${day} at list price: ${parts.join(", ")}.`;
+  return { text, jumped: parts.length > 0 };
 }
 
 function daysInMonth(day: string): number {

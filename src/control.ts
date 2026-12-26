@@ -140,6 +140,10 @@ const CLOUDFLARE_STALE_MS = {
   // agent-default (not a user rule): 2026-12-26 — how often they are read while agents work, so no day is missed.
   quiet: 6 * 3_600_000,
 };
+// agent-default (not a user rule): 2026-12-26 — a day's costs are judged once Cloudflare has had this long after it to count them.
+const CLOUDFLARE_COUNTED_MS = 30 * 3_600_000;
+// agent-default (not a user rule): 2026-12-26 — costs that stay high without jumping are told again after this long.
+const CLOUDFLARE_DEAR_AGAIN_MS = 7 * 86_400_000;
 // agent-default (not a user rule): 2026-12-26 — how long one question to Cloudflare's analytics may take.
 const CLOUDFLARE_TIMEOUT_MS = 20_000;
 
@@ -1571,10 +1575,47 @@ export class Control extends DurableObject<Env> {
         ),
         Date.now(),
       )
+      .then(() => this.#tellCloudflareJump(Date.now()))
       .finally(() => {
         this.#readingCloudflare = undefined;
       });
     return this.#readingCloudflare;
+  }
+
+  /** Tells the owner in Slack, once a day, when yesterday's Cloudflare costs jumped. */
+  async #tellCloudflareJump(now: number): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const day = new Date(now - CLOUDFLARE_COUNTED_MS).toISOString().slice(0, 10);
+    const yesterday = new Date(now - 86_400_000).toISOString().slice(0, 10);
+    if (day !== yesterday || kv.get<string>("cloudflareToldDay") === day) {
+      return;
+    }
+    kv.put("cloudflareToldDay", day);
+    const jump = this.#cloudflare.jump(day);
+    const toldDear = kv.get<string>("cloudflareToldDear");
+    const isRepeat =
+      jump?.jumped === false &&
+      toldDear !== undefined &&
+      Date.parse(day) - Date.parse(toldDear) < CLOUDFLARE_DEAR_AGAIN_MS;
+    if (jump === undefined || isRepeat) {
+      return;
+    }
+    if (!jump.jumped) {
+      kv.put("cloudflareToldDear", day);
+    }
+    const owner = this.#owner();
+    const user = slackPerson(await exports.Directory.getByName("directory").user(owner));
+    const botToken = await this.#resolveSlackBotToken(owner);
+    const origin = this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
+    const text = `${jump.text} Usage has the rest: ${origin}/usage`;
+    const sent =
+      user === undefined || botToken === undefined
+        ? undefined
+        : await slackPostMessage({ botToken, user, text: slackEscape(text) });
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(
+      JSON.stringify({ event: "cloudflare_jump", owner, day, told: sent?.ok === true, text }),
+    );
   }
 
   claudeLimits(owner: string): ClaudeLimits | undefined {
