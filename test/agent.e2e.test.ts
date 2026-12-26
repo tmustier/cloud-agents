@@ -981,6 +981,33 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     }
   });
 
+  it("refuses to start Chrome when another HTTP server occupies the proxy port", async () => {
+    const started = await api("POST", "/agents", {
+      task: "Reply ok, no tools.",
+      model: "anthropic/claude-sonnet-5-5",
+    });
+    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+      throw new Error(`Could not start sandbox: ${started.status}`);
+    }
+    const id = started.json["id"];
+    const shell = terminal(id);
+    try {
+      await shell.see('{"type":"live"}');
+      shell.type(
+        "echo other > ready; python3 -u -m http.server 7421 --bind 127.0.0.1 & other=$!\r",
+      );
+      await shell.see("Serving HTTP on 127.0.0.1 port 7421");
+      shell.type(
+        "if ! desktop >/dev/null && ! pgrep -x chrome; then echo proxy-''refused; fi; kill $other; exit\r",
+      );
+      await shell.see("proxy-refused");
+      await shell.closed().toBe(4000);
+    } finally {
+      shell.close();
+      await api("POST", `/agents/${id}/stop-sandbox`);
+    }
+  });
+
   it("restores a named profile in a second sandbox without bringing Access cookies along", async () => {
     const profile = "profile-e2e";
     expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);

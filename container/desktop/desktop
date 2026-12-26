@@ -37,10 +37,19 @@ if ! pgrep -x labwc >/dev/null; then
   started wlr-randr --output HEADLESS-1 --custom-mode 1280x800
 fi
 
-if ! pgrep -fx 'node /usr/local/sbin/browser-proxy.ts' >/dev/null; then
+proxy_ready() {
+  local response
+  # agent-default (not a user rule): 2026-12-26 — bound each loopback probe to the startup polling interval.
+  response=$(curl -fsS --max-time 0.1 http://127.0.0.1:7421/ready) || response=
+  kill -0 "$proxy_pid" || exit 1
+  [[ "$response" == "browser-proxy:$proxy_pid" ]]
+}
+
+if ! proxy_pid=$(pgrep -fx 'node /usr/local/sbin/browser-proxy.ts'); then
   run proxy node /usr/local/sbin/browser-proxy.ts
-  started curl -sS -o /dev/null http://127.0.0.1:7421/
+  proxy_pid=$!
 fi
+started proxy_ready
 
 if ! pgrep -x chrome >/dev/null; then
   # Chrome opens no debugging port on its default profile.

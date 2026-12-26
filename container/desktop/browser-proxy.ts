@@ -7,7 +7,13 @@ process.on("SIGUSR2", () => {
   for (const browser of connections) browser.destroy();
 });
 
-const proxy = createServer((_request, response) => response.writeHead(405).end());
+const proxy = createServer((request, response) => {
+  if (request.method === "GET" && request.url === "/ready") {
+    response.end(`browser-proxy:${process.pid}`);
+  } else {
+    response.writeHead(405).end();
+  }
+});
 proxy.on("connect", (request, browser, head) => {
   const authority = request.url;
   if (!authority) {
