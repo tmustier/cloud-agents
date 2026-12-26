@@ -4,6 +4,7 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { ANTIGRAVITY_SIGN_IN } from "./antigravity/sign-in";
 import type { AgentSettings, CredentialSummary, ModelOption, Speed } from "./protocol";
 
 export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
@@ -52,12 +53,15 @@ export type SignIn = {
 export type SignInRow = SignIn & { signedIn?: CredentialSummary };
 
 export function signIns(): Array<SignIn> {
-  return modelProviders().map(({ id, name, auth }) => ({
-    provider: id,
-    name,
-    ...(auth.oauth?.isSubscription === true && { subscription: auth.oauth.name }),
-    takesKey: auth.apiKey?.login !== undefined,
-  }));
+  return [
+    ...modelProviders().map(({ id, name, auth }) => ({
+      provider: id,
+      name,
+      ...(auth.oauth?.isSubscription === true && { subscription: auth.oauth.name }),
+      takesKey: auth.apiKey?.login !== undefined,
+    })),
+    ANTIGRAVITY_SIGN_IN,
+  ];
 }
 
 /** The models of the providers in `signedIn`. */
