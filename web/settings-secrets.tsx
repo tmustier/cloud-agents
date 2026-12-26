@@ -18,8 +18,8 @@ const sentence = (text: string): string => `${text.slice(0, 1).toUpperCase()}${t
 export function Secrets() {
   const { value: secrets, problem, refresh } = useRead(api.allSecrets);
   const [open, setOpen] = useState<string>();
-  const places = [...new Set((secrets ?? []).map(({ repo }) => repo))].toSorted(
-    (a, b) => Number(a !== undefined) - Number(b !== undefined) || (a ?? "").localeCompare(b ?? ""),
+  const places = [...new Set((secrets ?? []).map(({ repo }) => repo ?? ""))].toSorted((a, b) =>
+    a.localeCompare(b),
   );
   return (
     <Part
@@ -30,10 +30,10 @@ export function Secrets() {
       {secrets === undefined && problem === undefined && <p className="quiet">Loading…</p>}
       {secrets?.length === 0 && <p className="quiet">No secrets yet.</p>}
       {places.map((place) => (
-        <div key={place ?? ""} className="group">
-          <h3>{place ?? EVERY_AGENT}</h3>
+        <div key={place} className="group">
+          <h3>{place === "" ? EVERY_AGENT : place}</h3>
           {secrets
-            ?.filter(({ repo }) => repo === place)
+            ?.filter(({ repo }) => (repo ?? "") === place)
             .map((secret) => (
               <Item
                 key={secret.name}
@@ -219,7 +219,7 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
       )}
       <Notice problem={action.problem} />
       <div className="acts">
-        <Button type="submit" density="compact" disabled={!isReady}>
+        <Button type="submit" disabled={!isReady}>
           Save
         </Button>
         <button type="button" className="plain" onClick={onClose}>

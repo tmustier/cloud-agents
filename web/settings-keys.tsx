@@ -74,7 +74,6 @@ export function Keys() {
                 target="_blank"
                 rel="noreferrer"
                 hierarchy="secondary"
-                density="compact"
               >
                 Make a token on GitHub
               </ButtonLink>
@@ -183,7 +182,7 @@ function NewKey({
       <div className="acts">
         <Button
           type="submit"
-          density="compact"
+
           disabled={action.pending || why !== undefined || value.trim() === ""}
         >
           Save

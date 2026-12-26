@@ -1921,6 +1921,7 @@ button.number {
 }
 
 .chat button[data-hierarchy]:not([data-icon-button]),
+.chat a[data-hierarchy],
 .list button[data-hierarchy]:not([data-icon-button]),
 .changes button[data-hierarchy]:not([data-icon-button]),
 dialog button[data-hierarchy]:not([data-icon-button]) {
@@ -2090,7 +2091,8 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   border-block-end: var(--line);
 }
 
-.item .what {
+.item .what,
+.item .what .quiet {
   display: flex;
   flex-direction: column;
   overflow-wrap: anywhere;
@@ -2101,6 +2103,9 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+}
+
+.acts:has(> .plain:first-child) {
   margin-inline-start: -10px;
 }
 
@@ -2112,11 +2117,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 .acts .notice {
   flex-basis: 100%;
   margin: 0 0 8px 10px;
-}
-
-.fields .acts,
-.fields .fields {
-  margin-inline-start: 0;
 }
 
 .fields {
@@ -2134,6 +2134,10 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   align-self: stretch;
   margin: 0;
   padding: 0;
+}
+
+.fields > p:not(.quiet) {
+  font-size: 15px;
 }
 
 .fields label {

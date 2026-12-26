@@ -1,0 +1,119 @@
+import type { AuthInteraction } from "@earendil-works/pi-ai";
+import { describe, expect, it } from "vite-plus/test";
+import { Logins } from "../src/logins.ts";
+
+const WAYS = {
+  type: "select" as const,
+  message: "How?",
+  options: [
+    { id: "browser", label: "Browser" },
+    { id: "copy_code", label: "Copy code" },
+  ],
+  default: "browser",
+};
+
+/** As pi-ai signs in to Claude: a way is chosen, a link is shown, and the code it leads to is asked for. */
+async function byCode({ prompt, notify }: AuthInteraction): Promise<void> {
+  const way = await prompt(WAYS);
+  notify({ type: "auth_url", url: `https://provider.example/${way}` });
+  const code = await prompt({ type: "manual_code", message: "Paste the code", placeholder: "c#s" });
+  notify({ type: "progress", message: "Exchanging" });
+  if (code !== "right") {
+    throw new Error("The provider refused the code");
+  }
+}
+
+describe("a sign-in on the page", () => {
+  it("picks the way that needs no browser here, shows the link and asks for the code", async () => {
+    const kept: Array<string> = [];
+    const logins = new Logins(async (provider, interaction) => {
+      await byCode(interaction);
+      kept.push(provider);
+    });
+    const first = await logins.start("anthropic");
+    expect(first).toMatchObject({
+      provider: "anthropic",
+      state: "waiting",
+      open: { url: "https://provider.example/copy_code" },
+      ask: { message: "Paste the code", placeholder: "c#s", secret: false },
+    });
+    expect(logins.step(first.id)).toEqual(first);
+    const last = await logins.answer(first.id, "right");
+    expect(last).toMatchObject({ state: "done", note: "Exchanging" });
+    expect(last?.ask).toBeUndefined();
+    expect(kept).toEqual(["anthropic"]);
+  });
+
+  it("takes another way when asked, and says why a sign-in failed", async () => {
+    const logins = new Logins((_provider, interaction) => byCode(interaction));
+    const first = await logins.start("anthropic", "browser");
+    expect(first.open?.url).toBe("https://provider.example/browser");
+    expect(await logins.answer(first.id, "wrong")).toMatchObject({
+      state: "failed",
+      error: "The provider refused the code",
+    });
+  });
+
+  it("shows a code to type and goes on by itself once the provider knows the person", async () => {
+    const approved = Promise.withResolvers<void>();
+    const logins = new Logins(async (_provider, { prompt, notify }) => {
+      await prompt({ ...WAYS, options: [...WAYS.options, { id: "device_code", label: "Code" }] });
+      notify({ type: "device_code", userCode: "AB-12", verificationUri: "https://p.example/d" });
+      await approved.promise;
+    });
+    const first = await logins.start("openai-codex");
+    expect(first).toMatchObject({
+      state: "waiting",
+      code: { url: "https://p.example/d", text: "AB-12" },
+    });
+    expect(first.ask).toBeUndefined();
+    approved.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(logins.step(first.id)?.state).toBe("done");
+  });
+
+  it("asks the person when no way is known to work without a browser", async () => {
+    const chosen: Array<string> = [];
+    const logins = new Logins(async (_provider, { prompt }) => {
+      chosen.push(
+        await prompt({
+          type: "select",
+          message: "Which account?",
+          options: [
+            { id: "work", label: "Work" },
+            { id: "home", label: "Home" },
+          ],
+        }),
+      );
+    });
+    const first = await logins.start("other");
+    expect(first.ask?.options).toEqual([
+      { id: "work", label: "Work" },
+      { id: "home", label: "Home" },
+    ]);
+    expect((await logins.answer(first.id, "home"))?.state).toBe("done");
+    expect(chosen).toEqual(["home"]);
+  });
+
+  it("ends a sign-in that is cancelled or too old, and knows no other", async () => {
+    let now = 0;
+    const ended: Array<string> = [];
+    const logins = new Logins(
+      async (provider, interaction) => {
+        interaction.signal?.addEventListener("abort", () => ended.push(provider));
+        await byCode(interaction);
+      },
+      () => now,
+    );
+    const first = await logins.start("anthropic");
+    expect(logins.cancel(first.id)).toBe(true);
+    expect(logins.step(first.id)).toBeUndefined();
+    expect(await logins.answer(first.id, "right")).toBeUndefined();
+    expect(logins.cancel("unknown")).toBe(false);
+    const second = await logins.start("openrouter");
+    now = 21 * 60 * 1000;
+    expect(logins.step(second.id)).toBeUndefined();
+    expect(ended).toEqual(["anthropic", "openrouter"]);
+  });
+});

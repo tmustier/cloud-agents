@@ -40,7 +40,7 @@ export function Item({
   children?: ReactNode;
 }) {
   return (
-    <div className="item">
+    <div className="item" role="group" aria-label={typeof name === "string" ? name : undefined}>
       <div className="what">
         <strong>{name}</strong>
         {state !== undefined && <span className="quiet">{state}</span>}
@@ -69,7 +69,7 @@ export function Act({
       <>
         <Button
           hierarchy="secondary"
-          density="compact"
+
           disabled={action.pending}
           onClick={() => void action.run(run).then(() => setAsking(false))}
         >
@@ -134,7 +134,7 @@ export function ValueForm({
       </label>
       <Notice problem={action.problem} />
       <div className="acts">
-        <Button type="submit" density="compact" disabled={action.pending || value.trim() === ""}>
+        <Button type="submit" disabled={action.pending || value.trim() === ""}>
           Save
         </Button>
         <button type="button" className="plain" onClick={onClose}>

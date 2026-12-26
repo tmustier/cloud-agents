@@ -738,7 +738,10 @@ createServer(async (request, response) => {
   const file = extname(path) === "" ? "/index.html" : path;
   try {
     const bytes = readFileSync(join(folder, file));
-    response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
+    response.writeHead(200, {
+      "content-type": TYPES[extname(file)] ?? "application/octet-stream",
+      "cache-control": "no-store",
+    });
     response.end(bytes);
   } catch {
     response.writeHead(404).end();

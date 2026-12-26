@@ -12,8 +12,10 @@ const isConnected = ({ state }: ConnectorStatusRow): boolean => state === "ready
 
 function stateOf(row: ConnectorStatusRow): string {
   if (isConnected(row)) {
+    const tools =
+      row.offered === row.tools ? `its ${row.tools}` : `${row.offered} of its ${row.tools}`;
     const waits = row.approval === 0 ? "" : `, ${row.approval} of them after your approval`;
-    return `Connected: agents get ${row.offered} of its ${row.tools} tools${waits}`;
+    return `Connected. Agents get ${tools} tools${waits}`;
   }
   if (row.state === "authenticating") {
     return "Waits for you to sign in";
@@ -50,7 +52,12 @@ export function Connections() {
           <Item
             key={row.id}
             name={titleOf(row.id)}
-            state={`${row.description}. ${stateOf(row)}.`}
+            state={
+              <>
+                <span>{row.description}</span>
+                <span>{stateOf(row)}.</span>
+              </>
+            }
             acts={
               <>
                 {row.auth === "bearer" ? (
@@ -83,7 +90,7 @@ export function Connections() {
           >
             {link !== undefined && (
               <div className="fields">
-                <ButtonLink href={link} target="_blank" rel="noreferrer" density="compact">
+                <ButtonLink href={link} target="_blank" rel="noreferrer">
                   Sign in to {titleOf(row.id)}
                 </ButtonLink>
                 <p className="quiet">Come back here afterwards.</p>

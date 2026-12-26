@@ -164,9 +164,7 @@ function SignIn({
           problem={problem ?? { text: step?.error ?? "The sign-in failed.", signedOut: false }}
         />
         <div className="acts">
-          <Button density="compact" onClick={() => again(method)}>
-            Try again
-          </Button>
+          <Button onClick={() => again(method)}>Try again</Button>
           <OtherWay method={method} hasCode={step?.code !== undefined} onPick={again} />
           <button type="button" className="plain" onClick={onClose}>
             Close
@@ -183,9 +181,7 @@ function SignIn({
       <div className="fields">
         <p>Signed in.</p>
         <div className="acts">
-          <Button density="compact" onClick={onClose}>
-            Done
-          </Button>
+          <Button onClick={onClose}>Done</Button>
         </div>
       </div>
     );
@@ -230,7 +226,7 @@ function SignIn({
 
 function Opens({ url }: { url: string }) {
   return (
-    <ButtonLink href={url} target="_blank" rel="noreferrer" density="compact">
+    <ButtonLink href={url} target="_blank" rel="noreferrer">
       Open {new URL(url).hostname}
     </ButtonLink>
   );
@@ -286,7 +282,7 @@ function Answer({
             <Button
               key={option.id}
               hierarchy="secondary"
-              density="compact"
+
               disabled={action.pending}
               onClick={() => send(option.id)}
             >
@@ -321,7 +317,7 @@ function Answer({
       </label>
       <Notice problem={action.problem} />
       <div className="acts">
-        <Button type="submit" density="compact" disabled={action.pending || text.trim() === ""}>
+        <Button type="submit" disabled={action.pending || text.trim() === ""}>
           Continue
         </Button>
       </div>
