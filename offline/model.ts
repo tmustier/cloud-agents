@@ -136,7 +136,14 @@ export async function answerCodex(request: Request): Promise<Response> {
     const reasoning = item["reasoning"];
     return isJsonObject(reasoning) ? [String(reasoning["effort"])] : [];
   });
-  const text = `Tier: ${String(body["service_tier"] ?? "standard")}; efforts: ${efforts.join(" → ")}`;
+  const voice = input
+    .flatMap(({ content }) => (Array.isArray(content) ? content.filter(isJsonObject) : []))
+    .find((part) => part["type"] === "input_audio")?.["audio_url"];
+  const prefix = "data:audio/wav;base64,";
+  const text =
+    typeof voice === "string" && voice.startsWith(prefix)
+      ? `Native audio: ${atob(voice.slice(prefix.length)).length} bytes`
+      : `Tier: ${String(body["service_tier"] ?? "standard")}; efforts: ${efforts.join(" → ")}`;
   const item = {
     type: "message",
     role: "assistant",
