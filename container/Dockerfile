@@ -45,20 +45,11 @@ RUN apt-get update \
  && ln -s "$(npm root --global)" /node_modules
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      at-spi2-core dbus-daemon foot grim libcairo2 libdisplay-info2 libegl-mesa0 libegl1 libinput10 libliftoff0 libnss3-tools \
-      libpangocairo-1.0-0 libpixman-1-0 libseat1 libxcb-composite0 libxcb-ewmh2 libxcb-icccm4 libxcb-res0 libxcb-xfixes0 libxkbcommon0 \
-      libxml2 wlr-randr xwayland \
+      foot grim libcairo2 libdisplay-info2 libinput10 libliftoff0 libnss3-tools libpangocairo-1.0-0 libpixman-1-0 libseat1 libxcb-composite0 \
+      libxcb-ewmh2 libxcb-icccm4 libxcb-res0 libxcb-xfixes0 libxkbcommon0 libxml2 wlr-randr xwayland \
  && rm -rf /var/lib/apt/lists/* \
  && npm install --global agent-browser@0.45.1 \
  && npm cache clean --force
-# Cua Driver reports its use and checks for updates unless its config turns both off.
-RUN curl -fsSL -o /tmp/cua-driver.tar.gz \
-      https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-linux-x86_64-cli.tar.gz \
- && echo "901f5db705e49314663be4c26540cded38ec748145dc937aaafb05effb2436c4  /tmp/cua-driver.tar.gz" | sha256sum -c - \
- && mkdir -p /opt/cua-driver /root/.cua-driver \
- && tar -xzf /tmp/cua-driver.tar.gz -C /opt/cua-driver cua-driver LICENSE THIRD_PARTY_NOTICES.md \
- && rm /tmp/cua-driver.tar.gz \
- && printf '{"telemetry_enabled":false,"update_check_enabled":false}\n' > /root/.cua-driver/config.json
 # Debian's Chromium trails Chrome's security fixes. The version file changes with each release, so a cached layer can't.
 COPY chrome-version /tmp/chrome-version
 RUN curl -fsSL -o /etc/apt/keyrings/google.asc https://dl.google.com/linux/linux_signing_key.pub \
@@ -75,7 +66,7 @@ RUN curl -fsSL -o /tmp/waymote.tar.gz \
 COPY --from=compositor /src/labwc/build/labwc /usr/local/bin/labwc
 RUN ! ldd /usr/local/bin/labwc /usr/local/bin/waymote-streamd | grep 'not found'
 COPY desktop/labwc /etc/xdg/labwc
-COPY desktop/desktop desktop/agent-browser desktop/cua-driver desktop/browser-proxy.ts /usr/local/sbin/
+COPY desktop/desktop desktop/agent-browser desktop/browser-proxy.ts /usr/local/sbin/
 COPY skills /opt/skills
 COPY pi-env /usr/local/bin/pi-env
 COPY kb /usr/local/bin/kb

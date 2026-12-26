@@ -26,7 +26,7 @@ Then read the PNGs with the read tool, which takes pictures up to 2000×2000: cr
 - **Sizes:** desktop 1440×900 by default. Tables and grids also at 1024×768. When responsive layout matters, tablet 768×1024 and mobile 375×812, then reload so media queries apply.
 - **Dark mode:** `agent-browser set media dark`.
 - **PDFs and Office files:** `pdftoppm -r 100 -png file.pdf /tmp/page`, after `soffice --headless --convert-to pdf` for Office files. Compare a PDF with the HTML it came from: fonts, spacing and page breaks often differ.
-- **Programs with a window:** run `desktop` once, start the program in the background, then `grim /tmp/desktop.png` for the whole screen. `cua-driver` clicks, types and scrolls in it to reach the state to check.
+- **Programs with a window:** run `desktop` once, start the program in the background, then `grim /tmp/desktop.png` for the whole screen.
 - **References:** screenshot the reference at the same size, or use the image the user gave, and list the differences by visual impact.
 
 When done, `agent-browser set viewport 1280 713 1` and close the tab, so the desktop is as you found it.

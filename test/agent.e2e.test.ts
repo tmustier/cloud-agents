@@ -23,8 +23,6 @@ const QUICK = { model: "anthropic/claude-haiku-5-5", thinking: "off" };
 const POLL_MS = 1000;
 const COMMAND_SECONDS = 420;
 const lasting = (seconds: number) => `for i in $(seq 1 ${seconds}); do echo $i; sleep 1; done`;
-const onDesktop = (tool: string, args: string) =>
-  `cua-driver call ${tool} '{"session":"e2e","target":{"kind":"desktop","display_id":"primary"},${args}}' >/dev/null`;
 
 const ROOT = join(import.meta.dirname, "..");
 if (existsSync(join(ROOT, ".env"))) {
@@ -1144,35 +1142,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       );
       await shell.see('"Example Domain"');
       await shell.see("direct-ok");
-      await shell.ended();
-    } finally {
-      shell.close();
-      await api("POST", `/agents/${id}/stop-sandbox`);
-    }
-  });
-
-  it("clicks in Chrome and types in another program on the desktop with Cua Driver", async ({
-    expect,
-  }) => {
-    const started = await api("POST", "/agents", {
-      task: "Reply ok, no tools.",
-      ...QUICK,
-    });
-    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
-      throw new Error(`Could not start sandbox: ${started.status}`);
-    }
-    const id = started.json["id"];
-    const shell = terminal(id, expect);
-    try {
-      await shell.see('{"type":"live"}');
-      shell.type(
-        `agent-browser open "data:text/html,<button style='position:fixed;inset:0' onclick='document.title=1+1'>x</button>" >/dev/null && cua-driver call get_desktop_state '{"session":"e2e"}' --screenshot-out-file /tmp/desktop.png >/dev/null && test -s /tmp/desktop.png && ${onDesktop("click", '"x":640,"y":500')} && agent-browser eval '"clicked-"+document.title'\r`,
-      );
-      await shell.see('"clicked-2"');
-      shell.type(
-        `(setsid foot </dev/null >/dev/null 2>&1 &); until cua-driver call list_windows '{}' | grep -q '"foot"'; do sleep 0.2; done; sleep 1; ${onDesktop("type_text", String.raw`"text":"echo typed-$((6*7)) > /tmp/typed\n"`)}; sleep 1; cat /tmp/typed; exit\r`,
-      );
-      await shell.see("typed-42");
       await shell.ended();
     } finally {
       shell.close();
