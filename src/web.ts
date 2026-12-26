@@ -1,5 +1,5 @@
 const PAGE = /^\/(?:$|new$|usage$|settings$|a\/[\w-]{1,100}(?:\/(?:changes|desktop))?$)/;
-const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest)$/;
+const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js)$/;
 const API = "/api";
 
 const AGENT = String.raw`agents\/[\w-]{1,100}`;
@@ -10,13 +10,13 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:models|limits|usage-report|search|repositories|secrets|approvals|whoami|workspace|credentials|connectors|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+      String.raw`^\/(?:models|limits|usage-report|search|repositories|secrets|approvals|push|whoami|workspace|credentials|connectors|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
     ),
   ],
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:files|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|sharing))$`,
+      String.raw`^\/(?:files|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|sharing))$`,
     ),
   ],
   ["PUT", new RegExp(String.raw`^\/(?:workspace|(?:credentials|secrets|connectors)\/${NAMED})$`)],
@@ -35,6 +35,7 @@ const PAGE_HEADERS = {
     "font-src 'self'",
     "img-src 'self' data: blob:",
     "connect-src 'self'",
+    "worker-src 'self'",
     "manifest-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",

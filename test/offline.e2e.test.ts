@@ -19,6 +19,7 @@ const ROOT = join(import.meta.dirname, "..");
 const WAIT = { timeout: 30_000, interval: 200 };
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
+const BOX = "document.querySelector('[role=textbox]')";
 
 function mail(to: string): string {
   return `/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"${to}","body":"Hello"}`;
@@ -476,20 +477,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
   });
 
-  it("holds a conversation on the page", async () => {
+  const openPage = async () => {
     const page = await openInChrome(`${worker.url}/`, { width: 1280, height: 800 });
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
-    const send = async (text: string) => {
-      const box = "document.querySelector('[role=textbox]')";
-      await until(`${box} !== null && (${box}.focus(), document.activeElement === ${box})`);
+    const press = (selector: string) => {
+      const button = `document.querySelector(${JSON.stringify(selector)})`;
+      return until(
+        `${button} !== null && ${button}.disabled !== true && (${button}.click(), true)`,
+      );
+    };
+    const write = async (text: string) => {
+      await until(`${BOX} !== null && (${BOX}.focus(), document.activeElement === ${BOX})`);
       await page.type(text);
-      const button = `document.querySelector('button[aria-label="Send"]')`;
-      await until(`${button}?.disabled === false && (${button}.click(), true)`);
+    };
+    const send = async (text: string) => {
+      await write(text);
+      await press('button[aria-label="Send"]');
     };
     const shows = (text: string) =>
       until(`document.body?.innerText.includes(${JSON.stringify(text)})`);
-    try {
+    /** Runs `steps`, and says what the page shows if they fail. */
+    const during = async (steps: () => Promise<void>) => {
+      try {
+        await steps();
+      } catch (error) {
+        const { value } = await page.run("document.body?.innerText");
+        throw new Error(`The page shows:\n${String(value)}`, { cause: error });
+      } finally {
+        await page.close();
+      }
+    };
+    return { page, until, press, write, send, shows, during };
+  };
+
+  it("holds a conversation on the page", async () => {
+    const { page, send, shows, during } = await openPage();
+    await during(async () => {
       await shows("Claude Opus");
       await send("Hello from the page");
       await shows("You said: Hello from the page");
@@ -502,11 +526,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await shows("You said: And once more");
         writeFileSync(join(PICTURES, "page-phone.png"), await page.picture());
       }
-    } catch (error) {
-      const { value } = await page.run("document.body?.innerText");
-      throw new Error(`The page shows:\n${String(value)}`, { cause: error });
-    } finally {
-      await page.close();
-    }
+    });
+  });
+
+  it("offers a new agent an empty box after one started, and what was left unsent and picked", async () => {
+    const { page, until, press, write, send, shows, during } = await openPage();
+    const repository = `document.querySelector('[aria-label="Repository"]')?.textContent`;
+    const newAgentHas = (text: string, repo: string) =>
+      until(
+        `location.pathname === "/new" && ${BOX}?.textContent === ${JSON.stringify(text)} && ${repository} === ${JSON.stringify(repo)}`,
+      );
+    await during(async () => {
+      await shows("Claude Opus");
+      // Offline has no GitHub, so the page is given the list that the Worker would have answered with.
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input) === "/api/repositories"
+            ? Promise.resolve(Response.json([{ repo: "ada/engine", private: false }]))
+            : ask(input, init);
+      })()`);
+      await send("Start from the page");
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("", "No repository");
+
+      await press('[aria-label="Repository"]');
+      await until(
+        `[...document.querySelectorAll("[role=option]")].some((one) => one.textContent === "ada/engine" && (one.click(), true))`,
+      );
+      await write("Half written");
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("Half written", "engine");
+
+      await page.run(`localStorage.setItem("last-repository", "ada/gone")`);
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("Half written", "No repository");
+    });
   });
 });

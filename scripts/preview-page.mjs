@@ -739,6 +739,11 @@ function settingsAnswer(method, kind, id, body, query) {
   return undefined;
 }
 
+/** A key browsers can subscribe with; nothing is ever sent to them from here. */
+const PUSH_KEY =
+  "BEKmMBt8nvarhTdd3F0K3OaGebK7Bpa5KhKvks79DALfeZdQsRofrrU_vO5LS_uo4Zl_XZ8jc6WiQBXJx0tU_t0";
+let notified = false;
+
 function answer(method, path, body, query) {
   const [kind, id, action] = path.split("/").filter(Boolean);
   if (kind === "models") {
@@ -766,6 +771,10 @@ function answer(method, path, body, query) {
   }
   if (kind === "approvals") {
     return method === "GET" ? approvals : decide(id, body);
+  }
+  if (kind === "push") {
+    notified = method === "GET" ? notified : id !== "remove";
+    return method === "GET" ? { key: PUSH_KEY, on: notified } : { ok: true };
   }
   if (kind !== "agents") {
     return undefined;

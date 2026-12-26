@@ -41,6 +41,12 @@ export const DesktopIcon = icon(
     <path d="M9 19.5h6M12 16v3.5" />
   </>,
 );
+export const BellIcon = icon(
+  <>
+    <path d="M6.5 16.5v-6a5.5 5.5 0 0 1 11 0v6l1.5 2h-14z" />
+    <path d="M10 20.5a2.2 2.2 0 0 0 4 0" />
+  </>,
+);
 export const ChangesIcon = icon(
   <>
     <path d="M12 4v7M8.5 7.5h7M8.5 17h7" />
