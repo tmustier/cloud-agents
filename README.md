@@ -44,6 +44,14 @@ cloud-agents start --model openai-codex/gpt-6.3-astra --thinking persistent --sp
 cloud-agents start --model openai-codex/gpt-6.2-sol --speed ultrafast "…"
 ```
 
+### Voice
+
+On the page, tap the microphone, speak and tap **Finish**. With **GPT-6.3 Astra** on OpenAI Codex, the recording becomes a WAV attachment. Send it alone or with text. Astra receives the sound itself and can use `read_audio` to listen to files on its machine. The usual 25 MB upload limit allows about eight and a half minutes.
+
+With other models, Whisper on Cloudflare Workers AI transcribes the recording into the message box. You can edit it before sending. The agent gets only the text. Dictation needs the live Workers AI binding (not included on test copies or offline). Use the speaker under an answer to hear it read by your browser, if your device has a speech voice.
+
+In a chat, the phone starts a two-way call with **Codex Live** using your OpenAI Codex sign-in. This is a separate voice model, not the chat model. It can answer directly or immediately send tasks, including your words since the last handoff, to the agent. The agent’s reply can go back to Codex Live while you’re connected. **Hang up** ends the call, not work already sent. Calls use WebRTC and need microphone permission and access to Codex Live on your plan.
+
 ### Credentials
 
 Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Settings, or with `cloud-agents login anthropic` / `login openai-codex`. Store API keys and the GitHub token there too, or with `cloud-agents creds key <name>` and `creds github`.
@@ -64,6 +72,19 @@ cloud-agents secrets
 ### Querying transcripts
 
 `cloud-agents sql "SELECT …"` runs read-only SQLite SQL over a copy of all your agents' transcripts, archived ones included. It covers when each message came, the model, tokens, cost, tool calls and how long they took, and a `turns` view. `cloud-agents sql` alone prints the tables. Agents have the same as `sessions_sql`, and `POST /sessions/sql` takes `{"query": "…"}`. Each owner's copy is a `Sessions` Durable Object (`src/sessions.ts`). A query first copies whatever agents said since the last one, so the first query wakes every agent once and can take a while.
+
+### Papercuts
+
+When an agent hits a small snag it can work past, it can call `papercut` with a short `note`, the affected `surface` and optional task `context`. Ask an agent to review recurring papercuts, or query your own inbox directly:
+
+```sh
+cloud-agents sql "SELECT surface, count(*) AS reports, count(DISTINCT agent_id) AS agents FROM papercuts GROUP BY surface ORDER BY reports DESC"
+cloud-agents sql "SELECT datetime(at/1000,'unixepoch'), repo, surface, note, context, agent_id, entry FROM papercuts ORDER BY at DESC"
+```
+
+The `papercuts` view shows successful reports even after the agent is archived. It links each report to the transcript (`agent_id`, result `entry`, `call_id`) and includes the starting repo, sandbox or runner, Worker revision, model, thinking level, speed, and tokens used by the reporting model call (including cache and output) alongside the context window. Join `agents` on `agent_id` for the project or parent.
+
+Nothing goes to GitHub, a project file or a notification. Agents are asked to omit private content and skip uncertain cases. The tool rejects common credential patterns and email addresses. Like other tool calls, even rejected attempts are in the transcript, visible to anyone the agent is shared with.
 
 ### Connectors
 
@@ -111,7 +132,7 @@ Copy `.env.example` to `.env` and fill it in; it says what each setting is for. 
 - **Fast starts.** `FAST_STARTS=on` keeps a repository's machine after its `.agents/setup` succeeds and starts the next agent there from it. Setup must then be safe to run twice. `cloud-agents setups` lists them; `setups rm <owner/name>` drops one.
 - **Woken by failing Workers** (`worker_watch`). Store a secret: `PUT /credentials/cloudflare-alerts` with `{"type":"api_key","key":"…"}`. In Cloudflare, add a webhook destination for `POST /cloudflare/events/<owner>` on the workers.dev address with that secret. Turn on [Workers Issues](https://developers.cloudflare.com/workers/observability/issues/) for each Worker, in its deploy configuration too, and send its issues to that destination.
 - **Reading failures** (`worker_failures`). Make an account API token with only "Workers Observability Read" and store it as `cloudflare-observability`.
-- **Cloudflare costs on Usage.** Make an account API token with only "Account Analytics Read" and store it as `cloudflare-analytics`. With it, when a day's costs jump (a product costing three times its usual and at least $3, or a whole day costing $10 or more at list price, that once a week while it lasts), Control starts an agent to find out why and to merge and release what is safe to fix, and messages you in Slack with a link to it. For it to query Cloudflare itself, give agents the same token as a secret for every agent: `CLOUDFLARE_ANALYTICS_TOKEN`, added to requests to `api.cloudflare.com/client/v4/graphql`.
+- **Cloudflare costs on Usage.** Make an account API token with only "Account Analytics Read" and store it as `cloudflare-analytics`. With it, when a day's costs jump (a product costing three times its usual and at least $3, or a whole day costing $10 or more at list price, that once a week while it lasts), Control starts an agent to find out why and to merge and release what is safe to fix, and messages you in Slack with a link to it. Every agent's requests to Cloudflare's GraphQL analytics (`api.cloudflare.com/client/v4/graphql`) get that key added by `Egress`, so they can look into costs too; it can only read.
 - **Knowledge base.** Set `KB_REPO_DIR`, then run `scripts/publish-kb.sh`, or `scripts/install-kb-publisher.sh` to publish it hourly from a Mac. New sandboxes get it as `kb`.
 - **Standing instructions.** `SHARED_INSTRUCTIONS_URL` for everyone, then your own with `cloud-agents instructions push <file>` or `scripts/install-instructions-publisher.sh <file>`. New agents get them; running ones keep what they had.
 - **Email alerts** on out-of-memory sandboxes and Worker errors: `scripts/alerts.sh <email>...`.
@@ -154,7 +175,7 @@ So new code must read what the previous release stored, and work with the previo
 
 ### Test copies
 
-`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout, and `--delete` removes it. Copies share test-only buckets and can read and change each other's data, so put nothing private there. A cloud agent's sandbox can deploy, change or delete any test copy, and your other Workers too (Thomas chose this on 26 December 2026, so agents can remove waste themselves), but not cloud-agents itself: not the live Worker, its copies other than test copies, its container applications, or another Worker's binding to its objects, services or buckets (`src/cloudflare-deploy.ts`). The login can't change Workers Builds settings; deleting a Worker ends its builds.
+`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout, and `--delete` removes it. Copies share test-only buckets and can read and change each other's data, so put nothing private there. A cloud agent's sandbox can deploy, change or delete any test copy, and your other Workers too (Thomas chose this on 26 December 2026, so agents can remove waste themselves), but not cloud-agents itself: not the live Worker, its copies other than test copies, its container applications, or another Worker's binding to its objects, services or buckets (`src/cloudflare-deploy.ts`). Agents can read every build and its logs, and start, cancel or clear a build again, but not change a build's settings; deleting a Worker ends its builds. The login needs "Workers CI Write" (Workers Builds) among its permissions for that.
 
 ## Notes for maintainers
 

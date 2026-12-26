@@ -4,12 +4,14 @@ import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 type Turn = { text?: string; call?: { name: string; input: JsonObject } };
 
 const CALL = /^\/([\w-]+) (\{.*\})$/gm;
+const REFUSE = /^\/refuse (\{.*\})$/m;
 // agent-default (not a user rule): 2026-12-26 — slow enough to see an answer arrive.
 const WORD_MS = 30;
 
 /**
  * Stands in for Anthropic's Messages API. A message's lines such as `/bash {"command":"ls"}` are the tools the model
- * calls, one per turn; then it answers with what the last one returned. Without any, it repeats the message.
+ * calls, one per turn; then it answers with what the last one returned. Without any, it repeats the message. The line
+ * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit.
  */
 export async function answerModel(request: Request): Promise<Response> {
   const body: unknown = await request.json();
@@ -22,10 +24,45 @@ export async function answerModel(request: Request): Promise<Response> {
     const error = { type: "invalid_request_error", message };
     return Response.json({ type: "error", error }, { status: 400 });
   }
+  const refusal = refusalOf(body["messages"]);
+  if (refusal !== undefined) {
+    return refusal;
+  }
   const turn = observed(body["messages"]) ?? nextTurn(body["messages"]);
   return new Response(events(String(body["model"]), turn), {
     headers: { "content-type": "text/event-stream" },
   });
+}
+
+const refused = new Map<string, number>();
+
+function refusalOf(messages: ReadonlyArray<unknown>): Response | undefined {
+  const asked =
+    messages
+      .flatMap(blocks)
+      .map(textOf)
+      .findLast((text) => REFUSE.test(text)) ?? "";
+  const line = REFUSE.exec(asked)?.[1];
+  if (line === undefined) {
+    return undefined;
+  }
+  const { times, status } = parseJsonObject(line);
+  const before = refused.get(asked) ?? 0;
+  if (typeof times !== "number" || before >= times) {
+    return undefined;
+  }
+  refused.set(asked, before + 1);
+  const error =
+    status === 429
+      ? {
+          type: "rate_limit_error",
+          message: "This request would exceed your account's rate limit. Please try again later.",
+        }
+      : { type: "invalid_request_error", message: "This request is not allowed." };
+  return Response.json(
+    { type: "error", error, request_id: `req_${before}` },
+    { status: Number(status) },
+  );
 }
 
 /** What a model that watches an agent finds: stuck after the same call five times, hung on `sleep 600`. */
@@ -63,7 +100,8 @@ export function nextTurn(messages: ReadonlyArray<unknown>): Turn {
       }
     }
   }
-  const [, name, input] = [...asked.matchAll(CALL)][called] ?? [];
+  const calls = [...asked.replace(REFUSE, "").matchAll(CALL)];
+  const [, name, input] = calls[called] ?? [];
   if (name !== undefined && input !== undefined) {
     return { text: `I'll use ${name}.`, call: { name, input: parseJsonObject(input) } };
   }
@@ -136,7 +174,14 @@ export async function answerCodex(request: Request): Promise<Response> {
     const reasoning = item["reasoning"];
     return isJsonObject(reasoning) ? [String(reasoning["effort"])] : [];
   });
-  const text = `Tier: ${String(body["service_tier"] ?? "standard")}; efforts: ${efforts.join(" → ")}`;
+  const voice = input
+    .flatMap(({ content }) => (Array.isArray(content) ? content.filter(isJsonObject) : []))
+    .find((part) => part["type"] === "input_audio")?.["audio_url"];
+  const prefix = "data:audio/wav;base64,";
+  const text =
+    typeof voice === "string" && voice.startsWith(prefix)
+      ? `Native audio: ${atob(voice.slice(prefix.length)).length} bytes`
+      : `Tier: ${String(body["service_tier"] ?? "standard")}; efforts: ${efforts.join(" → ")}`;
   const item = {
     type: "message",
     role: "assistant",

@@ -60,6 +60,7 @@ const storage = live
   ? {
       KB: bindings.r2({ name: "cloud-agents-kb" }),
       FILES: bindings.r2({ name: "cloud-agents-files" }),
+      AI: bindings.ai(),
       VISITS: bindings.d1({ name: "kb-telemetry", id: "00000000-0000-4000-8000-000000000006" }),
     }
   : { KB: bindings.r2({ name: testStorage.KB }), FILES: bindings.r2({ name: testStorage.FILES }) };
@@ -84,6 +85,9 @@ export default defineConfig({
     triggers: portalDomain === "" ? [] : [triggers.fetch({ pattern: `*.${portalDomain}/*` })],
     ...placed,
     observability: { enabled: true, issues: { enabled: true } },
+    // A busy agent keeps its code until it is idle or an hour has passed, so a release seldom cuts off its run (Thomas
+    // chose an hour, 2026-12-26). cf's config has no field for it yet: wrangler's `code_update_strategy`, as metadata.
+    unsafe: { metadata: { code_update_strategy: { mode: "deferred", max_delay: 3600 } } },
     env: {
       OWNER: bindings.text(owner),
       ACCOUNT_ID: bindings.text(accountId ?? ""),

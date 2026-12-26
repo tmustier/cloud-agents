@@ -53,7 +53,17 @@ export type Row =
 	  }
 	| { readonly kind: "thought"; readonly key: string; readonly text: string; readonly writing: boolean }
 	| { readonly kind: "image"; readonly key: string; readonly entry: number; readonly index: number }
-	| { readonly kind: "error"; readonly key: string; readonly text: string }
+	| {
+			/** The model failed, `times` in a row for the same reason. */
+			readonly kind: "error";
+			readonly key: string;
+			readonly text: string;
+			readonly times: number;
+			readonly from: number | undefined;
+			readonly to: number | undefined;
+			/** The agent went on after it. */
+			readonly passed: boolean;
+	  }
 	| { readonly kind: "marker"; readonly key: string; readonly mark: "summary" | "reset"; readonly text: string }
 	| {
 			readonly kind: "report";
@@ -209,7 +219,16 @@ export function rowsOf(
 			const row = spokenRow(key, part, false);
 			if (row !== undefined) rows.push(row.kind === "answer" ? { ...row, at: entry.at } : row);
 		});
-		if (entry.error !== undefined) rows.push({ kind: "error", key: `${entry.id}-error`, text: entry.error });
+		if (entry.error !== undefined) {
+			const text = errorText(entry.error);
+			const before = rows.at(-1);
+			if (before?.kind === "error" && before.text === text) {
+				rows[rows.length - 1] = { ...before, times: before.times + 1, to: entry.at };
+			} else {
+				const key = `${entry.id}-error`;
+				rows.push({ kind: "error", key, text, times: 1, from: entry.at, to: entry.at, passed: false });
+			}
+		}
 	}
 	live.partial.forEach((part, index) => {
 		const key = `live-${index}`;
@@ -231,7 +250,21 @@ export function rowsOf(
 		const row = spokenRow(key, part, index === live.partial.length - 1);
 		if (row !== undefined) rows.push(row);
 	});
-	return rows;
+	return rows.map((row, index) => (row.kind === "error" && goesOn(rows[index + 1]) ? { ...row, passed: true } : row));
+}
+
+const goesOn = (next: Row | undefined): boolean =>
+	next !== undefined && next.kind !== "error" && next.kind !== "marker" && !wakes(next);
+
+/** What a provider said went wrong, without the JSON around it. */
+export function errorText(text: string): string {
+	const said = /"message":\s*("(?:[^"\\]|\\.)*")/.exec(text)?.[1];
+	if (said === undefined) return text;
+	try {
+		return String(JSON.parse(said));
+	} catch {
+		return text;
+	}
 }
 
 /**

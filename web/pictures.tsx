@@ -1,5 +1,6 @@
 import { ImageGrid, ImageViewer } from "@earendil-works/elanor-react";
 import type { ImageViewerItem } from "@earendil-works/elanor-react";
+import { useState } from "react";
 import type { MouseEvent, VideoHTMLAttributes } from "react";
 
 export type Shot = { src: string; alt: string };
@@ -77,12 +78,29 @@ export function Recording({
   );
 }
 
+// agent-default (not a user rule): 2026-12-27 — taller than this for its width, as a phone's screen is, the grid would cut most of a picture off.
+const TALL = 1.6;
+
+/** Pictures in a grid; in a row to push sideways, each whole, once one of several turns out tall. */
 export function Pictures({ shots }: { shots: ReadonlyArray<Shot> }) {
+  const [hasTall, setTall] = useState(false);
+  if (hasTall && shots.length > 1) {
+    return <PictureStrip shots={shots} tall />;
+  }
   return shots.length === 0 ? null : (
     <ImageGrid.Root>
       {shots.map(({ src, alt }) => (
         <ImageGrid.Item key={src} aria-haspopup="dialog" onClick={open}>
-          <ImageGrid.Image src={src} alt={alt} loading="lazy" />
+          <ImageGrid.Image
+            src={src}
+            alt={alt}
+            loading="lazy"
+            onLoad={({ currentTarget: shown }) => {
+              if (shown.naturalHeight > TALL * shown.naturalWidth) {
+                setTall(true);
+              }
+            }}
+          />
         </ImageGrid.Item>
       ))}
     </ImageGrid.Root>
@@ -90,9 +108,15 @@ export function Pictures({ shots }: { shots: ReadonlyArray<Shot> }) {
 }
 
 /** Pictures the agent looked at while it worked: one low row, however many there are. */
-export function PictureStrip({ shots }: { shots: ReadonlyArray<Shot> }) {
+export function PictureStrip({
+  shots,
+  tall = false,
+}: {
+  shots: ReadonlyArray<Shot>;
+  tall?: boolean;
+}) {
   return shots.length === 0 ? null : (
-    <div className="strip">
+    <div className="strip" data-tall={tall ? "" : undefined}>
       {shots.map(({ src, alt }) => (
         <button key={src} type="button" aria-haspopup="dialog" onClick={open}>
           <img src={src} alt={alt} loading="lazy" />

@@ -1,3 +1,4 @@
+import { dictate, liveCall } from "./voice";
 import { profileName } from "./chrome-profile";
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
@@ -53,6 +54,7 @@ import type { AgentAccess } from "./sharing";
 import { isDraftKey, parseDraft } from "./drafts";
 import type { SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
+import { isLivePage, livePageAnswer } from "./live-page";
 import { webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 
@@ -232,6 +234,23 @@ async function answerApi(
   const control = controlForOwner(owner, env.OWNER);
   const directory = getDirectory();
   try {
+    if (url.pathname === "/voice/call" && request.method === "POST") {
+      const offer = await readOptionalJsonObject(request);
+      return await liveCall(offer["sdp"], () => control.renewedSecret(owner, "openai-codex"));
+    }
+    if (url.pathname === "/voice/transcribe" && request.method === "POST") {
+      const ai = env.AI;
+      if (ai === undefined) {
+        return json({ error: "Dictation needs Workers AI, unavailable on this copy." }, 503);
+      }
+      return await dictate(request, async (audio) => {
+        const result = await ai.run("@cf/openai/whisper-large-v3-turbo", {
+          audio,
+          vad_filter: true,
+        });
+        return result.text;
+      });
+    }
     if (parts[0] === "whoami" && request.method === "GET" && parts.length === 1) {
       const user = await directory.user(owner);
       return json({
@@ -679,6 +698,12 @@ async function answerApi(
             : await reached.control.agentFile(reached.record.owner, reached.record.id, fileId);
         if (meta === undefined) {
           return json({ error: "no such file" }, 404);
+        }
+        if (url.searchParams.get("as") === "page" && isLivePage(meta.contentType)) {
+          const page = await env.FILES.get(meta.r2Key);
+          return page === null
+            ? json({ error: "file missing from storage" }, 404)
+            : livePageAnswer(await page.text());
         }
         const part = partOf(request.headers.get("range"), meta.size);
         if (part === "none") {

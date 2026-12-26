@@ -26,6 +26,8 @@ import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { int, obj } from "@earendil-works/pi-schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  uncompressed,
+  storedBlock,
   expandBody,
   fitImages,
   imageBytes,
@@ -37,7 +39,8 @@ import {
   withStoredImages,
 } from "../src/images.ts";
 import type { ImageStore } from "../src/images.ts";
-import { modelProviders } from "../src/models.ts";
+import { audioBlock } from "../src/audio";
+import { modelProviders, providerWithModes } from "../src/models.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 
 const IMAGE_SIZE = 1_200_000;
@@ -244,6 +247,110 @@ describe("providerWithImages", () => {
 });
 
 describe("a ChatGPT subscription's requests, which its client compresses", () => {
+  it("streams a voice upload and read_audio result as audio on Astra only, even in fast mode", async () => {
+    vi.stubGlobal(
+      "FixedLengthStream",
+      class extends TransformStream {
+        constructor() {
+          super();
+        }
+      },
+    );
+    const codex = modelProviders().find((p) => p.id === "openai-codex");
+    const astra = codex?.getModels().find((m) => m.id === "gpt-6.3-astra");
+    const other = codex?.getModels().find((m) => m.id === "gpt-6.2-astra");
+    if (!codex || !astra || !other) {
+      throw new Error("missing models");
+    }
+    const store = new MapStore();
+    const models = createModels({ credentials: chatGptSignIn() });
+    models.setProvider(
+      providerWithImages(
+        providerWithModes(codex, async () => ({
+          provider: codex.id,
+          modelId: astra.id,
+          speed: "fast",
+        })),
+        store,
+      ),
+    );
+    const wav = Buffer.alloc(32_044);
+    wav.write("RIFF");
+    wav.writeUInt32LE(wav.length - 8, 4);
+    wav.write("WAVEfmt ", 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(16_000, 24);
+    wav.writeUInt32LE(32_000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write("data", 36);
+    wav.writeUInt32LE(32_000, 40);
+    expect(audioBlock(wav.subarray(0, 44), "audio/wav")).toMatch(/Invalid/);
+    const voice = audioBlock(wav, "audio/wav");
+    if (typeof voice === "string") {
+      throw new Error(voice);
+    }
+    const upload = storedBlock(voice, store);
+    const clip = storedBlock({ type: "image", mimeType: "audio/mp4", data: "AAAA" }, store);
+    const messages: Array<Message> = [
+      { role: "user", content: [{ type: "text", text: "Listen." }, upload], timestamp: 0 },
+      fauxAssistantMessage(fauxToolCall("read_audio", { path: "clip.m4a" }, { id: "call1" }), {
+        stopReason: "toolUse",
+      }),
+      {
+        role: "toolResult",
+        toolName: "read_audio",
+        toolCallId: "call1",
+        timestamp: 0,
+        isError: false,
+        content: [clip],
+      },
+    ];
+    const sent: Array<string> = [];
+    try {
+      for (const model of [astra, other]) {
+        await models.completeSimple(
+          model,
+          { messages },
+          {
+            sessionId: "session",
+            maxRetries: 0,
+            fetch: async (input, init) => {
+              const request = new Request(input, {
+                ...uncompressed(init),
+                duplex: "half",
+              } as RequestInit);
+              sent.push(await request.text());
+              return new Response("{}", { status: 400 });
+            },
+          },
+        );
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(JSON.parse(sent[0] ?? "null")).toMatchObject({
+      service_tier: "priority",
+      input: expect.arrayContaining([
+        expect.objectContaining({
+          role: "user",
+          content: [
+            { type: "input_text", text: "Listen." },
+            { type: "input_audio", audio_url: `data:audio/wav;base64,${voice.data}` },
+          ],
+        }),
+        expect.objectContaining({
+          type: "function_call_output",
+          output: [{ type: "input_audio", audio_url: "data:audio/mp4;base64,AAAA" }],
+        }),
+      ]),
+    });
+    expect(sent[1]).toContain("Audio omitted");
+    expect(sent.join("")).not.toMatch(/stored:|input_image/);
+  });
+
   it("carry stored images too", async () => {
     vi.stubGlobal(
       "FixedLengthStream",

@@ -129,6 +129,10 @@ const ofRepo = (repo: string | undefined) =>
 export const fileUrl = (id: string, agent?: string) =>
   `/api/files/${id}${agent === undefined ? "" : `?agent=${agent}`}`;
 
+/** Where a web page an agent sent runs, for a frame (`src/live-page.ts`). */
+export const livePageUrl = (id: string, agent?: string) =>
+  `/api/files/${id}?as=page${agent === undefined ? "" : `&agent=${agent}`}`;
+
 /** Signs the browser in to a portal, for a tab of its own. */
 export const portalUrl = (agent: string, port: number) => `/portal/${agent}/${port}`;
 
@@ -136,6 +140,19 @@ export const imageUrl = (agent: string, entry: number, index: number) =>
   `/api/agents/${agent}/entries/${entry}/images/${index}`;
 
 export const api = {
+  transcribe: async (file: File, signal: AbortSignal): Promise<string> => {
+    const result = await call("/voice/transcribe", { method: "POST", body: file, signal });
+    return result.text();
+  },
+  voiceAnswer: async (sdp: string, signal: AbortSignal): Promise<string> => {
+    const response = await call("/voice/call", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sdp }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(PROVIDER_TIMEOUT_MS)]),
+    });
+    return response.text();
+  },
   startDesktop: async (id: string): Promise<void> => {
     await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
   },

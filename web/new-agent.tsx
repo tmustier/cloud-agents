@@ -142,6 +142,7 @@ export function NewAgent({
       </div>
       <MessageBox
         draft="new"
+        model={choice?.model}
         placeholder="Describe a task"
         focused
         actionsRef={actions}

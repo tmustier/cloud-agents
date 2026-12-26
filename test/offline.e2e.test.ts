@@ -13,6 +13,7 @@ import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
+import { wav } from "../web/record.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 import { openInChrome } from "./chrome.ts";
 import { offlineServers } from "./offline-servers.ts";
@@ -271,6 +272,45 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/messages`, { text: "Come back" });
     await says(id, "assistant", "You said: Come back");
     expect(await listed()).toContain(id);
+  });
+
+  it("keeps only successful papercuts with their session metadata after archiving", async () => {
+    const id = await start(
+      [
+        '/papercut {"note":"   ","surface":"gh"}',
+        '/papercut {"note":"A test api_key=not-a-real-key was printed.","surface":"logs"}',
+        '/papercut {"note":"Cannot find this setting.","surface":"mail","context":"user@example.org"}',
+        '/papercut {"note":"  Had to reopen the list to see the new label.  ","surface":"gh pr list","context":"Reviewing changes"}',
+      ].join("\n"),
+      { model: "anthropic/claude-opus-5-5", thinking: "low" },
+    );
+    await says(id, "assistant", "It returned: Recorded in papercuts.");
+    await vi.waitFor(() => worker.api("POST", `/agents/${id}/archive`), WAIT);
+    const query = `SELECT surface, note, context, repo, target, revision IS NOT NULL, model, thinking,
+      speed, context_tokens, context_window > 0, at > 0 FROM papercuts WHERE agent_id = '${id}'`;
+    expect(await sql(query)).toMatchObject({
+      rows: [
+        [
+          "gh pr list",
+          "Had to reopen the list to see the new label.",
+          "Reviewing changes",
+          null,
+          "sandbox",
+          1,
+          "anthropic/claude-opus-5-5",
+          "low",
+          "standard",
+          20,
+          1,
+          1,
+        ],
+      ],
+    });
+    expect(
+      await sql(
+        `SELECT is_error FROM messages WHERE agent_id = '${id}' AND tool_name = 'papercut' ORDER BY entry`,
+      ),
+    ).toMatchObject({ rows: [[1], [1], [1], [0]] });
   });
 
   it("queries every transcript as a database, archived ones too, and changes nothing", async () => {
@@ -712,6 +752,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
   });
 
+  const listing = async (id: string) => (await rows("/agents")).find((row) => row["id"] === id);
+
+  it("says in the list that a rate limit holds an agent up, and goes on once the model takes it", async () => {
+    const id = await start('Hold on\n/refuse {"times":2,"status":429}');
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({
+        status: "running",
+        retry: { at: expect.any(Number), why: "Rate limited" },
+      });
+    }, WAIT);
+    await says(id, "assistant", "You said: Hold on");
+    await vi.waitFor(async () => {
+      const row = await listing(id);
+      expect(row).toMatchObject({ status: "idle" });
+      expect(row).not.toHaveProperty("retry");
+    }, WAIT);
+  });
+
+  it("goes on with a queued message after a run that failed, and asks for its owner after the last one", async () => {
+    const id = await start('First\n/bash {"command":"sleep 3"}');
+    const send = (text: string) => worker.api("POST", `/agents/${id}/messages`, { text });
+    await send('Second\n/refuse {"times":1,"status":400}');
+    await send("Third");
+    await says(id, "assistant", "You said: Third");
+    await send('Fourth\n/refuse {"times":1,"status":400}');
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({
+        status: "failed",
+        needsYou: "failure",
+        activity: "This request is not allowed.",
+      });
+    }, WAIT);
+  });
+
   const openPage = async (path = "/") => {
     const page = await openInChrome(`${worker.url}${path}`, { width: 1280, height: 800 });
     const until = (expression: string) =>
@@ -797,6 +871,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await shows("You said: And once more");
         writeFileSync(join(PICTURES, "page-phone.png"), await page.picture());
       }
+    });
+  });
+
+  it("runs a web page the agent sent, whose reader sends what they picked in it", async () => {
+    const html = `<!doctype html><button style="height:200px" onclick="pi.onSent(() => (document.body.style.height = '500px')); pi.answer('Picked, origin ' + origin + ', cookie ' + cookieOf())">Pick</button>
+      <script>const cookieOf = () => { try { return document.cookie; } catch { return 'refused'; } };</script>`;
+    const id = await start(`/send_file ${JSON.stringify({ name: "pick.html", content: html })}`);
+    await says(id, "assistant", "Uploaded file");
+    const { page, until, press, shows, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(`document.querySelector(".live-page")?.clientHeight >= 200`);
+      expect(
+        (await page.run(`document.querySelector(".live-page").contentDocument === null`)).value,
+      ).toBe(true);
+      await page.pressAt(".live-page", 100);
+      await until(
+        `document.querySelector(".field")?.innerText.includes("Picked, origin null") === true`,
+      );
+      await press(".field .send");
+      await until(`document.querySelector(".live-page").clientHeight === 500`);
+      await shows("You said: Picked, origin null, cookie refused");
     });
   });
 
@@ -931,6 +1026,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
     });
+  });
+
+  it("delivers a voice message from the file store as native audio on Astra", async () => {
+    await worker.api(
+      "PUT",
+      "/credentials/openai-codex",
+      await chatGptSignIn().read("openai-codex"),
+    );
+    const upload = await fetch(`${worker.url}/files?name=voice.wav`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}` },
+      body: wav(new Float32Array(24_000)),
+    });
+    const file: unknown = await upload.json();
+    if (!isJsonObject(file) || typeof file["id"] !== "string") {
+      throw new Error("Upload failed");
+    }
+    const id = await start("Listen", { model: "openai-codex/gpt-6.3-astra", files: [file["id"]] });
+    await says(id, "assistant", "Native audio: 48044 bytes");
   });
 
   it("sends the selected tier and switches Persistent on and off in a Codex conversation", async () => {

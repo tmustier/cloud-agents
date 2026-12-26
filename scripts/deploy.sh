@@ -56,6 +56,8 @@ subdomain="$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
   "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
   | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).result.subdomain)')"
 export WORKER_ORIGIN="https://${CLOUD_AGENTS_WORKER:-cloud-agents}.$subdomain.workers.dev"
+WORKER_REVISION="$(git rev-parse --short=10 HEAD)"
+export WORKER_REVISION
 node scripts/check-settings.mjs
 # --force: this script is the only way the Worker is deployed, so there is no remote change to protect.
-exec npx cf deploy --force --tag "$(git rev-parse --short=10 HEAD)" --message "$(git log -1 --format=%s | cut -c1-90)" "$@"
+exec npx cf deploy --force --tag "$WORKER_REVISION" --message "$(git log -1 --format=%s | cut -c1-90)" "$@"

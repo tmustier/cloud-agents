@@ -25,7 +25,7 @@ beforeEach(() => {
   database = new DatabaseSync(":memory:");
   database.exec(`CREATE TABLE agents (id TEXT, owner TEXT, status TEXT, activity TEXT, sandbox INTEGER,
     pending_approvals INTEGER, usage_input INTEGER, usage_output INTEGER, usage_cost REAL, updated_at INTEGER,
-    archived_at INTEGER, said_through INTEGER, owed INTEGER, seen_through INTEGER, needs_answer INTEGER, replies TEXT, seen_at INTEGER)`);
+    archived_at INTEGER, said_through INTEGER, owed INTEGER, seen_through INTEGER, needs_answer INTEGER, replies TEXT, retry TEXT, seen_at INTEGER)`);
   database.exec("INSERT INTO agents (id, owner, status) VALUES ('a1', 'ada', 'idle')");
 });
 
@@ -38,6 +38,14 @@ it("keeps a step and its time when a report without a newer entry follows", () =
   expect(row()).toMatchObject({ activity: "Merged", updated_at: 900, said_through: 7 });
   writeStep(sql, "ada", "a1", "too late", 950);
   expect(row()).toMatchObject({ activity: "Merged", updated_at: 900 });
+});
+
+it("says that the model is asked again only while it waits to be", () => {
+  const retry = { at: 700, why: "Rate limited" };
+  report({ retry });
+  expect(row()).toMatchObject({ status: "running", retry: JSON.stringify(retry) });
+  report();
+  expect(row()).toMatchObject({ status: "running", retry: null });
 });
 
 it("marks as seen only what was seen, in whatever order the news arrives", () => {

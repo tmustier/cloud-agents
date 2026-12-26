@@ -201,6 +201,19 @@ describe("a sandbox's requests", () => {
     expect(request?.headers.get("authorization")).toBe("Bearer own-value");
   });
 
+  it("get the owner's read-only analytics key for Cloudflare's GraphQL only, unless they send their own", async () => {
+    const graphql = "https://api.cloudflare.com/client/v4/graphql";
+    const usual = await send(new Request(graphql, { method: "POST", body: "{}" }));
+    expect(usual.request?.headers.get("authorization")).toBe("Bearer cloudflare-analytics-value");
+    expect(control.recordEgress.mock.calls.at(-1)?.[0]).toMatchObject({
+      credential: "cloudflare-analytics",
+    });
+    const own = await send(graphql, { authorization: "Bearer mine" });
+    expect(own.request?.headers.get("authorization")).toBe("Bearer mine");
+    const elsewhere = await send("https://api.cloudflare.com/client/v4/accounts");
+    expect(elsewhere.request?.headers.get("authorization")).toBeNull();
+  });
+
   it("get the login for test copies by its placeholder only, whatever secrets there are", async () => {
     const scripts = "https://api.cloudflare.com/client/v4/accounts/a/workers/scripts";
     const authorization = "Bearer set-by-cloud-agents";

@@ -24,6 +24,7 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
+  GenerationTask,
   ToolTask,
   configure,
 } from "@earendil-works/pi-durable";
@@ -72,6 +73,7 @@ import type { Asked, Ended, Outcome, RunEnd } from "./outcome";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
 import { Portals } from "./portal-server";
+import { papercutTool } from "./papercut";
 import { portalTool } from "./portal-tool";
 import { insidePort, portalOrigin } from "./portals";
 import { projectText, repoRefusal } from "./project";
@@ -88,6 +90,7 @@ import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
 import { resolveChildAllowedDomains } from "./egress-policy";
 import {
+  storedBlock,
   imageBytes,
   imageData,
   imagesExtension,
@@ -103,9 +106,11 @@ import { secretsText } from "./secrets";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
+import { audioBlock, readAudio } from "./audio";
 import { imageBlock } from "./message-images";
-import { providerWithLimits } from "./claude-limits";
+import { claudeLimits, providerWithHeaders } from "./claude-limits";
 import type { ClaudeLimits } from "./claude-limits";
+import { ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
   DEFAULT_MODEL,
@@ -198,6 +203,8 @@ const LAST_ENTRIES = 10;
 const MAX_TOLD_INPUTS = 50;
 // agent-default (not a user rule): 2026-12-22 — how often a working Pi session proves it still works; eviction takes over a minute.
 const PI_SESSION_CHECK_MS = 15_000;
+// agent-default (not a user rule): 2026-12-26 — how often a busy agent's calls start a new chain; see ShortCallChain.
+const NEW_CALL_CHAIN_MS = 10_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
 const PI_SCRATCH = "/cloud/scratch";
 const PI_AGENTS = "/cloud/agents";
@@ -261,14 +268,19 @@ ${machineParagraph}
 
 Connectors: you can access any MCP connectors your owner has connected (such as Linear, Notion, Granola, Monaco and Superhuman). Their tools are not loaded by default: call tool_search (for example "linear issues" or "superhuman draft") to load the ones you need. In Linear, Notion and Granola you can read and make changes without asking, when the task calls for it. Monaco is read-only. In Superhuman you can read and write drafts freely; sending an email and other actions that reach people wait for your owner's approval. The call pauses until they answer, and you get their decision as the tool result. Ask only for what the task needs, and show them the exact text you want to send.
 
+When you hit a small tool, UI or workflow snag that need not interrupt the task, record it once with papercut and continue. Omit secrets, private or customer content, raw messages and command output. If unsure, skip it. Handle blockers normally instead.
+
 Other agents and files:
 - agents_list shows your owner's fleet tree (status, parent, target, sandbox, spend) without waking other agents.
 - agent_transcript reads any of your owner's agent transcripts, with times (omit id for your own); sessions_sql queries all of them as a database, for questions across agents and over time.
+- When you mention another agent to your owner, write its id (the whole id, or its first eight characters): their page shows it as that agent's name, which opens it.
 - agent_start starts a child agent (on a cloud sandbox or on a paired \`runner:<id>\`). By default it returns immediately and the child's reply arrives later as a message that wakes you; pass wait=true to park until it finishes and receive the result inline.
 - agent_send messages an existing agent (with optional steer=true or wait=true).
 - agent_stop stops an agent (pass tree=true to stop it and all of its descendants).
 - agent_archive puts finished agents away, yourself included, when your owner or your task asks for it.
-- send_file uploads a file from your execution environment or inline content to R2, returning a fileId and optionally notifying another agent. Your owner sees the file in this conversation, a picture as a picture and a recording as one to play, so send what you made and they should look at, such as a report or a picture of something new; read_file_ref reads a fileId or saves it locally.
+- send_file uploads a file from your execution environment or inline content to R2, returning a fileId and optionally notifying another agent. Your owner sees the file in this conversation, a picture as a picture, a recording as one to play and an HTML file as a live page they can use, so send what you made and they should look at, such as a report or a picture of something new; read_file_ref reads a fileId or saves it locally.
+
+Showing something to use: when a page your owner can work with says it better than text, such as decisions to make, options to compare, a list to sort or a plan to mark up, write that page for them and send it with send_file; its description says how. For one plain question, just ask it.
 
 Showing a change: when your work changes what something looks like or how it behaves on screen, such as a page, a layout, a chart or a document, show your owner how it was before and how it is now, so that they see what changed without running it: send_file takes both, with \`before\`. Do it before your last message. Take the picture of before as you start, when you can. Nobody has to ask for it; a change nobody can see needs none.
 
@@ -351,6 +363,35 @@ class AgentSyncCapability extends LifecycleCapability {
 }
 
 /**
+ * Cloudflare ends a chain of calls between Workers and Durable Objects at 16. A run goes on after the call that started
+ * it was answered, and its calls then continue the chain of whichever call reached the agent last: one from another
+ * agent's run, or its own ping. An alarm starts a new chain, so a busy agent has one often.
+ */
+class ShortCallChain extends LifecycleCapability {
+  readonly #isBusy: () => Promise<boolean>;
+
+  constructor(isBusy: () => Promise<boolean>) {
+    super("cloud-agent-call-chain");
+    this.#isBusy = isBusy;
+  }
+
+  trigger(): void {
+    void this.lifecycleServices?.jobs
+      .push({
+        id: "shorten",
+        fn: "shorten",
+        time: Date.now() + NEW_CALL_CHAIN_MS,
+        singleflight: true,
+      })
+      .catch(() => {});
+  }
+
+  async onJob(): Promise<LifecycleJobOutcome> {
+    return (await this.#isBusy()) ? { rescheduleAt: Date.now() + NEW_CALL_CHAIN_MS } : undefined;
+  }
+}
+
+/**
  * One durable cloud agent backed by SQLite storage, PiHarness, a per-agent container sandbox, and stateless Egress
  * proxies for GitHub and MCP connectors.
  */
@@ -360,6 +401,7 @@ export class Agent extends DurableObject<Env> {
   readonly connectors: ConnectorProxyPool;
   readonly harness: PiHarness;
   readonly sync: AgentSyncCapability;
+  readonly callChain: ShortCallChain;
   readonly schedules: Schedules;
   readonly portals: Portals;
   readonly lifecycle: Lifecycle<Env>;
@@ -375,6 +417,7 @@ export class Agent extends DurableObject<Env> {
   readonly #watchdog: Watchdog<TaskId>;
   #runnerTarget: RunnerTarget | undefined;
   #limits: ClaudeLimits | undefined;
+  readonly #retries: ModelRetries;
   #networkChange = Promise.resolve();
 
   constructor(
@@ -387,6 +430,7 @@ export class Agent extends DurableObject<Env> {
     if (container === undefined) {
       throw new Error("Agent Durable Object requires a bound container");
     }
+    this.#retries = new ModelRetries(ctx.storage.kv);
     this.sandbox = new Sandbox({
       container,
       profile: {
@@ -496,6 +540,7 @@ export class Agent extends DurableObject<Env> {
       await this.#indexSaid();
       return again ?? ((await this.#piSessionWorks()) ? PI_SESSION_CHECK_MS : undefined);
     });
+    this.callChain = new ShortCallChain(async () => (await this.#live()).live?.run !== undefined);
     this.harness = new PiHarness({
       harness: async ({ storage, context, instrument }) => {
         this.#submissions = storage;
@@ -590,6 +635,11 @@ export class Agent extends DurableObject<Env> {
               ),
             ],
             hooks: [
+              hook(GenerationTask, {
+                afterResponse: (message, { taskId }) => {
+                  this.#retries.answered(String(taskId), message, Date.now());
+                },
+              }),
               hook(ToolTask, {
                 beforeTool: async (call) => {
                   const args = isJsonObject(call.arguments) ? call.arguments : {};
@@ -612,6 +662,8 @@ export class Agent extends DurableObject<Env> {
             tools: [
               stepTool(steps),
               ...this.#agentTools(agentId),
+              papercutTool(target.kind),
+              readAudio((path, ctx) => this.#fileAt(path, ctx)),
               ...(env.PORTAL_DOMAIN !== "" && target.kind === "sandbox"
                 ? [portalTool(this.portals)]
                 : []),
@@ -629,13 +681,15 @@ export class Agent extends DurableObject<Env> {
         this.#models.setProvider(this.#antigravityProvider(images));
         for (const provider of modelProviders()) {
           this.#models.setProvider(
-            providerWithLimits(
+            providerWithHeaders(
               providerWithImages(
                 providerWithoutSteps(providerWithModes(provider, selected)),
                 images,
               ),
-              (limits) => {
-                this.#limits = limits;
+              (response) => {
+                const now = Date.now();
+                this.#retries.heard(response, now);
+                this.#limits = claudeLimits(response.headers, now) ?? this.#limits;
               },
             ),
           );
@@ -644,10 +698,10 @@ export class Agent extends DurableObject<Env> {
           models: this.#models,
           registry: this.registry,
           env: () => this.#executionEnv(),
-          settings: {
-            // agent-default (not a user rule): 2026-12-08 — retries before a run gives up on the model.
-            retry: { enabled: true, maxRetries: 5, baseDelayMs: 2000 },
-          },
+          settings: () => ({
+            retry: this.#retries.policy(Date.now()),
+            afterFailedRun: "continue",
+          }),
         });
         const baseOnWake = instrumented.onWake;
         const pi = await Harness.open(
@@ -739,6 +793,7 @@ export class Agent extends DurableObject<Env> {
     this.lifecycle = Lifecycle.install(this)
       .use(this.harness)
       .use(this.sync)
+      .use(this.callChain)
       .use(this.schedules)
       .use(portalJobs);
     void ctx.blockConcurrencyWhile(async () => {
@@ -1753,7 +1808,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "send_file",
         description:
-          "Upload a file from your sandbox (`path`) or inline UTF-8 text (`content`) to R2, returning a durable fileId. Your owner sees it in this conversation, a picture as a picture and a recording as one to play. To show a change they can see, send how it is now with `before`, the same thing from before your change, and say in `note` what the two show: they appear next to each other under that line. Optionally deliver a notification with the fileId to another agent (`toAgent`).",
+          "Upload a file from your sandbox (`path`) or inline UTF-8 text (`content`) to R2, returning a durable fileId. Your owner sees it in this conversation, a picture as a picture, a recording as one to play and an .html file as a live page inside the conversation. Such a page is one file with its styles, scripts and data in it (pictures as data: URIs): it reaches no network, storage or other page. Make it for a phone about 360px wide first; it is as tall as its body, so no 100vh and no scrolling of its own. `pi.answer(text, state)` puts text in your owner's message box, replacing the page's last answer there; they add to it and send it themselves, and you get it as their message, so write text that makes sense alone. An empty text takes it out. `pi.onRestore((state) => …)` gives you back the last state when the page loads again, or undefined when they removed the answer; `pi.onSent(() => …)` says it went. For the conversation's own look in light and dark, use the CSS variables --text, --quiet, --canvas, --surface, --fill, --line, --accent, --on-accent, --accent-text, --warning, --positive and --negative. `pi` and these variables exist only in the conversation, so write `globalThis.pi?.answer(…)` and try the page in Chrome before you send it. To show a change they can see, send how it is now with `before`, the same thing from before your change, and say in `note` what the two show: they appear next to each other under that line. Optionally deliver a notification with the fileId to another agent (`toAgent`).",
         parameters: {
           type: "object",
           properties: {
@@ -2223,9 +2278,8 @@ export class Agent extends DurableObject<Env> {
     this.ctx.waitUntil(this.#controlFor(owner).noteAsked(owner, this.#selfId()));
   }
 
-  /** A person's pictures go to the model with their message; it reads any other file when it wants to. */
   async #inputOf(envelope: MessageEnvelope): Promise<UserMessage["content"]> {
-    const text = formatDeliveredMessage(envelope);
+    let text = formatDeliveredMessage(envelope);
     if (envelope.source !== "user" || envelope.files === undefined) {
       return text;
     }
@@ -2233,6 +2287,22 @@ export class Agent extends DurableObject<Env> {
     const images: Array<ImageContent> = [];
     for (const { id } of envelope.files) {
       const file = await control.getFile(envelope.owner, id);
+      if (
+        file !== undefined &&
+        (/^audio\/(?:x-)?wav(?:;|$)/i.test(file.contentType) || /\.wav$/i.test(file.name))
+      ) {
+        const bytes = await this.env.FILES.get(file.r2Key);
+        const block =
+          bytes === null
+            ? "Missing WAV file."
+            : audioBlock(new Uint8Array(await bytes.arrayBuffer()), "audio/wav");
+        if (typeof block === "string") {
+          text += `\n${file.name}: ${block}`;
+        } else {
+          images.push(storedBlock(block, new SqlImageStore(this.ctx.storage)));
+        }
+        continue;
+      }
       const image =
         file === undefined
           ? undefined
@@ -3236,12 +3306,13 @@ export class Agent extends DurableObject<Env> {
       stopped,
       failure,
       aborted: ending?.reason === "aborted",
+      retry: live?.generation?.retry,
       models,
     };
   }
 
   async #report(record: AgentRecord): Promise<void> {
-    const { busy, stopped, failure, models } = await this.#state();
+    const { busy, stopped, failure, retry, models } = await this.#state();
     const usage = sumUsage(models);
     const said = await this.#lastSaid();
     const { kv } = this.ctx.storage;
@@ -3277,6 +3348,9 @@ export class Agent extends DurableObject<Env> {
     if (failure !== undefined) {
       report.activity = whyFailed(failure);
     }
+    if (retry !== undefined) {
+      report.retry = { at: retry.at, why: whyRetrying(retry.error) };
+    }
     if (this.#limits !== undefined) {
       report.limits = this.#limits;
     }
@@ -3301,6 +3375,9 @@ export class Agent extends DurableObject<Env> {
     const { busy, stopped, failure, aborted } = await this.#state();
     if (!busy && openTurn !== undefined && openTurn === this.#antigravity.openTurn) {
       await this.#antigravity.stopTurn();
+    }
+    if (busy) {
+      this.callChain.trigger();
     }
     if (busy && this.ctx.storage.kv.get("asked") === undefined) {
       this.#runAsked("", record.parentId === undefined);

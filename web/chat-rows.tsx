@@ -1,9 +1,11 @@
+import { withSpokenQuote } from "./voice-call.ts";
+import { ReadAloud } from "./read-aloud.tsx";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
-import { imageLinks, Markdown } from "@earendil-works/elanor-markdown/react";
+import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
-import { createContext, memo, useContext, useState } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
@@ -25,13 +27,16 @@ import { watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
 import { AgentLink } from "./agent-link.tsx";
+import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, Marks, NodeSign } from "./agent-list.tsx";
 import { BeforeAfter } from "./before-after.tsx";
-import { fileUrl, imageUrl } from "./api.ts";
+import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { useAction } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
+import { isLivePage } from "../src/live-page.ts";
+import { LivePage } from "./live-page.tsx";
 import { Pictures, PictureStrip, Recording } from "./pictures.tsx";
 import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
@@ -92,6 +97,7 @@ export const ChatRow = memo(function ChatRow({
           {row.at !== undefined && (
             <div className="acts">
               <CopyButton value={row.text} aria-label="Copy answer" hierarchy="tertiary" />
+              <ReadAloud text={row.text} />
               <IconButton
                 density="compact"
                 hierarchy="tertiary"
@@ -157,21 +163,55 @@ export const ChatRow = memo(function ChatRow({
         </Fold>
       );
     default:
-      return <p className="failed">{errorText(row.text)}</p>;
+      return <ErrorRow row={row} going={going} />;
   }
 });
 
-/** What a provider said went wrong, without the JSON around it. */
-function errorText(text: string): string {
-  const said = /"message":\s*("(?:[^"\\]|\\.)*")/.exec(text)?.[1];
-  if (said === undefined) {
-    return text;
-  }
-  try {
-    return String(JSON.parse(said));
-  } catch {
-    return text;
-  }
+/** Red once the run ended with it; the agent goes on by itself otherwise. */
+function ErrorRow({ row, going }: { row: Extract<Row, { kind: "error" }>; going: boolean }) {
+  const { from, to, times } = row;
+  const isOver = row.passed || !going;
+  const span =
+    isOver && from !== undefined && to !== undefined ? ` over ${spanWords(to - from)}` : "";
+  return (
+    <p className={row.passed ? "quiet" : going ? "retrying" : "failed"}>
+      {row.text}
+      {times > 1 && (
+        <span className="tries">
+          Tried {times} times
+          {span}
+          {row.passed && ", then went on"}
+          {!isOver && from !== undefined && (
+            <>
+              {" since "}
+              <Clock at={from} />
+            </>
+          )}
+        </span>
+      )}
+    </p>
+  );
+}
+
+/** What stands instead of "Working…" while the agent waits to ask its model again. */
+export function Retrying({
+  retry,
+}: {
+  retry: { at: number; why: string | undefined } | undefined;
+}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const left = (retry?.at ?? 0) - now;
+  return (
+    <p className="quiet retry">
+      <MarkSign mark="retrying" />
+      {retry?.why !== undefined && `${retry.why} `}
+      {left < 1000 ? "Trying again…" : `Trying again in ${spanWords(left)}`}
+    </p>
+  );
 }
 
 function workedFor(turn: Turn): string {
@@ -227,20 +267,22 @@ const shotOf = (agent: string, { entry, index }: Picture): Shot => ({
 
 function MadeRow({ agent, made }: { agent: string; made: Made }) {
   const urlOf = useFileUrl(agent);
+  const shared = useSharedAgent(agent);
+  const pages = made.files.filter((file) => isLivePage(file.contentType));
   return (
     <div className="made">
       {made.changes.map((change) => (
         <BeforeAfter key={change.after.id} change={change} urlOf={urlOf} />
       ))}
       <PictureStrip shots={made.pictures.map((picture) => shotOf(agent, picture))} />
-      <Files agent={agent} files={made.files} />
+      <Files agent={agent} files={made.files.filter((file) => !pages.includes(file))} />
+      {pages.map((page) => (
+        <LivePage key={page.id} id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />
+      ))}
       <StartedAgents parent={agent} started={made.agents} />
     </div>
   );
 }
-
-/** Every agent, for rows that show another agent's name and state. */
-export const AgentsContext = createContext<ReadonlyArray<AgentRow>>([]);
 
 /** Every agent with those it started, by id. */
 export function nodesOf(agents: ReadonlyArray<AgentRow>): Map<string, AgentNode> {
@@ -286,6 +328,7 @@ const FIRST: ReadonlyArray<Mark> = [
   "needsYou",
   "failed",
   "working",
+  "retrying",
   "waiting",
   "unread",
   "done",
@@ -378,7 +421,7 @@ export function Said({
     >
       {note !== undefined && <span className="quiet">{note}</span>}
       {children}
-      {quotesOf(text).map(({ quoted, words }, index) =>
+      {quotesOf(withSpokenQuote(text)).map(({ quoted, words }, index) =>
         quoted ? <blockquote key={index}>{words}</blockquote> : <p key={index}>{words}</p>,
       )}
       {at !== undefined && (
@@ -450,8 +493,14 @@ function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "mes
 
 /** Where the files in `agent`'s conversation are read: by way of the agent when it is another member's. */
 function useFileUrl(agent: string): (file: TimelineFile) => string {
+  const shared = useSharedAgent(agent);
+  return (file) => fileUrl(file.id, shared);
+}
+
+/** `agent` when it is another member's, through whom its files are read. */
+function useSharedAgent(agent: string): string | undefined {
   const isShared = useContext(AgentsContext).find((one) => one.id === agent)?.access !== undefined;
-  return (file) => fileUrl(file.id, isShared ? agent : undefined);
+  return isShared ? agent : undefined;
 }
 
 function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {
@@ -487,9 +536,11 @@ function size(bytes: number): string {
 }
 
 function Answer({ text, writing }: { text: string; writing: boolean }) {
+  const agents = useContext(AgentsContext);
+  const linked = useMemo(() => linkAgents(text, agents), [text, agents]);
   return (
     <div className="answer" data-text-context="prose">
-      <Markdown breaks text={text} writing={writing} components={imageLinks} />
+      <Markdown breaks text={linked} writing={writing} components={answerComponents} />
     </div>
   );
 }

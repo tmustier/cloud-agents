@@ -13,7 +13,7 @@ export type AgentGroup = {
 };
 
 /** What a family's row says of it before anything else; the first that holds. */
-export type Mark = "needsYou" | "failed" | "working" | "unread" | "waiting" | "done" | "none";
+export type Mark = "needsYou" | "failed" | "working" | "retrying" | "unread" | "waiting" | "done" | "none";
 
 // The owner's number: "maybe try 3 days".
 const QUIET_MS = 3 * 24 * 3_600_000;
@@ -55,7 +55,7 @@ export function groupsOf(agents: readonly AgentRow[], now: number, held?: Held):
 	];
 }
 
-const PLACES: readonly (readonly Mark[])[] = [["needsYou", "failed"], ["unread"], ["working", "waiting"]];
+const PLACES: readonly (readonly Mark[])[] = [["needsYou", "failed"], ["unread"], ["working", "retrying", "waiting"]];
 
 /** An agent on screen and the place it had when it was opened, so that reading it doesn't move it away. */
 export type Held = { readonly id: string; readonly place: number };
@@ -96,7 +96,8 @@ export function signOf(node: AgentNode): Mark {
 	const family = familyOf(node);
 	if (family.some(({ needsYou }) => needsYou === "question" || needsYou === "approval")) return "needsYou";
 	if (family.some(({ needsYou }) => needsYou === "failure")) return "failed";
-	if (family.some(({ status }) => status === "running")) return "working";
+	const running = family.filter(({ status }) => status === "running");
+	if (running.length > 0) return running.some(({ retry }) => retry !== undefined) ? "retrying" : "working";
 	if (family.some(({ unread }) => unread === true)) return "unread";
 	if (isAwaiting(node)) return "waiting";
 	const wakes = family.some(({ watches = [], schedules = [] }) => watches.length + schedules.length > 0);

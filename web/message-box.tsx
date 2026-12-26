@@ -2,6 +2,7 @@ import { Chip, Composer } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
+import { CheckCircleIcon } from "@earendil-works/elanor-icons-react/check-circle";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import {
@@ -10,6 +11,7 @@ import {
   holdDraft,
   keepWhileSent,
   newerDraft,
+  needsAudioModel,
   storeDraft,
   storedDraft,
   toSend,
@@ -18,9 +20,11 @@ import {
 import type { Message, MessageChip, Written } from "./draft.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";
 import { Suggestions } from "./suggestions.tsx";
 import type { Command } from "./suggestions.tsx";
+import { useVoice } from "./voice.tsx";
 import { upload } from "./uploads.ts";
 
 const touch = window.matchMedia("(pointer: coarse)");
@@ -35,6 +39,8 @@ export type Sent = Written & { key: string };
 /** Keeps what is written until `send` succeeded; a second try carries the same `key`. */
 export function MessageBox({
   draft,
+  model,
+  onTask,
   placeholder,
   send,
   onStop,
@@ -45,8 +51,11 @@ export function MessageBox({
   files: listFiles,
   commands = NO_COMMANDS,
   uploadTo,
+  answers,
 }: {
   draft: string;
+  model: string | undefined;
+  onTask?: (text: string, reply: (answer: string) => void) => Promise<void>;
   placeholder: string;
   send: (message: Sent) => Promise<void>;
   /** Resolves to messages the stop dropped, to write in the box again. */
@@ -62,6 +71,8 @@ export function MessageBox({
   commands?: ReadonlyArray<Command>;
   /** Another member's agent, whose owner keeps what is attached. */
   uploadTo?: string | undefined;
+  /** What is picked in the chat's live pages goes in the box. */
+  answers?: LiveAnswers;
 }) {
   const [message, setMessage] = useState<Message>(() => storedDraft(draft));
   const { pending, problem, run } = useAction();
@@ -78,6 +89,15 @@ export function MessageBox({
   const ways = useRef(new Map<string, AbortController>());
   useEffect(() => storeDraft(draft, message), [draft, message]);
   const isTouched = useRef(false);
+  useEffect(
+    () =>
+      answers?.attach((change) => {
+        isTouched.current = true;
+        setMessage(change);
+      }),
+    [answers],
+  );
+  useEffect(() => answers?.update(message), [answers, message]);
   useEffect(() => {
     let isCurrent = true;
     newerDraft(draft).then(
@@ -118,6 +138,9 @@ export function MessageBox({
       );
     } catch (error) {
       if (!way.signal.aborted) {
+        if (chip.kind === "file" && chip.voice) {
+          voice.recover(file);
+        }
         setFailed({ ...problemOf(error), text: `${file.name}: ${problemOf(error).text}` });
         setMessage((now) => now.filter((part) => typeof part === "string" || part.id !== chip.id));
       }
@@ -127,7 +150,27 @@ export function MessageBox({
   };
 
   const { text, files } = toSend(message);
-  const waiting = uploading(message);
+  const voice = useVoice({
+    model,
+    pending: pending || uploading(message),
+    task: onTask,
+    report: setFailed,
+    insert: (result) => {
+      const chip =
+        typeof result === "string"
+          ? result
+          : { kind: "file" as const, voice: true, id: crypto.randomUUID(), label: result.name };
+      if (!actionsRef.current?.insert(chip, { space: true })) {
+        throw new Error("Couldn’t insert recording.");
+      }
+      if (typeof chip !== "string" && typeof result !== "string") {
+        void attach(chip, result);
+      }
+      actionsRef.current?.focus();
+    },
+  });
+  const mismatch = needsAudioModel(message, model);
+  const waiting = uploading(message) || voice.recording || mismatch;
   const submit = async () => {
     if (text === "" || waiting) {
       return;
@@ -154,6 +197,7 @@ export function MessageBox({
     }
     const written = message;
     const settle = keepWhileSent(draft, written);
+    answers?.sent(written);
     setMessage([]);
     setFailed(undefined);
     setJustSent(true);
@@ -205,11 +249,21 @@ export function MessageBox({
       <Composer.Panel className="box">
         <Composer.Header>
           <Notice problem={problem ?? failed} />
+          {mismatch && (
+            <Notice
+              problem={{
+                text: "Switch to GPT-6.3 Astra to send this recording, or remove it to send just the text.",
+                signedOut: false,
+              }}
+            />
+          )}
+          {voice.header}
         </Composer.Header>
         <Composer.InputGroup className="field">
           <Suggestions listFiles={listFiles} commands={commands} actionsRef={actionsRef} />
           <Composer.Attach multiple />
           <Composer.Prompt aria-label={placeholder} placeholder={placeholder} maxRows={12} />
+          {voice.buttons}
           {onStop !== undefined && message.length === 0 && !hasJustSent ? (
             <Composer.Stop
               key="stop"
@@ -236,6 +290,13 @@ export function MessageBox({
   );
 }
 
+const CHIP_ICONS = {
+  file: <AttachFileIcon />,
+  path: <AttachFileIcon />,
+  comment: <AddCommentIcon />,
+  answer: <CheckCircleIcon />,
+};
+
 function MessageChipView({ chip }: { chip: MessageChip }) {
   if (chip.kind === "quote") {
     return (
@@ -246,7 +307,7 @@ function MessageChipView({ chip }: { chip: MessageChip }) {
   }
   return (
     <Chip.Root variant="soft" density="compact">
-      <Chip.Icon>{chip.kind === "comment" ? <AddCommentIcon /> : <AttachFileIcon />}</Chip.Icon>
+      <Chip.Icon>{CHIP_ICONS[chip.kind]}</Chip.Icon>
       <Chip.Label>{chip.label}</Chip.Label>
       {chip.kind === "file" && chip.file === undefined && (
         <Chip.Progress value={null} aria-label={`Uploading ${chip.label}`} />

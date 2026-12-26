@@ -1,4 +1,4 @@
-import type { Api, Provider } from "@earendil-works/pi-ai";
+import type { Api, Provider, ProviderResponse } from "@earendil-works/pi-ai";
 
 export type LimitWindow = {
   hours: number;
@@ -44,10 +44,10 @@ export function limitsLeft(
   return limits === undefined || windows.length === 0 ? undefined : { at: limits.at, windows };
 }
 
-/** `provider`, telling what its answers say of the limits. */
-export function providerWithLimits<TApi extends Api>(
+/** `provider`, telling what the headers of its answers say, refusals among them. */
+export function providerWithHeaders<TApi extends Api>(
   provider: Provider<TApi>,
-  tell: (limits: ClaudeLimits) => void,
+  tell: (response: ProviderResponse) => void,
 ): Provider<TApi> {
   return {
     ...provider,
@@ -55,10 +55,7 @@ export function providerWithLimits<TApi extends Api>(
       provider.streamSimple(model, context, {
         ...options,
         onResponse: async (response, of) => {
-          const limits = claudeLimits(response.headers, Date.now());
-          if (limits !== undefined) {
-            tell(limits);
-          }
+          tell(response);
           await options?.onResponse?.(response, of);
         },
       }),

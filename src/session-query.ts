@@ -56,5 +56,6 @@ export const SESSIONS_SCHEMA = `Tables (times are Unix milliseconds; datetime(at
 - agents(agent_id, name, task, model, status, parent_id, project, repo, created_at, updated_at, archived_at, cost)
 - messages(agent_id, entry, seq, kind, at, role 'user'|'assistant'|'tool_result', source, author, model, text, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, stop_reason, error, tool_call_id, tool_name, is_error, duration_ms). A user message's source says who sent it: user, agent, child_result, schedule, webhook and others. An assistant row's duration_ms is how long the model took, a tool_result's how long the tool ran.
 - tool_calls(agent_id, entry, call_id, name, arguments JSON, at); join messages on tool_call_id = call_id for the result.
+- papercuts(agent_id, entry, call_id, at, surface, note, context, repo, target, revision, model, thinking, speed, context_tokens, context_window): small snags agents observed. Entry is the tool result, revision the Worker build.
 - turns (a view): one row per message an agent received, until the next one: agent_id, first_entry, next_entry, source, author, started_at, ended_at, seconds, model_calls, tool_results, cost.
 Texts longer than 100,000 characters are cut.`;

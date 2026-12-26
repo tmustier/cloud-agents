@@ -7,7 +7,13 @@ import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import { ancestorsOf, canArchive } from "../clients/pi-roam/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { rowsOf, withoutEnvelope, withTurns, writtenBy } from "../clients/pi-roam/chat-model.ts";
+import {
+  errorText,
+  rowsOf,
+  withoutEnvelope,
+  withTurns,
+  writtenBy,
+} from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { ArchiveButton } from "./archive-button.tsx";
 import { api } from "./api.ts";
@@ -15,8 +21,11 @@ import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { Changes, ChangesStat, useChanges } from "./changes.tsx";
-import { AgentsContext, Below, ChatRow, NodesContext, nodesOf, Said } from "./chat-rows.tsx";
+import { AgentsContext } from "./agent-mentions.tsx";
+import { Below, ChatRow, NodesContext, nodesOf, Retrying, Said } from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
+import { LiveAnswers } from "./live-answers.ts";
+import { LiveAnswersContext } from "./live-page.tsx";
 import type { LineComment } from "./line-comment.ts";
 import { Desktop } from "./desktop.tsx";
 import {
@@ -118,6 +127,27 @@ export function Chat({
   const atEnd = useRef(target === undefined);
   const end = useRef<HTMLDivElement>(null);
   const newest = settledEntry(known, live, !fresh);
+  const delegated = useRef<{ text: string; since: number; reply: (answer: string) => void }>(
+    undefined,
+  );
+  useEffect(() => {
+    const task = delegated.current;
+    if (!task || newest === undefined || newest <= task.since) {
+      return;
+    }
+    const question = said.findLast((row) => row.kind === "message");
+    const answer = said.at(-1);
+    if (
+      question?.kind === "message" &&
+      question.entry > task.since &&
+      question.text === task.text &&
+      answer?.kind === "answer" &&
+      !answer.writing
+    ) {
+      delegated.current = undefined;
+      task.reply(answer.text);
+    }
+  }, [newest, said]);
   const [arrived, setArrived] = useState<string>();
   const isJumping = target !== undefined && target !== arrived;
   const read = useEndSeen(end, isJumping ? undefined : newest) ? newest : undefined;
@@ -252,6 +282,7 @@ export function Chat({
     );
   }, []);
 
+  const [answers] = useState(() => new LiveAnswers());
   const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
   const mayArchive = !archived && !busy && canArchive(agents, id);
@@ -367,6 +398,7 @@ export function Chat({
       : awaitedBy(agent);
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
+  const isRetrying = busy && (live?.retry !== undefined || lastKind === "error");
   return (
     <div
       className="agent"
@@ -453,22 +485,24 @@ export function Chat({
               </button>
             )}
             {live === undefined && problem === undefined && <p className="quiet">Loading…</p>}
-            <AgentsContext value={agents}>
-              <NodesContext value={nodes}>
-                {rows.map((row, index) => (
-                  <ChatRow
-                    key={row.key}
-                    row={row}
-                    agent={id}
-                    reader={reader}
-                    onQuote={quote}
-                    going={busy && index === newestRow}
-                    whole={whole}
-                    target={target}
-                  />
-                ))}
-              </NodesContext>
-            </AgentsContext>
+            <LiveAnswersContext value={access === "view" ? undefined : answers}>
+              <AgentsContext value={agents}>
+                <NodesContext value={nodes}>
+                  {rows.map((row, index) => (
+                    <ChatRow
+                      key={row.key}
+                      row={row}
+                      agent={id}
+                      reader={reader}
+                      onQuote={quote}
+                      going={busy && index === newestRow}
+                      whole={whole}
+                      target={target}
+                    />
+                  ))}
+                </NodesContext>
+              </AgentsContext>
+            </LiveAnswersContext>
             <ApprovalCards approvals={asked} />
             {live?.queued.map((message) => (
               <Said
@@ -480,14 +514,21 @@ export function Chat({
             {onTheirWay.map((one) => (
               <Said key={`sending-${one.key}`} text={one.text} note="Sending…" isLeaving />
             ))}
-            {busy && lastKind !== "steps" && (
+            {isRetrying && (
+              <Retrying
+                retry={
+                  live?.retry && {
+                    at: live.retry.at,
+                    why: lastKind === "error" ? undefined : errorText(live.retry.error),
+                  }
+                }
+              />
+            )}
+            {busy && !isRetrying && lastKind !== "steps" && (
               <p className="quiet">
                 <span className="working" aria-hidden="true" />{" "}
                 {live?.compacting === true ? "Making room in its memory…" : "Working…"}
               </p>
-            )}
-            {live?.retry !== undefined && (
-              <p className="failed">The model failed, trying again: {live.retry.error}</p>
             )}
             {!busy &&
               lastKind !== "error" &&
@@ -570,9 +611,15 @@ export function Chat({
             <MessageBox
               key={id}
               draft={id}
+              model={picked === undefined ? model : undefined}
+              onTask={(text, reply) => {
+                delegated.current = { text, reply, since: known?.entries.at(-1)?.id ?? 0 };
+                return post({ text, files: [], key: crypto.randomUUID() }, false, false);
+              }}
               placeholder={isMine ? "Message this agent" : `Message ${ownerName}’s agent`}
               uploadTo={isMine ? undefined : id}
               files={files}
+              answers={answers}
               commands={commands}
               actionsRef={composer}
               send={(message) => post(message, busy, true)}

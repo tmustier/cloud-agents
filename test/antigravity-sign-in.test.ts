@@ -2,10 +2,12 @@ import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vite-plus/test";
 import {
   failureIn,
+  finishSignIn,
   linkIn,
   modelsIn,
   signInMachine,
   signInToAntigravity,
+  takeSignIn,
 } from "../src/antigravity/sign-in.ts";
 import { signIns } from "../src/models.ts";
 
@@ -88,6 +90,14 @@ describe("signing in to Antigravity", () => {
     const { done, ran } = signIn({ start: ASKS, finish: "OK" }, new Error("Login cancelled"));
     await expect(done).rejects.toThrow("Login cancelled");
     expect(ran).toHaveLength(1);
+  });
+
+  it("asks the sandbox's own host past the proxy, which may lead to the owner's Mac", () => {
+    for (const script of [finishSignIn("/ca", "own.host"), takeSignIn("/ca", "own.host")]) {
+      const asks = script.split("\n").filter((line) => line.includes("https://own.host"));
+      expect(asks).toHaveLength(1);
+      expect(asks[0]).toContain("--noproxy '*'");
+    }
   });
 
   it("reads a step's output", () => {
