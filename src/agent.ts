@@ -362,7 +362,7 @@ export class Agent extends DurableObject<Env> {
       files: env.FILES,
       loadWorkspace: () => this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace"),
       saveWorkspaceRecord: (record) => this.ctx.storage.put("workspace", record),
-      saveChanges: (changes) => this.ctx.storage.put("changes", changes),
+      saveChanges: (changes) => this.#saveChanges(changes),
       loadAllowedDomains: async () =>
         (await this.ctx.storage.get<AgentRecord>("record"))?.allowedDomains,
       keepAlive: () => exports.Agent.getByName(this.#selfId()).ping(),
@@ -1977,6 +1977,23 @@ export class Agent extends DurableObject<Env> {
   /** What this agent changed in its workspace. Reads a running sandbox; never wakes one. */
   async files(): Promise<Array<string>> {
     return this.#runnerTarget === undefined ? this.sandbox.listFiles() : [];
+  }
+
+  /** Keeps the changes for when the sandbox sleeps, and tells Control the branches for the list. */
+  async #saveChanges(changes: WorkspaceChanges): Promise<void> {
+    await this.ctx.storage.put("changes", changes);
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record === undefined || changes.branches === undefined) {
+      return;
+    }
+    this.ctx.waitUntil(
+      this.#controlFor(record.owner)
+        .reportBranches(record.id, changes.branches)
+        .catch((error: unknown) => {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(JSON.stringify({ event: "branches_unreported", error: formatError(error) }));
+        }),
+    );
   }
 
   async changes(): Promise<AgentChanges> {

@@ -25,6 +25,10 @@ import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
+import { LandingBook } from "./landing";
+import type { BranchHead } from "./landing";
+import { Landings } from "./landings";
+import { quietFamilies } from "./quiet";
 import { writeReport, writeSeen, writeStep } from "./agent-rows";
 import { agentPage, deliverToOwner, eitherWay, slackPerson } from "./owner-message";
 import type { Delivery } from "./owner-message";
@@ -133,6 +137,7 @@ export class Control extends DurableObject<Env> {
   readonly connectors: Connectors;
   readonly lifecycle: Lifecycle<Env>;
   readonly #watches: GitHubWatches;
+  readonly #landings: Landings;
   readonly #workerWatches: WorkerWatches;
   readonly #jobWatches: JobWatches;
   readonly #secrets: SecretStore;
@@ -157,6 +162,19 @@ export class Control extends DurableObject<Env> {
       () => this.secret(this.#owner(), "github"),
       () => `${env.WORKER_ORIGIN}/github/events/${encodeURIComponent(this.#owner())}`,
       (agentId, id, text) => exports.Agent.getByName(agentId).hear("GitHub", id, text),
+    );
+    this.#landings = new Landings(
+      new LandingBook(
+        ctx.storage.sql,
+        () => {
+          const token = this.secret(this.#owner(), "github");
+          return token === undefined ? undefined : askGitHub(token);
+        },
+        (agentId) =>
+          ctx.storage.sql
+            .exec("SELECT 1 FROM agents WHERE id = ? AND archived_at IS NOT NULL", agentId)
+            .toArray().length > 0,
+      ),
     );
     this.#workerWatches = new WorkerWatches(ctx.storage.sql, (agentId, id, text) =>
       exports.Agent.getByName(agentId).hear("Cloudflare", id, text),
@@ -207,6 +225,7 @@ export class Control extends DurableObject<Env> {
     this.lifecycle = Lifecycle.install(this)
       .use(this.connectors.mcp)
       .use(this.#watches)
+      .use(this.#landings)
       .use(this.#jobWatches);
     void ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
@@ -246,6 +265,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -1364,7 +1384,7 @@ export class Control extends DurableObject<Env> {
   }
 
   markSeen(owner: string, id: string, through: number): void {
-    writeSeen(this.ctx.storage.sql, owner, id, through);
+    writeSeen(this.ctx.storage.sql, owner, id, through, Date.now());
   }
 
   pinAgent(owner: string, id: string, pinned: boolean): void {
@@ -1382,6 +1402,7 @@ export class Control extends DurableObject<Env> {
     for (const { agentId, url } of this.#workerWatches.all()) {
       watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
     }
+    const landed = this.#landings.book.all();
     return this.ctx.storage.sql
       .exec<AgentSqlRow>(
         "SELECT * FROM agents WHERE owner = ? AND (? OR archived_at IS NULL) ORDER BY created_at DESC",
@@ -1392,8 +1413,25 @@ export class Control extends DurableObject<Env> {
       .map((row) => {
         const record = toAgentRecord(row);
         const watches = watched.get(record.id);
-        return watches === undefined ? record : { ...record, watches };
+        const landings = landed.get(record.id);
+        return {
+          ...record,
+          ...(watches !== undefined && { watches }),
+          ...(landings !== undefined && { landings }),
+        };
       });
+  }
+
+  /** Takes the branches an agent's sandbox says it committed to, and asks GitHub how far each has got. */
+  async reportBranches(agentId: string, heads: ReadonlyArray<BranchHead>): Promise<void> {
+    await this.#landings.report(agentId, heads);
+  }
+
+  /** Archives the agents that have been quiet for long enough, each with those below it. */
+  archiveQuiet(owner: string): Array<string> {
+    return quietFamilies(this.listAgents(owner), Date.now()).flatMap(
+      (root) => this.archiveAgentTree(owner, root).archived,
+    );
   }
 
   /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */
@@ -2064,6 +2102,7 @@ type AgentSqlRow = {
   usage_cost: number | null;
   updated_at: number | null;
   archived_at: number | null;
+  seen_at: number | null;
   schedules: string | null;
   said_through: number | null;
   /** 0 after the owner marked it as unread. */
@@ -2162,6 +2201,9 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.pinned === 1) {
     record.pinned = true;
+  }
+  if (row.seen_at !== null) {
+    record.seenAt = row.seen_at;
   }
   const sharing = parseSharing(row.sharing);
   if (sharing !== undefined && sharing !== "private") {

@@ -1,5 +1,17 @@
 import type { ScheduleRow } from "./schedule-label.ts";
 
+/** How far a branch an agent committed to has got, as GitHub last said (`Landing` in the Worker). */
+export type AgentLanding = {
+	/** `owner/name` on GitHub. */
+	readonly repo: string;
+	readonly branch: string;
+	/** `pushed` is on GitHub but not on the default branch; `merged` is on it; `released` is on the branch a repository releases from. */
+	readonly stage: "unpushed" | "pushed" | "open" | "closed" | "merged" | "released";
+	readonly pull?: number | undefined;
+	/** Nothing more is expected: it is as far as its repository takes work, or its pull request was closed. */
+	readonly over: boolean;
+};
+
 /** An agent in the Worker's list (`GET /agents`). */
 export type AgentRow = {
 	readonly id: string;
@@ -29,10 +41,15 @@ export type AgentRow = {
 	readonly unread?: boolean | undefined;
 	/** The newest entry of its last run, which `needsYou` and `replies` are about. */
 	readonly saidThrough?: number | undefined;
+	/** A question or failure waits until the agent runs again, read or not. */
 	readonly needsYou?: "approval" | "question" | "failure" | undefined;
 	/** Answers its owner is likely to give. */
 	readonly replies?: readonly string[] | undefined;
 	readonly pinned?: boolean | undefined;
+	/** When its owner last had its newest answer on screen. */
+	readonly seenAt?: number | undefined;
+	/** Left out when it committed to no branch. */
+	readonly landings?: readonly AgentLanding[] | undefined;
 	/** Who besides its owner reaches it; left out when nobody does. */
 	readonly sharing?: "private" | "view" | "prompt" | undefined;
 	/** What the reader may do with it, on another member's agent only. */

@@ -1,0 +1,359 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { isJsonObject } from "./parse.ts";
+import { parseRepo } from "./project.ts";
+import type { AskGitHub } from "./project.ts";
+import type { Sql } from "./sql.ts";
+
+/** A branch that ends in a commit an agent made, as its sandbox last had it. */
+export type BranchHead = {
+  /** `owner/name` on GitHub. */
+  repo: string;
+  branch: string;
+  head: string;
+  /** Whether the sandbox knows of a branch on GitHub with that commit. */
+  pushed: boolean;
+};
+
+/**
+ * How far a branch got. `pushed` is on GitHub but not on the default branch, `merged` is on the default branch, and
+ * `released` is on the branch a repository releases from.
+ */
+export type Stage = "unpushed" | "pushed" | "open" | "closed" | "merged" | "released";
+
+/** How far a branch an agent committed to has got, as GitHub last said. */
+export type Landing = {
+  repo: string;
+  branch: string;
+  stage: Stage;
+  /** Its pull request, if it has one. */
+  pull?: number;
+  /** Nothing more is expected: it is as far as its repository takes work, or its pull request was closed. */
+  over: boolean;
+};
+
+type Found = Pick<Landing, "stage" | "pull" | "over">;
+
+/** Where a repository's work ends up. */
+export type FinishLine = { main: string; release?: string };
+
+// agent-default (not a user rule): 2026-12-26 — a repository with a branch of this name releases from it.
+const RELEASE_BRANCH = "release";
+// agent-default (not a user rule): 2026-12-26 — how many branches one agent is followed on, and how long a name may be.
+const MAX_BRANCHES = 30;
+const MAX_NAME = 255;
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Reads the output of `src/branches.py`, which a sandbox could have tampered with. */
+export function parseBranchHeads(text: string): Array<BranchHead> {
+  const value: unknown = JSON.parse(text);
+  const heads: Array<BranchHead> = [];
+  for (const one of Array.isArray(value) ? value : []) {
+    if (!isJsonObject(one)) {
+      continue;
+    }
+    const { repo, branch, head, pushed } = one;
+    const named = typeof repo === "string" ? parseRepo(repo) : undefined;
+    if (
+      named !== undefined &&
+      named.branch === undefined &&
+      named.repo === repo &&
+      typeof branch === "string" &&
+      branch !== "" &&
+      branch.length <= MAX_NAME &&
+      typeof head === "string" &&
+      OID.test(head) &&
+      heads.length < MAX_BRANCHES
+    ) {
+      heads.push({ repo, branch, head, pushed: pushed === true });
+    }
+  }
+  return heads;
+}
+
+async function objectFrom(response: Response, about: string): Promise<JsonObject> {
+  const found: unknown = response.ok ? await response.json() : undefined;
+  if (!isJsonObject(found)) {
+    throw new Error(`GitHub answered ${response.status} about ${about}`);
+  }
+  return found;
+}
+
+export async function finishLineOf(repo: string, ask: AskGitHub): Promise<FinishLine> {
+  const [about, release] = await Promise.all([
+    ask(`/repos/${repo}`),
+    ask(`/repos/${repo}/branches/${RELEASE_BRANCH}`),
+  ]);
+  const main = (await objectFrom(about, repo))["default_branch"];
+  if (typeof main !== "string") {
+    throw new Error(`GitHub named no default branch for ${repo}`);
+  }
+  if (!release.ok && release.status !== 404) {
+    throw new Error(`GitHub answered ${release.status} about the branches of ${repo}`);
+  }
+  return release.ok && main !== RELEASE_BRANCH ? { main, release: RELEASE_BRANCH } : { main };
+}
+
+/** Whether `branch` has the commit `sha`; undefined when GitHub knows no such commit. */
+async function holds(
+  repo: string,
+  branch: string,
+  sha: string,
+  ask: AskGitHub,
+): Promise<boolean | undefined> {
+  const response = await ask(
+    `/repos/${repo}/compare/${encodeURIComponent(branch)}...${sha}?per_page=1`,
+  );
+  if (response.status === 404) {
+    // GitHub answers 404 also for a commit it has, when that shares no history with the branch.
+    return (await response.text()).includes("No common ancestor") ? false : undefined;
+  }
+  const { status } = await objectFrom(response, `${sha} in ${repo}`);
+  return status === "identical" || status === "behind";
+}
+
+type Pull = { number: number; isOpen: boolean; head: string; mergedAs?: string };
+
+/** The pull requests from `branch`, newest first. */
+async function pullsFrom(repo: string, branch: string, ask: AskGitHub): Promise<Array<Pull>> {
+  const owner = repo.slice(0, repo.indexOf("/"));
+  const head = encodeURIComponent(`${owner}:${branch}`);
+  const response = await ask(`/repos/${repo}/pulls?state=all&head=${head}&per_page=10`);
+  const found: unknown = response.ok ? await response.json() : undefined;
+  if (!Array.isArray(found)) {
+    throw new Error(`GitHub answered ${response.status} about the pull requests of ${repo}`);
+  }
+  const pulls: Array<Pull> = [];
+  for (const one of found) {
+    if (!isJsonObject(one) || typeof one["number"] !== "number" || !isJsonObject(one["head"])) {
+      continue;
+    }
+    const merged = one["merged_at"] !== null && one["merged_at"] !== undefined;
+    const mergedAs = one["merge_commit_sha"];
+    pulls.push({
+      number: one["number"],
+      isOpen: one["state"] === "open",
+      head: String(one["head"]["sha"]),
+      ...(merged && typeof mergedAs === "string" && { mergedAs }),
+    });
+  }
+  return pulls;
+}
+
+/** The pull request that carries `head`: the one that ends in it, or the newest if `head` is part of that. */
+async function pullOf(
+  { repo, branch, head }: BranchHead,
+  ask: AskGitHub,
+): Promise<Pull | undefined> {
+  const pulls = await pullsFrom(repo, branch, ask);
+  const exact = pulls.find((pull) => pull.head === head);
+  const [newest] = pulls;
+  if (exact !== undefined || newest === undefined) {
+    return exact;
+  }
+  return (await holds(repo, newest.head, head, ask)) === true ? newest : undefined;
+}
+
+/** Asks GitHub how far a branch has got. Throws when GitHub can't say now. */
+export async function findLanding(
+  branch: BranchHead,
+  line: FinishLine,
+  ask: AskGitHub,
+): Promise<Found> {
+  if (!branch.pushed) {
+    return { stage: "unpushed", over: false };
+  }
+  const { repo } = branch;
+  const pull = await pullOf(branch, ask);
+  const numbered = pull === undefined ? {} : { pull: pull.number };
+  if (pull?.isOpen === true) {
+    return { stage: "open", over: false, ...numbered };
+  }
+  const sha = pull?.mergedAs ?? branch.head;
+  const isOnMain = await holds(repo, line.main, sha, ask);
+  if (isOnMain !== true) {
+    if (pull !== undefined && pull.mergedAs === undefined) {
+      return { stage: "closed", over: true, ...numbered };
+    }
+    return isOnMain === undefined && pull === undefined
+      ? { stage: "unpushed", over: false }
+      : { stage: "pushed", over: false, ...numbered };
+  }
+  if (line.release === undefined) {
+    return { stage: "merged", over: true, ...numbered };
+  }
+  return (await holds(repo, line.release, sha, ask)) === true
+    ? { stage: "released", over: true, ...numbered }
+    : { stage: "merged", over: false, ...numbered };
+}
+
+// agent-default (not a user rule): 2026-12-26 — a branch is asked about again after a twentieth of the time since its
+// agent last reported it, but no sooner than two minutes and no later than an hour: about 3 requests each time, of
+// GitHub's 5000 an hour.
+const LOOK_AGAIN = { share: 1 / 20, soonest: 2 * 60_000, latest: 60 * 60_000 };
+
+export function lookAgainAt(reportedAt: number, checkedAt: number): number {
+  const wait = (checkedAt - reportedAt) * LOOK_AGAIN.share;
+  return checkedAt + Math.min(Math.max(wait, LOOK_AGAIN.soonest), LOOK_AGAIN.latest);
+}
+
+type LandingRow = {
+  agent_id: string;
+  repo: string;
+  branch: string;
+  head: string;
+  pushed: number;
+  stage: string | null;
+  pull: number | null;
+  over: number;
+  reported_at: number;
+  checked_at: number | null;
+};
+
+const STAGES: ReadonlySet<string> = new Set([
+  "unpushed",
+  "pushed",
+  "open",
+  "closed",
+  "merged",
+  "released",
+] satisfies Array<Stage>);
+
+const isStage = (value: string | null): value is Stage => value !== null && STAGES.has(value);
+
+/** The branches agents committed to, and how far GitHub last said each has got. */
+export class LandingBook {
+  readonly #sql: Sql;
+  readonly #ask: () => AskGitHub | undefined;
+  readonly #isArchived: (agentId: string) => boolean;
+
+  /** `ask` gives nothing while the owner has no GitHub login. An archived agent's branches are left as they are. */
+  constructor(
+    sql: Sql,
+    ask: () => AskGitHub | undefined,
+    isArchived: (agentId: string) => boolean,
+  ) {
+    this.#sql = sql;
+    this.#ask = ask;
+    this.#isArchived = isArchived;
+    sql.exec(`CREATE TABLE IF NOT EXISTS landings (
+      agent_id TEXT NOT NULL, repo TEXT NOT NULL, branch TEXT NOT NULL, head TEXT NOT NULL,
+      pushed INTEGER NOT NULL, stage TEXT, pull INTEGER, over INTEGER NOT NULL DEFAULT 0,
+      reported_at INTEGER NOT NULL, checked_at INTEGER,
+      PRIMARY KEY (agent_id, repo, branch))`);
+  }
+
+  /**
+   * Takes what an agent's sandbox says its branches are now. A branch it no longer names stays as it was if GitHub
+   * had its commit, and is forgotten if the commit was only ever in the sandbox. A commit that was pushed stays
+   * pushed: the sandbox forgets where GitHub had it when the branch is deleted there after a merge.
+   */
+  report(agentId: string, heads: ReadonlyArray<BranchHead>, now: number): void {
+    const named = new Set(heads.map(({ repo, branch }) => `${repo} ${branch}`));
+    for (const row of this.#rows(agentId)) {
+      if (row.pushed === 0 && !named.has(`${row.repo} ${row.branch}`)) {
+        this.#sql.exec(
+          "DELETE FROM landings WHERE agent_id = ? AND repo = ? AND branch = ?",
+          agentId,
+          row.repo,
+          row.branch,
+        );
+      }
+    }
+    for (const { repo, branch, head, pushed } of heads) {
+      this.#sql.exec(
+        `INSERT INTO landings (agent_id, repo, branch, head, pushed, reported_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (agent_id, repo, branch) DO UPDATE SET
+           head = excluded.head, pushed = excluded.pushed, reported_at = excluded.reported_at,
+           stage = NULL, pull = NULL, over = 0, checked_at = NULL
+         WHERE head <> excluded.head OR pushed < excluded.pushed`,
+        agentId,
+        repo,
+        branch,
+        head,
+        pushed ? 1 : 0,
+        now,
+      );
+    }
+  }
+
+  /** What is known of each agent's branches, by agent. */
+  all(): Map<string, Array<Landing>> {
+    const found = new Map<string, Array<Landing>>();
+    for (const row of this.#rows()) {
+      if (isStage(row.stage)) {
+        const landing: Landing = {
+          repo: row.repo,
+          branch: row.branch,
+          stage: row.stage,
+          over: row.over === 1,
+          ...(row.pull !== null && { pull: row.pull }),
+        };
+        found.set(row.agent_id, [...(found.get(row.agent_id) ?? []), landing]);
+      }
+    }
+    return found;
+  }
+
+  /** When the next branch is due to be asked about; undefined when none ever is. */
+  nextLookAt(): number | undefined {
+    const due = this.#open().map(dueAt);
+    return due.length === 0 ? undefined : Math.min(...due);
+  }
+
+  /** Asks GitHub about every branch that is due. One that GitHub can't speak of now is asked about again later. */
+  async look(now: number): Promise<void> {
+    const ask = this.#ask();
+    if (ask === undefined) {
+      return;
+    }
+    const lines = new Map<string, Promise<FinishLine>>();
+    for (const row of this.#open().filter((one) => dueAt(one) <= now)) {
+      const line = lines.get(row.repo) ?? finishLineOf(row.repo, ask);
+      lines.set(row.repo, line);
+      const head = { repo: row.repo, branch: row.branch, head: row.head, pushed: row.pushed === 1 };
+      const at = [row.agent_id, row.repo, row.branch, row.head];
+      try {
+        const found = await findLanding(head, await line, ask);
+        this.#sql.exec(
+          `UPDATE landings SET checked_at = ?, stage = ?, pull = ?, over = ?
+           WHERE agent_id = ? AND repo = ? AND branch = ? AND head = ?`,
+          now,
+          found.stage,
+          found.pull ?? null,
+          found.over ? 1 : 0,
+          ...at,
+        );
+      } catch {
+        this.#sql.exec(
+          "UPDATE landings SET checked_at = ? WHERE agent_id = ? AND repo = ? AND branch = ? AND head = ?",
+          now,
+          ...at,
+        );
+      }
+    }
+  }
+
+  /** The branches GitHub may yet say something new about. One that was never pushed changes only when its agent reports again. */
+  #open(): Array<LandingRow> {
+    return this.#rows().filter(
+      (row) =>
+        row.over === 0 &&
+        !(row.stage === "unpushed" && row.pushed === 0) &&
+        !this.#isArchived(row.agent_id),
+    );
+  }
+
+  #rows(agentId?: string): Array<LandingRow> {
+    return this.#sql
+      .exec<LandingRow>(
+        "SELECT * FROM landings WHERE (? IS NULL OR agent_id = ?) ORDER BY reported_at, repo, branch",
+        agentId ?? null,
+        agentId ?? null,
+      )
+      .toArray();
+  }
+}
+
+function dueAt(row: LandingRow): number {
+  return row.checked_at === null ? row.reported_at : lookAgainAt(row.reported_at, row.checked_at);
+}

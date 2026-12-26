@@ -1,3 +1,4 @@
+import type { Landing } from "./landing";
 import type { Project } from "./project";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ClaudeLimits } from "./claude-limits";
@@ -152,6 +153,10 @@ export type AgentRecord = {
   /** Answers its owner is likely to give, the likeliest first. */
   replies?: Array<string>;
   pinned?: boolean;
+  /** When its owner last had its newest answer on screen. */
+  seenAt?: number;
+  /** How far each branch it committed to has got; left out when it committed to none. */
+  landings?: Array<Landing>;
   /** Left out when it is private. */
   sharing?: Sharing;
   /** What the reader may do with it, on another member's agent only. */

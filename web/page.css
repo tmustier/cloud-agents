@@ -475,6 +475,27 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+.group h2:has(.sweep) {
+  display: flex;
+  align-items: center;
+}
+
+.group h2 .sweep {
+  flex: none;
+  inline-size: auto;
+  min-block-size: 30px;
+  margin-inline-end: 12px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--semantic-color-text-primary);
+  font-size: 13px;
+}
+
+.group h2 .sweep:active {
+  background: var(--pressed);
+}
+
 .list ul {
   list-style: none;
 }
@@ -632,6 +653,21 @@ button {
   align-items: center;
   gap: 6px;
   font-size: 14px;
+}
+
+.landed {
+  display: flex;
+  color: var(--semantic-color-text-positive);
+}
+
+.landed svg {
+  inline-size: 16px;
+  block-size: 16px;
+  stroke-width: 2.25;
+}
+
+.line .stage {
+  color: var(--semantic-color-text-primary);
 }
 
 .unread {

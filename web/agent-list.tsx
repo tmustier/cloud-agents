@@ -2,9 +2,10 @@ import { BarChartIcon } from "@earendil-works/elanor-icons-react/bar-chart";
 import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { groupsOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentGroup } from "../clients/pi-roam/agent-groups.ts";
+import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
@@ -13,7 +14,7 @@ import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { go, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { ChevronIcon, NewIcon, SearchIcon, SendIcon } from "./icons.tsx";
+import { ChevronIcon, DoneIcon, NewIcon, SearchIcon, SendIcon } from "./icons.tsx";
 import { fetchAhead } from "./kept.ts";
 import { AT_ONCE } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
@@ -30,6 +31,7 @@ const HEADINGS: Record<AgentGroup["kind"], string> = {
   repository: "No repository",
   shared: "Shared with you",
   waiting: "Waiting",
+  done: "Done",
   older: "Older",
   archived: "Archived",
 };
@@ -357,6 +359,17 @@ function Group({
 }) {
   const [folded, setFolded] = useFold(id);
   const hidesNews = folded && nodes.flatMap(familyOf).some((agent) => agent.unread === true);
+  const { pending, problem, run } = useAction();
+  const read =
+    id === "done"
+      ? nodes.filter((node) => !familyOf(node).some((agent) => agent.unread === true))
+      : [];
+  const archiveRead = async () => {
+    for (const { agent } of read) {
+      await api.archive(agent.id);
+    }
+    await refresh();
+  };
   return (
     <div className="group">
       <h2>
@@ -371,7 +384,18 @@ function Group({
           {folded && <span className="count">{nodes.length}</span>}
           <ChevronIcon />
         </button>
+        {read.length > 0 && (
+          <button
+            type="button"
+            className="sweep"
+            disabled={pending}
+            onClick={() => void run(archiveRead)}
+          >
+            {read.length === nodes.length ? "Archive all" : `Archive ${read.length} read`}
+          </button>
+        )}
       </h2>
+      <Notice problem={problem} />
       {!folded && <Rows nodes={nodes} selected={selected} refresh={refresh} />}
     </div>
   );
@@ -506,7 +530,7 @@ function Rows({
                 }
               }}
             >
-              <Row agent={node.agent} />
+              <Row node={node} />
             </a>
           </div>
           <Answers agent={node.agent} refresh={refresh} />
@@ -519,22 +543,42 @@ function Rows({
   );
 }
 
-function Row({ agent }: { agent: AgentRow }) {
+/** One agent, with how far its branches and those of the agents below it have got. */
+function Row({ node }: { node: AgentNode }) {
+  const { agent } = node;
   const workspace = useWorkspace();
   const line = lineOf(agent);
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
+  const landed = landedOf(landingsOf(familyOf(node)));
+  const parts = [
+    whose === undefined ? undefined : { name: "whose", text: whose },
+    landed === undefined ? undefined : { name: "stage", text: landed.label },
+    line === undefined ? undefined : { name: undefined, text: line },
+  ].filter((part) => part !== undefined);
   return (
     <>
       {agent.unread === true && <span className="unread" role="img" aria-label="unread" />}
       <span className="name">{agent.name}</span>
       <span className="state">
+        {landed?.over === true && agent.status !== "running" && (
+          <span className="landed" role="img" aria-label="done">
+            <DoneIcon />
+          </span>
+        )}
         <State agent={agent} />
       </span>
-      {(line !== undefined || whose !== undefined) && (
-        <span className="line" data-kind={agent.needsYou} title={line}>
-          {whose !== undefined && <span className="whose">{whose}</span>}
-          {whose !== undefined && line !== undefined && " · "}
-          {line}
+      {parts.length > 0 && (
+        <span
+          className="line"
+          data-kind={agent.needsYou}
+          title={parts.map(({ text }) => text).join(" · ")}
+        >
+          {parts.map(({ name, text }, index) => (
+            <Fragment key={name ?? "line"}>
+              {index > 0 && " · "}
+              {name === undefined ? text : <span className={name}>{text}</span>}
+            </Fragment>
+          ))}
         </span>
       )}
     </>
