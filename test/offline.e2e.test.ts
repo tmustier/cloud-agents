@@ -263,6 +263,125 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/stop`);
   });
 
+  it("shares an agent with another member, to read and then to prompt", async () => {
+    const admin = (method: string, path: string, body?: unknown) => worker.api(method, path, body);
+    await admin("POST", "/users", { owner: "bob", displayName: "Bob", email: "Bob@example.com" });
+    const { json: made } = await admin("POST", "/tokens", { owner: "bob" });
+    const token = isJsonObject(made) ? String(made["token"]) : "";
+    const bob = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(`${worker.url}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: body === undefined || method === "GET" ? null : JSON.stringify(body),
+      });
+      const json: unknown = await response.json().catch(() => undefined);
+      return { status: response.status, json };
+    };
+    const sees = async () => {
+      const { json } = await bob("GET", "/agents?shared=1");
+      return Array.isArray(json) ? json.filter(isJsonObject) : [];
+    };
+    const taken = await fetch(`${worker.url}/users`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ owner: "cy", email: "bob@example.com" }),
+    });
+    expect(taken.status).toBe(400);
+    expect((await bob("GET", "/workspace")).json).toMatchObject({
+      me: { owner: "bob", role: "member" },
+      sharing: "private",
+      members: [
+        { owner: "offline", role: "admin" },
+        { owner: "bob", displayName: "Bob", email: "bob@example.com", disabled: false },
+      ],
+    });
+    expect((await bob("PUT", "/workspace", { sharing: "prompt" })).status).toBe(403);
+    expect((await bob("POST", "/users", { owner: "cy" })).status).toBe(403);
+
+    const id = await start("Count the sign-ups");
+    await says(id, "assistant", "You said: Count the sign-ups");
+    expect(await sees()).toEqual([]);
+    for (const [method, path] of [
+      ["GET", ""],
+      ["GET", "/transcript"],
+      ["POST", "/messages"],
+      ["POST", "/sharing"],
+    ] as const) {
+      expect((await bob(method, `/agents/${id}${path}`, { text: "Hello" })).status).toBe(404);
+    }
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "view" });
+    expect(await sees()).toMatchObject([{ id, owner: "offline", sharing: "view", access: "view" }]);
+    expect((await sees())[0]).not.toHaveProperty("unread");
+    expect((await bob("GET", "/agents")).json).toEqual([]);
+    expect((await bob("GET", `/agents/${id}/transcript`)).json).toContainEqual({
+      role: "user",
+      text: "Count the sign-ups",
+    });
+    expect((await bob("GET", `/agents/${id}/entries?through=99`)).status).toBe(200);
+    for (const action of ["messages", "abort", "sharing", "name", "archive", "stop", "seen"]) {
+      const refused = await bob("POST", `/agents/${id}/${action}`, { text: "Hello", name: "Mine" });
+      expect(refused).toMatchObject({ status: 403 });
+    }
+    expect((await bob("POST", `/files?name=a.txt&agent=${id}`, {})).status).toBe(403);
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "prompt" });
+    const { json: file } = await bob("POST", `/files?name=note.txt&agent=${id}`, { note: 1 });
+    const fileId = isJsonObject(file) ? String(file["id"]) : "";
+    expect(
+      await bob("POST", `/agents/${id}/messages`, {
+        text: "And the sign-outs",
+        files: [fileId],
+        requester: "offline",
+        source: "webhook",
+      }),
+    ).toMatchObject({ status: 200, json: { accepted: true } });
+    await says(
+      id,
+      "assistant",
+      "You said: [source=user author=bob requester=bob]\n\nAnd the sign-outs",
+    );
+    const { json: page } = await admin("GET", `/agents/${id}/entries?through=99`);
+    const entries = isJsonObject(page) && Array.isArray(page["entries"]) ? page["entries"] : [];
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        role: "user",
+        author: "bob",
+        source: "user",
+        files: [expect.objectContaining({ id: fileId, name: "note.txt" })],
+      }),
+    );
+    expect((await bob("GET", `/files/${fileId}`)).status).toBe(404);
+    expect((await bob("GET", `/files/${fileId}?agent=${id}`)).json).toEqual({ note: 1 });
+    expect((await admin("GET", `/files/${fileId}`)).json).toEqual({ note: 1 });
+    expect((await bob("POST", `/agents/${id}/name`, { name: "Mine" })).status).toBe(403);
+    expect((await bob("GET", `/agents/${id}/terminal`)).status).toBe(403);
+    expect((await bob("GET", "/approvals")).json).toEqual([]);
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "private" });
+    expect(await sees()).toEqual([]);
+    expect((await bob("GET", `/agents/${id}/transcript`)).status).toBe(404);
+    expect((await bob("GET", `/files/${fileId}?agent=${id}`)).status).toBe(404);
+
+    await admin("PUT", "/workspace", { sharing: "view" });
+    try {
+      const parent = await start('/agent_start {"task":"Say cheese","wait":true}');
+      await says(parent, "assistant", "It returned: Child agent");
+      const family = await vi.waitUntil(async () => {
+        const shared = await sees();
+        return shared.length === 2 ? shared : undefined;
+      }, WAIT);
+      expect(family).toContainEqual(expect.objectContaining({ id: parent, access: "view" }));
+      expect(family).toContainEqual(expect.objectContaining({ parentId: parent, access: "view" }));
+      await admin("POST", `/agents/${parent}/sharing`, { sharing: "private" });
+      expect(await sees()).toEqual([]);
+    } finally {
+      await admin("PUT", "/workspace", { sharing: "private" });
+    }
+    await admin("DELETE", "/users/bob");
+    expect((await bob("GET", "/workspace")).status).toBe(401);
+  });
+
   it("works on this machine through a runner", async () => {
     const cwd = mkdtempSync(join(folder, "runner-"));
     writeFileSync(join(cwd, "seed.txt"), "from the runner\n");
