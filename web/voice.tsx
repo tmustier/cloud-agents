@@ -5,13 +5,14 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { record, voiceFile } from "./record.ts";
-import { startCall, transcribe } from "./voice-api.ts";
+import { startCall } from "./voice-call.ts";
+import { api } from "./api.ts";
 
 type Voice = {
   model: string | undefined;
   pending: boolean;
   insert: (result: File | string) => void;
-  task: ((text: string) => Promise<void>) | undefined;
+  task: ((text: string, reply: (answer: string) => void) => Promise<void>) | undefined;
   report: (problem: Problem | undefined) => void;
 };
 
@@ -53,19 +54,29 @@ export function useVoice(options: Voice) {
     try {
       if (calling) {
         update("Connecting…");
+        let speak: ((reply: string) => void) | undefined;
         await startCall(
           signal,
           (text) => {
             if (!signal.aborted && text.trim()) {
-              latest.current.task?.(text).catch((error: unknown) =>
-                options.report({
-                  ...problemOf(error),
-                  text: `Couldn’t send “${text}”: ${problemOf(error).text}`,
-                }),
-              );
+              latest.current
+                .task?.(text, (answer) => speak?.(answer))
+                .catch((error: unknown) => {
+                  speak?.("Delivery failed. The task was not sent to the agent.");
+                  options.report({
+                    ...problemOf(error),
+                    text: `Couldn’t send “${text}”: ${problemOf(error).text}`,
+                  });
+                });
             }
           },
           update,
+          (publish) => {
+            speak = publish;
+            return () => {
+              speak = undefined;
+            };
+          },
         );
         return;
       }
@@ -78,7 +89,7 @@ export function useVoice(options: Voice) {
       update(attach ? "Preparing audio…" : "Transcribing…");
       const file = await voiceFile(audio);
       signal.throwIfAborted();
-      const result = attach ? file : (await transcribe(file, signal)).trim();
+      const result = attach ? file : (await api.transcribe(file, signal)).trim();
       signal.throwIfAborted();
       if (!result) {
         throw new Error("No speech detected. Try again.");
@@ -112,7 +123,7 @@ export function useVoice(options: Voice) {
           <IconButton
             hierarchy="tertiary"
             aria-label="Start voice call"
-            title="Start voice call"
+            title="Talk to Codex Live and send tasks to this agent"
             onClick={() => void start(true)}
           >
             <CallIcon />

@@ -51,7 +51,7 @@ export function MessageBox({
 }: {
   draft: string;
   model: string | undefined;
-  onTask?: (text: string) => Promise<void>;
+  onTask?: (text: string, reply: (answer: string) => void) => Promise<void>;
   placeholder: string;
   send: (message: Sent) => Promise<void>;
   /** Resolves to messages the stop dropped, to write in the box again. */
