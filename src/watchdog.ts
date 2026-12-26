@@ -33,7 +33,7 @@ const SYSTEM_PROMPT =
 const QUESTION = [
   "Judge whether the agent is genuinely stuck: repeating near-identical commands or edits, hitting the same error again and again, undoing and redoing the same change, or looping without getting closer to the goal.",
   "Also judge any tool call listed as running right now. The agent can do nothing else until it returns. It is hung if it is waiting on something that will not happen, sleeping or polling far longer than the task needs, or has stalled with no sign of finishing.",
-  "Slow, methodical progress is NOT stuck. A long-running build, test, or download that is still making progress is NOT hung. Never call a tool hung if stopping it could leave work half-done: a push, deploy, migration, message send, or anything else that changes state. Be conservative: only call it stuck or hung with clear evidence.",
+  "Slow, methodical progress is NOT stuck. Similar steps whose results change, such as fewer errors or another file each time, are progress, also if another way would be better. A long-running build, test, or download that is still making progress is NOT hung. Never call a tool hung if stopping it could leave work half-done: a push, deploy, migration, message send, or anything else that changes state. Be conservative: only call it stuck or hung with clear evidence.",
   "If a running tool call is clearly hung, reply exactly: HUNG: <one short sentence - why waiting on it is pointless and one concrete suggestion>",
   "Otherwise, if the agent is clearly stuck, reply exactly: STUCK: <one short sentence - what it keeps repeating and one concrete suggestion>",
   "Otherwise reply exactly: OK",
