@@ -12,6 +12,7 @@
     "prepare-container": "node scripts/prepare-container.mjs",
     "deploy": "scripts/deploy.sh",
     "dev:offline": "node offline/start.ts",
+    "dev:pi": "node offline/pi.ts",
     "fmt": "vp fmt",
     "check": "cf workers types >/dev/null && vp check",
     "check:specs": "npx -y everystate specs/OAuthRefresh.tla && npx -y everystate specs/SandboxLifecycle.tla && npx -y everystate specs/ApprovalDelivery.tla && npx -y everystate specs/AgentOrchestration.tla && npx -y everystate -config specs/AgentOrchestrationAsync.cfg specs/AgentOrchestration.tla && npx -y everystate specs/WorkspacePersistence.tla && npx -y everystate specs/SlackBridge.tla && npx -y everystate specs/TenantIsolation.tla && npx -y everystate specs/RunnerBridge.tla",
