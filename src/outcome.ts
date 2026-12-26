@@ -72,6 +72,9 @@ export function judgeModelFor({
   return small === undefined ? undefined : { provider, id: small.id };
 }
 
+/** The user's choice for the watchdog. */
+export const LUNA: ModelName = { provider: "openai-codex", id: "gpt-6-luna" };
+
 // agent-default (not a user rule): 2026-12-26 — a verdict takes about 100 tokens; some models think first.
 export const JUDGE_MAX_TOKENS = 1000;
 // agent-default (not a user rule): 2026-12-26 — tries after a request that failed on the way, not after a bad verdict.

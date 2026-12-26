@@ -558,6 +558,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("stops a tool call that hangs, and nudges an agent in a loop", async () => {
+    await onRunner("watched", async (cwd) => {
+      const here = { target: "runner:watched", cwd };
+      const hung = await start('/bash {"command":"echo begun; sleep 600 && touch late.txt"}', here);
+      await says(hung, "tool error", "begun");
+      await says(hung, "assistant", "wut interrupted you: you had been blocked");
+      const same = '/bash {"command":"sleep 0.4; echo again"}';
+      const loops = await start(Array.from({ length: 60 }, () => same).join("\n"), here);
+      await says(loops, "assistant", "it makes the same call again and again");
+    });
+  });
+
   it("signs in, stores a key and sets a secret on the page", async () => {
     const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
     const until = (expression: string) =>
