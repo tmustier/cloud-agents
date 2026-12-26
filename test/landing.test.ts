@@ -260,12 +260,13 @@ describe("the book of branches", () => {
     kept.report("a1", [branch({ pushed: false })], 600);
     expect(kept.all().get("a1")?.[0]?.stage).toBe("merged");
     kept.report("a1", [branch({ head: sha("e"), pushed: false })], 900);
-    expect(kept.all().get("a1")).toBeUndefined();
-    await kept.look(900);
     expect(kept.all().get("a1")).toEqual([
       { repo: REPO, branch: "fix", stage: "unpushed", over: false },
     ]);
     expect(kept.nextLookAt()).toBeUndefined();
+    kept.report("a1", [branch({ head: sha("e") })], 950);
+    expect(kept.all().get("a1")).toBeUndefined();
+    expect(kept.nextLookAt()).toBe(950);
   });
 
   it("forgets a branch that was only ever in the sandbox once the sandbox no longer names it", async () => {
@@ -293,6 +294,20 @@ describe("the book of branches", () => {
     archived.delete("a1");
     await kept.look(60 * MINUTE);
     expect(kept.all().get("a1")?.[0]?.stage).toBe("merged");
+  });
+
+  it("knows what was never pushed without a GitHub login, and waits with the rest", async () => {
+    const kept = new LandingBook(
+      nodeSql(),
+      () => undefined,
+      () => false,
+    );
+    kept.report("a1", [branch({ pushed: false }), branch({ branch: "sent", head: sha("e") })], 0);
+    await kept.look(0);
+    expect(kept.all().get("a1")).toEqual([
+      { repo: REPO, branch: "fix", stage: "unpushed", over: false },
+    ]);
+    expect(kept.nextLookAt()).toBeUndefined();
   });
 
   it("asks less often about what has been as it is for long", () => {

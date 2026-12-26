@@ -219,6 +219,7 @@ const STAGES: ReadonlySet<string> = new Set([
 ] satisfies Array<Stage>);
 
 const isStage = (value: string | null): value is Stage => value !== null && STAGES.has(value);
+const UNPUSHED: Stage = "unpushed";
 
 /** The branches agents committed to, and how far GitHub last said each has got. */
 export class LandingBook {
@@ -245,7 +246,8 @@ export class LandingBook {
   /**
    * Takes what an agent's sandbox says its branches are now. A branch it no longer names stays as it was if GitHub
    * had its commit, and is forgotten if the commit was only ever in the sandbox. A commit that was pushed stays
-   * pushed: the sandbox forgets where GitHub had it when the branch is deleted there after a merge.
+   * pushed: the sandbox forgets where GitHub had it when the branch is deleted there after a merge. One that was never
+   * pushed needs no question to GitHub, so it is known also to an owner without a GitHub login.
    */
   report(agentId: string, heads: ReadonlyArray<BranchHead>, now: number): void {
     const named = new Set(heads.map(({ repo, branch }) => `${repo} ${branch}`));
@@ -261,16 +263,17 @@ export class LandingBook {
     }
     for (const { repo, branch, head, pushed } of heads) {
       this.#sql.exec(
-        `INSERT INTO landings (agent_id, repo, branch, head, pushed, reported_at) VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO landings (agent_id, repo, branch, head, pushed, stage, reported_at) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (agent_id, repo, branch) DO UPDATE SET
            head = excluded.head, pushed = excluded.pushed, reported_at = excluded.reported_at,
-           stage = NULL, pull = NULL, over = 0, checked_at = NULL
+           stage = excluded.stage, pull = NULL, over = 0, checked_at = NULL
          WHERE head <> excluded.head OR pushed < excluded.pushed`,
         agentId,
         repo,
         branch,
         head,
         pushed ? 1 : 0,
+        pushed ? null : UNPUSHED,
         now,
       );
     }
@@ -294,9 +297,9 @@ export class LandingBook {
     return found;
   }
 
-  /** When the next branch is due to be asked about; undefined when none ever is. */
+  /** When the next branch is due to be asked about; undefined when none is, or there is no GitHub login to ask with. */
   nextLookAt(): number | undefined {
-    const due = this.#open().map(dueAt);
+    const due = this.#ask() === undefined ? [] : this.#open().map(dueAt);
     return due.length === 0 ? undefined : Math.min(...due);
   }
 
@@ -336,10 +339,7 @@ export class LandingBook {
   /** The branches GitHub may yet say something new about. One that was never pushed changes only when its agent reports again. */
   #open(): Array<LandingRow> {
     return this.#rows().filter(
-      (row) =>
-        row.over === 0 &&
-        !(row.stage === "unpushed" && row.pushed === 0) &&
-        !this.#isArchived(row.agent_id),
+      (row) => row.over === 0 && row.pushed === 1 && !this.#isArchived(row.agent_id),
     );
   }
 
