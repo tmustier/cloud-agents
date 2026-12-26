@@ -2,3 +2,4 @@
 set -euo pipefail
 
 npm ci --no-audit --no-fund
+(cd clients/pi-roam && npm ci --ignore-scripts --no-audit --no-fund)

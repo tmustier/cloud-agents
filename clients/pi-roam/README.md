@@ -38,10 +38,8 @@ approve cloud agents.
 
 ## Develop
 
-Pi Roam is not on npm yet: `package.json` points `@earendil-works/pi-roam` and its workspace packages at tarballs in
-`pi-roam-release`, a folder beside this repository, packed from the installed Pi Roam
-(`~/Library/Application Support/Pi/Install/current/node_modules/@earendil-works/*`). After a Pi Roam upgrade, pack
-them again, `npm install --ignore-scripts`, then `pi-roam restart`.
+`@earendil-works/pi-roam` comes from npm, pinned to the version the Worker uses. After changing it, run
+`npm install --ignore-scripts`, then try a session in Pi.
 
 ```sh
 npm run check   # tsc, Biome, pi-roam plugin check
