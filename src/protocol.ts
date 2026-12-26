@@ -1,3 +1,5 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { contentTypeOf } from "./content-type.ts";
 import type { Project } from "./project";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ClaudeLimits } from "./claude-limits";
@@ -259,6 +261,43 @@ export function formatChildResultMessage(result: ChildResultPayload): string {
 export function formatSentFile(file: FileRef, toAgent?: string): string {
   const told = toAgent === undefined ? "" : ` (notified agent ${toAgent})`;
   return `Uploaded file "${file.name}" (${file.size} bytes, ${file.contentType}). fileId=${file.id}${told}`;
+}
+
+export type ShownChange = {
+  what: string;
+  before: { path: string; contentType: string };
+  after: { path: string; contentType: string };
+};
+
+/** What `show_change` was asked to show, or why it can't be shown as before and after. */
+export function parseShownChange(args: JsonObject): ShownChange | { error: string } {
+  const text = (key: string) => (typeof args[key] === "string" ? args[key].trim() : "");
+  const what = text("what").replaceAll(/\s+/g, " ");
+  if (what === "") {
+    return { error: "Say in `what` what the two show." };
+  }
+  const side = (key: "before" | "after") => {
+    const path = text(key);
+    const contentType = contentTypeOf(path) ?? "";
+    return /^(?:image|video)\//.test(contentType) ? { path, contentType } : undefined;
+  };
+  const before = side("before");
+  const after = side("after");
+  if (before === undefined || after === undefined) {
+    return {
+      error:
+        "`before` and `after` are each the path of a picture (png, jpg, webp, gif) or a recording (mp4, webm).",
+    };
+  }
+  if (before.contentType.slice(0, 5) !== after.contentType.slice(0, 5)) {
+    return { error: "Show two pictures or two recordings, not one of each." };
+  }
+  return { what, before, after };
+}
+
+/** `show_change`'s answer. Clients read the two files from it, so old transcripts keep this form. */
+export function formatShownChange(what: string, before: FileRef, after: FileRef): string {
+  return `Showing before and after: ${what}\nBefore: ${formatSentFile(before)}\nAfter: ${formatSentFile(after)}`;
 }
 
 export type FleetTreeEntry = {

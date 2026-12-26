@@ -18,7 +18,7 @@ import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
 import { parseAddedConnector } from "./connector-policy";
 import { readAskingCall } from "./approvals";
-import { fileAnswer, ifChanged } from "./downloads";
+import { fileAnswer, ifChanged, noSuchPart, partOf } from "./downloads";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
@@ -578,11 +578,17 @@ async function answerApi(
         if (meta === undefined) {
           return json({ error: "no such file" }, 404);
         }
-        const object = await env.FILES.get(meta.r2Key);
+        const part = partOf(request.headers.get("range"), meta.size);
+        if (part === "none") {
+          return noSuchPart(meta.size);
+        }
+        const object = await env.FILES.get(meta.r2Key, part === undefined ? {} : { range: part });
         if (object === null) {
           return json({ error: "file missing from storage" }, 404);
         }
-        return await ifChanged(request, fileAnswer(object.body, meta));
+        return part === undefined
+          ? await ifChanged(request, fileAnswer(object.body, meta))
+          : fileAnswer(object.body, meta, part);
       }
       if (request.method === "DELETE" && parts.length === 2 && fileId !== undefined) {
         const removed = await control.deleteFile(owner, fileId);
