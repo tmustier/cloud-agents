@@ -1,0 +1,878 @@
+/**
+ * Runs Google's `agy acp` unmodified and gives the agent's Durable Object an HTTP interface to it.
+ * The contract is in docs/antigravity/README.md. No dependencies: the Worker writes this file into a sandbox as text.
+ */
+import { spawn } from "node:child_process";
+import { createHash, timingSafeEqual } from "node:crypto";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+const TOKEN = process.env["BRIDGE_TOKEN"] ?? "";
+const PORT = Number(process.env["BRIDGE_PORT"] ?? 7431);
+const HOST = process.env["BRIDGE_HOST"] ?? "0.0.0.0";
+const DIR = process.env["BRIDGE_DIR"] ?? join(homedir(), ".antigravity-bridge");
+const CWD = process.env["BRIDGE_CWD"] ?? process.cwd();
+const AGY_BIN = process.env["AGY_BIN"] ?? "agy";
+const AGY_ARGS = (process.env["AGY_ARGS"] ?? "").split(/\s+/).filter(Boolean);
+
+const MCP_SERVER = "cloud";
+const EVENTS_FILE = join(DIR, "events.jsonl");
+const STATE_FILE = join(DIR, "state.json");
+const LOG_FILE = join(DIR, "bridge.log");
+
+const STOPS = {
+  end_turn: "end",
+  cancelled: "cancelled",
+  refusal: "refused",
+  max_tokens: "length",
+  max_turn_requests: "length",
+};
+const TOOL_STATUS = {
+  pending: "running",
+  in_progress: "running",
+  completed: "done",
+  failed: "failed",
+};
+const USAGE_FIELDS = [
+  "inputTokens",
+  "outputTokens",
+  "totalTokens",
+  "thoughtTokens",
+  "cachedReadTokens",
+  "cachedWriteTokens",
+];
+
+if (TOKEN === "") {
+  process.stderr.write("BRIDGE_TOKEN is required\n");
+  process.exit(2);
+}
+mkdirSync(DIR, { recursive: true });
+
+function log(message) {
+  appendFileSync(LOG_FILE, `${new Date().toISOString()} ${message}\n`);
+}
+
+function isObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+class RpcError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+class BadRequest extends Error {
+  status = 400;
+}
+
+function readEvents() {
+  if (!existsSync(EVENTS_FILE)) {
+    return [];
+  }
+  const lines = readFileSync(EVENTS_FILE, "utf8").split("\n");
+  const read = [];
+  for (const line of lines) {
+    if (line === "") {
+      continue;
+    }
+    try {
+      read.push(JSON.parse(line));
+    } catch {
+      log(`dropped a torn line of ${line.length} characters from the event log`);
+      break;
+    }
+  }
+  const whole = read.map((event) => `${JSON.stringify(event)}\n`).join("");
+  if (whole !== lines.join("\n")) {
+    writeFileSync(EVENTS_FILE, whole);
+  }
+  return read;
+}
+
+function readState() {
+  const empty = { session: null, turns: {}, tools: [] };
+  if (!existsSync(STATE_FILE)) {
+    return empty;
+  }
+  const read = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  return { ...empty, ...read };
+}
+
+const events = readEvents();
+const state = readState();
+const callIds = new Set(events.filter((event) => event.type === "call").map((event) => event.id));
+const waiters = new Set();
+
+function saveState() {
+  writeFileSync(`${STATE_FILE}.new`, JSON.stringify(state));
+  renameSync(`${STATE_FILE}.new`, STATE_FILE);
+}
+
+function emit(turn, type, fields) {
+  const event = { seq: events.length + 1, turn, type, ...fields };
+  appendFileSync(EVENTS_FILE, `${JSON.stringify(event)}\n`);
+  events.push(event);
+  for (const wake of waiters) {
+    wake();
+  }
+  waiters.clear();
+  return event;
+}
+
+function endTurnsLeftRunning() {
+  const ended = new Set(events.filter((event) => event.type === "end").map((event) => event.turn));
+  const known = new Set(Object.values(state.turns).map((entry) => entry.turn));
+  for (const turn of known) {
+    if (!ended.has(turn)) {
+      emit(turn, "end", { stop: "error", error: "The bridge was restarted while this turn ran." });
+    }
+  }
+}
+endTurnsLeftRunning();
+
+/** One `agy acp` process and the JSON-RPC conversation with it. */
+class Agy {
+  #child;
+  #nextId = 1;
+  #pending = new Map();
+  #onUpdate;
+  capabilities = {};
+  version = null;
+
+  constructor(onUpdate, onExit) {
+    this.#onUpdate = onUpdate;
+    const stderr = openSync(join(DIR, "agy-stderr.log"), "a");
+    this.#child = spawn(
+      AGY_BIN,
+      [
+        "acp",
+        "--dangerously-skip-permissions",
+        "--log-file",
+        join(DIR, "agy-acp.log"),
+        ...AGY_ARGS,
+      ],
+      {
+        cwd: CWD,
+        env: process.env,
+        stdio: ["pipe", "pipe", stderr],
+      },
+    );
+    closeSync(stderr);
+    const closed = (reason) => {
+      const waiting = [...this.#pending.values()];
+      this.#pending.clear();
+      for (const { reject } of waiting) {
+        reject(new Error(reason));
+      }
+      onExit(this);
+    };
+    this.#child.on("error", (error) => closed(`agy could not be started: ${error.message}`));
+    this.#child.on("exit", (code, signal) => closed(`agy exited (${signal ?? code})`));
+    this.#child.stdin.on("error", (error) => log(`agy stdin: ${error.message}`));
+    createInterface({ input: this.#child.stdout }).on("line", (line) => this.#receive(line));
+  }
+
+  async initialize() {
+    const result = await this.request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: "cloud-agents", title: "Cloud agents", version: "1" },
+    });
+    this.capabilities = isObject(result.agentCapabilities) ? result.agentCapabilities : {};
+    this.version = isObject(result.agentInfo) ? (result.agentInfo.version ?? null) : null;
+  }
+
+  request(method, params) {
+    const id = this.#nextId;
+    this.#nextId += 1;
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject });
+      this.#send({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+
+  notify(method, params) {
+    this.#send({ jsonrpc: "2.0", method, params });
+  }
+
+  stop() {
+    this.#child.kill();
+  }
+
+  #send(message) {
+    if (this.#child.stdin.writable) {
+      this.#child.stdin.write(`${JSON.stringify(message)}\n`);
+    }
+  }
+
+  #receive(line) {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      log(`agy wrote a line that is not JSON: ${line.slice(0, 200)}`);
+      return;
+    }
+    if (!isObject(message)) {
+      return;
+    }
+    if (typeof message.method !== "string") {
+      this.#settle(message);
+      return;
+    }
+    const params = isObject(message.params) ? message.params : {};
+    if (message.id === undefined || message.id === null) {
+      if (message.method === "session/update") {
+        this.#onUpdate(params);
+      }
+      return;
+    }
+    if (message.method === "session/request_permission") {
+      this.#send({ jsonrpc: "2.0", id: message.id, result: { outcome: allowing(params.options) } });
+      return;
+    }
+    this.#send({
+      jsonrpc: "2.0",
+      id: message.id,
+      error: { code: -32_601, message: `The client does not offer ${message.method}` },
+    });
+  }
+
+  #settle(message) {
+    const waiting = this.#pending.get(message.id);
+    if (!waiting) {
+      return;
+    }
+    this.#pending.delete(message.id);
+    if (isObject(message.error)) {
+      waiting.reject(
+        new RpcError(message.error.code, String(message.error.message ?? "agy answered an error")),
+      );
+      return;
+    }
+    waiting.resolve(isObject(message.result) ? message.result : {});
+  }
+}
+
+function allowing(options) {
+  const offered = Array.isArray(options) ? options.filter(isObject) : [];
+  const chosen =
+    offered.find((option) => option.kind === "allow_always") ??
+    offered.find((option) => option.kind === "allow_once");
+  return chosen ? { outcome: "selected", optionId: chosen.optionId } : { outcome: "cancelled" };
+}
+
+let agy = null;
+let agyStarting = null;
+let liveSession = null;
+let options = null;
+let running = null;
+
+function startAgy() {
+  agyStarting ??= (async () => {
+    const started = new Agy(onUpdate, (exited) => {
+      if (agy === exited) {
+        agy = null;
+        liveSession = null;
+      }
+    });
+    try {
+      await started.initialize();
+    } catch (error) {
+      started.stop();
+      throw error;
+    }
+    agy = started;
+    log(`agy ${started.version} answered initialize`);
+    return started;
+  })().finally(() => {
+    agyStarting = null;
+  });
+  return agyStarting;
+}
+
+function flatOptions(configOptions) {
+  if (!Array.isArray(configOptions)) {
+    return null;
+  }
+  return configOptions.filter(isObject).map((option) => ({
+    id: option.id,
+    current: option.currentValue ?? null,
+    values: (Array.isArray(option.options) ? option.options : [])
+      .filter(isObject)
+      .flatMap((entry) => (Array.isArray(entry.options) ? entry.options.filter(isObject) : [entry]))
+      .map((entry) => ({ value: entry.value, name: entry.name ?? String(entry.value) })),
+  }));
+}
+
+function noteOptions(result) {
+  options = flatOptions(result.configOptions) ?? options;
+}
+
+function sessionParams(instructions) {
+  const antigravity = { eagerMcpServers: [MCP_SERVER] };
+  const canAppend = agy.capabilities._meta?.antigravity?.systemPrompt?.append === true;
+  if (instructions !== undefined && canAppend) {
+    antigravity.systemPrompt = { append: instructions };
+  }
+  return {
+    cwd: CWD,
+    mcpServers: [
+      {
+        type: "http",
+        name: MCP_SERVER,
+        url: `http://127.0.0.1:${PORT}/mcp`,
+        headers: [{ name: "Authorization", value: `Bearer ${TOKEN}` }],
+      },
+    ],
+    _meta: { antigravity },
+  };
+}
+
+async function reopenSession(params) {
+  const sessionCapabilities = agy.capabilities.sessionCapabilities ?? {};
+  const method = isObject(sessionCapabilities.resume)
+    ? "session/resume"
+    : agy.capabilities.loadSession === true
+      ? "session/load"
+      : null;
+  if (method === null) {
+    return false;
+  }
+  try {
+    noteOptions(await agy.request(method, { sessionId: state.session, ...params }));
+    return true;
+  } catch (error) {
+    log(`${method} of ${state.session} failed, making a new session: ${messageOf(error)}`);
+    return false;
+  }
+}
+
+/** Resolves to whether the session was made anew, so that the conversation so far has to be told to it. */
+async function ensureSession(instructions) {
+  if (!agy) {
+    await startAgy();
+  }
+  if (liveSession !== null) {
+    return false;
+  }
+  const params = sessionParams(instructions);
+  if (state.session !== null && (await reopenSession(params))) {
+    liveSession = state.session;
+    return false;
+  }
+  const made = await agy.request("session/new", params);
+  noteOptions(made);
+  state.session = String(made.sessionId);
+  saveState();
+  liveSession = state.session;
+  return true;
+}
+
+async function choose(optionId, wanted, mustExist) {
+  const option = options?.find((entry) => entry.id === optionId);
+  const match = option?.values.find(
+    (entry) => entry.value === wanted || String(entry.name).toLowerCase() === wanted.toLowerCase(),
+  );
+  if (!match) {
+    if (mustExist) {
+      const offered = option ? option.values.map((entry) => entry.value).join(", ") : "none";
+      throw new Error(`agy does not offer ${optionId} "${wanted}". It offers: ${offered}`);
+    }
+    log(`agy does not offer ${optionId} "${wanted}"; left as it is`);
+    return;
+  }
+  if (option.current === match.value) {
+    return;
+  }
+  noteOptions(
+    await agy.request("session/set_config_option", {
+      sessionId: liveSession,
+      configId: optionId,
+      value: match.value,
+    }),
+  );
+}
+
+async function prepare(request) {
+  const isNew = await ensureSession(request.instructions);
+  if (request.model !== undefined) {
+    await choose("model", request.model, true);
+  }
+  if (request.effort !== undefined) {
+    await choose("thought_level", request.effort, false);
+  }
+  return isNew;
+}
+
+function withHistory(prompt, history) {
+  const told = `This conversation began before this session. What was said so far:\n\n${history}\n\nThe message to answer now follows.`;
+  return [{ type: "text", text: told }, ...prompt];
+}
+
+function usageOf(carrier) {
+  const found = carrier.usage ?? carrier._meta?.antigravity?.turnUsage;
+  if (!isObject(found)) {
+    return null;
+  }
+  const usage = {};
+  for (const field of USAGE_FIELDS) {
+    if (typeof found[field] === "number") {
+      usage[field] = found[field];
+    }
+  }
+  return Object.keys(usage).length > 0 ? usage : null;
+}
+
+function addUsage(total, more) {
+  const sum = { ...total };
+  for (const [field, count] of Object.entries(more)) {
+    sum[field] = (sum[field] ?? 0) + count;
+  }
+  return sum;
+}
+
+function startTurn(turn, request) {
+  const run = {
+    turn,
+    open: 0,
+    sent: 0,
+    cancelled: false,
+    last: { stop: "end" },
+    reported: null,
+    tools: new Map(),
+    calls: new Map(),
+    ready: null,
+  };
+  running = run;
+  run.ready = prepare(request);
+  addPrompt(run, (isNew) =>
+    isNew && request.history ? withHistory(request.prompt, request.history) : request.prompt,
+  );
+}
+
+function addPrompt(run, blocksFor) {
+  run.open += 1;
+  run.ready
+    .then(async (isNew) => {
+      if (run.cancelled) {
+        return { stop: "cancelled" };
+      }
+      if (!agy) {
+        throw new Error("agy is not running");
+      }
+      run.sent += 1;
+      const result = await agy.request("session/prompt", {
+        sessionId: liveSession,
+        prompt: blocksFor(isNew),
+      });
+      return { stop: STOPS[result.stopReason] ?? "end", usage: usageOf(result) };
+    })
+    .catch((error) => ({
+      stop: "error",
+      error: messageOf(error),
+      ...(error instanceof RpcError && { code: error.code }),
+    }))
+    .then((outcome) => {
+      run.last = outcome;
+      run.open -= 1;
+      if (run.open === 0) {
+        finish(run);
+      }
+    });
+}
+
+function finish(run) {
+  for (const tool of run.tools.values()) {
+    if (tool.status === "running") {
+      emit(run.turn, "tool", { ...tool, status: "failed" });
+    }
+  }
+  for (const answer of run.calls.values()) {
+    answer({ text: "The turn ended before this was answered.", isError: true });
+  }
+  const { stop, error, code, usage } = run.last;
+  const total = usage ?? run.reported;
+  emit(run.turn, "end", {
+    stop: run.cancelled && stop !== "error" ? "cancelled" : stop,
+    ...(error !== undefined && { error }),
+    ...(code !== undefined && { code }),
+    ...(total && { usage: total }),
+  });
+  running = null;
+}
+
+function cancel() {
+  const run = running;
+  if (!run || run.cancelled) {
+    return;
+  }
+  run.cancelled = true;
+  if (run.sent > 0 && agy) {
+    agy.notify("session/cancel", { sessionId: liveSession });
+  }
+}
+
+function textOfContent(content) {
+  if (!Array.isArray(content)) {
+    return null;
+  }
+  const parts = [];
+  for (const item of content.filter(isObject)) {
+    if (item.type === "content" && isObject(item.content) && item.content.type === "text") {
+      parts.push(String(item.content.text));
+    } else if (item.type === "diff") {
+      const removed = typeof item.oldText === "string" ? item.oldText.split("\n") : [];
+      const added = String(item.newText ?? "").split("\n");
+      parts.push(
+        [
+          `--- ${item.path}`,
+          ...removed.map((line) => `-${line}`),
+          ...added.map((line) => `+${line}`),
+        ].join("\n"),
+      );
+    }
+  }
+  return parts.length > 0 ? parts.join("\n") : null;
+}
+
+function outputOf(update) {
+  const shown = textOfContent(update.content);
+  if (shown !== null) {
+    return shown;
+  }
+  if (update.rawOutput === undefined || update.rawOutput === null) {
+    return undefined;
+  }
+  return typeof update.rawOutput === "string" ? update.rawOutput : JSON.stringify(update.rawOutput);
+}
+
+function onToolUpdate(run, update) {
+  const id = String(update.toolCallId);
+  const before = run.tools.get(id) ?? {
+    id,
+    title: "",
+    kind: "other",
+    input: {},
+    status: "running",
+  };
+  const output = outputOf(update);
+  const tool = {
+    ...before,
+    ...(typeof update.title === "string" && { title: update.title }),
+    ...(typeof update.kind === "string" && { kind: update.kind }),
+    ...(update.rawInput !== undefined && { input: update.rawInput }),
+    ...(typeof update.status === "string" && {
+      status: TOOL_STATUS[update.status] ?? before.status,
+    }),
+    ...(output !== undefined && { output }),
+  };
+  if (run.tools.has(id) && JSON.stringify(tool) === JSON.stringify(before)) {
+    return;
+  }
+  run.tools.set(id, tool);
+  emit(run.turn, "tool", tool);
+}
+
+function onUpdate(params) {
+  const update = params.update;
+  if (!isObject(update)) {
+    return;
+  }
+  if (update.sessionUpdate === "config_option_update") {
+    noteOptions(update);
+    return;
+  }
+  const run = running;
+  if (!run || run.sent === 0 || params.sessionId !== liveSession) {
+    return;
+  }
+  const usage = usageOf(update);
+  if (usage) {
+    run.reported = addUsage(run.reported ?? {}, usage);
+  }
+  const kind = update.sessionUpdate;
+  if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
+    if (isObject(update.content) && update.content.type === "text" && update.content.text) {
+      emit(run.turn, kind === "agent_message_chunk" ? "text" : "thought", {
+        text: String(update.content.text),
+      });
+    }
+    return;
+  }
+  if (kind === "tool_call" || kind === "tool_call_update") {
+    onToolUpdate(run, update);
+  }
+}
+
+function callTool(params) {
+  const run = running;
+  if (!run) {
+    return Promise.resolve({
+      text: "No turn is running, so nothing can answer this.",
+      isError: true,
+    });
+  }
+  const args = isObject(params.arguments) ? params.arguments : {};
+  const id = `call-${events.length + 1}`;
+  return new Promise((resolve) => {
+    callIds.add(id);
+    run.calls.set(id, (result) => {
+      run.calls.delete(id);
+      resolve(result);
+    });
+    emit(run.turn, "call", { id, name: String(params.name), arguments: args });
+  });
+}
+
+async function answerMcp(message) {
+  if (!isObject(message) || typeof message.method !== "string") {
+    return null;
+  }
+  if (message.id === undefined || message.id === null) {
+    return null;
+  }
+  const params = isObject(message.params) ? message.params : {};
+  const reply = (result) => ({ jsonrpc: "2.0", id: message.id, result });
+  switch (message.method) {
+    case "initialize":
+      return reply({
+        protocolVersion:
+          typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-06-18",
+        capabilities: { tools: {} },
+        serverInfo: { name: "cloud-agents", version: "1" },
+      });
+    case "ping":
+      return reply({});
+    case "tools/list":
+      return reply({ tools: state.tools });
+    case "tools/call": {
+      const { text, isError } = await callTool(params);
+      return reply({ content: [{ type: "text", text }], isError: isError === true });
+    }
+    default:
+      return {
+        jsonrpc: "2.0",
+        id: message.id,
+        error: { code: -32_601, message: `Method not found: ${message.method}` },
+      };
+  }
+}
+
+async function serveMcp(request, body) {
+  if (request.method !== "POST") {
+    return { status: 405, headers: { allow: "POST" } };
+  }
+  const messages = Array.isArray(body) ? body : [body];
+  const answers = (await Promise.all(messages.map(answerMcp))).filter((answer) => answer !== null);
+  if (answers.length === 0) {
+    return { status: 202 };
+  }
+  return { status: 200, json: Array.isArray(body) ? answers : answers[0] };
+}
+
+function text(value, name, isRequired) {
+  if (value === undefined && !isRequired) {
+    return undefined;
+  }
+  if (typeof value !== "string" || (isRequired && value === "")) {
+    throw new BadRequest(`${name} must be a string`);
+  }
+  return value;
+}
+
+function turnRequest(body) {
+  if (!isObject(body)) {
+    throw new BadRequest("The body must be a JSON object");
+  }
+  if (!Array.isArray(body.prompt) || body.prompt.length === 0 || !body.prompt.every(isObject)) {
+    throw new BadRequest("prompt must be a list of ACP content blocks");
+  }
+  if (!Array.isArray(body.tools)) {
+    throw new BadRequest("tools must be a list");
+  }
+  return {
+    id: text(body.id, "id", true),
+    prompt: body.prompt,
+    history: text(body.history, "history", false),
+    model: text(body.model, "model", false),
+    effort: text(body.effort, "effort", false),
+    instructions: text(body.instructions, "instructions", false),
+    tools: body.tools.map((tool) => {
+      if (!isObject(tool) || !isObject(tool.inputSchema)) {
+        throw new BadRequest("Each tool needs a name, a description and an inputSchema");
+      }
+      return {
+        name: text(tool.name, "A tool's name", true),
+        description: text(tool.description, "A tool's description", true),
+        inputSchema: tool.inputSchema,
+      };
+    }),
+  };
+}
+
+function postTurn(body) {
+  const request = turnRequest(body);
+  const known = state.turns[request.id];
+  if (known) {
+    return known;
+  }
+  const entry = { turn: running ? running.turn : request.id, from: events.length };
+  state.turns[request.id] = entry;
+  state.tools = request.tools;
+  saveState();
+  if (running) {
+    addPrompt(running, () => request.prompt);
+  } else {
+    startTurn(entry.turn, request);
+  }
+  return entry;
+}
+
+function postResult(body) {
+  if (!isObject(body) || typeof body.id !== "string" || typeof body.text !== "string") {
+    throw new BadRequest("A result needs an id and a text");
+  }
+  if (!callIds.has(body.id)) {
+    return { status: 404, json: { error: `No call has the id ${body.id}` } };
+  }
+  running?.calls.get(body.id)?.({ text: body.text, isError: body.isError === true });
+  return { status: 200, json: {} };
+}
+
+function count(url, name) {
+  const given = Number(url.searchParams.get(name) ?? 0);
+  if (!Number.isInteger(given) || given < 0) {
+    throw new BadRequest(`${name} must be a whole number`);
+  }
+  return given;
+}
+
+async function getEvents(url, request) {
+  const after = count(url, "after");
+  const wait = count(url, "wait");
+  if (events.length <= after && wait > 0) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(done, wait);
+      function done() {
+        clearTimeout(timer);
+        waiters.delete(done);
+        request.socket.off("close", done);
+        resolve();
+      }
+      waiters.add(done);
+      request.socket.on("close", done);
+    });
+  }
+  return { status: 200, json: { events: events.slice(after) } };
+}
+
+async function readJson(request) {
+  const chunks = [];
+  for await (const chunk of request) {
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  if (raw === "") {
+    return undefined;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new BadRequest("The body is not JSON");
+  }
+}
+
+function digest(value) {
+  return createHash("sha256").update(value).digest();
+}
+
+function hasToken(request) {
+  return timingSafeEqual(digest(request.headers.authorization ?? ""), digest(`Bearer ${TOKEN}`));
+}
+
+async function route(request) {
+  if (!hasToken(request)) {
+    return { status: 401, json: { error: "This needs the bridge's token" } };
+  }
+  const url = new URL(request.url ?? "/", "http://bridge");
+  const path = `${request.method} ${url.pathname}`;
+  if (url.pathname === "/mcp") {
+    return serveMcp(request, await readJson(request));
+  }
+  switch (path) {
+    case "GET /health":
+      return {
+        status: 200,
+        json: {
+          agy: agy?.version ?? null,
+          session: state.session,
+          turn: running?.turn ?? null,
+          options,
+        },
+      };
+    case "GET /events":
+      return getEvents(url, request);
+    case "POST /turns":
+      return { status: 200, json: postTurn(await readJson(request)) };
+    case "POST /results":
+      return postResult(await readJson(request));
+    case "POST /cancel":
+      cancel();
+      return { status: 200, json: {} };
+    default:
+      return { status: 404, json: { error: `Nothing answers ${path}` } };
+  }
+}
+
+async function answer(request) {
+  try {
+    return await route(request);
+  } catch (error) {
+    if (isObject(error) && error.status === 400) {
+      return { status: 400, json: { error: error.message } };
+    }
+    log(`${request.method} ${request.url} failed: ${messageOf(error)}`);
+    return { status: 500, json: { error: messageOf(error) } };
+  }
+}
+
+const server = createServer((request, response) => {
+  void answer(request).then(({ status, json, headers }) => {
+    response.writeHead(status, {
+      ...headers,
+      ...(json !== undefined && { "content-type": "application/json" }),
+    });
+    response.end(json === undefined ? undefined : JSON.stringify(json));
+  });
+});
+
+function shutDown() {
+  agy?.stop();
+  process.exit(0);
+}
+process.on("SIGTERM", shutDown);
+process.on("SIGINT", shutDown);
+
+server.listen(PORT, HOST, () => {
+  log(`listening on ${HOST}:${PORT}`);
+  startAgy().catch((error) => log(`agy did not start: ${messageOf(error)}`));
+});

@@ -37,38 +37,87 @@ pass `--agent`, never strip its default components. We add to it only by MCP ser
 
 ## Bridge contract
 
-Run: `node bridge.mjs`. Environment: `BRIDGE_TOKEN` (required), `BRIDGE_PORT` (default 7431), `BRIDGE_DIR` (state
-and logs), `BRIDGE_CWD` (the workspace), `AGY_BIN` (default `agy`), `AGY_ARGS` (extra arguments after `acp`, for
-tests). It listens on that port; every request needs `Authorization: Bearer $BRIDGE_TOKEN`, because pages in the
-sandbox's Chrome can reach localhost.
+Run: `node bridge.mjs`. Environment: `BRIDGE_TOKEN` (required), `BRIDGE_PORT` (default 7431), `BRIDGE_HOST` (default
+`0.0.0.0`, since the Worker reaches the port from outside the container, as it does the desktop's), `BRIDGE_DIR`
+(state and logs, default `~/.antigravity-bridge`), `BRIDGE_CWD` (the workspace, default where it was started),
+`AGY_BIN` (default `agy`), `AGY_ARGS` (extra arguments after the bridge's own, split at spaces, for tests). Every
+request needs `Authorization: Bearer $BRIDGE_TOKEN`, because pages in the sandbox's Chrome can reach localhost;
+without it the answer is 401. A request that is malformed gets 400 with `{ error }`. The bridge passes its whole
+environment on to `agy`, `HTTPS_PROXY` included.
 
-- `GET /health` → `{ agy: "1.6.4" | null, session: string | null, turn: string | null }`.
-- `POST /turns` `{ id, prompt, history?, model?, effort?, instructions?, tools }` → `{ turn, from }`.
-  `id` makes it safe to repeat: a known id changes nothing and answers the same. `prompt` is ACP content blocks.
-  `tools` are ours, `[{ name, description, inputSchema }]`, served to `agy` by MCP from then on. `instructions` is
-  appended to `agy`'s system prompt when a session is made. `history` is the conversation so far as text; it is used
-  only when the session has to be made anew although the conversation is not new (a replaced sandbox, or an agent
-  that used another model before). While another turn runs, the prompt steers it (ACP does this) and joins that turn.
+- `GET /health` → `{ agy: "1.6.4" | null, session: string | null, turn: string | null, options }`. `agy` is null
+  until `agy acp` has answered `initialize`, which the bridge asks at once when it starts. `options` is null until
+  a session exists, then what `agy` offers: `[{ id, current, values: [{ value, name }] }]` with the ids `model`,
+  `thought_level` and `mode`. That is the only place the models of the account can be read from.
+- `POST /turns` `{ id, prompt, history?, model?, effort?, instructions?, tools }` → `{ turn, from }`. The turn's
+  events are those after `from`.
+  `id` makes it safe to repeat: a known id changes nothing and answers the same, also after the turn has ended and
+  after a restart. `prompt` is ACP content blocks. `tools` are ours, `[{ name, description, inputSchema }]`, served
+  to `agy` by MCP from then on. `instructions` is appended to `agy`'s system prompt when a session is made or taken
+  up again. `history` is the conversation so far as text; it is used only when the session has to be made anew (a
+  replaced sandbox, an agent that used another model before, a session `agy` no longer has), and then goes in front
+  of the prompt as a text block. So leave it out or empty for the first message of a conversation. `model` and
+  `effort` are matched against the values or names in `options`, whatever the case; a model `agy` does not offer
+  ends the turn with an error that lists those it offers, an effort it does not offer is left as it is. While
+  another turn runs, the prompt steers it (ACP does this) and joins that turn: `turn` is the running one's.
 - `GET /events?after=<seq>&wait=<ms>` → `{ events }`, waiting up to `wait` for the first one. Each event has `seq`
-  (from 1, never reused) and `turn`:
+  (from 1, never reused), `turn` and `type`:
   - `text` `{ text }` and `thought` `{ text }`: pieces as they come.
   - `tool` `{ id, title, kind, input, status, output? }`: a tool `agy` runs itself; again whenever it changes, with
-    `status` `running`, `done` or `failed`.
-  - `call` `{ id, name, arguments }`: `agy` called one of ours and waits for `POST /results`.
-  - `end` `{ stop, error?, usage? }`: `stop` is `end`, `cancelled`, `refused`, `length` or `error`.
-- `POST /results` `{ id, text, isError? }` → answers that `call`. Repeating it changes nothing.
-- `POST /cancel` → cancels the running turn; it ends with `stop: "cancelled"`.
+    `status` `running`, `done` or `failed`. `output` is text: what `agy` shows for the call, an edit as removed and
+    added lines, or else its raw output. A tool still `running` when the turn ends gets a last event with `failed`
+    before the `end`, so every tool is closed.
+  - `call` `{ id, name, arguments }`: `agy` called one of ours and waits for `POST /results`. If the turn ends
+    first, `agy` is told so as the tool's error.
+  - `end` `{ stop, error?, code?, usage? }`: `stop` is `end`, `cancelled`, `refused`, `length` or `error`. `error`
+    is the message and `code` the ACP error code when `agy` answered an error: nobody signed in is
+    `{ stop: "error", error: "Authentication required", code: -32000 }`. `usage` has those of `inputTokens`,
+    `outputTokens`, `totalTokens`, `thoughtTokens`, `cachedReadTokens` and `cachedWriteTokens` that `agy` gave.
+- `POST /results` `{ id, text, isError? }` → `{}`; answers that `call`. Repeating it changes nothing, nor does one
+  for a call whose turn has ended. An id no `call` event had is 404.
+- `POST /cancel` → `{}`; cancels the running turn; it ends with `stop: "cancelled"`. Without one it does nothing.
 
-The events are appended to a file in `BRIDGE_DIR`, so a bridge that is started again still has them, and ends a turn
-that was running with `stop: "error"`. It loads the ACP session again when `agy` still has it.
+In `BRIDGE_DIR`: `events.jsonl` (the events, one per line), `state.json` (the session, the turn ids, the tools),
+`bridge.log`, `agy-acp.log` (`--log-file`) and `agy-stderr.log`. A bridge that is started again still has the
+events, and ends a turn that was running with `stop: "error"`. It takes the ACP session up again when `agy` still
+has it. When `agy` itself dies in a turn, the turn ends with `stop: "error"` and the next one starts `agy` again.
 
-Toward `agy`: ACP version 1 over stdio, no client file system or terminal (it uses its own tools), permission
-requests answered with the allowing option, `--dangerously-skip-permissions` (the documented flag for a sandbox),
-the model and thinking level by the session's config options, our tools as an HTTP MCP server on the same port
-(`/mcp`, with the token).
+Toward `agy`: `agy acp --dangerously-skip-permissions --log-file …` (the documented flag for a sandbox) and nothing
+else. ACP version 1 over stdio, no client file system or terminal (it uses its own tools), permission requests
+answered with the allowing option, the model and thinking level by `session/set_config_option`, our tools as an
+HTTP MCP server named `cloud` on the same port (`/mcp`, with the token), `session/resume` for a session it still
+has (`session/load` if it could not resume, ignoring the replay).
+
+Two things go in `_meta.antigravity` of `session/new`, `session/resume` and `session/load`. Google's pages don't
+describe either; both are from the 1.6.4 binary:
+
+- `systemPrompt: { append: "<instructions>" }`, sent only when `initialize` advertises `systemPrompt.append`. The
+  binary's own messages name the shape: "Ignoring invalid systemPrompt in _meta.antigravity: missing 'append'
+  key", "'append' key must be a string", "expected object".
+- `eagerMcpServers: ["cloud"]`. Its changelog: client MCP servers load their tools "lazily through `call_mcp_tool`
+  by default … Editors that need eager schemas can opt in via `_meta.antigravity.eagerMcpServers`". Ours are what
+  makes it a cloud agent, so the model should see them (agent default, not requested). The changelog also warns
+  that many eager tools "could exceed the customization token budget and drop tools"; if that happens, drop this.
+
+Usage: `agy` advertises `turnUsage`, and its types put it in `_meta.antigravity.turnUsage` of a `usage_update`,
+with ACP's usage fields. The bridge adds up those it gets in a turn, and prefers `usage` in the answer to
+`session/prompt` if there is one. Whether `agy` reports a turn once, in parts or as a running total is not known,
+so the sum may count twice.
+
+Steering: each `POST /turns` in a running turn is one more `session/prompt`. The turn ends when `agy` has answered
+all of them, with the stop of the last answer. Google says only that the second prompt "steers that turn instead
+of starting a new one", not when it answers each; the tests cover both orders.
+
+Tests: `test/antigravity-bridge.test.ts` runs the bridge against `test/antigravity/agy-stand-in.mjs`, which speaks
+enough ACP to play a scripted turn.
 
 ## Not known until a real signed-in turn
 
 - Which files `agy` keeps its sign-in in without a keyring, and whether they work in another sandbox.
 - The exact ACP updates `agy` sends for its tools, and how it names MCP tools.
+- Whether a call of one of our tools also comes as a `tool` event (`agy` reporting its own MCP call) beside the
+  `call`. If it does, the shadow loop has to drop one of the two.
+- How long `agy` waits for an MCP tool before giving up: some of ours park for a long time.
+- Whether the system-prompt append and the eager tools take effect as read from the binary, and how usage adds up.
+- When `agy` answers the two prompts of a steered turn.
 - Whether its model traffic uses the proxy like its sign-in does, and all hosts it needs.
