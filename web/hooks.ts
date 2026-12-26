@@ -27,6 +27,8 @@ export type Route = {
   fresh: boolean;
   usage: boolean;
   settings: boolean;
+  /** Where `/new?project=` starts the agent: a project's id, or `none`. */
+  project?: string;
 };
 
 const moved = new EventTarget();
@@ -111,18 +113,26 @@ function onMove(listener: () => void) {
 }
 
 export function useRoute(): Route {
-  const path = useSyncExternalStore(onMove, () => location.pathname);
+  const address = useSyncExternalStore(onMove, () => location.pathname + location.search);
+  const { pathname: path, searchParams } = new URL(address, location.origin);
   const found = /^\/a\/([\w-]+)(?:\/(changes|desktop))?$/.exec(path);
-  const route = {
+  const fresh = path === "/new";
+  const project = fresh ? searchParams.get("project") : null;
+  const route: Route = {
     path,
     changes: found?.[2] === "changes",
     desktop: found?.[2] === "desktop",
-    fresh: path === "/new",
+    fresh,
     usage: path === "/usage",
     settings: path === "/settings",
+    ...(project !== null && project !== "" && { project }),
   };
   return found?.[1] === undefined ? route : { ...route, id: found[1] };
 }
+
+/** Where a new agent starts in `project`, or in none. */
+export const newIn = (project: string | undefined): string =>
+  `/new?project=${encodeURIComponent(project ?? "none")}`;
 
 /** The message the address names. */
 export function useTarget(): string | undefined {

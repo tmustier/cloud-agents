@@ -20,6 +20,7 @@ import { Desktop } from "./desktop.tsx";
 import {
   back,
   go,
+  newIn,
   useAction,
   useEndSeen,
   useNarrow,
@@ -290,8 +291,18 @@ export function Chat({
   };
   const hasDesktop =
     agent !== undefined && isMine && !archived && agent.target?.startsWith("runner:") !== true;
+  const project = isMine ? agent?.project : undefined;
   useOffered([
     ...commands,
+    ...(project === undefined
+      ? []
+      : [
+          {
+            name: "new-here",
+            label: `New agent in ${project.name}`,
+            run: () => go(newIn(project.id)),
+          },
+        ]),
     { name: "changes", label: "Show changed files", run: () => go(`/a/${id}/changes`) },
     ...(hasDesktop
       ? [{ name: "desktop", label: "Show its desktop", run: () => go(`/a/${id}/desktop`) }]

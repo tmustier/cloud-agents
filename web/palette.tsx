@@ -6,7 +6,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Found } from "../src/said.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
-import { go, problemOf, useNarrow } from "./hooks.ts";
+import { go, newIn, problemOf, useNarrow } from "./hooks.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { focusOf, isPressed, keyNames, mayAct, maySearch } from "./shortcuts.ts";
 import type { Keys } from "./shortcuts.ts";
@@ -24,6 +24,7 @@ const OPEN: Keys = { key: "k", mod: true };
 /** The shortcuts of Amp's web app. */
 const KEYS = new Map<string, Keys>([
   ["new", { key: "Enter", alt: true }],
+  ["new-here", { key: "Enter", alt: true, shift: true }],
   ["previous", { key: "ArrowUp", ctrl: true, alt: true }],
   ["next", { key: "ArrowDown", ctrl: true, alt: true }],
   ["archive", { key: "e", mod: true, shift: true }],
@@ -49,6 +50,23 @@ const ALWAYS: ReadonlyArray<Command> = [
     run: () => go("/settings"),
   },
 ];
+
+/** A new agent in each project of the list, by the project it was last asked something in. */
+function newInEach(agents: ReadonlyArray<AgentRow>): Array<Command> {
+  const projects = new Map<string, string>();
+  for (const { project, access, archivedAt } of agents.toSorted(
+    (a, b) => (b.askedAt ?? b.createdAt) - (a.askedAt ?? a.createdAt),
+  )) {
+    if (project !== undefined && access === undefined && archivedAt === undefined) {
+      projects.set(project.id, project.name);
+    }
+  }
+  return [...projects].map(([id, name]) => ({
+    name: `new-in ${id}`,
+    label: `New agent in ${name}`,
+    run: () => go(newIn(id)),
+  }));
+}
 
 /** The commands that a held key runs again. */
 const REPEATED = new Set(["next", "previous"]);
@@ -158,7 +176,13 @@ function Results({
   const { found, problem, isSearching } = useSaid(query);
   const words = query.toLowerCase().split(/\s+/);
   const narrow = useNarrow();
-  const actions = [...offers, ...ALWAYS].filter(
+  const each = useMemo(() => newInEach(agents), [agents]);
+  const offered = new Set(offers.map(({ label }) => label));
+  const actions = [
+    ...offers,
+    ...ALWAYS,
+    ...(query === "" ? [] : each.filter(({ label }) => !offered.has(label))),
+  ].filter(
     ({ label, name }) =>
       !(narrow && REPEATED.has(name)) &&
       words.every((word) => `${label} ${name}`.toLowerCase().includes(word)),

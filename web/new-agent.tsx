@@ -63,11 +63,21 @@ function SecretNames({ repo }: { repo: string | null }) {
   return names.length > 0 && <p className="quiet">Secrets: {names.join(", ")}</p>;
 }
 
+/** The place `asked` names: a project's id, or `none`. Undefined while the places load, or when it names none of them. */
+function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Place | undefined {
+  return asked === "none"
+    ? NOWHERE
+    : places?.find((one) => one.kind === "project" && one.id === asked);
+}
+
 export function NewAgent({
   models,
+  project: asked,
   onStarted,
 }: {
   models: Models | undefined;
+  /** Where the address asks it to start, instead of where one was started last: a project's id, or `none`. */
+  project?: string | undefined;
   onStarted: () => Promise<void>;
 }) {
   const [picked, setPicked] = useState<Choice>();
@@ -91,8 +101,14 @@ export function NewAgent({
   );
   // The device knows the place picked last only by its mark, so its name waits for the lists.
   const [hasLast] = useState(() => namesIn(localStorage).some((name) => LAST_PLACE.test(name)));
-  const isFinding = picks === undefined && places === undefined && hasLast;
-  const place = picks ?? places?.find((one) => one.kind !== "none" && wasLast(one)) ?? NOWHERE;
+  const named = asked === undefined ? undefined : askedPlace(asked, places);
+  const isFinding =
+    picks === undefined &&
+    named === undefined &&
+    places === undefined &&
+    (hasLast || asked !== undefined);
+  const place =
+    picks ?? named ?? places?.find((one) => one.kind !== "none" && wasLast(one)) ?? NOWHERE;
   const repo = place.kind === "none" ? null : (place.repo ?? null);
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   return (

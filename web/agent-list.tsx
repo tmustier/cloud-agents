@@ -13,7 +13,8 @@ import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
-import { go, useAction } from "./hooks.ts";
+import { useDragNew } from "./drag-new.ts";
+import { go, newIn, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon, SendIcon } from "./icons.tsx";
 import { fetchAhead } from "./kept.ts";
@@ -119,6 +120,7 @@ export function AgentList({
     waiting: approvals.waiting.filter((approval) => approval.agentId !== selected),
   };
   const swipes = useRowSwipes(agents ?? [], refresh);
+  const dragNew = useDragNew(swipes.scroller, startNew);
   return (
     <section className="list" aria-label="Agents">
       <header className="bar">
@@ -146,9 +148,10 @@ export function AgentList({
           </button>
           <button
             type="button"
-            className="icon only-wide"
+            className="icon only-wide drags"
             aria-label="New agent"
-            onClick={() => go("/new")}
+            title="New agent. Drag it onto a project to start one there."
+            {...dragNew}
           >
             <NewIcon />
           </button>
@@ -167,6 +170,17 @@ export function AgentList({
               key={project?.id ?? kind}
               id={project?.id ?? kind}
               heading={project?.name ?? HEADINGS[kind]}
+              start={
+                kind === "project"
+                  ? {
+                      address: newIn(project?.id),
+                      label:
+                        project === undefined
+                          ? "New agent in no project"
+                          : `New agent in ${project.name}`,
+                    }
+                  : undefined
+              }
               nodes={nodes}
               resting={resting}
               selected={selected}
@@ -175,17 +189,14 @@ export function AgentList({
           ))}
         </SwipedContext>
       </div>
-      <button
-        type="button"
-        className="new only-narrow"
-        aria-label="New agent"
-        onClick={() => go("/new")}
-      >
+      <button type="button" className="new only-narrow drags" aria-label="New agent" {...dragNew}>
         <NewIcon />
       </button>
     </section>
   );
 }
+
+const startNew = () => go("/new");
 
 /**
  * Swipes on the list's rows: to the left for a row's buttons, to the right to mark it read or unread. One row at a
@@ -355,6 +366,7 @@ function useFold(id: string): [boolean, (folded: boolean) => void] {
 function Group({
   id,
   heading,
+  start,
   nodes,
   resting,
   selected,
@@ -362,6 +374,8 @@ function Group({
 }: {
   id: string;
   heading: string;
+  /** Where a new agent in this group starts; undefined for a group that is not a place to start one. */
+  start: { address: string; label: string } | undefined;
   nodes: ReadonlyArray<AgentNode>;
   resting: ReadonlyArray<AgentNode>;
   selected: string | undefined;
@@ -369,15 +383,28 @@ function Group({
 }) {
   const [folded, setFolded] = useFold(id);
   return (
-    <div className="group">
-      <h2>
-        <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
-          {folded && <Marks nodes={nodes} />}
-          {heading}
-          {folded && <span className="count">{nodes.length + resting.length}</span>}
-          <ChevronIcon />
-        </button>
-      </h2>
+    <div className="group" data-new={start?.address}>
+      <div className="head">
+        <h2>
+          <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+            {folded && <Marks nodes={nodes} />}
+            {heading}
+            {folded && <span className="count">{nodes.length + resting.length}</span>}
+            <ChevronIcon />
+          </button>
+        </h2>
+        {start !== undefined && (
+          <button
+            type="button"
+            className="add"
+            aria-label={start.label}
+            title={start.label}
+            onClick={() => go(start.address)}
+          >
+            <NewIcon />
+          </button>
+        )}
+      </div>
       {!folded && <Rows nodes={nodes} selected={selected} refresh={refresh} />}
       {!folded && resting.length > 0 && (
         <Resting id={id} nodes={resting} selected={selected} refresh={refresh} />

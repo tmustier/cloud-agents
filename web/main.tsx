@@ -69,7 +69,12 @@ function Page() {
       ) : route.settings ? (
         <Settings />
       ) : (
-        <NewAgent key={String(route.fresh)} models={models} onStarted={refresh} />
+        <NewAgent
+          key={`${route.fresh} ${route.project ?? ""}`}
+          models={models}
+          project={route.project}
+          onStarted={refresh}
+        />
       )}
     </main>
   );
