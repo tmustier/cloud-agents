@@ -703,7 +703,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
 
-      await page.run(`localStorage.setItem("last-repository", "ada/gone")`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input) === "/api/repositories"
+            ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
+            : ask(input, init);
+      })()`);
       await press('a[href^="/a/"]');
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');

@@ -4,6 +4,7 @@ import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
+import { namesIn } from "./draft.ts";
 import { back, go } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { MessageBox } from "./message-box.tsx";
@@ -55,6 +56,11 @@ export function NewAgent({
     );
   }, []);
   const actions = useRef<ComposerActions<MessageChip>>(null);
+  // The device knows the repository picked last only by its mark, so its name waits for the list.
+  const [hasLast] = useState(() =>
+    namesIn(localStorage).some((name) => name.startsWith("last-repository/")),
+  );
+  const isFinding = picksRepo === undefined && repositories === undefined && hasLast;
   const repo =
     picksRepo === undefined
       ? (repositories?.find((one) => localStorage.getItem(lastMark(one)) !== null) ?? null)
@@ -94,8 +100,10 @@ export function NewAgent({
         focused
         actionsRef={actions}
         send={async ({ text, files, key }) => {
-          if (choice === undefined) {
-            throw new Error("The models are still loading. Try again in a moment.");
+          if (choice === undefined || isFinding) {
+            throw new Error(
+              `The ${choice === undefined ? "models" : "repositories"} are still loading. Try again in a moment.`,
+            );
           }
           const { id } = await api.start({
             task: text,
@@ -113,6 +121,7 @@ export function NewAgent({
             <RepositoryPicker
               repositories={repositories}
               value={repo}
+              isFinding={isFinding}
               onChange={(next) => {
                 setPicksRepo(next);
                 for (const one of repositories ?? []) {
