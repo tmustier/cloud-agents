@@ -164,6 +164,8 @@ The users of a deployment are one workspace. Each has their own `Control`, so si
 cloud-agents workspace                            # the members, and how new agents are shared
 cloud-agents workspace sharing view               # admins: private (the default), view or prompt
 cloud-agents share <id> prompt                    # your agent, and those it started: private, view or prompt
+cloud-agents workspace project me/trip view       # your agents of one repository, those there and each new one
+cloud-agents workspace project me/trip default    # that repository follows the workspace again
 cloud-agents ls --shared                          # yours and those other members shared
 ```
 
@@ -180,6 +182,8 @@ cloud-agents ls --shared                          # yours and those other member
 An agent shared to `prompt` works for a member as it does for its owner: with the owner's sign-ins, on the owner's machine and at the owner's cost. The page says so before the owner chooses it. A member's message is delivered with the agent's owner as `owner` and the member as `requester` and `author`; the model sees `[source=user author=<member> requester=<member>]` above it, and the page shows the member's name. A file a member attaches is kept with the agent's owner (`POST /files?name=…&agent=<id>`), and a member reads a file of the conversation with `GET /files/<file>?agent=<id>`.
 
 A change of sharing applies to the agents that agent started, and agents it starts later are shared as it is. An agent nobody's agent started gets the workspace's default, `private` until an admin changes it; agents that exist when the default changes stay as they are. Sharing has no time limit (agent default, not requested).
+
+**A project's agents.** A member can say how their agents of one repository are shared (Settings → Workspace → "Share a project", `cloud-agents workspace project`, or `PUT /workspace/project?repo=owner/name` with `{"sharing":"view"}`). That applies at once to their agents that started in it, with the agents those started, and to each one that starts there later, in place of the workspace's default. `{"sharing":null}` makes the repository follow the workspace again and changes no agent. It is each member's own setting: one member sharing a repository shares only their own agents in it. An agent can still be shared differently from its menu afterwards.
 
 `GET /agents?shared=1` adds the agents other members shared, each with its `owner` and with `access` saying `view` or `prompt`; without `shared=1` the list is your own, so that older clients see what they did. `GET /workspace` gives any member the members and the default; `PUT /workspace` and `/users` are for admins. `Directory` only remembers which members share anything, and each agent's sharing is on its row in its owner's `Control`.
 
