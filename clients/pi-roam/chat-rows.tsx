@@ -12,10 +12,11 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { memo, useLayoutEffect, useRef, useState } from "react";
-import { type Call, didOf, gist, isGoing, type Row, type Step, type Steps } from "./chat-model.ts";
+import { type Call, didOf, gist, isGoing, type Made, type Shown, type Step } from "./chat-model.ts";
 import styles from "./chat-rows.module.css";
 import { messages } from "./messages.ts";
 import type { TimelineEntry } from "./timeline.ts";
+import { watchLabel } from "./watch-label.ts";
 
 type Whole = (entries: readonly number[], ctx: Context) => Promise<TimelineEntry[]>;
 
@@ -25,7 +26,7 @@ export function ChatRow({
 	going = false,
 	pending = false,
 }: {
-	readonly row: Exclude<Row, Step> | Steps;
+	readonly row: Exclude<Shown, Made>;
 	readonly whole: Whole;
 	readonly going?: boolean;
 	readonly pending?: boolean;
@@ -57,6 +58,20 @@ export function ChatRow({
 						<Answer text={row.text} writing={false} />
 					</div>
 				</details>
+			);
+		case "event":
+			return (
+				<p className={styles.muted} data-cloud-event={row.from}>
+					{row.url === undefined ? (
+						row.from
+					) : (
+						<a href={row.url} target="_blank" rel="noreferrer">
+							{watchLabel(row.url)}
+						</a>
+					)}
+					: {row.title}
+					{row.more !== "" && <span className={styles.said}>{`\n${row.more}`}</span>}
+				</p>
 			);
 		case "image":
 			return <p className={styles.muted}>{t("image")}</p>;

@@ -24,7 +24,11 @@ export type Call = {
 	readonly patch?: string | undefined;
 	readonly durationMs?: number | undefined;
 	readonly clippedIn: readonly number[];
+	readonly pictures?: readonly Picture[] | undefined;
 };
+
+/** A picture in the transcript, by its entry and its place among that entry's pictures. */
+export type Picture = { readonly entry: number; readonly index: number };
 
 export type Row =
 	| {
@@ -32,6 +36,8 @@ export type Row =
 			readonly key: string;
 			readonly text: string;
 			readonly from: string | undefined;
+			/** The agent that sent it. */
+			readonly agent?: string | undefined;
 			readonly at: number | undefined;
 			/** Its entry, and what it brought besides text. */
 			readonly entry: number;
@@ -46,15 +52,29 @@ export type Row =
 			readonly at?: number | undefined;
 	  }
 	| { readonly kind: "thought"; readonly key: string; readonly text: string; readonly writing: boolean }
-	| { readonly kind: "image"; readonly key: string }
+	| { readonly kind: "image"; readonly key: string; readonly entry: number; readonly index: number }
 	| { readonly kind: "error"; readonly key: string; readonly text: string }
 	| { readonly kind: "marker"; readonly key: string; readonly mark: "summary" | "reset"; readonly text: string }
 	| {
 			readonly kind: "report";
 			readonly key: string;
+			/** The child agent's id. */
+			readonly agent: string;
 			readonly name: string;
 			readonly failed: boolean;
 			readonly text: string;
+			readonly at: number | undefined;
+	  }
+	| {
+			/** News that woke the agent, from GitHub, Cloudflare or a schedule. */
+			readonly kind: "event";
+			readonly key: string;
+			readonly from: string;
+			/** The address the news is about. */
+			readonly url: string | undefined;
+			readonly title: string;
+			readonly more: string;
+			readonly at: number | undefined;
 	  }
 	| Call;
 
@@ -62,6 +82,28 @@ export type Step = Extract<Row, { kind: "thought" | "call" }>;
 
 /** What the agent did between two things it said. */
 export type Steps = { readonly kind: "steps"; readonly key: string; readonly steps: readonly Step[] };
+
+export type StartedAgent = { readonly callId: string; readonly name: string };
+
+/** What steps left behind to look at. It stays in view when the steps are folded away. */
+export type Made = {
+	readonly kind: "made";
+	readonly key: string;
+	readonly files: readonly TimelineFile[];
+	/** Pictures its tools returned. */
+	readonly pictures: readonly Picture[];
+	readonly agents: readonly StartedAgent[];
+};
+
+export type Shown = Exclude<Row, Step> | Steps | Made;
+
+/** The work between what woke the agent and its last answer. */
+export type Turn = {
+	readonly kind: "turn";
+	readonly key: string;
+	readonly ms: number | undefined;
+	readonly rows: readonly Shown[];
+};
 
 export type Known = { readonly entries: readonly TimelineEntry[]; readonly earlier?: number | undefined };
 
@@ -121,15 +163,22 @@ export function rowsOf(
 			const text = own ? textOf(entry.parts) : withoutEnvelope(textOf(entry.parts));
 			const report = own ? undefined : reportOf(text);
 			if (report !== undefined) {
-				rows.push({ kind: "report", key: `${entry.id}`, ...report });
+				rows.push({ kind: "report", key: `${entry.id}`, ...report, at: entry.at });
 				continue;
 			}
-			const from = names.get(entry.author ?? "") ?? entry.author ?? (own ? undefined : entry.source);
+			if (entry.source === "webhook" || entry.source === "schedule") {
+				const news = newsOf(text);
+				rows.push({ kind: "event", key: `${entry.id}`, from: entry.author ?? entry.source, ...news, at: entry.at });
+				continue;
+			}
+			const agent = entry.source === "agent" ? senderOf(textOf(entry.parts)) : undefined;
+			const from = names.get(agent ?? entry.author ?? "") ?? entry.author ?? (own ? undefined : entry.source);
 			rows.push({
 				kind: "message",
 				key: `${entry.id}`,
 				text,
 				from: own && people.size === 1 ? undefined : from,
+				...(agent === undefined ? {} : { agent }),
 				at: entry.at,
 				entry: entry.id,
 				files: entry.files ?? [],
@@ -146,6 +195,11 @@ export function rowsOf(
 			if (part.type === "tool_call") {
 				const clipped = entry.clipped === true ? [entry.id] : [];
 				rows.push(callRow(key, part, part.arguments, results.get(part.callId), tools.get(part.callId), clipped));
+				return;
+			}
+			if (part.type === "image") {
+				const before = entry.parts.slice(0, index).filter(({ type }) => type === "image").length;
+				rows.push({ kind: "image", key, entry: entry.id, index: before });
 				return;
 			}
 			const row = spokenRow(key, part, false);
@@ -176,19 +230,112 @@ export function rowsOf(
 	return rows;
 }
 
-/** `rows` with the steps between two spoken rows as one; its key is the row before it, so it lasts as steps join. */
-export function withSteps(rows: readonly Row[]): (Exclude<Row, Step> | Steps)[] {
-	const shown: (Exclude<Row, Step> | Steps)[] = [];
+/**
+ * `rows` with the steps between two spoken rows as one, and after them what they made; its key is the row before it, so
+ * it lasts as steps join.
+ */
+export function withSteps(rows: readonly Row[]): Shown[] {
+	const shown: Shown[] = [];
+	let steps: Step[] = [];
+	const close = () => {
+		if (steps.length === 0) return;
+		const key = `after-${shown.at(-1)?.key ?? "start"}`;
+		shown.push({ kind: "steps", key, steps }, ...madeBy(steps, key));
+		steps = [];
+	};
 	for (const row of rows) {
-		if (row.kind !== "call" && row.kind !== "thought") {
-			shown.push(row);
+		if (row.kind === "call" || row.kind === "thought") {
+			steps.push(row);
 			continue;
 		}
-		const last = shown.at(-1);
-		if (last?.kind === "steps") shown[shown.length - 1] = { ...last, steps: [...last.steps, row] };
-		else shown.push({ kind: "steps", key: `after-${last?.key ?? "start"}`, steps: [row] });
+		close();
+		shown.push(row);
 	}
+	close();
 	return shown;
+}
+
+/**
+ * `withSteps`, with what lies between each message and the last answer to it folded into one row. While the agent runs,
+ * its newest turn stays open.
+ */
+export function withTurns(rows: readonly Row[], running: boolean): (Shown | Turn)[] {
+	const starts = rows.flatMap((row, index) => (index === 0 || wakes(row) ? [index] : []));
+	return starts.flatMap((start, index) => {
+		const turn = rows.slice(start, starts[index + 1]);
+		return running && index === starts.length - 1 ? withSteps(turn) : folded(turn);
+	});
+}
+
+function wakes(row: Row): boolean {
+	return row.kind === "message" || row.kind === "report" || row.kind === "event";
+}
+
+function folded(rows: readonly Row[]): (Shown | Turn)[] {
+	const [first] = rows;
+	const from = first !== undefined && wakes(first) ? 1 : 0;
+	const last = rows.findLastIndex((row) => row.kind === "answer");
+	const said = rows[last];
+	let to = last;
+	while (to > from && rows[to - 1]?.kind === "answer") to--;
+	const work = withSteps(rows.slice(from, to));
+	if (work.length === 0) return withSteps(rows);
+	const key = `turn-${first?.key}`;
+	const began = first !== undefined && "at" in first ? first.at : undefined;
+	const ended = said?.kind === "answer" ? said.at : undefined;
+	const ms = began === undefined || ended === undefined ? undefined : ended - began;
+	return [
+		...withSteps(rows.slice(0, from)),
+		{ kind: "turn", key, ms, rows: work.filter((row) => !lasts(row)) },
+		...gathered(work.filter(lasts), key),
+		...withSteps(rows.slice(to)),
+	];
+}
+
+type Lasting = Made | Extract<Row, { kind: "image" }>;
+
+const lasts = (row: Shown): row is Lasting => row.kind === "made" || row.kind === "image";
+
+/** All that a turn made as one row, each thing once. */
+function gathered(rows: readonly Lasting[], turn: string): Made[] {
+	const made = rows.filter((row) => row.kind === "made");
+	const spoken = rows.filter((row) => row.kind === "image");
+	return madeRow(turn, {
+		files: made.flatMap(({ files }) => files),
+		pictures: [...spoken, ...made.flatMap(({ pictures }) => pictures)],
+		agents: made.flatMap(({ agents }) => agents),
+	});
+}
+
+function madeBy(steps: readonly Step[], key: string): Made[] {
+	const calls = steps.filter((step) => step.kind === "call");
+	return madeRow(key, {
+		files: calls.flatMap(sentFile),
+		pictures: calls.flatMap(({ pictures = [] }) => pictures),
+		agents: calls.flatMap(startedAgent),
+	});
+}
+
+function madeRow(key: string, things: Pick<Made, "files" | "pictures" | "agents">): Made[] {
+	const { files, pictures, agents } = things;
+	return files.length + pictures.length + agents.length === 0 ? [] : [{ kind: "made", key: `made-${key}`, ...things }];
+}
+
+/** The file a finished `send_file` kept, from the Worker's `formatSentFile`. */
+function sentFile(call: Call): TimelineFile[] {
+	if (call.name !== "send_file" || call.status !== "done") return [];
+	const sent = /^Uploaded file "(.*)" \((\d+) bytes, (.*)\)\. fileId=([\w-]+)/.exec(call.output);
+	const [, name, bytes, contentType, id] = sent ?? [];
+	return name === undefined || contentType === undefined || id === undefined
+		? []
+		: [{ id, name, contentType, size: Number(bytes) }];
+}
+
+function startedAgent(call: Call): StartedAgent[] {
+	if (call.name !== "agent_start" || call.status === "writing" || (call.status === "failed" && !isReport(call.output)))
+		return [];
+	const { name = "", task = "" } = call.arguments;
+	return [{ callId: call.callId, name: name.trim() === "" ? task.trim().slice(0, 60) : name.trim() }];
 }
 
 export type Did = {
@@ -226,11 +373,31 @@ function isOwn(entry: TimelineEntry): boolean {
 
 /** What a child's result says, from the Worker's `formatChildResultMessage`. */
 function reportOf(text: string) {
-	const done = /^Child agent "(.*)" \([\w-]+\) finished operation \S+:\n\n/.exec(text);
-	if (done?.[1] !== undefined) return { name: done[1], failed: false, text: text.slice(done[0].length) };
-	const ended = /^Child agent "(.*)" \([\w-]+\) ended unanswered \((.*)\) on operation /.exec(text);
-	if (ended?.[1] !== undefined) return { name: ended[1], failed: true, text: ended[2] ?? "" };
+	const done = /^Child agent "(.*)" \(([\w-]+)\) finished operation \S+:\n\n/.exec(text);
+	if (done?.[1] !== undefined && done[2] !== undefined) {
+		return { agent: done[2], name: done[1], failed: false, text: text.slice(done[0].length) };
+	}
+	const ended = /^Child agent "(.*)" \(([\w-]+)\) ended unanswered \((.*)\) on operation /.exec(text);
+	if (ended?.[1] !== undefined && ended[2] !== undefined) {
+		return { agent: ended[2], name: ended[1], failed: true, text: ended[3] ?? "" };
+	}
 	return undefined;
+}
+
+const isReport = (text: string): boolean => reportOf(text) !== undefined;
+
+/** News as its first line and the rest, from the Worker's `watchMessage` or a schedule's `wakeText`. */
+function newsOf(text: string) {
+	const [, url, about = text] = /^(https:\/\/\S+): ([\s\S]*)$/.exec(text) ?? [];
+	const end = about.indexOf("\n");
+	return end === -1
+		? { url, title: about, more: "" }
+		: { url, title: about.slice(0, end), more: about.slice(end).trim() };
+}
+
+/** The agent in the routing line that `withoutEnvelope` takes off. */
+function senderOf(text: string): string | undefined {
+	return /^\[source=agent author=[^\n]* requester=([\w-]+)\]\n/.exec(text)?.[1];
 }
 
 function spokenRow(key: string, part: TimelinePart, writing: boolean): Row | undefined {
@@ -239,7 +406,7 @@ function spokenRow(key: string, part: TimelinePart, writing: boolean): Row | und
 	if (part.type === "thinking") {
 		return part.text.trim() === "" ? undefined : { kind: "thought", key, text: part.text, writing };
 	}
-	return part.type === "image" ? { kind: "image", key } : undefined;
+	return undefined;
 }
 
 function callRow(
@@ -276,6 +443,7 @@ function callRow(
 		patch: result.patch,
 		durationMs: result.durationMs,
 		clippedIn: entry.clipped === true ? [...clipped, entry.id] : clipped,
+		pictures: result.images?.map((index) => ({ entry: entry.id, index })),
 	};
 }
 

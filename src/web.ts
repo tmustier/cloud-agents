@@ -3,9 +3,9 @@ const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest)$/;
 const API = "/api";
 
 const READS =
-  /^\/(?:models|repositories|secrets|files\/[\w-]{1,100}|agents(?:\/[\w-]{1,100}(?:\/(?:stream|changes|files|entries(?:\/\d+(?:\/images\/\d+)?)?))?)?)$/;
+  /^\/(?:models|repositories|secrets|approvals|files\/[\w-]{1,100}|agents(?:\/[\w-]{1,100}(?:\/(?:stream|changes|files|entries(?:\/\d+(?:\/images\/\d+)?)?))?)?)$/;
 const WRITES =
-  /^\/(?:files|agents(?:\/[\w-]{1,100}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules))?)$/;
+  /^\/(?:files|approvals\/[\da-f]{64}|agents(?:\/[\w-]{1,100}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules))?)$/;
 const SOCKETS = /^\/agents\/[\w-]{1,100}\/desktop\/(?:stream|control)$/;
 
 // agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.
@@ -47,7 +47,7 @@ export function webRequest(url: URL): WebRequest | undefined {
 }
 
 /**
- * Why the page's login may not make this call. It reaches agents only, never users, tokens, credentials or connectors; of secrets it sees the names.
+ * Why the page's login may not make this call. It reaches agents and what they ask approval for, never users, tokens, credentials or connectors; of secrets it sees the names.
  * The browser sends the login by itself, so a change or a socket must also come from the page's own origin.
  */
 export function webRefusal(request: Request, inner: URL): string | undefined {

@@ -237,6 +237,12 @@ export function formatChildResultMessage(result: ChildResultPayload): string {
   return `Child agent "${result.childName}" (${result.childId}) ended unanswered (${reason}) on operation ${result.operationId}. Use agent_transcript for details.`;
 }
 
+/** `send_file`'s answer. Clients read the file from it, so old transcripts keep this form. */
+export function formatSentFile(file: FileRef, toAgent?: string): string {
+  const told = toAgent === undefined ? "" : ` (notified agent ${toAgent})`;
+  return `Uploaded file "${file.name}" (${file.size} bytes, ${file.contentType}). fileId=${file.id}${told}`;
+}
+
 export type FleetTreeEntry = {
   agent: AgentRecord;
   depth: number;

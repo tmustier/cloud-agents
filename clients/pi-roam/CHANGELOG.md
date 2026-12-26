@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Changed
+
+- News from GitHub or Cloudflare and a schedule's wake-up are a line of their own in a cloud session, not a message.
+
 ## [0.19.0]
 
 ### Added

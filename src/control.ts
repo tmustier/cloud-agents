@@ -700,9 +700,18 @@ export class Control extends DurableObject<Env> {
       });
   }
 
-  decide(prefix: string, allow: boolean, reason?: string): DecidedApproval {
+  /** `of` is the call that asked: the same arguments in two calls share a key. */
+  decide(
+    prefix: string,
+    allow: boolean,
+    reason?: string,
+    of?: { agentId: string; taskId: string },
+  ): DecidedApproval {
     const now = Date.now();
-    const pending = this.approvals(true).filter((a) => a.key.startsWith(prefix));
+    const isMeant = (a: ApprovalRecord) =>
+      a.key.startsWith(prefix) &&
+      (of === undefined || (a.agentId === of.agentId && a.taskId === of.taskId));
+    const pending = this.approvals(true).filter(isMeant);
     if (pending.length === 1 && pending[0] !== undefined) {
       const approval = pending[0];
       const decision: ApprovalDecision = { allow, at: now };
@@ -729,11 +738,7 @@ export class Control extends DurableObject<Env> {
       throw new Error(`${prefix} matches ${pending.length} approvals`);
     }
     const undelivered = this.approvals(false).filter(
-      (a) =>
-        a.key.startsWith(prefix) &&
-        a.decision !== undefined &&
-        a.deliveredAt === undefined &&
-        a.until > now,
+      (a) => isMeant(a) && a.decision !== undefined && a.deliveredAt === undefined && a.until > now,
     );
     const firstUndelivered = undelivered[0];
     if (undelivered.length === 1 && firstUndelivered?.decision !== undefined) {

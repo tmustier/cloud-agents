@@ -137,16 +137,22 @@ describe("what the page may ask for", () => {
     expect(ask("DELETE", "/api/secrets/KEY", own)).toBe("not available here");
   });
 
+  it("reads what waits for approval, and decides one call at a time", () => {
+    const key = "0f".repeat(32);
+    expect(ask("GET", "/api/approvals")).toBeUndefined();
+    expect(ask("POST", `/api/approvals/${key}`, own)).toBeUndefined();
+    expect(ask("POST", `/api/approvals/${key}`)).toBe("sent from another site");
+    expect(ask("POST", `/api/approvals/${key}`, { origin: "https://evil.example" })).toBe(
+      "sent from another site",
+    );
+    for (const path of ["", "/0f0f", `/${key}/x`]) {
+      expect(ask("POST", `/api/approvals${path}`, own)).toBe("not available here");
+    }
+    expect(ask("GET", `/api/approvals/${key}`)).toBe("not available here");
+  });
+
   it("reaches nothing else", () => {
-    const paths = [
-      "users",
-      "tokens",
-      "credentials",
-      "connectors",
-      "runners",
-      "egress",
-      "approvals",
-    ];
+    const paths = ["users", "tokens", "credentials", "connectors", "runners", "egress"];
     for (const path of [...paths, "agents/a1/terminal", "agents/a1/machine", "agents/a1/../../x"]) {
       expect(ask("GET", `/api/${path}`)).toBe("not available here");
       expect(ask("POST", `/api/${path}`, own)).toBe("not available here");

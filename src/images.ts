@@ -23,7 +23,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 
-import { withoutSender } from "./pi-session/input";
+import { picturesOf } from "./pi-session/input";
 
 type Content = TextContent | ImageContent;
 
@@ -511,10 +511,7 @@ export function withImageData<E extends Pick<EntryRecord, "model">>(
   return model === undefined ? entry : { ...entry, model };
 }
 
-/** The images a person put in an entry, in the order its timeline counts them. */
-export function imagesOf(entry: EntryRecord): Array<ImageContent> {
-  return (entry.model ?? []).flatMap((message) => {
-    const content = message.role === "user" ? withoutSender(entry, message.content) : "";
-    return typeof content === "string" ? [] : content.filter((block) => block.type === "image");
-  });
+/** The images in an entry, a person's or a tool's, in the order its timeline counts them. */
+export function imagesOf(entry: Pick<EntryRecord, "kind" | "model" | "data">): Array<ImageContent> {
+  return (entry.model ?? []).flatMap((message) => picturesOf(entry, message));
 }

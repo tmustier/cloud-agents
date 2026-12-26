@@ -314,7 +314,12 @@ async function answerApi(
         }
         const reason =
           typeof body["reason"] === "string" && body["reason"] !== "" ? body["reason"] : undefined;
-        const approval = await control.decide(keyPrefix, body["allow"], reason);
+        const { agentId, taskId } = body;
+        const of =
+          typeof agentId === "string" && typeof taskId === "string"
+            ? { agentId, taskId }
+            : undefined;
+        const approval = await control.decide(keyPrefix, body["allow"], reason, of);
         const delivered = await exports.Agent.getByName(approval.agentId).decide(
           approval.taskId,
           approval.key,
@@ -355,7 +360,7 @@ async function answerApi(
         }
         const headers = new Headers({
           "content-type": meta.contentType,
-          "content-disposition": `attachment; filename="${meta.name.replaceAll('"', "_")}"`,
+          "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(meta.name).replaceAll("'", "%27")}`,
         });
         return new Response(object.body, { status: 200, headers });
       }

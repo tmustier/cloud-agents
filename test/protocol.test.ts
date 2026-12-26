@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import { rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
+import { contentTypeOf } from "../src/content-type";
 import {
   collectDescendants,
   deriveAgentRunState,
@@ -8,11 +10,13 @@ import {
   formatChildResultMessage,
   formatDeliveredMessage,
   formatFleetTree,
+  formatSentFile,
   isMessageSource,
   explainReason,
   explainRunFailure,
 } from "../src/protocol";
 import type { AgentRecord } from "../src/protocol";
+import { IDLE } from "../src/timeline";
 
 function makeAgent(overrides: Partial<AgentRecord> & { id: string }): AgentRecord {
   return {
@@ -32,6 +36,49 @@ function makeAgent(overrides: Partial<AgentRecord> & { id: string }): AgentRecor
     ...overrides,
   };
 }
+
+const answered = (name: string, text: string) =>
+  withTurns(
+    rowsOf(
+      [
+        {
+          id: 1,
+          role: "assistant",
+          parts: [{ type: "tool_call", callId: "c", name, arguments: {} }],
+        },
+        {
+          id: 2,
+          role: "tool",
+          parts: [{ type: "tool_result", callId: "c", name, text, isError: false }],
+        },
+      ],
+      IDLE,
+    ),
+    false,
+  );
+
+describe("what clients read from an agent's own words", () => {
+  it("finds the file a finished send_file kept", () => {
+    const file = {
+      id: "f-1",
+      name: 'final "cut" (2).html',
+      contentType: "text/html; charset=utf-8",
+      size: 42,
+    };
+    for (const text of [formatSentFile(file), formatSentFile(file, "agent-2")]) {
+      expect(answered("send_file", text)).toMatchObject([
+        { kind: "steps" },
+        { kind: "made", files: [file] },
+      ]);
+    }
+  });
+
+  it("knows a file's type by its name", () => {
+    expect(contentTypeOf("Shot.PNG")).toBe("image/png");
+    expect(contentTypeOf("report")).toBeUndefined();
+    expect(contentTypeOf("a.b/png")).toBeUndefined();
+  });
+});
 
 describe("protocol helpers", () => {
   it("validates message sources", () => {

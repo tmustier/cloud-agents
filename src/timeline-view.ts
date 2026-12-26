@@ -6,7 +6,7 @@ import type {
   LiveState,
 } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
-import { withoutSender } from "./pi-session/input";
+import { picturesOf, withoutSender } from "./pi-session/input";
 import { explainRunFailure, withoutFileList } from "./protocol";
 import { IDLE } from "./timeline";
 import type {
@@ -60,7 +60,10 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
         return short;
       };
   const result: TimelineEntry = { id: entry.id, role: "user", parts: [] };
+  let pictures = 0;
   for (const message of entry.model ?? []) {
+    const from = pictures;
+    pictures += picturesOf(entry, message).length;
     if (message.role === "user") {
       result.at = message.timestamp;
       result.parts.push(...userParts(withoutSender(entry, message.content)));
@@ -96,6 +99,9 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
       }
       if (message.durationMs !== undefined) {
         part.durationMs = message.durationMs;
+      }
+      if (pictures > from) {
+        part.images = Array.from({ length: pictures - from }, (_, index) => from + index);
       }
       result.parts.push(part);
     }

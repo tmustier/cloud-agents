@@ -1,5 +1,6 @@
 import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
+import { imagesOf } from "../src/images";
 import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline";
 import type { Timeline, TimelineEntry, TimelineEvent } from "../src/timeline";
 import { formatDeliveredMessage } from "../src/protocol";
@@ -69,7 +70,32 @@ function follow(events: Array<TimelineEvent | undefined>): Timeline | undefined 
   );
 }
 
+const image = (data: string) => ({ type: "image" as const, mimeType: "image/png", data });
+
 describe("timeline entries", () => {
+  it("says which of its entry's pictures a tool returned, as `imagesOf` counts them", () => {
+    const result = (id: string, content: Array<ReturnType<typeof image>>) => ({
+      role: "toolResult" as const,
+      toolCallId: id,
+      toolName: "read",
+      content,
+      isError: false,
+      timestamp: 1,
+    });
+    const source = {
+      id: 1,
+      kind: "pi.tool_result",
+      model: [result("a", [image("0")]), result("b", []), result("c", [image("1"), image("2")])],
+    };
+    const parts = toTimelineEntry(source)?.parts ?? [];
+    expect(parts.map((part) => (part.type === "tool_result" ? part.images : []))).toEqual([
+      [0],
+      undefined,
+      [1, 2],
+    ]);
+    expect(imagesOf(source).map(({ data }) => data)).toEqual(["0", "1", "2"]);
+  });
+
   it("shows what a person wrote in a Pi session, without Pi's sender block", () => {
     const author = { kind: "person", person: "p", name: "Ada" };
     expect(toTimelineEntry(piInput({ author }, ["<sender/>", "hi"]))?.parts).toEqual([

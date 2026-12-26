@@ -141,8 +141,9 @@ button {
   flex: 1;
 }
 
-.title > .quiet {
+.title > .agent-link {
   display: block;
+  color: var(--quiet);
   overflow: hidden;
   font-size: 13px;
   text-decoration: none;
@@ -397,6 +398,120 @@ button {
   border-radius: 8px;
   background: var(--fill);
   overflow-wrap: anywhere;
+}
+
+.agent-link {
+  color: inherit;
+}
+
+.event a:not(:hover),
+.fold > summary a:not(:hover),
+.said .agent-link:not(:hover) {
+  text-decoration-color: var(--semantic-color-border-primary);
+}
+
+.event a,
+.fold > summary a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.event {
+  display: flex;
+  gap: 8px;
+  color: var(--quiet);
+  font-size: 15px;
+}
+
+.event .gist {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.event time,
+.fold > summary time {
+  flex: none;
+  margin-inline-start: auto;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 22px;
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0 4px 14px;
+  border-inline-start: 2px solid var(--semantic-color-border-secondary);
+}
+
+.turn > * {
+  min-inline-size: 0;
+}
+
+.made {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.strip button {
+  flex: none;
+  padding: 0;
+}
+
+.strip img {
+  display: block;
+  block-size: 96px;
+  max-inline-size: 180px;
+  border: var(--line);
+  border-radius: 6px;
+  object-fit: cover;
+  object-position: top;
+}
+
+[data-linked] {
+  outline: 2px solid var(--semantic-color-focus-ring);
+  outline-offset: 6px;
+  border-radius: 8px;
+}
+
+.approval {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--semantic-color-border-primary);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.list .approval {
+  margin: 12px 16px 4px;
+}
+
+.list .approval a {
+  display: inline;
+  min-block-size: 0;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.approval .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.approval .buttons .quiet {
+  font-size: 13px;
 }
 
 .said p {
@@ -695,17 +810,8 @@ dialog form {
   font-variant-numeric: tabular-nums;
 }
 
-.said time {
-  display: block;
-  text-align: end;
-}
-
-.said img {
-  display: block;
-  max-inline-size: 100%;
-  max-block-size: 260px;
-  margin-block-end: 8px;
-  border-radius: 6px;
+.said .acts {
+  justify-content: flex-end;
 }
 
 .start {
