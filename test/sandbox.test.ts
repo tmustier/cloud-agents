@@ -39,6 +39,7 @@ function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
     running: false,
     profileSaves: 0,
     profileDeleted: false,
+    routingOff: new Array<boolean | undefined>(),
     uploadFails: false,
     snapshots: 0,
     unsaved: false,
@@ -163,7 +164,10 @@ function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
       profile: withProfile ? { name: "Work", id: "profile-id" } : undefined,
     }),
     loadOwner,
-    egress: () => fake<Fetcher>({}),
+    egress: ({ props }) => {
+      state.routingOff.push(props.routingOff);
+      return fake<Fetcher>({});
+    },
     kb: fake<R2Bucket>({ get: async () => null }),
     files: fake<R2Bucket>(files),
     loadWorkspace: async () => state.record,
@@ -220,6 +224,14 @@ describe("workspace backups", () => {
     expect(state.profileSaves).toBe(3);
     expect(state.snapshots).toBe(0);
     expect(sandbox.canChooseProfile).toBe(true);
+  });
+
+  it("leaves off-started sandboxes independent of route lookups until both handlers are rebound", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    expect(state.routingOff).toEqual([true]);
+    await sandbox.enableRouting();
+    expect(state.routingOff).toEqual([true, false]);
   });
 
   it("reports profile upload errors but still backs up the workspace and stops", async () => {

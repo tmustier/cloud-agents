@@ -84,6 +84,10 @@ export function connectDestination(authority: string) {
 
 export type NetworkRoute = "off" | "on" | `runner:${string}`;
 
+export function forwardingRunners(route: NetworkRoute, available: Array<string>): Array<string> {
+  return route === "on" ? available : available.filter((id) => route === `runner:${id}`);
+}
+
 export function networkRoute(raw: unknown): NetworkRoute | undefined {
   if (raw === "off" || raw === "on") {
     return raw;

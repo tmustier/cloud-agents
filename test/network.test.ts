@@ -8,6 +8,7 @@ import { RunnerNetwork } from "../src/runner-network.ts";
 import {
   connectDestination,
   networkRoute,
+  forwardingRunners,
   parseRunnerControlMessage,
   decodeRunnerDataFrame,
 } from "../src/runner-protocol.ts";
@@ -175,6 +176,11 @@ describe("runner HTTP relay", () => {
     }
   });
   it("separates a required runner from best effort and off", () => {
+    const available = ["home", "other"];
+    expect(forwardingRunners("off", available)).toEqual([]);
+    expect(forwardingRunners("on", available)).toEqual(["home", "other"]);
+    expect(forwardingRunners("runner:home", available)).toEqual(["home"]);
+    expect(forwardingRunners("runner:missing", available)).toEqual([]);
     expect(["on", "off", "mac", "runner:On", "bad/id", undefined].map(networkRoute)).toEqual([
       "on",
       "off",

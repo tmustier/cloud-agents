@@ -46,7 +46,7 @@ import type {
   FileRecord,
   RepositoryOption,
 } from "./protocol";
-import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
+import { forwardingRunners, normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import type { LendResult, TestCopy } from "./test-copy";
 import type { NetworkRoute, RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import {
@@ -1591,20 +1591,16 @@ export class Control extends DurableObject<Env> {
         );
       }
     }
-    const route = set ?? previous;
-    const runners =
-      route === "off"
-        ? []
-        : this.listRunners(this.#owner())
-            .filter(
-              (r) =>
-                r.online &&
-                r.revokedAt === undefined &&
-                r.capabilities?.includes("network") &&
-                (route === "on" || route === `runner:${r.id}`),
-            )
-            .map((r) => r.id);
+    const route = this.#networkRoute(agentId);
+    const runners = this.listRunners(this.#owner())
+      .filter((r) => r.online && r.revokedAt === undefined && r.capabilities?.includes("network"))
+      .map((r) => r.id);
     return { route, runners };
+  }
+
+  async forwarding(agentId: string) {
+    const { route, runners } = await this.network(agentId);
+    return { route, runners: forwardingRunners(route, runners) };
   }
 
   getRunner(owner: string, id: string): RunnerRecord | undefined {

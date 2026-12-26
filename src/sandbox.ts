@@ -260,6 +260,7 @@ export class Sandbox {
   #isLaunched = false;
   #launching: Promise<void> | undefined;
   #isCheckoutTold = false;
+  #routingEnabled = false;
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
   #epoch = 0;
@@ -462,6 +463,31 @@ export class Sandbox {
       throw new Error(errors.trim() || "The desktop did not start");
     }
     return token.trim();
+  }
+
+  async #intercept(
+    owner: string,
+    allowedDomains: ReadonlyArray<string> | undefined,
+  ): Promise<void> {
+    const props: EgressProps = {
+      owner,
+      agentId: this.#agentId,
+      target: "sandbox",
+      routingOff: !this.#routingEnabled,
+      ...(allowedDomains && { allowedDomains }),
+    };
+    const egress = this.#egress({ props });
+    await this.#container.interceptAllOutboundHttp(egress);
+    await this.#container.interceptOutboundHttps("*", egress);
+  }
+
+  /** Install route-aware interception before Control can publish a required route. */
+  async enableRouting(): Promise<void> {
+    this.#routingEnabled = true;
+    await this.#starting;
+    if (this.running) {
+      await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains());
+    }
   }
 
   async resetBrowserConnections(): Promise<void> {
@@ -881,14 +907,8 @@ export class Sandbox {
         const owner = await this.#loadOwner();
         this.#profile.select(settings.profile);
         const allowedDomains = await this.#loadAllowedDomains();
-        const egressProps: EgressProps =
-          allowedDomains !== undefined
-            ? { owner, agentId: this.#agentId, target: "sandbox", allowedDomains }
-            : { owner, agentId: this.#agentId, target: "sandbox" };
-        // Intercept all HTTP/HTTPS through stateless Egress for logging, GitHub auth injection, and optional allowlist enforcement.
-        const egress = this.#egress({ props: egressProps });
-        await this.#container.interceptAllOutboundHttp(egress);
-        await this.#container.interceptOutboundHttps("*", egress);
+        this.#routingEnabled ||= settings.route !== "off";
+        await this.#intercept(owner, allowedDomains);
         const enableInternet = allowedDomains === undefined;
         if (epoch !== this.#epoch) {
           return;

@@ -131,7 +131,7 @@ export class Runner extends DurableObject<Env> {
         return new Response(null, { status: 400 });
       }
       const control = exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
-      const { runners } = await control.network(agentId);
+      const { runners } = await control.forwarding(agentId);
       const daemon = this.#sharing(true);
       if (!daemon || !runners.includes(runnerId)) {
         return new Response(null, { status: 503 });

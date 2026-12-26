@@ -3,7 +3,7 @@ import { controlNameForOwner } from "./auth";
 import { connectorById } from "./connectors";
 import {
   connectEntry,
-  isDomainAllowed,
+  sandboxDomainAllowed,
   isFromBrowser,
   matchDomainPattern,
   sanitizeEgressPath,
@@ -17,6 +17,7 @@ import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 export type EgressProps = {
   readonly owner: string;
   readonly agentId?: string;
+  readonly routingOff?: boolean;
   readonly target?: string;
   readonly allowedDomains?: ReadonlyArray<string>;
 };
@@ -80,6 +81,30 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return response;
   }
 
+  async #forwarding(agentId: string): Promise<{ route: NetworkRoute; runners: Array<string> }> {
+    if (this.ctx.props.routingOff) {
+      return { route: "off", runners: [] };
+    }
+    return exports.Control.getByName(
+      controlNameForOwner(this.ctx.props.owner, this.env.OWNER),
+    ).forwarding(agentId);
+  }
+
+  async #suggestRoute(agentId: string): Promise<void> {
+    const { owner } = this.ctx.props;
+    const { route, runners } = await exports.Control.getByName(
+      controlNameForOwner(owner, this.env.OWNER),
+    ).network(agentId);
+    if (route === "off") {
+      for (const id of runners) {
+        if (await exports.Runner.getByName(runnerDoName(owner, id)).sharesNetwork()) {
+          await exports.Agent.getByName(agentId).webBlocked();
+          return;
+        }
+      }
+    }
+  }
+
   async #browserConnect(authority: string, agentId: string): Promise<Response> {
     const ts = Date.now();
     const { owner, allowedDomains } = this.ctx.props;
@@ -98,12 +123,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       server.close(1000);
       return new Response(null, { status: 101, webSocket: client });
     };
-    if (!isDomainAllowed(host, allowedDomains)) {
+    if (!sandboxDomainAllowed(host, allowedDomains, this.env)) {
       return answer(403);
     }
-    const { route, runners } = await exports.Control.getByName(
-      controlNameForOwner(owner, this.env.OWNER),
-    ).network(agentId);
+    const { route, runners } = await this.#forwarding(agentId);
     if (route === "off") {
       return answer("direct");
     }
@@ -155,7 +178,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       return this.#environment(url, request, agentId);
     }
 
-    if (!isDomainAllowed(host, this.ctx.props.allowedDomains)) {
+    if (!sandboxDomainAllowed(host, this.ctx.props.allowedDomains, this.env)) {
       this.#logEgress({
         owner,
         agentId,
@@ -179,9 +202,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         credential = await this.#addCredentials(request, forwarded.headers, agentId);
       }
       // Redirects return to the sandbox so credentials never leak and every redirect hop is re-checked and logged.
-      const { route, runners } = await exports.Control.getByName(
-        controlNameForOwner(owner, this.env.OWNER),
-      ).network(agentId);
+      const { route, runners } = await this.#forwarding(agentId);
       const response = await this.#forward(forwarded, route, runners, credential);
       if (
         route === "off" &&
@@ -191,7 +212,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           response.status === 429 ||
           response.headers.get("cf-mitigated") === "challenge")
       ) {
-        this.ctx.waitUntil(exports.Agent.getByName(agentId).webBlocked());
+        this.ctx.waitUntil(this.#suggestRoute(agentId));
       }
       const entry: EgressLogEntry = {
         owner,

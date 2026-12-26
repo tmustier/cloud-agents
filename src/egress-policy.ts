@@ -146,6 +146,19 @@ export function isDomainAllowed(
   return false;
 }
 
+export function sandboxDomainAllowed(
+  host: string,
+  allowedDomains: ReadonlyArray<string> | undefined,
+  deployment: Pick<Env, "DOMAIN" | "ACCESS_TEAM_DOMAIN">,
+): boolean {
+  const normalized = host.toLowerCase().replace(/\.+$/, "");
+  return (
+    ![deployment.DOMAIN, deployment.ACCESS_TEAM_DOMAIN].some(
+      (domain) => domain && normalized === domain.trim().toLowerCase().replace(/\.+$/, ""),
+    ) && isDomainAllowed(host, allowedDomains)
+  );
+}
+
 /**
  * Ensures a child agent cannot widen its parent's egress allowlist.
  * - If parent is unrestricted (`undefined`), returns normalized child domains (or `undefined`).

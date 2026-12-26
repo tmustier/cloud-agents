@@ -168,6 +168,8 @@ cloud-agents profiles delete Travel
 
 Only the owner chooses a profile. **Anything running in that sandbox can use those accounts.** Names use 3–32 letters, digits or hyphens and match without regard to case. Profiles save cookies (excluding Cloudflare Access sign-in), saved logins, local storage and IndexedDB, not open tabs. Control encrypts them with AES-GCM before writing to R2, separately from workspace backups. Each save authenticates the owner and profile ID. The sandbox receives only the selected profile, never the encryption key. With a profile selected the sandbox uses the workspace archive instead of a whole-machine snapshot, so installations outside the workspace don't survive a restart.
 
+Sandbox HTTP(S) and browser CONNECT requests to this deployment's page (`CLOUD_AGENTS_DOMAIN`) and Access team domain are denied, even on a sharing runner. The sandbox must not sign in to the service that controls it. The profile packer also removes Access cookies from Chrome's cookie store.
+
 A sandbox loads the profile on startup, before Chrome can open. Saves run every two minutes while active, at `checkpoint-sandbox` and on explicit stop. Chrome can buffer writes and abrupt termination may lose recent changes. No live synchronization: last save wins. Deleting a profile erases its saved data and prevents further saves, but cannot revoke sessions already loaded in running sandboxes. Stop those first. The token API exposes `GET`/`POST /profiles` (`{"name":"Travel"}`), `DELETE /profiles/Travel`, `GET`/`PUT /agents/:id/profile` (`{"profile":"Travel"}` or `{"profile":null}` for no profile), and `profile` and `network` on `POST /agents`.
 
 ## Scheduled jobs

@@ -59,6 +59,7 @@ export default defineConfig({
       WORKER_ORIGIN: bindings.text(process.env["WORKER_ORIGIN"] ?? ""),
       DOMAIN: bindings.text(domains[0] ?? ""),
       ASSETS: bindings.assets(),
+      DOMAIN: bindings.text(process.env["CLOUD_AGENTS_DOMAIN"] ?? ""),
       ACCESS_TEAM_DOMAIN: bindings.text(process.env["ACCESS_TEAM_DOMAIN"] ?? ""),
       ACCESS_AUD: bindings.text(process.env["ACCESS_AUD"] ?? ""),
       ACCESS_EMAILS: bindings.text(process.env["ACCESS_EMAILS"] ?? ""),
