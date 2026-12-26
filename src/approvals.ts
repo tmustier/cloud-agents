@@ -119,6 +119,26 @@ export function readAskingCall(
     : new Error("agentId and taskId must both say which call this is about");
 }
 
+/** A whole key, as Slack messages and Pi plugins from before `AskingCall` send it alone. The CLI sends a prefix. */
+export const WHOLE_KEY = /^[0-9a-f]{64}$/;
+
+/**
+ * The one call that ever had `key`. `asked` is all of its owner's records of it, so that a decision meant for a call
+ * that is over never reaches another one with the same arguments.
+ */
+export function onlyCall(asked: ReadonlyArray<AskingCall>, key: string): AskingCall {
+  const [only, another] = asked;
+  if (only === undefined) {
+    throw new Error(`No pending approval ${key}`);
+  }
+  if (another !== undefined) {
+    throw new Error(
+      "The same call was asked for more than once. Decide on the page, or send !approvals in Slack for new buttons",
+    );
+  }
+  return only;
+}
+
 /** The approval a decision is about: one that waits, or one decided the same way whose agent was not told yet. */
 export function approvalToDecide(
   { pending, recent }: Record<"pending" | "recent", ReadonlyArray<ApprovalRecord>>,
