@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.20.0]
+
 ### Changed
 
 - Approving or refusing decides the very call shown, also when another agent asks for the same.
