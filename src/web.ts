@@ -10,22 +10,23 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:models|limits|usage-report|search|repositories|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+      String.raw`^\/(?:models|limits|usage-report|search|repositories|projects|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
     ),
   ],
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|sharing))$`,
+      String.raw`^\/(?:files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}|projects|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|sharing|project))$`,
     ),
   ],
   [
     "PUT",
-    new RegExp(
-      String.raw`^\/(?:workspace(?:\/project)?|(?:credentials|secrets|connectors)\/${NAMED})$`,
-    ),
+    new RegExp(String.raw`^\/(?:workspace|(?:credentials|secrets|connectors|projects)\/${NAMED})$`),
   ],
-  ["DELETE", new RegExp(String.raw`^\/(?:credentials|secrets|connectors|logins|users)\/${NAMED}$`)],
+  [
+    "DELETE",
+    new RegExp(String.raw`^\/(?:credentials|secrets|connectors|logins|users|projects)\/${NAMED}$`),
+  ],
 ]);
 const SOCKETS = /^\/agents\/[\w-]{1,100}\/desktop\/(?:stream|control)$/;
 

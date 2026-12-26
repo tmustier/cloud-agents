@@ -3,7 +3,7 @@ import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-m
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { groupsOf, hold, repositoryNames, signOf } from "../clients/pi-roam/agent-groups.ts";
+import { groupsOf, hold, signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentGroup, Held, Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -27,7 +27,7 @@ import { nameIn, useWorkspace } from "./workspace.ts";
 
 const HEADINGS: Record<AgentGroup["kind"], string> = {
   pinned: "Pinned",
-  repository: "No repository",
+  project: "No project",
   shared: "Shared with you",
   archived: "Archived",
 };
@@ -103,7 +103,6 @@ export function AgentList({
               : [...group.nodes, ...group.resting].filter((node) => passes(node, filter));
           return nodes.length === 0 ? [] : [{ ...group, nodes, resting: [] }];
         });
-  const names = useMemo(() => repositoryNames(agents ?? []), [agents]);
   const news = (agents ?? [])
     .filter((agent) => agent.unread === true && agent.archivedAt === undefined)
     .toSorted((a, b) => b.updatedAt - a.updatedAt)
@@ -163,12 +162,11 @@ export function AgentList({
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
         <SwipedContext value={swipes.context}>
-          {shown.map(({ kind, repo, nodes, resting }) => (
+          {shown.map(({ kind, project, nodes, resting }) => (
             <Group
-              key={repo ?? kind}
-              id={repo ?? kind}
-              heading={(repo === undefined ? undefined : names.get(repo)) ?? HEADINGS[kind]}
-              title={repo}
+              key={project?.id ?? kind}
+              id={project?.id ?? kind}
+              heading={project?.name ?? HEADINGS[kind]}
               nodes={nodes}
               resting={resting}
               selected={selected}
@@ -357,7 +355,6 @@ function useFold(id: string): [boolean, (folded: boolean) => void] {
 function Group({
   id,
   heading,
-  title,
   nodes,
   resting,
   selected,
@@ -365,7 +362,6 @@ function Group({
 }: {
   id: string;
   heading: string;
-  title: string | undefined;
   nodes: ReadonlyArray<AgentNode>;
   resting: ReadonlyArray<AgentNode>;
   selected: string | undefined;
@@ -375,12 +371,7 @@ function Group({
   return (
     <div className="group">
       <h2>
-        <button
-          type="button"
-          title={title}
-          aria-expanded={!folded}
-          onClick={() => setFolded(!folded)}
-        >
+        <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
           {folded && <Marks nodes={nodes} />}
           {heading}
           {folded && <span className="count">{nodes.length + resting.length}</span>}

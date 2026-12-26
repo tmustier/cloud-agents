@@ -9,8 +9,9 @@ import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
 import { parseSharing } from "./sharing";
-import type { ProjectSharing, Sharing } from "./sharing";
-import { ProjectSharings } from "./project-sharing";
+import type { Sharing } from "./sharing";
+import { AgentProjects } from "./agent-projects";
+import type { AgentProject, ProjectChange } from "./agent-projects";
 import { approvalToDecide, onlyCall, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
@@ -108,8 +109,12 @@ export type SpawnAgentInput = {
   network?: NetworkRoute;
   /** Default: running, as a new agent starts on its task. */
   status?: AgentRunState;
-  /** For an agent no other started, which is shared as that one is. Default: private. */
+  /** For an agent no other started, which goes where that one is. Default: its repository's project. */
+  project?: string;
+  /** For an agent no other started, which is shared as that one is. Default: as its project says. */
   sharing?: Sharing;
+  /** How it is shared when neither `sharing` nor its project says. Default: private. */
+  workspaceSharing?: Sharing;
 };
 
 export type RegisteredRunnerResult = {
@@ -152,13 +157,13 @@ export class Control extends DurableObject<Env> {
   readonly #secrets: SecretStore;
   readonly #usage: UsageLedger;
   readonly #logins = new Map<string, Logins>();
-  readonly #projects: ProjectSharings;
+  readonly #projects: AgentProjects;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     objectName(ctx);
     this.#secrets = new SecretStore(ctx.storage.sql);
-    this.#projects = new ProjectSharings(ctx.storage.sql);
+    this.#projects = new AgentProjects(ctx.storage.sql);
     this.connectors = new Connectors(
       ctx.storage,
       () => this.#origin(),
@@ -278,6 +283,18 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "asked_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "project", "TEXT");
+      if (this.ctx.storage.kv.get("repositoriesAdopted") !== true) {
+        try {
+          this.ctx.storage.transactionSync(() => this.#projects.adoptRepositories());
+          this.ctx.storage.kv.put("repositoriesAdopted", true);
+        } catch (error) {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(
+            JSON.stringify({ event: "repositories_not_adopted", error: formatError(error) }),
+          );
+        }
+      }
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -1310,7 +1327,7 @@ export class Control extends DurableObject<Env> {
     if (input.requestId !== undefined) {
       const existing = this.ctx.storage.sql
         .exec<AgentSqlRow>(
-          "SELECT * FROM agents WHERE owner = ? AND request_id = ?",
+          `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? AND request_id = ?`,
           input.owner,
           input.requestId,
         )
@@ -1356,7 +1373,16 @@ export class Control extends DurableObject<Env> {
     }
     const parent =
       input.parentId === undefined ? undefined : this.agent(input.owner, input.parentId);
-    const sharing = parent === undefined ? input.sharing : parent.sharing;
+    const kept = input.id === undefined ? undefined : this.agent(input.owner, input.id);
+    const own = parent === undefined && kept === undefined ? this.#projectOfNew(input) : undefined;
+    const project = own ?? (kept ?? parent)?.project;
+    if (project !== undefined) {
+      record.project = { id: project.id, name: project.name };
+    }
+    const sharing =
+      parent === undefined
+        ? (input.sharing ?? own?.sharing ?? input.workspaceSharing)
+        : parent.sharing;
     if (sharing !== undefined && sharing !== "private") {
       record.sharing = sharing;
     }
@@ -1370,8 +1396,9 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
-				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing,
+				project
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -1394,9 +1421,17 @@ export class Control extends DurableObject<Env> {
         record.updatedAt,
         record.repo ?? null,
         record.sharing ?? null,
+        record.project?.id ?? null,
       );
     });
     return this.#registration(record, true);
+  }
+
+  #projectOfNew({ project, repo }: SpawnAgentInput): AgentProject | undefined {
+    if (project !== undefined) {
+      return this.#projects.get(project);
+    }
+    return repo === undefined ? undefined : this.#projects.ofRepo(repo);
   }
 
   #registration(record: AgentRecord, created: boolean): SpawnAgentResult {
@@ -1491,7 +1526,7 @@ export class Control extends DurableObject<Env> {
     const landed = this.#landings.book.all();
     return this.ctx.storage.sql
       .exec<AgentSqlRow>(
-        "SELECT * FROM agents WHERE owner = ? AND (? OR archived_at IS NULL) ORDER BY created_at DESC",
+        `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? AND (? OR archived_at IS NULL) ORDER BY created_at DESC`,
         owner,
         includeArchived ? 1 : 0,
       )
@@ -1524,36 +1559,93 @@ export class Control extends DurableObject<Env> {
   sharedAgents(owner: string): Array<AgentRecord> {
     return this.ctx.storage.sql
       .exec<AgentSqlRow>(
-        "SELECT * FROM agents WHERE owner = ? AND sharing IN ('view', 'prompt') AND archived_at IS NULL ORDER BY created_at DESC",
+        `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? AND sharing IN ('view', 'prompt') AND archived_at IS NULL ORDER BY created_at DESC`,
         owner,
       )
       .toArray()
       .map(toAgentRecord);
   }
 
-  /** How this owner shares the agents of single repositories, where they said so. */
-  projectSharings(): Array<ProjectSharing> {
+  /** This owner's projects by name, each with how many agents no other agent started are in it. */
+  projects(): Array<AgentProject & { agents: number }> {
     return this.#projects.all();
   }
 
-  /** How a new agent in `repo` is shared, when its owner said so for that repository. */
-  projectSharing(repo: string): Sharing | undefined {
-    return this.#projects.of(repo);
+  project(id: string): AgentProject | undefined {
+    return this.#projects.get(id);
+  }
+
+  addProject(project: Omit<AgentProject, "id">): AgentProject | { error: string } {
+    try {
+      return this.#projects.add(project);
+    } catch (error) {
+      return { error: formatError(error) };
+    }
   }
 
   /**
-   * Says how the agents of `repo` are shared: those that start in it from now on, and those that did before with the
-   * agents they started. Without `sharing` the repository follows the workspace again, and nothing that exists changes.
+   * Changes a project; undefined when there is none. With a `sharing`, the agents in it are shared so at once. Without
+   * one they follow the workspace from now on, and those that exist stay as they are.
    */
-  setProjectSharing(owner: string, repo: string, sharing: Sharing | undefined): Array<string> {
-    this.#projects.set(repo, sharing);
-    if (sharing === undefined) {
-      return [];
+  changeProject(
+    id: string,
+    change: ProjectChange,
+  ): { project: AgentProject; agents: Array<string> } | { error: string } | undefined {
+    try {
+      const project = this.#projects.change(id, change);
+      if (project === undefined) {
+        return undefined;
+      }
+      const { sharing } = change;
+      const agents = sharing === undefined || sharing === null ? [] : this.#projects.agents(id);
+      for (const agent of agents) {
+        this.ctx.storage.sql.exec(
+          "UPDATE agents SET sharing = ? WHERE id = ?",
+          sharing === "private" ? null : (sharing ?? null),
+          agent,
+        );
+      }
+      return { project, agents };
+    } catch (error) {
+      return { error: formatError(error) };
     }
-    const trees = this.#projects
-      .startedIn(owner, repo)
-      .flatMap((id) => this.shareAgentTree(owner, id, sharing));
-    return [...new Set(trees)];
+  }
+
+  /** Its agents stay as they are, in no project. */
+  removeProject(id: string): boolean {
+    return this.#projects.remove(id);
+  }
+
+  /**
+   * Puts an agent in a project, or in none, with the agent that started it and every agent below that one. They are
+   * then shared as a new agent there would be: as the project says, or else as `workspaceSharing` does. Undefined when
+   * there is no such agent or project.
+   */
+  moveAgent(
+    owner: string,
+    agentId: string,
+    projectId: string | undefined,
+    workspaceSharing: Sharing,
+  ): { agents: Array<string>; sharing: Sharing } | undefined {
+    const project = projectId === undefined ? undefined : this.#projects.get(projectId);
+    const all = this.listAgents(owner, true);
+    const byId = new Map(all.map((agent) => [agent.id, agent]));
+    let top = byId.get(agentId);
+    if (top === undefined || (projectId !== undefined && project === undefined)) {
+      return undefined;
+    }
+    const passed = new Set([top.id]);
+    for (
+      let above = byId.get(top.parentId ?? "");
+      above !== undefined && !passed.has(above.id);
+      above = byId.get(top.parentId ?? "")
+    ) {
+      passed.add(above.id);
+      top = above;
+    }
+    const sharing = project?.sharing ?? workspaceSharing;
+    this.#projects.put(collectDescendants(all, top.id), project?.id);
+    return { agents: this.shareAgentTree(owner, top.id, sharing), sharing };
   }
 
   /** Shares `rootId` and every agent below it as `sharing` says. */
@@ -1644,7 +1736,11 @@ export class Control extends DurableObject<Env> {
 
   agent(owner: string, id: string): AgentRecord | undefined {
     const row = this.ctx.storage.sql
-      .exec<AgentSqlRow>("SELECT * FROM agents WHERE owner = ? AND id = ?", owner, id)
+      .exec<AgentSqlRow>(
+        `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? AND id = ?`,
+        owner,
+        id,
+      )
       .toArray()[0];
     return row === undefined ? undefined : toAgentRecord(row);
   }
@@ -2236,6 +2332,8 @@ type AgentSqlRow = {
   replies: string | null;
   pinned: number | null;
   sharing: string | null;
+  project: string | null;
+  project_name: string | null;
 };
 
 type FileSqlRow = {
@@ -2294,6 +2392,9 @@ function parseRunState(value: string | null): AgentRunState {
       return "idle";
   }
 }
+
+const AGENT_COLUMNS =
+  "agents.*, (SELECT name FROM projects WHERE projects.id = agents.project) AS project_name";
 
 function toAgentRecord(row: AgentSqlRow): AgentRecord {
   const record: AgentRecord = {
@@ -2357,6 +2458,9 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.repo !== null) {
     record.repo = row.repo;
+  }
+  if (row.project !== null && row.project_name !== null) {
+    record.project = { id: row.project, name: row.project_name };
   }
   if (row.archived_at !== null) {
     record.archivedAt = row.archived_at;

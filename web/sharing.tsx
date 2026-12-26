@@ -13,7 +13,43 @@ export function sharingLabel(sharing: Sharing | undefined): string {
       : "Share with the workspace";
 }
 
-/** One of the ways to share, as a group of radio buttons. */
+/** One of some choices, each with a line about it, as a group of radio buttons. */
+export function Choices<Value extends string>({
+  name,
+  value,
+  options,
+  onChange,
+  disabled = false,
+}: {
+  name: string;
+  value: Value;
+  options: ReadonlyArray<{ value: Value; label: string; about?: string | undefined }>;
+  onChange: (value: Value) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="choices" role="radiogroup" aria-label={name}>
+      {options.map((option) => (
+        <label key={option.value} className="choice">
+          <input
+            type="radio"
+            name={name}
+            value={option.value}
+            checked={value === option.value}
+            disabled={disabled}
+            onChange={() => onChange(option.value)}
+          />
+          <span>
+            <strong>{option.label}</strong>
+            {option.about !== undefined && <span className="quiet">{option.about}</span>}
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** One of the ways to share. */
 export function SharingChoice({
   name,
   value,
@@ -29,24 +65,17 @@ export function SharingChoice({
   aboutPrivate?: string;
 }) {
   return (
-    <div className="choices" role="radiogroup" aria-label={name}>
-      {SHARING_CHOICES.map(({ sharing, label, about }) => (
-        <label key={sharing} className="choice">
-          <input
-            type="radio"
-            name={name}
-            value={sharing}
-            checked={value === sharing}
-            disabled={disabled}
-            onChange={() => onChange(sharing)}
-          />
-          <span>
-            <strong>{label}</strong>
-            <span className="quiet">{sharing === "private" ? (aboutPrivate ?? about) : about}</span>
-          </span>
-        </label>
-      ))}
-    </div>
+    <Choices
+      name={name}
+      value={value}
+      disabled={disabled}
+      onChange={onChange}
+      options={SHARING_CHOICES.map(({ sharing, label, about }) => ({
+        value: sharing,
+        label,
+        about: sharing === "private" ? (aboutPrivate ?? about) : about,
+      }))}
+    />
   );
 }
 

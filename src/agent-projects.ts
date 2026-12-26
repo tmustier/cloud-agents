@@ -1,0 +1,206 @@
+import { parseSharing } from "./sharing.ts";
+import type { Sharing } from "./sharing.ts";
+import type { Sql } from "./sql.ts";
+
+/** A named group of one member's agents. */
+export type AgentProject = {
+  id: string;
+  name: string;
+  /** The GitHub repository a new agent in it starts in, `owner/name`. */
+  repo?: string;
+  /** How its agents are shared; left out when they follow the workspace. */
+  sharing?: Sharing;
+};
+
+/** What `PUT /projects/:id` changes. `null` takes the repository away, or lets the agents follow the workspace. */
+export type ProjectChange = { name?: string; repo?: string | null; sharing?: Sharing | null };
+
+// agent-default (not a user rule): 2026-12-26 — a name has to fit a heading of the list.
+const MAX_NAME = 60;
+
+type Row = { id: string; name: string; repo: string | null; sharing: string | null };
+
+function projectOf({ id, name, repo, sharing }: Row): AgentProject {
+  const parsed = parseSharing(sharing);
+  return {
+    id,
+    name,
+    ...(repo !== null && { repo }),
+    ...(parsed !== undefined && { sharing: parsed }),
+  };
+}
+
+/** A name as it is kept. Throws an Error saying what is wrong with it. */
+export function projectName(given: unknown): string {
+  const name = typeof given === "string" ? given.trim().replaceAll(/\s+/g, " ") : "";
+  if (name === "" || name.length > MAX_NAME) {
+    throw new Error(`A project's name has 1 to ${MAX_NAME} characters.`);
+  }
+  return name;
+}
+
+/** One member's projects, kept in their `Control` beside its `agents` table, whose `project` column names one. */
+export class AgentProjects {
+  readonly #sql: Sql;
+
+  constructor(sql: Sql) {
+    this.#sql = sql;
+    // GitHub's names ignore case.
+    sql.exec(`CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, repo TEXT COLLATE NOCASE, sharing TEXT,
+      created_at INTEGER NOT NULL)`);
+  }
+
+  /** By name, each with how many agents no other agent started are in it. */
+  all(): Array<AgentProject & { agents: number }> {
+    return this.#sql
+      .exec<Row & { agents: number }>(
+        `SELECT id, name, repo, sharing,
+           (SELECT COUNT(*) FROM agents WHERE project = projects.id AND parent_id IS NULL AND archived_at IS NULL) AS agents
+         FROM projects ORDER BY name`,
+      )
+      .toArray()
+      .map((row) => ({ ...projectOf(row), agents: row.agents }));
+  }
+
+  get(id: string): AgentProject | undefined {
+    const [row] = this.#sql
+      .exec<Row>("SELECT id, name, repo, sharing FROM projects WHERE id = ?", id)
+      .toArray();
+    return row === undefined ? undefined : projectOf(row);
+  }
+
+  /** The project an agent that starts in `repo` goes to: the oldest with that repository, or a new one named after it. */
+  ofRepo(repo: string): AgentProject {
+    const [row] = this.#sql
+      .exec<Row>(
+        "SELECT id, name, repo, sharing FROM projects WHERE repo = ? ORDER BY created_at, id LIMIT 1",
+        repo,
+      )
+      .toArray();
+    if (row !== undefined) {
+      return projectOf(row);
+    }
+    const short = repo.slice(repo.indexOf("/") + 1);
+    const free = [short, repo, ...Array.from({ length: 50 }, (_, n) => `${repo} ${n + 2}`)].find(
+      (name) => !this.#isTaken(name),
+    );
+    return this.add({ name: free ?? `${repo} ${crypto.randomUUID()}`, repo });
+  }
+
+  /** Throws an Error when the name is taken or is none. */
+  add({ name: given, repo, sharing }: Omit<AgentProject, "id">): AgentProject {
+    const name = projectName(given);
+    if (this.#isTaken(name)) {
+      throw new Error(`There is a project ${name} already.`);
+    }
+    const id = crypto.randomUUID();
+    this.#sql.exec(
+      "INSERT INTO projects (id, name, repo, sharing, created_at) VALUES (?, ?, ?, ?, ?)",
+      id,
+      name,
+      repo ?? null,
+      sharing ?? null,
+      Date.now(),
+    );
+    return {
+      id,
+      name,
+      ...(repo !== undefined && { repo }),
+      ...(sharing !== undefined && { sharing }),
+    };
+  }
+
+  /** Undefined when there is no such project. Throws an Error when the new name is taken or is none. */
+  change(id: string, change: ProjectChange): AgentProject | undefined {
+    const before = this.get(id);
+    if (before === undefined) {
+      return undefined;
+    }
+    const name = change.name === undefined ? before.name : projectName(change.name);
+    if (name.toLowerCase() !== before.name.toLowerCase() && this.#isTaken(name)) {
+      throw new Error(`There is a project ${name} already.`);
+    }
+    const repo = change.repo === undefined ? before.repo : (change.repo ?? undefined);
+    const sharing = change.sharing === undefined ? before.sharing : (change.sharing ?? undefined);
+    this.#sql.exec(
+      "UPDATE projects SET name = ?, repo = ?, sharing = ? WHERE id = ?",
+      name,
+      repo ?? null,
+      sharing ?? null,
+      id,
+    );
+    return this.get(id);
+  }
+
+  /** Its agents stay, in no project. */
+  remove(id: string): boolean {
+    if (this.get(id) === undefined) {
+      return false;
+    }
+    this.#sql.exec("UPDATE agents SET project = NULL WHERE project = ?", id);
+    this.#sql.exec("DELETE FROM projects WHERE id = ?", id);
+    return true;
+  }
+
+  /** The agents in it. */
+  agents(id: string): Array<string> {
+    return this.#sql
+      .exec<{ id: string }>("SELECT id FROM agents WHERE project = ?", id)
+      .toArray()
+      .map((row) => row.id);
+  }
+
+  put(agents: ReadonlyArray<string>, id: string | undefined): void {
+    for (const agent of agents) {
+      this.#sql.exec("UPDATE agents SET project = ? WHERE id = ?", id ?? null, agent);
+    }
+  }
+
+  /**
+   * Makes a project of each repository that agents started in while a project was a repository, with the sharing its
+   * owner had set for it. An agent that another one started goes where that one is.
+   */
+  adoptRepositories(): void {
+    const had =
+      this.#sql
+        .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'project_sharing'")
+        .toArray().length > 0;
+    const shared = had
+      ? this.#sql
+          .exec<{ repo: string; sharing: string }>("SELECT repo, sharing FROM project_sharing")
+          .toArray()
+      : [];
+    const started = this.#sql
+      .exec<{ repo: string }>(
+        `SELECT repo FROM agents WHERE repo IS NOT NULL AND project IS NULL
+           AND (parent_id IS NULL OR parent_id NOT IN (SELECT id FROM agents))
+         GROUP BY repo COLLATE NOCASE ORDER BY MIN(created_at)`,
+      )
+      .toArray();
+    for (const { repo } of [...started, ...shared]) {
+      const { id } = this.ofRepo(repo);
+      this.#sql.exec(
+        `UPDATE agents SET project = ? WHERE repo = ? COLLATE NOCASE AND project IS NULL
+           AND (parent_id IS NULL OR parent_id NOT IN (SELECT id FROM agents))`,
+        id,
+        repo,
+      );
+    }
+    for (const { repo, sharing } of shared) {
+      this.change(this.ofRepo(repo).id, { sharing: parseSharing(sharing) ?? null });
+    }
+    const below = `project IS NULL AND parent_id IN (SELECT id FROM agents WHERE project IS NOT NULL)`;
+    while (this.#sql.exec(`SELECT id FROM agents WHERE ${below} LIMIT 1`).toArray().length > 0) {
+      this.#sql.exec(
+        `UPDATE agents SET project = (SELECT above.project FROM agents AS above WHERE above.id = agents.parent_id)
+         WHERE ${below}`,
+      );
+    }
+    this.#sql.exec("DROP TABLE IF EXISTS project_sharing");
+  }
+
+  #isTaken(name: string): boolean {
+    return this.#sql.exec("SELECT id FROM projects WHERE name = ?", name).toArray().length > 0;
+  }
+}

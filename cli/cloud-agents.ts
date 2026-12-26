@@ -29,6 +29,7 @@ type StartAgentPayload = {
   target?: string;
   cwd?: string;
   repo?: string;
+  project?: string;
   allowedDomains?: Array<string>;
 };
 type RegisterRunnerPayload = {
@@ -59,9 +60,15 @@ const USAGE = `cloud-agents <command>
   workspace                     Show the members and how new agents are shared
   workspace sharing private|view|prompt
                                 Choose how new agents are shared (admin only)
-  workspace project <owner/name> private|view|prompt|default
-                                Share your agents of one repository, those there and each new one; default
-                                follows the workspace again
+  projects                      List your projects: named groups of agents, with or without a repository
+  projects add <name> [--repo owner/name] [--sharing private|view|prompt]
+                                Make a project. Agents started in it start in its repository
+  projects set <name> [--name N] [--repo owner/name|none] [--sharing private|view|prompt|default]
+                                Change one. A sharing also shares the agents in it now; default lets new ones
+                                follow the workspace again
+  projects rm <name>            Remove one. Its agents stay as they are, in no project
+  mv <agent> <project|none>     Put an agent, with the agents it started, in a project. They are then shared
+                                as a new agent there would be
   users disable <owner>         Disable a user and revoke their tokens (admin only)
   tokens [--owner O]            List API tokens (hashes only, never raw secrets)
   tokens create [--owner O] [--label L]
@@ -101,8 +108,8 @@ const USAGE = `cloud-agents <command>
                                 Connect a connector. OAuth ones print a sign-in link;
                                 bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
   disconnect <id>               Remove a connector's sign-in tokens and stored key, and one you added altogether
-  start [--name N] [--model provider/model] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
-                                Start an agent; prints its id
+  start [--name N] [--model provider/model] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
+                                Start an agent; prints its id. In a project it starts in the project's repository
   profiles [create|delete <name>] List, create or delete saved Chrome profiles
   profile <agent> [name|--none] Show or choose a profile while the sandbox is stopped
   network <agent> [on|off|runner-id] Show or change web routing for a sandbox
@@ -175,32 +182,65 @@ async function main(argv: Array<string>): Promise<void> {
     case "workspace": {
       if (rest[0] === "sharing") {
         await api("PUT", "/workspace", { sharing: sharingOf(rest[1]) });
-      } else if (rest[0] === "project") {
-        const sharing = rest[2] === "default" ? null : sharingOf(rest[2]);
-        const path = `/workspace/project?repo=${encodeURIComponent(need(rest[1]))}`;
-        const shared = await apiObject("PUT", path, { sharing });
-        const count = Array.isArray(shared["agents"]) ? shared["agents"].length : 0;
-        console.log(
-          sharing === null
-            ? `${String(shared["repo"])} follows the workspace again`
-            : `${String(shared["repo"])}: ${sharing}, also for the ${count} agent${count === 1 ? "" : "s"} already there`,
-        );
-        return;
       } else if (rest[0] !== undefined) {
         throw new Error(USAGE);
       }
       const workspace = await apiObject("GET", "/workspace");
       console.log(`New agents: ${String(workspace["sharing"])}`);
-      const projects = Array.isArray(workspace["projects"]) ? workspace["projects"] : [];
-      for (const project of projects.filter(isJsonObject)) {
-        console.log(`New agents in ${String(project["repo"])}: ${String(project["sharing"])}`);
-      }
       const members = Array.isArray(workspace["members"]) ? workspace["members"] : [];
       for (const member of members.filter(isJsonObject)) {
         console.log(
           `${String(member["owner"])}\t[${member["disabled"] === true ? "disabled" : "active"} ${String(member["role"])}]\t${String(member["displayName"])}\temail=${String(member["email"] ?? "-")}`,
         );
       }
+      return;
+    }
+    case "projects": {
+      const repo = option(rest, "--repo");
+      const sharing = option(rest, "--sharing");
+      const newName = option(rest, "--name");
+      const [verb, name] = positional(rest);
+      if (verb === undefined) {
+        for (const project of await projects()) {
+          console.log(
+            `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}\t${String(project["agents"])} agents`,
+          );
+        }
+        return;
+      }
+      if (verb === "rm") {
+        await api("DELETE", `/projects/${await projectId(need(name))}`);
+        console.log(`removed ${name}`);
+        return;
+      }
+      if (verb !== "add" && verb !== "set") {
+        throw new Error(USAGE);
+      }
+      const change = {
+        ...(verb === "add" && { name: need(name) }),
+        ...(verb === "set" && newName !== undefined && { name: newName }),
+        ...(repo !== undefined && { repo: repo === "none" ? null : repo }),
+        ...(sharing !== undefined && {
+          sharing: sharing === "default" ? null : sharingOf(sharing),
+        }),
+      };
+      const project =
+        verb === "add"
+          ? await apiObject("POST", "/projects", change)
+          : await apiObject("PUT", `/projects/${await projectId(need(name))}`, change);
+      const changed = Array.isArray(project["changedAgents"]) ? project["changedAgents"].length : 0;
+      console.log(
+        `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}${changed > 0 ? `\t${changed} agent${changed === 1 ? "" : "s"} shared so now` : ""}`,
+      );
+      return;
+    }
+    case "mv": {
+      const to = need(rest[1]);
+      const moved = await apiObject("POST", `/agents/${need(rest[0])}/project`, {
+        project: to === "none" ? null : await projectId(to),
+      });
+      const count = Array.isArray(moved["agents"]) ? moved["agents"].length : 1;
+      console.log(`${count} agent${count === 1 ? "" : "s"} in ${to}, ${String(moved["sharing"])}`);
       return;
     }
     case "share": {
@@ -442,6 +482,7 @@ async function main(argv: Array<string>): Promise<void> {
       const target = option(rest, "--target");
       const cwd = option(rest, "--cwd");
       const repo = option(rest, "--repo");
+      const project = option(rest, "--project");
       const allowDomains = repeatedOption(rest, "--allow-domain");
       const profile = option(rest, "--profile");
       const network = option(rest, "--network");
@@ -450,7 +491,7 @@ async function main(argv: Array<string>): Promise<void> {
       const task = positional(rest).join(" ");
       if (task === "") {
         throw new Error(
-          "usage: cloud-agents start [--name N] [--model M] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
+          "usage: cloud-agents start [--name N] [--model M] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
         );
       }
       const payload: StartAgentPayload = { task, network, profile };
@@ -468,6 +509,9 @@ async function main(argv: Array<string>): Promise<void> {
       }
       if (repo) {
         payload.repo = repo;
+      }
+      if (project) {
+        payload.project = await projectId(project);
       }
       if (noInternet) {
         payload.allowedDomains = [];
@@ -1188,6 +1232,23 @@ function toCliAgentRecord(row: JsonObject): AgentRecord {
 /** `{ [name]: value }` when there is a value, to spread into a request. */
 function optional(name: string, value: string | undefined): Record<string, string> {
   return value === undefined ? {} : { [name]: value };
+}
+
+async function projects(): Promise<Array<JsonObject>> {
+  const listed = (await apiObject("GET", "/projects"))["projects"];
+  return Array.isArray(listed) ? listed.filter(isJsonObject) : [];
+}
+
+/** The id of the project with this name, however it is written, or with this id. */
+async function projectId(name: string): Promise<string> {
+  const found = (await projects()).find(
+    (project) =>
+      project["id"] === name || String(project["name"]).toLowerCase() === name.toLowerCase(),
+  );
+  if (found === undefined) {
+    throw new Error(`You have no project ${name}. See them with: cloud-agents projects`);
+  }
+  return String(found["id"]);
 }
 
 function sharingOf(value: string | undefined): Sharing {

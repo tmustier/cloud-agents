@@ -37,6 +37,8 @@ export type AgentRow = {
 	readonly archivedAt?: number | undefined;
 	/** The GitHub repository it started in, `owner/name`. */
 	readonly repo?: string | undefined;
+	/** The project its owner keeps it in. */
+	readonly project?: { readonly id: string; readonly name: string } | undefined;
 	/** Its last run ended after its owner last looked. */
 	readonly unread?: boolean | undefined;
 	/** When the person last wrote to it. */

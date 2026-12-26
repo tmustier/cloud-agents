@@ -11,7 +11,8 @@ import type {
   RepositoryOption,
 } from "../src/protocol.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
-import type { ProjectSharing, Sharing } from "../src/sharing.ts";
+import type { Sharing } from "../src/sharing.ts";
+import type { AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { ClaudeLimits } from "../src/claude-limits.ts";
 import type { Found } from "../src/said.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
@@ -110,10 +111,11 @@ export type Member = {
 export type Workspace = {
   me: { owner: string; role: "admin" | "member" };
   sharing: Sharing;
-  /** The repositories whose agents the reader shares in a way of their own. */
-  projects: Array<ProjectSharing>;
   members: Array<Member>;
 };
+
+/** A project of the reader's, with how many agents they started are in it (`GET /projects`). */
+export type ProjectRow = AgentProject & { agents: number };
 
 /** A secret as the list shows it; `how` says in words what `use` does. */
 export type SecretRow = SecretSummary & { how: string };
@@ -188,6 +190,8 @@ export const api = {
     model: string;
     thinking: string;
     requestId: string;
+    /** A project's id. Without `repo` the agent starts in the project's repository. */
+    project?: string;
     repo?: string;
     /** The Worker forgets the draft for a new agent when it takes this. */
     sendsDraft: boolean;
@@ -241,9 +245,15 @@ export const api = {
   workspace: () => read<Workspace>("/workspace"),
   setDefaultSharing: (sharing: Sharing) =>
     write<Workspace>("/workspace", { sharing }, TIMEOUT_MS, "PUT"),
-  /** Shares your agents of a repository, those there and those to come; null follows the workspace again. */
-  shareProject: (repo: string, sharing: Sharing | null) =>
-    change(`/workspace/project?repo=${encodeURIComponent(repo)}`, { sharing }, "PUT"),
+  projects: async (): Promise<Array<ProjectRow>> =>
+    (await read<{ projects: Array<ProjectRow> }>("/projects")).projects,
+  addProject: (of: ProjectChange & { name: string }) => write<AgentProject>("/projects", of),
+  /** A `sharing` shares the agents in it so at once; null lets new ones follow the workspace. */
+  changeProject: (id: string, of: ProjectChange) => change(`/projects/${id}`, of, "PUT"),
+  /** Its agents stay, in no project. */
+  removeProject: (id: string) => remove(`/projects/${id}`),
+  /** Puts an agent and the agents it started in a project, or in none with null. */
+  move: (id: string, project: string | null) => change(`/agents/${id}/project`, { project }),
   /** Shares an agent, and those it started, with the workspace. */
   share: (id: string, sharing: Sharing) => change(`/agents/${id}/sharing`, { sharing }),
   /** Adds a member, or changes the one with this id and lets them in again. What is left out stays. */

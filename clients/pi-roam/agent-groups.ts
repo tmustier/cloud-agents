@@ -3,9 +3,9 @@ import type { AgentRow } from "./agent-row.ts";
 import { type AgentNode, familyOf, lastActive, treeOf } from "./agent-tree.ts";
 
 export type AgentGroup = {
-	readonly kind: "pinned" | "repository" | "shared" | "archived";
-	/** Of a `repository` group; undefined for agents that started in none. */
-	readonly repo?: string | undefined;
+	readonly kind: "pinned" | "project" | "shared" | "archived";
+	/** Of a `project` group; undefined for agents in none. */
+	readonly project?: AgentRow["project"];
 	readonly nodes: readonly AgentNode[];
 	/** Those that are done or have been quiet, which stand apart at the end. */
 	readonly resting: readonly AgentNode[];
@@ -18,9 +18,9 @@ export type Mark = "needsYou" | "failed" | "working" | "unread" | "done" | "none
 const QUIET_MS = 3 * 24 * 3_600_000;
 
 /**
- * Agents with the ones below them, each in a group its state doesn't change: pinned ones, then one for each repository,
+ * Agents with the ones below them, each in a group its state doesn't change: pinned ones, then one for each project,
  * then those other members shared and archived ones. In a group those that need the person come first, then unread ones,
- * those at work and the rest; among equals, as among the repositories, the one the person wrote to last. The `held`
+ * those at work and the rest; among equals, as among the projects, the one the person wrote to last. The `held`
  * one goes no further down than it was.
  */
 export function groupsOf(agents: readonly AgentRow[], now: number, held?: Held): AgentGroup[] {
@@ -31,19 +31,19 @@ export function groupsOf(agents: readonly AgentRow[], now: number, held?: Held):
 	const isPinned = (node: AgentNode) => familyOf(node).some((agent) => agent.pinned === true);
 	const own = nodes.filter((node) => node.agent.access === undefined);
 	const loose = own.filter((node) => !isPinned(node));
-	const repositories = new Set(byAsked.filter((node) => loose.includes(node)).map((node) => node.agent.repo));
-	const group = (kind: AgentGroup["kind"], of: readonly AgentNode[], repo?: string): AgentGroup[] => {
-		const canRest = kind === "repository" || kind === "shared";
+	const projects = new Set(byAsked.filter((node) => loose.includes(node)).map((node) => node.agent.project?.id));
+	const group = (kind: AgentGroup["kind"], of: readonly AgentNode[]): AgentGroup[] => {
+		const canRest = kind === "project" || kind === "shared";
+		const project = kind === "project" ? of[0]?.agent.project : undefined;
 		const resting = canRest ? of.filter((node) => held?.id !== node.agent.id && isResting(node, now)) : [];
-		return of.length === 0 ? [] : [{ kind, repo, nodes: of.filter((node) => !resting.includes(node)), resting }];
+		return of.length === 0 ? [] : [{ kind, project, nodes: of.filter((node) => !resting.includes(node)), resting }];
 	};
 	return [
 		...group("pinned", own.filter(isPinned)),
-		...[...repositories].flatMap((repo) =>
+		...[...projects].flatMap((id) =>
 			group(
-				"repository",
-				loose.filter((node) => node.agent.repo === repo),
-				repo,
+				"project",
+				loose.filter((node) => node.agent.project?.id === id),
 			),
 		),
 		...group(
@@ -93,24 +93,13 @@ export function signOf(node: AgentNode): Mark {
 	return !waits && landedOf(landingsOf(family))?.over === true ? "done" : "none";
 }
 
-/** Repositories by name, with their owner where two share one. */
-export function repositoryNames(agents: readonly AgentRow[]): ReadonlyMap<string, string> {
-	const repos = [...new Set(agents.flatMap(({ repo }) => (repo === undefined ? [] : [repo])))];
-	const nameOf = (repo: string) => repo.slice(repo.indexOf("/") + 1);
-	return new Map(
-		repos.map((repo) => [
-			repo,
-			repos.some((other) => other !== repo && nameOf(other) === nameOf(repo)) ? repo : nameOf(repo),
-		]),
-	);
-}
-
-/** The agents whose name, task, status line or repository holds every word of `search`. */
+/** The agents whose name, task, status line, project or repository holds every word of `search`. */
 export function matching(agents: readonly AgentRow[], search: string): AgentRow[] {
 	const words = search.toLowerCase().split(/\s+/);
 	return agents
 		.filter((agent) => {
-			const text = `${agent.name} ${agent.task} ${agent.activity ?? ""} ${agent.repo ?? ""}`.toLowerCase();
+			const text =
+				`${agent.name} ${agent.task} ${agent.activity ?? ""} ${agent.project?.name ?? ""} ${agent.repo ?? ""}`.toLowerCase();
 			return words.every((word) => text.includes(word));
 		})
 		.toSorted((a, b) => b.updatedAt - a.updatedAt);
