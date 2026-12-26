@@ -776,8 +776,10 @@ const settings = {
       tools: 41,
       offered: 33,
       approval: 9,
+      takesAccounts: true,
     },
   ],
+  accounts: [{ email: "ada@example.com", isDefault: true }],
   secrets: [
     {
       name: "NPM_TOKEN",
@@ -965,6 +967,16 @@ function answer(method, path, body, query) {
   const ofWorkspace = workspaceAnswer(method, kind, id, body, query);
   if (ofWorkspace !== undefined) {
     return ofWorkspace;
+  }
+  if (kind === "connectors" && action === "accounts") {
+    if (method === "GET") {
+      return settings.accounts;
+    }
+    setTimeout(
+      () => settings.accounts.push({ email: "ada@home.example", isDefault: false }),
+      10_000,
+    );
+    return { authUrl: "https://mail.superhuman.com/mcp/link?request_id=preview" };
   }
   const ofSettings = settingsAnswer(method, kind, id, body, query);
   if (ofSettings !== undefined) {

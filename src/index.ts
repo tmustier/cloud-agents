@@ -18,7 +18,9 @@ import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
-import { parseAddedConnector } from "./connector-policy";
+import { accountLinkIn, accountsIn, parseAddedConnector } from "./connector-policy";
+import { ConnectorProxyPool } from "./connectors";
+import { SIGN_IN_PATH, answerSignInLink, signInLink } from "./sign-in-page";
 import { readAskingCall } from "./approvals";
 import { fileAnswer, noSuchPart, partOf } from "./downloads";
 import { answerGitHub } from "./github-events";
@@ -143,6 +145,9 @@ export default {
           : env.OWNER;
       return controlForOwner(owner, env.OWNER).fetch(request);
     }
+    if (url.pathname === SIGN_IN_PATH && request.method === "GET") {
+      return answerSignInLink(url, env.API_TOKEN ?? "");
+    }
     if (url.pathname === "/slack/events" && request.method === "POST") {
       return handleSlackEvents(request, env, ctx);
     }
@@ -209,6 +214,20 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     new URL(request.url).pathname.startsWith("/assets/"),
     env.PORTAL_DOMAIN,
   );
+}
+
+/** Where a browser gets in without the page's login: a sign-in may end in another one, as from an iPhone's home screen. */
+const publicOrigin = (url: URL, env: Env): string =>
+  env.WORKER_ORIGIN === "" ? url.origin : env.WORKER_ORIGIN;
+
+async function withSignInLink<T extends { authUrl?: string }>(
+  of: T,
+  url: URL,
+  env: Env,
+): Promise<T & { signInUrl?: string }> {
+  return of.authUrl === undefined || env.API_TOKEN === undefined || env.API_TOKEN === ""
+    ? of
+    : { ...of, signInUrl: await signInLink(publicOrigin(url, env), of.authUrl, env.API_TOKEN) };
 }
 
 async function signedIn(request: Request, env: Env): Promise<AuthPrincipal | undefined> {
@@ -496,7 +515,8 @@ async function answerApi(
     }
     if (parts[0] === "connectors") {
       if (request.method === "GET" && parts.length === 1) {
-        return json(await control.connectorStatus());
+        const rows = await control.connectorStatus();
+        return json(await Promise.all(rows.map((row) => withSignInLink(row, url, env))));
       }
       if (request.method === "GET" && parts[1] === "tools") {
         const tools = await control.connectorCatalog();
@@ -524,7 +544,7 @@ async function answerApi(
       if (request.method === "POST" && parts.length === 2 && connectorId !== undefined) {
         const body = await readOptionalJsonObject(request);
         const key = typeof body["key"] === "string" ? body["key"] : undefined;
-        const result = await control.connectConnector(url.origin, connectorId, key);
+        const result = await control.connectConnector(publicOrigin(url, env), connectorId, key);
         if (result.authUrl !== undefined) {
           try {
             const state = new URL(result.authUrl).searchParams.get("state");
@@ -535,7 +555,24 @@ async function answerApi(
             // Ignore malformed authUrl; Control validates state on callback regardless.
           }
         }
-        return json(result);
+        return json(await withSignInLink(result, url, env));
+      }
+      if (connectorId !== undefined && parts.length === 3 && parts[2] === "accounts") {
+        const accountTools = (await control.connector(connectorId))?.accountTools;
+        if (accountTools === undefined) {
+          return json({ error: `${connectorId} takes one account` }, 404);
+        }
+        const pool = new ConnectorProxyPool(
+          (target) => exports.Egress({ props: { owner, target } }),
+          (id) => control.connector(id),
+        );
+        if (request.method === "GET") {
+          return json(accountsIn(await pool.call(connectorId, accountTools.list, {})));
+        }
+        if (request.method === "POST") {
+          const authUrl = accountLinkIn(await pool.call(connectorId, accountTools.add, {}));
+          return json(await withSignInLink({ authUrl }, url, env));
+        }
       }
     }
     const draftKey = parts[0] === "drafts" && parts.length === 2 ? parts[1] : undefined;

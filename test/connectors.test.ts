@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  accountLinkIn,
+  accountsIn,
   addedConnectorsText,
   CONNECTORS,
   connectorById,
@@ -9,6 +11,7 @@ import {
   parseAddedConnector,
 } from "../src/connector-policy.ts";
 import { isJsonObject, parseCredential } from "../src/parse.ts";
+import { answerSignInLink, signInLink } from "../src/sign-in-page.ts";
 
 describe("connector gating", () => {
   it("allows only read tools on read-only connectors", () => {
@@ -157,5 +160,59 @@ describe("an MCP server its owner adds", () => {
     expect(addedConnectorsText([...CONNECTORS, sentry])).toContain(
       "- sentry: Sentry issues. You can read freely; a change waits for your owner's approval.",
     );
+  });
+});
+
+const says = (text: string, isError = false) =>
+  normalizeCallResult({ content: [{ type: "text", text }], isError });
+
+describe("several accounts over one connection", () => {
+  it("reads which accounts there are, and which is used by default", () => {
+    expect(
+      accountsIn(
+        says(
+          '{"accounts":[{"accountEmail":"a@example.com","isPrimary":true,"addedAt":"2026-12-09T02:21:09Z"},{"accountEmail":"b@example.com","isPrimary":false}]}',
+        ),
+      ),
+    ).toEqual([
+      { email: "a@example.com", isDefault: true },
+      { email: "b@example.com", isDefault: false },
+    ]);
+    expect(() => accountsIn(says("not signed in", true))).toThrow("not signed in");
+  });
+
+  it("finds the link to add one in an answer of prose or JSON, and otherwise says what the server said", () => {
+    const link = "https://mail.superhuman.com/mcp/link?request_id=r1&x=2";
+    expect(accountLinkIn(says(`Open [this](${link}) to sign in.`))).toBe(link);
+    expect(accountLinkIn(says(`See https://help.example/a, then ${link}`))).toBe(link);
+    expect(
+      accountLinkIn(
+        says(String.raw`{"url":"https://mail.superhuman.com/mcp/link?request_id=r1\u0026x=2"}`),
+      ),
+    ).toBe(link);
+    expect(() => accountLinkIn(says("You have as many as your plan allows"))).toThrow("your plan");
+    expect(() => accountLinkIn(says(`No: ${link}`, true))).toThrow("No:");
+  });
+});
+
+describe("the page that opens a sign-in in the browser", () => {
+  const url = 'https://sign-in.example/a?b="</script><b>&c=d';
+
+  it("goes there from a sandboxed frame, whose loads iOS gives to no app", async () => {
+    const link = new URL(await signInLink("https://agents.example", url, "secret"));
+    const answer = await answerSignInLink(link, "secret");
+    expect(answer.status).toBe(200);
+    const page = await answer.text();
+    expect(page).toContain('sandbox="allow-scripts allow-top-navigation"');
+    expect(page).toContain("top.location.replace(");
+    expect(page).not.toContain("</script><b>");
+  });
+
+  it("opens only what we signed", async () => {
+    const link = new URL(await signInLink("https://agents.example", url, "secret"));
+    expect((await answerSignInLink(link, "another")).status).toBe(400);
+    expect((await answerSignInLink(link, "")).status).toBe(400);
+    link.searchParams.set("to", "https://elsewhere.example/");
+    expect((await answerSignInLink(link, "secret")).status).toBe(400);
   });
 });
