@@ -282,7 +282,7 @@ describe("Cloudflare test copy deployments", () => {
     await allowed("PATCH", `${script}/secrets-bulk`, `{"secrets":{"API_TOKEN":${secret}}}`);
     for (const path of [
       "workers/scripts/cloud-agents",
-      "workers/scripts/kb-mcp",
+      "workers/scripts/cloud-agents-pagetest",
       "workers/services/cloud-agents",
       "workers/domains",
       "workers/routes",
@@ -302,6 +302,70 @@ describe("Cloudflare test copy deployments", () => {
     await refused("POST", `workers/workers/${id}/versions`, "{}");
   });
 
+  it("lets agents deploy, change and delete the owner's other Workers, but not reach into cloud-agents", async () => {
+    const other = "workers/scripts/how-i-ai";
+    const metadata = {
+      main_module: "index.js",
+      bindings: [
+        { name: "DB", type: "d1", id: "x" },
+        { name: "MEDIA", type: "r2_bucket", bucket_name: "how-i-ai-media" },
+      ],
+    };
+    const request = await allowed("PUT", other, upload(metadata));
+    expect((await request.formData()).get("metadata")).toBe(JSON.stringify(metadata));
+    await allowed("DELETE", `${other}?force=true`);
+    await allowed("PUT", `${other}/secrets`, '{"type":"secret_text","name":"K","text":"v"}');
+    await allowed("POST", `${other}/deployments`, "{}");
+    await allowed("PUT", `${other}/schedules`, "[]");
+    await allowed(
+      "PATCH",
+      `${other}/settings`,
+      upload({ bindings: metadata.bindings }, "settings"),
+    );
+    for (const binding of [
+      {
+        name: "C",
+        type: "durable_object_namespace",
+        class_name: "Control",
+        script_name: "cloud-agents",
+      },
+      { name: "S", type: "service", service: "cloud-agents" },
+      { name: "F", type: "r2_bucket", bucket_name: "cloud-agents-files" },
+    ]) {
+      await refused(
+        "PUT",
+        other,
+        upload({ main_module: "index.js", bindings: [binding] }),
+        "cloud-agents",
+      );
+      await refused(
+        "PATCH",
+        `${other}/bindings`,
+        JSON.stringify({ bindings: [binding] }),
+        "cloud-agents",
+      );
+    }
+    await refused(
+      "PUT",
+      other,
+      upload({
+        main_module: "index.js",
+        bindings: [],
+        migrations: {
+          transferred_classes: [{ from: "Control", from_script: "cloud-agents", to: "C" }],
+        },
+      }),
+      "cloud-agents",
+    );
+    await refused("PUT", `${other}/routes`, "{}");
+    await refused(
+      "DELETE",
+      `workers/scripts/cloud-agents?force=true`,
+      undefined,
+      "cloud-agents itself",
+    );
+  });
+
   it("sends canonical settings and refuses changes in another account", async () => {
     const result = await allowed(
       "PATCH",
@@ -319,15 +383,19 @@ describe("Cloudflare test copy deployments", () => {
       .mockResolvedValueOnce(Response.json({ result: { name: "cloud-agents" } }))
       .mockResolvedValueOnce(Response.json({ result: { name: `${worker}-agent` } }))
       .mockResolvedValueOnce(Response.json({ result: { name: "cloud-agents-jobs" } }))
+      .mockResolvedValueOnce(Response.json({ result: { name: "how-i-ai" } }))
+      .mockResolvedValueOnce(Response.json({ result: { name: "recipes-app" } }))
       .mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
     vi.stubGlobal("fetch", read);
     await allowed("DELETE", `workers/workers/${id}`);
     await refused("DELETE", `workers/workers/${id}`);
     await allowed("DELETE", `containers/applications/${id}`);
     await refused("DELETE", `containers/applications/${id}`);
+    await allowed("DELETE", `workers/workers/${id}`);
+    await allowed("DELETE", `containers/applications/${id}`);
     await refused("DELETE", `containers/applications/${id}`);
     await refused("PATCH", `containers/applications/${id}`, "{}");
-    expect(read).toHaveBeenCalledTimes(5);
+    expect(read).toHaveBeenCalledTimes(7);
   });
 
   it("creates only containers for the copy that owns the namespace", async () => {

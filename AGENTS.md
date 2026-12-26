@@ -41,4 +41,4 @@ Run `npm run check` and `npm test` after every change, and `npm run test:offline
 
 Push finished work to `main` directly; no pull request is needed unless Thomas asks for one. Use a branch while something is unfinished or waits for his decision. The checks run on `main` too: watch them after a push, and fix or revert what they find.
 
-Release finished work too, without waiting to be asked; Thomas: "we should release by default". To release, move the `release` branch to a commit on `main`; Cloudflare builds and deploys it. README "Deploy" has the command, how to check the result and how to go back. Agents hold no Cloudflare login and need none.
+Release finished work too, without waiting to be asked; Thomas: "we should release by default". To release, move the `release` branch to a commit on `main`; Cloudflare builds and deploys it. README "Deploy" has the command, how to check the result and how to go back. Releasing needs no Cloudflare login. A sandbox's requests to the Cloudflare API get the owner's deploy login added by `Egress`, which lets agents manage test copies and the owner's other Workers, never cloud-agents itself (README "Test copies").

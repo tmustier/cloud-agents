@@ -65,6 +65,99 @@ function isImage(image: unknown, account: string): image is string {
   );
 }
 
+/** The Workers of cloud-agents itself, which no agent may change: the live one and any of its copies but test copies. */
+function isProtected(name: unknown): boolean {
+  return (
+    typeof name === "string" &&
+    (name === "cloud-agents" || (name.startsWith("cloud-agents-") && !isTestCopyName(name)))
+  );
+}
+
+const LIVE_BUCKETS = new Set(["cloud-agents-files", "cloud-agents-kb"]);
+const NAMING_KEYS = new Set(["script_name", "service", "from_script", "script"]);
+
+/** Refuses another Worker's settings that would reach into cloud-agents: its objects, services or buckets. */
+function checkOtherWorker(value: unknown, subject: string): void {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      checkOtherWorker(item, subject);
+    }
+    return;
+  }
+  if (!isJsonObject(value)) {
+    return;
+  }
+  for (const [key, inner] of Object.entries(value)) {
+    ensureAllowed(
+      !(NAMING_KEYS.has(key) && isProtected(inner)),
+      `${subject}: may not reach cloud-agents (${key})`,
+    );
+    ensureAllowed(
+      !(key === "bucket_name" && typeof inner === "string" && LIVE_BUCKETS.has(inner)),
+      `${subject}: may not bind cloud-agents' bucket ${String(inner)}`,
+    );
+    checkOtherWorker(inner, subject);
+  }
+}
+
+async function uploadOther(request: Request, part: string): Promise<Request> {
+  ensureAllowed(
+    request.headers.get("content-type")?.startsWith("multipart/form-data;") === true,
+    "Expected multipart upload",
+  );
+  const form = await request.formData();
+  const values = form.getAll(part);
+  const value = values[0];
+  ensureAllowed(values.length === 1 && value !== undefined, `Expected exactly one ${part} part`);
+  const metadata = parseJsonObject(typeof value === "string" ? value : await value.text());
+  checkOtherWorker(metadata, "Worker metadata");
+  form.set(part, JSON.stringify(metadata));
+  return new Request(request.url, { method: request.method, body: form });
+}
+
+/** What an agent may do to a Worker that is not cloud-agents: deploy it, change its settings and secrets, delete it. */
+async function otherWorkerRequest(request: Request, url: URL, action: string): Promise<Request> {
+  const { method } = request;
+  if (action === "PUT /" || action === "POST /versions") {
+    return uploadOther(request, "metadata");
+  }
+  if (
+    action === "PATCH /settings" &&
+    request.headers.get("content-type")?.startsWith("multipart/")
+  ) {
+    return uploadOther(request, "settings");
+  }
+  if (["PATCH /settings", "PATCH /script-settings", "PATCH /bindings"].includes(action)) {
+    const metadata = parseJsonObject(await request.text());
+    checkOtherWorker(metadata, "Worker settings");
+    return new Request(url, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(metadata),
+    });
+  }
+  const plain = [
+    "DELETE /",
+    "PUT /secrets",
+    "PATCH /secrets-bulk",
+    "POST /deployments",
+    "PUT /schedules",
+    "POST /subdomain",
+    "POST /assets-upload-session",
+    "PUT /content",
+    "POST /tails",
+  ];
+  if (plain.includes(action) || /^DELETE \/(secrets|tails)\/[\w-]+$/.test(action)) {
+    const type = request.headers.get("content-type");
+    return new Request(url, {
+      method,
+      headers: type === null ? {} : { "content-type": type },
+      body: method === "DELETE" ? null : await request.arrayBuffer(),
+    });
+  }
+  throw new Refused(`Unsupported change to a Worker: ${action}`);
+}
+
 function applicationOwner(name: unknown): string | undefined {
   const match = typeof name === "string" && /^(.+)-(agent|jobs)$/.exec(name);
   return match && isTestCopyName(match[1]) ? match[1] : undefined;
@@ -209,7 +302,8 @@ async function checkedRequest(request: Request, account: string, token: string):
     ensureAllowed(
       (key === "bindings_inherit" && value === "strict") ||
         (key === "excludeScript" && value === "true") ||
-        (key === "url_encoded" && value === "true"),
+        (key === "url_encoded" && value === "true") ||
+        (key === "force" && value === "true" && method === "DELETE"),
       `Unsupported deploy parameter ${key}`,
     );
   }
@@ -276,6 +370,10 @@ async function checkedRequest(request: Request, account: string, token: string):
       return json(body);
     }
   }
+  if (worker !== undefined && !isTestCopyName(worker)) {
+    ensureAllowed(!isProtected(worker), `${worker} is cloud-agents itself`);
+    return otherWorkerRequest(request, url, `${method} ${script?.[2] || "/"}`);
+  }
   if (
     /^POST workers\/observability\/telemetry\/(query|keys|values|live-tail|live-tail\/heartbeat)$/.test(
       operation,
@@ -286,12 +384,17 @@ async function checkedRequest(request: Request, account: string, token: string):
   // `cf workers delete` resolves names to IDs, then deletes the Worker before its applications.
   if (/^DELETE workers\/workers\/[a-f0-9]{32}$/.test(operation)) {
     const target = await read(path);
-    ensureAllowed(isTestCopyName(target["name"]), "Not a test Worker");
+    ensureAllowed(!isProtected(target["name"]), "Not a Worker an agent may delete");
     return empty();
   }
   if (/^DELETE containers\/applications\/[a-f0-9]{32}$/.test(operation)) {
     const target = await read(path);
-    ensureAllowed(applicationOwner(target["name"]) !== undefined, "Not a test application");
+    const name = target["name"];
+    ensureAllowed(
+      applicationOwner(name) !== undefined ||
+        (typeof name === "string" && !name.startsWith("cloud-agents")),
+      "Not an application an agent may delete",
+    );
     return empty();
   }
   if (operation === "POST containers/applications") {
@@ -331,7 +434,7 @@ async function checkedRequest(request: Request, account: string, token: string):
     onlyFields(body, ["permissions", "expiration_minutes"], "Registry credentials");
     return json(body);
   }
-  throw new Refused("Only test copy deployments are permitted");
+  throw new Refused("Not a change agents may make");
 }
 
 /** Validate a placeholder request before attaching the deploy credential. */
