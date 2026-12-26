@@ -27,7 +27,13 @@ function Page() {
   return (
     <main data-inside={route.id !== undefined || route.fresh || route.usage ? "" : undefined}>
       <Palette agents={agents ?? []} selected={route.id} />
-      <AgentList agents={agents} approvals={approvals} problem={problem} selected={route.id} />
+      <AgentList
+        agents={agents}
+        approvals={approvals}
+        problem={problem}
+        selected={route.id}
+        refresh={refresh}
+      />
       {route.id !== undefined ? (
         <Chat
           key={route.id}

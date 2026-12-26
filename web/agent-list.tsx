@@ -1,18 +1,20 @@
 import { BarChartIcon } from "@earendil-works/elanor-icons-react/bar-chart";
 import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { groupsOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentGroup } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
+import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
-import { go } from "./hooks.ts";
+import { go, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { ChevronIcon, NewIcon, SearchIcon } from "./icons.tsx";
+import { ChevronIcon, NewIcon, SearchIcon, SendIcon } from "./icons.tsx";
 import { fetchAhead } from "./kept.ts";
+import { AT_ONCE } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
 
@@ -49,11 +51,13 @@ export function AgentList({
   approvals,
   problem,
   selected,
+  refresh,
 }: {
   agents: ReadonlyArray<AgentRow> | undefined;
   approvals: Approvals;
   problem: Problem | undefined;
   selected: string | undefined;
+  refresh: () => Promise<void>;
 }) {
   const groups = useGroups(agents);
   const names = useMemo(() => repositoryNames(agents ?? []), [agents]);
@@ -112,6 +116,7 @@ export function AgentList({
             title={repo}
             nodes={nodes}
             selected={selected}
+            refresh={refresh}
           />
         ))}
       </div>
@@ -149,12 +154,14 @@ function Group({
   title,
   nodes,
   selected,
+  refresh,
 }: {
   id: string;
   heading: string;
   title: string | undefined;
   nodes: ReadonlyArray<AgentNode>;
   selected: string | undefined;
+  refresh: () => Promise<void>;
 }) {
   const [folded, setFolded] = useFold(id);
   const hidesNews = folded && nodes.flatMap(familyOf).some((agent) => agent.unread === true);
@@ -173,7 +180,7 @@ function Group({
           <ChevronIcon />
         </button>
       </h2>
-      {!folded && <Rows nodes={nodes} selected={selected} />}
+      {!folded && <Rows nodes={nodes} selected={selected} refresh={refresh} />}
     </div>
   );
 }
@@ -187,12 +194,62 @@ function useGroups(agents: ReadonlyArray<AgentRow> | undefined) {
   return useMemo(() => groupsOf(agents ?? [], now), [agents, now]);
 }
 
+/** Yes and No under an agent that asks, to answer it without opening it. */
+function Answers({ agent, refresh }: { agent: AgentRow; refresh: () => Promise<void> }) {
+  const { pending, problem, run } = useAction();
+  const tried = useRef<{ text: string; about: number | undefined; key: string }>(undefined);
+  const [answered, setAnswered] = useState<number>();
+  const about = agent.saidThrough;
+  const replies =
+    agent.needsYou === "question" && (about === undefined || answered !== about)
+      ? (agent.replies ?? []).filter((reply) => AT_ONCE.has(reply))
+      : [];
+  const say = (text: string) => {
+    if (tried.current?.text !== text || tried.current.about !== about) {
+      tried.current = { text, about, key: crypto.randomUUID() };
+    }
+    const { key } = tried.current;
+    setAnswered(about);
+    void run(async () => {
+      try {
+        await api.send(agent.id, { text, files: [], steer: false, id: key });
+      } catch (error) {
+        setAnswered(undefined);
+        throw error;
+      }
+      await refresh();
+    });
+  };
+  if (replies.length === 0 && problem === undefined) {
+    return null;
+  }
+  return (
+    <div className="answers">
+      {replies.map((reply) => (
+        <button
+          key={reply}
+          type="button"
+          className="step"
+          disabled={pending}
+          onClick={() => say(reply)}
+        >
+          <SendIcon />
+          {reply}
+        </button>
+      ))}
+      <Notice problem={problem} />
+    </div>
+  );
+}
+
 function Rows({
   nodes,
   selected,
+  refresh,
 }: {
   nodes: ReadonlyArray<AgentNode>;
   selected: string | undefined;
+  refresh: () => Promise<void>;
 }) {
   return (
     <ul>
@@ -210,7 +267,10 @@ function Rows({
           >
             <Row agent={node.agent} />
           </a>
-          {node.children.length > 0 && <Rows nodes={node.children} selected={selected} />}
+          <Answers agent={node.agent} refresh={refresh} />
+          {node.children.length > 0 && (
+            <Rows nodes={node.children} selected={selected} refresh={refresh} />
+          )}
         </li>
       ))}
     </ul>

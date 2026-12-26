@@ -122,7 +122,12 @@ export function Palette({
         }
       }}
     >
-      <SearchDialog.Popup aria-label="Search" value={text} onValueChange={setText}>
+      <SearchDialog.Popup
+        aria-label="Search"
+        className="palette"
+        value={text}
+        onValueChange={setText}
+      >
         <SearchDialog.Form onSubmit={(event) => event.preventDefault()}>
           <SearchDialog.Input
             placeholder={narrow ? "Search" : "Search agents, actions and what was said"}
@@ -189,9 +194,11 @@ function Results({
           {said.map(({ agent, row, at, excerpt }) => (
             <AgentResult key={agent.id} agent={agent} row={row} at={at}>
               <SearchDialog.ResultExcerpt>
-                {excerpt.map((piece, index) =>
-                  index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece,
-                )}
+                {excerpt
+                  .map(withoutMarks)
+                  .map((piece, index) =>
+                    index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece,
+                  )}
               </SearchDialog.ResultExcerpt>
             </AgentResult>
           ))}
@@ -291,6 +298,9 @@ function KeysView({ keys }: { keys: Keys }) {
     </KeyboardShortcut>
   );
 }
+
+/** What was said without Markdown's signs for bold and code, which an excerpt doesn't draw. */
+const withoutMarks = (piece: string): string => piece.replaceAll(/\*\*|`/g, "");
 
 const NOTHING: Array<Found> = [];
 
