@@ -1346,6 +1346,7 @@ export class Agent extends DurableObject<Env> {
           let defaultName = "artifact.txt";
           let defaultContentType = "text/plain; charset=utf-8";
           if (path !== undefined && path !== "") {
+            await this.#sandboxReady();
             const read = await this.#executionEnv().readBinaryFile(path, context);
             if (!read.ok) {
               return {
@@ -1469,6 +1470,7 @@ export class Agent extends DurableObject<Env> {
               ? args["saveTo"].trim()
               : undefined;
           if (saveTo !== undefined) {
+            await this.#sandboxReady();
             const written = await this.#executionEnv().writeFile(saveTo, bytes, context);
             if (!written.ok) {
               return {
