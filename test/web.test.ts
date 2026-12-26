@@ -121,6 +121,8 @@ describe("what the page may ask for", () => {
       "/agents/a1/name",
       "/agents/a1/compact",
       "/agents/a1/watches",
+      "/agents/a1/seen",
+      "/agents/a1/pin",
     ]) {
       expect(ask("POST", `/api${path}`, own)).toBeUndefined();
     }

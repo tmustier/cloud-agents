@@ -42,6 +42,7 @@ import { objectName } from "./object-name.ts";
 import { Approval, approvalExtension } from "./approvals";
 import {
   automaticName,
+  failureLine,
   judge,
   JUDGE_MODEL,
   MAX_JUDGED,
@@ -2386,7 +2387,7 @@ export class Agent extends DurableObject<Env> {
     let failure: string | undefined;
     if (failed && live?.runFailure !== undefined) {
       const { reason, detail } = explainRunFailure(live.runFailure);
-      failure = detail ?? reason;
+      failure = failureLine(detail ?? reason);
       report.activity = failure;
       this.#logOutOfMemory(live.runFailure);
     }

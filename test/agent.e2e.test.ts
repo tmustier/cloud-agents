@@ -371,6 +371,36 @@ describe("ephemeral deployment e2e", () => {
     ).toBe(true);
   });
 
+  it("says how a run ended, and keeps that time when the agent is only looked at", async () => {
+    const task =
+      "Don't use any tool. Tell me that the login page is fixed, and ask me whether you should open a pull request for it.";
+    const { agentId, status } = await runAgent(task);
+    expect(status).toBe("done");
+    const row = async () => {
+      const { json } = await api("GET", "/agents");
+      return Array.isArray(json)
+        ? json.filter(isJsonObject).find(({ id }) => id === agentId)
+        : undefined;
+    };
+    await expect.poll(row, { timeout: 60_000, interval: 2000 }).toMatchObject({
+      status: "idle",
+      unread: true,
+      needsYou: "question",
+      replies: ["Yes", "No"],
+    });
+    const asked = await row();
+    expect(asked?.["name"]).not.toBe(task.slice(0, 60));
+    expect(asked?.["activity"]).toBeTypeOf("string");
+
+    expect((await api("POST", `/agents/${agentId}/seen`)).status).toBe(200);
+    expect((await api("GET", `/agents/${agentId}`)).status).toBe(200);
+    expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
+    const seen = await row();
+    expect(seen?.["unread"]).toBeUndefined();
+    expect(seen?.["needsYou"]).toBeUndefined();
+    expect(seen?.["updatedAt"]).toBe(asked?.["updatedAt"]);
+  });
+
   it("wakes an agent with what its scheduled script prints", async () => {
     const { agentId } = await runAgent(
       "Call the schedule tool once: action add, in_minutes 1, message `Reply with what the script printed, only.`, script `echo tick-$((40 + 2))`. Then end your turn.",

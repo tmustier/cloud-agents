@@ -3,6 +3,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
   attentionOf,
   automaticName,
+  failureLine,
   judge,
   judgeContext,
   outcomeAlert,
@@ -123,6 +124,12 @@ it("tells the owner the question, with the end of a long answer", () => {
   const long = outcomeAlert(undefined, `${"x".repeat(9000)}Red or blue?`);
   expect(long.length).toBeLessThan(3000);
   expect(long.endsWith("Red or blue?")).toBe(true);
+});
+
+it("says why a run failed in words", () => {
+  const error = String.raw`400 {"type":"error","error":{"type":"x","message":"Your \"credit\" ran out"}}`;
+  expect(failureLine(error)).toBe('Your "credit" ran out');
+  expect(failureLine("turn limit")).toBe("turn limit");
 });
 
 it("knows a name nobody chose", () => {

@@ -197,8 +197,17 @@ export function attentionOf({
 // Slack takes 12,000 characters in such a message; a question stands at the end of a long answer.
 const MAX_TOLD = 2500; // agent-default (not a user rule): 2026-12-26
 
+/** Why a run failed, without the JSON a model's provider wraps it in. */
+export function failureLine(text: string): string {
+  const said = /"message"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(text)?.[1];
+  const inner: unknown = said === undefined ? text : JSON.parse(said);
+  return oneLine(inner, MAX_LINE) ?? text;
+}
+
 /** The message to the owner about a run that waits for them. */
 export function outcomeAlert(line: string | undefined, answer: string): string {
   const told = answer.length > MAX_TOLD ? `… ${answer.slice(-MAX_TOLD)}` : answer;
-  return [line === undefined ? "" : `**${line}**`, told].filter((part) => part !== "").join("\n\n");
+  return [line === undefined || told.includes(line) ? "" : `**${line}**`, told]
+    .filter((part) => part !== "")
+    .join("\n\n");
 }
