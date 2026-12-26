@@ -1,3 +1,4 @@
+import { dictate, liveCall } from "./voice";
 import { profileName } from "./chrome-profile";
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
@@ -232,6 +233,23 @@ async function answerApi(
   const control = controlForOwner(owner, env.OWNER);
   const directory = getDirectory();
   try {
+    if (url.pathname === "/voice/call" && request.method === "POST") {
+      const offer = await readOptionalJsonObject(request);
+      return await liveCall(offer["sdp"], () => control.renewedSecret(owner, "openai-codex"));
+    }
+    if (url.pathname === "/voice/transcribe" && request.method === "POST") {
+      const ai = env.AI;
+      if (ai === undefined) {
+        return json({ error: "Dictation needs Workers AI, unavailable on this copy." }, 503);
+      }
+      return await dictate(request, async (audio) => {
+        const result = await ai.run("@cf/openai/whisper-large-v3-turbo", {
+          audio,
+          vad_filter: true,
+        });
+        return result.text;
+      });
+    }
     if (parts[0] === "whoami" && request.method === "GET" && parts.length === 1) {
       const user = await directory.user(owner);
       return json({
