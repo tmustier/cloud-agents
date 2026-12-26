@@ -2382,13 +2382,13 @@ export class Agent extends DurableObject<Env> {
   }
 
   async abort(): Promise<void> {
-    await this.#antigravity.stopAfter(this.harness.abort());
+    await this.#antigravity.stopWith(this.harness.abort());
     this.sync.trigger();
   }
 
   async stop(_reason?: string): Promise<string | undefined> {
     await this.ctx.storage.put("stopped", true);
-    await this.#antigravity.stopAfter(this.harness.abort());
+    await this.#antigravity.stopWith(this.harness.abort());
     await this.#runnerTarget?.stop();
     await this.schedules.remove();
     await this.portals.close();

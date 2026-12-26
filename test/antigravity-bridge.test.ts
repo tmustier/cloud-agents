@@ -1,158 +1,8 @@
-import { spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
-import { isJsonObject, parseJsonObject } from "../src/parse.ts";
-
-const BRIDGE = join(import.meta.dirname, "../src/antigravity/bridge.mjs");
-const STAND_IN = join(import.meta.dirname, "antigravity/agy-stand-in.mjs");
-const TOKEN = "a-token-for-the-test";
-
-type Received = { method: string; params: JsonObject };
-
-const started: Array<ChildProcess> = [];
-const folders: Array<string> = [];
-
-afterEach(() => {
-  for (const child of started.splice(0)) {
-    child.kill("SIGKILL");
-  }
-  for (const folder of folders.splice(0)) {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.on("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      probe.close(() => {
-        if (address !== null && typeof address === "object") {
-          resolve(address.port);
-        } else {
-          reject(new Error("no port"));
-        }
-      });
-    });
-  });
-}
-
-function folder(): string {
-  const made = mkdtempSync(join(tmpdir(), "antigravity-bridge-"));
-  folders.push(made);
-  return made;
-}
-
-async function bridge(dir: string, env: Record<string, string> = {}) {
-  const port = await freePort();
-  const child = spawn("node", [BRIDGE], {
-    env: {
-      ...process.env,
-      BRIDGE_TOKEN: TOKEN,
-      BRIDGE_PORT: String(port),
-      BRIDGE_HOST: "127.0.0.1",
-      BRIDGE_DIR: join(dir, "bridge"),
-      BRIDGE_CWD: dir,
-      AGY_BIN: STAND_IN,
-      STAND_IN_DIR: dir,
-      HTTPS_PROXY: "http://127.0.0.1:7421",
-      ...env,
-    },
-    stdio: "inherit",
-  });
-  started.push(child);
-  const url = `http://127.0.0.1:${port}`;
-
-  async function call(method: string, path: string, body?: unknown, token = TOKEN) {
-    const response = await fetch(`${url}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    return { status: response.status, json: text === "" ? {} : parseJsonObject(text) };
-  }
-
-  async function events(after = 0, wait = 0): Promise<Array<JsonObject>> {
-    const { json } = await call("GET", `/events?after=${after}&wait=${wait}`);
-    const list = json["events"];
-    if (!Array.isArray(list)) {
-      throw new TypeError("no events");
-    }
-    return list.filter(isJsonObject);
-  }
-
-  async function until(
-    isThere: (event: JsonObject) => boolean,
-    after = 0,
-  ): Promise<Array<JsonObject>> {
-    const seen: Array<JsonObject> = [];
-    for (;;) {
-      seen.push(...(await events(after + seen.length, 5000)));
-      if (seen.some(isThere)) {
-        return seen;
-      }
-    }
-  }
-
-  async function turn(id: string, steps: Array<JsonObject> | string, more: JsonObject = {}) {
-    const text = typeof steps === "string" ? steps : JSON.stringify(steps);
-    const { status, json } = await call("POST", "/turns", {
-      id,
-      prompt: [{ type: "text", text }],
-      tools: [],
-      ...more,
-    });
-    expect(status).toBe(200);
-    return json;
-  }
-
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      const { json } = await call("GET", "/health");
-      if (json["agy"] !== null) {
-        break;
-      }
-    } catch (error) {
-      if (attempt > 200) {
-        throw error;
-      }
-    }
-    await new Promise((resolve) => {
-      setTimeout(resolve, 25);
-    });
-  }
-
-  return {
-    child,
-    call,
-    events,
-    until,
-    turn,
-    untilEnd: (after = 0) => until((event) => event["type"] === "end", after),
-  };
-}
-
-function received(dir: string, method: string): Array<Received> {
-  const file = join(dir, "received.jsonl");
-  if (!existsSync(file)) {
-    return [];
-  }
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map(parseJsonObject)
-    .flatMap((entry) => {
-      const { params } = entry;
-      return entry["method"] === method && isJsonObject(params) ? [{ method, params }] : [];
-    });
-}
+import { describe, expect, it } from "vite-plus/test";
+import { bridge, folder, received, TOKEN } from "./antigravity/run-bridge.ts";
 
 function without(events: Array<JsonObject>): Array<JsonObject> {
   return events.map(({ seq: _seq, turn: _turn, ...rest }) => rest);
@@ -206,8 +56,8 @@ describe("the Antigravity bridge", () => {
     expect(without(events)).toEqual([
       { type: "thought", text: "Let me look." },
       { type: "text", text: "Looking. " },
-      { type: "tool", ...tool, status: "running" },
-      { type: "tool", ...tool, status: "done", output: "a\nb" },
+      { type: "tool", ...tool, first: 3, status: "running" },
+      { type: "tool", ...tool, first: 3, status: "done", output: "a\nb" },
       { type: "text", text: "permission: once" },
       { type: "text", text: "fs: -32601" },
       { type: "text", text: "Done." },
@@ -312,26 +162,28 @@ describe("the Antigravity bridge", () => {
     expect((await call("GET", "/health")).json["turn"]).toBe("one");
 
     expect((await call("POST", "/results", { id: "no-such", text: "x" })).status).toBe(404);
-    expect((await call("POST", "/results", { id: "call-2", text: "Sent." })).status).toBe(200);
-    expect((await call("POST", "/results", { id: "call-2", text: "Twice." })).status).toBe(200);
+    const delivered = { status: 200, json: { delivered: true } };
+    expect(await call("POST", "/results", { id: "call-2", text: "Sent." })).toEqual(delivered);
+    expect(await call("POST", "/results", { id: "call-2", text: "Twice." })).toEqual(delivered);
     const rest = await untilEnd(2);
     expect(without(rest)).toEqual([
+      { type: "result", id: "call-2" },
       { type: "text", text: "tool said: Sent." },
       { type: "end", stop: "end" },
     ]);
 
     await turn("two", [{ mcp: { name: "send_file", arguments: {} } }], { tools: [TOOL] });
-    const [again] = await until((event) => event["type"] === "call", 4);
+    const [again] = await until((event) => event["type"] === "call", 5);
     await call("POST", "/results", {
       id: again?.["id"] ?? "",
       text: "No such file",
       isError: true,
     });
-    expect(without(await untilEnd(5))).toEqual([
+    expect(without(await untilEnd(6))).toEqual([
+      { type: "result", id: "call-6" },
       { type: "text", text: "tool failed: No such file" },
       { type: "end", stop: "end" },
     ]);
-    expect((await call("POST", "/results", { id: "call-2", text: "Late." })).status).toBe(200);
   });
 
   it("cancels a turn, closing what was open", async () => {
@@ -344,11 +196,17 @@ describe("the Antigravity bridge", () => {
     await until((event) => event["type"] === "call");
     expect((await call("POST", "/cancel")).status).toBe(200);
     expect((await call("POST", "/cancel")).status).toBe(200);
+    const next = turn("two", "still there?");
     const events = await untilEnd();
+    expect(await call("POST", "/results", { id: "call-2", text: "Late." })).toEqual({
+      status: 200,
+      json: { delivered: false },
+    });
     expect(without(events).slice(2)).toEqual([
       {
         type: "tool",
         id: "t1",
+        first: 1,
         title: "sleep",
         kind: "execute",
         input: { command: "sleep 99" },
@@ -358,7 +216,7 @@ describe("the Antigravity bridge", () => {
     ]);
     expect((await call("POST", "/cancel")).status).toBe(200);
 
-    await turn("two", "still there?");
+    expect(await next).toEqual({ turn: "two", from: events.length });
     expect(without(await untilEnd(events.length))).toEqual([
       { type: "text", text: "You said: still there?" },
       { type: "end", stop: "end" },
@@ -410,6 +268,7 @@ describe("the Antigravity bridge", () => {
         type: "end",
         stop: "error",
         error: "The bridge was restarted while this turn ran.",
+        interrupted: true,
       },
     ]);
     expect(await second.turn("one", "ignored")).toEqual({ turn: "one", from: 0 });

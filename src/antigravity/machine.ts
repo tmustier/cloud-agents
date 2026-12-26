@@ -29,7 +29,7 @@ if pkill -fx "${BRIDGE}"; then
   for _ in $(seq 50); do pgrep -fx "${BRIDGE}" >/dev/null || break; sleep 0.1; done
 fi
 export BRIDGE_DIR=${DIR} BRIDGE_CWD="$workspace" BRIDGE_PORT=${BRIDGE_PORT} AGY_BIN=${AGY} NO_PROXY=127.0.0.1,localhost
-(cd "$workspace" && setsid nohup ${BRIDGE} >>${DIR}/out.log 2>&1 </dev/null &)
+(setsid nohup ${BRIDGE} >>${DIR}/out.log 2>&1 </dev/null &)
 for _ in $(seq 100); do
   if answers "$BRIDGE_TOKEN"; then
     pgrep -f '^sh -c while pgrep -fx .*antigravity-bridge' >/dev/null || (setsid nohup sh -c '${KEEP_PROXY}' >/dev/null 2>&1 </dev/null &)
@@ -182,10 +182,9 @@ export class BridgeMachine {
     }
   }
 
-  /** Stops the CLI's turn once the agent's own run is aborted; the next turn waits for both. */
-  async stopAfter(abort: Promise<unknown>): Promise<void> {
-    const stopping = abort.then(() => this.stopTurn());
-    this.#stopping = stopping.catch(() => {});
-    await stopping;
+  /** Stops the CLI's turn beside the agent's own run, which `abort` ends. The next turn waits for the CLI's. */
+  async stopWith(abort: Promise<unknown>): Promise<void> {
+    this.#stopping = this.stopTurn();
+    await Promise.all([abort, this.#stopping]);
   }
 }

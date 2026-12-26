@@ -68,6 +68,9 @@ export type AntigravityHost = {
   spent: (turn: string, model: string, usage: Usage) => Promise<void>;
 };
 
+// agent-default (not a user rule): 2026-12-26 — how long after the CLI's turn an abort of the agent's run may show.
+const ABORT_MS = 1000;
+
 /** An error that ends the run: asking again would only hear of it again. */
 class Final extends Error {
   override readonly name = "Final";
@@ -313,6 +316,7 @@ async function post(
   const send = async (id: string, prompt: Parameters<Bridge["postTurn"]>[0]["prompt"]) => {
     const notice = host.notice();
     const about = [...(notice === undefined ? [] : [notice]), ...lead.splice(0)].join("\n\n");
+    host.machine.opened(id);
     const posted = await bridge.postTurn(
       {
         ...common,
@@ -431,6 +435,8 @@ async function answer(
     }
     if (!isResumed && (event.interrupted || event.stop === "cancelled")) {
       isResumed = true;
+      await scheduler.wait(ABORT_MS);
+      options?.signal?.throwIfAborted();
       const why = event.interrupted
         ? "The machine you work on was restarted while you worked: check what state your work is in."
         : "Your turn was stopped from outside, as one of its steps took too long.";
