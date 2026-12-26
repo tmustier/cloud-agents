@@ -59,16 +59,25 @@ export function Secrets() {
                   </>
                 }
               >
-                {open === keyOf(secret) && (
-                  <ValueForm
-                    label={`New value of ${secret.name}`}
-                    save={async (value) => {
-                      await api.setSecret(secret.name, secret.repo, { value });
-                      await refresh();
-                    }}
-                    onClose={() => setOpen(undefined)}
-                  />
-                )}
+                {open === keyOf(secret) &&
+                  (secret.use.kind === "typed" && secret.use.form === "card" ? (
+                    <NewCard
+                      save={async (value) => {
+                        await api.setSecret(secret.name, secret.repo, { value });
+                        await refresh();
+                      }}
+                      onClose={() => setOpen(undefined)}
+                    />
+                  ) : (
+                    <ValueForm
+                      label={`New value of ${secret.name}`}
+                      save={async (value) => {
+                        await api.setSecret(secret.name, secret.repo, { value });
+                        await refresh();
+                      }}
+                      onClose={() => setOpen(undefined)}
+                    />
+                  ))}
               </Item>
             ))}
         </div>
@@ -86,6 +95,94 @@ export function Secrets() {
 }
 
 type Kind = SecretUse["kind"];
+type Form = Extract<SecretUse, { kind: "typed" }>["form"];
+
+const KINDS: ReadonlyArray<Kind> = ["proxy", "env", "typed"];
+
+type CardEntry = { number: string; expiry: string; code: string; name: string };
+
+const NO_CARD: CardEntry = { number: "", expiry: "", code: "", name: "" };
+
+const isEntered = (card: CardEntry): boolean =>
+  Object.values(card).every((part) => part.trim() !== "");
+
+/** The browser offers a card it has saved, as these are named like a payment form's. */
+function CardFields({ card, onChange }: { card: CardEntry; onChange: (card: CardEntry) => void }) {
+  return (
+    <>
+      <label>
+        <span>Card number</span>
+        <Input
+          autoComplete="cc-number"
+          inputMode="numeric"
+          value={card.number}
+          onChange={(event) => onChange({ ...card, number: event.target.value })}
+        />
+      </label>
+      <label>
+        <span>Expiry, as MM/YY</span>
+        <Input
+          autoComplete="cc-exp"
+          inputMode="numeric"
+          placeholder="03/30"
+          value={card.expiry}
+          onChange={(event) => onChange({ ...card, expiry: event.target.value })}
+        />
+      </label>
+      <label>
+        <span>Security code</span>
+        <Input
+          type="password"
+          autoComplete="cc-csc"
+          inputMode="numeric"
+          value={card.code}
+          onChange={(event) => onChange({ ...card, code: event.target.value })}
+        />
+      </label>
+      <label>
+        <span>Name on the card</span>
+        <Input
+          autoComplete="cc-name"
+          autoCapitalize="words"
+          spellCheck={false}
+          value={card.name}
+          onChange={(event) => onChange({ ...card, name: event.target.value })}
+        />
+      </label>
+    </>
+  );
+}
+
+function NewCard({
+  save,
+  onClose,
+}: {
+  save: (value: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const action = useAction();
+  const [card, setCard] = useState(NO_CARD);
+  return (
+    <form
+      className="fields"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void action.run(() => save(JSON.stringify(card))).then((saved) => saved && onClose());
+      }}
+    >
+      <CardFields card={card} onChange={setCard} />
+      <Notice problem={action.problem} />
+      <div className="does">
+        <Button type="submit" disabled={action.pending || !isEntered(card)}>
+          Save
+        </Button>
+        <button type="button" className="plain" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
 
 function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose: () => void }) {
   const action = useAction();
@@ -93,6 +190,8 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
   const [value, setValue] = useState("");
   const [repo, setRepo] = useState("");
   const [kind, setKind] = useState<Kind>("proxy");
+  const [form, setForm] = useState<Form>("card");
+  const [card, setCard] = useState(NO_CARD);
   const [hosts, setHosts] = useState("");
   const [header, setHeader] = useState("");
   const [repositories, setRepositories] = useState<Array<string>>([]);
@@ -104,14 +203,22 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
     );
   }, []);
   const named = hosts.split(/[\s,]+/).filter((host) => host !== "");
+  const isCard = kind === "typed" && form === "card";
   const isReady =
-    NAME.test(name) && value !== "" && (kind === "env" || named.length > 0) && !action.pending;
+    NAME.test(name) &&
+    (isCard ? isEntered(card) : value !== "") &&
+    (kind !== "proxy" || named.length > 0) &&
+    !action.pending;
   const use: SecretUse =
     kind === "env"
       ? { kind }
-      : header.trim() === ""
-        ? { kind, hosts: named, header: "Authorization: Bearer {secret}" }
-        : { kind, hosts: named, header: header.trim() };
+      : kind === "typed"
+        ? form === "card"
+          ? { kind, form, card: "" }
+          : { kind, form }
+        : header.trim() === ""
+          ? { kind, hosts: named, header: "Authorization: Bearer {secret}" }
+          : { kind, hosts: named, header: header.trim() };
   return (
     <form
       className="fields"
@@ -119,7 +226,10 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
         event.preventDefault();
         void action
           .run(async () => {
-            await api.setSecret(name, repo.trim() === "" ? undefined : repo.trim(), { value, use });
+            await api.setSecret(name, repo.trim() === "" ? undefined : repo.trim(), {
+              value: isCard ? JSON.stringify(card) : value,
+              use,
+            });
             await onSaved();
           })
           .then((saved) => saved && onClose());
@@ -138,15 +248,17 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
           autoFocus
         />
       </label>
-      <label>
-        <span>Value</span>
-        <Input
-          type="password"
-          autoComplete="off"
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-        />
-      </label>
+      {!isCard && (
+        <label>
+          <span>Value</span>
+          <Input
+            type="password"
+            autoComplete="off"
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+          />
+        </label>
+      )}
       <label>
         <span>Repository, or empty for every agent</span>
         <Input
@@ -169,15 +281,31 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
         aria-label="How agents get it"
         value={[kind]}
         onValueChange={([next]) => {
-          if (next !== undefined) {
-            setKind(next === "env" ? "env" : "proxy");
-          }
+          setKind(KINDS.find((one) => one === next) ?? kind);
         }}
       >
         <SegmentedControl.Item value="proxy">Added to requests</SegmentedControl.Item>
         <SegmentedControl.Item value="env">In the environment</SegmentedControl.Item>
+        <SegmentedControl.Item value="typed">Typed into pages</SegmentedControl.Item>
       </SegmentedControl.Root>
-      {kind === "proxy" ? (
+      {kind === "typed" ? (
+        <>
+          <p className="quiet">
+            For a payment card, or a detail such as a passport number. Agents can’t read it. When
+            one needs it on a web page it asks you, saying where and what for. Once you approve, it
+            is typed there, shown as dots and kept out of what the agent reads.
+          </p>
+          <SegmentedControl.Root
+            aria-label="What it is"
+            value={[form]}
+            onValueChange={([next]) => setForm(next === "text" ? "text" : "card")}
+          >
+            <SegmentedControl.Item value="card">A card</SegmentedControl.Item>
+            <SegmentedControl.Item value="text">One line of text</SegmentedControl.Item>
+          </SegmentedControl.Root>
+          {isCard && <CardFields card={card} onChange={setCard} />}
+        </>
+      ) : kind === "proxy" ? (
         <>
           <p className="quiet">
             Agents can use it but not read it: it is added outside their machines to HTTPS requests

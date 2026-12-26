@@ -313,13 +313,20 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return exports.Control.getByName(controlNameForOwner(this.ctx.props.owner, this.env.OWNER));
   }
 
-  /** What the sandbox puts in its environment. Pages in its Chrome must not read this. */
+  /** What the sandbox puts in its environment, or a secret to type into a page. Pages in its Chrome must not read this. */
   async #environment(url: URL, request: Request, agentId: string): Promise<Response> {
     if (url.protocol !== "https:" || isFromBrowser(request.headers)) {
       return new Response("Forbidden", { status: 403 });
     }
     if (url.pathname === SIGN_IN_PATH) {
       return this.#antigravitySignIn(request, agentId);
+    }
+    const ticket = /^\/typed\/([\w-]+)$/.exec(url.pathname)?.[1];
+    if (ticket !== undefined) {
+      const typed = await this.#control().redeemTypedSecret(agentId, ticket);
+      return typed === undefined
+        ? new Response("Not found", { status: 404 })
+        : Response.json(typed, { headers: { "cache-control": "no-store" } });
     }
     return new Response(await this.#control().agentSecretExports(agentId), {
       headers: { "cache-control": "no-store" },

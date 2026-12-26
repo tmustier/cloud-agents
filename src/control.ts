@@ -24,6 +24,8 @@ import { JobWatches } from "./job-watches";
 import { SecretStore } from "./secret-store";
 import { secretExports, secretHeaders, secretHosts } from "./secrets";
 import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
+import { withoutTyped } from "./typed-secrets";
+import type { CardPart, ToType } from "./typed-secrets";
 import type { PortalRow } from "./portals";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
@@ -64,6 +66,8 @@ import {
   signInMachine,
   signInToAntigravity,
 } from "./antigravity/sign-in";
+import { printedModels } from "./antigravity/models";
+import type { PlanModels } from "./antigravity/models";
 import { CA, ENVIRONMENT_HOST } from "./sandbox";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
@@ -528,6 +532,7 @@ export class Control extends DurableObject<Env> {
         throw new Error("The sign-in was not stored.");
       }
       this.ctx.storage.kv.put("antigravityModels", models ?? "");
+      this.ctx.storage.kv.delete("antigravityPlan");
     } finally {
       this.#awaitAntigravity.delete(owner);
       this.ctx.waitUntil(machine.runSignIn(owner, END_SIGN_IN, {}).catch(() => {}));
@@ -544,6 +549,21 @@ export class Control extends DurableObject<Env> {
     }
     this.putCredential(owner, ANTIGRAVITY, { type: "api_key", key: files });
     return true;
+  }
+
+  /** The models of `owner`'s Antigravity plan, as far as they are known; undefined when they are not signed in. */
+  antigravityPlan(owner: string): PlanModels | undefined {
+    const { kv } = this.ctx.storage;
+    return this.secret(owner, ANTIGRAVITY) === undefined
+      ? undefined
+      : (kv.get<PlanModels>("antigravityPlan") ?? {
+          models: printedModels(kv.get<string>("antigravityModels") ?? ""),
+        });
+  }
+
+  /** Keeps what a session of the Antigravity CLI offers, which is surer than what the CLI printed at the sign-in. */
+  setAntigravityPlan(plan: PlanModels): void {
+    this.ctx.storage.kv.put("antigravityPlan", plan);
   }
 
   /** What a provider's sign-in knows this installation by, the same at every sign-in. */
@@ -573,6 +593,10 @@ export class Control extends DurableObject<Env> {
 
   /** Returns the provider's credential, serialising OAuth refresh per (owner, provider). */
   async credential(owner: string, provider: string): Promise<Credential | undefined> {
+    if (provider === ANTIGRAVITY) {
+      // Only sandboxes get it, from Egress.
+      return undefined;
+    }
     const models = createModels({ credentials: this.#store(owner) });
     const known = modelProviders().find(({ id }) => id === provider);
     if (known !== undefined) {
@@ -683,6 +707,33 @@ export class Control extends DurableObject<Env> {
   /** For stateless Egress: what the agent's sandbox has in its environment. */
   agentSecretExports(agentId: string): string {
     return secretExports(this.#secrets.valuesForAgent(agentId));
+  }
+
+  /**
+   * For an `Agent` whose owner approved typing the secret `name`, or one part of that card, into a page: what its
+   * sandbox trades for the value.
+   */
+  typedSecretTicket(
+    agentId: string,
+    name: string,
+    part: CardPart | undefined,
+  ): { ticket: string } | { error: string } {
+    try {
+      return { ticket: this.#secrets.typedTicket(agentId, name, part, Date.now()) };
+    } catch (error) {
+      return { error: formatError(error) };
+    }
+  }
+
+  /** For stateless Egress: what a ticket stands for, once. */
+  redeemTypedSecret(agentId: string, ticket: string): ToType | undefined {
+    return this.#secrets.redeemTyped(agentId, ticket, Date.now());
+  }
+
+  /** For an `Agent`: what a tool printed, without the values of secrets that were typed into a page. */
+  withoutTypedSecrets(agentId: string, outputs: ReadonlyArray<string>): Array<string> {
+    const typed = this.#secrets.typedForAgent(agentId);
+    return outputs.map((output) => withoutTyped(output, typed));
   }
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */

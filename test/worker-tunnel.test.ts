@@ -47,6 +47,7 @@ describe("a tunnel from the Worker", () => {
   it("carries only the Antigravity CLI's own hosts, on the usual port", () => {
     expect(leavesUntouched("daily-cloudcode-pa.googleapis.com", 443)).toBe(true);
     expect(leavesUntouched("OAuth2.googleapis.com.", 443)).toBe(true);
+    expect(leavesUntouched("play.googleapis.com", 443)).toBe(true);
     expect(leavesUntouched("oauth2.googleapis.com", 8443)).toBe(false);
     expect(leavesUntouched("storage.googleapis.com", 443)).toBe(false);
     expect(leavesUntouched("evil-oauth2.googleapis.com", 443)).toBe(false);
