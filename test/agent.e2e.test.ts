@@ -12,6 +12,7 @@ import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
+import { workerIssuesUrl } from "../src/worker-watch.ts";
 
 const OWNER_SLACK_ID = "U0E2EOWNER";
 const SONNET = "anthropic/claude-sonnet-5-5";
@@ -572,13 +573,18 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect((await api("GET", `/agents/${agentId}/schedules`)).json).toEqual([]);
   });
 
-  it("wakes an agent with a Cloudflare alert that has the secret", async () => {
+  it("wakes an agent with a Cloudflare alert that has the secret", async ({ expect }) => {
     const secret = crypto.randomUUID();
     const stored = { type: "api_key", key: secret };
     expect((await api("PUT", "/credentials/cloudflare-alerts", stored)).status).toBe(200);
-    const { agentId } = await runAgent(
+    const { agentId, status } = await runAgent(
       "Call the worker_watch tool to watch the Worker e2e-shop, then end your turn. When you are woken, reply with only the function name in the error.",
+      { model: SONNET },
     );
+    expect(status).toBe("done");
+    expect((await api("GET", `/agents/${agentId}/watches`)).json).toMatchObject([
+      { url: workerIssuesUrl("e2e-shop") },
+    ]);
     const alert = {
       alert_type: "workers_observability_real_time_issue",
       event_id: crypto.randomUUID(),
@@ -600,14 +606,15 @@ describe.concurrent("ephemeral deployment e2e", () => {
     };
     expect(await send("wrong")).toBe(401);
     expect(await send(secret)).toBe(200);
-    await vi.waitUntil(
-      async () =>
-        (await transcript(agentId)).some(
-          ({ role, text }) =>
-            role === "assistant" && typeof text === "string" && text.trim() === "priceOfTea",
-        ),
-      { timeout: 90_000, interval: POLL_MS },
-    );
+    await expect
+      .poll(
+        async () =>
+          (await transcript(agentId)).flatMap(({ role, text }) =>
+            role === "assistant" && typeof text === "string" ? [text.trim()] : [],
+          ),
+        { timeout: 90_000, interval: POLL_MS },
+      )
+      .toContain("priceOfTea");
   });
 
   it("streams a run as it happens, and serves the same entries afterwards", smoke, async () => {
