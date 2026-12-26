@@ -51,6 +51,27 @@ export function isFromBrowser(headers: Headers): boolean {
   return headers.has("sec-fetch-site") || headers.has("origin");
 }
 
+/**
+ * What the Antigravity CLI signs in to and asks its models from (antigravity.google/docs/business/networking). Google
+ * allows a subscription only in the unmodified CLI, so these connections leave as the CLI made them: Cloudflare answers
+ * TLS in a sandbox's place and adds `CF-Worker` to all a Worker fetches, which neither Egress nor the CLI can prevent.
+ */
+const ANTIGRAVITY_HOSTS: ReadonlySet<string> = new Set([
+  "accounts.google.com",
+  "oauth2.googleapis.com",
+  "www.googleapis.com",
+  "antigravity.google",
+  "daily-cloudcode-pa.googleapis.com",
+  "cloudcode-pa.googleapis.com",
+  "aicode.googleapis.com",
+  "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+]);
+
+/** Whether a connection to `host` is carried as bytes, so that Egress sees no request of it and adds nothing. */
+export function leavesUntouched(host: string, port: number): boolean {
+  return port === 443 && ANTIGRAVITY_HOSTS.has(host.toLowerCase().replace(/\.+$/, ""));
+}
+
 /** What a sandbox sends in place of the owner's Cloudflare login, which only Egress holds. */
 export const CLOUDFLARE_PLACEHOLDER = "Bearer set-by-cloud-agents";
 
