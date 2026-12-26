@@ -12,6 +12,7 @@ import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { Changes, useChanges } from "./changes.tsx";
 import { AgentsContext, ChatRow, Said } from "./chat-rows.tsx";
+import type { LineComment } from "./diff.tsx";
 import { Desktop } from "./desktop.tsx";
 import { back, go, useAction, useOnScreen, useSeen, useTimeline } from "./hooks.ts";
 import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
@@ -180,6 +181,22 @@ export function Chat({
     composer.current?.focus();
   }, []);
 
+  const comment = useCallback((path: string, { row, text }: LineComment) => {
+    const isGone = row.kind === "remove";
+    const line = isGone ? row.old : row.new;
+    composer.current?.insert(
+      {
+        kind: "comment",
+        id: `comment:${crypto.randomUUID()}`,
+        label: `${path.split("/").at(-1)}:${line} ${text}`.slice(0, 80),
+        on: `\`${path}\` line ${line}${isGone ? " before the change" : ""}`,
+        code: row.text,
+        text,
+      },
+      { space: true },
+    );
+  }, []);
+
   const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
   const items = [
@@ -224,7 +241,7 @@ export function Chat({
             <BackIcon />
           </button>
           <div className="title">
-            {parent !== undefined && <AgentLink id={parent.id}>{parent.name}</AgentLink>}
+            {parent !== undefined && <AgentLink agent={parent.id}>{parent.name}</AgentLink>}
             <h1>{agent?.name ?? "Agent"}</h1>
           </div>
           {agent !== undefined && !archived && agent.target?.startsWith("runner:") !== true && (
@@ -379,7 +396,7 @@ export function Chat({
         )}
       </section>
       <PictureViewer />
-      {showChanges && <Changes id={id} read={changes} />}
+      {showChanges && <Changes id={id} read={changes} onComment={comment} />}
       {showDesktop && <Desktop key={id} id={id} />}
     </div>
   );

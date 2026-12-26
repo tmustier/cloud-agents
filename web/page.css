@@ -431,7 +431,6 @@ button {
 .event time,
 .fold > summary time {
   flex: none;
-  margin-inline-start: auto;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   line-height: 22px;
@@ -449,6 +448,10 @@ button {
   min-inline-size: 0;
 }
 
+.inside .turn > .fold {
+  padding-inline-start: 0;
+}
+
 .made {
   display: flex;
   flex-direction: column;
@@ -459,6 +462,7 @@ button {
   display: flex;
   gap: 8px;
   overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .strip button {
@@ -501,6 +505,33 @@ button {
   min-block-size: 0;
   padding: 0;
   text-decoration: underline;
+}
+
+.approval dl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-block-size: 50vh;
+  margin: 0;
+  padding-block: 8px;
+  overflow: auto;
+  border-block: var(--line);
+}
+
+.approval dt {
+  font-size: 13px;
+}
+
+.approval dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+@media (pointer: coarse) {
+  .approval button {
+    min-block-size: 44px;
+    padding-inline: 18px;
+  }
 }
 
 .approval .buttons {
@@ -940,6 +971,43 @@ dialog form {
   color: var(--quiet);
   text-align: end;
   user-select: none;
+}
+
+button.number {
+  padding-block: 0;
+}
+
+.diff > [data-asks] {
+  cursor: pointer;
+}
+
+.diff > [data-asks]:hover {
+  box-shadow: inset 2px 0 var(--semantic-color-focus-ring);
+}
+
+.diff > .comment {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 12px 8px 54px;
+  padding: 8px 12px;
+  border: var(--line);
+  border-radius: 8px;
+  font-family: "Niphra Sans", system-ui, sans-serif;
+  font-size: 15px;
+}
+
+.diff > p.comment {
+  display: block;
+}
+
+.comment textarea {
+  font-size: 16px;
+}
+
+.comment .buttons {
+  display: flex;
+  gap: 8px;
 }
 
 .sign {

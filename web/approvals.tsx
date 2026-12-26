@@ -1,11 +1,11 @@
 import { Button } from "@earendil-works/elanor-react";
+import type { JsonObject } from "@earendil-works/pi-durable";
 import { useCallback, useEffect, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { moment } from "../clients/pi-roam/schedule-label.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { api } from "./api.ts";
 import type { Approval } from "./api.ts";
-import { Arguments } from "./arguments.tsx";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
@@ -80,6 +80,18 @@ export function ApprovalCards({
   );
 }
 
+/** Text as it is; a list or object on one line, unless it holds others. */
+function words(value: JsonObject[string]): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  const isDeep =
+    typeof value === "object" &&
+    value !== null &&
+    Object.values(value).some((inner) => typeof inner === "object" && inner !== null);
+  return JSON.stringify(value, null, isDeep ? 2 : undefined);
+}
+
 function ApprovalCard({
   approval,
   decide,
@@ -97,19 +109,21 @@ function ApprovalCard({
           "Waiting for your approval"
         ) : (
           <>
-            <AgentLink id={asker.id}>{asker.name}</AgentLink> waits for your approval
+            <AgentLink agent={asker.id}>{asker.name}</AgentLink> waits for your approval
           </>
         )}
       </p>
       <p>
         <b>{approval.tool}</b>
       </p>
-      <Arguments
-        of={Object.entries(approval.arguments).map(([name, value]) => [
-          name,
-          typeof value === "string" ? value : JSON.stringify(value, null, 2),
-        ])}
-      />
+      <dl>
+        {Object.entries(approval.arguments).map(([name, value]) => (
+          <div key={name}>
+            <dt className="quiet">{name}</dt>
+            <dd>{words(value)}</dd>
+          </div>
+        ))}
+      </dl>
       <Notice problem={problem} />
       <div className="buttons">
         <Button disabled={pending} onClick={() => void run(() => decide(approval, true))}>

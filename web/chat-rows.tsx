@@ -2,7 +2,7 @@ import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { SmartToyIcon } from "@earendil-works/elanor-icons-react/smart-toy";
-import { Markdown } from "@earendil-works/elanor-markdown/react";
+import { imageLinks, Markdown } from "@earendil-works/elanor-markdown/react";
 import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
 import { createContext, memo, useContext, useState } from "react";
 import type { ReactNode } from "react";
@@ -23,7 +23,6 @@ import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { fileUrl, imageUrl } from "./api.ts";
-import { Arguments } from "./arguments.tsx";
 import { Diff } from "./diff.tsx";
 import { useAction } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
@@ -66,7 +65,7 @@ export const ChatRow = memo(function ChatRow({
                 row.from
               )
             ) : (
-              <AgentLink id={row.agent}>{row.from}</AgentLink>
+              <AgentLink agent={row.agent}>{row.from}</AgentLink>
             )
           }
           at={row.at}
@@ -106,7 +105,7 @@ export const ChatRow = memo(function ChatRow({
         <Fold
           title={
             <>
-              <AgentLink id={row.agent}>{row.name}</AgentLink>{" "}
+              <AgentLink agent={row.agent}>{row.name}</AgentLink>{" "}
               {row.failed ? "ended without an answer" : "finished"}
             </>
           }
@@ -253,9 +252,13 @@ function StartedCard({ parent, started }: { parent: string; started: StartedAgen
         <FileCard.Title>{started.name}</FileCard.Title>
       ) : (
         <>
-          <FileCard.Title render={<AgentLink id={agent.id} />}>{agent.name}</FileCard.Title>
+          <FileCard.Title render={<AgentLink agent={agent.id} />}>{agent.name}</FileCard.Title>
           <FileCard.Description>
-            {agent.status === "running" && <span className="working" aria-hidden="true" />}{" "}
+            {agent.status === "running" && (
+              <>
+                <span className="working" aria-hidden="true" />{" "}
+              </>
+            )}
             {STATES.get(agent.status) ?? agent.status}
           </FileCard.Description>
         </>
@@ -396,7 +399,7 @@ function size(bytes: number): string {
 function Answer({ text, writing }: { text: string; writing: boolean }) {
   return (
     <div className="answer" data-text-context="prose">
-      <Markdown breaks text={text} writing={writing} />
+      <Markdown breaks text={text} writing={writing} components={imageLinks} />
     </div>
   );
 }
@@ -538,7 +541,12 @@ function CallRow({ call, whole }: { call: Call; whole: Whole }) {
   return (
     <Fold title={<CallWords call={call} />} note={callNote(call)}>
       {shown.patch === undefined ? (
-        <Arguments of={Object.entries(shown.arguments)} />
+        Object.entries(shown.arguments).map(([name, value]) => (
+          <div key={name}>
+            <span className="quiet">{name}</span>
+            <pre className="code">{value}</pre>
+          </div>
+        ))
       ) : (
         <Diff patch={shown.patch} />
       )}

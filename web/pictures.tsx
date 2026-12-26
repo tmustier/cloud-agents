@@ -12,7 +12,9 @@ export function PictureViewer() {
       <ImageViewer.Popup zoom={{}}>
         <ImageViewer.Picture />
         <ImageViewer.Count />
-        <ImageViewer.Download />
+        <ImageViewer.Actions>
+          <ImageViewer.Download />
+        </ImageViewer.Actions>
         <ImageViewer.Close />
         <ImageViewer.Previous />
         <ImageViewer.Next />

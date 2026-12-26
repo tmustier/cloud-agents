@@ -1,19 +1,22 @@
-import type { ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { go } from "./hooks.ts";
 
-export function AgentLink({ id, children }: { id: string; children?: ReactNode }) {
+export function AgentLink({
+  agent,
+  className = "agent-link",
+  ...props
+}: Omit<ComponentProps<"a">, "href" | "onClick"> & { agent: string }) {
   return (
     <a
-      href={`/a/${id}`}
-      className="agent-link"
+      {...props}
+      href={`/a/${agent}`}
+      className={className}
       onClick={(event) => {
         if (!event.metaKey && !event.ctrlKey) {
           event.preventDefault();
-          go(`/a/${id}`);
+          go(`/a/${agent}`);
         }
       }}
-    >
-      {children}
-    </a>
+    />
   );
 }

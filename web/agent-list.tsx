@@ -52,6 +52,10 @@ export function AgentList({
   const [search, setSearch] = useState("");
   const groups = useGroups(agents);
   const names = useMemo(() => repositoryNames(agents ?? []), [agents]);
+  const elsewhere = {
+    ...approvals,
+    waiting: approvals.waiting.filter((approval) => approval.agentId !== selected),
+  };
   const query = search.trim();
   return (
     <section className="list" aria-label="Agents">
@@ -62,7 +66,7 @@ export function AgentList({
         </button>
       </header>
       <div className="scroll">
-        <ApprovalCards approvals={approvals} agents={agents ?? []} />
+        <ApprovalCards approvals={elsewhere} agents={agents ?? []} />
         <input
           className="search"
           type="search"

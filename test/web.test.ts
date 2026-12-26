@@ -2,6 +2,7 @@ import { parse } from "@earendil-works/elanor-markdown/core";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { describe, expect, it } from "vite-plus/test";
 import { accessEmail, accessSettings } from "../src/access.ts";
+import { toSend } from "../web/draft.ts";
 import { assetAnswer, webRefusal, webRequest } from "../src/web.ts";
 
 const SETTINGS = {
@@ -181,6 +182,21 @@ it("reads bold and italics, which marked-cjk-friendly 0.1.4 breaks", () => {
   expect(parse("**b** *i*")).toMatchObject([
     { children: [{ type: "strong" }, { type: "text" }, { type: "emphasis" }] },
   ]);
+});
+
+it("sends a comment on a changed line with the line it is about", () => {
+  const chip = {
+    kind: "comment" as const,
+    id: "c",
+    label: "a.ts:12 rename it",
+    on: "`web/a.ts` line 12",
+    code: "const a = 1;",
+    text: "Rename it.",
+  };
+  expect(toSend([chip, "Then push.", { ...chip, on: "`b.ts` line 3" }])).toEqual({
+    files: [],
+    text: "On `web/a.ts` line 12:\n> const a = 1;\n\nRename it.\n\nThen push.\n\nOn `b.ts` line 3:\n> const a = 1;\n\nRename it.",
+  });
 });
 
 const page = () => new Response("<html>", { headers: { "content-type": "text/html" } });
