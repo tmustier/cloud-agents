@@ -485,9 +485,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     try {
       await shows("Uses an API key, paid by use,");
+      await page.run(
+        `(() => { window.signInsStarted = 0; const send = window.fetch; window.fetch = (...of) => { if (String(of[0]).endsWith("/api/logins") && of[1]?.method === "POST") window.signInsStarted++; return send(...of); }; })()`,
+      );
       const claude = within("Models", "Anthropic (Claude Pro/Max)");
       await press(claude, "Sign in");
       await shows("Open claude.ai");
+      expect((await page.run("window.signInsStarted")).value).toBe(1);
       const link = await page.run(`${claude}.querySelector('.fields a').href`);
       expect(String(link.value)).toMatch(
         /^https:\/\/claude\.ai\/oauth\/authorize\?.*code_challenge=/,
