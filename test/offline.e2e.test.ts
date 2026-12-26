@@ -475,6 +475,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/stop`);
   });
 
+  it("says in the chat that nobody is signed in to Antigravity, and offers its models once somebody is", async () => {
+    const id = await start("Hello", { model: "antigravity/default" });
+    await vi.waitFor(async () => {
+      const { json } = await worker.api("GET", `/agents/${id}`);
+      expect(JSON.stringify(json)).toContain("Not signed in to Antigravity");
+    }, WAIT);
+    const offered = async () => JSON.stringify((await worker.api("GET", "/models")).json);
+    expect(await offered()).not.toContain("antigravity/default");
+    await worker.api("PUT", "/credentials/antigravity", { type: "api_key", key: "none" });
+    expect(await offered()).toContain("antigravity/default");
+    await worker.api("DELETE", "/credentials/antigravity");
+  });
+
   it("shares an agent with another member, to read and then to prompt", async () => {
     const admin = (method: string, path: string, body?: unknown) => worker.api(method, path, body);
     await admin("POST", "/users", { owner: "bob", displayName: "Bob", email: "Bob@example.com" });

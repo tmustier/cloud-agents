@@ -13,6 +13,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import {
   AgentDoc,
+  CompactionTask,
   ProviderDoc,
   createRegistry,
   defineExtension,
@@ -96,6 +97,7 @@ import { resolveChildAllowedDomains } from "./egress-policy";
 import {
   storedBlock,
   imageBytes,
+  imageData,
   imagesExtension,
   imagesOf,
   providerWithImages,
@@ -176,7 +178,15 @@ import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
-import { signInMachine } from "./antigravity/sign-in";
+import { historyText } from "./antigravity/conversation";
+import { BridgeMachine } from "./antigravity/machine";
+import type { KeptBridge } from "./antigravity/machine";
+import { offeredIn, planModels } from "./antigravity/models";
+import type { PlanModels } from "./antigravity/models";
+import { antigravityProvider, providerWithoutSteps } from "./antigravity/provider";
+import { ANTIGRAVITY, signInMachine } from "./antigravity/sign-in";
+import { stepTool, withSteps } from "./antigravity/steps";
+import type { StepSource } from "./antigravity/steps";
 import type { DesktopChannel, WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
 
@@ -214,6 +224,8 @@ const TIMELINE_PAGE = 50;
 // agent-default (not a user rule): 2026-12-26 — how much of one cell, and of all its rows, a sessions_sql answer shows.
 const MAX_TOOL_CELL = 2000;
 const MAX_TOOL_OUTPUT = 60_000;
+// agent-default (not a user rule): 2026-12-26 — how much of its older part a shortened conversation on Antigravity keeps.
+const MAX_ANTIGRAVITY_SUMMARY = 60_000;
 
 export const ChildResult = defineSignal({
   name: "agent.child_result",
@@ -409,6 +421,8 @@ export class Agent extends DurableObject<Env> {
   #ownerCache: string | undefined;
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
   readonly #judging = new Judging();
+  /** Google's Antigravity CLI on this agent's machine, for as long as it is the agent's model. */
+  readonly #antigravity: BridgeMachine;
   readonly #watchdog: Watchdog<TaskId>;
   #runnerTarget: RunnerTarget | undefined;
   #limits: ClaudeLimits | undefined;
@@ -513,6 +527,15 @@ export class Agent extends DurableObject<Env> {
         dropSnapshot: async (snapshot) => (await this.#control()).dropProjectSnapshot(snapshot),
       },
     });
+    this.#antigravity = new BridgeMachine({
+      visit: (port, request) => this.sandbox.visit(port, request),
+      run: (script, variables) => this.sandbox.run(script, variables),
+      used: () => this.sandbox.noteWork(),
+      kept: {
+        get: () => ctx.storage.kv.get<KeptBridge>("antigravityBridge"),
+        put: (kept) => ctx.storage.kv.put("antigravityBridge", kept),
+      },
+    });
     this.connectors = new ConnectorProxyPool(
       async (connectorId) =>
         ctx.exports.Egress({
@@ -537,13 +560,20 @@ export class Agent extends DurableObject<Env> {
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
         const codingTools = withDoing(readImagesSafely(createCodingTools()));
+        const steps: StepSource = {
+          bridge: (epoch) => this.#antigravity.known(epoch),
+          stopTurn: () => this.#antigravity.stopTurn(),
+        };
         this.registry.install(
-          startingAfter(
-            () => this.#sandboxReady(),
-            () => this.#takeSandboxNotice(),
-            target.kind === "sandbox"
-              ? withLastingCommands(codingTools, (run) => this.sandbox.envForCommand(run))
-              : codingTools,
+          withSteps(
+            startingAfter(
+              () => this.#sandboxReady(),
+              () => this.#takeSandboxNotice(),
+              target.kind === "sandbox"
+                ? withLastingCommands(codingTools, (run) => this.sandbox.envForCommand(run))
+                : codingTools,
+            ),
+            steps,
           ),
         );
         const control = this.#controlFor(owner);
@@ -630,8 +660,16 @@ export class Agent extends DurableObject<Env> {
                   return undefined;
                 },
               }),
+              hook(CompactionTask, {
+                // The CLI keeps its own memory, and must not be asked to write a summary of Pi's.
+                beforeCompact: async ({ messages }, api, context) =>
+                  (await api.agent(context)).model?.provider === ANTIGRAVITY
+                    ? { kind: "summary", summary: historyText(messages, MAX_ANTIGRAVITY_SUMMARY) }
+                    : undefined,
+              }),
             ],
             tools: [
+              stepTool(steps),
               ...this.#agentTools(agentId),
               papercutTool(target.kind),
               readAudio((path, ctx) => this.#fileAt(path, ctx)),
@@ -649,10 +687,14 @@ export class Agent extends DurableObject<Env> {
           }
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
+        this.#models.setProvider(this.#antigravityProvider(images));
         for (const provider of modelProviders()) {
           this.#models.setProvider(
             providerWithHeaders(
-              providerWithImages(providerWithModes(provider, selected), images),
+              providerWithImages(
+                providerWithoutSteps(providerWithModes(provider, selected)),
+                images,
+              ),
               (response) => {
                 const now = Date.now();
                 this.#retries.heard(response, now);
@@ -785,6 +827,46 @@ export class Agent extends DurableObject<Env> {
       if (!columns.has("slack_thread_ts")) {
         this.ctx.storage.sql.exec("ALTER TABLE pending_replies ADD COLUMN slack_thread_ts TEXT");
       }
+    });
+  }
+
+  #antigravityProvider(images: SqlImageStore) {
+    const { kv } = this.ctx.storage;
+    return antigravityProvider({
+      machine: this.#antigravity,
+      models: () => {
+        const record = kv.get<AgentRecord>("record");
+        const { provider, modelId } = parseModel(record?.model ?? DEFAULT_MODEL);
+        return planModels(
+          kv.get<PlanModels>("antigravityPlan") ?? { models: [] },
+          provider === ANTIGRAVITY ? modelId : undefined,
+        );
+      },
+      offered: (options) => {
+        const plan = offeredIn(options);
+        if (
+          plan !== undefined &&
+          JSON.stringify(plan) !== JSON.stringify(kv.get<PlanModels>("antigravityPlan"))
+        ) {
+          kv.put("antigravityPlan", plan);
+          this.ctx.waitUntil(this.#control().then((control) => control.setAntigravityPlan(plan)));
+        }
+      },
+      refusal: async () => {
+        if (this.#runnerTarget !== undefined) {
+          return "runner";
+        }
+        const plan = await (await this.#control()).antigravityPlan(await this.#owner());
+        return plan === undefined ? "signed-out" : undefined;
+      },
+      notice: () => this.#takeSandboxNotice(),
+      dataOf: (image) => imageData(image, images),
+      spent: async (turn, model, usage) => {
+        if (kv.get<string>("antigravitySpent") !== turn) {
+          await this.#bookUsage({ provider: ANTIGRAVITY, id: model }, usage);
+          kv.put("antigravitySpent", turn);
+        }
+      },
     });
   }
 
@@ -2251,6 +2333,12 @@ export class Agent extends DurableObject<Env> {
 
   /** Changes what the next model request uses. */
   async configure(change: AgentSettings): Promise<void> {
+    if (change.model !== undefined && parseModel(change.model).provider === ANTIGRAVITY) {
+      const plan = await (await this.#control()).antigravityPlan(await this.#owner());
+      if (plan !== undefined) {
+        this.ctx.storage.kv.put("antigravityPlan", plan);
+      }
+    }
     const pi = await this.harness.pi();
     await pi.commit(async (tx) => {
       const previous = (await tx.doc(AgentDoc, ROOT_CONVERSATION_ID)).model;
@@ -2379,13 +2467,13 @@ export class Agent extends DurableObject<Env> {
   }
 
   async abort(): Promise<void> {
-    await this.harness.abort();
+    await this.#antigravity.stopWith(this.harness.abort());
     this.sync.trigger();
   }
 
   async stop(_reason?: string): Promise<string | undefined> {
     await this.ctx.storage.put("stopped", true);
-    await this.harness.abort();
+    await this.#antigravity.stopWith(this.harness.abort());
     await this.#runnerTarget?.stop();
     await this.schedules.remove();
     await this.portals.close();
@@ -3045,7 +3133,10 @@ export class Agent extends DurableObject<Env> {
     return undefined;
   }
 
-  /** Asks GPT-6 Luna, or without a ChatGPT sign-in the small model of the agent's own maker. */
+  /**
+   * Asks GPT-6 Luna, or without a ChatGPT sign-in the small model of the agent's own maker. The Antigravity CLI is no
+   * model to ask, so an agent on it then has no watchdog.
+   */
   async #askObserver(context: PiContext, signal: AbortSignal): Promise<string> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record === undefined) {
@@ -3054,6 +3145,9 @@ export class Agent extends DurableObject<Env> {
     const credential = await this.#controlFor(record.owner).credential(record.owner, LUNA.provider);
     const { provider, modelId } = parseModel(record.model);
     const own = judgeModelFor({ provider, model: modelId }) ?? { provider, id: modelId };
+    if (credential === undefined && provider === ANTIGRAVITY) {
+      throw new Error("An agent on the Antigravity CLI needs a ChatGPT sign-in for its watchdog");
+    }
     const { provider: from, id } = credential === undefined ? own : LUNA;
     const model = this.#models.getModel(from, id);
     if (model === undefined) {
@@ -3326,7 +3420,11 @@ export class Agent extends DurableObject<Env> {
       judgeModelFor({ provider, model: modelId }) ?? { provider, id: modelId },
       (model, usage) => this.#bookUsage(model, usage),
     );
+    const openTurn = this.#antigravity.openTurn;
     const { busy, stopped, failure, aborted } = await this.#state();
+    if (!busy && openTurn !== undefined && openTurn === this.#antigravity.openTurn) {
+      await this.#antigravity.stopTurn();
+    }
     if (busy) {
       this.callChain.trigger();
     }

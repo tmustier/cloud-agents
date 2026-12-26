@@ -25,7 +25,7 @@ export function signInMachine(owner: string): string {
 }
 
 export const AGY = "/opt/agy/agy";
-const PROXY = "http://127.0.0.1:7421";
+export const PROXY = "http://127.0.0.1:7421";
 const WAITING = "/run/antigravity-sign-in";
 
 /**
@@ -94,7 +94,7 @@ ${AGY} login --status >/dev/null 2>&1 || {
   echo "FAILED Signed in, but not by the files the CLI keeps under ~/.gemini: $(tar -tzf ${WAITING}/kept.tgz | grep -v '/$' | tr '\\n' ' ' | cut -c1-600)"
   rm -rf ${WAITING} .gemini; exit 0
 }
-base64 -w 0 ${WAITING}/kept.tgz | curl -fsS --retry 2 --cacert ${ca} -X PUT --data-binary @- https://${host}${SIGN_IN_PATH} >/dev/null \\
+base64 -w 0 ${WAITING}/kept.tgz | curl -fsS --noproxy '*' --retry 2 --cacert ${ca} -X PUT --data-binary @- https://${host}${SIGN_IN_PATH} >/dev/null \\
   || { echo "FAILED The sign-in could not be stored."; rm -rf ${WAITING} .gemini; exit 0; }
 echo OK
 timeout 20 ${AGY} models 2>/dev/null | head -n 60
@@ -103,7 +103,7 @@ rm -rf ${WAITING} .gemini`;
 
 /** Bash that signs the CLI in this sandbox in with what its owner stored, or leaves it as it is when they stored none. */
 export function takeSignIn(ca: string, host: string): string {
-  return `if curl -fsS --retry 2 --cacert ${ca} -o /run/antigravity.b64 https://${host}${SIGN_IN_PATH}; then
+  return `if curl -fsS --noproxy '*' --retry 2 --cacert ${ca} -o /run/antigravity.b64 https://${host}${SIGN_IN_PATH}; then
   base64 -d /run/antigravity.b64 | tar -xz -C /root
 fi
 rm -f /run/antigravity.b64`;

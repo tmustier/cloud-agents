@@ -1,0 +1,612 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai";
+import type { Usage } from "@earendil-works/pi-ai";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
+import {
+  CompactionTask,
+  createRegistry,
+  defineExtension,
+  defineTool,
+  Harness,
+  hook,
+  LiveDoc,
+  MemoryStorage,
+} from "@earendil-works/pi-durable";
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
+import { obj, opt, str } from "@earendil-works/pi-schema";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { Bridge } from "../src/antigravity/bridge-client.ts";
+import type { BridgeOption } from "../src/antigravity/bridge-client.ts";
+import { historyText } from "../src/antigravity/conversation.ts";
+import { planModels } from "../src/antigravity/models.ts";
+import { antigravityProvider, providerWithoutSteps } from "../src/antigravity/provider.ts";
+import type { AntigravityHost } from "../src/antigravity/provider.ts";
+import { ANTIGRAVITY } from "../src/antigravity/sign-in.ts";
+import { stepTool, withSteps } from "../src/antigravity/steps.ts";
+import { isJsonObject } from "../src/parse.ts";
+import { toTimelineEntries } from "../src/timeline-view.ts";
+import { bridge as runBridge, folder, received, TOKEN } from "./antigravity/run-bridge.ts";
+
+vi.stubGlobal("scheduler", {
+  wait: (ms: number) =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    }),
+});
+
+type Started = Awaited<ReturnType<typeof runBridge>>;
+
+/** Outlives the harness that used it, as a Durable Object's storage does. */
+class LastingStorage extends MemoryStorage {
+  override async close(): Promise<void> {}
+}
+
+const CLI = { provider: ANTIGRAVITY, modelId: "deep" };
+
+/** An agent on the real bridge, whose `agy` is the stand-in: a message that is a list of steps scripts its turn. */
+async function agent(
+  dir = folder(),
+  env: Record<string, string> = {},
+  storage = new LastingStorage(),
+) {
+  let running: Started | undefined;
+  let epoch = 0;
+  let isCutOff = false;
+  let open: string | undefined;
+  let refusal: Awaited<ReturnType<AntigravityHost["refusal"]>>;
+  const notices: Array<string> = [];
+  const spent = new Map<string, Usage>();
+  const ran: Array<string> = [];
+  let offered: ReadonlyArray<BridgeOption> = [];
+  let signIns = 0;
+
+  const client = () => {
+    const to = running;
+    if (to === undefined) {
+      throw new Error("no bridge");
+    }
+    return new Bridge(String(epoch), async (path, init) => {
+      if (isCutOff) {
+        return undefined;
+      }
+      return fetch(`${to.url}${path}`, {
+        ...init,
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      }).catch((error: unknown) => {
+        if (init.signal?.aborted === true) {
+          throw error;
+        }
+        return undefined;
+      });
+    });
+  };
+  const startBridge = async () => {
+    running = await runBridge(dir, env);
+    epoch++;
+  };
+  const stopTurn = async () => {
+    if (open !== undefined) {
+      open = undefined;
+      await client().cancel();
+    }
+  };
+  const images = { dataOf: () => "aW1hZ2U=" };
+  const faux = fauxProvider({ provider: "faux", models: [{ id: "faux" }] });
+  const models = createModels();
+  models.setProvider(providerWithoutSteps(faux.provider));
+  models.setProvider(
+    antigravityProvider({
+      machine: {
+        bridge: async () => {
+          if (running === undefined || running.child.exitCode !== null || running.child.killed) {
+            await startBridge();
+          }
+          return client();
+        },
+        opened: (turn) => {
+          open = turn;
+        },
+        ended: () => {
+          open = undefined;
+        },
+        stopTurn,
+        signInAgain: () => {
+          signIns++;
+        },
+      },
+      models: () => planModels({ models: [{ id: "deep", name: "Deep" }] }),
+      offered: (options) => {
+        offered = options;
+      },
+      refusal: async () => refusal,
+      notice: () => notices.shift(),
+      ...images,
+      spent: async (turn, _model, usage) => {
+        spent.set(turn, usage);
+      },
+    }),
+  );
+  const steps = {
+    bridge: (of: string) => (of === String(epoch) ? client() : undefined),
+    stopTurn,
+  };
+  const waiting = new Map<string, (text: string) => void>();
+  const textTool = (name: string, more: { deferred?: true } = {}) =>
+    defineTool({
+      name,
+      description: `The ${name} tool for linear issues`,
+      parameters: obj({ text: opt(str()) }),
+      ...more,
+      execute: async ({ text = "" }, _api, { abortSignal }) => {
+        ran.push(`${name} ${text}`);
+        const answer = text.startsWith("wait")
+          ? await new Promise<string>((resolve, reject) => {
+              waiting.set(text, resolve);
+              abortSignal?.addEventListener("abort", () => reject(new Error("stopped")));
+            })
+          : `${name} got ${text}`;
+        return { output: [{ type: "text", text: answer }] };
+      },
+    });
+  const own = (name: string, parameters: ReturnType<typeof obj>) =>
+    defineTool({
+      name,
+      description: name,
+      parameters,
+      execute: async () => {
+        ran.push(`own ${name}`);
+        return { output: [{ type: "text", text: "ran by Pi" }] };
+      },
+    });
+  const registry = createRegistry();
+  registry.install(
+    withSteps(
+      defineExtension({
+        name: "coding",
+        tools: [
+          own("bash", obj({ command: str() })),
+          own("read", obj({ path: str() }, { open: true })),
+          own("edit", obj({ path: str() }, { open: true })),
+        ],
+      }),
+      steps,
+    ),
+  );
+  registry.install(createToolSearchExtension());
+  registry.install(
+    defineExtension({
+      name: "ours",
+      tools: [
+        textTool("send"),
+        textTool("start"),
+        textTool("linear_list", { deferred: true }),
+        stepTool(steps),
+      ],
+      hooks: [
+        hook(CompactionTask, {
+          beforeCompact: ({ messages }) => ({ kind: "summary", summary: historyText(messages) }),
+        }),
+      ],
+    }),
+  );
+  const pi = await Harness.open(
+    storage,
+    { models, registry, settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 50 } } },
+    BACKGROUND_CONTEXT,
+  );
+  const conversation = await pi.root(BACKGROUND_CONTEXT, {
+    agent: { model: CLI, thinkingLevel: "high", instructions: "You are a cloud agent." },
+  });
+
+  const submit = (
+    script: Array<JsonObject> | string,
+    whenBusy: "steer" | "followUp" = "followUp",
+  ) =>
+    conversation.submit(
+      {
+        type: "input",
+        content: typeof script === "string" ? script : JSON.stringify(script),
+        whenBusy,
+      },
+      BACKGROUND_CONTEXT,
+    );
+  const entries = async () => {
+    const { items } = await storage.scanEntries(
+      { conversationId: conversation.id, order: "ascending" },
+      200,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    return items;
+  };
+  /** What the owner sees, one line a part. */
+  const seen = async () =>
+    toTimelineEntries((await entries()).map((entry) => ({ ...entry, id: Number(entry.id) })))
+      .filter(({ role }) => role !== "user")
+      .flatMap(({ parts, error }) => [
+        ...parts.flatMap((part) => {
+          switch (part.type) {
+            case "text":
+              return [part.text];
+            case "thinking":
+              return [`(${part.text})`];
+            case "tool_call":
+              return [`${part.name} ${JSON.stringify(part.arguments)}`];
+            case "tool_result":
+              return [`${part.isError ? "failed" : "gave"}: ${part.text}`];
+            default:
+              return [];
+          }
+        }),
+        ...(error === undefined ? [] : [`error: ${error}`]),
+      ]);
+  return {
+    pi,
+    conversation,
+    dir,
+    faux,
+    notices,
+    ran,
+    spent,
+    waiting,
+    submit,
+    seen,
+    entries,
+    /** Ends this agent's object as a deploy does: at once, with its bridge and storage left as they are. */
+    async crash() {
+      isCutOff = true;
+      open = undefined;
+      await pi.close(BACKGROUND_CONTEXT);
+    },
+    /** Starts its object again on the same bridge. */
+    async restart() {
+      const next = await agent(dir, env, storage);
+      next.take(running);
+      void next.conversation.waitForIdle(BACKGROUND_CONTEXT);
+      return next;
+    },
+    take: (from: Started | undefined) => {
+      running = from;
+      epoch = 1;
+    },
+    offered: () => offered,
+    signIns: () => signIns,
+    openTurn: () => open,
+    bridge: () => running,
+    refuse: (why: typeof refusal) => {
+      refusal = why;
+    },
+    cutOff: (isOff: boolean) => {
+      isCutOff = isOff;
+    },
+    say: async (script: Array<JsonObject> | string) =>
+      (await submit(script)).wait(BACKGROUND_CONTEXT),
+    prompts: () =>
+      received(dir, "session/prompt").map(({ params }) => {
+        const { prompt } = params;
+        return (Array.isArray(prompt) ? prompt : []).map((block: unknown) =>
+          isJsonObject(block) ? String(block["text"] ?? block["type"]) : "",
+        );
+      }),
+  };
+}
+
+const shell = (id: string, command: string, output?: string) => ({
+  tool: {
+    id,
+    title: command,
+    kind: "execute",
+    input: { command },
+    ...(output !== undefined && { output }),
+  },
+});
+const call = (name: string, text: string) => ({ mcp: { name, arguments: { text } } });
+
+describe("the Antigravity CLI as an agent's model", () => {
+  it("shows a whole turn, runs our tools once and the CLI's own never", async () => {
+    const { say, seen, ran, dir, spent, entries, offered, openTurn } = await agent();
+    const result = await say([
+      { thought: "Hm." },
+      { text: "Looking. " },
+      shell("t1", "ls", "a\nb"),
+      {
+        tool: {
+          id: "t2",
+          title: "Read a.txt",
+          kind: "read",
+          input: { AbsolutePath: "/workspace/a.txt" },
+          output: "hello",
+        },
+      },
+      { text: "Sending." },
+      call("send", "hello"),
+      {
+        tool: { id: "t3", title: "Search the web", kind: "search", input: { q: "x" }, output: "y" },
+      },
+      { usage: { inputTokens: 100, outputTokens: 7, cachedReadTokens: 40, totalTokens: 107 } },
+      { text: "Done." },
+    ]);
+    expect(result.status).toBe("done");
+    expect(await seen()).toEqual([
+      "(Hm.)",
+      "Looking. ",
+      'bash {"command":"ls"}',
+      'read {"path":"/workspace/a.txt"}',
+      "gave: a\nb",
+      "gave: hello",
+      "Sending.",
+      'send {"text":"hello"}',
+      "gave: send got hello",
+      expect.stringContaining("tool said: send got hello"),
+      'antigravity {"title":"Search the web","q":"x"}',
+      "gave: y",
+      "Done.",
+    ]);
+    expect(ran).toEqual(["send hello"]);
+    expect([...spent.values()]).toEqual([
+      expect.objectContaining({ input: 60, output: 7, cacheRead: 40, totalTokens: 107 }),
+    ]);
+    expect([...spent.values()][0]?.cost.total).toBe(0);
+    expect(offered().map(({ id }) => id)).toEqual(["model", "thought_level"]);
+    expect(openTurn()).toBeUndefined();
+
+    const [opened] = received(dir, "session/new");
+    expect(JSON.stringify(opened)).toContain("You are a cloud agent.");
+    expect(received(dir, "session/set_config_option").map(({ params }) => params["value"])).toEqual(
+      ["deep", "High"],
+    );
+    const calls = (await entries())
+      .flatMap(({ model = [] }) => model)
+      .flatMap((message) => (message.role === "assistant" ? message.content : []))
+      .flatMap((part) => (part.type === "toolCall" ? [part.id] : []));
+    expect(new Set(calls).size).toBe(calls.length);
+    expect(calls.every((id) => /^[\w-]{1,64}$/.test(id))).toBe(true);
+  });
+
+  it("offers our tools without those the CLI has itself, and calls what a search loaded", async () => {
+    const { say, seen, ran, prompts } = await agent();
+    await say([{ tools: true }]);
+    expect(await seen()).toEqual(["tools: tool_search, send, start, call_tool"]);
+    await say([
+      { mcp: { name: "tool_search", arguments: { query: "linear issues", limit: 1 } } },
+      {
+        mcp: { name: "call_tool", arguments: { name: "linear_list", arguments: { text: "mine" } } },
+      },
+    ]);
+    expect(ran).toEqual(["linear_list mine"]);
+    expect((await seen()).join("\n")).toMatch(
+      /Call them with call_tool\. Their arguments, as JSON Schema:\nlinear_list: \{.*"text"/,
+    );
+    expect(prompts()).toHaveLength(2);
+  });
+
+  it("runs calls the CLI makes at once side by side, and never waits for a step that waits for a call", async () => {
+    const { say, seen, ran } = await agent();
+    const result = await say([
+      shell("t1", "sleep 9"),
+      { text: "Meanwhile. " },
+      call("send", "hello"),
+      { text: "Bye." },
+    ]);
+    expect(result.status).toBe("done");
+    expect(ran).toEqual(["send hello"]);
+    expect(await seen()).toEqual([
+      'bash {"command":"sleep 9"}',
+      "gave: (It went on while the CLI called send.)",
+      "Meanwhile. ",
+      'send {"text":"hello"}',
+      "gave: send got hello",
+      "tool said: send got helloBye.",
+    ]);
+  });
+
+  it("does not show the CLI's own account of a call to one of our tools", async () => {
+    const { say, seen } = await agent();
+    await say([
+      {
+        tool: {
+          id: "t1",
+          title: "call_mcp_tool",
+          kind: "other",
+          input: { ServerName: "cloud", ToolName: "send" },
+        },
+      },
+      call("send", "hello"),
+    ]);
+    expect(await seen()).toEqual([
+      'send {"text":"hello"}',
+      "gave: send got hello",
+      "tool said: send got hello",
+    ]);
+  });
+
+  it("asks nothing twice when Pi asks again after losing the bridge, and gives the whole answer", async () => {
+    const { submit, seen, prompts, cutOff, bridge } = await agent();
+    const submitted = await submit([{ text: "One. " }, { hold: true }, { text: "Two." }]);
+    const ending = submitted.wait(BACKGROUND_CONTEXT);
+    await vi.waitFor(async () => expect(prompts()).toHaveLength(1), 5000);
+    await bridge()?.until((event) => event["type"] === "text");
+    cutOff(true);
+    bridge()?.child.kill("SIGCONT");
+    await bridge()?.turn("poke", [{ text: "poked" }]);
+    await vi.waitFor(async () => expect((await seen()).join()).toContain("Connection lost"), 5000);
+    cutOff(false);
+    expect((await ending).status).toBe("done");
+    expect((await seen()).at(-1)).toBe("One. Two.poked");
+    expect(prompts()).toHaveLength(2);
+  });
+
+  it.each<[string, Array<JsonObject>, string, string]>([
+    ["an answer", [{ text: "One. " }, { hold: true }], "text", "One. poked"],
+    ["one of the CLI's steps", [shell("t1", "make"), { hold: true }], "tool", "poked"],
+  ])("goes on after a deploy cut off %s", async (_, script, begun, last) => {
+    const first = await agent();
+    const submitted = await first.submit(script);
+    await vi.waitFor(() => expect(first.bridge()).toBeDefined(), 5000);
+    await first.bridge()?.until((event) => event["type"] === begun);
+    if (begun === "tool") {
+      await vi.waitFor(async () => expect(await first.seen()).toHaveLength(1), 5000);
+    }
+    await first.crash();
+    const second = await first.restart();
+    await first.bridge()?.turn("poke", [{ text: "poked" }]);
+    await vi.waitFor(async () => expect((await second.seen()).at(-1)).toBe(last), 10_000);
+    expect(second.prompts()).toHaveLength(2);
+    expect(second.ran).toEqual([]);
+    expect(submitted.id).toBeDefined();
+  });
+
+  it("ends the CLI's turn when one of its steps is stopped, and has it go on from there", async () => {
+    const { submit, seen, prompts, pi, conversation } = await agent();
+    const submitted = await submit([shell("t1", "sleep 9999"), { hold: true }]);
+    const running = async () =>
+      (await pi.snapshot(LiveDoc, conversation.id, BACKGROUND_CONTEXT))?.tools?.find(
+        ({ status }) => status === "running",
+      )?.taskId;
+    await vi.waitFor(async () => expect(await running()).toBeDefined(), 5000);
+    const step = await running();
+    if (step !== undefined) {
+      await pi.abortTask(step, BACKGROUND_CONTEXT);
+    }
+    expect((await submitted.wait(BACKGROUND_CONTEXT)).status).toBe("done");
+    expect(prompts().at(-1)).toEqual([expect.stringContaining("Your turn was stopped")]);
+    expect((await seen()).at(-1)).toContain("You said:");
+  });
+
+  it("steers the running turn at the next step", async () => {
+    const { submit, seen, prompts, waiting } = await agent();
+    const first = await submit([call("send", "wait 1"), { text: "First." }]);
+    await vi.waitFor(() => expect(waiting.has("wait 1")).toBe(true), 5000);
+    const second = await submit([{ text: "Second." }], "steer");
+    waiting.get("wait 1")?.("here");
+    expect((await first.wait(BACKGROUND_CONTEXT)).status).toBe("done");
+    expect((await second.wait(BACKGROUND_CONTEXT)).status).toBe("done");
+    expect((await seen()).join("\n")).toMatch(/tool said: here[\s\S]*First\.[\s\S]*Second\./);
+    expect(prompts()).toHaveLength(2);
+  });
+
+  it("stops the CLI's turn with the run, and starts the next one apart from it", async () => {
+    const { submit, seen, prompts, conversation, openTurn, say, bridge } = await agent();
+    await submit([{ text: "Never " }, { hold: true }, { text: "said" }]);
+    await vi.waitFor(async () => expect(openTurn()).toBeDefined(), 5000);
+    await bridge()?.until((event) => event["type"] === "text");
+    await conversation.abort(BACKGROUND_CONTEXT);
+    await bridge()?.untilEnd();
+    expect(openTurn()).toBeUndefined();
+    expect((await say("Hello")).status).toBe("done");
+    expect((await seen()).at(-1)).toBe("You said: Hello");
+    expect(prompts()).toHaveLength(2);
+  });
+
+  it("goes on after a restart of its machine, giving the result that nobody waited for any more", async () => {
+    const { submit, seen, prompts, waiting, bridge, notices, dir } = await agent();
+    const submitted = await submit([{ text: "Asking. " }, call("send", "wait 1")]);
+    const ending = submitted.wait(BACKGROUND_CONTEXT);
+    await vi.waitFor(() => expect(waiting.has("wait 1")).toBe(true), 5000);
+    bridge()?.child.kill("SIGKILL");
+    rmSync(join(dir, "bridge"), { recursive: true });
+    notices.push("The sandbox was replaced.");
+    waiting.get("wait 1")?.("The answer");
+    expect((await ending).status).toBe("done");
+    const [, resumed] = prompts();
+    expect(resumed).toEqual([
+      expect.stringMatching(/This conversation began before this session[\s\S]*You used send/),
+      expect.stringMatching(/The sandbox was replaced\.[\s\S]*Your call of send[\s\S]*The answer/),
+      expect.stringContaining("The machine you work on was restarted"),
+    ]);
+    expect((await seen()).at(-1)).toContain("You said:");
+  });
+
+  it("goes on by itself when the bridge was started again in a step", async () => {
+    const { submit, seen, prompts, bridge } = await agent();
+    const submitted = await submit([{ text: "Working. " }, { hold: true }]);
+    const ending = submitted.wait(BACKGROUND_CONTEXT);
+    await vi.waitFor(async () => expect((await bridge()?.events())?.length).toBe(1), 5000);
+    bridge()?.child.kill("SIGKILL");
+    expect((await ending).status).toBe("done");
+    expect(prompts().at(-1)?.[0]).toContain("The machine you work on was restarted");
+    expect((await seen()).at(-1)).toContain("Working. You said:");
+  });
+
+  it("says in the chat that nobody is signed in, and asks no second time", async () => {
+    const { say, seen, signIns, prompts, refuse } = await agent(folder(), {
+      STAND_IN_AUTH: "none",
+    });
+    const result = await say("Hello");
+    expect(result.status).toBe("unanswered");
+    expect(await seen()).toEqual([expect.stringMatching(/^error: Not signed in to Antigravity\./)]);
+    expect(signIns()).toBe(1);
+    expect(prompts()).toHaveLength(0);
+    refuse("runner");
+    await say("Hello");
+    expect((await seen()).at(-1)).toMatch(/^error: .*this agent works on a runner/);
+  });
+
+  it("ends the run with the CLI's error, and does not send its message again with the next", async () => {
+    const { say, seen, prompts } = await agent();
+    const failed: Array<JsonObject> = [
+      { text: "Hm." },
+      { fail: { code: -32_603, message: "503 overloaded" } },
+    ];
+    expect((await say(failed)).status).toBe("unanswered");
+    expect(await seen()).toEqual([
+      "Hm.",
+      "error: The Antigravity CLI ended its turn: 503 overloaded",
+    ]);
+    expect((await say("Again")).status).toBe("done");
+    expect((await seen()).at(-1)).toBe("You said: Again");
+    expect(prompts().map((prompt) => prompt.at(-1))).toEqual([JSON.stringify(failed), "Again"]);
+  });
+
+  it("is told what another model did, and shows that one no tool that is only for its steps", async () => {
+    const { say, faux, conversation, prompts, seen } = await agent();
+    await say("First");
+    await conversation.configure(
+      { model: { provider: "faux", modelId: "faux" } },
+      BACKGROUND_CONTEXT,
+    );
+    let offered = "";
+    faux.setResponses([
+      (context) => {
+        offered = JSON.stringify(
+          context.messages.flatMap((message) =>
+            message.role === "system" ? (message.toolsAdded ?? []).map(({ name }) => name) : [],
+          ),
+        );
+        return fauxAssistantMessage([fauxToolCall("send", { text: "from faux" })], {
+          stopReason: "toolUse",
+        });
+      },
+      fauxAssistantMessage("The number is 7."),
+    ]);
+    await say("Think of a number");
+    expect(offered).toContain('"send"');
+    expect(offered).not.toContain('"antigravity"');
+    await conversation.configure({ model: CLI }, BACKGROUND_CONTEXT);
+    await say("Which one?");
+    const [, last] = prompts();
+    expect(last?.[0]).toMatch(/Another model answered[\s\S]*Think of a number[\s\S]*number is 7\./);
+    expect(last?.[0]).not.toContain("First");
+    expect((await seen()).at(-1)).toContain("Which one?");
+  });
+
+  it("shortens the conversation without asking the CLI, which keeps its place in it", async () => {
+    const { say, pi, conversation, prompts, seen } = await agent();
+    await say(`Remember 7. ${"x ".repeat(60_000)}`);
+    await say(`And 8. ${"y ".repeat(60_000)}`);
+    const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
+    const settled = await pi.waitForTask(task, BACKGROUND_CONTEXT);
+    expect(settled.state.outcome.status).toBe("completed");
+    expect(prompts()).toHaveLength(2);
+    expect((await say("Hello")).status).toBe("done");
+    expect(prompts().at(-1)).toEqual(["Hello"]);
+    expect((await seen()).at(-1)).toBe("You said: Hello");
+  });
+});

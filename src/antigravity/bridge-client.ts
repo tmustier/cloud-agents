@@ -1,0 +1,262 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { isJsonObject } from "../parse";
+
+export const BRIDGE_PORT = 7431;
+
+// agent-default (not a user rule): 2026-12-26 — how long one request for events waits for the first of them.
+const WAIT_MS = 25_000;
+
+type Placed = { seq: number; turn: string };
+
+export type ToolEvent = Placed & {
+  type: "tool";
+  id: string;
+  /** The `seq` of the first event this tool had. */
+  first: number;
+  title: string;
+  kind: string;
+  input: JsonObject;
+  status: "running" | "done" | "failed";
+  output?: string;
+};
+
+export type CallEvent = Placed & {
+  type: "call";
+  id: string;
+  name: string;
+  arguments: JsonObject;
+};
+
+export type EndEvent = Placed & {
+  type: "end";
+  stop: "end" | "cancelled" | "refused" | "length" | "error";
+  error?: string;
+  code?: number;
+  /** The bridge was started again while the turn ran. */
+  interrupted: boolean;
+  usage?: { [field: string]: number };
+};
+
+/** One line of the bridge's event log (docs/antigravity/README.md). */
+export type BridgeEvent =
+  | (Placed & { type: "text" | "thought"; text: string })
+  | ToolEvent
+  | CallEvent
+  | (Placed & { type: "result" })
+  | EndEvent;
+
+export type PromptBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
+
+export type TurnRequest = {
+  id: string;
+  prompt: Array<PromptBlock>;
+  history?: string;
+  missed?: string;
+  model?: string;
+  effort?: string;
+  instructions?: string;
+  tools: Array<{ name: string; description: string; inputSchema: object }>;
+};
+
+export type BridgeOption = { id: string; values: Array<{ value: string; name: string }> };
+
+export type BridgeHealth = { turn: string | undefined; options: Array<BridgeOption> };
+
+/** The bridge did not answer, or not as its contract says. Asking again is safe: its requests change nothing twice. */
+export class BridgeUnreachable extends Error {
+  override readonly name = "BridgeUnreachable";
+
+  constructor(what: string) {
+    // Pi asks a model again after an error that says "connection lost".
+    super(`Connection lost to the Antigravity CLI: ${what}`);
+  }
+}
+
+export const isUnreachable = (error: unknown): error is BridgeUnreachable =>
+  error instanceof Error && error.name === "BridgeUnreachable";
+
+/** Sends one request to the bridge; undefined when its machine sleeps or nothing listens there. */
+export type SendToBridge = (
+  path: string,
+  init: { method: "GET" | "POST"; body?: string; signal?: AbortSignal },
+) => Promise<Response | undefined>;
+
+const STATUSES = ["running", "done", "failed"] as const;
+const STOPS = ["end", "cancelled", "refused", "length", "error"] as const;
+
+const stringIn = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
+function usageIn(value: unknown): { [field: string]: number } | undefined {
+  return isJsonObject(value)
+    ? Object.fromEntries(
+        Object.entries(value).flatMap(([field, count]) =>
+          typeof count === "number" ? [[field, count]] : [],
+        ),
+      )
+    : undefined;
+}
+
+export function parseEvent(value: unknown): BridgeEvent | undefined {
+  if (!isJsonObject(value)) {
+    return undefined;
+  }
+  const { seq, turn, type, id } = value;
+  if (typeof seq !== "number" || typeof turn !== "string") {
+    return undefined;
+  }
+  const placed = { seq, turn };
+  switch (type) {
+    case "text":
+    case "thought":
+      return { ...placed, type, text: stringIn(value["text"]) ?? "" };
+    case "result":
+      return { ...placed, type };
+    case "tool": {
+      const status = STATUSES.find((one) => one === value["status"]);
+      const { first, title, kind, input } = value;
+      if (status === undefined || typeof first !== "number" || typeof id !== "string") {
+        return undefined;
+      }
+      const output = stringIn(value["output"]);
+      return {
+        ...placed,
+        type,
+        id,
+        first,
+        title: stringIn(title) ?? "",
+        kind: stringIn(kind) ?? "other",
+        input: isJsonObject(input) ? input : {},
+        status,
+        ...(output !== undefined && { output }),
+      };
+    }
+    case "call": {
+      const { name, arguments: given } = value;
+      return typeof id === "string" && typeof name === "string"
+        ? { ...placed, type, id, name, arguments: isJsonObject(given) ? given : {} }
+        : undefined;
+    }
+    case "end": {
+      const stop = STOPS.find((one) => one === value["stop"]);
+      if (stop === undefined) {
+        return undefined;
+      }
+      const usage = usageIn(value["usage"]);
+      const error = stringIn(value["error"]);
+      return {
+        ...placed,
+        type,
+        stop,
+        interrupted: value["interrupted"] === true,
+        ...(error !== undefined && { error }),
+        ...(typeof value["code"] === "number" && { code: value["code"] }),
+        ...(usage !== undefined && { usage }),
+      };
+    }
+    default:
+      return undefined;
+  }
+}
+
+function parseOptions(value: unknown): Array<BridgeOption> {
+  return (Array.isArray(value) ? value : []).flatMap((option: unknown): Array<BridgeOption> => {
+    if (!isJsonObject(option) || typeof option["id"] !== "string") {
+      return [];
+    }
+    const { id, values } = option;
+    return [
+      {
+        id,
+        values: (Array.isArray(values) ? values : []).flatMap((entry: unknown) => {
+          const chosen = isJsonObject(entry) ? stringIn(entry["value"]) : undefined;
+          return chosen === undefined || !isJsonObject(entry)
+            ? []
+            : [{ value: chosen, name: stringIn(entry["name"]) ?? chosen }];
+        }),
+      },
+    ];
+  });
+}
+
+/** The bridge as one start of it left it running, named by `epoch`: a later one may have lost the end of its log. */
+export class Bridge {
+  readonly epoch: string;
+  readonly #send: SendToBridge;
+
+  constructor(epoch: string, send: SendToBridge) {
+    this.epoch = epoch;
+    this.#send = send;
+  }
+
+  async #ask(
+    method: "GET" | "POST",
+    path: string,
+    { body, signal, unknown }: { body?: object; signal?: AbortSignal; unknown?: JsonObject } = {},
+  ): Promise<JsonObject> {
+    const response = await this.#send(path, {
+      method,
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+      ...(signal !== undefined && { signal }),
+    });
+    signal?.throwIfAborted();
+    if (response === undefined) {
+      throw new BridgeUnreachable("its machine did not answer");
+    }
+    const answer: unknown = await response.json().catch(() => undefined);
+    if (response.status === 404 && unknown !== undefined) {
+      return unknown;
+    }
+    if (!response.ok || !isJsonObject(answer)) {
+      const said = isJsonObject(answer) ? stringIn(answer["error"]) : undefined;
+      const asked = `${method} ${path.split("?")[0]}`;
+      throw new BridgeUnreachable(`${asked} answered ${response.status} ${said ?? ""}`.trim());
+    }
+    return answer;
+  }
+
+  async health(): Promise<BridgeHealth> {
+    const { turn, options } = await this.#ask("GET", "/health");
+    return { turn: stringIn(turn), options: parseOptions(options) };
+  }
+
+  /** The events after `after`, waiting for the first of them; none when there was none in that time. */
+  async events(after: number, signal?: AbortSignal, wait = WAIT_MS): Promise<Array<BridgeEvent>> {
+    const { events } = await this.#ask("GET", `/events?after=${after}&wait=${wait}`, {
+      ...(signal !== undefined && { signal }),
+    });
+    return (Array.isArray(events) ? events : []).flatMap(
+      (event: unknown) => parseEvent(event) ?? [],
+    );
+  }
+
+  /** Starts a turn, or steers the one that runs. Its events are those after `from`; a known `id` changes nothing. */
+  async postTurn(
+    request: TurnRequest,
+    signal?: AbortSignal,
+  ): Promise<{ turn: string; from: number }> {
+    const { turn, from } = await this.#ask("POST", "/turns", {
+      body: request,
+      ...(signal !== undefined && { signal }),
+    });
+    if (typeof turn !== "string" || typeof from !== "number") {
+      throw new BridgeUnreachable("POST /turns answered without a turn");
+    }
+    return { turn, from };
+  }
+
+  /** Answers a `call`. False when nobody waits for it any more, as its turn is over, and it was not answered before. */
+  async postResult(id: string, text: string, isError: boolean): Promise<boolean> {
+    const { delivered } = await this.#ask("POST", "/results", {
+      body: { id, text, isError },
+      unknown: { delivered: false },
+    });
+    return delivered === true;
+  }
+
+  async cancel(): Promise<void> {
+    await this.#ask("POST", "/cancel");
+  }
+}

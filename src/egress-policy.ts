@@ -65,6 +65,8 @@ const ANTIGRAVITY_HOSTS: ReadonlySet<string> = new Set([
   "cloudcode-pa.googleapis.com",
   "aicode.googleapis.com",
   "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+  "play.googleapis.com",
+  "lh3.googleusercontent.com",
 ]);
 
 /** Whether a connection to `host` is carried as bytes, so that Egress sees no request of it and adds nothing. */
