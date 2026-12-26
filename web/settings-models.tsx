@@ -1,9 +1,9 @@
 import { Button, ButtonLink, CopyButton, Input } from "@earendil-works/elanor-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { LoginStep } from "../src/logins.ts";
 import type { SignInRow } from "../src/models.ts";
 import { api } from "./api.ts";
-import { problemOf, useAction, useRead } from "./hooks.ts";
+import { problemOf, signInsChanged, useAction, useRead } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { Act, dayOf, Item, Part, ValueForm } from "./settings-part.tsx";
@@ -24,7 +24,11 @@ function stateOf({ signedIn }: SignInRow): string {
 
 /** The model providers, and signing in to or out of each. */
 export function ModelSignIns() {
-  const { value: rows, problem, refresh } = useRead(api.signIns);
+  const { value: rows, problem, refresh: read } = useRead(api.signIns);
+  const refresh = useCallback(async () => {
+    await read();
+    signInsChanged();
+  }, [read]);
   const [open, setOpen] = useState<{ provider: string; form: "sign-in" | "key" }>();
   return (
     <Part
@@ -147,11 +151,15 @@ function SignIn({
   }, [id, isPolled]);
 
   const isDone = step?.state === "done";
+  const told = useRef(onDone);
+  useEffect(() => {
+    told.current = onDone;
+  }, [onDone]);
   useEffect(() => {
     if (isDone) {
-      onDone();
+      told.current();
     }
-  }, [isDone, onDone]);
+  }, [isDone]);
 
   const again = (next: string | undefined) => {
     setMethod(next);

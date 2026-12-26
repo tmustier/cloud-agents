@@ -415,6 +415,13 @@ export function useSeen(
 }
 
 /** The models agents can use; undefined until they are read. */
+const signIns = new EventTarget();
+
+/** Tells the page that its person signed in to a model provider or out of one, so other models are on offer. */
+export const signInsChanged = (): void => {
+  signIns.dispatchEvent(new Event("change"));
+};
+
 export function useModels(): Models | undefined {
   const [models, setModels] = useState<Models>();
   useEffect(() => {
@@ -433,10 +440,13 @@ export function useModels(): Models | undefined {
         }
       }
     };
-    void ask();
+    const again = () => void ask();
+    again();
+    signIns.addEventListener("change", again);
     return () => {
       left = true;
       clearTimeout(timer);
+      signIns.removeEventListener("change", again);
     };
   }, []);
   return models;

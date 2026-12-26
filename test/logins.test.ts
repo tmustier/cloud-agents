@@ -106,7 +106,7 @@ describe("a sign-in on the page", () => {
     expect(chosen).toEqual(["home"]);
   });
 
-  it("ends a sign-in that is cancelled or too old, and knows no other", async () => {
+  it("ends a sign-in that is cancelled, begun again or too old, and knows no other", async () => {
     let now = 0;
     const ended: Array<string> = [];
     const logins = new Logins(
@@ -122,8 +122,10 @@ describe("a sign-in on the page", () => {
     expect(await logins.answer(first.id, "right")).toBeUndefined();
     expect(logins.cancel("unknown")).toBe(false);
     const second = await logins.start("openrouter");
-    now = 21 * 60 * 1000;
+    const third = await logins.start("openrouter");
     expect(logins.step(second.id)).toBeUndefined();
-    expect(ended).toEqual(["anthropic", "openrouter"]);
+    now = 21 * 60 * 1000;
+    expect(logins.step(third.id)).toBeUndefined();
+    expect(ended).toEqual(["anthropic", "openrouter", "openrouter"]);
   });
 });

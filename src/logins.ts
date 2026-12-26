@@ -77,6 +77,11 @@ export class Logins {
   /** Starts a sign-in, by `method` where the provider offers several. Answers once it waits for the person. */
   async start(provider: string, method?: string): Promise<LoginStep> {
     this.#forgetOld();
+    for (const [id, { step }] of this.#sessions) {
+      if (step.provider === provider) {
+        this.cancel(id);
+      }
+    }
     const session: Session = {
       step: { id: crypto.randomUUID(), provider, state: "waiting" },
       abort: new AbortController(),
