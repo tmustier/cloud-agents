@@ -164,6 +164,7 @@ export class SharedNetwork {
     signal.throwIfAborted();
     const socket = connect({ host: address, port: destination.port, signal });
     socket.setTimeout(IDLE_MS, () => socket.destroy(new Error("Upstream idle")));
+    socket.once("close", () => stream.stopSending());
     await once(socket, "connect");
     stream.send({ type: "response", id, status: 200, headers: [] });
     void stream.body
@@ -185,6 +186,9 @@ export class SharedNetwork {
         throw new Error("Unexpected TCP data");
       }
       await stream.write(chunk);
+    }
+    if (socket.closed) {
+      throw new Error("Upstream closed");
     }
     stream.end();
   }

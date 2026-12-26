@@ -1,6 +1,8 @@
 import { once } from "node:events";
 import { createServer, request } from "node:http";
-import { describe, expect, it } from "vite-plus/test";
+import type Net from "node:net";
+import { connect, createServer as tcpServer, Socket } from "node:net";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { isDomainAllowed, connectEntry } from "../src/egress-policy.ts";
 import { publicAddress, SharedNetwork, upstreamHeaders } from "../cli/network.ts";
 import { NetworkStream, WINDOW, FRAME_BYTES } from "../src/network.ts";
@@ -12,6 +14,11 @@ import {
   parseRunnerControlMessage,
   decodeRunnerDataFrame,
 } from "../src/runner-protocol.ts";
+
+vi.mock("node:net", async (original) => {
+  const net = await original<typeof Net>();
+  return { ...net, connect: vi.fn(net.connect) };
+});
 
 function socket(send: (data: string | Uint8Array) => void): WebSocket {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the sending side of the socket is exercised.
@@ -105,6 +112,75 @@ describe("runner CONNECT", () => {
     relay.closeTunnels("mine");
     relay.disconnect();
     expect(entries).toEqual([[200, 5]]);
+  });
+  it("releases a paused download on upstream timeout and logs the connection once", async () => {
+    const runner = new SharedNetwork();
+    const relay = new RunnerNetwork();
+    const upstream = new Socket();
+    const fixture = tcpServer((client) => {
+      client.on("error", () => client.destroy());
+      client.write(Buffer.alloc((WINDOW + 2) * FRAME_BYTES));
+    });
+    fixture.listen(0, "127.0.0.1");
+    await once(fixture, "listening");
+    try {
+      const address = fixture.address();
+      if (!address || typeof address === "string") {
+        throw new Error("No fixture port");
+      }
+      vi.mocked(connect).mockImplementationOnce(() => upstream.connect(address.port, "127.0.0.1"));
+      let id = "";
+      let frames = 0;
+      let bytes = 0;
+      const entries: Array<[number, number]> = [];
+      const back = socket((data) => {
+        if (typeof data === "string") {
+          const message = parseRunnerControlMessage(data);
+          if (message && "id" in message) {
+            relay.control(message);
+          }
+        } else {
+          const frame = decodeRunnerDataFrame(data);
+          if (frame) {
+            relay.data(frame.sessionId, frame.payload);
+          }
+        }
+      });
+      const daemon = socket((data) => {
+        const message = parseRunnerControlMessage(String(data));
+        if (message?.type === "connect") {
+          id = message.id;
+          runner.control(back, message);
+        }
+      });
+      const browser = Object.assign(
+        new EventTarget(),
+        socket((data) => {
+          if (typeof data !== "string") {
+            frames++;
+            bytes += data.length;
+          }
+        }),
+        { close: vi.fn() },
+      );
+      relay.tunnel(daemon, browser, "mine", "1.1.1.1:443", (status, total) =>
+        entries.push([status, total]),
+      );
+      await vi.waitFor(() => expect(frames).toBe(WINDOW));
+      expect(entries).toEqual([]);
+      upstream.emit("timeout");
+      await vi.waitFor(() => expect(entries).toEqual([[200, bytes]]));
+      relay.disconnect();
+      expect(browser.close).toHaveBeenCalledTimes(1);
+      const reused = vi.fn();
+      runner.control(socket(reused), { type: "connect", id, authority: "localhost:22" });
+      expect(reused).toHaveBeenCalledWith(JSON.stringify({ type: "denied", id }));
+    } finally {
+      runner.disconnect();
+      relay.disconnect();
+      upstream.destroy();
+      fixture.close();
+    }
   });
   it("refuses private literals, private DNS answers and unsupported ports on the sharing machine", async () => {
     const runner = new SharedNetwork();
