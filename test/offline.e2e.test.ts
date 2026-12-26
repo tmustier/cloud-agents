@@ -1117,6 +1117,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "Native audio: 48044 bytes");
   });
 
+  it("waits for a ChatGPT plan that is used up, and goes on once it takes requests again", async () => {
+    await worker.api(
+      "PUT",
+      "/credentials/openai-codex",
+      await chatGptSignIn().read("openai-codex"),
+    );
+    const id = await start("Hold on /limit 2", { model: "openai-codex/gpt-6.3-astra" });
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({
+        status: "running",
+        retry: { why: "Rate limited" },
+      });
+    }, WAIT);
+    await says(id, "assistant", "Tier: standard");
+  });
+
   it("sends the selected tier and switches Persistent on and off in a Codex conversation", async () => {
     await worker.api(
       "PUT",

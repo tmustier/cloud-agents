@@ -225,8 +225,8 @@ export function rowsOf(
 		if (entry.error !== undefined) {
 			const text = errorText(entry.error);
 			const before = rows.at(-1);
-			if (before?.kind === "error" && before.text === text) {
-				rows[rows.length - 1] = { ...before, times: before.times + 1, to: entry.at };
+			if (before?.kind === "error" && lasting(before.text) === lasting(text)) {
+				rows[rows.length - 1] = { ...before, text, times: before.times + 1, to: entry.at };
 			} else {
 				const key = `${entry.id}-error`;
 				rows.push({ kind: "error", key, text, times: 1, from: entry.at, to: entry.at, passed: false });
@@ -255,6 +255,9 @@ export function rowsOf(
 	});
 	return rows.map((row, index) => (row.kind === "error" && goesOn(rows[index + 1]) ? { ...row, passed: true } : row));
 }
+
+/** A failure's text without the time left, which each try finds shorter. */
+const lasting = (text: string): string => text.replace(/ in about \d+ \w+\.$/, "");
 
 const goesOn = (next: Row | undefined): boolean =>
 	next !== undefined && next.kind !== "error" && next.kind !== "marker" && !wakes(next);
