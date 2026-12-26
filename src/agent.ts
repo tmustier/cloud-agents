@@ -78,6 +78,7 @@ import {
   withStoredImages,
 } from "./images";
 import { instructionsText } from "./instructions";
+import { secretsText } from "./secrets";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
@@ -424,6 +425,14 @@ export class Agent extends DurableObject<Env> {
                   ? undefined
                   : projectText(project, this.ctx.storage.kv.get<string>("projectProblem"));
               }),
+              section("secrets", async () => {
+                if (target.kind === "runner") {
+                  return undefined;
+                }
+                const secrets = await control.agentSecrets(agentId);
+                this.sandbox.useSecrets(secrets.length === 0 ? "" : JSON.stringify(secrets));
+                return secretsText(secrets, this.ctx.storage.kv.get<Project>("project")?.repo);
+              }),
               section("owner-instructions", () => this.ctx.storage.kv.get<string>("instructions")),
               section("senders", () =>
                 this.ctx.storage.kv.get<boolean>("piSession") === true ? PI_SENDERS : undefined,
@@ -538,7 +547,8 @@ export class Agent extends DurableObject<Env> {
       this.#ownerCache = record.owner;
       return record.owner;
     }
-    return this.env.OWNER;
+    // Without one, it is unknown whose secrets and logins it may use.
+    throw new Error("This agent was not set up, as starting it was cut off. Start a new one.");
   }
 
   #controlFor(owner: string) {
@@ -716,7 +726,7 @@ export class Agent extends DurableObject<Env> {
             repo: {
               type: "string",
               description:
-                "A GitHub repository to start in, owner/name or owner/name@branch: cloned and set up before the child begins. Sandbox only.",
+                "A GitHub repository to start in, owner/name or owner/name@branch: cloned and set up before the child begins, which also gets that repository's secrets. Without it a child has an empty folder and only the secrets every agent gets. Sandbox only.",
             },
             cwd: {
               type: "string",

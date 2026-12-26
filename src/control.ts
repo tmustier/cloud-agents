@@ -13,6 +13,9 @@ import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
 import { GitHubWatches } from "./github-watches";
 import { JobWatches } from "./job-watches";
+import { SecretStore } from "./secret-store";
+import { secretExports, secretHeaders, secretHosts } from "./secrets";
+import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
@@ -121,10 +124,12 @@ export class Control extends DurableObject<Env> {
   readonly #watches: GitHubWatches;
   readonly #workerWatches: WorkerWatches;
   readonly #jobWatches: JobWatches;
+  readonly #secrets: SecretStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     objectName(ctx);
+    this.#secrets = new SecretStore(ctx.storage.sql);
     this.connectors = new Connectors(
       ctx.storage,
       () => this.#origin(),
@@ -380,6 +385,55 @@ export class Control extends DurableObject<Env> {
     return response.ok
       ? { ok: true, expires: credential.expires }
       : { ok: false, error: `${copy.worker} answered ${response.status}` };
+  }
+
+  secrets(): Array<SecretSummary> {
+    return this.#secrets.all();
+  }
+
+  /** The secrets an agent in `repo` gets, or in none. */
+  secretsFor(repo: string | undefined): Array<SecretSummary> {
+    return this.#secrets.forRepo(repo);
+  }
+
+  async setSecret(change: SecretChange): Promise<{ secret: SecretSummary } | { error: string }> {
+    const named = { ...change };
+    if (change.repo !== undefined) {
+      const opened = await this.openProject(change.repo);
+      if ("error" in opened) {
+        return opened;
+      }
+      named.repo = opened.project.repo;
+    }
+    try {
+      return { secret: this.#secrets.set(named) };
+    } catch (error) {
+      return { error: formatError(error) };
+    }
+  }
+
+  removeSecret(name: string, repo?: string): boolean {
+    return this.#secrets.remove(name, repo);
+  }
+
+  /** What the agent may know of its secrets. */
+  agentSecrets(agentId: string): Array<SecretSummary> {
+    return this.#secrets.forAgent(agentId);
+  }
+
+  /** For stateless Egress: the hosts whose requests from the agent's sandbox may get a secret. */
+  agentSecretHosts(agentId: string): Array<string> {
+    return secretHosts(this.#secrets.forAgent(agentId));
+  }
+
+  /** For stateless Egress: what a request from the agent's sandbox gets. */
+  agentSecretHeaders(agentId: string, host: string, path: string): Array<RequestHeader> {
+    return secretHeaders(this.#secrets.valuesForAgent(agentId), { host, path });
+  }
+
+  /** For stateless Egress: what the agent's sandbox has in its environment. */
+  agentSecretExports(agentId: string): string {
+    return secretExports(this.#secrets.valuesForAgent(agentId));
   }
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */

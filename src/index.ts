@@ -15,6 +15,7 @@ import { automaticName } from "./outcome";
 import { JOB_NAME } from "./job-spec";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
+import { answerSecrets } from "./secrets-api";
 import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import { formatAgentTarget, parseAgentTarget, runnerDoName } from "./runner-protocol";
 import { parseTestCopy } from "./test-copy";
@@ -257,6 +258,9 @@ async function answerApi(
       }
       const lent = await control.lendModelLogin(owner, copy);
       return json(lent, lent.ok ? 200 : 502);
+    }
+    if (parts[0] === "secrets") {
+      return await answerSecrets(request, url, control);
     }
     if (parts[0] === "connectors") {
       if (request.method === "GET" && parts.length === 1) {

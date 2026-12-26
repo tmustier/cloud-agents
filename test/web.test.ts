@@ -130,6 +130,13 @@ describe("what the page may ask for", () => {
     expect(ask("DELETE", "/api/files/f1", own)).toBe("not available here");
   });
 
+  it("sees which secrets there are, without changing them", () => {
+    expect(ask("GET", "/api/secrets?repo=me%2Fshop")).toBeUndefined();
+    expect(ask("PUT", "/api/secrets/KEY", own)).toBe("not available here");
+    expect(ask("POST", "/api/secrets/KEY", own)).toBe("not available here");
+    expect(ask("DELETE", "/api/secrets/KEY", own)).toBe("not available here");
+  });
+
   it("reaches nothing else", () => {
     const paths = [
       "users",

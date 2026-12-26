@@ -1,0 +1,306 @@
+/** A project's secrets and how each reaches its agents. Pure, so tests can use it. */
+import { matchDomainPattern, normalizeAllowedDomains } from "./egress-policy";
+import { isUnderPrefix } from "./job-spec";
+import { formatError, isJsonObject } from "./parse";
+import { parseRepo } from "./project";
+
+/** The header a proxy secret is sent in: a line with `{secret}` for the value, or Basic authentication. */
+export type SecretHeader = { header: string } | { basicUser: string };
+
+/**
+ * `proxy`: added to matching requests outside the sandbox, so an agent can use it but not read it.
+ * `env`: a real value in the sandbox's environment, which an agent can read and leak.
+ */
+export type SecretUse =
+  | ({
+      kind: "proxy";
+      /** `api.example.com` or `*.example.com`, each with a path if only requests under it get the secret. */
+      hosts: Array<string>;
+    } & SecretHeader)
+  | { kind: "env" };
+
+/** A secret without its value (`GET /secrets`). */
+export type SecretSummary = {
+  name: string;
+  /** The repository whose agents get it; without one, all agents do. */
+  repo?: string;
+  use: SecretUse;
+  updatedAt: number;
+};
+
+export type SecretChange = {
+  name: string;
+  repo?: string;
+  /** Left out, the secret keeps its value. */
+  value?: string;
+  /** Left out, the secret keeps its use. */
+  use?: SecretUse;
+};
+
+type SecretSetting = { use: SecretUse; value: string };
+
+export type RequestHeader = { name: string; value: string; secret: string };
+
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const SLOT = "{secret}";
+const BEARER = `Authorization: Bearer ${SLOT}`;
+
+/** What a proxy secret's environment variable holds, for tools that insist on a key. */
+export const PLACEHOLDER = "added-by-egress";
+
+type Place = { host: string; pathPrefix: string };
+
+function placeOf(address: string): Place {
+  const slash = address.indexOf("/");
+  return slash === -1
+    ? { host: address, pathPrefix: "/" }
+    : { host: address.slice(0, slash), pathPrefix: address.slice(slash) };
+}
+
+function parseHost(text: string): string {
+  const place = placeOf(text.trim().replace(/^https:\/\//i, ""));
+  const [host] = normalizeAllowedDomains([place.host]);
+  if (host === undefined || host === "*") {
+    throw new Error("name the hosts a proxy secret is for; any host it is sent to can read it");
+  }
+  const path = new URL(`https://${host}${place.pathPrefix}`).pathname.replace(/\/*$/, "/");
+  if (!isUnderPrefix(path, path)) {
+    throw new Error(`${path} can mean different folders to different servers`);
+  }
+  return path === "/" ? host : `${host}${path}`;
+}
+
+function parseHeader(value: { header?: unknown; basicUser?: unknown }): SecretHeader {
+  if (value.header !== undefined && value.basicUser !== undefined) {
+    throw new Error("give header or basicUser, not both");
+  }
+  if (typeof value.basicUser === "string") {
+    return { basicUser: value.basicUser };
+  }
+  const header = value.header ?? BEARER;
+  if (typeof header !== "string") {
+    throw new TypeError("header must be a string");
+  }
+  const line = header.includes(":") ? header : `${header}: ${SLOT}`;
+  if (!line.includes(SLOT)) {
+    throw new Error(`header needs ${SLOT} where the value goes, such as "${BEARER}"`);
+  }
+  return { header: line };
+}
+
+/** Reads a use, from a request or as stored. Throws an Error saying what is wrong. */
+export function parseSecretUse(value: unknown): SecretUse {
+  if (!isJsonObject(value)) {
+    throw new Error("use is an object");
+  }
+  if (value["kind"] === "env") {
+    return { kind: "env" };
+  }
+  const hosts = value["hosts"];
+  if (
+    value["kind"] !== "proxy" ||
+    !Array.isArray(hosts) ||
+    hosts.length === 0 ||
+    !hosts.every((host) => typeof host === "string")
+  ) {
+    throw new Error('use is { "kind": "proxy", "hosts": [...] } or { "kind": "env" }');
+  }
+  return { kind: "proxy", hosts: hosts.map(parseHost), ...parseHeader(value) };
+}
+
+/** For `?repo=`: the secrets an agent without a repository gets. */
+export const NO_REPO = "none";
+
+/**
+ * Reads the `repo` of a request about secrets, which leaves it out for the ones every agent gets. Throws an Error for
+ * anything but one repository, as a slip must not make a project's secret everyone's.
+ */
+export function parseSecretRepo(given: ReadonlyArray<string>): string | undefined {
+  const [text] = given;
+  if (text === undefined) {
+    return undefined;
+  }
+  const ref = parseRepo(text);
+  if (given.length > 1 || ref === undefined || ref.branch !== undefined) {
+    throw new Error("repo must be one GitHub repository, as owner/name");
+  }
+  return ref.repo;
+}
+
+/** Reads `PUT /secrets/:name`. Throws an Error saying what is wrong. */
+export function parseSecretChange(
+  name: string,
+  repo: string | undefined,
+  body: unknown,
+): SecretChange {
+  if (!NAME.test(name)) {
+    throw new Error("a secret is named like an environment variable: letters, digits and _");
+  }
+  if (!isJsonObject(body)) {
+    throw new Error("expected a JSON object");
+  }
+  const { value, use, ...others } = body;
+  const [other] = Object.keys(others);
+  if (other !== undefined) {
+    throw new Error(`${other} is not part of a secret; its repository goes in ?repo=owner/name`);
+  }
+  const change: SecretChange = { name };
+  if (repo !== undefined) {
+    change.repo = repo;
+  }
+  if (value !== undefined) {
+    if (typeof value !== "string" || value === "" || value.includes("\0")) {
+      throw new Error("value must be text");
+    }
+    change.value = value;
+  }
+  if (use !== undefined) {
+    change.use = parseSecretUse(use);
+  }
+  return change;
+}
+
+function base64(text: string): string {
+  return btoa(String.fromCodePoint(...new TextEncoder().encode(text)));
+}
+
+function headerOf(name: string, header: SecretHeader, value: string): RequestHeader {
+  if ("basicUser" in header) {
+    const login = base64(`${header.basicUser}:${value}`);
+    return { name: "authorization", value: `Basic ${login}`, secret: name };
+  }
+  const colon = header.header.indexOf(":");
+  return {
+    name: header.header.slice(0, colon).trim().toLowerCase(),
+    value: header.header
+      .slice(colon + 1)
+      .trim()
+      .replaceAll(SLOT, () => value),
+    secret: name,
+  };
+}
+
+/** Throws unless `value` can be sent the way `use` says. */
+function checkSecret(name: string, use: SecretUse, value: string): void {
+  if (use.kind === "env") {
+    return;
+  }
+  const header = headerOf(name, use, value);
+  try {
+    new Headers().set(header.name, header.value);
+  } catch {
+    throw new Error("this value or header can't be sent as an HTTP header");
+  }
+}
+
+function isAt({ host, pathPrefix }: Place, url: { host: string; path: string }): boolean {
+  return (
+    matchDomainPattern(url.host, host) &&
+    (pathPrefix === "/" || isUnderPrefix(url.path, pathPrefix))
+  );
+}
+
+/** The headers a request gets. Of two secrets in the same header, the one set for a closer address counts. */
+export function secretHeaders(
+  secrets: ReadonlyArray<SecretSummary & { value: string }>,
+  url: { host: string; path: string },
+): Array<RequestHeader> {
+  const found = secrets.flatMap(({ name, repo, use, value }) =>
+    use.kind === "env"
+      ? []
+      : use.hosts
+          .map(placeOf)
+          .filter((place) => isAt(place, url))
+          .map(({ host, pathPrefix }) => ({
+            header: headerOf(name, use, value),
+            fit: [host.startsWith("*.") ? 0 : 1, pathPrefix.length, repo === undefined ? 0 : 1],
+          })),
+  );
+  const closestLast = found.toSorted(
+    (a, b) => a.fit.map((part, i) => part - (b.fit[i] ?? 0)).find((by) => by !== 0) ?? 0,
+  );
+  return [...new Map(closestLast.map(({ header }) => [header.name, header])).values()];
+}
+
+/** The hosts whose requests get a secret. */
+export function secretHosts(secrets: ReadonlyArray<SecretSummary>): Array<string> {
+  return [
+    ...new Set(
+      secrets.flatMap(({ use }) =>
+        use.kind === "proxy" ? use.hosts.map((address) => placeOf(address).host) : [],
+      ),
+    ),
+  ];
+}
+
+/** What bash reads to have the secrets in its environment. */
+export function secretExports(
+  secrets: ReadonlyArray<{ name: string; use: SecretUse; value: string }>,
+): string {
+  return secrets
+    .map(({ name, use, value }) => {
+      const shown = use.kind === "env" ? value : PLACEHOLDER;
+      return `export ${name}='${shown.replaceAll("'", String.raw`'\''`)}'\n`;
+    })
+    .join("");
+}
+
+/** How a secret is used, in words. */
+export function describeUse(use: SecretUse): string {
+  if (use.kind === "env") {
+    return "environment variable, readable by agents";
+  }
+  const header = "basicUser" in use ? `Authorization: Basic ${use.basicUser}:${SLOT}` : use.header;
+  return `added to HTTPS requests to ${use.hosts.join(", ")} as "${header}"`;
+}
+
+/** What an agent in a sandbox is told. */
+export function secretsText(
+  secrets: ReadonlyArray<SecretSummary>,
+  repo: string | undefined,
+): string {
+  const proxied = secrets.filter(({ use }) => use.kind === "proxy");
+  const plain = secrets.filter(({ use }) => use.kind === "env");
+  const list = (some: typeof secrets) =>
+    some.map(({ name, use }) =>
+      use.kind === "env" ? `- $${name}` : `- ${name}: ${describeUse(use)}`,
+    );
+  const where = repo === undefined ? "" : ` --repo ${repo}`;
+  return [
+    ...(secrets.length === 0 ? ["Your owner has set no secrets for your work here."] : []),
+    ...(proxied.length === 0
+      ? []
+      : [
+          `Secrets you can use but not read. The platform adds each outside your sandbox, so make the request from bash or a program, without a key; a variable of the same name holds a placeholder for tools that insist on one. Requests by pages in Chrome don't get them.`,
+          ...list(proxied),
+        ]),
+    ...(plain.length === 0
+      ? []
+      : [
+          `Secrets in your environment. These are the real values: what you print, commit or send shows them.`,
+          ...list(plain),
+        ]),
+    `When the task needs a credential you don't have, say which. Your owner sets it on their computer, with no need to paste it here: \`cloud-agents secrets set NAME --host api.example.com${where}\`, or with \`--env\` instead of \`--host\` for a tool that must hold the value. You have it from your next step on.`,
+  ].join("\n");
+}
+
+/** Throws what to tell whoever asked. */
+export function changedSecret(
+  change: SecretChange,
+  existing: SecretSetting | undefined,
+): SecretSetting {
+  const use = change.use ?? existing?.use;
+  const value = change.value ?? existing?.value;
+  if (use === undefined) {
+    throw new Error(`${change.name} is new: say how agents use it, with --host or --env`);
+  }
+  if (value === undefined) {
+    throw new Error(`${change.name} is new and needs a value`);
+  }
+  try {
+    checkSecret(change.name, use, value);
+  } catch (error) {
+    throw new Error(`${change.name}: ${formatError(error)}`, { cause: error });
+  }
+  return { use, value };
+}

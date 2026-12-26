@@ -92,5 +92,8 @@ describe("job settings", () => {
     expect(isUnderPrefix("/bucket-2/key", "/bucket/")).toBe(false);
     expect(isUnderPrefix("/bucket/../other/key", "/bucket/")).toBe(false);
     expect(isUnderPrefix("/bucket/%2e%2e/other/key", "/bucket/")).toBe(false);
+    expect(isUnderPrefix("/bucket/..%2fother/key", "/bucket/")).toBe(false);
+    expect(isUnderPrefix("/bucket/%252e%252e%252fother/key", "/bucket/")).toBe(false);
+    expect(isUnderPrefix("/bucket/caf%C3%A9%20menu.v1.txt", "/bucket/")).toBe(true);
   });
 });

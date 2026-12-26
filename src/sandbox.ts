@@ -46,6 +46,32 @@ const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
 /** Hosts whose HTTPS the Worker intercepts to inject credentials without exposing tokens inside the sandbox. */
 export const CREDENTIAL_HOSTS: ReadonlyArray<string> = ["github.com", "api.github.com"];
 
+/** Egress answers this name itself, with what a sandbox has in its environment. */
+export const ENVIRONMENT_HOST = "environment.cloud-agents.internal";
+
+/** Bash reads this file when it starts: what the project's scripts installed, then the owner's secrets. */
+const ENVIRONMENT = "/run/agent-environment";
+const SECRETS = "/run/agent-secrets";
+/** Once for a command and all it starts, so that `NAME=other command` holds. */
+const USE_SECRETS = `[ -n "\${AGENT_SECRETS:-}" ] || [ ! -f ${SECRETS} ] || { export AGENT_SECRETS=1; . ${SECRETS}; }`;
+/**
+ * /run is in memory, so the secrets are in no snapshot or backup. When loading fails none are left, as an old one may
+ * have been changed or deleted.
+ */
+const LOAD_ENVIRONMENT = `
+umask 077
+cat > ${ENVIRONMENT} <<'EOF'
+[ ! -f ${PROJECT_ENV} ] || . ${PROJECT_ENV}
+${USE_SECRETS}
+EOF
+if curl -fsS --retry 3 --cacert ${CA} -o ${SECRETS}.new https://${ENVIRONMENT_HOST}/; then
+  mv ${SECRETS}.new ${SECRETS}
+else
+  code=$?
+  rm -f ${SECRETS} ${SECRETS}.new
+  exit $code
+fi`;
+
 /** The knowledge base snapshot every new sandbox loads. */
 export { KB_OBJECT };
 
@@ -113,6 +139,7 @@ function writeShell(folder: string): string {
     ". /etc/bash.bashrc",
     String.raw`PS1='\[\e[1;34m\]${directory}\[\e[0m\]\$ '`,
     "[ ! -f ~/.bashrc ] || . ~/.bashrc",
+    USE_SECRETS,
     "EOF",
     `printf '#!/bin/sh\\nexec bash --rcfile /run/terminal.bashrc\\n' > ${SHELL_PATH} && chmod +x ${SHELL_PATH}`,
   ].join("\n");
@@ -131,8 +158,7 @@ const SHELL_ENV = {
   XDG_RUNTIME_DIR: "/run/desktop/xdg",
   WAYLAND_DISPLAY: "wayland-0",
   DISPLAY: ":0",
-  // Bash reads this file before each command, if it is there.
-  BASH_ENV: PROJECT_ENV,
+  BASH_ENV: ENVIRONMENT,
 };
 
 /** The port of the gateway that container/desktop/desktop starts. */
@@ -210,6 +236,11 @@ export class Sandbox {
   readonly #restored: (problem: string | undefined) => Promise<void>;
   readonly #project: ProjectOptions;
   #isPrepared = false;
+  /** Tells apart the sets of secrets the agent may have; "" is none, undefined not known yet. */
+  #secrets: string | undefined;
+  /** What the running machine has loaded, if it could be. */
+  #environment: { version: string | undefined } | undefined;
+  #loading: Promise<void> | undefined;
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
   #epoch = 0;
@@ -856,6 +887,7 @@ export class Sandbox {
         if (hasLostWork) {
           this.#tellAgent(replacedNotice(saved, restoredFromSnapshot));
         }
+        await this.#loadEnvironment();
         await this.#startProject();
         void this.#loadKb().catch(() => {});
         if (!isForScript) {
@@ -874,6 +906,10 @@ export class Sandbox {
     if (epoch !== this.#epoch) {
       throw new Error("Sandbox was stopped while starting");
     }
+    // A container outlives its object, so one from before a deploy may not have it yet.
+    if (this.#environment === undefined) {
+      await this.#loadEnvironment();
+    }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
   }
 
@@ -882,21 +918,52 @@ export class Sandbox {
     await this.#start(this.#epoch);
   }
 
+  /** Has the machine load the agent's secrets before its next command, if they changed. */
+  useSecrets(version: string): void {
+    this.#secrets = version;
+  }
+
+  /** One at a time, as tools that run side by side all ask for it. */
+  #loadEnvironment(): Promise<void> {
+    this.#loading ??= this.#fetchEnvironment().finally(() => {
+      this.#loading = undefined;
+    });
+    return this.#loading;
+  }
+
+  async #fetchEnvironment(): Promise<void> {
+    const version = this.#secrets;
+    const hadSecrets = this.#environment?.version;
+    this.#environment = undefined;
+    const proc = await this.#container.exec(["sh", "-c", LOAD_ENVIRONMENT]);
+    const { stderr, exitCode } = await proc.output();
+    if (exitCode === 0) {
+      this.#environment = { version };
+    } else if (version || hadSecrets) {
+      const reason = new TextDecoder().decode(stderr).trim().split("\n").at(-1);
+      this.#tellAgent(
+        `Loading the secrets for your environment failed, so commands have none of them until it works. It is tried again before each command. ${reason}`,
+      );
+    }
+  }
+
   /** Resolves once the machine is up with its files, and its project set up or that failed. */
   async ready(): Promise<void> {
-    if (this.#isPrepared && this.#container.running && !this.#restoring.get()) {
-      return;
-    }
-    this.#waiting++;
-    try {
-      await this.#start(this.#epoch);
-      if (this.#project.get() !== undefined) {
-        this.#project.prepared(await this.#read(AWAIT_PROJECT));
+    if (!this.#isPrepared || !this.#container.running || this.#restoring.get()) {
+      this.#waiting++;
+      try {
+        await this.#start(this.#epoch);
+        if (this.#project.get() !== undefined) {
+          this.#project.prepared(await this.#read(AWAIT_PROJECT));
+        }
+        this.#isPrepared = true;
+      } finally {
+        this.#waiting--;
+        this.#touch();
       }
-      this.#isPrepared = true;
-    } finally {
-      this.#waiting--;
-      this.#touch();
+    }
+    if (this.#environment === undefined || this.#environment.version !== this.#secrets) {
+      await this.#loadEnvironment();
     }
   }
 

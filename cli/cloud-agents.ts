@@ -9,6 +9,7 @@ import type { JsonValue } from "../src/parse.ts";
 import { formatFleetTree } from "../src/protocol.ts";
 import type { AgentRecord, AgentRunState } from "../src/protocol.ts";
 import { runOutboundRunner } from "./runner.ts";
+import { readSecretValue } from "./secrets.ts";
 import { runShell } from "./shell.ts";
 
 const CONFIG_DIR = join(homedir(), ".config", "cloud-agents");
@@ -59,6 +60,18 @@ const USAGE = `cloud-agents <command>
                                 (default ~/.config/cloud-agents/auth.json, from \`pi-ai login\`)
   creds github                  Upload the GitHub token from \`gh auth token\`
   creds rm <provider>           Delete a stored provider credential
+  secrets [--repo owner/name]   List your secrets, never their values (--repo: those its agents get)
+  secrets set <NAME> [--repo owner/name] --host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>]
+                                Agents can use it but not read it: it is added to their HTTPS requests to these
+                                hosts, outside the sandbox (default header "Authorization: Bearer {secret}")
+  secrets set <NAME> [--repo owner/name] --env
+                                WARNING: agents get the value itself, in the sandbox's environment. They, and all
+                                they run, can read it and leak it. Prefer --host; use this only for a tool that
+                                must hold the value
+                                Both: without --repo it is for every agent. The value is asked for, piped in
+                                or printed by --value-cmd "<command>". Set again to change the value or the use
+  secrets rm <NAME> [--repo owner/name]
+                                Delete a secret
   instructions                  Show what new agents are told besides their task
   instructions push <file>      Store your own part, such as an AGENTS.md (an empty file removes it)
   connectors                    List connectors, their state and tool counts
@@ -252,6 +265,9 @@ async function main(argv: Array<string>): Promise<void> {
       }
       return;
     }
+    case "secrets":
+      await secretsCommand(rest);
+      return;
     case "instructions": {
       if (rest[0] === "push") {
         await api("PUT", "/instructions", { text: readFileSync(need(rest[1]), "utf8") });
@@ -713,6 +729,68 @@ async function main(argv: Array<string>): Promise<void> {
   }
 }
 
+async function secretsCommand(args: Array<string>): Promise<void> {
+  const repo = option(args, "--repo");
+  const command = option(args, "--value-cmd");
+  const hosts = repeatedOption(args, "--host");
+  const header = option(args, "--header");
+  const basicUser = option(args, "--basic");
+  const isEnv = flag(args, "--env");
+  if (repo?.trim() === "") {
+    throw new Error("--repo is empty. Leave it out for a secret every agent gets.");
+  }
+  const [action, name] = args;
+  const query = repo === undefined ? "" : `?repo=${encodeURIComponent(repo)}`;
+  if (action === undefined) {
+    const secrets = await apiArray("GET", `/secrets${query}`);
+    if (secrets.length === 0) {
+      console.log("No secrets.");
+    }
+    for (const secret of secrets) {
+      console.log(describeSecret(secret));
+    }
+    return;
+  }
+  if (action === "rm") {
+    if (args.length > 2) {
+      throw new Error("usage: cloud-agents secrets rm <NAME> [--repo owner/name]");
+    }
+    await api("DELETE", `/secrets/${encodeURIComponent(need(name))}${query}`);
+    console.log(`Deleted ${name}`);
+    return;
+  }
+  const isProxy = hosts.length > 0;
+  if (
+    action !== "set" ||
+    name === undefined ||
+    args.length > 2 ||
+    (isEnv && isProxy) ||
+    (!isProxy && (header !== undefined || basicUser !== undefined))
+  ) {
+    throw new Error(
+      'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env) [--value-cmd "<command>"]',
+    );
+  }
+  const secret = await apiObject("PUT", `/secrets/${encodeURIComponent(name)}${query}`, {
+    value: await readSecretValue(name, command),
+    use: isEnv
+      ? { kind: "env" }
+      : isProxy
+        ? { kind: "proxy", hosts, header, basicUser }
+        : undefined,
+  });
+  console.log(`Saved\t${describeSecret(secret)}`);
+}
+
+function describeSecret(secret: JsonObject): string {
+  return [
+    String(secret["name"]),
+    String(secret["repo"] ?? "every agent"),
+    String(secret["how"]),
+    minuteOf(secret["updatedAt"]),
+  ].join("\t");
+}
+
 async function jobsCommand(args: Array<string>): Promise<void> {
   const [action, target, runId] = args;
   if (action === undefined) {
@@ -896,6 +974,9 @@ function option(args: Array<string>, name: string): string | undefined {
     return undefined;
   }
   const value = args[index + 1];
+  if (value === undefined) {
+    throw new Error(`${name} needs a value`);
+  }
   args.splice(index, 2);
   return value;
 }

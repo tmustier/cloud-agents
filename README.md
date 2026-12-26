@@ -9,6 +9,7 @@ Durable Pi agents on Cloudflare. Start as many as you like from the command line
 - **Images are kept outside the transcript** (`src/images.ts`). A Durable Object has 128 MB of memory, so each image an agent reads is stored unchanged in its SQLite and streamed into model requests. When a request has no room for them all, the oldest are replaced by a note, and the agent can reopen one with `view_image`. See the [root cause analysis](docs/image-memory-rca.md) for why.
 - **Credentials live in one place.** `Control` (`src/control.ts`) is a single Durable Object holding the owner's provider credentials and the list of agents. Agents ask it for a credential when they call a model. Anthropic OAuth tokens are refreshed there, one at a time, so concurrent agents never spend the same refresh token twice.
 - **GitHub, egress logging and domain allowlists without tokens in the sandbox.** Every outbound HTTP and HTTPS request from a sandbox is intercepted by the stateless `Egress` entrypoint (`src/egress.ts`), logged to Workers Observability and Control SQLite (`egress_logs`, queryable via `cloud-agents egress`), and checked against an optional per-agent `allowedDomains` policy (`--allow-domain` / `--no-internet`, enforced with `enableInternet: false` so raw sockets are also blocked). For `github.com` and `api.github.com` over HTTPS, `Egress` adds the owner's GitHub token so `git` and `gh` work without the token ever entering the sandbox.
+- **A project's secrets** (`src/secrets.ts`, `src/secret-store.ts`). `Control` keeps them, per repository or for every agent. `Egress` adds a proxy secret to an agent's requests for the hosts it is named for, and hands a sandbox its environment secrets. See [Secrets](#secrets).
 - **Swappable outbound Mac/Rex runner backend** (`src/runner.ts`, `src/runner-env.ts`, `cli/runner.ts`). Each user can pair local machines (`cloud-agents runners add mac --save && cloud-agents runner start mac`). The runner daemon opens a single outbound WebSocket to an isolated `Runner` Durable Object (`<owner>:<runnerId>`) using WebSocket Hibernation and epoch fencing, and multiplexes `pi-env serve` sessions over it. Starting an agent with `--target runner:mac` swaps its `ExecutionEnv` from a Linux container to the paired Mac (including local files and `rex`), with zero inbound ports.
 - **Multi-user auth and per-owner Control isolation** (`src/directory.ts`, `src/auth.ts`, `src/control.ts`). A lightweight `Directory` DO stores users, SHA-256 hashed bearer tokens, runner tokens, Slack user/thread routing, and short-lived OAuth callback state routing. Every user gets their own isolated `Control` DO (the primary owner stays on `"control"` for zero-downtime compatibility; additional users get `"owner:<id>"`), isolating credentials, OAuth grants, agents, approvals, files, runners and egress logs.
 - **Connectors over MCP** (`src/connectors.ts`, `src/connector-policy.ts`, `src/egress.ts`). Control owns OAuth sign-in callbacks, token storage, explicit OAuth 2.1 refresh (rediscovering AS metadata and deduplicating concurrent refreshes against rotating refresh tokens), and tool catalog discovery for Linear, Notion, Granola, Monaco and Superhuman. Each agent connects lazily to MCP servers through the stateless `Egress` entrypoint, which injects the bearer or OAuth token only for the connector's exact origin so credentials never enter the agent and tool calls do not bottleneck on Control. Tools are deferred, so an agent loads only the ones it needs with `tool_search`. Agents can read and make changes in Linear, Notion and Granola without asking. Monaco is read-only. Superhuman can read and draft freely; sending and anything else that reaches other people waits for approval; account administration is not offered.
@@ -97,6 +98,28 @@ node ~/projects/cloud-agents/cli/cloud-agents.ts creds push anthropic
 node ~/projects/cloud-agents/cli/cloud-agents.ts creds github    # from `gh auth token`
 node ~/projects/cloud-agents/cli/cloud-agents.ts creds           # lists providers, never secrets
 ```
+
+## Secrets
+
+A repository is a project: an agent that runs in one, started with `--repo owner/name`, gets that repository's secrets. A secret set without `--repo` is for every agent. When both have the same name, the project's counts.
+
+Projects keep secrets tidy; they are not a wall between agents. Every agent acts for you in all your repositories, and any agent can start a child in any of them, which then gets that repository's secrets. A child started without a repository gets only the ones for every agent.
+
+```sh
+cloud-agents secrets set STRIPE_KEY --repo me/shop --host api.stripe.com            # asks for the value
+cloud-agents secrets set DATADOG_KEY --host api.datadoghq.eu/api/v2 --header DD-API-KEY
+cloud-agents secrets set GITLAB_TOKEN --host gitlab.com --basic oauth2              # git over HTTPS
+cloud-agents secrets set SIGNING_KEY --repo me/shop --env --value-cmd "security find-generic-password -s signing -w"
+cloud-agents secrets                                                                 # never shows values
+cloud-agents secrets rm STRIPE_KEY --repo me/shop
+```
+
+- **With `--host`, an agent can use the secret but not read it.** Prefer this kind. `Egress` adds it outside the sandbox to HTTPS requests to these hosts, on the usual port, and only below the path if you give one. A path that servers could read in two ways, such as one with an encoded slash, doesn't count as below it. In the sandbox a variable of the same name holds a placeholder, so tools that insist on a key work. `*.example.com` covers every subdomain. Name only hosts you trust with the value: a service that echoes request headers shows it to the agent. Web pages in the agent's Chrome don't get it. One named for `github.com` or `api.github.com` takes the place of your own GitHub login there.
+- **With `--env`, you trust every agent that gets it with the value itself.** Agents and everything they run, `.agents/setup` included, can read it, print it and send it anywhere, and what they print stays in the transcript. Prefer `--host`. Use this only for tools that must hold the value, such as one that signs requests or opens a database connection. It is kept in memory in the sandbox, not in backups or snapshots, unless a script writes it to a file. Values are not hidden from transcripts.
+
+Setting a secret again changes only what you give: the value (leave the prompt empty to keep it) or the use. Running agents get changes without a restart: proxy secrets within seconds, environment secrets from their next step, except in programs that are already running. If the environment secrets can't be loaded, the agent has none until they can, rather than old ones. Agents are told the names and uses, never the values, and ask you to set what they lack. Agents on a runner get no secrets; scheduled jobs have their own `credentials`. Secrets belong to the repository's name, so set them again after renaming it.
+
+The rest of what Amp keeps in project settings lives in the repository: `.agents/setup` and `.agents/resume` prepare the machine, and `AGENTS.md` says how to ship. An agent starts at GitHub's default branch, or at the one in `--repo owner/name@branch`.
 
 ## Multi-user & paired runners
 
@@ -198,7 +221,7 @@ Buttons above the message box offer the likely replies, **Ship** and **Review**.
 `node scripts/preview-page.mjs [port]` builds the page and serves it with invented agents, without Docker or Cloudflare.
 Open the address it prints; its data is at the top of the script, and a call it has no answer for says so on the page.
 
-Put it on your own domain behind a [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) application, then set `CLOUD_AGENTS_DOMAIN`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ACCESS_EMAILS` in `.env` and deploy. The Worker checks the token Access signed on every request. Everyone in `ACCESS_EMAILS` acts as `OWNER`, but only on agents: that login cannot reach users, tokens, credentials, connectors or terminals. Without these settings nobody can sign in to the page.
+Put it on your own domain behind a [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) application, then set `CLOUD_AGENTS_DOMAIN`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ACCESS_EMAILS` in `.env` and deploy. The Worker checks the token Access signed on every request. Everyone in `ACCESS_EMAILS` acts as `OWNER`, but only on agents: that login cannot reach users, tokens, credentials, connectors or terminals. Of secrets it sees the names and uses, and cannot set them. Without these settings nobody can sign in to the page.
 
 `marked-cjk-friendly` is held at 0.1.3 because 0.1.4 breaks bold and italics in `@earendil-works/elanor-markdown` 0.3.0.
 

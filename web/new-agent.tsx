@@ -39,6 +39,22 @@ export function NewAgent({
       () => setRepositories([]),
     );
   }, []);
+  const [secrets, setSecrets] = useState<Array<string>>([]);
+  useEffect(() => {
+    let isLatest = true;
+    const show = (names: Array<string>) => {
+      if (isLatest) {
+        setSecrets(names);
+      }
+    };
+    api.secrets(repo).then(
+      (found) => show(found.map(({ name }) => name)),
+      () => show([]),
+    );
+    return () => {
+      isLatest = false;
+    };
+  }, [repo]);
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   return (
@@ -59,6 +75,7 @@ export function NewAgent({
         <p className="quiet">
           It gets its own Linux machine and keeps working after you close this page.
         </p>
+        {secrets.length > 0 && <p className="quiet">Secrets: {secrets.join(", ")}</p>}
       </div>
       <MessageBox
         draft="new"

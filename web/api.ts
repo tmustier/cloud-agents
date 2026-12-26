@@ -1,6 +1,7 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { AgentChanges } from "../src/changes.ts";
 import type { AgentRecord, ModelOption, RepositoryOption } from "../src/protocol.ts";
+import type { SecretSummary } from "../src/secrets.ts";
 import type { TimelineEntry, TimelineFile, TimelinePage } from "../src/timeline.ts";
 
 /** Cloudflare Access wants the person to sign in again. */
@@ -102,6 +103,9 @@ export const api = {
   ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
   models: () => read<Models>("/models"),
   repositories: () => read<Array<RepositoryOption>>("/repositories"),
+  /** What an agent in `repo` gets, or one in none. */
+  secrets: (repo: string | null) =>
+    read<Array<SecretSummary>>(`/secrets?repo=${encodeURIComponent(repo ?? "none")}`),
   settings: (id: string, of: { model?: string; thinking?: string }) =>
     change(`/agents/${id}/settings`, of),
   rename: (id: string, name: string) => change(`/agents/${id}/name`, { name }),
