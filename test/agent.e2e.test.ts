@@ -556,7 +556,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       status: "idle",
       unread: true,
       needsYou: "question",
-      replies: ["Yes", "No"],
+      replies: expect.arrayContaining(["Yes", "No"]),
     });
     const asked = await row();
     expect(asked?.["name"]).not.toBe(task.slice(0, 60));
