@@ -65,7 +65,7 @@ export function hold(agents: readonly AgentRow[], id: string): Held | undefined 
 }
 
 function placeOf(node: AgentNode, held?: Held): number {
-	const mark = markOf(node);
+	const mark = signOf(node);
 	const found = PLACES.findIndex((marks) => marks.includes(mark));
 	const place = found === -1 ? PLACES.length : found;
 	return held?.id === node.agent.id ? Math.min(place, held.place) : place;
@@ -77,13 +77,13 @@ function isResting(node: AgentNode, now: number): boolean {
 	const family = familyOf(node);
 	const lastSeen = Math.max(lastActive(node), ...family.map((agent) => agent.seenAt ?? 0));
 	const isQuiet = now - lastSeen > QUIET_MS;
-	const mark = markOf(node);
+	const mark = signOf(node);
 	return mark === "done" || (isQuiet && (mark === "none" || (mark === "needsYou" && !waitsForApproval(node))));
 }
 
 const waitsForApproval = (node: AgentNode) => familyOf(node).some(({ needsYou }) => needsYou === "approval");
 
-export function markOf(node: AgentNode): Mark {
+export function signOf(node: AgentNode): Mark {
 	const family = familyOf(node);
 	if (family.some(({ needsYou }) => needsYou === "question" || needsYou === "approval")) return "needsYou";
 	if (family.some(({ needsYou }) => needsYou === "failure")) return "failed";

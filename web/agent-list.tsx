@@ -3,7 +3,7 @@ import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-m
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { groupsOf, hold, markOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
+import { groupsOf, hold, repositoryNames, signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentGroup, Held, Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -407,11 +407,11 @@ function Resting({
   selected: string | undefined;
   refresh: () => Promise<void>;
 }) {
-  const key = `resting:${id}`;
+  const key = `resting/${markOf(id)}`;
   const [isOpen, setOpen] = useState(() => localStorage.getItem(key) === "open");
   const shows = isOpen || nodes.flatMap(familyOf).some((agent) => agent.id === selected);
   const { pending, problem, run } = useAction();
-  const done = nodes.filter((node) => markOf(node) === "done");
+  const done = nodes.filter((node) => signOf(node) === "done");
   const archiveDone = async () => {
     for (const { agent } of done) {
       await api.archive(agent.id);
@@ -476,7 +476,7 @@ function MarkSign({ mark }: { mark: Mark }) {
 
 /** The marks among `nodes` that a folded group would otherwise hide. */
 function Marks({ nodes }: { nodes: ReadonlyArray<AgentNode> }) {
-  const marks = new Set(nodes.map(markOf));
+  const marks = new Set(nodes.map(signOf));
   return (["needsYou", "failed", "working", "unread"] as const).flatMap((mark) =>
     marks.has(mark) ? [<MarkSign key={mark} mark={mark} />] : [],
   );
@@ -702,7 +702,7 @@ function Row({ node }: { node: AgentNode }) {
   ].filter((part) => part !== undefined);
   return (
     <>
-      <MarkSign mark={markOf(node)} />
+      <MarkSign mark={signOf(node)} />
       <span className="name" data-unread={agent.unread}>
         {agent.name}
       </span>
