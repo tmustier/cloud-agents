@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+## [0.21.0]
+
+### Added
+
+- Agents in Pi's own sessions list the cloud agents with what each needs from you, start one on a task, message it,
+  wait for its answer and stop it (`tmustier__cloud__connection`). None of their tools decides an approval.
+- Other plugins get the same through `tmustier-cloud/contract`: `start`, `send`, `wait`, `abort`, `stop`, `seen` and
+  `list` beside the lists, and in each agent's row what it needs from you, the likely replies, whether it is unread,
+  and its repository. [docs/extending.md](docs/extending.md) says how to build on it, with an example that puts
+  "Needs you" atop the coding rail.
+- `tmustier-cloud/contract.web`, with the Desktop pane's token.
+
 ## [0.20.0]
 
 ### Changed

@@ -17,10 +17,10 @@ import {
 const RFC = {
   text: "When I grow up, I want to be a watermelon",
   ours: "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
-  ourSecret: "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw",
+  ourScalar: "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw",
   theirs: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
   salt: "DGv6ra1nlYgDCS1FRnbzlw",
-  auth: "BTBZMqHH6r4Tts7J_aSIgg",
+  shared: "BTBZMqHH6r4Tts7J_aSIgg",
   header:
     "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
   cipher: "8pfeW0KbunFT06SuDKoJH9Ql87S1QUrdirN6GcG7sFz1y1sqLgVi1VhjVkHsUoEsbI_0LpXMuGvnzQ",
@@ -31,7 +31,7 @@ const bytes = (text: string) => fromBase64Url(text) ?? new Uint8Array();
 const device = {
   endpoint: "https://fcm.googleapis.com/fcm/send/abc",
   p256dh: RFC.theirs,
-  auth: RFC.auth,
+  auth: RFC.shared,
 };
 
 describe("a push message", () => {
@@ -46,7 +46,7 @@ describe("a push message", () => {
     const curve = { name: "ECDH", namedCurve: "P-256" };
     const keys = {
       publicKey: await crypto.subtle.importKey("jwk", jwk, curve, true, []),
-      privateKey: await crypto.subtle.importKey("jwk", { ...jwk, d: RFC.ourSecret }, curve, true, [
+      privateKey: await crypto.subtle.importKey("jwk", { ...jwk, d: RFC.ourScalar }, curve, true, [
         "deriveBits",
       ]),
     };
@@ -108,7 +108,7 @@ describe("a browser's subscription", () => {
     ]) {
       expect(parsePushDevice({ ...device, endpoint })).toBeUndefined();
     }
-    expect(parsePushDevice({ ...device, p256dh: RFC.auth })).toBeUndefined();
+    expect(parsePushDevice({ ...device, p256dh: RFC.shared })).toBeUndefined();
     expect(parsePushDevice({ ...device, auth: "c2hvcnQ" })).toBeUndefined();
     expect(parsePushDevice({ endpoint: device.endpoint })).toBeUndefined();
   });

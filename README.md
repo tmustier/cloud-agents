@@ -356,6 +356,8 @@ Put it on your own domain behind a [Cloudflare Access](https://developers.cloudf
 
 `clients/pi-roam` is a [Pi Roam](https://pi.dev) plugin that starts agents from Pi's own start screen and shows each one as a Pi session, on this Mac or a phone. It has its own dependencies and checks; see its [README](clients/pi-roam/README.md).
 
+Pi's own agents and other plugins can use it too: agents in Pi's sessions get tools that list, start, message and stop cloud agents, and a plugin of your own draws them wherever Pi has room, from the plugin's contract. [Building on Cloud agents](clients/pi-roam/docs/extending.md) says how, for people and for the agents Pi asks to do it.
+
 The phone page follows `GET /agents/:id/stream`: server-sent events that start with a snapshot of the newest entries and then send each change. `GET /agents/:id/entries?through=N` pages back through older entries, and `GET /agents/:id/entries/:entryId` returns one entry without shortened tool text. The event types are in `src/timeline.ts`, which the plugin, whose message rows the page shares, keeps a copy of because Pi Roam plugins cannot import files outside their folder. `npm run check:clients` fails when the two differ.
 
 ### Pi sessions
@@ -366,7 +368,7 @@ A session can also show an agent started elsewhere: `GET /sessions/:id/connect?a
 
 `GET /agents/:id/machine?token=<32 hex characters>` (WebSocket), or `/sessions/:id/machine` for a session whose agent may not exist yet, wakes the agent's sandbox and connects to a `pi-env` server in it, which Pi's Files, Changes and Terminals views use. `src/machine.ts` relays it. The session works in `/cloud/scratch/<session id>`, and `/workspace` links there.
 
-This runs parts of Pi Roam that it does not export: `vite.config.ts` resolves `pi-roam-plugins/*` to the source files in the `@earendil-works/pi-roam` package, which is why its version is exact. Test a session after changing it.
+This runs parts of Pi Roam that it does not export: `vite.config.ts` resolves `pi-roam-plugins/*` to the source files in the `@earendil-works/pi-roam` package, which is why its version is exact. Test a session after changing it: `npm run dev:pi` gives one without a deploy, and `npm run test:offline` checks that the Worker answers Pi at all.
 
 ## Settings
 
@@ -442,6 +444,8 @@ New code must read what the previous release stored: don't rename or remove a st
 - **Any other host** is refused.
 
 Its data is in `.cloudflare/offline`. Agents have no sandbox there and are told so; an agent on a runner works on your machine. Only the development server has this mode: a build refuses it.
+
+`npm run dev:pi` also starts a Pi with the plugin in `clients/pi-roam`, signed in to that Worker, to try the plugin without your own Pi or the real agents. A cloud agent can run it in its sandbox and look at the page in its Chrome. It prints the address to open and two things to press the first time: the connection's **Use the cloud-agents CLI's sign-in**, and an Anthropic model provider with any text as its key, since Pi lists the models while the Worker's stand-in answers. Then sessions started on **Cloud** run in the Worker here, with their chat, approvals, watches and schedules; Files, Changes, Terminals and Desktop need a sandbox, which this Worker has none of. Run it again to load a change to the plugin. The Pi's files are in the system's temporary folder (`PI_DIR` names another), outside the repository: Pi Roam refuses a plugin whose folder holds Pi Roam's own plugins, as the plugin's `node_modules` do, so the script runs a copy of them.
 
 For local containers, put `API_TOKEN=...` in `.dev.vars` and run `npx cf dev` with Docker running.
 
