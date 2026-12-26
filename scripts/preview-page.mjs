@@ -313,6 +313,9 @@ function answer(method, path, body) {
   if (kind === "repositories") {
     return [APP, SITE].map((repo) => ({ repo, private: false }));
   }
+  if (kind === "secrets") {
+    return [{ name: "NPM_TOKEN" }, { name: "SENTRY_TOKEN" }];
+  }
   if (kind !== "agents") {
     return undefined;
   }
