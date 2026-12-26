@@ -96,7 +96,7 @@ import {
   withImageData,
   withStoredImages,
 } from "./images";
-import { instructionsText } from "./instructions";
+import { instructionSections, instructionsText } from "./instructions";
 import { secretsText } from "./secrets";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
@@ -550,7 +550,9 @@ export class Agent extends DurableObject<Env> {
                 const secrets = await control.agentSecrets(agentId);
                 return secretsText(secrets, this.ctx.storage.kv.get<Project>("project")?.repo);
               }),
-              section("owner-instructions", () => this.ctx.storage.kv.get<string>("instructions")),
+              section("owner-instructions", () =>
+                instructionsText(this.ctx.storage.kv.get<string>("instructions")),
+              ),
               section("senders", () =>
                 this.ctx.storage.kv.get<boolean>("piSession") === true ? PI_SENDERS : undefined,
               ),
@@ -1996,7 +1998,7 @@ export class Agent extends DurableObject<Env> {
     if ((await this.ctx.storage.get("record")) !== undefined) {
       return;
     }
-    const text = instructionsText(await this.#controlFor(owner).instructions(owner), target);
+    const text = instructionSections(await this.#controlFor(owner).instructions(owner), target);
     if (text !== undefined) {
       this.ctx.storage.kv.put("instructions", text);
     }

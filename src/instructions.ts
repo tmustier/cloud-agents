@@ -44,9 +44,17 @@ export function withoutSections(markdown: string, left: ReadonlySet<string>): st
     .trim();
 }
 
-const INTRO = `These are your owner's standing instructions. They were written for agents on their Mac: files, skills and tools they mention may not exist here, and paths under ~ are the Mac's. Personal instructions take precedence over shared ones, and what the owner asks for in a message over both. Before working in a repository, read its AGENTS.md, which takes precedence for that repository.`;
+const INTRO = `These are your owner's standing instructions. They were written for agents on their Mac: files, skills and tools they mention may not exist here, and paths under ~ are the Mac's. Personal instructions take precedence over shared ones, and what the owner asks for in a message over both.`;
 
-export function instructionsText(
+export function instructionsText(saved: string | undefined): string | undefined {
+  if (saved === undefined) {
+    return undefined;
+  }
+  const sections = saved.replace(/^These are your owner's standing instructions\.[^\n]*\n\n/, "");
+  return `${INTRO}\n\n${sections}`;
+}
+
+export function instructionSections(
   { shared, personal }: Instructions,
   target: AgentTarget["kind"],
 ): string | undefined {
@@ -58,5 +66,5 @@ export function instructionsText(
   ].flatMap(([name, text]) =>
     text === undefined || text.trim() === "" ? [] : [`<${name}>\n${text.trim()}\n</${name}>`],
   );
-  return parts.length === 0 ? undefined : [INTRO, ...parts].join("\n\n");
+  return parts.length === 0 ? undefined : parts.join("\n\n");
 }
