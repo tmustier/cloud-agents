@@ -418,6 +418,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await sees()).toMatchObject([{ id, owner: "offline", sharing: "view", access: "view" }]);
     expect((await sees())[0]).not.toHaveProperty("unread");
     expect((await bob("GET", "/agents")).json).toEqual([]);
+    // A member who has stored no GitHub login has no repositories to start in, which is not the Worker failing.
+    expect(await bob("GET", "/repositories")).toMatchObject({ status: 200, json: [] });
     expect((await bob("GET", `/agents/${id}/transcript`)).json).toContainEqual({
       role: "user",
       text: "Count the sign-ups",

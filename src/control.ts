@@ -2189,8 +2189,10 @@ export class Control extends DurableObject<Env> {
     return this.#projectSnapshots.forget(repo);
   }
 
-  repositories(): Promise<Array<RepositoryOption>> {
-    return listRepositories(this.#gitHub());
+  /** None for an owner without a GitHub login, such as a member who has stored none: that is no failure of ours. */
+  async repositories(): Promise<Array<RepositoryOption>> {
+    const token = this.secret(this.#owner(), "github");
+    return token === undefined ? [] : listRepositories(askGitHub(token));
   }
 
   /** The sites are those of the owner of this deployment. */
