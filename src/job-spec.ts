@@ -192,7 +192,7 @@ export function chatgptAccount(accessToken: string): string | undefined {
 }
 
 /** Whether every server reads `path` as the same folders: a decoded slash, dot or percent sign could make it another. */
-function isUnambiguous(path: string): boolean {
+export function isUnambiguous(path: string): boolean {
   try {
     return path.split("/").every((part) => {
       const name = decodeURIComponent(part);
@@ -203,9 +203,9 @@ function isUnambiguous(path: string): boolean {
   }
 }
 
-/** Whether `path` is the folder `prefix` or lies under it. */
+/** Whether `path` is the folder `prefix` or lies under it. Everything is under the root, however servers read it. */
 export function isUnderPrefix(path: string, prefix: string): boolean {
-  return `${path}/`.startsWith(prefix) && isUnambiguous(path);
+  return prefix === "/" || (`${path}/`.startsWith(prefix) && isUnambiguous(path));
 }
 
 const LAST_RETRY = Date.parse("9999-12-31T23:59:59.999Z");

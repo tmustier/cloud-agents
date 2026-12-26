@@ -57,7 +57,7 @@ import {
 } from "./outcome";
 import type { Asked, Outcome } from "./outcome";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
-import { projectText } from "./project";
+import { projectText, repoRefusal } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
@@ -346,8 +346,15 @@ export class Agent extends DurableObject<Env> {
           ctx.storage.kv.delete("nextFolder");
         },
       },
+      secrets: async () => {
+        const secrets = await (await this.#control()).agentSecrets(this.#selfId());
+        return secrets.length === 0 ? "" : JSON.stringify(secrets);
+      },
       project: {
         get: () => ctx.storage.kv.get<Project>("project"),
+        checkedOut: async (isThere) => {
+          await (await this.#control()).setCheckedOut(this.#selfId(), isThere);
+        },
         prepared: (problem) => {
           if (problem === "") {
             ctx.storage.kv.delete("projectProblem");
@@ -430,7 +437,6 @@ export class Agent extends DurableObject<Env> {
                   return undefined;
                 }
                 const secrets = await control.agentSecrets(agentId);
-                this.sandbox.useSecrets(secrets.length === 0 ? "" : JSON.stringify(secrets));
                 return secretsText(secrets, this.ctx.storage.kv.get<Project>("project")?.repo);
               }),
               section("owner-instructions", () => this.ctx.storage.kv.get<string>("instructions")),
@@ -812,6 +818,10 @@ export class Agent extends DurableObject<Env> {
           }
           const first: FirstMessage = {};
           if (typeof args["repo"] === "string" && args["repo"].trim() !== "") {
+            const refusal = repoRefusal(resolvedTarget);
+            if (refusal !== undefined) {
+              return { output: [{ type: "text", text: refusal }], isError: true };
+            }
             const opened = await ctrl.openProject(args["repo"]);
             if ("error" in opened) {
               return { output: [{ type: "text", text: opened.error }], isError: true };

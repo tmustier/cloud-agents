@@ -3,12 +3,20 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { ENVIRONMENT_HOST, Sandbox } from "../src/sandbox";
+import type { Project } from "../src/project";
+import { Sandbox } from "../src/sandbox";
 import type { WorkspaceSnapshotRecord } from "../src/sandbox";
 
 const FOLDER = "workspaces/ada/agent";
 const FIRST = `${FOLDER}/workspace.tar.zst`;
 const SECOND = `${FOLDER}/workspace-2.tar.zst`;
+const LOADS = "-o /run/agent-secrets.new";
+const PROJECT: Project = {
+  repo: "me/shop",
+  branch: "main",
+  author: { name: "Me", login: "me", email: "me@example.com" },
+  skills: [],
+};
 const ROUTINE_MS = 10 * 60_000;
 
 /** Stands in for a platform object with only the parts used here. */
@@ -40,6 +48,13 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
     problems: new Array<string | undefined>(),
     environments: new Array<string>(),
     environmentFails: false,
+    environmentThrows: false,
+    versionFails: false,
+    secrets: "",
+    project: undefined as Project | undefined,
+    cloneProblem: "",
+    checkedOut: new Array<boolean>(),
+    commands: new Array<string>(),
   };
   const run = async (command: string, stdin: ReadableStream | undefined) => {
     if (command.includes("codes=")) {
@@ -51,6 +66,9 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
     }
     if (command.includes("-cnewer")) {
       return state.hasChanged ? "/workspace/a\n" : "";
+    }
+    if (command.endsWith("cat /run/project/cloned")) {
+      return state.cloneProblem;
     }
     if (command.startsWith("cat /run/sandbox-image")) {
       return "image";
@@ -77,12 +95,16 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
     },
     exec: async (args: Array<string>, options?: { stdin?: ReadableStream }) => {
       const command = args.at(-1) ?? "";
-      if (command.includes(ENVIRONMENT_HOST)) {
+      state.commands.push(command);
+      if (command.includes(LOADS)) {
+        if (state.environmentThrows) {
+          throw new Error("the machine is gone");
+        }
         state.environments.push(command);
       }
       const isFailing =
         (state.packFails && command.includes("codes=")) ||
-        (state.environmentFails && command.includes(ENVIRONMENT_HOST)) ||
+        (state.environmentFails && command.includes(LOADS)) ||
         (state.unpackFails && command.includes("tar -x -C /workspace"));
       const text =
         args[0] === "cat" ? state.files : await run(command, options?.stdin ?? undefined);
@@ -129,7 +151,17 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
     restored: async (problem) => void state.problems.push(problem),
     folder: () => "/workspace",
     nextFolder: { get: () => undefined, take: () => {} },
-    project: { get: () => undefined, prepared: () => {} },
+    project: {
+      get: () => state.project,
+      prepared: () => {},
+      checkedOut: async (isThere) => void state.checkedOut.push(isThere),
+    },
+    secrets: async () => {
+      if (state.versionFails) {
+        throw new Error("Control restarts");
+      }
+      return state.secrets;
+    },
   });
   return { sandbox, state, r2 };
 }
@@ -259,11 +291,11 @@ describe("the sandbox's environment", () => {
 
   it("is loaded with each machine, and again only when the secrets changed", async () => {
     const { sandbox, state } = setUp();
-    sandbox.useSecrets("");
+    state.secrets = "";
     await sandbox.ready();
     await sandbox.ready();
     expect(state.environments).toHaveLength(1);
-    sandbox.useSecrets("one");
+    state.secrets = "one";
     await sandbox.ready();
     await sandbox.ready();
     expect(state.environments).toHaveLength(2);
@@ -282,15 +314,15 @@ describe("the sandbox's environment", () => {
 
   it("is asked for again until it loads, and the agent told, also when the last secret was deleted", async () => {
     const { sandbox, state } = setUp();
-    sandbox.useSecrets("one");
+    state.secrets = "one";
     await sandbox.ready();
     for (const version of ["two", ""]) {
       state.environmentFails = false;
-      sandbox.useSecrets("one");
+      state.secrets = "one";
       await sandbox.ready();
       state.environmentFails = true;
       state.notices.length = 0;
-      sandbox.useSecrets(version);
+      state.secrets = version;
       const before = state.environments.length;
       await sandbox.ready();
       await sandbox.ready();
@@ -303,11 +335,69 @@ describe("the sandbox's environment", () => {
     }
   });
 
+  it("is as it is now for scripts, terminals, Pi and the desktop, without a model turn in between", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    const launches = [
+      () => sandbox.startScript("one", "true", 10),
+      () => sandbox.openDaemon("0".repeat(32)),
+      () => sandbox.startDesktop(),
+    ];
+    for (const [index, launch] of launches.entries()) {
+      const before = state.environments.length;
+      state.secrets = `rotated ${index}`;
+      await launch();
+      expect(state.environments).toHaveLength(before + 1);
+      expect(state.commands.at(-1)).not.toContain(LOADS);
+      await launch();
+      expect(state.environments).toHaveLength(before + 1);
+    }
+  });
+
+  it("is loaded again when Control can't say whether it changed", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.versionFails = true;
+    await sandbox.ready();
+    await sandbox.ready();
+    expect(state.environments).toHaveLength(3);
+  });
+
+  it("loses a project's secrets when its code is not there, until a machine has it", async () => {
+    const { sandbox, state } = setUp();
+    state.project = PROJECT;
+    state.cloneProblem = "cloning me/shop failed";
+    await sandbox.ready();
+    expect(state.checkedOut).toEqual([true, false]);
+    state.secrets = "only everyone's";
+    await sandbox.ready();
+    expect(state.environments).toHaveLength(2);
+
+    state.running = false;
+    state.cloneProblem = "";
+    await sandbox.ready();
+    await sandbox.ready();
+    expect(state.checkedOut).toEqual([true, false, true, true]);
+  });
+
+  it("does not keep the project from starting when loading it breaks off", async () => {
+    const { sandbox, state } = setUp();
+    state.project = PROJECT;
+    const starts = () => state.commands.filter((command) => command.includes("git clone")).length;
+    state.environmentThrows = true;
+    await expect(sandbox.ready()).rejects.toThrow("the machine is gone");
+    expect([state.running, starts()]).toEqual([true, 0]);
+    state.environmentThrows = false;
+    await sandbox.ready();
+    await sandbox.ready();
+    expect(starts()).toBe(1);
+  });
+
   it("is loaded once for tools that start side by side", async () => {
     const { sandbox, state } = setUp();
     await sandbox.ready();
     const before = state.environments.length;
-    sandbox.useSecrets("one");
+    state.secrets = "one";
     await Promise.all([sandbox.ready(), sandbox.ready(), sandbox.ready()]);
     expect(state.environments).toHaveLength(before + 1);
   });
@@ -346,9 +436,17 @@ describe("the sandbox's environment", () => {
     expect(run("echo $KEY")).toBe("real");
     expect(run("sh -c 'echo $KEY'; KEY=mine bash -c 'echo $KEY'")).toBe("real\nmine");
     expect(readFileSync(`${folder}/agent-environment`, "utf8")).not.toContain("real");
-    writeFileSync(join(folder, "down"), "");
-    expect(() => execFileSync("sh", ["-c", load], { env: { PATH } })).toThrow();
-    expect(run('echo "[${KEY:-}]"')).toBe("[]");
+    const lost = (why: string) => {
+      const file = join(folder, why);
+      writeFileSync(file, `#!/bin/sh\nexit 1\n`, { mode: 0o755 });
+      expect(() => execFileSync("sh", ["-c", load], { env: { PATH } })).toThrow();
+      rmSync(file);
+      expect(run('echo "[${KEY:-}]"')).toBe("[]");
+      execFileSync("sh", ["-c", load], { env: { PATH } });
+      expect(run("echo $KEY")).toBe("real");
+    };
+    lost("down");
+    lost("mv");
     rmSync(folder, { recursive: true });
   });
 });

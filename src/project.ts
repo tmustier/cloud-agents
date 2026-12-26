@@ -1,6 +1,7 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse";
 import type { RepositoryOption } from "./protocol";
+import { parseAgentTarget } from "./runner-protocol";
 
 /** The GitHub repository an agent starts in, as it was then. */
 export type Project = {
@@ -25,6 +26,13 @@ export function parseRepo(text: string): RepoRef | undefined {
     return undefined;
   }
   return branch === undefined ? { repo } : { repo, branch };
+}
+
+/** Why an agent with this target can't start in a repository, which is cloned into a sandbox. */
+export function repoRefusal(target: string | undefined): string | undefined {
+  return parseAgentTarget(target).kind === "runner"
+    ? "only an agent in a sandbox can start in a repository"
+    : undefined;
 }
 
 const API = "https://api.github.com";
@@ -127,12 +135,19 @@ const SET_UP = "/var/lib/project-set-up";
 const SETUP_MINUTES = 30;
 
 export const AWAIT_CODE = `while [ -d ${FOLDER} ] && [ ! -e ${FOLDER}/cloned ]; do sleep 0.2; done`;
+/** Prints something if the code is not there. */
+export const READ_CHECKOUT = `${AWAIT_CODE}; [ ! -e ${FOLDER}/cloned ] || cat ${FOLDER}/cloned`;
 /** Waits for the scripts too. Prints why something failed, if it did. */
 export const AWAIT_PROJECT = `while [ -d ${FOLDER} ] && [ ! -e ${RESULT} ]; do sleep 0.2; done; [ ! -e ${RESULT} ] || cat ${RESULT}`;
 
-/** Starts, in a container that just came up, what goes on by itself: the clone, then the repository's own scripts. */
+/**
+ * Starts, unless this container has it already, what goes on by itself: the clone, then the repository's own scripts.
+ * The clone runs without the owner's secrets, as one named like a variable of Git's or ours could change what is cloned.
+ */
 export function startProject(waitReady: string): string {
   const work = `
+export PROJECT_REPO=$1 PROJECT_BRANCH=$2 GIT_NAME=$3 GITHUB_NOREPLY_EMAIL=$4 GITHUB_ACTOR=$5
+environment=$6
 ${waitReady}
 cd /workspace
 git config --global user.name >/dev/null || git config --global user.name "$GIT_NAME"
@@ -140,15 +155,22 @@ git config --global user.email >/dev/null || git config --global user.email "$GI
 problem=
 run() {
   echo "== $1"
-  if [ -x "$1" ]; then timeout -k 10 ${SETUP_MINUTES}m "./$1"; else timeout -k 10 ${SETUP_MINUTES}m bash "$1"; fi
+  (
+    set -- "$1" "$PROJECT_REPO" "$PROJECT_BRANCH"
+    export BASH_ENV="$environment"
+    [ ! -f "$BASH_ENV" ] || . "$BASH_ENV"
+    export PROJECT_REPO="$2" PROJECT_BRANCH="$3"
+    if [ -x "$1" ]; then timeout -k 10 ${SETUP_MINUTES}m "./$1"; else timeout -k 10 ${SETUP_MINUTES}m bash "$1"; fi
+  )
   code=$?
   echo "== $1 ended with code $code"
   [ $code = 0 ] || problem="$1 failed with code $code"
 }
 if [ ! -e .git ] && ! git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" .; then
-  problem="cloning $PROJECT_REPO failed"
+  problem="cloning $PROJECT_REPO failed, so you have only the secrets every agent gets"
 fi
-touch ${FOLDER}/cloned
+printf %s "$problem" > ${FOLDER}/cloned.tmp
+mv ${FOLDER}/cloned.tmp ${FOLDER}/cloned
 if [ -z "$problem" ]; then
   if [ ! -e ${SET_UP} ] && [ -e .agents/setup ]; then
     run .agents/setup
@@ -160,7 +182,9 @@ printf 'export PATH=%q\\n' "$HOME/.local/bin:$(bash -lic 'printf %s "$PATH"' 2>/
 printf %s "$problem" > ${RESULT}.tmp
 mv ${RESULT}.tmp ${RESULT}
 `;
-  return `rm -rf ${FOLDER} && mkdir -p ${FOLDER} && cat > ${FOLDER}/start <<'PROJECT_START'\n${work}\nPROJECT_START\n{ setsid bash ${FOLDER}/start < /dev/null > ${LOG} 2>&1 & }`;
+  return `[ ! -e ${FOLDER}/start ] || exit 0
+rm -rf ${FOLDER} && mkdir -p ${FOLDER} && cat > ${FOLDER}/start <<'PROJECT_START'\n${work}\nPROJECT_START
+{ setsid env -u BASH_ENV bash ${FOLDER}/start "$PROJECT_REPO" "$PROJECT_BRANCH" "$GIT_NAME" "$GITHUB_NOREPLY_EMAIL" "$GITHUB_ACTOR" "$BASH_ENV" < /dev/null > ${LOG} 2>&1 & }`;
 }
 
 export function projectEnv({ repo, branch, author }: Project) {
