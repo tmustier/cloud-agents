@@ -3,9 +3,9 @@ import { ReadAloud } from "./read-aloud.tsx";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
-import { imageLinks, Markdown } from "@earendil-works/elanor-markdown/react";
+import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
-import { createContext, memo, useContext, useState } from "react";
+import { createContext, memo, useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
@@ -27,6 +27,7 @@ import { watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
 import { AgentLink } from "./agent-link.tsx";
+import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, Marks, NodeSign } from "./agent-list.tsx";
 import { BeforeAfter } from "./before-after.tsx";
 import { fileUrl, imageUrl } from "./api.ts";
@@ -241,9 +242,6 @@ function MadeRow({ agent, made }: { agent: string; made: Made }) {
     </div>
   );
 }
-
-/** Every agent, for rows that show another agent's name and state. */
-export const AgentsContext = createContext<ReadonlyArray<AgentRow>>([]);
 
 /** Every agent with those it started, by id. */
 export function nodesOf(agents: ReadonlyArray<AgentRow>): Map<string, AgentNode> {
@@ -490,9 +488,11 @@ function size(bytes: number): string {
 }
 
 function Answer({ text, writing }: { text: string; writing: boolean }) {
+  const agents = useContext(AgentsContext);
+  const linked = useMemo(() => linkAgents(text, agents), [text, agents]);
   return (
     <div className="answer" data-text-context="prose">
-      <Markdown breaks text={text} writing={writing} components={imageLinks} />
+      <Markdown breaks text={linked} writing={writing} components={answerComponents} />
     </div>
   );
 }

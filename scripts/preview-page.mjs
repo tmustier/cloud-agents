@@ -67,6 +67,11 @@ function agent(id, name, ago, more = {}) {
 }
 
 const agents = [
+  agent("3f2a9c1e-5b7d-4e8a-9c0f-1a2b3c4d5e6f", "Mobile UI design critique", 40 * MINUTE, {
+    parentId: "devloop",
+    requester: "devloop",
+    repo: APP,
+  }),
   agent("devloop", "overnight-devloop", 2 * MINUTE, {
     repo: APP,
     unread: true,
@@ -345,6 +350,8 @@ const REPORT = `All lanes are merged and the checks pass. Here is where things s
 - \`flock\` **errors:** they no longer appear above command output.
 
 **Still open**
+
+- **Design review:** agent 3f2a9c1e found two layout bugs on the phone; its notes are in 3f2a9c1e-5b7d-4e8a-9c0f-1a2b3c4d5e6f.
 
 - **After the release:** run the commands in \`e2e.md\` from a new agent. My end-to-end runs used a small local workaround for WebSockets, because my sandbox was on the release before that fix.
 - **For Ada:** the four skipped tests need a GitHub token that can only read this repository. Store it with \`cloud-agents secrets set E2E_GITHUB_TOKEN --env --repo ada/weather-app\`.
