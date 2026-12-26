@@ -56,6 +56,10 @@ const storage = live
     }
   : { KB: bindings.r2({ name: testStorage.KB }), FILES: bindings.r2({ name: testStorage.FILES }) };
 
+// Durable Objects stay where they were first asked for, and Control is near London: a Worker near a distant caller would
+// cross the world for each of a request's calls, and leave new agents there. Test copies may not set this.
+const placed = live ? { placement: { region: "aws:eu-west-2" } } : {};
+
 export default defineConfig({
   accountId,
   containers: [sandbox, jobs],
@@ -69,6 +73,7 @@ export default defineConfig({
     // Cloudflare turns this address off once there is a custom domain; Pi, the CLI and runners use it.
     workersDev: true,
     domains,
+    ...placed,
     observability: { enabled: true, issues: { enabled: true } },
     env: {
       OWNER: bindings.text(owner),

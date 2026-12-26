@@ -324,6 +324,8 @@ To get an email when an agent runs out of memory, or when the Worker itself answ
 
 Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and deployed with the Cloudflare CLI (`cf`). Set `CLOUD_AGENTS_WORKER` to deploy an isolated test copy without touching production. From a checkout, a production deploy refuses to run if commits from `origin/main` are missing; set `ALLOW_OUTDATED_DEPLOY=1` to roll back on purpose. Workers Builds releases only commits that are on `main`. `cf` keeps its own sign-in; `scripts/deploy.sh` passes it Wrangler's sign-in instead, so both tools use the same account. The config pins the account ID, so a deploy elsewhere fails. Durable Objects are reached through typed `exports` from `cloudflare:workers`, not bindings.
 
+The live Worker's `placement` in `cloudflare.config.ts` runs its API near London, where `Control` is, wherever a request comes from. From far away a request then crosses the world once rather than once per Durable Object it asks, and new agents are created near London too. The `cf-placement` header of an answer says where it ran.
+
 ### Test copies
 
 Run `scripts/test-copy.sh <name>` to deploy `cloud-agents-test-<name>` and `scripts/test-copy.sh <name> --delete` to remove it and its containers. Only `cloud-agents` binds the live buckets and site visits database. Every other deployment (including `npm run test:e2e`) shares two **test-only** buckets. Copies can read and change each other's data. Don't put private data there. The test knowledge base starts empty and `site_visits` is unavailable.
