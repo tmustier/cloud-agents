@@ -24,6 +24,10 @@ function mail(to: string): string {
   return `/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"${to}","body":"Hello"}`;
 }
 
+/** A thing in a part of the settings, as an expression for the page. */
+const within = (part: string, item: string) =>
+  `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
+
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
     const server = createServer().listen(0, () => {
@@ -89,7 +93,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const page = { "sec-fetch-site": "same-origin", origin: worker.url };
     expect(await ask("GET", "/", { "sec-fetch-site": "none" })).toBe(200);
     expect(await ask("GET", "/api/agents", page)).toBe(200);
-    expect(await ask("GET", "/api/credentials", page)).toBe(403);
+    expect(await ask("GET", "/api/credentials", page)).toBe(200);
+    expect(
+      await ask("PUT", "/api/credentials/github", { ...page, origin: "https://x.example" }),
+    ).toBe(403);
+    expect(await ask("GET", "/api/tokens", page)).toBe(403);
     for (const path of ["/agents", "/credentials", "/users", "/tokens", "/runners"]) {
       expect(await ask("GET", path, page)).toBe(401);
       expect(await ask("POST", path, page)).toBe(401);
@@ -247,6 +255,77 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(readFileSync(join(cwd, "out.txt"), "utf8")).toBe("FROM THE RUNNER\n");
     } finally {
       runner.kill();
+    }
+  });
+
+  it("signs in, stores a key and sets a secret on the page", async () => {
+    const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
+    const until = (expression: string) =>
+      vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
+    const shows = (text: string) =>
+      until(`document.body?.innerText.includes(${JSON.stringify(text)})`);
+    const press = (scope: string, label: string) =>
+      until(
+        `(() => { const button = [...(${scope})?.querySelectorAll('button') ?? []].find((one) => one.textContent === ${JSON.stringify(label)} && !one.disabled); button?.click(); return button !== undefined; })()`,
+      );
+    const fill = async (field: string, text: string) => {
+      const input = `[...document.querySelectorAll('.fields label')].find((one) => one.textContent.startsWith(${JSON.stringify(field)}))?.querySelector('input')`;
+      await until(
+        `(() => { const input = ${input}; input?.focus(); return input !== undefined && document.activeElement === input; })()`,
+      );
+      await page.type(text);
+    };
+    try {
+      await shows("Uses an API key, paid by use,");
+      const claude = within("Models", "Anthropic (Claude Pro/Max)");
+      await press(claude, "Sign in");
+      await shows("Open claude.ai");
+      const link = await page.run(`${claude}.querySelector('.fields a').href`);
+      expect(String(link.value)).toMatch(
+        /^https:\/\/claude\.ai\/oauth\/authorize\?.*code_challenge=/,
+      );
+      await fill("Paste the code", "code#another-sign-in");
+      await press(claude, "Continue");
+      await shows("OAuth state mismatch");
+      await press(claude, "Close");
+
+      await press(within("GitHub and other keys", "GitHub"), "Set a token");
+      await fill("GitHub token", "ghp_offline");
+      await press("document", "Save");
+      await shows("Token set on");
+      expect(await rows("/credentials")).toContainEqual(
+        expect.objectContaining({ provider: "github", type: "api_key" }),
+      );
+
+      await press(`document.querySelector('section[aria-label="Secrets"]')`, "Add a secret");
+      await fill("Name", "STRIPE_KEY");
+      await fill("Value", "sk_offline");
+      await fill("Hosts", "api.stripe.com/v1");
+      await press("document", "Save");
+      await shows("Added to HTTPS requests to api.stripe.com/v1/");
+      expect(await rows("/secrets")).toEqual([
+        expect.objectContaining({
+          name: "STRIPE_KEY",
+          use: {
+            kind: "proxy",
+            hosts: ["api.stripe.com/v1/"],
+            header: "Authorization: Bearer {secret}",
+          },
+        }),
+      ]);
+      const stripe = within("Secrets", "STRIPE_KEY");
+      await press(stripe, "Remove");
+      await press(stripe, "Remove?");
+      await shows("No secrets yet.");
+      expect(await rows("/secrets")).toEqual([]);
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "settings-phone.png"), await page.picture());
+      }
+    } catch (error) {
+      const { value } = await page.run("document.body?.innerText");
+      throw new Error(`The page shows:\n${String(value)}`, { cause: error });
+    } finally {
+      await page.close();
     }
   });
 
