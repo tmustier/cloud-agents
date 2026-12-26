@@ -2279,7 +2279,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 .filters {
   display: flex;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
   padding: 8px 16px 4px;
 }
@@ -2291,7 +2291,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 .filters button {
   flex: none;
   min-block-size: 32px;
-  padding: 4px 10px;
+  padding: 4px 8px;
   border-radius: 999px;
   background: var(--fill);
   font-size: 13px;

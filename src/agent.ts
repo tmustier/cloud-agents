@@ -2516,11 +2516,7 @@ export class Agent extends DurableObject<Env> {
     const image = entry === undefined ? undefined : imagesOf(entry)[index];
     return image === undefined
       ? Response.json({ error: "no such image" }, { status: 404 })
-      : pictureAnswer(
-          imageBytes(image, new SqlImageStore(this.ctx.storage)),
-          image.mimeType,
-          `${id}-${index}`,
-        );
+      : pictureAnswer(imageBytes(image, new SqlImageStore(this.ctx.storage)), image.mimeType);
   }
 
   async #entry(id: number): Promise<EntryRecord | undefined> {

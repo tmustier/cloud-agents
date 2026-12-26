@@ -294,10 +294,10 @@ export function Chat({
   const news = useMemo(() => withNews(agents, id), [agents, id]);
   const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
-  const post = ({ text, files, key }: Sent, steer: boolean) => {
+  const post = ({ text, files, key }: Sent, steer: boolean, sendsDraft: boolean) => {
     atEnd.current = true;
     return send(key, text, async () => {
-      await api.send(id, { text, files, steer, id: key });
+      await api.send(id, { text, files, steer, id: key, sendsDraft });
     });
   };
   const figures = {
@@ -505,7 +505,7 @@ export function Chat({
                 composer.current?.insert(text, { space: true });
                 composer.current?.focus();
               }}
-              send={(text, key) => post({ text, files: [], key }, false)}
+              send={(text, key) => post({ text, files: [], key }, false, false)}
             />
           )}
           {access === "view" ? (
@@ -519,7 +519,7 @@ export function Chat({
               files={files}
               commands={commands}
               actionsRef={composer}
-              send={(message) => post(message, busy)}
+              send={(message) => post(message, busy, true)}
               sendsAtOnce
               onStop={busy ? stop : undefined}
               footer={!narrow && models !== undefined && live !== undefined && pickers}

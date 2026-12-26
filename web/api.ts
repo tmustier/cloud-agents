@@ -17,6 +17,7 @@ import type { Found } from "../src/said.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
 import type { TimelineEntry, TimelineFile, TimelinePage } from "../src/timeline.ts";
 
+import type { Message } from "./draft.ts";
 /** Cloudflare Access wants the person to sign in again. */
 export class SignedOut extends Error {
   override name = "SignedOut";
@@ -154,8 +155,24 @@ export const api = {
       `/push${endpoint === undefined ? "" : `?endpoint=${encodeURIComponent(endpoint)}`}`,
     ),
   /** Notifies this browser from now on. Fails when the first notification can't be sent. */
-  pushOn: (device: { endpoint: string; p256dh: string; auth: string }) => change("/push", device),
+  pushOn: (device: { endpoint: string; p256dh: string; auth: string; isQuiet: boolean }) =>
+    change("/push", device),
   pushOff: (endpoint: string) => change("/push/remove", { endpoint }),
+  /** What was written for `key`, an agent's id or `new`, and not sent; empty and at 0 when there is nothing. */
+  draft: (key: string) => read<{ message: Message; at: number }>(`/drafts/${key}`),
+  /** `outlivesPage` lets the request finish after the page is closed; browsers allow that for small ones only. */
+  keepDraft: async (
+    key: string,
+    draft: { message: Message; at: number },
+    outlivesPage: boolean,
+  ): Promise<void> => {
+    await call(`/drafts/${key}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(draft),
+      keepalive: outlivesPage,
+    });
+  },
   decide: ({ key, agentId, taskId }: Approval, allow: boolean) =>
     change(`/approvals/${key}`, { allow, agentId, taskId }),
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
@@ -172,11 +189,20 @@ export const api = {
     thinking: string;
     requestId: string;
     repo?: string;
+    /** The Worker forgets the draft for a new agent when it takes this. */
+    sendsDraft: boolean;
   }) => write<{ id: string }>("/agents", of),
   /** `messageId` makes a retry after a lost answer send the same message. */
   send: (
     id: string,
-    of: { text: string; files: Array<string>; steer: boolean; id: string },
+    of: {
+      text: string;
+      files: Array<string>;
+      steer: boolean;
+      id: string;
+      /** The Worker forgets the draft for this agent when it takes the message. */
+      sendsDraft?: boolean;
+    },
   ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
   models: () => read<Models>("/models"),
   repositories: () => read<Array<RepositoryOption>>("/repositories"),
