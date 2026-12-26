@@ -8,6 +8,7 @@ import { ancestorsOf, canArchive } from "../clients/pi-roam/agent-tree.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { rowsOf, withoutEnvelope, withTurns, writtenBy } from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
+import { ArchiveButton } from "./archive-button.tsx";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
@@ -21,6 +22,7 @@ import {
   back,
   go,
   newIn,
+  toList,
   useAction,
   useEndSeen,
   useNarrow,
@@ -251,6 +253,12 @@ export function Chat({
 
   const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
+  const mayArchive = !archived && !busy && canArchive(agents, id);
+  const archive = async () => {
+    await api.archive(id);
+    await refresh();
+    toList();
+  };
   const usageItem = {
     name: "usage",
     label: "Tokens and cost",
@@ -282,9 +290,7 @@ export function Chat({
       ? [{ name: "stop", label: "Stop it and its agents", run: () => api.stopTree(id) }]
       : [{ name: "compact", label: "Compact the conversation", run: () => api.compact(id) }]),
     ...(archived ? [{ name: "restore", label: "Restore", run: () => api.restore(id) }] : []),
-    ...(!archived && !busy && canArchive(agents, id)
-      ? [{ name: "archive", label: "Archive", run: () => api.archive(id) }]
-      : []),
+    ...(mayArchive ? [{ name: "archive", label: "Archive", run: archive }] : []),
   ];
   const items = isMine ? ownItems : [usageItem];
   const commands = items.map((item) => ({ ...item, run: () => act(item.run) }));
@@ -399,6 +405,9 @@ export function Chat({
             >
               <DesktopIcon />
             </button>
+          )}
+          {isMine && mayArchive && (
+            <ArchiveButton disabled={action.pending} onArchive={() => void action.run(archive)} />
           )}
           {narrow ? (
             <button

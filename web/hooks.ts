@@ -6,6 +6,7 @@ import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
+import { holdKeyboard } from "./keyboard.ts";
 import { forgetAll, keep, kept, storeAgents, storedAgents } from "./kept.ts";
 
 // agent-default (not a user rule): 2026-12-22 — how often the list is read while the page shows.
@@ -73,13 +74,26 @@ function tell(towards: "forward" | "back", isShown = false): void {
 
 export function go(path: string, replace = false): void {
   const before = location.pathname;
+  const next = new URL(path, location.href).pathname;
+  if (next === "/new") {
+    holdKeyboard();
+  }
   if (replace) {
     history.replaceState(history.state, "", path);
   } else {
-    history.pushState({ inside: true }, "", path);
+    history.pushState({ inside: true, from: before }, "", path);
   }
-  const next = new URL(path, location.href).pathname;
   tell(next === "/" ? "back" : "forward", before === next);
+}
+
+/** To the list of agents: back, when the page came from it. */
+export function toList(): void {
+  const state: unknown = history.state;
+  if (state !== null && typeof state === "object" && "from" in state && state.from === "/") {
+    back("/");
+  } else {
+    go("/", true);
+  }
 }
 
 let isGoingBack = false;
