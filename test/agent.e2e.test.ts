@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -157,6 +157,10 @@ function deleteTestImages(workerName: string, cfToken: string): void {
       }
     }
   }
+}
+
+function digest(value: string): string {
+  return createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
 describe("ephemeral deployment e2e", () => {
@@ -345,6 +349,59 @@ describe("ephemeral deployment e2e", () => {
           text.includes("README"),
       ),
     ).toBe(true);
+  });
+
+  it("gives an agent and its child the secrets of their project", async () => {
+    const repo = "octocat/Hello-World";
+    const hidden = randomBytes(12).toString("hex");
+    const plain = randomBytes(12).toString("hex");
+    const use = { kind: "proxy", hosts: ["postman-echo.com/headers"], header: "X-E2E-Key" };
+    const put = async (name: string, body: JsonObject) =>
+      (await api("PUT", `/secrets/${name}`, body)).status;
+    expect(await put("E2E_HIDDEN", { repo, value: hidden, use })).toBe(200);
+    expect(await put("E2E_PLAIN", { repo, value: plain, use: { kind: "env" } })).toBe(200);
+    expect(JSON.stringify((await api("GET", "/secrets")).json)).not.toContain(hidden);
+
+    // The echo shows the value, which is why it is sent through a filter.
+    const probe = [
+      'echo "tool sees $E2E_HIDDEN"',
+      "echo plain=$(printf %s $E2E_PLAIN | sha256sum | cut -c1-16)",
+      "echo sent=$(curl -s https://postman-echo.com/headers | jq -j '.headers[\"x-e2e-key\"]' | sha256sum | cut -c1-16)",
+      "echo browser=$(curl -s -H 'sec-fetch-site: none' https://postman-echo.com/headers | grep -c x-e2e-key)",
+      "echo page=$(curl -s -o /dev/null -w '%{http_code}' -H 'sec-fetch-site: none' https://environment.cloud-agents.internal/)",
+    ].join("; ");
+    const { agentId, status } = await runAgent(
+      `Run this in bash, exactly: ${probe}\nThen call agent_start with wait true, no repo, and the task "Reply with OK." Then reply with DONE.`,
+      repo,
+    );
+    expect(status).toBe("done");
+    const lines = await transcript(agentId);
+    const results = lines
+      .filter(({ role }) => role === "tool result")
+      .map(({ text }) => String(text))
+      .join("\n");
+    expect(results).toContain("tool sees added-by-egress");
+    expect(results).toContain(`plain=${digest(plain)}`);
+    expect(results).toContain(`sent=${digest(hidden)}`);
+    expect(results).toContain("browser=0");
+    expect(results).toContain("page=403");
+    const agents = (await api("GET", "/agents")).json;
+    const child = Array.isArray(agents)
+      ? agents.filter(isJsonObject).find((one) => one["parentId"] === agentId)
+      : undefined;
+    expect(child?.["repo"]).toBe(repo);
+
+    // One set while the agent has its machine reaches it with the next message.
+    expect(await put("E2E_LATER", { repo, value: "in-time", use: { kind: "env" } })).toBe(200);
+    await api("POST", `/agents/${agentId}/messages`, {
+      text: 'Run `echo "later $E2E_LATER"` in bash and reply with its output.',
+    });
+    await expect
+      .poll(async () => JSON.stringify(await transcript(agentId)), {
+        timeout: 120_000,
+        interval: 3000,
+      })
+      .toContain("later in-time");
   });
 
   it("runs a real agent that uses bash in its sandbox", async () => {
