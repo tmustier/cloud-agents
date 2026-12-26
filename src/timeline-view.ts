@@ -5,6 +5,7 @@ import type {
   InboxState,
   LiveState,
 } from "@earendil-works/pi-durable";
+import type { SelectedModel } from "./models";
 import { isJsonObject } from "./parse";
 import { picturesOf, withoutSender } from "./pi-session/input";
 import { explainRunFailure, withoutFileList } from "./protocol";
@@ -149,10 +150,16 @@ export function toTimelineLive(
     queued: (inbox?.items ?? []).flatMap((item) => (item.mode === "write" ? [] : toQueued(item))),
     compacting: (live?.compactions ?? []).length > 0,
   };
-  if (agent?.model !== undefined) {
-    result.model = `${agent.model.provider}/${agent.model.modelId}`;
+  const model: SelectedModel | undefined = agent?.model;
+  if (model !== undefined) {
+    result.model = `${model.provider}/${model.modelId}`;
+    if (model.speed !== undefined) {
+      result.speed = model.speed;
+    }
   }
-  if (agent?.thinkingLevel !== undefined) {
+  if (model?.persistent) {
+    result.thinking = "persistent";
+  } else if (agent?.thinkingLevel !== undefined) {
     result.thinking = agent.thinkingLevel;
   }
   if (live?.generation?.retry !== undefined) {

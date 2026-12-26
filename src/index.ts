@@ -6,7 +6,7 @@ import type { ProjectChange } from "./agent-projects";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings, pagePrincipal, signedInUntil } from "./access";
-import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "./models";
+import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseModes } from "./models";
 import {
   controlNameForOwner,
   extractBearerToken,
@@ -933,13 +933,11 @@ async function answerApi(
         if (files.length > 0) {
           first.files = files;
         }
-        if (body["thinking"] !== undefined) {
-          const thinking = parseThinking(body["thinking"]);
-          if (thinking === undefined) {
-            return json({ error: "unknown thinking level" }, 400);
-          }
-          first.thinking = thinking;
+        const modes = parseModes(spawnInput.model, body["thinking"], body["speed"]);
+        if ("error" in modes) {
+          return json(modes, 400);
         }
+        Object.assign(first, modes);
         const { record, created, usesSandboxSettings } = await keepNew(env.OWNER, spawnInput);
         await control.bindFiles(
           owner,
@@ -1184,13 +1182,15 @@ async function answerApi(
           }
           change.model = model.id;
         }
-        if (body["thinking"] !== undefined) {
-          const thinking = parseThinking(body["thinking"]);
-          if (thinking === undefined) {
-            return json({ error: "unknown thinking level" }, 400);
-          }
-          change.thinking = thinking;
+        const modes = parseModes(
+          change.model ?? agentRecord.model,
+          body["thinking"],
+          body["speed"],
+        );
+        if ("error" in modes) {
+          return json(modes, 400);
         }
+        Object.assign(change, modes);
         await agent.configure(change);
         return json({ ok: true });
       }
