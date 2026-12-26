@@ -60,9 +60,6 @@ export function forMember(record: AgentRecord, access: SharedAccess): AgentRecor
     needsYou: _needsYou,
     replies: _replies,
     pinned: _pinned,
-    requestId: _requestId,
-    allowedDomains: _allowedDomains,
-    cwd: _cwd,
     ...rest
   } = record;
   return { ...rest, pendingApprovals: 0, access };

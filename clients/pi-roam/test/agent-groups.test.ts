@@ -102,3 +102,18 @@ it("names models in words", () => {
 		["Claude Sonnet 5.5", "Gemini 4 Neon Medium", "GPT 6.3 Astra", "Claude Opus 5 20260101"],
 	);
 });
+
+it("keeps what other members shared in a group of its own, whatever its state", () => {
+	assert.deepEqual(
+		shown([
+			agent("mine", 1, { repo: "o/app" }),
+			agent("theirs", 2, { repo: "o/app", owner: "bob", access: "view" }),
+			agent("busy", 3, { owner: "bob", access: "prompt", status: "running" }),
+			agent("below", 1, { owner: "bob", access: "prompt", parentId: "busy" }),
+		]),
+		[
+			["o/app", ["mine"]],
+			["shared", ["busy", "theirs"]],
+		],
+	);
+});

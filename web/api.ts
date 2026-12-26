@@ -11,6 +11,7 @@ import type {
   RepositoryOption,
 } from "../src/protocol.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
+import type { Sharing } from "../src/sharing.ts";
 import type { ClaudeLimits } from "../src/claude-limits.ts";
 import type { Found } from "../src/said.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
@@ -96,6 +97,21 @@ const remove = (path: string): Promise<void> => change(path, {}, "DELETE");
 /** Who the page's login is (`GET /whoami`). */
 export type Person = { owner: string; role: "admin" | "member"; displayName: string };
 
+export type Member = {
+  owner: string;
+  displayName: string;
+  role: "admin" | "member";
+  email: string | null;
+  disabled: boolean;
+};
+
+/** Who is signed in, the members, and how a new agent is shared (`GET /workspace`). */
+export type Workspace = {
+  me: { owner: string; role: "admin" | "member" };
+  sharing: Sharing;
+  members: Array<Member>;
+};
+
 /** A secret as the list shows it; `how` says in words what `use` does. */
 export type SecretRow = SecretSummary & { how: string };
 
@@ -103,7 +119,9 @@ export type SecretRow = SecretSummary & { how: string };
 const ofRepo = (repo: string | undefined) =>
   repo === undefined ? "" : `?repo=${encodeURIComponent(repo)}`;
 
-export const fileUrl = (id: string) => `/api/files/${id}`;
+/** Where a file is read; `agent` is the agent whose conversation has it, when that is another member's. */
+export const fileUrl = (id: string, agent?: string) =>
+  `/api/files/${id}${agent === undefined ? "" : `?agent=${agent}`}`;
 
 export const imageUrl = (agent: string, entry: number, index: number) =>
   `/api/agents/${agent}/entries/${entry}/images/${index}`;
@@ -112,7 +130,7 @@ export const api = {
   startDesktop: async (id: string): Promise<void> => {
     await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
   },
-  agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1"),
+  agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
   stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
     const { body } = await call(`/agents/${id}/stream`, { signal });
     if (body === null) {
@@ -159,9 +177,13 @@ export const api = {
     change(`/agents/${id}/settings`, of),
   rename: (id: string, name: string) => change(`/agents/${id}/name`, { name }),
   compact: (id: string) => change(`/agents/${id}/compact`),
-  /** Keeps `file` for a message to bring. No time limit: a phone's connection may be slow. */
-  upload: async (file: File, signal: AbortSignal): Promise<TimelineFile> => {
-    const response = await call(`/files?name=${encodeURIComponent(file.name)}`, {
+  /**
+   * Keeps `file` for a message to bring; one for another member's agent `to` is kept with that agent's owner.
+   * No time limit: a phone's connection may be slow.
+   */
+  upload: async (file: File, signal: AbortSignal, to?: string): Promise<TimelineFile> => {
+    const agent = to === undefined ? "" : `&agent=${to}`;
+    const response = await call(`/files?name=${encodeURIComponent(file.name)}${agent}`, {
       method: "POST",
       headers: { "content-type": file.type === "" ? "application/octet-stream" : file.type },
       body: file,
@@ -180,6 +202,15 @@ export const api = {
     change(`/agents/${id}/schedules`, { stop: schedule }),
   restore: (id: string) => change(`/agents/${id}/restore`),
   whoami: () => read<Person>("/whoami"),
+  workspace: () => read<Workspace>("/workspace"),
+  setDefaultSharing: (sharing: Sharing) =>
+    write<Workspace>("/workspace", { sharing }, TIMEOUT_MS, "PUT"),
+  /** Shares an agent, and those it started, with the workspace. */
+  share: (id: string, sharing: Sharing) => change(`/agents/${id}/sharing`, { sharing }),
+  /** Adds a member, or changes the one with this id and lets them in again. What is left out stays. */
+  setMember: (of: { owner: string; displayName?: string; email?: string; role?: Member["role"] }) =>
+    change("/users", of),
+  disableMember: (owner: string) => remove(`/users/${encodeURIComponent(owner)}`),
   signIns: () => read<Array<SignInRow>>("/logins"),
   /** Starts a sign-in; `method` picks one of the provider's ways when the usual one doesn't work. */
   startLogin: (provider: string, method?: string) =>

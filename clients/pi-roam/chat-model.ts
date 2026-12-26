@@ -160,7 +160,7 @@ export function rowsOf(
 		}
 		if (entry.role === "user") {
 			const own = isOwn(entry);
-			const text = own ? textOf(entry.parts) : withoutEnvelope(textOf(entry.parts));
+			const text = own ? writtenBy(entry.author, textOf(entry.parts)) : withoutEnvelope(textOf(entry.parts));
 			const report = entry.source === "child_result" ? reportOf(text) : undefined;
 			if (report !== undefined) {
 				rows.push({ kind: "report", key: `${entry.id}`, ...report, at: entry.at });
@@ -461,6 +461,13 @@ function textOf(parts: readonly TimelinePart[]): string {
 		.map((part) => (part.type === "text" || part.type === "thinking" ? part.text : part.type === "image" ? "🖼" : ""))
 		.filter((text) => text !== "")
 		.join("\n\n");
+}
+
+/** A person's message as they wrote it: without the line the Worker puts above one that is not its agent's owner's. */
+export function writtenBy(author: string | undefined, text: string): string {
+	return author !== undefined && text.startsWith(`[source=user author=${author} requester=`)
+		? withoutEnvelope(text)
+		: text;
 }
 
 /** A message without the routing line the Worker's `formatDeliveredMessage` puts above it for the model. */

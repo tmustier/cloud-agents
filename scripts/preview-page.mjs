@@ -1,5 +1,5 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
-// PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused.
+// PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -132,7 +132,59 @@ const agents = [
   }),
   agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
+  agent("theirs-read", "Why sign-ups dipped in March", 40 * MINUTE, {
+    owner: "grace",
+    requester: "grace",
+    repo: APP,
+    sharing: "view",
+    access: "view",
+    activity: "Found the cause: the form timed out on slow phones",
+  }),
+  agent("theirs-prompt", "Plan the offsite", 3 * HOUR, {
+    owner: "grace",
+    requester: "grace",
+    sharing: "prompt",
+    access: "prompt",
+    activity: "Compared three venues near Lisbon",
+  }),
+  agent("theirs-child", "Ask the venues for prices", 4 * HOUR, {
+    owner: "grace",
+    requester: "grace",
+    parentId: "theirs-prompt",
+    sharing: "prompt",
+    access: "prompt",
+    activity: "Two of three venues answered",
+  }),
 ];
+
+const workspace = {
+  me: { owner: "ada", role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin" },
+  sharing: "private",
+  members: [
+    { owner: "ada", displayName: "Ada Lovelace", role: "admin", email: "ada@example.com" },
+    { owner: "grace", displayName: "Grace Hopper", role: "member", email: "grace@example.com" },
+    { owner: "alan", displayName: "Alan", role: "member", email: null },
+    { owner: "old-laptop", displayName: "Charles", role: "member", email: "charles@example.com" },
+  ].map((member) => ({ ...member, disabled: member.owner === "old-laptop" })),
+};
+
+function workspaceAnswer(method, kind, id, body) {
+  if (kind === "workspace") {
+    Object.assign(workspace, method === "PUT" && { sharing: body.sharing });
+    return workspace;
+  }
+  if (kind !== "users") {
+    return undefined;
+  }
+  const member = workspace.members.find(({ owner }) => owner === (id ?? body.owner));
+  if (method === "DELETE") {
+    return Object.assign(member, { disabled: true });
+  }
+  if (member === undefined) {
+    workspace.members.push({ displayName: body.owner, role: "member", email: null, ...body });
+  }
+  return Object.assign(member ?? {}, body, { disabled: false, email: body.email || null });
+}
 
 let approvals = [
   {
@@ -200,8 +252,19 @@ npm run test:e2e > /tmp/e2e.log 2>&1 &
 
 Shall I merge [pull request 12](https://github.com/ada/weather-app/pull/12)?`;
 
-function chatOf({ id, task, updatedAt, activity, needsYou }) {
+function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
   const start = updatedAt - 6 * MINUTE;
+  if (id === "theirs-prompt") {
+    const envelope = "[source=user author=ada requester=ada]\n\n";
+    return [
+      said(1, "Find a place for the offsite in May, 12 people, near Lisbon.", start - HOUR, {
+        author: "grace",
+      }),
+      answered(2, "Three venues fit. Ericeira is the cheapest, Sintra the closest.", start),
+      said(3, `${envelope}Sintra, please: half of us fly in that morning.`, start + MINUTE),
+      answered(4, "Sintra it is. I asked them for a price for 12 people.", updatedAt),
+    ];
+  }
   if (id === "devloop") {
     return [
       said(
@@ -224,7 +287,7 @@ function chatOf({ id, task, updatedAt, activity, needsYou }) {
   const asks =
     needsYou === "question" ? "\n\nShall I open a pull request for it?" : `\n\n${activity ?? ""}.`;
   return [
-    said(1, task, start),
+    said(1, task, start, { author: owner ?? "ada" }),
     {
       id: 2,
       role: "assistant",
@@ -308,14 +371,17 @@ function hear(one, text) {
     replies: undefined,
     archivedAt: undefined,
   });
-  add(one, (id) => said(id, text, Date.now()));
+  const envelope = one.access === undefined ? "" : "[source=user author=ada requester=ada]\n\n";
+  add(one, (id) => said(id, `${envelope}${text}`, Date.now()));
   setTimeout(() => {
     Object.assign(one, {
       status: "idle",
       activity: "Asks whether to go on",
-      unread: true,
-      needsYou: "question",
-      replies: ["Yes", "No"],
+      ...(one.access === undefined && {
+        unread: true,
+        needsYou: "question",
+        replies: ["Yes", "No"],
+      }),
     });
     add(one, (id) => answered(id, "I looked into it. Shall I go on?", Date.now()));
   }, 3000);
@@ -443,6 +509,8 @@ const WRITES = {
     Object.assign(one, { schedules: one.schedules?.filter(({ id }) => id !== stop) }),
   settings: () => {},
   compact: () => {},
+  sharing: (one, { sharing }) =>
+    Object.assign(one, { sharing: sharing === "private" ? undefined : sharing }),
 };
 
 function stream(one, response) {
@@ -687,6 +755,10 @@ function answer(method, path, body, query) {
   }
   if (kind === "repositories") {
     return [APP, SITE].map((repo) => ({ repo, private: false }));
+  }
+  const ofWorkspace = workspaceAnswer(method, kind, id, body);
+  if (ofWorkspace !== undefined) {
+    return ofWorkspace;
   }
   const ofSettings = settingsAnswer(method, kind, id, body, query);
   if (ofSettings !== undefined) {

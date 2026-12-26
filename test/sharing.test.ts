@@ -118,6 +118,7 @@ describe("who reaches an agent", () => {
       usageOutput: 4,
       usageCost: 0.5,
       sharing: "view",
+      requestId: "r1",
       access: "view",
     });
   });

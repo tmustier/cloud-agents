@@ -6,9 +6,9 @@ const MAX_SIDE = 2000;
 const MAX_BYTES = 3_700_000;
 const SENT_AS_IS = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-/** Sends `file` to the server, a picture first made one a model takes. */
-export async function upload(file: File, signal: AbortSignal): Promise<TimelineFile> {
-  return api.upload(await fitting(file), signal);
+/** Sends `file` to the server, a picture first made one a model takes; `to` is another member's agent it is for. */
+export async function upload(file: File, signal: AbortSignal, to?: string): Promise<TimelineFile> {
+  return api.upload(await fitting(file), signal, to);
 }
 
 async function fitting(file: File): Promise<File> {
