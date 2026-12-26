@@ -1,14 +1,14 @@
 import { BarChartIcon } from "@earendil-works/elanor-icons-react/bar-chart";
-import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
-import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { groupsOf, hold, isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
-import type { AgentGroup, Held, Mark } from "../clients/pi-roam/agent-groups.ts";
+import { isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
+import type { ReactNode } from "react";
+import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
+import { moveOf } from "../clients/pi-roam/whose-move.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
@@ -22,16 +22,11 @@ import { AT_ONCE } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
 import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
+import { inProject, keep, projectsIn, sectionsOf } from "./sections.ts";
+import type { InProject, Kept, SectionName } from "./sections.ts";
 import { startedWords } from "./started.ts";
 import { followSwipes } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
-
-const HEADINGS: Record<AgentGroup["kind"], string> = {
-  pinned: "Pinned",
-  project: "No project",
-  shared: "Shared with you",
-  archived: "Archived",
-};
 
 // agent-default (not a user rule): 2026-12-26 — what is over starts folded.
 const FOLDED: ReadonlySet<string> = new Set(["archived"]);
@@ -89,21 +84,29 @@ export function AgentList({
   selected: string | undefined;
   refresh: () => Promise<void>;
 }) {
-  const groups = useGroups(agents, useHeld(agents, selected));
-  const current = groups.flatMap(({ kind, nodes, resting }) =>
-    kind === "archived" ? [] : [...nodes, ...resting],
-  );
-  const [filter, setFilter] = useState<Filter>();
-  const shown =
-    filter === undefined
-      ? groups
-      : groups.flatMap((group) => {
-          const nodes =
-            group.kind === "archived"
-              ? []
-              : [...group.nodes, ...group.resting].filter((node) => passes(node, filter));
-          return nodes.length === 0 ? [] : [{ ...group, nodes, resting: [] }];
-        });
+  const sections = useSections(agents, useKept(agents, selected));
+  const projects = projectsIn(sections);
+  const [picked, setPicked] = useState<{ id: string | undefined }>();
+  const project = picked && projects.find(({ id }) => id === picked.id);
+  const elsewhere = {
+    ...approvals,
+    waiting: approvals.waiting.filter((approval) => approval.agentId !== selected),
+  };
+  const isShown = (node: AgentNode) => project === undefined || inProject(node, project.id);
+  const others = sections
+    .flatMap(({ nodes, resting }) => [...nodes, ...resting])
+    .filter((node) => !isShown(node))
+    .flatMap(familyOf);
+  const cards = {
+    ...elsewhere,
+    waiting: elsewhere.waiting.filter(({ agentId }) => !others.some(({ id }) => id === agentId)),
+  };
+  const onCards = new Set(cards.waiting.map(({ agentId }) => agentId));
+  const shown = sections.flatMap(({ nodes, resting, ...section }) => {
+    const inIt = { nodes: nodes.filter(isShown), resting: resting.filter(isShown) };
+    return inIt.nodes.length + inIt.resting.length === 0 ? [] : [{ ...section, ...inIt }];
+  });
+  const asking = sections.find(({ name }) => name === "needsYou")?.nodes.length ?? 0;
   const news = (agents ?? [])
     .filter((agent) => agent.unread === true && agent.archivedAt === undefined)
     .toSorted((a, b) => b.updatedAt - a.updatedAt)
@@ -115,16 +118,13 @@ export function AgentList({
       fetchAhead(id);
     }
   }, [news]);
-  const elsewhere = {
-    ...approvals,
-    waiting: approvals.waiting.filter((approval) => approval.agentId !== selected),
-  };
   const swipes = useRowSwipes(agents ?? [], refresh);
-  const dragNew = useDragNew(swipes.scroller, startNew);
+  const start = project === undefined ? "/new" : newIn(project.id);
+  const dragNew = useDragNew(swipes.scroller, () => go(start));
   return (
     <section className="list" aria-label="Agents">
       <header className="bar">
-        <h1>Agents</h1>
+        <h1>{asking === 0 ? "Agents" : `${asking} need${asking === 1 ? "s" : ""} you`}</h1>
         <div className="buttons">
           <button
             type="button"
@@ -158,33 +158,30 @@ export function AgentList({
         </div>
       </header>
       <div className="scroll" ref={swipes.scroller}>
-        <ApprovalCards approvals={elsewhere} agents={agents ?? []} />
         <SearchTrigger />
-        <Filters nodes={current} filter={filter} onFilter={setFilter} />
+        <Projects projects={projects} picked={project} onPick={setPicked} />
         <Notice problem={problem ?? swipes.problem} />
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
+        {!shown.some(({ name }) => name === "needsYou") && (
+          <ApprovalCards approvals={cards} agents={agents ?? []} />
+        )}
         <SwipedContext value={swipes.context}>
-          {shown.map(({ kind, project, nodes, resting }) => (
+          {shown.map(({ name, heading, nodes, resting }) => (
             <Group
-              key={project?.id ?? kind}
-              id={project?.id ?? kind}
-              heading={project?.name ?? HEADINGS[kind]}
-              start={
-                kind === "project"
-                  ? {
-                      address: newIn(project?.id),
-                      label:
-                        project === undefined
-                          ? "New agent in no project"
-                          : `New agent in ${project.name}`,
-                    }
-                  : undefined
-              }
+              key={name}
+              id={name}
+              heading={heading}
               nodes={nodes}
               resting={resting}
               selected={selected}
               refresh={refresh}
+              cards={
+                name === "needsYou" ? (
+                  <ApprovalCards approvals={cards} agents={agents ?? []} />
+                ) : undefined
+              }
+              onCards={onCards}
             />
           ))}
         </SwipedContext>
@@ -196,7 +193,39 @@ export function AgentList({
   );
 }
 
-const startNew = () => go("/new");
+/** Whether all that a family needs its owner for stands on a card above the list already. */
+const isOnlyOnCard = (node: AgentNode, onCards: ReadonlySet<string>): boolean =>
+  node.children.length === 0 && node.agent.needsYou === "approval" && onCards.has(node.agent.id);
+
+/** The projects agents are in: pressing one shows only its agents, and a + dragged onto it starts one there. */
+function Projects({
+  projects,
+  picked,
+  onPick,
+}: {
+  projects: ReadonlyArray<InProject>;
+  picked: InProject | undefined;
+  onPick: (project: { id: string | undefined } | undefined) => void;
+}) {
+  return projects.length < 2 ? null : (
+    <div className="filters" role="group" aria-label="Projects">
+      {projects.map(({ id, name, count }) => {
+        const isPicked = picked !== undefined && picked.id === id;
+        return (
+          <button
+            key={id ?? "none"}
+            type="button"
+            data-new={newIn(id)}
+            aria-pressed={isPicked}
+            onClick={() => onPick(isPicked ? undefined : { id })}
+          >
+            {name} <span className="count">{count}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /**
  * Swipes on the list's rows: to the left for a row's buttons, to the right to mark it read or unread. One row at a
@@ -366,16 +395,19 @@ function useFold(id: string): [boolean, (folded: boolean) => void] {
 function Group({
   id,
   heading,
-  start,
   nodes,
   resting,
   selected,
   refresh,
+  cards,
+  onCards,
 }: {
-  id: string;
+  id: SectionName;
   heading: string;
-  /** Where a new agent in this group starts; undefined for a group that is not a place to start one. */
-  start: { address: string; label: string } | undefined;
+  /** Approvals to decide on, before the agents. */
+  cards: ReactNode;
+  /** The agents that those are from. */
+  onCards: ReadonlySet<string>;
   nodes: ReadonlyArray<AgentNode>;
   resting: ReadonlyArray<AgentNode>;
   selected: string | undefined;
@@ -383,29 +415,26 @@ function Group({
 }) {
   const [folded, setFolded] = useFold(id);
   return (
-    <div className="group" data-new={start?.address}>
+    <div className="group" data-section={id}>
       <div className="head">
         <h2>
           <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
             {folded && <Marks nodes={nodes} />}
             {heading}
-            {folded && <span className="count">{nodes.length + resting.length}</span>}
+            <span className="count">{nodes.length + resting.length}</span>
             <ChevronIcon />
           </button>
         </h2>
-        {start !== undefined && (
-          <button
-            type="button"
-            className="add"
-            aria-label={start.label}
-            title={start.label}
-            onClick={() => go(start.address)}
-          >
-            <NewIcon />
-          </button>
-        )}
+        {id === "done" && !folded && <Sweep nodes={[...nodes, ...resting]} refresh={refresh} />}
       </div>
-      {!folded && <Rows nodes={nodes} selected={selected} refresh={refresh} />}
+      {!folded && cards}
+      {!folded && (
+        <Rows
+          nodes={nodes.filter((node) => !isOnlyOnCard(node, onCards))}
+          selected={selected}
+          refresh={refresh}
+        />
+      )}
       {!folded && resting.length > 0 && (
         <Resting id={id} nodes={resting} selected={selected} refresh={refresh} />
       )}
@@ -413,7 +442,33 @@ function Group({
   );
 }
 
-/** What is done or quiet in a group, behind one line. */
+/** Archives what a repository has taken as far as it goes. */
+function Sweep({
+  nodes,
+  refresh,
+}: {
+  nodes: ReadonlyArray<AgentNode>;
+  refresh: () => Promise<void>;
+}) {
+  const { pending, problem, run } = useAction();
+  const landed = nodes.filter((node) => signOf(node) === "done");
+  const archive = async () => {
+    for (const { agent } of landed) {
+      await api.archive(agent.id);
+    }
+    await refresh();
+  };
+  return landed.length === 0 ? null : (
+    <>
+      <Notice problem={problem} />
+      <button type="button" className="sweep" disabled={pending} onClick={() => void run(archive)}>
+        Archive {landed.length} merged
+      </button>
+    </>
+  );
+}
+
+/** What has been quiet in a section, behind one line. */
 function Resting({
   id,
   nodes,
@@ -428,21 +483,6 @@ function Resting({
   const key = `resting/${markOf(id)}`;
   const [isOpen, setOpen] = useState(() => localStorage.getItem(key) === "open");
   const shows = isOpen || nodes.flatMap(familyOf).some((agent) => agent.id === selected);
-  const { pending, problem, run } = useAction();
-  const done = nodes.filter((node) => signOf(node) === "done");
-  const archiveDone = async () => {
-    for (const { agent } of done) {
-      await api.archive(agent.id);
-    }
-    await refresh();
-  };
-  const waiting = nodes.filter((node) => signOf(node) === "waiting").length;
-  const quiet = nodes.length - done.length - waiting;
-  const words = [
-    ...(done.length > 0 ? [`${done.length} done`] : []),
-    ...(waiting > 0 ? [`${waiting} waiting`] : []),
-    ...(quiet > 0 ? [`${quiet} quiet`] : []),
-  ].join(" · ");
   return (
     <>
       <div className="resting">
@@ -455,20 +495,9 @@ function Resting({
           }}
         >
           <ChevronIcon />
-          {words}
+          {nodes.length} {id === "waiting" ? "later" : "quiet for days"}
         </button>
-        {done.length > 0 && (
-          <button
-            type="button"
-            className="sweep"
-            disabled={pending}
-            onClick={() => void run(archiveDone)}
-          >
-            Archive done
-          </button>
-        )}
       </div>
-      <Notice problem={problem} />
       {shows && <Rows nodes={nodes} selected={selected} refresh={refresh} />}
     </>
   );
@@ -516,77 +545,27 @@ export function Marks({ nodes }: { nodes: ReadonlyArray<AgentNode> }) {
   );
 }
 
-const FILTERS = [
-  { name: "needsYou", label: "Needs you" },
-  { name: "unread", label: "Unread" },
-  { name: "working", label: "Working" },
-] as const;
-
-type Filter = (typeof FILTERS)[number]["name"];
-
-function passes(node: AgentNode, filter: Filter): boolean {
-  const family = familyOf(node);
-  switch (filter) {
-    case "needsYou":
-      return family.some((agent) => agent.needsYou !== undefined);
-    case "unread":
-      return family.some((agent) => agent.unread === true);
-    case "working":
-      return family.some((agent) => agent.status === "running");
-  }
-}
-
-function Filters({
-  nodes,
-  filter,
-  onFilter,
-}: {
-  nodes: ReadonlyArray<AgentNode>;
-  filter: Filter | undefined;
-  onFilter: (filter: Filter | undefined) => void;
-}) {
-  return (
-    <div className="filters">
-      {FILTERS.flatMap(({ name, label }) => {
-        const count = nodes.filter((node) => passes(node, name)).length;
-        return count === 0 && filter !== name
-          ? []
-          : [
-              <button
-                key={name}
-                type="button"
-                aria-pressed={filter === name}
-                onClick={() => onFilter(filter === name ? undefined : name)}
-              >
-                {label} <span className="count">{count}</span>
-              </button>,
-            ];
-      })}
-    </div>
-  );
-}
-
-/** The place of the agent on screen, as it was when it was opened. */
-function useHeld(
+/** The section of the agent on screen, as it was when it was opened. */
+function useKept(
   agents: ReadonlyArray<AgentRow> | undefined,
   selected: string | undefined,
-): Held | undefined {
-  const [held, setHeld] = useState<{ of: string | undefined; at: Held | undefined }>();
-  if (agents !== undefined && (held === undefined || held.of !== selected)) {
-    const at = selected === undefined ? undefined : hold(agents, selected);
-    setHeld({ of: selected, at });
+): Kept | undefined {
+  const [kept, setKept] = useState<{ of: string | undefined; at: Kept | undefined }>();
+  if (agents !== undefined && (kept === undefined || kept.of !== selected)) {
+    const at = selected === undefined ? undefined : keep(agents, selected);
+    setKept({ of: selected, at });
     return at;
   }
-  return held?.of === selected ? held?.at : undefined;
+  return kept?.of === selected ? kept?.at : undefined;
 }
 
-function useGroups(agents: ReadonlyArray<AgentRow> | undefined, held: Held | undefined) {
+function useSections(agents: ReadonlyArray<AgentRow> | undefined, kept: Kept | undefined) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  return useMemo(() => groupsOf(agents ?? [], now, held), [agents, now, held]);
+  return useMemo(() => sectionsOf(agents ?? [], now, kept), [agents, now, kept]);
 }
 
 /** Yes and No under an agent that asks, to answer it without opening it. */
@@ -672,7 +651,7 @@ function Started({
         {below.some((agent) => agent.retry !== undefined) && <MarkSign mark="retrying" />}
         {startedWords(below)}
       </button>
-      {shows && <Rows nodes={node.children} selected={selected} refresh={refresh} />}
+      {shows && <Rows nodes={node.children} selected={selected} refresh={refresh} isBelow />}
     </>
   );
 }
@@ -681,10 +660,13 @@ function Rows({
   nodes,
   selected,
   refresh,
+  isBelow = false,
 }: {
   nodes: ReadonlyArray<AgentNode>;
   selected: string | undefined;
   refresh: () => Promise<void>;
+  /** Under the agent that started them, which has said what project they are in. */
+  isBelow?: boolean;
 }) {
   const { swiped, actsOf, justClosed } = useContext(SwipedContext);
   return (
@@ -710,7 +692,7 @@ function Rows({
                 }
               }}
             >
-              <Row node={node} />
+              <Row node={node} isBelow={isBelow} />
             </a>
           </div>
           <Answers agent={node.agent} refresh={refresh} />
@@ -723,17 +705,25 @@ function Rows({
   );
 }
 
-/** One agent, with how far its branches and those of the agents below it have got. */
-function Row({ node }: { node: AgentNode }) {
+/** One agent: what it asks, does, waits for or came to, and the project it is in. */
+function Row({ node, isBelow }: { node: AgentNode; isBelow: boolean }) {
   const { agent } = node;
   const workspace = useWorkspace();
-  const line = lineOf(agent);
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
-  const landed = landedOf(landingsOf(familyOf(node)));
+  const { state } = moveOf(agent);
+  const isOver = state === "done" || state === "waiting";
+  const landed = isOver ? landedOf(landingsOf(familyOf(node))) : undefined;
+  const asker =
+    agent.needsYou === undefined
+      ? familyOf(node).find(({ needsYou }) => needsYou !== undefined)
+      : undefined;
+  const said =
+    asker === undefined ? lineOf(agent) : [`${asker.name}: ${lineOf(asker).join(" · ")}`];
   const parts = [
+    isBelow ? undefined : agent.project && { name: "project", text: agent.project.name },
     whose === undefined ? undefined : { name: "whose", text: whose },
     landed === undefined ? undefined : { name: "stage", text: landed.label },
-    line === undefined ? undefined : { name: undefined, text: line },
+    ...said.map((text) => ({ name: undefined, text })),
   ].filter((part) => part !== undefined);
   return (
     <>
@@ -747,11 +737,11 @@ function Row({ node }: { node: AgentNode }) {
       {parts.length > 0 && (
         <span
           className="line"
-          data-kind={agent.retry === undefined ? agent.needsYou : "retry"}
+          data-kind={agent.retry === undefined ? (asker ?? agent).needsYou : "retry"}
           title={parts.map(({ text }) => text).join(" · ")}
         >
           {parts.map(({ name, text }, index) => (
-            <Fragment key={name ?? "line"}>
+            <Fragment key={text}>
               {index > 0 && " · "}
               {name === undefined ? text : <span className={name}>{text}</span>}
             </Fragment>
@@ -764,37 +754,33 @@ function Row({ node }: { node: AgentNode }) {
 
 const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-export function lineOf({ activity, status, needsYou, retry }: AgentRow): string | undefined {
-  if (needsYou === "approval") {
-    return "Waits for your approval";
-  }
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What a row says of its agent, the most telling first. */
+export function lineOf(agent: AgentRow): Array<string> {
+  const { activity, retry } = agent;
+  const { state, about } = moveOf(agent);
   if (retry !== undefined) {
-    return `${retry.why}, tries again at ${time.format(retry.at)}`;
+    return [`${retry.why}, tries again at ${time.format(retry.at)}`];
   }
-  if (status === "failed") {
-    return activity === undefined ? "Failed" : `Failed: ${activity}`;
+  const said = activity === undefined ? [] : [activity];
+  if (about === undefined) {
+    return state === "failed" ? ["Failed"] : said;
   }
-  return activity;
+  if (state === "failed") {
+    return [`Failed: ${about}`];
+  }
+  return about === activity
+    ? said
+    : state === "standing" || state === "waiting"
+      ? [capital(about), ...said]
+      : [capital(about)];
 }
 
 function State({ agent }: { agent: AgentRow }) {
-  const { status, schedules = [], watches = [], updatedAt } = agent;
+  const { status, updatedAt } = agent;
   if (status === "running") {
     return null;
   }
-  return (
-    <>
-      {schedules.length > 0 && (
-        <span className="watching" role="img" aria-label="has a schedule">
-          <CalendarMonthIcon />
-        </span>
-      )}
-      {watches.length > 0 && (
-        <span className="watching" role="img" aria-label="watching for news">
-          <VisibilityIcon />
-        </span>
-      )}
-      <time>{ago(updatedAt)}</time>
-    </>
-  );
+  return <time>{ago(updatedAt)}</time>;
 }

@@ -188,7 +188,7 @@ const landing = (stage: AgentLanding["stage"], more: Partial<AgentLanding> = {})
 	...more,
 });
 
-it("rests a question the person saw after three days, counted from when they last looked, but never an approval", () => {
+it("keeps a question in sight until it is answered, however long ago it was asked", () => {
 	const asks = { needsYou: "question", ...APP } as const;
 	assert.deepEqual(
 		shown([
@@ -197,7 +197,7 @@ it("rests a question the person saw after three days, counted from when they las
 			agent("looked", 24 * 30, { ...asks, seenAt: NOON - HOUR }),
 			agent("approval", 24 * 40, { needsYou: "approval", ...APP }),
 		]),
-		[["App", ["seen", "looked", "approval"], ["left"]]],
+		[["App", ["seen", "left", "looked", "approval"]]],
 	);
 });
 
