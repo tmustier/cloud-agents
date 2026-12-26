@@ -12,7 +12,7 @@ import {
 describe("egress allowlist policy", () => {
   it("denies this deployment's page and Access sign-in even with an unrestricted sandbox", () => {
     const deployment = {
-      SANDBOX_PAGE_DOMAIN: "Agents.test",
+      CLOUD_AGENTS_DOMAIN: "Agents.test",
       ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
     };
     for (const host of ["agents.test.", "TEAM.cloudflareaccess.com", "agents.test"]) {
@@ -23,7 +23,7 @@ describe("egress allowlist policy", () => {
     expect(sandboxDomainAllowed("example.com", [], deployment)).toBe(false);
     expect(
       sandboxDomainAllowed("example.com", undefined, {
-        SANDBOX_PAGE_DOMAIN: "",
+        CLOUD_AGENTS_DOMAIN: "",
         ACCESS_TEAM_DOMAIN: "",
       }),
     ).toBe(true);

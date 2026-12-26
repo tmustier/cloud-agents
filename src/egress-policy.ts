@@ -149,11 +149,11 @@ export function isDomainAllowed(
 export function sandboxDomainAllowed(
   host: string,
   allowedDomains: ReadonlyArray<string> | undefined,
-  deployment: Pick<Env, "SANDBOX_PAGE_DOMAIN" | "ACCESS_TEAM_DOMAIN">,
+  deployment: Pick<Env, "CLOUD_AGENTS_DOMAIN" | "ACCESS_TEAM_DOMAIN">,
 ): boolean {
   const normalized = host.toLowerCase().replace(/\.+$/, "");
   return (
-    ![deployment.SANDBOX_PAGE_DOMAIN, deployment.ACCESS_TEAM_DOMAIN].some(
+    ![deployment.CLOUD_AGENTS_DOMAIN, deployment.ACCESS_TEAM_DOMAIN].some(
       (domain) => domain && normalized === domain.trim().toLowerCase().replace(/\.+$/, ""),
     ) && isDomainAllowed(host, allowedDomains)
   );
