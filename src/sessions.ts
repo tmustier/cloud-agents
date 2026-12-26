@@ -31,6 +31,7 @@ export type MessageRow = {
   toolName: string | null;
   isError: number | null;
   durationMs: number | null;
+  papercut?: string;
 };
 
 export type ToolCallRow = {
@@ -129,7 +130,7 @@ export function rowsOf(entries: ReadonlyArray<SourceEntry>): Omit<SessionPage, "
           }
         }
       } else if (message.role === "toolResult") {
-        messages.push({
+        const result: MessageRow = {
           ...EMPTY,
           ...base,
           role: "tool_result",
@@ -138,7 +139,11 @@ export function rowsOf(entries: ReadonlyArray<SourceEntry>): Omit<SessionPage, "
           toolName: message.toolName,
           isError: message.isError ? 1 : 0,
           durationMs: message.durationMs ?? null,
-        });
+        };
+        if (message.toolName === "papercut" && !message.isError && isJsonObject(message.details)) {
+          result.papercut = JSON.stringify(message.details);
+        }
+        messages.push(result);
       }
     });
   }
@@ -164,6 +169,22 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS tool_calls (
     agent_id TEXT NOT NULL, entry INTEGER NOT NULL, call_id TEXT NOT NULL, name TEXT NOT NULL,
     arguments TEXT NOT NULL, at INTEGER, PRIMARY KEY (agent_id, entry, call_id))`,
+  `CREATE TABLE IF NOT EXISTS papercut_results (
+    agent_id TEXT NOT NULL, entry INTEGER NOT NULL, seq INTEGER NOT NULL, details TEXT NOT NULL,
+    PRIMARY KEY (agent_id, entry, seq))`,
+  `CREATE VIEW IF NOT EXISTS papercuts AS
+    SELECT r.agent_id, r.entry, r.tool_call_id AS call_id, r.at,
+      json_extract(p.details, '$.surface') AS surface, json_extract(p.details, '$.note') AS note,
+      json_extract(p.details, '$.context') AS context, a.repo,
+      json_extract(p.details, '$.target') AS target, json_extract(p.details, '$.revision') AS revision,
+      m.model, json_extract(p.details, '$.thinking') AS thinking, json_extract(p.details, '$.speed') AS speed,
+      m.input_tokens + m.cache_read_tokens + m.cache_write_tokens + m.output_tokens AS context_tokens,
+      json_extract(p.details, '$.contextWindow') AS context_window
+    FROM papercut_results p JOIN messages r USING (agent_id, entry, seq)
+    JOIN agents a USING (agent_id)
+    LEFT JOIN messages m ON m.agent_id = r.agent_id AND m.role = 'assistant' AND m.entry = (
+      SELECT MAX(c.entry) FROM tool_calls c WHERE c.agent_id = r.agent_id AND c.entry < r.entry
+        AND c.call_id = r.tool_call_id AND c.name = 'papercut')`,
   `CREATE VIEW IF NOT EXISTS turns AS
     WITH starts AS (
       SELECT agent_id, entry, at, source, author,
@@ -261,6 +282,15 @@ export class SessionStore {
         row.isError,
         row.durationMs,
       );
+      if (row.papercut !== undefined) {
+        this.#sql.exec(
+          "INSERT OR IGNORE INTO papercut_results (agent_id, entry, seq, details) VALUES (?, ?, ?, ?)",
+          agentId,
+          row.entry,
+          row.seq,
+          row.papercut,
+        );
+      }
     }
     for (const call of page.toolCalls) {
       this.#sql.exec(

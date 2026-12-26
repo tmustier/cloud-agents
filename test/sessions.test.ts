@@ -20,7 +20,7 @@ const said = (id: number, at: number, text: string, source = "user") => ({
   model: [{ role: "user" as const, content: text, timestamp: at }],
 });
 
-const answer = (id: number, at: number, text: string, call?: string) => ({
+const answer = (id: number, at: number, text: string, call?: string, name = "bash") => ({
   id,
   kind: "pi.assistant",
   model: [
@@ -30,7 +30,7 @@ const answer = (id: number, at: number, text: string, call?: string) => ({
         { type: "text" as const, text },
         ...(call === undefined
           ? []
-          : [{ type: "toolCall" as const, id: call, name: "bash", arguments: { command: "ls" } }]),
+          : [{ type: "toolCall" as const, id: call, name, arguments: { command: "ls" } }]),
       ],
       api: "anthropic-messages" as const,
       provider: "anthropic",
@@ -125,6 +125,36 @@ describe("the sessions database", () => {
     expect(sql.exec("SELECT COUNT(*) AS n FROM messages").toArray()).toEqual([{ n: 2 }]);
     expect(store.behind(agents)).toEqual([{ id: "b", through: -1 }]);
     expect(store.behind([agent("a", 7000)])).toEqual([{ id: "a", through: 2 }]);
+  });
+
+  it("links each papercut to its own model call across pages, repeated copies and reused call IDs", () => {
+    const sql = nodeSql();
+    const store = new SessionStore(sql);
+    store.setAgents([
+      { ...agent("a", 1000), repo: "me/files", model: "new/model" },
+      agent("b", 1000),
+    ]);
+    const first = rowsOf([answer(1, 100, "", "same", "papercut")]);
+    const report = result(2, 200, "same");
+    const details = {
+      surface: "file picker",
+      note: "The picker reset to the first page.",
+      target: "runner",
+    };
+    const model = report.model.map((message) => ({ ...message, toolName: "papercut", details }));
+    const page = { ...rowsOf([{ ...report, model }]), through: 2 };
+    store.add("a", { ...first, through: 1 }, 500);
+    store.add("a", page, 500);
+    store.add("a", page, 501);
+    store.add("b", page, 501);
+    expect(
+      sql
+        .exec("SELECT agent_id, repo, model, context_tokens FROM papercuts ORDER BY agent_id")
+        .toArray(),
+    ).toEqual([
+      { agent_id: "a", repo: "me/files", model: "anthropic/claude", context_tokens: 170 },
+      { agent_id: "b", repo: null, model: null, context_tokens: null },
+    ]);
   });
 
   it("makes a turn of each message an agent got, until the next", () => {
