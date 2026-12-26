@@ -525,6 +525,14 @@ describe("workspace backups", () => {
 });
 
 describe("the sandbox's environment", () => {
+  it("runs a script only once the machine trusts the certificate its connections are answered with", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.run("curl https://example.com", {});
+    expect(state.commands.at(-1)).toMatch(
+      /^while \[ ! -e \/run\/sandbox-ready \]; do sleep [\d.]+; done\ncurl https:\/\/example\.com$/,
+    );
+  });
+
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
