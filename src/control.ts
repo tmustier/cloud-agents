@@ -59,6 +59,7 @@ import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
 import {
   ANTIGRAVITY,
+  END_SIGN_IN,
   finishSignIn,
   signInMachine,
   signInToAntigravity,
@@ -518,10 +519,7 @@ export class Control extends DurableObject<Env> {
     this.#awaitAntigravity.add(owner);
     try {
       const models = await signInToAntigravity(
-        {
-          run: (script, env) => machine.runSignIn(owner, script, env),
-          stop: () => machine.endSignIn(),
-        },
+        (script, env) => machine.runSignIn(owner, script, env),
         interaction,
         finishSignIn(CA, ENVIRONMENT_HOST),
       );
@@ -531,6 +529,7 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.kv.put("antigravityModels", models ?? "");
     } finally {
       this.#awaitAntigravity.delete(owner);
+      this.ctx.waitUntil(machine.runSignIn(owner, END_SIGN_IN, {}).catch(() => {}));
     }
   }
 

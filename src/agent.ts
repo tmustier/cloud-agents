@@ -2069,17 +2069,6 @@ export class Agent extends DurableObject<Env> {
     return this.sandbox.run(script, env);
   }
 
-  /** Stops that machine, with nothing of a sign-in left on its disk for a snapshot to keep. */
-  async endSignIn(): Promise<void> {
-    if (this.#selfId() !== signInMachine(await this.#owner())) {
-      throw new Error("Not the machine of a sign-in");
-    }
-    if (this.sandbox.running) {
-      await this.sandbox.run("rm -rf /root/.gemini /run/antigravity-sign-in", {});
-    }
-    await this.sandbox.stop();
-  }
-
   /** Prepares an agent started elsewhere for a Pi session. Undefined if there is none of this owner's in a sandbox. */
   async adopt(of: { id: string; owner: string }): Promise<SpawnAgentInput | undefined> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
