@@ -1,4 +1,5 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentChanges } from "../src/changes.ts";
 import type { AgentRecord, ModelOption, RepositoryOption } from "../src/protocol.ts";
 import type { SecretSummary } from "../src/secrets.ts";
@@ -52,6 +53,16 @@ async function write<T>(path: string, body: unknown = {}, timeout = TIMEOUT_MS):
   return answerOf<T>(response);
 }
 
+/** A tool call that runs once its owner approves these exact arguments. */
+export type Approval = {
+  key: string;
+  agentId: string;
+  taskId: string;
+  tool: string;
+  arguments: JsonObject;
+  until: number;
+};
+
 export type Models = {
   default: { model: string; thinking: string };
   models: Array<ModelOption>;
@@ -89,6 +100,9 @@ export const api = {
     // No time limit: the agent's machine may have to start.
     return answerOf<Array<string>>(await call(`/agents/${id}/files`));
   },
+  approvals: () => read<Array<Approval>>("/approvals"),
+  decide: ({ key, agentId, taskId }: Approval, allow: boolean) =>
+    change(`/approvals/${key}`, { allow, agentId, taskId }),
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
   /** `requestId` makes a retry after a lost answer start the same agent. */
   start: (of: {
@@ -125,8 +139,8 @@ export const api = {
   },
   abort: (id: string) => change(`/agents/${id}/abort`),
   stopTree: (id: string) => change(`/agents/${id}/stop`, { tree: true }),
-  /** What the agent said up to `at` was seen; 0 marks it as unread. */
-  seen: (id: string, at: number) => change(`/agents/${id}/seen`, { at }),
+  /** The conversation was seen up to entry `through`; 0 marks it as unread. */
+  seen: (id: string, through: number) => change(`/agents/${id}/seen`, { through }),
   pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
   archive: (id: string) => change(`/agents/${id}/archive`),
   unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),

@@ -23,12 +23,13 @@ import {
   HOLD_SECONDS,
   PROJECT_ENV,
   projectEnv,
+  READ_CHECKOUT,
   RELEASE,
   SETTLE_IN,
   startProject,
 } from "./project";
 import type { Project } from "./project";
-import type { ProjectSnapshot } from "./project-snapshots";
+import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
 
@@ -65,25 +66,27 @@ export const ENVIRONMENT_HOST = "environment.cloud-agents.internal";
 /** Bash reads this file when it starts: what the project's scripts installed, then the owner's secrets. */
 const ENVIRONMENT = "/run/agent-environment";
 const SECRETS = "/run/agent-secrets";
-/** Once for a command and all it starts, so that `NAME=other command` holds. */
-const USE_SECRETS = `[ -n "\${AGENT_SECRETS:-}" ] || [ ! -f ${SECRETS} ] || { export AGENT_SECRETS=1; . ${SECRETS}; }`;
+const FETCH_SECRETS = `curl -fsS --retry 3 --cacert ${CA} https://${ENVIRONMENT_HOST}/`;
 /**
- * /run is in memory, so the secrets are in no snapshot or backup. When loading fails none are left, as an old one may
- * have been changed or deleted.
+ * Once for a command and all it starts, so that `NAME=other command` holds. /run is in memory, so the secrets are in no
+ * snapshot or backup. When loading fails none are left, as an old one may have been changed or deleted.
  */
 const LOAD_ENVIRONMENT = `
 umask 077
-cat > ${ENVIRONMENT} <<'EOF'
+if cat > ${ENVIRONMENT} <<'EOF' && ${FETCH_SECRETS} -o ${SECRETS}.new && mv ${SECRETS}.new ${SECRETS}
 [ ! -f ${PROJECT_ENV} ] || . ${PROJECT_ENV}
-${USE_SECRETS}
+[ -n "\${AGENT_SECRETS:-}" ] || [ ! -f ${SECRETS} ] || { export AGENT_SECRETS=1; . ${SECRETS}; }
 EOF
-if curl -fsS --retry 3 --cacert ${CA} -o ${SECRETS}.new https://${ENVIRONMENT_HOST}/; then
-  mv ${SECRETS}.new ${SECRETS}
+then
+  exit 0
 else
   code=$?
   rm -f ${SECRETS} ${SECRETS}.new
   exit $code
 fi`;
+/** A terminal asks for them itself, as Pi opens new ones without the agent's object. */
+const TERMINAL_SECRETS = `if AGENT_SECRETS=$(${FETCH_SECRETS}); then eval "$AGENT_SECRETS"; else echo "Your secrets could not be loaded, so this terminal has none." >&2; fi
+export AGENT_SECRETS=1`;
 
 /** The knowledge base snapshot every new sandbox loads. */
 export { KB_OBJECT };
@@ -152,7 +155,7 @@ function writeShell(folder: string): string {
     ". /etc/bash.bashrc",
     String.raw`PS1='\[\e[1;34m\]${directory}\[\e[0m\]\$ '`,
     "[ ! -f ~/.bashrc ] || . ~/.bashrc",
-    USE_SECRETS,
+    TERMINAL_SECRETS,
     "EOF",
     `printf '#!/bin/sh\\nexec bash --rcfile /run/terminal.bashrc\\n' > ${SHELL_PATH} && chmod +x ${SHELL_PATH}`,
   ].join("\n");
@@ -207,14 +210,17 @@ class TrackedConnection extends Connection {
 
 type ProjectOptions = {
   get: () => Project | undefined;
+  /** Hears, for each machine, whether the repository's code is there. */
+  checkedOut: (isThere: boolean) => Promise<void>;
   /** Hears what went wrong while preparing the machine, or "". */
   prepared: (problem: string) => void;
   /** Whether agents start from, and leave, the machine a setup made. */
   reusesSetups: boolean;
   /** The machine another agent's setup left for this project, if there is one for this image. */
-  snapshot: (image: string) => Promise<ProjectSnapshot | undefined>;
-  keepSnapshot: (snapshot: ProjectSnapshot) => Promise<void>;
-  forgetSnapshot: () => Promise<void>;
+  setups: (image: string) => Promise<ProjectSetups | undefined>;
+  /** False when setups were forgotten since `generation`. */
+  keepSnapshot: (snapshot: ProjectSnapshot, generation: number) => Promise<boolean>;
+  dropSnapshot: (snapshot: ProjectSnapshot) => Promise<void>;
 };
 
 function replacedNotice(saved: WorkspaceSnapshotRecord | undefined, hasPrograms: boolean): string {
@@ -256,13 +262,16 @@ export class Sandbox {
   readonly #project: ProjectOptions;
   readonly #keepAlive: () => Promise<void>;
   #isPrepared = false;
-  /** Tells apart the sets of secrets the agent may have; "" is none, undefined not known yet. */
-  #secrets: string | undefined;
-  /** What the running machine has loaded, if it could be. */
-  #environment: { version: string | undefined } | undefined;
+  readonly #secrets: () => Promise<string>;
+  /** Which secrets the running machine has loaded; undefined when that failed or is not known. */
+  #loadedSecrets: string | undefined;
   #loading: Promise<void> | undefined;
   /** Names the machine for as long as nobody could have left something of their own on it. */
   #untouched: symbol | undefined;
+  /** Whether the running machine is known to prepare its project by itself. */
+  #isLaunched = false;
+  #launching: Promise<void> | undefined;
+  #isCheckoutTold = false;
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
   #epoch = 0;
@@ -303,9 +312,12 @@ export class Sandbox {
     /** Where the workspace moves once a fresh container starts; until then that is a link to it. */
     nextFolder: NextFolder;
     project: ProjectOptions;
+    /** Tells apart the sets of secrets the agent may have; "" is none. */
+    secrets: () => Promise<string>;
   }) {
     this.#project = options.project;
     this.#keepAlive = options.keepAlive;
+    this.#secrets = options.secrets;
     this.#folder = options.folder;
     this.#nextFolder = options.nextFolder;
     this.#container = options.container;
@@ -325,7 +337,7 @@ export class Sandbox {
     this.#loadAllowedDomains = options.loadAllowedDomains ?? (async () => undefined);
     this.terminal = new SandboxTerminal({
       open: async (size) => {
-        await this.#start(this.#epoch);
+        await this.#enter();
         this.#untouched = undefined;
         return this.#container.exec(
           [
@@ -396,7 +408,7 @@ export class Sandbox {
 
   /** Starts a `pi-env` daemon for a client outside, waking the sandbox. Call `clientLeft` once it ended. */
   async openDaemon(token: string): Promise<DaemonProcess> {
-    await this.#start(this.#epoch);
+    await this.#enter();
     await this.#linkNextFolder();
     this.#untouched = undefined;
     this.#markUnsaved();
@@ -425,7 +437,7 @@ export class Sandbox {
 
   /** Starts the sandbox and its desktop, if need be; the token its gateway asks for. */
   async startDesktop(): Promise<string> {
-    await this.#start(this.#epoch);
+    await this.#enter();
     this.#untouched = undefined;
     this.#markUnsaved();
     const proc = await this.#container.exec(["sh", "-c", `${AWAIT_READY}; exec desktop`], {
@@ -480,21 +492,23 @@ export class Sandbox {
     return new TextDecoder().decode((await proc.output()).stdout);
   }
 
-  /** Saves what servers wrote while no agent worked. */
-  async saveQuietly(): Promise<void> {
-    if (
-      this.#container.running &&
-      !this.#restoring.get() &&
-      this.#active === 0 &&
-      (this.dirty || (await this.#hasChanged()))
-    ) {
+  /** Saves what servers wrote while no agent worked: all of the machine once `isQuiet`, until then its files. */
+  async saveVisits(isQuiet: boolean): Promise<void> {
+    if (!this.#container.running || this.#restoring.get() || this.#active > 0) {
+      return;
+    }
+    const hasChanged = await this.#hasChanged();
+    if (isQuiet && (this.dirty || hasChanged)) {
       await this.clientLeft();
+    } else if (hasChanged) {
+      this.#markUnsaved();
+      await this.saveWorkspace(true);
     }
   }
 
   /** Starts a script that goes on by itself, waking the sandbox. */
   async startScript(id: string, script: string, seconds: number): Promise<void> {
-    await this.#start(this.#epoch, true);
+    await this.#enter(true);
     this.#untouched = undefined;
     const folder = scriptFolder(id);
     const run = [
@@ -875,6 +889,9 @@ export class Sandbox {
     // A container still marked as being restored was cut off at it, for example by a deploy.
     if (!this.#container.running || this.#restoring.get()) {
       const run = (async () => {
+        this.#isLaunched = false;
+        this.#isCheckoutTold = false;
+        this.#loadedSecrets = undefined;
         const hasLostWork = this.#unsaved.get();
         const machine = Symbol("machine");
         // Before anyone waiting for this start can use the machine; each of them takes the name off just before.
@@ -943,14 +960,17 @@ export class Sandbox {
         }
         const isShared =
           this.#project.reusesSetups && saved === undefined && this.#project.get() !== undefined;
-        let snapshot = isShared ? await this.#project.snapshot(image) : undefined;
+        // Before the secrets are loaded, so that a change of them meanwhile is noticed.
+        const setups = isShared ? await this.#project.setups(image) : undefined;
+        let snapshot = setups?.snapshot;
+        const found = snapshot;
         if (
-          snapshot !== undefined &&
-          !(await startFrom(snapshot.snapshotId, () =>
-            this.#settleIn(nextFolder ?? this.#folder()),
+          found !== undefined &&
+          !(await startFrom(found.snapshotId, () =>
+            this.#settleIn(found, nextFolder ?? this.#folder()),
           ))
         ) {
-          await this.#project.forgetSnapshot();
+          await this.#project.dropSnapshot(found);
           snapshot = undefined;
         }
         if (!restoredFromSnapshot) {
@@ -974,13 +994,16 @@ export class Sandbox {
         }
         this.#restoring.set(false);
         await this.#restored(undefined);
+        if (this.#project.get() !== undefined) {
+          // The last machine may not have had it; only this one's clone knows about this one.
+          await this.#project.checkedOut(true);
+        }
         if (hasLostWork) {
           this.#tellAgent(replacedNotice(saved, restoredFromSnapshot));
         }
-        await this.#loadEnvironment();
-        await this.#startProject(snapshot, isShared);
-        if (isShared) {
-          void this.#shareSetup(machine, image, snapshot);
+        await this.#launch(setups !== undefined);
+        if (setups !== undefined) {
+          void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
         void this.#loadKb().catch(() => {});
         if (!isForScript) {
@@ -999,9 +1022,9 @@ export class Sandbox {
     if (epoch !== this.#epoch) {
       throw new Error("Sandbox was stopped while starting");
     }
-    // A container outlives its object, so one from before a deploy may not have it yet.
-    if (this.#environment === undefined) {
-      await this.#loadEnvironment();
+    // The object may have restarted, or failed, between the container's start and this.
+    if (!this.#isLaunched) {
+      await this.#launch();
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
   }
@@ -1011,28 +1034,48 @@ export class Sandbox {
     await this.#start(this.#epoch);
   }
 
-  /** Has the machine load the agent's secrets before its next command, if they changed. */
-  useSecrets(version: string): void {
-    this.#secrets = version;
+  #launch(isShared = false): Promise<void> {
+    this.#launching ??= (async () => {
+      await this.#refreshSecrets();
+      await this.#startProject(isShared);
+      this.#isLaunched = true;
+    })().finally(() => {
+      this.#launching = undefined;
+    });
+    return this.#launching;
+  }
+
+  /** Starts the machine, if need be, for something that may use the agent's code and secrets as they are now. */
+  async #enter(isForScript = false): Promise<void> {
+    await this.#start(this.#epoch, isForScript);
+    if (!this.#isCheckoutTold && this.#project.get() !== undefined) {
+      await this.#project.checkedOut((await this.#read(READ_CHECKOUT)) === "");
+      this.#isCheckoutTold = true;
+    }
+    await this.#refreshSecrets();
   }
 
   /** One at a time, as tools that run side by side all ask for it. */
-  #loadEnvironment(): Promise<void> {
-    this.#loading ??= this.#fetchEnvironment().finally(() => {
+  #refreshSecrets(): Promise<void> {
+    this.#loading ??= this.#loadSecrets().finally(() => {
       this.#loading = undefined;
     });
     return this.#loading;
   }
 
-  async #fetchEnvironment(): Promise<void> {
-    const version = this.#secrets;
-    const hadSecrets = this.#environment?.version;
-    this.#environment = undefined;
+  async #loadSecrets(): Promise<void> {
+    // Without an answer the machine asks for itself, and has none if it gets none either.
+    const version = await this.#secrets().catch(() => undefined);
+    if (version !== undefined && version === this.#loadedSecrets) {
+      return;
+    }
+    const hadSecrets = this.#loadedSecrets;
+    this.#loadedSecrets = undefined;
     const proc = await this.#container.exec(["sh", "-c", LOAD_ENVIRONMENT]);
     const { stderr, exitCode } = await proc.output();
     if (exitCode === 0) {
-      this.#environment = { version };
-    } else if (version || hadSecrets) {
+      this.#loadedSecrets = version;
+    } else if (version !== "" || hadSecrets) {
       const reason = new TextDecoder().decode(stderr).trim().split("\n").at(-1);
       this.#tellAgent(
         `Loading the secrets for your environment failed, so commands have none of them until it works. It is tried again before each command. ${reason}`,
@@ -1042,21 +1085,20 @@ export class Sandbox {
 
   /** Resolves once the machine is up with its files, and its project set up or that failed. */
   async ready(): Promise<void> {
-    if (!this.#isPrepared || !this.#container.running || this.#restoring.get()) {
-      this.#waiting++;
-      try {
-        await this.#start(this.#epoch);
-        if (this.#project.get() !== undefined) {
-          this.#project.prepared(await this.#read(AWAIT_PROJECT));
-        }
-        this.#isPrepared = true;
-      } finally {
-        this.#waiting--;
-        this.#touch();
-      }
+    if (this.#isPrepared && this.#container.running && !this.#restoring.get()) {
+      await this.#refreshSecrets();
+      return;
     }
-    if (this.#environment === undefined || this.#environment.version !== this.#secrets) {
-      await this.#loadEnvironment();
+    this.#waiting++;
+    try {
+      await this.#enter();
+      if (this.#project.get() !== undefined) {
+        this.#project.prepared(await this.#read(AWAIT_PROJECT));
+      }
+      this.#isPrepared = true;
+    } finally {
+      this.#waiting--;
+      this.#touch();
     }
   }
 
@@ -1067,6 +1109,7 @@ export class Sandbox {
   async #shareSetup(
     machine: symbol,
     image: string,
+    generation: number,
     from: ProjectSnapshot | undefined,
   ): Promise<void> {
     const project = this.#project.get();
@@ -1084,18 +1127,17 @@ export class Sandbox {
       const { id, size } = await this.#container.snapshotContainer({ name: `setup-${begunAt}` });
       const isUntouched = this.#untouched === machine;
       const wasHeld = (await this.#read(RELEASE)).trim() === "held";
-      const isKept = isUntouched && wasHeld;
-      if (isKept) {
-        await this.#project.keepSnapshot({
-          repo: project.repo,
-          branch: project.branch,
-          image,
-          commit,
-          snapshotId: id,
-          begunAt: from?.begunAt ?? begunAt,
-          savedAt: heldAt,
-        });
-      }
+      const snapshot: ProjectSnapshot = {
+        repo: project.repo,
+        branch: project.branch,
+        image,
+        commit,
+        snapshotId: id,
+        begunAt: from?.begunAt ?? begunAt,
+        savedAt: heldAt,
+      };
+      const isKept =
+        isUntouched && wasHeld && (await this.#project.keepSnapshot(snapshot, generation));
       const event = {
         event: "setup_snapshot",
         repo: project.repo,
@@ -1115,15 +1157,18 @@ export class Sandbox {
     }
   }
 
-  async #settleIn(folder: string): Promise<number> {
+  async #settleIn(from: ProjectSnapshot, folder: string): Promise<number> {
     const proc = await this.#container.exec(["bash", "-c", SETTLE_IN], {
       cwd: "/",
-      env: { FOLDER: folder },
+      env: {
+        FOLDER: folder,
+        FROM: `the machine set up at ${from.commit} on ${new Date(from.savedAt).toISOString()}`,
+      },
     });
     return proc.exitCode;
   }
 
-  async #startProject(from: ProjectSnapshot | undefined, isShared: boolean): Promise<void> {
+  async #startProject(isShared: boolean): Promise<void> {
     this.#isPrepared = false;
     const project = this.#project.get();
     if (project === undefined) {
@@ -1133,11 +1178,7 @@ export class Sandbox {
       env: {
         ...SHELL_ENV,
         ...projectEnv(project),
-        PROJECT_SNAPSHOT:
-          from === undefined
-            ? ""
-            : `the machine set up at ${from.commit} on ${new Date(from.savedAt).toISOString()}`,
-        PROJECT_HOLD: isShared ? String(HOLD_SECONDS) : "",
+        PROJECT_HOLD: String(isShared ? HOLD_SECONDS : 0),
       },
     });
     if ((await proc.exitCode) !== 0) {

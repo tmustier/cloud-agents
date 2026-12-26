@@ -12,6 +12,8 @@ export type ProjectSnapshot = {
   savedAt: number;
 };
 
+export type ProjectSetups = { generation: number; snapshot?: ProjectSnapshot };
+
 // agent-default (not a user rule): 2026-12-26 — as in Amp: after this long a repository is set up on a clean machine.
 const MAX_AGE_MS = 72 * 60 * 60_000;
 
@@ -27,20 +29,31 @@ export class ProjectSnapshots {
       `CREATE TABLE IF NOT EXISTS project_snapshots (
          repo TEXT NOT NULL, branch TEXT NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY (repo, branch))`,
     );
+    // Counts how often each repository's setups were forgotten; '' is for all of them.
+    this.#sql.exec(
+      `CREATE TABLE IF NOT EXISTS project_setup_resets (
+         repo TEXT PRIMARY KEY COLLATE NOCASE, count INTEGER NOT NULL)`,
+    );
   }
 
   list(): Array<ProjectSnapshot> {
     return this.#read("ORDER BY repo, branch");
   }
 
-  find(repo: string, branch: string, image: string): ProjectSnapshot | undefined {
-    const [kept] = this.#read("WHERE repo = ? AND branch = ?", repo, branch);
-    return kept?.image === image ? kept : undefined;
+  /** Ask before a machine is prepared: `keep` wants to know which generation it is of. */
+  find(repo: string, branch: string, image: string): ProjectSetups {
+    const [snapshot] = this.#read("WHERE repo = ? AND branch = ?", repo, branch);
+    const generation = this.#generation(repo);
+    return snapshot?.image === image ? { generation, snapshot } : { generation };
   }
 
-  keep(snapshot: ProjectSnapshot): void {
-    for (const { repo, branch } of this.#rows("").filter((one) => !isFresh(one))) {
-      this.#sql.exec("DELETE FROM project_snapshots WHERE repo = ? AND branch = ?", repo, branch);
+  /** False, and nothing kept, when the repository's setups were forgotten since `generation`. */
+  keep(snapshot: ProjectSnapshot, generation: number): boolean {
+    if (this.#generation(snapshot.repo) !== generation) {
+      return false;
+    }
+    for (const stale of this.#rows("").filter((one) => !isFresh(one))) {
+      this.drop(stale);
     }
     this.#sql.exec(
       "INSERT OR REPLACE INTO project_snapshots (repo, branch, snapshot) VALUES (?, ?, ?)",
@@ -48,6 +61,22 @@ export class ProjectSnapshots {
       snapshot.branch,
       JSON.stringify(snapshot),
     );
+    return true;
+  }
+
+  /** Lets go of one that can't be used, unless another took its place. */
+  drop({ repo, branch, snapshotId }: ProjectSnapshot): void {
+    const [kept] = this.#rows("WHERE repo = ? AND branch = ?", repo, branch);
+    if (kept?.snapshotId === snapshotId) {
+      this.#sql.exec("DELETE FROM project_snapshots WHERE repo = ? AND branch = ?", repo, branch);
+    }
+  }
+
+  #generation(repo: string): number {
+    return this.#sql
+      .exec<{ count: number }>("SELECT count FROM project_setup_resets WHERE repo IN ('', ?)", repo)
+      .toArray()
+      .reduce((sum, { count }) => sum + count, 0);
   }
 
   #read(which: string, ...values: Array<string>): Array<ProjectSnapshot> {
@@ -64,8 +93,13 @@ export class ProjectSnapshots {
       });
   }
 
-  /** Has the repository, or every one, set up on a clean machine next time; how many snapshots that forgets. */
+  /** Has the repository, or every one, set up on a clean machine next time, whatever is being set up now; how many snapshots that forgets. */
   forget(repo?: string): number {
+    this.#sql.exec(
+      `INSERT INTO project_setup_resets (repo, count) VALUES (?, 1)
+       ON CONFLICT (repo) DO UPDATE SET count = count + 1`,
+      repo ?? "",
+    );
     return this.#sql.exec(
       "DELETE FROM project_snapshots WHERE ? = '' OR repo = ? COLLATE NOCASE",
       repo ?? "",

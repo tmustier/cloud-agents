@@ -29,7 +29,7 @@ export function writeReport(
          status = ?, sandbox = ?, pending_approvals = ?,
          usage_input = ?, usage_output = ?, usage_cost = ?,
          updated_at = MAX(COALESCE(updated_at, 0), ?),
-         said_at = ?, said_through = ?, needs_answer = ?, replies = ?,
+         said_through = ?, owed = ?, needs_answer = ?, replies = ?,
          archived_at = CASE WHEN ? THEN NULL ELSE archived_at END
      WHERE owner = ? AND id = ?`,
     busy,
@@ -41,8 +41,8 @@ export function writeReport(
     report.usageOutput,
     report.usageCost,
     report.updatedAt,
-    report.saidAt ?? null,
     report.saidThrough ?? null,
+    report.owed === true ? 1 : 0,
     report.needsAnswer === true ? 1 : 0,
     report.replies === undefined ? null : JSON.stringify(report.replies),
     busy,
@@ -51,13 +51,13 @@ export function writeReport(
   );
 }
 
-/** The owner saw what the agent said up to `at`; 0 marks it as unread. */
-export function writeSeen(sql: Sql, owner: string, id: string, at: number): void {
+/** The owner saw the conversation up to entry `through`; 0 marks it as unread. */
+export function writeSeen(sql: Sql, owner: string, id: string, through: number): void {
   sql.exec(
-    `UPDATE agents SET seen_at = CASE WHEN ? = 0 THEN 0 ELSE MAX(COALESCE(seen_at, 0), ?) END
+    `UPDATE agents SET seen_through = CASE WHEN ? = 0 THEN 0 ELSE MAX(COALESCE(seen_through, 0), ?) END
      WHERE owner = ? AND id = ?`,
-    at,
-    at,
+    through,
+    through,
     owner,
     id,
   );

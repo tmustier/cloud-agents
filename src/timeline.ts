@@ -27,6 +27,8 @@ export type TimelinePart =
       /** Unified patch of a file edit. */
       patch?: string;
       durationMs?: number;
+      /** Its pictures; `GET /agents/:id/entries/:entryId/images/:index` has each. */
+      images?: Array<number>;
     };
 
 /** One committed transcript entry. Entries never change; ids ascend. */

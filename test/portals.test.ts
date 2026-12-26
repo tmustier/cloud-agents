@@ -368,6 +368,8 @@ function setUp(isOn = true) {
     listed: new Array<PortalRow>(),
     ran: new Array<string>(),
     answers: undefined as Response | undefined,
+    isDown: false,
+    later: 0,
     start: () => Promise.resolve("started\n"),
   };
   const portals = new Portals({
@@ -388,8 +390,14 @@ function setUp(isOn = true) {
     },
     address: (port) => `https://${port}.example`,
     isOn,
+    publishLater: async () => void state.later++,
     used: async () => {},
-    changed: async (rows) => void (state.listed = rows),
+    changed: async (rows) => {
+      if (state.isDown) {
+        throw new Error("Control restarts");
+      }
+      state.listed = rows;
+    },
   });
   return { portals, state };
 }
@@ -420,9 +428,30 @@ describe("an agent's portals", () => {
     state.kept.set("portals", [APP]);
     state.answers = new Response("the app");
     expect(portals.list()).toEqual([]);
-    expect(await portals.close()).toEqual([]);
     expect((await portals.serve(visit())).status).toBe(404);
-    expect(state.ran).toEqual([]);
+    state.listed = [APP];
+    // The agent was stopped or archived, so its portals must not be back with the domain.
+    expect(await portals.close()).toEqual([APP]);
+    expect([state.kept.get("portals"), state.listed, state.ran]).toEqual([[], [], []]);
+  });
+
+  it("closes for good though nobody can be told, and tells later", async () => {
+    const { portals, state } = setUp();
+    await portals.open(APP);
+    state.answers = new Response(new ReadableStream({}));
+    const reader = (await portals.serve(visit())).body?.getReader();
+    state.isDown = true;
+    state.ran = [];
+    expect(await portals.close(3000)).toEqual([APP]);
+    await expect(reader?.read()).rejects.toThrow();
+    expect(state.ran).toEqual(["stop 3000"]);
+    expect((await portals.serve(visit())).status).toBe(404);
+    expect([state.later, state.listed.length]).toEqual([1, 1]);
+    await portals.publish();
+    expect(state.later).toBe(2);
+    state.isDown = false;
+    await portals.publish();
+    expect([state.later, state.listed]).toEqual([2, []]);
   });
 
   it("ends what is still open when it closes", async () => {

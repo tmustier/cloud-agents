@@ -5,6 +5,7 @@ import {
   attentionOf,
   automaticName,
   failureLine,
+  isInputOf,
   judge,
   judgeContext,
   judgeModelFor,
@@ -113,15 +114,27 @@ describe("what a hostile conversation can do", () => {
 
 describe("the model that judges", () => {
   it("stays with the provider and maker the owner chose", () => {
-    expect(judgeModelFor({ provider: "anthropic", id: "claude-opus-5-5" })?.id).toBe(
+    expect(judgeModelFor({ provider: "anthropic", model: "claude-opus-5-5" })?.id).toBe(
       "claude-haiku-5-5",
     );
-    expect(judgeModelFor({ provider: "openrouter", id: "openai/gpt-6.3-astra" })).toEqual({
+    expect(judgeModelFor({ provider: "openrouter", model: "openai/gpt-6.3-astra" })).toEqual({
       provider: "openrouter",
       id: "openai/gpt-5.4-nano",
     });
-    expect(judgeModelFor({ provider: "openrouter", id: "x-ai/grok-4.7" })).toBeUndefined();
-    expect(judgeModelFor({ provider: "opencode-go", id: "kimi-k3" })).toBeUndefined();
+    expect(judgeModelFor({ provider: "openrouter", model: "x-ai/grok-4.7" })).toBeUndefined();
+    expect(judgeModelFor({ provider: "opencode-go", model: "kimi-k3" })).toBeUndefined();
+  });
+
+  it("follows the message that gave the answer", () => {
+    const answered = {
+      ...said("Done."),
+      provider: "openrouter",
+      model: "deepseek/deepseek-v4-pro",
+    };
+    expect(judgeModelFor(answered)).toEqual({
+      provider: "openrouter",
+      id: "deepseek/deepseek-v4.1-flash",
+    });
   });
 
   it("is one its provider has", () => {
@@ -168,6 +181,18 @@ it("judges the newest run once, whatever the one before it does", async () => {
   expect(start(2, second.promise, "B")).toBe(true);
 });
 
+it("knows which inputs a run settled, whenever their replies went out", () => {
+  const before = { id: 1, status: "done", answer: 20 };
+  const own = { id: 2, status: "done", answer: 25 };
+  expect(isInputOf({ answer: 25, failed: [] }, own)).toBe(true);
+  expect(isInputOf({ answer: 25, failed: [] }, before)).toBe(false);
+  expect(isInputOf({ failed: [] }, { id: 3, status: "done" })).toBe(false);
+  const failed = { failed: [4] };
+  expect(isInputOf(failed, { id: 4, status: "unanswered" })).toBe(true);
+  expect(isInputOf(failed, { id: 3, status: "unanswered" })).toBe(false);
+  expect(isInputOf(failed, before)).toBe(false);
+});
+
 describe("telling the owner", () => {
   const asks = { owed: true, needsAnswer: true, failed: false, isChild: false };
 
@@ -183,7 +208,6 @@ describe("telling the owner", () => {
   it("is tried again, ever later, until it worked", () => {
     let outcome: Outcome = {
       at: 1,
-      askedAt: 0,
       through: 3,
       owed: true,
       needsAnswer: true,
@@ -202,29 +226,37 @@ describe("telling the owner", () => {
 });
 
 describe("what waits for the owner", () => {
-  const idle = { status: "idle", pendingApprovals: 0, needsAnswer: false } as const;
+  const idle = { status: "idle", pendingApprovals: 0, needsAnswer: false, owed: true } as const;
 
   it("is unread until they look, and again after a later run", () => {
     expect(attentionOf(idle)).toEqual({});
-    expect(attentionOf({ ...idle, saidAt: 5 })).toEqual({ unread: true });
-    expect(attentionOf({ ...idle, saidAt: 5, seenAt: 5 })).toEqual({});
-    expect(attentionOf({ ...idle, saidAt: 9, seenAt: 5 })).toEqual({ unread: true });
-    expect(attentionOf({ ...idle, seenAt: 0 })).toEqual({ unread: true });
+    expect(attentionOf({ ...idle, saidThrough: 5 })).toEqual({ unread: true });
+    expect(attentionOf({ ...idle, saidThrough: 5, seenThrough: 5 })).toEqual({});
+    expect(attentionOf({ ...idle, saidThrough: 9, seenThrough: 5 })).toEqual({ unread: true });
+    expect(attentionOf({ ...idle, seenThrough: 0 })).toEqual({ unread: true });
+    expect(attentionOf({ ...idle, saidThrough: 5, owed: false })).toEqual({});
   });
 
   it("clears a question and a failure once seen, but not an approval", () => {
-    const asks = { ...idle, needsAnswer: true, saidAt: 5 };
-    const failed = { ...idle, status: "failed", saidAt: 5 } as const;
+    const asks = { ...idle, needsAnswer: true, saidThrough: 5 };
+    const failed = { ...idle, status: "failed", saidThrough: 5 } as const;
     expect(attentionOf(asks).needsYou).toBe("question");
     expect(attentionOf(failed).needsYou).toBe("failure");
-    expect(attentionOf({ ...asks, seenAt: 6 })).toEqual({});
-    expect(attentionOf({ ...failed, seenAt: 6 })).toEqual({});
-    const waits = { ...idle, status: "waiting_approval", pendingApprovals: 1, seenAt: 6 } as const;
+    expect(attentionOf({ ...asks, seenThrough: 6 })).toEqual({});
+    expect(attentionOf({ ...failed, seenThrough: 6 })).toEqual({});
+    const waits = {
+      ...idle,
+      status: "waiting_approval",
+      pendingApprovals: 1,
+      seenThrough: 6,
+    } as const;
     expect(attentionOf(waits)).toEqual({ needsYou: "approval" });
   });
 
   it("leaves a running agent alone", () => {
-    expect(attentionOf({ ...idle, status: "running", needsAnswer: true, saidAt: 5 })).toEqual({});
+    expect(attentionOf({ ...idle, status: "running", needsAnswer: true, saidThrough: 5 })).toEqual(
+      {},
+    );
   });
 });
 

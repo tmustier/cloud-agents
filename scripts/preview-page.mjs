@@ -115,6 +115,30 @@ const agents = [
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
 ];
 
+let approvals = [
+  {
+    key: "ab".repeat(32),
+    agentId: "approval",
+    taskId: "1",
+    tool: "superhuman_send_email",
+    arguments: {
+      to: ["venue@example.com"],
+      subject: "Saturday",
+      body: "Hello,\n\nWe will be 40 people, from 18:00.\n\nAda",
+    },
+    until: now + DAY,
+  },
+];
+
+function decide(key, { agentId }) {
+  approvals = approvals.filter((one) => one.key !== key || one.agentId !== agentId);
+  Object.assign(
+    agents.find(({ id }) => id === agentId),
+    { status: "idle", pendingApprovals: 0, needsYou: undefined },
+  );
+  return { ok: true };
+}
+
 const said = (id, text, at, more = {}) => ({
   id,
   role: "user",
@@ -180,6 +204,11 @@ function chatOf({ task, updatedAt, activity, needsYou }) {
 
 const chats = new Map();
 const readers = new Map();
+/** Entries are numbered from 1. */
+const withEnd = (one) => ({
+  ...one,
+  ...(one.status !== "running" && { saidThrough: entriesOf(one).length }),
+});
 const live = (id) => ({
   busy: agents.find((one) => one.id === id)?.status === "running",
   partial: [],
@@ -277,10 +306,10 @@ const READS = {
 };
 const WRITES = {
   messages: (one, { text }) => hear(one, text),
-  seen: (one, { at }) =>
+  seen: (one, { through }) =>
     Object.assign(one, {
-      unread: at === 0,
-      ...(at > 0 && one.needsYou !== "approval" && { needsYou: undefined }),
+      unread: through === 0,
+      ...(through > 0 && one.needsYou !== "approval" && { needsYou: undefined }),
     }),
   pin: (one, { pinned }) => Object.assign(one, { pinned }),
   name: (one, { name }) => Object.assign(one, { name }),
@@ -313,11 +342,17 @@ function answer(method, path, body) {
   if (kind === "repositories") {
     return [APP, SITE].map((repo) => ({ repo, private: false }));
   }
+  if (kind === "secrets") {
+    return [{ name: "NPM_TOKEN" }, { name: "SENTRY_TOKEN" }];
+  }
+  if (kind === "approvals") {
+    return method === "GET" ? approvals : decide(id, body);
+  }
   if (kind !== "agents") {
     return undefined;
   }
   if (id === undefined && method === "GET") {
-    return agents;
+    return agents.map(withEnd);
   }
   if (id === undefined) {
     const made = agent(randomUUID(), body.task.slice(0, 60), 0, { task: body.task });

@@ -1,3 +1,4 @@
+import type { AskingCall } from "./approvals";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 
@@ -28,6 +29,8 @@ export type SlackApprovalAction = {
   userId: string;
   action: "allow" | "refuse";
   key: string;
+  /** The call that asked; a card from an older version does not say. */
+  of?: AskingCall;
   responseUrl?: string;
   channel?: string;
   messageTs?: string;
@@ -226,6 +229,11 @@ export function parseSlackInteractionPayload(rawFormBody: string): SlackApproval
     action: actionId === "approval_allow" ? "allow" : "refuse",
     key: value,
   };
+  const [key, agentId, taskId] = value.split("/");
+  if (key && agentId && taskId) {
+    result.key = key;
+    result.of = { agentId, taskId };
+  }
   if (typeof parsed["response_url"] === "string" && parsed["response_url"] !== "") {
     result.responseUrl = parsed["response_url"];
   }
@@ -268,18 +276,19 @@ export function buildAlertBlocks(input: {
 export function buildApprovalBlocks(input: {
   agentName: string;
   agentId: string;
+  taskId: string;
   tool: string;
   argumentsJson: string;
   key: string;
 }): Array<SlackBlock> {
-  const formattedArgs = slackEscape(formatArgsPreview(input.argumentsJson));
+  const value = `${input.key}/${input.agentId}/${input.taskId}`;
   const short = input.key.slice(0, 8);
   return [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Cloud agent "${slackEscape(input.agentName)}" wants to run \`${input.tool}\`*\n\`\`\`\n${formattedArgs}\n\`\`\``,
+        text: approvalText(input, "wants to run"),
       },
     },
     {
@@ -300,14 +309,14 @@ export function buildApprovalBlocks(input: {
           text: { type: "plain_text", text: "Approve" },
           style: "primary",
           action_id: "approval_allow",
-          value: input.key,
+          value,
         },
         {
           type: "button",
           text: { type: "plain_text", text: "Refuse" },
           style: "danger",
           action_id: "approval_refuse",
-          value: input.key,
+          value,
         },
       ],
     },
@@ -322,7 +331,6 @@ export function buildApprovalResolvedBlocks(input: {
   actor: string;
   reason?: string;
 }): Array<SlackBlock> {
-  const formattedArgs = slackEscape(formatArgsPreview(input.argumentsJson));
   const verdict = input.allow ? "Approved" : "Refused";
   const reasonSuffix = input.reason ? ` (${input.reason})` : "";
   return [
@@ -330,7 +338,7 @@ export function buildApprovalResolvedBlocks(input: {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Cloud agent "${slackEscape(input.agentName)}" — \`${input.tool}\`*\n\`\`\`\n${formattedArgs}\n\`\`\``,
+        text: approvalText(input, "—"),
       },
     },
     {
@@ -397,6 +405,10 @@ export async function slackPostMessage(
     },
     body: JSON.stringify(body),
   });
+  if (response.status === 429 || response.status >= 500) {
+    await response.body?.cancel();
+    return { ok: false, error: `HTTP ${response.status}` };
+  }
   const parsed: unknown = await response.json();
   if (!isJsonObject(parsed)) {
     return { ok: false, error: `HTTP ${response.status}` };
@@ -435,10 +447,31 @@ export async function slackRespondToInteraction(input: {
   });
 }
 
-function formatArgsPreview(argumentsJson: string): string {
+/** Slack refuses a section with a longer text. */
+const MAX_SECTION = 3000;
+// agent-default (not a user rule): 2026-12-26 — leaves room for the arguments beside a long name.
+const MAX_NAME = 200;
+
+/** `text` escaped for Slack and at most `most` long, without half an escaped character at its end. */
+function escapedWithin(text: string, most: number): string {
+  const escaped = slackEscape(text.slice(0, most));
+  return escaped.length <= most ? escaped : escaped.slice(0, most).replace(/&[a-z]*$/, "");
+}
+
+function approvalText(
+  { agentName, tool, argumentsJson }: { agentName: string; tool: string; argumentsJson: string },
+  verb: string,
+): string {
+  const head = `*Cloud agent "${escapedWithin(agentName, MAX_NAME)}" ${verb} \`${escapedWithin(tool, MAX_NAME)}\`*\n\`\`\`\n`;
+  const foot = "\n```";
+  const room = MAX_SECTION - head.length - foot.length;
+  return `${head}${escapedWithin(readableArguments(argumentsJson), room)}${foot}`;
+}
+
+function readableArguments(argumentsJson: string): string {
   try {
-    return JSON.stringify(JSON.parse(argumentsJson), null, 2).slice(0, 2400);
+    return JSON.stringify(JSON.parse(argumentsJson), null, 2);
   } catch {
-    return argumentsJson.slice(0, 2400);
+    return argumentsJson;
   }
 }

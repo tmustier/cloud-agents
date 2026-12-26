@@ -7,6 +7,7 @@ import "@earendil-works/elanor-markdown/markdown.css";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentList } from "./agent-list.tsx";
+import { useApprovals } from "./approvals.tsx";
 import { Chat } from "./chat.tsx";
 import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
@@ -14,6 +15,7 @@ import { NewAgent } from "./new-agent.tsx";
 function Page() {
   const route = useRoute();
   const { agents, problem, refresh } = useAgents();
+  const approvals = useApprovals(agents);
   const models = useModels();
   useSignInAgain(problem?.signedOut === true);
   const name = agents?.find((agent) => agent.id === route.id)?.name;
@@ -22,12 +24,13 @@ function Page() {
   }, [name]);
   return (
     <main data-inside={route.id !== undefined || route.fresh ? "" : undefined}>
-      <AgentList agents={agents} problem={problem} selected={route.id} />
+      <AgentList agents={agents} approvals={approvals} problem={problem} selected={route.id} />
       {route.id !== undefined ? (
         <Chat
           key={route.id}
           id={route.id}
           agents={agents ?? []}
+          approvals={approvals}
           models={models}
           showChanges={route.changes}
           showDesktop={route.desktop}

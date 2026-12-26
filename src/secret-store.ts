@@ -104,9 +104,13 @@ export class SecretStore {
     );
   }
 
+  /** An agent whose repository could not be cloned does not work in it. */
   #agent(id: string): { repo: string | null } | undefined {
     return this.#sql
-      .exec<{ repo: string | null }>("SELECT repo FROM agents WHERE id = ?", id)
+      .exec<{ repo: string | null }>(
+        "SELECT CASE WHEN checkout_failed = 1 THEN NULL ELSE repo END AS repo FROM agents WHERE id = ?",
+        id,
+      )
       .toArray()[0];
   }
 }

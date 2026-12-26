@@ -1,5 +1,6 @@
 import { Chip, Composer } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
+import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
@@ -169,9 +170,7 @@ function MessageChipView({ chip }: { chip: MessageChip }) {
   }
   return (
     <Chip.Root variant="soft" density="compact">
-      <Chip.Icon>
-        <AttachFileIcon />
-      </Chip.Icon>
+      <Chip.Icon>{chip.kind === "comment" ? <AddCommentIcon /> : <AttachFileIcon />}</Chip.Icon>
       <Chip.Label>{chip.label}</Chip.Label>
       {chip.kind === "file" && chip.file === undefined && (
         <Chip.Progress value={null} aria-label={`Uploading ${chip.label}`} />

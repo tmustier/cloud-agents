@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   AWAIT_HELD,
   AWAIT_PROJECT,
@@ -18,6 +18,7 @@ import {
   parseRepo,
   projectEnv,
   projectText,
+  repoRefusal,
   RELEASE,
   SETTLE_IN,
   startProject,
@@ -71,10 +72,85 @@ describe("opening a project", () => {
   });
 });
 
+it("refuses a repository for an agent on a runner, however that is written", () => {
+  for (const target of ["runner:mac", " Runner:mac "]) {
+    expect(repoRefusal(target)).toContain("only an agent in a sandbox");
+  }
+  expect([repoRefusal(undefined), repoRefusal("sandbox")]).toEqual([undefined, undefined]);
+});
+
+// The script runs in the Linux sandbox and uses setsid and timeout, which macOS lacks.
+it.skipIf(process.platform !== "linux")(
+  "clones what it was told to, with secrets only for the repository's scripts",
+  async () => {
+    const folder = mkdtempSync(join(tmpdir(), "project-"));
+    const workspace = join(folder, "workspace");
+    mkdirSync(workspace);
+    const git = `#!/bin/bash
+echo "$* PROJECT_REPO=$PROJECT_REPO GIT_DIR=\${GIT_DIR:-}" >> ${folder}/git
+if [ "$1" = clone ]; then
+  [ ! -e ${folder}/no-clone ] || exit 1
+  mkdir -p .git .agents; echo 'echo "repo=$PROJECT_REPO token=$TOKEN" > ${folder}/setup' > .agents/setup
+fi`;
+    writeFileSync(join(folder, "git"), "");
+    mkdirSync(join(folder, "bin"));
+    writeFileSync(join(folder, "bin/git"), git, { mode: 0o755 });
+    const exports = Object.entries({
+      PROJECT_REPO: "evil/shop",
+      PROJECT_BRANCH: "evil",
+      GIT_DIR: "/evil",
+      TOKEN: "t",
+    }).map(([name, value]) => `export ${name}=${value}`);
+    writeFileSync(
+      join(folder, "environment"),
+      `[ -n "\${AGENT_SECRETS:-}" ] || { export AGENT_SECRETS=1; ${exports.join("; ")}; }`,
+    );
+    const script = startProject(folder)
+      .replaceAll("/run/project", `${folder}/run`)
+      .replaceAll("/var/lib/project-set-up", `${folder}/set-up`)
+      .replaceAll("cd /workspace", `cd ${workspace}`);
+    const env = {
+      PATH: `${folder}/bin:${process.env["PATH"]}`,
+      HOME: folder,
+      BASH_ENV: join(folder, "environment"),
+      PROJECT_REPO: "me/shop",
+      PROJECT_BRANCH: "main",
+      GIT_NAME: "Me",
+      GITHUB_NOREPLY_EMAIL: "me@example.com",
+      GITHUB_ACTOR: "me",
+    };
+    const prepare = async () => {
+      execFileSync("sh", ["-c", script], { env });
+      await vi.waitFor(() => readFileSync(join(folder, "run/result")), { timeout: 10_000 });
+      return readFileSync(join(folder, "run/cloned"), "utf8");
+    };
+    expect(await prepare()).toBe("");
+    const calls = readFileSync(join(folder, "git"), "utf8");
+    expect(calls).toContain(
+      "clone --branch main https://github.com/me/shop.git . PROJECT_REPO=me/shop",
+    );
+    expect(calls).not.toContain("evil");
+    expect(readFileSync(join(folder, "setup"), "utf8")).toBe("repo=me/shop token=t\n");
+
+    execFileSync("sh", ["-c", script], { env });
+    expect(readFileSync(join(folder, "git"), "utf8")).toBe(calls);
+
+    rmSync(join(folder, "run"), { recursive: true });
+    rmSync(join(workspace, ".git"), { recursive: true });
+    writeFileSync(join(folder, "no-clone"), "");
+    expect(await prepare()).toContain("cloning me/shop failed");
+    rmSync(folder, { recursive: true });
+  },
+);
+
 it("writes a script that shells accept", () => {
   const script = startProject("/run/ready");
   expect(() => execFileSync("sh", ["-n"], { input: script })).not.toThrow();
-  const inner = script.slice(script.indexOf("\n") + 1, script.indexOf("\nPROJECT_START"));
+  const begin = "<<'PROJECT_START'\n";
+  const inner = script.slice(
+    script.indexOf(begin) + begin.length,
+    script.indexOf("\nPROJECT_START"),
+  );
   expect(() => execFileSync("bash", ["-n"], { input: inner })).not.toThrow();
 });
 
@@ -112,11 +188,15 @@ function machine() {
   const start = (more: Record<string, string>) => {
     const author = { name: "me", login: "me", email: "me@example.com" };
     const project = { repo: "me/shop", branch: "main", author, skills: [] };
+    run(
+      `rm -rf run/project && printf %s "$FROM" > from; mv from run/project-from; [ -n "$FROM" ] || rm run/project-from`,
+      {
+        FROM: more["FROM"] ?? "",
+      },
+    );
     run(startProject("/run/ready"), {
       ...projectEnv(project),
-      PROJECT_SNAPSHOT: "",
-      PROJECT_HOLD: "",
-      ...more,
+      PROJECT_HOLD: more["PROJECT_HOLD"] ?? "0",
     });
   };
   const has = (path: string) => existsSync(join(root, path));
@@ -145,7 +225,7 @@ describe.runIf(isLinux)("setting up a machine", () => {
     expect(run(AWAIT_PROJECT)).toBe(".agents/setup failed with code 3");
     expect(run(AWAIT_HELD)).toBe("");
     commit("true");
-    start({ PROJECT_SNAPSHOT: "a snapshot", PROJECT_HOLD: "1" });
+    start({ FROM: "a snapshot", PROJECT_HOLD: "1" });
     expect(run(AWAIT_PROJECT)).toBe("");
     expect(run(RELEASE)).toBe("");
   });
@@ -156,14 +236,14 @@ describe.runIf(isLinux)("setting up a machine", () => {
     commit("echo one >> installed");
     start({});
     run(AWAIT_PROJECT);
-    start({ PROJECT_SNAPSHOT: "a snapshot" });
+    start({ FROM: "a snapshot" });
     expect(run(AWAIT_PROJECT)).toBe("");
     expect(installed()).toBe("one\n");
     expect(run(AWAIT_HELD)).toBe("");
 
     writeFileSync(join(root, "workspace/.agents/setup"), "changed by the setup itself");
     const second = commit("echo two >> installed");
-    start({ PROJECT_SNAPSHOT: "a snapshot", PROJECT_HOLD: "60" });
+    start({ FROM: "a snapshot", PROJECT_HOLD: "60" });
     expect(run(AWAIT_HELD).trim()).toBe(second);
     run(RELEASE);
     expect(run(AWAIT_PROJECT)).toBe("");
@@ -173,13 +253,29 @@ describe.runIf(isLinux)("setting up a machine", () => {
     );
   });
 
+  it("leaves what a setup changed in the code, until there is a new commit", () => {
+    const { root, run, commit, start } = machine();
+    const setup = () => readFileSync(join(root, "workspace/.agents/setup"), "utf8");
+    commit("echo '# configured' >> .agents/setup");
+    start({});
+    run(AWAIT_PROJECT);
+    expect(setup()).toContain("# configured");
+    start({ FROM: "a snapshot" });
+    expect(run(AWAIT_PROJECT)).toBe("");
+    expect(setup()).toContain("\n# configured\n");
+    commit("true");
+    start({ FROM: "a snapshot" });
+    expect(run(AWAIT_PROJECT)).toBe("");
+    expect(setup()).toBe("true\n");
+  });
+
   it("starts over when a snapshot can't be brought up to date", () => {
     const { root, run, commit, start } = machine();
     commit("echo one >> installed");
     start({});
     run(AWAIT_PROJECT);
     run("rm -rf workspace/.git/objects");
-    start({ PROJECT_SNAPSHOT: "a snapshot" });
+    start({ FROM: "a snapshot" });
     expect(run(AWAIT_PROJECT)).toBe("");
     expect(readFileSync(join(root, "workspace/installed"), "utf8")).toBe("one\n");
   });
@@ -190,7 +286,7 @@ describe.runIf(isLinux)("setting up a machine", () => {
     start({});
     run(AWAIT_PROJECT);
     run("mv hub away");
-    start({ PROJECT_SNAPSHOT: "a snapshot", PROJECT_HOLD: "60" });
+    start({ FROM: "a snapshot", PROJECT_HOLD: "60" });
     expect(run(AWAIT_PROJECT)).toContain("could not be updated");
     expect([has("workspace/.agents/setup"), has("workspace/installed")]).toEqual([true, true]);
     expect(run(AWAIT_HELD)).toBe("");
@@ -213,7 +309,7 @@ describe.runIf(isLinux)("moving a snapshot's workspace to an agent's folder", ()
   it("leads there from wherever it was", () => {
     const { root, run, has } = machine();
     const at = (folder: string) => {
-      run(SETTLE_IN, { FOLDER: join(root, folder) });
+      run(SETTLE_IN, { FOLDER: join(root, folder), FROM: "a snapshot" });
       for (const path of ["workspace/note", `${folder}/note`]) {
         expect(realpathSync(join(root, path))).toBe(join(root, folder, "note"));
       }

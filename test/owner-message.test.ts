@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
-import { deliverToOwner } from "../src/owner-message.ts";
+import { agentPage, deliverToOwner, slackPerson } from "../src/owner-message.ts";
+import { slackPostMessage } from "../src/slack.ts";
 
 const SENT = { ok: true, channel: "D1", ts: "1.2" };
 
@@ -33,4 +34,46 @@ it("keeps a message that was sent, also when registering its thread fails, and s
   expect(message.post).toHaveBeenCalledTimes(1);
   expect(message.keep).toHaveBeenCalledExactlyOnceWith(SENT);
   expect(message.register.mock.calls.length).toBeGreaterThan(1);
+});
+
+it("writes to a person, never to a channel or someone disabled", async () => {
+  expect(slackPerson({ slackUserId: "U1" })).toBe("U1");
+  expect(slackPerson({ slackUserId: "U1", disabledAt: 5 })).toBeUndefined();
+  expect(slackPerson({ slackUserId: "" })).toBeUndefined();
+  expect(slackPerson(undefined)).toBeUndefined();
+  const fetched = vi.fn(async () => Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetched);
+  try {
+    const user = slackPerson({ slackUserId: "C0GENERAL" }) ?? "";
+    const message = parts(() => slackPostMessage({ botToken: "t", user, text: "private" }));
+    expect(await deliverToOwner(message)).toMatchObject({ kind: "unavailable" });
+    expect(fetched).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("tries again after an HTTP error, whatever its body says", async () => {
+  for (const [status, kind] of [
+    [503, "failed"],
+    [429, "failed"],
+    [200, "unavailable"],
+  ] as const) {
+    for (const body of [{ message: "upstream" }, { ok: false, error: "invalid_auth" }]) {
+      vi.stubGlobal("fetch", async () => Response.json(body, { status }));
+      try {
+        const message = parts(() => slackPostMessage({ botToken: "t", user: "U1", text: "hi" }));
+        expect(await deliverToOwner(message)).toMatchObject({ kind });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  }
+});
+
+it("links to the page only for the owner it can sign in", () => {
+  const primary = { domain: "agents.example", isPrimary: true, agentId: "a1" };
+  expect(agentPage(primary)).toBe("https://agents.example/a/a1");
+  expect(agentPage({ ...primary, isPrimary: false })).toBeUndefined();
+  expect(agentPage({ ...primary, domain: "" })).toBeUndefined();
 });

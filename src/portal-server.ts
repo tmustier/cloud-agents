@@ -98,6 +98,7 @@ export class Portals {
   /** Where the owner opens a port. */
   readonly address: (port: number) => string;
   readonly #changed: (portals: Array<PortalRow>) => Promise<void>;
+  readonly #publishLater: () => Promise<void>;
   readonly #starting = new Set<number>();
   readonly #problems = new Map<number, Problem>();
   readonly #used: () => Promise<void>;
@@ -110,21 +111,28 @@ export class Portals {
     machine: Machine;
     address: (port: number) => string;
     changed: (portals: Array<PortalRow>) => Promise<void>;
-    /** Without a domain nothing is listed, opened or closed, whatever was kept. */
+    /** Has `publish` called again soon. */
+    publishLater: () => Promise<void>;
+    /** Without a domain nothing is listed or opened, whatever was kept. */
     isOn: boolean;
-    /** Hears of every request an app answered. */
+    /** Hears of every request an app answered, and of messages and the end on its sockets. */
     used: () => Promise<void>;
   }) {
     this.#kv = options.kv;
     this.#machine = options.machine;
     this.address = options.address;
     this.#changed = options.changed;
+    this.#publishLater = options.publishLater;
     this.#used = options.used;
     this.#isOn = options.isOn;
   }
 
   list(): Array<Portal> {
-    return this.#isOn ? (this.#kv.get<Array<Portal>>("portals") ?? []) : [];
+    return this.#isOn ? this.#kept() : [];
+  }
+
+  #kept(): Array<Portal> {
+    return this.#kv.get<Array<Portal>>("portals") ?? [];
   }
 
   /** Starts the server afresh and keeps the portal if that works; otherwise what went wrong. */
@@ -135,24 +143,51 @@ export class Portals {
       await this.#stop(portal.port);
       return problem;
     }
-    await this.#keep([...this.list().filter(({ port }) => port !== portal.port), portal]);
+    this.#kv.put("portals", [...this.#kept().filter(({ port }) => port !== portal.port), portal]);
+    await this.publish();
     return undefined;
   }
 
-  /** Closes one portal, or all of them, and ends their servers. */
+  /**
+   * Closes one portal, or all of them, and ends their servers and connections, whether or not that can be told now.
+   * Without a domain it only forgets them.
+   */
   async close(port?: number): Promise<Array<Portal>> {
-    const portals = this.list();
-    const closed = portals.filter((portal) => port === undefined || portal.port === port);
-    if (closed.length > 0) {
-      await this.#keep(portals.filter((portal) => !closed.includes(portal)));
+    const kept = this.#kept();
+    const closed = kept.filter((portal) => port === undefined || portal.port === port);
+    if (closed.length === 0) {
+      return [];
     }
-    for (const portal of closed) {
-      this.#open.get(portal.port)?.abort();
-      this.#open.delete(portal.port);
-      this.#problems.delete(portal.port);
-      await this.#stop(portal.port);
+    this.#kv.put(
+      "portals",
+      kept.filter((portal) => !closed.includes(portal)),
+    );
+    for (const { port: gone } of closed) {
+      this.#open.get(gone)?.abort();
+      this.#open.delete(gone);
+      this.#problems.delete(gone);
     }
+    if (this.#isOn) {
+      const ended = await Promise.allSettled(closed.map(({ port: gone }) => this.#stop(gone)));
+      for (const end of ended) {
+        if (end.status === "rejected") {
+          logFailure("portal_server_not_ended", end.reason);
+        }
+      }
+    }
+    await this.publish();
     return closed;
+  }
+
+  /** Has the owner's list show what is open now; tries again later if it can't. */
+  async publish(): Promise<void> {
+    const rows = this.#kept().map(({ port, title, path }) => ({ port, title, path }));
+    try {
+      await this.#changed(rows);
+    } catch (error) {
+      logFailure("portals_not_published", error);
+      await this.#publishLater();
+    }
   }
 
   async serve(request: Request): Promise<Response> {
@@ -167,7 +202,9 @@ export class Portals {
     const answer = await this.#machine.visit(port, new Request(localUrl(url, port), request));
     if (answer !== undefined) {
       await this.#used();
-      return untilClosed(answer, signal);
+      return untilClosed(answer, signal, () => {
+        this.#used().catch((error: unknown) => logFailure("portal_save_not_planned", error));
+      });
     }
     // A forgotten tab asks for things by itself, which must not keep waking the sandbox.
     if (!opens) {
@@ -216,17 +253,17 @@ export class Portals {
   async #stop(port: number): Promise<void> {
     await this.#machine.runIfAwake(STOP_SERVER, { PORT: String(port) });
   }
+}
 
-  async #keep(portals: Array<Portal>): Promise<void> {
-    this.#kv.put("portals", portals);
-    await this.#changed(portals.map(({ port, title, path }) => ({ port, title, path })));
-  }
+function logFailure(event: string, error: unknown): void {
+  // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+  console.log(JSON.stringify({ event, error: formatError(error) }));
 }
 
 const CLOSED = "This portal is closed.";
 
 /** `answer`, whose socket or endless body ends when `signal` says that the portal closed. */
-export function untilClosed(answer: Response, signal: AbortSignal): Response {
+export function untilClosed(answer: Response, signal: AbortSignal, used: () => void): Response {
   if (signal.aborted) {
     answer.webSocket?.accept();
     answer.webSocket?.close(1001, CLOSED);
@@ -241,7 +278,11 @@ export function untilClosed(answer: Response, signal: AbortSignal): Response {
       app.close(1001, CLOSED);
     };
     signal.addEventListener("abort", end);
-    void joinSockets(server, app).then(() => signal.removeEventListener("abort", end));
+    server.addEventListener("message", used);
+    void joinSockets(server, app).then(() => {
+      signal.removeEventListener("abort", end);
+      used();
+    });
     // The rest of the app's handshake is about its own connection.
     const protocol = answer.headers.get("sec-websocket-protocol");
     return new Response(null, {

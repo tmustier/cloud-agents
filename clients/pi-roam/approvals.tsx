@@ -20,7 +20,11 @@ export function Approvals({
 				{t("waiting")}
 			</Heading>
 			{approvals.map((approval) => (
-				<div key={approval.key} className={styles.approval} data-cloud-approval={approval.key}>
+				<div
+					key={`${approval.agentId}/${approval.taskId}/${approval.key}`}
+					className={styles.approval}
+					data-cloud-approval={approval.key}
+				>
 					<Text>
 						<strong>{approval.tool}</strong>
 					</Text>
@@ -29,14 +33,14 @@ export function Approvals({
 						<div className={styles.buttons}>
 							<Button
 								pending={action.pending}
-								onClick={() => void action.run((ctx) => use.decide({ key: approval.key, allow: true }, ctx))}
+								onClick={() => void action.run((ctx) => use.decide({ ...callOf(approval), allow: true }, ctx))}
 							>
 								{t("approve")}
 							</Button>
 							<Button
 								hierarchy="secondary"
 								pending={action.pending}
-								onClick={() => void action.run((ctx) => use.decide({ key: approval.key, allow: false }, ctx))}
+								onClick={() => void action.run((ctx) => use.decide({ ...callOf(approval), allow: false }, ctx))}
 							>
 								{t("refuse")}
 							</Button>
@@ -48,6 +52,8 @@ export function Approvals({
 		</section>
 	);
 }
+
+const callOf = ({ key, agentId, taskId }: ApprovalRow) => ({ key, agentId, taskId });
 
 /** What a tool would be given: a lone argument, such as a command, as it is; several by their names. */
 function Asked({ approval }: { readonly approval: ApprovalRow }) {

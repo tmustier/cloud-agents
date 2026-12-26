@@ -15,8 +15,9 @@ const domains =
   workerName === "cloud-agents" && process.env["CLOUD_AGENTS_DOMAIN"]
     ? [process.env["CLOUD_AGENTS_DOMAIN"]]
     : [];
+const givenPortalDomain = (process.env["PORTAL_DOMAIN"] ?? "").toLowerCase();
 const portalDomain =
-  workerName === "cloud-agents" ? (process.env["PORTAL_DOMAIN"] ?? "").toLowerCase() : "";
+  workerName !== "cloud-agents" || givenPortalDomain === "off" ? "" : givenPortalDomain;
 const portalProblem =
   portalDomain === "" ? undefined : portalDomainProblem(portalDomain, domains[0]);
 if (portalProblem !== undefined) {

@@ -9,16 +9,20 @@ export type Asked = {
   at: number;
   /** False when another agent asked: that one gets the answer, so it is no news to the owner. */
   owed: boolean;
+  /** Set once its run ended: until it is judged, that is all there is to say. */
+  ended?: Ended;
+};
+
+export type Ended = {
+  at: number;
+  /** The newest entry of the run, which a client must show before the owner has seen it. */
+  through: number;
 };
 
 /** How an agent's last run ended, as its owner's list shows it. */
-export type Outcome = {
-  at: number;
-  askedAt: number;
+export type Outcome = Ended & {
   owed: boolean;
   line?: string;
-  /** The newest entry it is about, which a client must show before the owner has seen it. */
-  through: number;
   needsAnswer: boolean;
   /** No model could judge the run, so `needsAnswer` is a precaution. */
   unsure?: boolean;
@@ -58,8 +62,12 @@ export const SMALL_MODELS: ReadonlyArray<ModelName & { of: string }> = [
   { provider: "opencode-go", of: "minimax-", id: "minimax-m3.1-flash" },
 ];
 
-export function judgeModelFor({ provider, id }: ModelName): ModelName | undefined {
-  const small = SMALL_MODELS.find((one) => one.provider === provider && id.startsWith(one.of));
+/** For the message that gave the answer: the agent's settings may name another model by now. */
+export function judgeModelFor({
+  provider,
+  model,
+}: Pick<AssistantMessage, "provider" | "model">): ModelName | undefined {
+  const small = SMALL_MODELS.find((one) => one.provider === provider && model.startsWith(one.of));
   return small === undefined ? undefined : { provider, id: small.id };
 }
 
@@ -210,6 +218,19 @@ export function tellAt(
   return run.owed && !run.isChild && (asks || run.failed) ? now + TELL_AFTER_MS : undefined;
 }
 
+/** What an ended run came to: its answer, or the inputs that got none. */
+export type RunEnd = { answer?: number; failed: ReadonlyArray<number> };
+
+/** Whether `input` was settled by this very run, rather than by one before it. */
+export function isInputOf(
+  { answer, failed }: RunEnd,
+  input: { id: number; status: string; answer?: number },
+): boolean {
+  return input.status === "done"
+    ? input.answer !== undefined && input.answer === answer
+    : failed.includes(input.id);
+}
+
 /** `outcome` after it was told, or after a try that failed. */
 export function afterTelling(outcome: Outcome, delivered: boolean, now: number): Outcome {
   const { tellAt: _, tellTries = 0, ...rest } = outcome;
@@ -265,9 +286,10 @@ export function stepOf(name: string, args: JsonObject): string {
 }
 
 type Attention = Pick<AgentRecord, "status" | "pendingApprovals"> & {
-  saidAt?: number;
+  saidThrough?: number;
   /** 0 after the owner marked it as unread. */
-  seenAt?: number;
+  seenThrough?: number;
+  owed: boolean;
   needsAnswer: boolean;
 };
 
@@ -275,14 +297,15 @@ type Attention = Pick<AgentRecord, "status" | "pendingApprovals"> & {
 export function attentionOf({
   status,
   pendingApprovals,
-  saidAt,
-  seenAt,
+  saidThrough,
+  seenThrough,
+  owed,
   needsAnswer,
 }: Attention): Pick<AgentRecord, "unread" | "needsYou"> {
   if (pendingApprovals > 0) {
     return { needsYou: "approval" };
   }
-  const unread = seenAt === 0 || (saidAt !== undefined && saidAt > (seenAt ?? 0));
+  const unread = seenThrough === 0 || (owed && (saidThrough ?? 0) > (seenThrough ?? 0));
   if (!unread || status === "running" || status === "waiting_approval") {
     return {};
   }

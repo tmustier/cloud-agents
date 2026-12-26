@@ -443,7 +443,8 @@ describe("ephemeral deployment e2e", () => {
     );
     expect(second).toContain("== started from the machine set up at");
     expect(second).not.toContain("== .agents/setup");
-    expect(second).toContain("/private': No such file or directory");
+    expect(second).toContain("cannot access '/root/private'");
+    expect(second).toContain("cannot access '/workspace/private'");
     expect(second).toMatch(/^node_modules$/m);
     expect(second).toContain("200");
   });
@@ -494,7 +495,8 @@ describe("ephemeral deployment e2e", () => {
     expect(asked?.["activity"]).toBeTypeOf("string");
 
     expect(
-      (await api("POST", `/agents/${agentId}/seen`, { at: asked?.["saidAt"] ?? 0 })).status,
+      (await api("POST", `/agents/${agentId}/seen`, { through: asked?.["saidThrough"] ?? 0 }))
+        .status,
     ).toBe(200);
     expect((await api("GET", `/agents/${agentId}`)).status).toBe(200);
     expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);

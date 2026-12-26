@@ -37,9 +37,11 @@ const at = (host: string, path = "/") => ({ host, path });
 
 function store(agents: Record<string, string | null> = {}): SecretStore {
   const database = new DatabaseSync(":memory:");
-  database.exec("CREATE TABLE agents (id TEXT PRIMARY KEY, repo TEXT)");
+  database.exec("CREATE TABLE agents (id TEXT PRIMARY KEY, repo TEXT, checkout_failed INTEGER)");
   for (const [id, repo] of Object.entries(agents)) {
-    database.prepare("INSERT INTO agents VALUES (?, ?)").run(id, repo);
+    database
+      .prepare("INSERT INTO agents VALUES (?, ?, ?)")
+      .run(id, repo, id.includes("not cloned") ? 1 : null);
   }
   const sql = {
     exec: (query: string, ...bindings: Array<string | number>) => {
@@ -89,7 +91,22 @@ describe("reading a secret", () => {
     for (const repo of ["me/shop", "", 7, null]) {
       expect(() => parseSecretChange("A", undefined, { value: "v", repo })).toThrow("?repo=");
     }
-    expect(() => proxy(["a.example/v1%2fb"])).toThrow("different folders");
+    for (const path of [
+      "v1/..",
+      "v1/%2e%2e",
+      "v1/../",
+      "v1/%2E%2E/x",
+      "./v1",
+      "v1%2fb",
+      "v1%252e",
+      String.raw`v1\..`,
+      "v1/\t..",
+      "v1/*",
+      "?a=/v1",
+      "#/v1",
+    ]) {
+      expect(() => proxy([`a.example/${path}`])).toThrow("no plain path");
+    }
   });
 });
 
@@ -207,12 +224,18 @@ describe("the store", () => {
   };
 
   it("gives an agent its repository's secrets and everyone's, its repository's first", () => {
-    const secrets = seeded({ shop: "me/shop", other: "me/other", none: null });
+    const secrets = seeded({
+      shop: "me/shop",
+      "shop, not cloned": "me/shop",
+      other: "me/other",
+      none: null,
+    });
     const values = (id: string) =>
       secrets.valuesForAgent(id).map(({ name, value }) => `${name}=${value}`);
     expect(values("shop")).toEqual(["MINE=m", "SHARED=project"]);
     expect(values("other")).toEqual(["MINE=m", "OTHER=o", "SHARED=everyone"]);
     expect(values("none")).toEqual(["MINE=m", "SHARED=everyone"]);
+    expect(values("shop, not cloned")).toEqual(["MINE=m", "SHARED=everyone"]);
     expect(secrets.forAgent("shop")).toMatchObject([{ name: "MINE" }, { repo: "me/Shop" }]);
     expect(secrets.forRepo(undefined)).toHaveLength(2);
     expect(JSON.stringify([secrets.all(), secrets.forAgent("shop")])).not.toContain("everyone");

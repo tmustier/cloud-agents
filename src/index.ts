@@ -1,5 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
+import { repoRefusal } from "./project";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings } from "./access";
@@ -9,6 +10,8 @@ import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
+import { readAskingCall } from "./approvals";
+import { fileAnswer, ifChanged } from "./downloads";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
@@ -332,7 +335,12 @@ async function answerApi(
         }
         const reason =
           typeof body["reason"] === "string" && body["reason"] !== "" ? body["reason"] : undefined;
-        const approval = await control.decide(keyPrefix, body["allow"], reason);
+        const isPage = webRequest(new URL(request.url)) !== undefined;
+        const of = readAskingCall(body, isPage);
+        if (of instanceof Error) {
+          return json({ error: of.message }, 400);
+        }
+        const approval = await control.decide(keyPrefix, body["allow"], reason, of);
         const delivered = await exports.Agent.getByName(approval.agentId).decide(
           approval.taskId,
           approval.key,
@@ -380,11 +388,7 @@ async function answerApi(
         if (object === null) {
           return json({ error: "file missing from storage" }, 404);
         }
-        const headers = new Headers({
-          "content-type": meta.contentType,
-          "content-disposition": `attachment; filename="${meta.name.replaceAll('"', "_")}"`,
-        });
-        return new Response(object.body, { status: 200, headers });
+        return await ifChanged(request, fileAnswer(object.body, meta));
       }
       if (request.method === "DELETE" && parts.length === 2 && fileId !== undefined) {
         const removed = await control.deleteFile(owner, fileId);
@@ -480,8 +484,11 @@ async function answerApi(
         }
         let project: Project | undefined;
         if (typeof body["repo"] === "string" && body["repo"].trim() !== "") {
-          if (typeof body["target"] === "string" && body["target"].startsWith("runner")) {
-            return json({ error: "only an agent in a sandbox can start in a repository" }, 400);
+          const refusal = repoRefusal(
+            typeof body["target"] === "string" ? body["target"] : undefined,
+          );
+          if (refusal !== undefined) {
+            return json({ error: refusal }, 400);
           }
           const opened = await control.openProject(body["repo"]);
           if ("error" in opened) {
@@ -643,7 +650,7 @@ async function answerApi(
           return json(await agent.timelinePage(Number(raw)));
         }
         if (parts[4] === "images" && /^\d+$/.test(parts[5] ?? "")) {
-          return await agent.entryImage(Number(raw), Number(parts[5]));
+          return await ifChanged(request, await agent.entryImage(Number(raw), Number(parts[5])));
         }
         const entry = await agent.timelineEntry(Number(raw));
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
@@ -726,14 +733,14 @@ async function answerApi(
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "seen") {
-        const { at } = await readOptionalJsonObject(request);
-        if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0) {
+        const { through } = await readOptionalJsonObject(request);
+        if (typeof through !== "number" || !Number.isSafeInteger(through) || through < 0) {
           return json(
-            { error: "at is required: the saidAt of what was seen, or 0 for unread" },
+            { error: "through is required: the newest entry seen, or 0 for unread" },
             400,
           );
         }
-        await control.markSeen(owner, id, Math.min(at, Date.now()));
+        await control.markSeen(owner, id, through);
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "pin") {
@@ -809,7 +816,7 @@ async function answerApi(
           if (record?.schedules !== undefined) {
             await exports.Agent.getByName(archived).unschedule();
           }
-          if (record?.portals !== undefined) {
+          if (await control.hasPortals(owner, archived)) {
             await exports.Agent.getByName(archived).closePortals();
           }
         }
@@ -1046,6 +1053,7 @@ async function dispatchSlackMessage(
       const blocks = buildApprovalBlocks({
         agentName: agent?.name ?? item.agentId,
         agentId: item.agentId,
+        taskId: item.taskId,
         tool: item.tool,
         argumentsJson: item.argumentsJson,
         key: item.key,
@@ -1148,10 +1156,14 @@ async function handleSlackInteractions(
   const control = controlForOwner(owner, env.OWNER);
   const allow = action.action === "allow";
   try {
+    if (action.of === undefined) {
+      throw new Error("this message is from an older version; send !approvals for a new one");
+    }
     const approval = await control.decide(
       action.key,
       allow,
       allow ? undefined : "Refused from Slack",
+      action.of,
     );
     const delivered = await exports.Agent.getByName(approval.agentId).decide(
       approval.taskId,

@@ -5,6 +5,7 @@ import { api } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { back, useAction } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
+import type { LineComment } from "./line-comment.ts";
 import { Notice } from "./notice.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — a longer diff starts closed.
@@ -49,7 +50,16 @@ export function changedCount(changes: AgentChanges | undefined): number {
   return filesOf(changes).length + (changes !== undefined && "more" in changes ? changes.more : 0);
 }
 
-export function Changes({ id, read }: { id: string; read: ReturnType<typeof useChanges> }) {
+export function Changes({
+  id,
+  read,
+  onComment,
+}: {
+  id: string;
+  read: ReturnType<typeof useChanges>;
+  /** Told which file, seen from the agent's folder, and which of its lines. */
+  onComment: (path: string, comment: LineComment) => void;
+}) {
   const { changes, problem } = read;
   return (
     <section className="changes" aria-label="Changes">
@@ -84,7 +94,11 @@ export function Changes({ id, read }: { id: string; read: ReturnType<typeof useC
                 {repo.branch !== undefined && ` · ${repo.branch}`}
               </h2>
               {repo.files.map((file) => (
-                <File key={file.path} file={file} />
+                <File
+                  key={file.path}
+                  file={file}
+                  onComment={(comment) => onComment(inFolder(repo.path, file.path), comment)}
+                />
               ))}
             </div>
           ))}
@@ -96,6 +110,9 @@ export function Changes({ id, read }: { id: string; read: ReturnType<typeof useC
   );
 }
 
+const inFolder = (repo: string, path: string) =>
+  repo === "" || repo === "." ? path : `${repo}/${path}`;
+
 function noDiff(file: ChangedFile): string {
   if (file.binary === true) {
     return "Not a text file.";
@@ -103,7 +120,13 @@ function noDiff(file: ChangedFile): string {
   return file.omitted === true ? "This diff is too long to show here." : "No change to its text.";
 }
 
-function File({ file }: { file: ChangedFile }) {
+function File({
+  file,
+  onComment,
+}: {
+  file: ChangedFile;
+  onComment: (comment: LineComment) => void;
+}) {
   const [open, setOpen] = useState(file.patch !== undefined && file.patch.length <= OPEN_CHARS);
   return (
     <details className="file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -119,7 +142,7 @@ function File({ file }: { file: ChangedFile }) {
         (file.patch === undefined ? (
           <p className="quiet pad">{noDiff(file)}</p>
         ) : (
-          <Diff patch={file.patch} />
+          <Diff patch={file.patch} onComment={onComment} />
         ))}
     </details>
   );

@@ -11,6 +11,8 @@ export type AgentRow = {
 	/** What it does now, or how its last run ended. */
 	readonly activity?: string | undefined;
 	readonly parentId?: string | undefined;
+	/** `start:<parent>:<callId>` when an `agent_start` call made it. */
+	readonly requestId?: string | undefined;
 	/** Where it works when that is no sandbox: `runner:<id>`. */
 	readonly target?: string | undefined;
 	/** The addresses on GitHub whose news wakes it. */
@@ -27,8 +29,7 @@ export type AgentRow = {
 	readonly repo?: string | undefined;
 	/** Its last run ended after its owner last looked. */
 	readonly unread?: boolean | undefined;
-	/** When that run ended, and its newest entry. */
-	readonly saidAt?: number | undefined;
+	/** The newest entry of its last run, which `needsYou` and `replies` are about. */
 	readonly saidThrough?: number | undefined;
 	readonly needsYou?: "approval" | "question" | "failure" | undefined;
 	/** Answers its owner is likely to give. */
