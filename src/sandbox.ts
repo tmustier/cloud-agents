@@ -829,6 +829,7 @@ export class Sandbox {
     // A container still marked as being restored was cut off at it, for example by a deploy.
     if (!this.#container.running || this.#restoring.get()) {
       const run = (async () => {
+        this.#isPrepared = false;
         this.#isLaunched = false;
         this.#isCheckoutTold = false;
         this.#loadedSecrets = undefined;
@@ -1010,7 +1011,6 @@ export class Sandbox {
   }
 
   async #startProject(): Promise<void> {
-    this.#isPrepared = false;
     const project = this.#project.get();
     if (project === undefined) {
       return;
