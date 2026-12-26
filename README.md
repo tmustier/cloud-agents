@@ -88,7 +88,7 @@ Nothing goes to GitHub, a project file or a notification. Agents are asked to om
 
 ### Connectors
 
-`cloud-agents connectors`, `connect <id>`, `disconnect <id>`, or Settings → Connections. Linear, Notion, Granola, Monaco and Superhuman are built in, with rules in `src/connector-policy.ts`. You can add any MCP server (`cloud-agents connectors add`). Whether one of its tools only reads is what that server says, so add only servers you trust.
+`cloud-agents connectors`, `connect <id>`, `disconnect <id>`, or Settings → Connections. Linear, Notion, Granola, Monaco and Superhuman are built in, with rules in `src/connector-policy.ts`. Superhuman reaches several email accounts over one connection: add each there, or with `cloud-agents accounts superhuman add`. You can add any MCP server (`cloud-agents connectors add`). Whether one of its tools only reads is what that server says, so add only servers you trust.
 
 ### Sharing and members
 

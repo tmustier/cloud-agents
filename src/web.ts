@@ -14,13 +14,13 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:models|limits|usage-report|search|repositories|projects|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+      String.raw`^\/(?:models|limits|usage-report|search|repositories|projects|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
     ),
   ],
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:voice\/(?:transcribe|call)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}|projects|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|portals|sharing|project))$`,
+      String.raw`^\/(?:voice\/(?:transcribe|call)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/accounts)?|projects|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|portals|sharing|project))$`,
     ),
   ],
   [

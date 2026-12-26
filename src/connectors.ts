@@ -204,6 +204,7 @@ export class Connectors {
         auth: connector.auth,
         access: connector.access,
         ...(connectorById(connector.id) === undefined && { added: connector.url }),
+        ...(connector.accountTools !== undefined && { takesAccounts: true }),
         state:
           this.mcp.mcpConnections[connector.id]?.connectionState ??
           (row ? "registered" : "not connected"),

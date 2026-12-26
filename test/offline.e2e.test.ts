@@ -203,6 +203,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await rows("/connectors")).map((row) => row["id"])).not.toContain("post");
   });
 
+  it("adds an account to Superhuman, over a link no app takes", async () => {
+    const one = { email: "ada@example.com", isDefault: true };
+    expect(await rows("/connectors/superhuman/accounts")).toEqual([one]);
+    const { json } = await worker.api("POST", "/connectors/superhuman/accounts");
+    const added = isJsonObject(json) ? json : {};
+    const link = "https://mail.superhuman.com/mcp/link?request_id=offline";
+    expect(added["authUrl"]).toBe(link);
+    const page = await fetch(String(added["signInUrl"]));
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain(link);
+    expect(await rows("/connectors/superhuman/accounts")).toEqual([
+      one,
+      { email: "ada2@example.com", isDefault: false },
+    ]);
+    await expect(worker.api("GET", "/connectors/linear/accounts")).rejects.toThrow("one account");
+    const { json: tools } = await worker.api("GET", "/connectors/tools");
+    expect(tools).toContain("superhuman.list_accounts");
+    expect(JSON.stringify(tools)).not.toContain("add_account");
+  });
+
   it("lets a key alone, as older clients send it, decide only the one call that ever had it", async () => {
     const secret = "offline-slack";
     await worker.api("PUT", "/credentials/slack-signing-secret", { type: "api_key", key: secret });
