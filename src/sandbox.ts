@@ -592,7 +592,7 @@ export class Sandbox {
   async run(script: string, env: Record<string, string>): Promise<string> {
     await this.ready();
     this.#markUnsaved();
-    const proc = await this.#container.exec(["bash", "-c", script], {
+    const proc = await this.#container.exec(["bash", "-c", `${AWAIT_READY}\n${script}`], {
       cwd: this.#folder(),
       env: { ...SHELL_ENV, ...env },
     });
