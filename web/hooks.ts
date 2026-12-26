@@ -24,6 +24,8 @@ export type Route = {
   id?: string;
   changes: boolean;
   desktop: boolean;
+  /** The port of the portal shown. */
+  portal?: number;
   fresh: boolean;
 };
 
@@ -59,14 +61,18 @@ function onMove(listener: () => void) {
 
 export function useRoute(): Route {
   const path = useSyncExternalStore(onMove, () => location.pathname);
-  const found = /^\/a\/([\w-]+)(?:\/(changes|desktop))?$/.exec(path);
+  const found = /^\/a\/([\w-]+)(?:\/(?:(changes|desktop)|portal\/(\d+)))?$/.exec(path);
   const route = {
     path,
     changes: found?.[2] === "changes",
     desktop: found?.[2] === "desktop",
     fresh: path === "/new",
   };
-  return found?.[1] === undefined ? route : { ...route, id: found[1] };
+  if (found?.[1] === undefined) {
+    return route;
+  }
+  const inside = { ...route, id: found[1] };
+  return found[3] === undefined ? inside : { ...inside, portal: Number(found[3]) };
 }
 
 function useShown(onShown: () => void): void {

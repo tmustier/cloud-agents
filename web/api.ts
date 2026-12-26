@@ -64,6 +64,9 @@ const change = async (path: string, body: unknown = {}): Promise<void> => {
 
 export const fileUrl = (id: string) => `/api/files/${id}`;
 
+/** Signs the browser in to a portal, for a tab of its own. */
+export const portalUrl = (agent: string, port: number) => `/portal/${agent}/${port}`;
+
 export const imageUrl = (agent: string, entry: number, index: number) =>
   `/api/agents/${agent}/entries/${entry}/images/${index}`;
 
@@ -129,5 +132,9 @@ export const api = {
   unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),
   unschedule: (id: string, schedule: string) =>
     change(`/agents/${id}/schedules`, { stop: schedule }),
+  /** `url` opens the portal once, in this browser; `address` can be kept. */
+  openPortal: (id: string, port: number) =>
+    write<{ url: string; address: string }>(`/agents/${id}/portals`, { open: port }),
+  closePortal: (id: string, port: number) => change(`/agents/${id}/portals`, { close: port }),
   restore: (id: string) => change(`/agents/${id}/restore`),
 };

@@ -69,7 +69,7 @@ describe("the page's login", () => {
 
 function ask(method: string, path: string, headers: Record<string, string> = {}) {
   const url = new URL(`https://agents.example${path}`);
-  const web = webRequest(url);
+  const web = webRequest(url, true);
   if (web?.kind !== "api") {
     throw new Error(`${path} is no call of the page`);
   }
@@ -166,7 +166,7 @@ describe("what the page may ask for", () => {
 
   it("leaves the token API's addresses alone", () => {
     for (const path of ["/agents", "/agents/a1", "/whoami", "/a", "/newer", "/assets/../agents"]) {
-      expect(webRequest(new URL(`https://agents.example${path}`))).toBeUndefined();
+      expect(webRequest(new URL(`https://agents.example${path}`), true)).toBeUndefined();
     }
   });
 });

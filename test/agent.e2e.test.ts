@@ -270,6 +270,7 @@ describe("ephemeral deployment e2e", () => {
         ...process.env,
         VITEST: "",
         CLOUD_AGENTS_WORKER: workerName,
+        FAST_STARTS: "on",
         CLOUDFLARE_API_TOKEN: cfToken,
         CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
         ...settings,
@@ -421,6 +422,30 @@ describe("ephemeral deployment e2e", () => {
         interval: 3000,
       })
       .toContain("later in-time");
+  });
+
+  it("starts the next agent of a repository from its setup, without the last one's work", async () => {
+    const repo = "tmustier/cloud-agents";
+    const look = async (command: string) => {
+      const { agentId, status } = await runAgent(
+        `Run exactly \`${command}\` in bash, then reply with DONE.`,
+        repo,
+      );
+      expect(status).toBe("done");
+      const result = (await transcript(agentId)).find(({ role }) => role === "tool result");
+      return typeof result?.["text"] === "string" ? result["text"] : "";
+    };
+    const log = "grep -E '^== ' /run/project/log";
+    expect(await look(`${log}; touch ~/private /workspace/private`)).not.toContain("started from");
+    expect((await api("GET", "/setups")).json).toMatchObject([{ repo, branch: "main" }]);
+    const second = await look(
+      `${log}; ls ~/private /workspace/private; ls -d node_modules; curl -sS -o /dev/null -w '%{http_code}' https://example.com`,
+    );
+    expect(second).toContain("== started from the machine set up at");
+    expect(second).not.toContain("== .agents/setup");
+    expect(second).toContain("/private': No such file or directory");
+    expect(second).toMatch(/^node_modules$/m);
+    expect(second).toContain("200");
   });
 
   it("runs a real agent that uses bash in its sandbox", async () => {

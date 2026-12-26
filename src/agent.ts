@@ -57,6 +57,10 @@ import {
 } from "./outcome";
 import type { Asked, Outcome } from "./outcome";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
+import { PortalSaves } from "./portal-saves";
+import { Portals } from "./portal-server";
+import { portalTool } from "./portal-tool";
+import { insidePort, portalOrigin } from "./portals";
 import { projectText } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
@@ -298,6 +302,7 @@ export class Agent extends DurableObject<Env> {
   readonly harness: PiHarness;
   readonly sync: AgentSyncCapability;
   readonly schedules: Schedules;
+  readonly portals: Portals;
   readonly lifecycle: Lifecycle<Env>;
   readonly #wakeListeners = new Set<(wake: Wake) => void>();
   readonly #models = createModels({ credentials: this.#credentials() });
@@ -353,6 +358,20 @@ export class Agent extends DurableObject<Env> {
             ctx.storage.kv.delete("projectProblem");
           } else {
             ctx.storage.kv.put("projectProblem", problem);
+          }
+        },
+        snapshot: async (image) => {
+          const project = ctx.storage.kv.get<Project>("project");
+          return project === undefined
+            ? undefined
+            : (await this.#control()).projectSnapshot(project.repo, project.branch, image);
+        },
+        reusesSetups: env.FAST_STARTS === "on",
+        keepSnapshot: async (snapshot) => (await this.#control()).keepProjectSnapshot(snapshot),
+        forgetSnapshot: async () => {
+          const project = ctx.storage.kv.get<Project>("project");
+          if (project !== undefined) {
+            await (await this.#control()).forgetProjectSnapshots(project.repo);
           }
         },
       },
@@ -451,7 +470,12 @@ export class Agent extends DurableObject<Env> {
                 },
               }),
             ],
-            tools: this.#agentTools(agentId),
+            tools: [
+              ...this.#agentTools(agentId),
+              ...(env.PORTAL_DOMAIN !== "" && target.kind === "sandbox"
+                ? [portalTool(this.portals)]
+                : []),
+            ],
           }),
         );
         for (const provider of modelProviders()) {
@@ -508,7 +532,30 @@ export class Agent extends DurableObject<Env> {
         await (await this.#control()).setSchedules(await this.#owner(), this.#selfId(), schedules);
       },
     });
-    this.lifecycle = Lifecycle.install(this).use(this.harness).use(this.sync).use(this.schedules);
+    const portalSaves = new PortalSaves(() => this.sandbox.saveQuietly());
+    this.portals = new Portals({
+      used: () => portalSaves.used(),
+      isOn: env.PORTAL_DOMAIN !== "",
+      kv: ctx.storage.kv,
+      machine: {
+        visit: (port, request) => this.sandbox.visit(port, request),
+        run: (script, variables) => this.sandbox.run(script, variables),
+        runIfAwake: async (script, variables) => {
+          if (this.sandbox.running) {
+            await this.sandbox.run(script, variables);
+          }
+        },
+      },
+      address: (port) => this.#portalAddress(port),
+      changed: async (portals) => {
+        await (await this.#control()).setPortals(await this.#owner(), this.#selfId(), portals);
+      },
+    });
+    this.lifecycle = Lifecycle.install(this)
+      .use(this.harness)
+      .use(this.sync)
+      .use(this.schedules)
+      .use(portalSaves);
     void ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS pending_replies (
 				operation_id TEXT PRIMARY KEY,
@@ -553,6 +600,10 @@ export class Agent extends DurableObject<Env> {
 
   #controlFor(owner: string) {
     return exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
+  }
+
+  #portalAddress(port: number): string {
+    return portalOrigin({ agent: this.#selfId(), port }, this.env.PORTAL_DOMAIN);
   }
 
   async #control() {
@@ -1323,6 +1374,7 @@ export class Agent extends DurableObject<Env> {
           let defaultName = "artifact.txt";
           let defaultContentType = "text/plain; charset=utf-8";
           if (path !== undefined && path !== "") {
+            await this.#sandboxReady();
             const read = await this.#executionEnv().readBinaryFile(path, context);
             if (!read.ok) {
               return {
@@ -1446,6 +1498,7 @@ export class Agent extends DurableObject<Env> {
               ? args["saveTo"].trim()
               : undefined;
           if (saveTo !== undefined) {
+            await this.#sandboxReady();
             const written = await this.#executionEnv().writeFile(saveTo, bytes, context);
             if (!written.ok) {
               return {
@@ -1784,6 +1837,10 @@ export class Agent extends DurableObject<Env> {
     return this.schedules.remove(id);
   }
 
+  async closePortals(port?: number): Promise<number> {
+    return (await this.portals.close(port)).length;
+  }
+
   /** Backwards-compatible wrapper for simple CLI/user sends. */
   async send(text: string, steer: boolean): Promise<{ operationId: string }> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
@@ -1828,6 +1885,7 @@ export class Agent extends DurableObject<Env> {
     await this.harness.abort();
     await this.#runnerTarget?.stop();
     await this.schedules.remove();
+    await this.portals.close();
     await this.sandbox.stop();
     await this.#controlFor(await this.#owner()).unwatch(this.#selfId());
     await this.#reconcile();
@@ -1852,7 +1910,11 @@ export class Agent extends DurableObject<Env> {
 
   /** Serves a terminal or Pi's session protocol over a WebSocket. The Worker has checked the caller. */
   override async fetch(request: Request): Promise<Response> {
-    const { pathname, searchParams } = new URL(request.url);
+    const url = new URL(request.url);
+    if (insidePort(url) !== undefined) {
+      return this.portals.serve(request);
+    }
+    const { pathname, searchParams } = url;
     switch (pathname) {
       case "/pi":
         return this.#connectPi(searchParams.get("session") ?? this.#selfId());

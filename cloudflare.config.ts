@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { bindings, defineConfig, defineContainer, exports } from "cf/config";
+import { bindings, defineConfig, defineContainer, exports, triggers } from "cf/config";
+import { portalDomainProblem } from "./scripts/portal-domain.ts";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 // Deployment settings live in an untracked .env file; see .env.example.
@@ -14,6 +15,13 @@ const domains =
   workerName === "cloud-agents" && process.env["CLOUD_AGENTS_DOMAIN"]
     ? [process.env["CLOUD_AGENTS_DOMAIN"]]
     : [];
+const portalDomain =
+  workerName === "cloud-agents" ? (process.env["PORTAL_DOMAIN"] ?? "").toLowerCase() : "";
+const portalProblem =
+  portalDomain === "" ? undefined : portalDomainProblem(portalDomain, domains[0]);
+if (portalProblem !== undefined) {
+  throw new Error(portalProblem);
+}
 const owner = process.env["CLOUD_AGENTS_OWNER"] || "owner";
 
 // scripts/deploy.sh names the images it built or found; without it the CLI builds them from the Dockerfiles.
@@ -50,6 +58,7 @@ export default defineConfig({
     // Cloudflare turns this address off once there is a custom domain; Pi, the CLI and runners use it.
     workersDev: true,
     domains,
+    triggers: portalDomain === "" ? [] : [triggers.fetch({ pattern: `*.${portalDomain}/*` })],
     observability: { enabled: true, issues: { enabled: true } },
     env: {
       OWNER: bindings.text(owner),
@@ -58,6 +67,8 @@ export default defineConfig({
       WORKER_ORIGIN: bindings.text(process.env["WORKER_ORIGIN"] ?? ""),
       DOMAIN: bindings.text(domains[0] ?? ""),
       ASSETS: bindings.assets(),
+      PORTAL_DOMAIN: bindings.text(portalDomain),
+      FAST_STARTS: bindings.text(process.env["FAST_STARTS"] ?? ""),
       ACCESS_TEAM_DOMAIN: bindings.text(process.env["ACCESS_TEAM_DOMAIN"] ?? ""),
       ACCESS_AUD: bindings.text(process.env["ACCESS_AUD"] ?? ""),
       ACCESS_EMAILS: bindings.text(process.env["ACCESS_EMAILS"] ?? ""),

@@ -1,9 +1,13 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { scheduler } from "node:timers/promises";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { ENVIRONMENT_HOST, Sandbox } from "../src/sandbox";
+import type { Project } from "../src/project";
+import type { ProjectSnapshot } from "../src/project-snapshots";
 import type { WorkspaceSnapshotRecord } from "../src/sandbox";
 
 const FOLDER = "workspaces/ada/agent";
@@ -24,7 +28,7 @@ class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
 }
 
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
-function setUp({ loadOwner = async () => "ada" } = {}) {
+function setUp({ loadOwner = async () => "ada", reuses = true } = {}) {
   const r2 = new Map<string, string>();
   const state = {
     files: "",
@@ -37,6 +41,20 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
     hasChanged: true,
     whileUploading: () => {},
     notices: new Array<string>(),
+    project: undefined as Project | undefined,
+    kept: undefined as ProjectSnapshot | undefined,
+    /** What each machine started from, and whether snapshots work here. */
+    starts: new Array<string>(),
+    snapshots: false,
+    reuses,
+    /** Whether the machine still waits when it is let go. */
+    isHeld: true,
+    whileStarting: async () => {},
+    /** The commit whose setup just ran. */
+    setUp: "",
+    settles: true,
+    whileSnapshotting: async () => {},
+    commands: new Array<string>(),
     problems: new Array<string | undefined>(),
     environments: new Array<string>(),
     environmentFails: false,
@@ -52,6 +70,16 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
     if (command.includes("-cnewer")) {
       return state.hasChanged ? "/workspace/a\n" : "";
     }
+    if (command.includes("PROJECT_START")) {
+      await state.whileStarting();
+      return "";
+    }
+    if (command.includes("echo held")) {
+      return state.isHeld ? "held\n" : "";
+    }
+    if (command.includes("/run/project/held")) {
+      return state.setUp;
+    }
     if (command.startsWith("cat /run/sandbox-image")) {
       return "image";
     }
@@ -62,7 +90,8 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
     get running() {
       return state.running;
     },
-    start: () => {
+    start: (options: { image?: string; containerSnapshot?: { id: string } }) => {
+      state.starts.push(options.containerSnapshot?.id ?? options.image ?? "");
       state.running = true;
       state.files = "";
     },
@@ -73,14 +102,20 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
     interceptOutboundHttps: async () => {},
     setInactivityTimeout: async () => {},
     snapshotContainer: async () => {
-      throw new Error("no snapshots here");
+      if (!state.snapshots) {
+        throw new Error("no snapshots here");
+      }
+      await state.whileSnapshotting();
+      return { id: "snapshot", size: 1 };
     },
     exec: async (args: Array<string>, options?: { stdin?: ReadableStream }) => {
       const command = args.at(-1) ?? "";
       if (command.includes(ENVIRONMENT_HOST)) {
         state.environments.push(command);
       }
+      state.commands.push(command);
       const isFailing =
+        (!state.settles && command.includes("readlink -f /workspace")) ||
         (state.packFails && command.includes("codes=")) ||
         (state.environmentFails && command.includes(ENVIRONMENT_HOST)) ||
         (state.unpackFails && command.includes("tar -x -C /workspace"));
@@ -129,7 +164,14 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
     restored: async (problem) => void state.problems.push(problem),
     folder: () => "/workspace",
     nextFolder: { get: () => undefined, take: () => {} },
-    project: { get: () => undefined, prepared: () => {} },
+    project: {
+      get: () => state.project,
+      reusesSetups: state.reuses,
+      prepared: () => {},
+      snapshot: async (image) => (state.kept?.image === image ? state.kept : undefined),
+      keepSnapshot: async (snapshot) => void (state.kept = snapshot),
+      forgetSnapshot: async () => void (state.kept = undefined),
+    },
   });
   return { sandbox, state, r2 };
 }
@@ -350,5 +392,143 @@ describe("the sandbox's environment", () => {
     expect(() => execFileSync("sh", ["-c", load], { env: { PATH } })).toThrow();
     expect(run('echo "[${KEY:-}]"')).toBe("[]");
     rmSync(folder, { recursive: true });
+  });
+});
+
+const PROJECT: Project = {
+  repo: "me/shop",
+  branch: "main",
+  author: { name: "me", login: "me", email: "me@example.com" },
+  skills: [],
+};
+const KEPT: ProjectSnapshot = {
+  repo: "me/shop",
+  branch: "main",
+  image: "image",
+  commit: "abc",
+  snapshotId: "earlier",
+  begunAt: 1,
+  savedAt: 2,
+};
+const released = (state: { commands: Array<string> }) =>
+  state.commands.some((command) => command.includes("echo held"));
+const hasGoneOn = async (state: { commands: Array<string> }) => {
+  await vi.waitFor(() => expect(released(state)).toBe(true));
+  await scheduler.wait(20);
+};
+
+function setUpProject(reuses = true) {
+  const { sandbox, state, r2 } = setUp({ reuses });
+  Object.assign(state, { project: PROJECT, snapshots: true });
+  return { sandbox, state, r2 };
+}
+
+describe("starting from an earlier setup", () => {
+  beforeEach(() => void vi.spyOn(console, "log").mockImplementation(() => {}));
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("keeps the machine right after its setup, and starts the next agent from it", async () => {
+    const { sandbox, state } = setUpProject();
+    state.setUp = "abc\n";
+    await sandbox.prepare();
+    await hasGoneOn(state);
+    expect(state.kept).toMatchObject({ commit: "abc", snapshotId: "snapshot", image: "image" });
+
+    const next = setUpProject();
+    next.state.kept = KEPT;
+    await next.sandbox.prepare();
+    expect(next.state.starts).toEqual(["earlier"]);
+    next.state.setUp = "def\n";
+    await vi.waitFor(() => expect(released(next.state)).toBe(true));
+  });
+
+  it("counts the age of a machine from its first setup", async () => {
+    const { sandbox, state } = setUpProject();
+    Object.assign(state, { kept: KEPT, setUp: "def\n" });
+    await sandbox.prepare();
+    await vi.waitFor(() => expect(state.kept).toMatchObject({ commit: "def", begunAt: 1 }));
+  });
+
+  it("keeps nothing when no setup ran", async () => {
+    const { sandbox, state } = setUpProject();
+    await sandbox.prepare();
+    await hasGoneOn(state);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("keeps nothing when someone was on the machine before or while it was copied", async () => {
+    const early = setUpProject();
+    early.state.setUp = "abc\n";
+    const preparing = early.sandbox.prepare();
+    const opening = early.sandbox.openDaemon("token");
+    await Promise.all([preparing, opening]);
+    await hasGoneOn(early.state);
+    expect(early.state.kept).toBeUndefined();
+
+    const { sandbox, state } = setUpProject();
+    state.setUp = "abc\n";
+    state.whileSnapshotting = async () => void (await sandbox.openDaemon("token"));
+    await sandbox.prepare();
+    await hasGoneOn(state);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("keeps nothing when a tool asked for the machine before it was up", async () => {
+    const { sandbox, state } = setUpProject();
+    state.setUp = "abc\n";
+    const { promise: isStarting, resolve: starting } = Promise.withResolvers<void>();
+    const { promise: stalled, resolve: goOn } = Promise.withResolvers<void>();
+    state.whileStarting = async () => {
+      starting();
+      await stalled;
+    };
+    // Waits for the machine without waiting for its setup, as a tool that saves a private file once did.
+    void sandbox
+      .env()
+      .writeFile("/root/private", "private", BACKGROUND_CONTEXT)
+      .catch(() => {});
+    await isStarting;
+    const preparing = sandbox.prepare();
+    goOn();
+    await preparing;
+    await hasGoneOn(state);
+    expect(state.commands.some((command) => command.includes("pi-env serve"))).toBe(true);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("keeps nothing when the machine had stopped waiting", async () => {
+    const { sandbox, state } = setUpProject();
+    Object.assign(state, { setUp: "abc\n", isHeld: false });
+    await sandbox.prepare();
+    await hasGoneOn(state);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("neither keeps nor uses a machine while that is switched off", async () => {
+    const { sandbox, state } = setUpProject(false);
+    Object.assign(state, { setUp: "abc\n", kept: KEPT });
+    await sandbox.prepare();
+    expect(state.starts).toEqual(["image"]);
+    expect(state.kept).toBe(KEPT);
+    expect(released(state)).toBe(false);
+  });
+
+  it("starts from the image when the snapshot can't be used, and forgets it", async () => {
+    const { sandbox, state } = setUpProject();
+    Object.assign(state, { kept: KEPT, settles: false });
+    await sandbox.prepare();
+    expect(state.starts).toEqual(["earlier", "image"]);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("gives an agent that has files its own, never a snapshot", async () => {
+    const { sandbox, state, r2 } = setUpProject();
+    r2.set(FIRST, "work");
+    Object.assign(state, { kept: KEPT, record: { image: "old", r2Key: FIRST, savedAt: 1 } });
+    vi.stubGlobal("FixedLengthStream", AnyLengthStream);
+    await sandbox.ready();
+    expect(state.starts).toEqual(["image"]);
+    expect(state.files).toBe("work");
+    vi.unstubAllGlobals();
   });
 });

@@ -121,19 +121,39 @@ const FOLDER = "/run/project";
 export const PROJECT_ENV = `${FOLDER}/env`;
 const LOG = `${FOLDER}/log`;
 const RESULT = `${FOLDER}/result`;
-/** Outside /run, as it is about what is installed on this machine. */
+/** Holds the commit that was set up. Outside /run, as it is about what is installed on this machine. */
 const SET_UP = "/var/lib/project-set-up";
+const FRESH = "/var/tmp/project";
 // agent-default (not a user rule): 2026-12-23
 const SETUP_MINUTES = 30;
+/** Holds the commit while the machine, just set up, waits for its snapshot. That has no `ready` mark, as whoever starts from it must wait for a certificate of its own. */
+const HELD = `${FOLDER}/held`;
+const RELEASED = `${FOLDER}/released`;
+// agent-default (not a user rule): 2026-12-26 — longest an agent waits for the snapshot others will start from.
+export const HOLD_SECONDS = 120;
 
 export const AWAIT_CODE = `while [ -d ${FOLDER} ] && [ ! -e ${FOLDER}/cloned ]; do sleep 0.2; done`;
 /** Waits for the scripts too. Prints why something failed, if it did. */
 export const AWAIT_PROJECT = `while [ -d ${FOLDER} ] && [ ! -e ${RESULT} ]; do sleep 0.2; done; [ ! -e ${RESULT} ] || cat ${RESULT}`;
 
+/** Prints the commit once the machine was set up and nobody has worked on it; nothing if no setup ran or it failed. */
+export const AWAIT_HELD = `while [ ! -e ${HELD} ] && [ ! -e ${RESULT} ]; do sleep 0.2; done; cat ${HELD} 2>/dev/null || true`;
+/** Lets the machine go on. Prints "held" if it waited until now; it doesn't wait forever, and only one of the two moves. */
+export const RELEASE = `mv ${HELD} ${RELEASED} 2>/dev/null && echo held || true`;
+
+/** Moves the workspace of a snapshot, made by an agent that may have had it elsewhere, to `$FOLDER`. */
+export const SETTLE_IN = `
+at=$(readlink -f /workspace) && rm -f /opt/kb/.ready || exit
+[ "$at" != "$FOLDER" ] || exit 0
+[ ! -L /workspace ] || rm /workspace
+mkdir -p "$(dirname "$FOLDER")" && mv "$at" "$FOLDER" && ln -s "$FOLDER" "$at" || exit
+[ -e /workspace ] || ln -s "$FOLDER" /workspace
+`;
+
 /** Starts, in a container that just came up, what goes on by itself: the clone, then the repository's own scripts. */
-export function startProject(waitReady: string): string {
+export function startProject(ready: string): string {
   const work = `
-${waitReady}
+while [ ! -e ${ready} ]; do sleep 0.2; done
 cd /workspace
 git config --global user.name >/dev/null || git config --global user.name "$GIT_NAME"
 git config --global user.email >/dev/null || git config --global user.email "$GITHUB_NOREPLY_EMAIL"
@@ -145,14 +165,38 @@ run() {
   echo "== $1 ended with code $code"
   [ $code = 0 ] || problem="$1 failed with code $code"
 }
+if [ -n "$PROJECT_SNAPSHOT" ]; then
+  echo "== started from $PROJECT_SNAPSHOT"
+  if ! git fetch --prune origin || ! git checkout --force -B "$PROJECT_BRANCH" "origin/$PROJECT_BRANCH"; then
+    echo "== could not update it, so cloning afresh"
+    rm -rf ${FRESH}
+    if git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" ${FRESH}; then
+      find /workspace/ -mindepth 1 -delete
+      cp -a ${FRESH}/. . && rm -rf ${FRESH}
+      rm -f ${SET_UP}
+    else
+      problem="$PROJECT_REPO could not be updated, so its code may be out of date"
+    fi
+  fi
+fi
 if [ ! -e .git ] && ! git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" .; then
   problem="cloning $PROJECT_REPO failed"
 fi
 touch ${FOLDER}/cloned
 if [ -z "$problem" ]; then
-  if [ ! -e ${SET_UP} ] && [ -e .agents/setup ]; then
+  commit=$(git rev-parse HEAD)
+  if [ -e .agents/setup ] && { [ ! -e ${SET_UP} ] || { [ -n "$PROJECT_SNAPSHOT" ] && [ "$(cat ${SET_UP})" != "$commit" ]; }; }; then
     run .agents/setup
-    [ -n "$problem" ] || touch ${SET_UP}
+    if [ -z "$problem" ]; then
+      echo "$commit" > ${SET_UP}
+      if [ -n "$PROJECT_HOLD" ]; then
+        rm -f ${ready}
+        echo "$commit" > ${HELD}.tmp && mv ${HELD}.tmp ${HELD}
+        for _ in $(seq $((PROJECT_HOLD * 5))); do [ -e ${HELD} ] || break; sleep 0.2; done
+        mv ${HELD} ${FOLDER}/expired 2>/dev/null
+        touch ${ready}
+      fi
+    fi
   fi
   [ ! -e .agents/resume ] || run .agents/resume
 fi

@@ -31,6 +31,7 @@ function Page() {
           models={models}
           showChanges={route.changes}
           showDesktop={route.desktop}
+          portal={route.portal}
           refresh={refresh}
         />
       ) : (

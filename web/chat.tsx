@@ -19,6 +19,7 @@ import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { NextSteps } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
+import { Portal } from "./portal.tsx";
 import { WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
@@ -30,6 +31,7 @@ export function Chat({
   models,
   showChanges,
   showDesktop,
+  portal,
   refresh,
 }: {
   id: string;
@@ -37,6 +39,7 @@ export function Chat({
   models: Models | undefined;
   showChanges: boolean;
   showDesktop: boolean;
+  portal: number | undefined;
   refresh: () => Promise<void>;
 }) {
   const agent = agents.find((one) => one.id === id);
@@ -176,7 +179,10 @@ export function Chat({
   const parent = agents.find((one) => one.id === agent?.parentId);
   const lastKind = rows.at(-1)?.kind;
   return (
-    <div className="agent" data-beside={showChanges || showDesktop ? "" : undefined}>
+    <div
+      className="agent"
+      data-beside={showChanges || showDesktop || portal !== undefined ? "" : undefined}
+    >
       <section className="chat" aria-label={agent?.name ?? "Agent"}>
         <header className="bar">
           <button
@@ -286,8 +292,11 @@ export function Chat({
           <WatchChips
             watches={agent?.watches ?? []}
             schedules={agent?.schedules ?? []}
+            portals={agent?.portals ?? []}
             disabled={action.pending}
             onStop={(url) => act(() => api.unwatch(id, url))}
+            onOpen={(port) => go(`/a/${id}/portal/${port}`)}
+            onClose={(port) => act(() => api.closePortal(id, port))}
             onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
           />
           <NextSteps
@@ -344,6 +353,14 @@ export function Chat({
       </section>
       {showChanges && <Changes id={id} read={changes} />}
       {showDesktop && <Desktop key={id} id={id} />}
+      {portal !== undefined && agent !== undefined && (
+        <Portal
+          key={`${id}-${portal}`}
+          id={id}
+          port={portal}
+          title={agent.portals?.find(({ port }) => port === portal)?.title}
+        />
+      )}
     </div>
   );
 }

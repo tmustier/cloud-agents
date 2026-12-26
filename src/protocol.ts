@@ -1,3 +1,4 @@
+import type { PortalRow } from "./portals";
 import type { Project } from "./project";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { Schedule } from "./schedule";
@@ -135,6 +136,7 @@ export type AgentRecord = {
   /** The addresses on GitHub whose news wakes it. */
   watches?: Array<string>;
   schedules?: Array<Schedule>;
+  portals?: Array<PortalRow>;
   /** The GitHub repository it started in, `owner/name`. */
   repo?: string;
   /** Its last run ended after its owner last looked. */

@@ -16,6 +16,8 @@ export type AgentRow = {
 	/** The addresses on GitHub whose news wakes it. */
 	readonly watches?: string[] | undefined;
 	readonly schedules?: ScheduleRow[] | undefined;
+	/** The web apps its owner may open. */
+	readonly portals?: { readonly port: number; readonly title: string }[] | undefined;
 	readonly pendingApprovals: number;
 	readonly usageCost: number;
 	readonly createdAt: number;

@@ -1,11 +1,14 @@
-const PAGE = /^\/(?:$|new$|a\/[\w-]{1,100}(?:\/(?:changes|desktop))?$)/;
+import type { PortalPlace } from "./portals";
+
+const PAGE = /^\/(?:$|new$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|portal\/\d{1,5}))?$)/;
 const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest)$/;
+const PORTAL = /^\/portal\/([\w-]{1,100})\/(\d{1,5})$/;
 const API = "/api";
 
 const READS =
   /^\/(?:models|repositories|secrets|files\/[\w-]{1,100}|agents(?:\/[\w-]{1,100}(?:\/(?:stream|changes|files|entries(?:\/\d+(?:\/images\/\d+)?)?))?)?)$/;
 const WRITES =
-  /^\/(?:files|agents(?:\/[\w-]{1,100}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules))?)$/;
+  /^\/(?:files|agents(?:\/[\w-]{1,100}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|portals))?)$/;
 const SOCKETS = /^\/agents\/[\w-]{1,100}\/desktop\/(?:stream|control)$/;
 
 // agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.
@@ -28,15 +31,28 @@ const PAGE_HEADERS = {
   "x-content-type-options": "nosniff",
 };
 
-export type WebRequest = { kind: "page" } | { kind: "file" } | { kind: "api"; url: URL };
+export type WebRequest =
+  | { kind: "page" }
+  | { kind: "file" }
+  | { kind: "portal"; place: PortalPlace; path?: string }
+  | { kind: "api"; url: URL };
 
 /** What of the browser's page `url` asks for; undefined for the token API. */
-export function webRequest(url: URL): WebRequest | undefined {
+export function webRequest(url: URL, hasPortals: boolean): WebRequest | undefined {
+  if (!hasPortals && /\/portals?(?:\/|$)/.test(url.pathname)) {
+    return undefined;
+  }
   if (PAGE.test(url.pathname)) {
     return { kind: "page" };
   }
   if (FILE.test(url.pathname)) {
     return { kind: "file" };
+  }
+  const [, agent, port] = PORTAL.exec(url.pathname) ?? [];
+  if (agent !== undefined) {
+    const path = url.searchParams.get("to");
+    const place = { agent, port: Number(port) };
+    return path === null ? { kind: "portal", place } : { kind: "portal", place, path };
   }
   if (url.pathname.startsWith(`${API}/`)) {
     const inner = new URL(url);
@@ -66,8 +82,14 @@ export function webRefusal(request: Request, inner: URL): string | undefined {
 /**
  * `response` from the assets, with the page's own headers. The assets answer a missing file with the page itself, as
  * happens while a deploy rolls out; kept under a script's address, that would break the page until its cache expires.
+ * It may show the portals under `portalDomain`.
  */
-export function assetAnswer(response: Response, kind: "page" | "file", hashed = false): Response {
+export function assetAnswer(
+  response: Response,
+  kind: "page" | "file",
+  hashed = false,
+  portalDomain = "",
+): Response {
   const isPage = response.headers.get("content-type")?.startsWith("text/html") === true;
   if (kind === "file" && (!response.ok || isPage)) {
     return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
@@ -75,6 +97,12 @@ export function assetAnswer(response: Response, kind: "page" | "file", hashed = 
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(PAGE_HEADERS)) {
     headers.set(name, value);
+  }
+  if (portalDomain !== "") {
+    headers.set(
+      "content-security-policy",
+      `${PAGE_HEADERS["content-security-policy"]}; frame-src https://*.${portalDomain}`,
+    );
   }
   headers.set("cache-control", hashed ? FILE_CACHE : "no-store");
   return new Response(response.body, { status: response.status, headers });

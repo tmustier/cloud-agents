@@ -17,6 +17,7 @@ import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./p
 import { formatFleetTree, isMessageSource } from "./protocol";
 import { answerSecrets } from "./secrets-api";
 import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
+import { answerPortal, isPort, isPortalHost, portalEntrance, portalSettings } from "./portals";
 import { formatAgentTarget, parseAgentTarget, runnerDoName } from "./runner-protocol";
 import { parseTestCopy } from "./test-copy";
 import { parseDesktopChannel } from "./sandbox";
@@ -58,6 +59,11 @@ function getDirectory() {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    if (isPortalHost(url.hostname, env.PORTAL_DOMAIN)) {
+      return answerPortal(request, await portalSettings(env), ({ agent }, asked) =>
+        exports.Agent.getByName(agent).fetch(asked),
+      );
+    }
     // OAuth providers redirect here; Directory routes the state parameter to the initiating owner's Control DO.
     if (url.pathname === "/connectors/callback") {
       const state = url.searchParams.get("state");
@@ -89,7 +95,7 @@ export default {
     if (runnerConnectMatch?.[1] !== undefined && request.method === "GET") {
       return handleRunnerConnect(request, env, decodeURIComponent(runnerConnectMatch[1]));
     }
-    const web = webRequest(url);
+    const web = webRequest(url, env.PORTAL_DOMAIN !== "");
     if (web !== undefined) {
       return serveWeb(request, env, web);
     }
@@ -116,10 +122,22 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
   if (request.method !== "GET" && request.method !== "HEAD") {
     return json({ error: "not found" }, 404);
   }
+  if (web.kind === "portal") {
+    const { owner } = principal;
+    const agent = await controlForOwner(owner, env.OWNER).agent(owner, web.place.agent);
+    const opened = await portalEntrance(agent, web.place.port, web.path, env);
+    return opened === undefined
+      ? json({ error: "this portal is closed" }, 404)
+      : new Response(null, {
+          status: 303,
+          headers: { location: opened.url, "cache-control": "no-store" },
+        });
+  }
   return assetAnswer(
     await env.ASSETS.fetch(request),
     web.kind,
     new URL(request.url).pathname.startsWith("/assets/"),
+    env.PORTAL_DOMAIN,
   );
 }
 
@@ -334,6 +352,15 @@ async function answerApi(
     }
     if (parts[0] === "repositories" && request.method === "GET" && parts.length === 1) {
       return json(await control.repositories());
+    }
+    if (parts[0] === "setups") {
+      const [, account, name] = parts;
+      if (request.method === "GET" && parts.length === 1) {
+        return json(await control.projectSnapshots());
+      }
+      if (request.method === "DELETE" && parts.length === 3) {
+        return json({ forgotten: await control.forgetProjectSnapshots(`${account}/${name}`) });
+      }
     }
     if (parts[0] === "files") {
       if (request.method === "POST" && parts.length === 1) {
@@ -739,6 +766,24 @@ async function answerApi(
             : json({ error: "stop is required: the id of a schedule" }, 400);
         }
       }
+      if (
+        env.PORTAL_DOMAIN !== "" &&
+        request.method === "POST" &&
+        action === "portals" &&
+        parts.length === 3
+      ) {
+        const { open, close } = await readOptionalJsonObject(request);
+        if (typeof open === "number" && isPort(open)) {
+          const record = await control.agent(owner, id);
+          const opened = await portalEntrance(record, open, undefined, env);
+          return opened === undefined
+            ? json({ error: "This portal is closed." }, 404)
+            : json(opened);
+        }
+        return typeof close === "number" && isPort(close)
+          ? json({ closed: await agent.closePortals(close) })
+          : json({ error: "open or close is required: the port of a portal" }, 400);
+      }
       if (request.method === "POST" && action === "compact") {
         return (await agent.compact())
           ? json({ ok: true })
@@ -760,8 +805,12 @@ async function answerApi(
         const result = await control.archiveAgentTree(owner, id);
         for (const archived of result.archived) {
           await control.unwatch(archived);
-          if ((await control.agent(owner, archived))?.schedules !== undefined) {
+          const record = await control.agent(owner, archived);
+          if (record?.schedules !== undefined) {
             await exports.Agent.getByName(archived).unschedule();
+          }
+          if (record?.portals !== undefined) {
+            await exports.Agent.getByName(archived).closePortals();
           }
         }
         return result.busy.length > 0

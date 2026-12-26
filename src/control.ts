@@ -16,12 +16,15 @@ import { JobWatches } from "./job-watches";
 import { SecretStore } from "./secret-store";
 import { secretExports, secretHeaders, secretHosts } from "./secrets";
 import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
+import type { PortalRow } from "./portals";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
 import { writeReport, writeSeen, writeStep } from "./agent-rows";
 import { deliverToOwner } from "./owner-message";
 import type { Delivery } from "./owner-message";
+import { ProjectSnapshots } from "./project-snapshots";
+import type { ProjectSnapshot } from "./project-snapshots";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
 import { failuresPath, failuresText } from "./worker-failures";
@@ -125,11 +128,13 @@ export class Control extends DurableObject<Env> {
   readonly #workerWatches: WorkerWatches;
   readonly #jobWatches: JobWatches;
   readonly #secrets: SecretStore;
+  readonly #projectSnapshots: ProjectSnapshots;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     objectName(ctx);
     this.#secrets = new SecretStore(ctx.storage.sql);
+    this.#projectSnapshots = new ProjectSnapshots(ctx.storage.sql);
     this.connectors = new Connectors(
       ctx.storage,
       () => this.#origin(),
@@ -221,6 +226,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "portals", "TEXT");
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -406,14 +412,18 @@ export class Control extends DurableObject<Env> {
       named.repo = opened.project.repo;
     }
     try {
-      return { secret: this.#secrets.set(named) };
+      const secret = this.#secrets.set(named);
+      this.#projectSnapshots.forget(named.repo);
+      return { secret };
     } catch (error) {
       return { error: formatError(error) };
     }
   }
 
   removeSecret(name: string, repo?: string): boolean {
-    return this.#secrets.remove(name, repo);
+    const isRemoved = this.#secrets.remove(name, repo);
+    this.#projectSnapshots.forget(repo);
+    return isRemoved;
   }
 
   /** What the agent may know of its secrets. */
@@ -958,7 +968,7 @@ export class Control extends DurableObject<Env> {
         )
         .toArray()[0];
       if (existing !== undefined) {
-        return { record: toAgentRecord(existing), created: false };
+        return { record: this.#agentRecord(existing), created: false };
       }
     }
     const now = Date.now();
@@ -1071,7 +1081,7 @@ export class Control extends DurableObject<Env> {
       )
       .toArray()
       .map((row) => {
-        const record = toAgentRecord(row);
+        const record = this.#agentRecord(row);
         const watches = watched.get(record.id);
         return watches === undefined ? record : { ...record, watches };
       });
@@ -1129,6 +1139,19 @@ export class Control extends DurableObject<Env> {
     );
   }
 
+  #agentRecord(row: AgentSqlRow): AgentRecord {
+    return toAgentRecord(this.env.PORTAL_DOMAIN === "" ? { ...row, portals: null } : row);
+  }
+
+  setPortals(owner: string, id: string, portals: ReadonlyArray<PortalRow>): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE agents SET portals = ? WHERE owner = ? AND id = ?",
+      portals.length === 0 ? null : JSON.stringify(portals),
+      owner,
+      id,
+    );
+  }
+
   setAgentModel(owner: string, id: string, model: string): void {
     this.ctx.storage.sql.exec(
       "UPDATE agents SET model = ? WHERE owner = ? AND id = ?",
@@ -1142,7 +1165,7 @@ export class Control extends DurableObject<Env> {
     const row = this.ctx.storage.sql
       .exec<AgentSqlRow>("SELECT * FROM agents WHERE owner = ? AND id = ?", owner, id)
       .toArray()[0];
-    return row === undefined ? undefined : toAgentRecord(row);
+    return row === undefined ? undefined : this.#agentRecord(row);
   }
 
   agentTree(owner: string, rootId: string): Array<string> {
@@ -1362,6 +1385,22 @@ export class Control extends DurableObject<Env> {
     }
   }
 
+  projectSnapshot(repo: string, branch: string, image: string): ProjectSnapshot | undefined {
+    return this.#projectSnapshots.find(repo, branch, image);
+  }
+
+  projectSnapshots(): Array<ProjectSnapshot> {
+    return this.#projectSnapshots.list();
+  }
+
+  keepProjectSnapshot(snapshot: ProjectSnapshot): void {
+    this.#projectSnapshots.keep(snapshot);
+  }
+
+  forgetProjectSnapshots(repo: string): number {
+    return this.#projectSnapshots.forget(repo);
+  }
+
   repositories(): Promise<Array<RepositoryOption>> {
     return listRepositories(this.#gitHub());
   }
@@ -1536,6 +1575,7 @@ type AgentSqlRow = {
   needs_answer: number | null;
   replies: string | null;
   pinned: number | null;
+  portals: string | null;
 };
 
 type FileSqlRow = {
@@ -1655,6 +1695,10 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   if (row.schedules !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setSchedules` alone.
     record.schedules = JSON.parse(row.schedules);
+  }
+  if (row.portals !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `setPortals` alone.
+    record.portals = JSON.parse(row.portals);
   }
   if (row.allowed_domains !== null) {
     const parsed: unknown = JSON.parse(row.allowed_domains);
