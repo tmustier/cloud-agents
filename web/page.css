@@ -2174,3 +2174,9 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   color: inherit;
   font-weight: 600;
 }
+
+.link {
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

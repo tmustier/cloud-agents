@@ -154,10 +154,16 @@ export class Control extends DurableObject<Env> {
     this.connectors.mcp.configureOAuthCallback({
       customHandler: (result) =>
         new Response(
-          result.authSuccess
-            ? `<p>${result.serverId} connected. You can close this tab.</p>`
-            : `<p>${result.serverId} failed: ${result.authError ?? "unknown error"}</p>`,
-          { status: result.authSuccess ? 200 : 400, headers: { "content-type": "text/html" } },
+          connectedPage(
+            result.authSuccess
+              ? `${result.serverId} is connected.`
+              : `${result.serverId} could not be connected: ${result.authError ?? "unknown error"}`,
+            env.DOMAIN,
+          ),
+          {
+            status: result.authSuccess ? 200 : 400,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          },
         ),
     });
     this.#jobWatches = new JobWatches({
@@ -2012,6 +2018,18 @@ function toFileRecord(row: FileSqlRow): FileRecord {
     record.note = row.note;
   }
   return record;
+}
+
+const escapeHtml = (text: string): string =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+/** What a connector's sign-in ends on, legible on a phone, with the way back to the page when there is one. */
+function connectedPage(said: string, domain: string): string {
+  const back =
+    domain === ""
+      ? "You can close this tab."
+      : `<a href="https://${escapeHtml(domain)}/settings">Back to Settings</a>`;
+  return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connection</title><body style="font: 16px/1.45 system-ui, sans-serif; margin: 24px"><p>${escapeHtml(said)}</p><p>${back}</p>`;
 }
 
 function ensureColumn(sql: SqlStorage, table: string, column: string, definition: string): void {

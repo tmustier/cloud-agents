@@ -7,7 +7,7 @@ Durable Pi agents on Cloudflare. Start as many as you like from the command line
 - **Each agent is a Durable Object** (`src/agent.ts`) running [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable) through the Agents SDK's `PiHarness`. The transcript, tool calls and queued messages are stored in the object's SQLite before anything happens, so an agent survives restarts and evictions and carries on where it stopped. Agents scale out because each one is its own object.
 - **Each agent owns a persistent sandbox container** (`src/sandbox.ts`, image in `container/Dockerfile`). It starts the first time the agent uses a tool. pi-durable's `read`, `write`, `edit` and `bash` tools act inside it through the pi-env daemon, which runs over the container's stdio. The model, the transcript and every credential stay in the Worker. An idle sandbox stops after 30 minutes. `/workspace` is backed up to R2 when a run finishes, when the sandbox stops, and every 10 minutes in between if a file changed. The two latest backups are kept (`workspaces/<owner>/<agentId>/workspace.tar.zst` and `workspace-2.tar.zst`). When a run finishes or the sandbox stops, a Cloudflare container snapshot (`snapshotContainer`) is saved too; the next start restores it, or the R2 backup after an image upgrade or if the snapshot is gone. If a sandbox ends with unsaved work, the agent gets the last backup and its next tool result says so. If a backup can't be restored, the sandbox doesn't start, so nothing overwrites the backup, and the owner gets a Slack message; `cloud-agents use-previous-backup <id>` goes back one backup.
 - **Images are kept outside the transcript** (`src/images.ts`). A Durable Object has 128 MB of memory, so each image an agent reads is stored unchanged in its SQLite and streamed into model requests. When a request has no room for them all, the oldest are replaced by a note, and the agent can reopen one with `view_image`. See the [root cause analysis](docs/image-memory-rca.md) for why.
-- **Credentials live in one place.** `Control` (`src/control.ts`) is a single Durable Object holding the owner's provider credentials and the list of agents. Agents ask it for a credential when they call a model. Anthropic OAuth tokens are refreshed there, one at a time, so concurrent agents never spend the same refresh token twice.
+- **Credentials live in one place.** `Control` (`src/control.ts`) is a single Durable Object holding the owner's provider credentials and the list of agents. Agents ask it for a credential when they call a model. A subscription's sign-in is made there too (`src/logins.ts`), from the page or the API, and its tokens are refreshed there, one at a time, so concurrent agents never spend the same refresh token twice.
 - **GitHub, egress logging and domain allowlists without tokens in the sandbox.** Every outbound HTTP and HTTPS request from a sandbox is intercepted by the stateless `Egress` entrypoint (`src/egress.ts`), logged to Workers Observability and Control SQLite (`egress_logs`, queryable via `cloud-agents egress`), and checked against an optional per-agent `allowedDomains` policy (`--allow-domain` / `--no-internet`, enforced with `enableInternet: false` so raw sockets are also blocked). For `github.com` and `api.github.com` over HTTPS, `Egress` adds the owner's GitHub token so `git` and `gh` work without the token ever entering the sandbox.
 - **A project's secrets** (`src/secrets.ts`, `src/secret-store.ts`). `Control` keeps them, per repository or for every agent. `Egress` adds a proxy secret to an agent's requests for the hosts it is named for, and hands a sandbox its environment secrets. See [Secrets](#secrets).
 - **Swappable outbound Mac/Rex runner backend** (`src/runner.ts`, `src/runner-env.ts`, `cli/runner.ts`). Each user can pair local machines (`cloud-agents runners add mac --save && cloud-agents runner start mac`). The runner daemon opens a single outbound WebSocket to an isolated `Runner` Durable Object (`<owner>:<runnerId>`) using WebSocket Hibernation and epoch fencing, and multiplexes `pi-env serve` sessions over it. Starting an agent with `--target runner:mac` swaps its `ExecutionEnv` from a Linux container to the paired Mac (including local files and `rex`), with zero inbound ports.
@@ -44,7 +44,7 @@ node cli/cloud-agents.ts send --steer <id> "Stop after the count; no summary"
 node cli/cloud-agents.ts abort <id>
 ```
 
-`--model provider/model` picks the model. The default is `anthropic/claude-opus-5-5` on the owner's Claude subscription. `opencode-go/...` and `openrouter/...` also work once their credentials are uploaded.
+`--model provider/model` picks the model. The default is `anthropic/claude-opus-5-5` on the owner's Claude subscription. `openai-codex/...` works on a ChatGPT subscription once you are signed in to it, and `opencode-go/...` and `openrouter/...` once their keys are stored.
 
 ## Connectors
 
@@ -89,7 +89,11 @@ The cloud has its own OAuth grants, separate from Pi's on the Mac. To add a conn
 
 ## Credentials
 
-The cloud agents need their own Anthropic sign-in. Anthropic refresh tokens rotate, so sharing Pi's token on the Mac would sign one side out.
+The cloud agents need their own sign-in to each model provider. Refresh tokens rotate, so sharing Pi's token on the Mac would sign one side out.
+
+**On the page**, Settings has it all: sign in to Claude or ChatGPT with a subscription, store an API key for a provider that takes one, and set the GitHub token and any other key. See [Settings](#settings-on-the-page).
+
+**From a Mac**, with a sign-in made there:
 
 ```sh
 cd ~/.config/cloud-agents
@@ -98,6 +102,10 @@ node ~/projects/cloud-agents/cli/cloud-agents.ts creds push anthropic
 node ~/projects/cloud-agents/cli/cloud-agents.ts creds github    # from `gh auth token`
 node ~/projects/cloud-agents/cli/cloud-agents.ts creds           # lists providers, never secrets
 ```
+
+`GET /logins` lists the providers and which are signed in. `POST /logins` with `{"provider":"anthropic"}` starts a sign-in and answers with its first step: a link to `open`, a `code` to type at the provider, or a question to `ask`. `POST /logins/:id` with `{"answer":"…"}` answers the question, `GET /logins/:id` reads how far it is, and `DELETE` ends it. `Control` runs pi-ai's own flow for the provider and keeps the sign-in it ends with (`src/logins.ts`).
+
+A ChatGPT subscription's models are asked over server-sent events, as a Worker cannot open the provider's WebSocket with the headers it needs (`src/models.ts`).
 
 ## Secrets
 
@@ -113,6 +121,8 @@ cloud-agents secrets set SIGNING_KEY --repo me/shop --env --value-cmd "security 
 cloud-agents secrets                                                                 # never shows values
 cloud-agents secrets rm STRIPE_KEY --repo me/shop
 ```
+
+The page's Settings list, set and remove them too.
 
 - **With `--host`, an agent can use the secret but not read it.** Prefer this kind. `Egress` adds it outside the sandbox to HTTPS requests to these hosts, on the usual port, and only below the path if you give one. A path that servers could read in two ways, such as one with an encoded slash, doesn't count as below it. In the sandbox a variable of the same name holds a placeholder, so tools that insist on a key work. `*.example.com` covers every subdomain. Name only hosts you trust with the value: a service that echoes request headers shows it to the agent. Web pages in the agent's Chrome don't get it. One named for `github.com` or `api.github.com` takes the place of your own GitHub login there.
 - **With `--env`, you trust every agent that gets it with the value itself.** Agents and everything they run, `.agents/setup` included, can read it, print it and send it anywhere, and what they print stays in the transcript. Prefer `--host`. Use this only for tools that must hold the value, such as one that signs requests or opens a database connection. It is kept in memory in the sandbox, not in backups or snapshots, unless a script writes it to a file. Values are not hidden from transcripts.
@@ -188,7 +198,7 @@ cloud-agents jobs show <name>
 
 `src/job-spec.ts` describes the settings. A job is off until `enabled` is true. It must have a limit for one run (`maxMinutes`) and for a month (`maxHoursPerMonth`), which bound what it can cost. Runs of one job never overlap. A run that Cloudflare cuts short is tried again once, so a command must be safe to repeat.
 
-The container reaches only `allowedDomains`. For hosts in `credentials`, `JobEgress` (`src/job-egress.ts`) adds the credential on the way out and refuses other paths, so the container never holds it. An `s3` credential is stored as `<access key id>:<secret>`; give the job's S3 client any placeholder key. `cloud-agents creds push <name> --from <file>` stores one. A `chatgpt` credential is a ChatGPT sign-in made for the cloud (`pi-ai login openai-codex`, then `cloud-agents creds push openai-codex`); do not copy one from another machine, because renewing it in one place signs the other out. Pi in the container needs a placeholder token that names any account.
+The container reaches only `allowedDomains`. For hosts in `credentials`, `JobEgress` (`src/job-egress.ts`) adds the credential on the way out and refuses other paths, so the container never holds it. An `s3` credential is stored as `<access key id>:<secret>`; give the job's S3 client any placeholder key. `cloud-agents creds push <name> --from <file>` stores one. A `chatgpt` credential is a ChatGPT sign-in made for the cloud (in the page's Settings, or `pi-ai login openai-codex`, then `cloud-agents creds push openai-codex`), the same one agents use for its models; do not copy one from another machine, because renewing it in one place signs the other out. Pi in the container needs a placeholder token that names any account.
 
 With `keepDisk`, a run starts with the disk the last successful run left, and otherwise with an empty one. Use it for a job that would spend its time fetching the same things again. The disk is empty again after a failed run, after a week, or when the jobs image changes. `sync-repo <url> <folder>` in the image works with either: it updates the folder to the latest `main` if it can and clones it if not, throwing away anything there that was not pushed.
 
@@ -272,12 +282,23 @@ Swipes, on a touch screen: to the right on a chat, or on Changes, Desktop's bar,
 
 A message shows in the chat the moment it is sent, greyed until the Worker has it; messages go one after the other, in the order you sent them. If sending fails, the message is back in the message box with the reason, also when you have left the chat meanwhile. A chat opened before shows at once as it was, without what was being written then, and is brought up to date; the newest unread ones are read ahead (4 at most, agent default, not requested). The list as last read is kept for as long as the tab or the installed page stays open (`sessionStorage`), so a reload or a new sign-in in it shows the list at once; chats are kept only in memory. Both are forgotten when the Worker says the sign-in has ended.
 
+### Settings on the page
+
+The gear above the list opens Settings (`/settings`, `web/settings*.tsx`), made for a phone:
+
+- **Models.** Sign in to Claude or ChatGPT with a subscription, without a terminal: the page shows the provider's link and, for Claude, a field for the code it ends on; for ChatGPT, a code to type at OpenAI, after which the page goes on by itself. If codes are switched off for a ChatGPT account, "Use a link instead" signs in with a link whose last address is pasted back. OpenRouter and OpenCode Go take an API key. A sign-in in progress lives in the Worker's memory for up to 20 minutes (agent default, not requested); if the Worker restarts meanwhile, the page says so and you start again.
+- **GitHub and other keys.** The token agents use GitHub with, and any other key `PUT /credentials/<name>` stores, such as `slack-bot` or `cloudflare-observability`.
+- **Connections.** Connect, reconnect and disconnect each connector. One that signs in with OAuth gives a link; one with an API key asks for it.
+- **Secrets.** For every agent or for one repository, added to requests to the hosts you name or put in the environment, as with `cloud-agents secrets`.
+
+Values go in and are never shown again: the lists have names, kinds and dates.
+
 `node scripts/preview-page.mjs [port]` builds the page and serves it with invented agents, without Docker or Cloudflare.
 Open the address it prints; its data is at the top of the script, and a call it has no answer for says so on the page.
 
 In a chat, a finished turn folds to one line ("Worked for 4 minutes") between your message and the last answer. Files from `send_file`, pictures and started agents stay in view; so agents are told to make their last message stand on its own. News from GitHub or Cloudflare and schedules' wake-ups are one grey line each. The link button on a message copies its address.
 
-Put it on your own domain behind a [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) application, then set `CLOUD_AGENTS_DOMAIN`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ACCESS_EMAILS` in `.env` and deploy. The Worker checks the token Access signed on every request. Everyone in `ACCESS_EMAILS` acts as `OWNER`, but only on agents and the calls they ask approval for: that login cannot reach users, tokens, credentials, connectors or terminals. Of secrets it sees the names and uses, and cannot set them. Without these settings nobody can sign in to the page.
+Put it on your own domain behind a [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) application, then set `CLOUD_AGENTS_DOMAIN`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ACCESS_EMAILS` in `.env` and deploy. The Worker checks the token Access signed on every request. Everyone in `ACCESS_EMAILS` acts as `OWNER`, on agents, the calls they ask approval for, and the owner's sign-ins, keys, connections and secrets (`webRefusal` in `src/web.ts`). That login cannot reach tokens, runners, jobs, terminals or logs, and no call gives it a stored value back. A change must come from the page's own origin. Without these settings nobody can sign in to the page.
 
 `marked-cjk-friendly` is held at 0.1.3 because 0.1.4 breaks bold and italics in `@earendil-works/elanor-markdown` 0.3.0.
 
@@ -376,7 +397,7 @@ For local containers, put `API_TOKEN=...` in `.dev.vars` and run `npx cf dev` wi
 
 ## Defaults the user did not set
 
-These are marked `agent-default` in the code and are free to change: 30-minute sandbox idle timeout, a workspace backup every 10 minutes of work, 3 tries at restoring one, `standard-2` sandboxes (1 vCPU, 6 GiB), a one-day approval wait, the Superhuman free and blocked tool lists, 2-minute daemon connection idle, 5 model retries, 200 tool rounds per run, 25-second longest wait per request, 16 MB of images per request to providers other than Anthropic, memory alert checks every 5 minutes, medium thinking, 15 seconds before a question goes to Slack, 6,000 characters of each text for judging a run, and a week before a quiet agent moves to Older.
+These are marked `agent-default` in the code and are free to change: 30-minute sandbox idle timeout, a workspace backup every 10 minutes of work, 3 tries at restoring one, `standard-2` sandboxes (1 vCPU, 6 GiB), a one-day approval wait, the Superhuman free and blocked tool lists, 2-minute daemon connection idle, 5 model retries, 200 tool rounds per run, 25-second longest wait per request, 16 MB of images per request to providers other than Anthropic, 20 minutes for a sign-in on the page and 20 seconds for each of its steps, memory alert checks every 5 minutes, medium thinking, 15 seconds before a question goes to Slack, 6,000 characters of each text for judging a run, and a week before a quiet agent moves to Older.
 
 ## Interactive architecture & statechart
 
