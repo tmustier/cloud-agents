@@ -1,3 +1,4 @@
+import { withSpokenQuote } from "./voice-call.ts";
 import { ReadAloud } from "./read-aloud.tsx";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
@@ -380,7 +381,7 @@ export function Said({
     >
       {note !== undefined && <span className="quiet">{note}</span>}
       {children}
-      {quotesOf(text).map(({ quoted, words }, index) =>
+      {quotesOf(withSpokenQuote(text)).map(({ quoted, words }, index) =>
         quoted ? <blockquote key={index}>{words}</blockquote> : <p key={index}>{words}</p>,
       )}
       {at !== undefined && (

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { startCall } from "../web/voice-call.ts";
+import { startCall, withSpokenQuote } from "../web/voice-call.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -93,6 +93,9 @@ it("routes only client handoffs, with the user's words once even when a handoff 
   expect(call.task).toHaveBeenCalledWith(expect.stringContaining("Use &lt;A&gt; &amp; B\nSend it"));
   expect(call.channel.send).toHaveBeenCalledWith(
     expect.stringContaining('"delegation_item_id":"1"'),
+  );
+  expect(withSpokenQuote(String(call.task.mock.calls[0]?.[0]))).toBe(
+    "Do this\n\n> Use <A> & B\n> Send it",
   );
   turn("user", "Send it");
   turn("user", "Again");

@@ -1,15 +1,30 @@
 import { isJsonObject } from "../src/parse.ts";
 import { api } from "./api.ts";
 
+const TRANSCRIPT = `\n\n<user_voice_transcript>
+These are the user's transcribed words since the previous voice handoff. Use them for details the request above left out; do not redo work already done.
+`;
+const END_TRANSCRIPT = "\n</user_voice_transcript>";
+
 function taskWithTranscript(task: string, words: string) {
   if (!words) {
     return task;
   }
   const escaped = words.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  return `${task}\n\n<user_voice_transcript>
-These are the user's transcribed words since the previous voice handoff. Use them for details the request above left out; do not redo work already done.
-${escaped}
-</user_voice_transcript>`;
+  return task + TRANSCRIPT + escaped + END_TRANSCRIPT;
+}
+
+export function withSpokenQuote(text: string): string {
+  const at = text.lastIndexOf(TRANSCRIPT);
+  if (at < 0 || !text.endsWith(END_TRANSCRIPT)) {
+    return text;
+  }
+  const words = text
+    .slice(at + TRANSCRIPT.length, -END_TRANSCRIPT.length)
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+  return `${text.slice(0, at)}\n\n> ${words.replaceAll("\n", "\n> ")}`;
 }
 
 function conversation(
