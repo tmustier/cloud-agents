@@ -15,6 +15,8 @@ if [ -f .env ]; then
   # shellcheck source=/dev/null
   . ./.env
   set +a
+  CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-$(npx wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')}"
+  export CLOUDFLARE_API_TOKEN
 elif [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
   export CLOUDFLARE_API_TOKEN=set-by-cloud-agents
   in_sandbox="  export CLOUDFLARE_API_TOKEN=set-by-cloud-agents CLOUDFLARE_ACCOUNT_ID="
@@ -32,18 +34,19 @@ if [ "${2:-}" = --delete ]; then
   exit 0
 fi
 
-if [ ! -f "$secrets" ]; then
-  (umask 077 && printf 'API_TOKEN=%s\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(24).toString("hex"))')" >"$secrets")
+if [ ! -f "$secrets" ] || ! grep -q '^PROFILE_KEY=' "$secrets"; then
+  [ -f "$secrets" ] || (umask 077 && printf 'API_TOKEN=%s\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(24).toString("hex"))')" >"$secrets")
+  printf 'PROFILE_KEY=%s\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')" >>"$secrets"
 fi
-scripts/deploy.sh --secrets-file "$secrets"
-subdomain="$(curl -fsS -H "authorization: Bearer ${CLOUDFLARE_API_TOKEN:-$(npx wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')}" \
+scripts/deploy.sh --no-provision --secrets-file "$secrets"
+subdomain="$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
   "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
   | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).result.subdomain)')"
 cat <<EOF
 
 $CLOUD_AGENTS_WORKER is deployed. To use it:
   export CLOUD_AGENTS_URL=https://$CLOUD_AGENTS_WORKER.$subdomain.workers.dev
-  export CLOUD_AGENTS_TOKEN=\$(cut -d= -f2 $secrets)
+  export CLOUD_AGENTS_TOKEN=\$(sed -n 's/^API_TOKEN=//p' $secrets)
 ${in_sandbox:+$in_sandbox$CLOUDFLARE_ACCOUNT_ID
 }  node cli/cloud-agents.ts whoami
 It has no model sign-in yet. A cloud agent gives it one with the test_copy_login tool (worker $CLOUD_AGENTS_WORKER and

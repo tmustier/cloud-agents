@@ -1,7 +1,9 @@
 import type { PortalRow } from "./portals";
 import type { Project } from "./project";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type { ClaudeLimits } from "./claude-limits";
 import type { Schedule } from "./schedule";
+import type { UsageByModel } from "./usage";
 /**
  * Pure runtime-free protocol types and formatting helpers for unified message delivery,
  * parent/child orchestration, R2 file hand-offs, and fleet status.
@@ -84,6 +86,7 @@ export type AgentSettings = { model?: string; thinking?: ModelThinkingLevel };
 
 /** What the first message of a new agent brings besides its task. */
 export type FirstMessage = {
+  usesSandboxSettings?: boolean;
   files?: Array<FileRef>;
   thinking?: ModelThinkingLevel;
   /** Where the agent starts. */
@@ -91,6 +94,9 @@ export type FirstMessage = {
 };
 
 export type AgentFleetReport = {
+  /** All it has used so far; missing from an agent that still runs the release before this field. */
+  models?: UsageByModel;
+  limits?: ClaudeLimits;
   status: AgentRunState;
   activity?: string;
   sandbox: boolean;

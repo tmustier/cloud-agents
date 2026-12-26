@@ -1,3 +1,6 @@
+import { SandboxProfile } from "./chrome-profile";
+import type { NetworkRoute } from "./runner-protocol";
+import type { ChromeProfile, ProfileAccess } from "./chrome-profile";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type {
@@ -242,8 +245,11 @@ type NextFolder = { get: () => string | undefined; take: (folder: string) => voi
  */
 export class Sandbox {
   readonly #container: Container;
+  readonly #profile: SandboxProfile;
   readonly #id: string;
   readonly #agentId: string;
+  readonly #usesSettings: () => boolean;
+  readonly #loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
   readonly #loadOwner: () => Promise<string>;
   readonly #egress: EgressBinding;
   readonly #kb: R2Bucket;
@@ -272,6 +278,7 @@ export class Sandbox {
   #isLaunched = false;
   #launching: Promise<void> | undefined;
   #isCheckoutTold = false;
+  #routingEnabled = false;
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
   #epoch = 0;
@@ -288,8 +295,11 @@ export class Sandbox {
 
   constructor(options: {
     container: Container;
+    profile: ProfileAccess;
     id: string;
     agentId: string;
+    usesSettings: () => boolean;
+    loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
     loadOwner: () => Promise<string>;
     egress: EgressBinding;
     kb: R2Bucket;
@@ -321,10 +331,13 @@ export class Sandbox {
     this.#folder = options.folder;
     this.#nextFolder = options.nextFolder;
     this.#container = options.container;
+    this.#profile = new SandboxProfile(options.container, options.profile, options.tellAgent);
     this.#kb = options.kb;
     this.#files = options.files;
     this.#id = options.id;
     this.#agentId = options.agentId;
+    this.#usesSettings = options.usesSettings;
+    this.#loadSettings = options.loadSettings;
     this.#loadOwner = options.loadOwner;
     this.#egress = options.egress;
     this.#loadWorkspace = options.loadWorkspace;
@@ -353,6 +366,7 @@ export class Sandbox {
         );
       },
       onInput: () => {
+        this.noteActivity();
         this.#markUnsaved();
       },
       onQuiet: () => this.#saveUnsaved(),
@@ -364,11 +378,23 @@ export class Sandbox {
   async keepAfterRestart(): Promise<void> {
     if (this.#container.running) {
       await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+      if (!this.#restoring.get()) {
+        this.noteActivity();
+      }
     }
   }
 
   get running(): boolean {
     return this.#container.running;
+  }
+
+  get canChooseProfile(): boolean {
+    return !this.#container.running && this.#starting === undefined;
+  }
+
+  async checkpoint() {
+    const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(false);
+    return { workspace: (await this.saveWorkspace()) ?? null, warning };
   }
 
   get dirty(): boolean {
@@ -395,6 +421,9 @@ export class Sandbox {
   /** Backs up while the agent works, as it may not pause for hours and its container can end at any time. */
   async #saveRoutinely(): Promise<void> {
     await this.#saveUnsaved(true);
+    if (this.#active > 0) {
+      this.noteActivity();
+    }
     if (this.dirty || this.#active > 0) {
       this.#markUnsaved();
     }
@@ -456,6 +485,59 @@ export class Sandbox {
       throw new Error(errors.trim() || "The desktop did not start");
     }
     return token.trim();
+  }
+
+  async #intercept(
+    owner: string,
+    allowedDomains: ReadonlyArray<string> | undefined,
+    routingEnabled: boolean,
+  ): Promise<void> {
+    const props: EgressProps = {
+      owner,
+      agentId: this.#agentId,
+      target: "sandbox",
+      routingOff: !routingEnabled,
+      ...(allowedDomains && { allowedDomains }),
+    };
+    const egress = this.#egress({ props });
+    await this.#container.interceptAllOutboundHttp(egress);
+    await this.#container.interceptOutboundHttps("*", egress);
+  }
+
+  /** Install route-aware interception before Control can publish a required route. */
+  async enableRouting(): Promise<void> {
+    if (this.#starting) {
+      await this.#starting;
+    }
+    if (this.running && !this.#routingEnabled) {
+      await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains(), true);
+    }
+    this.#routingEnabled = true;
+  }
+
+  async resetBrowserConnections(route: NetworkRoute): Promise<void> {
+    if (this.#starting) {
+      await this.#starting;
+    }
+    if (route === "off") {
+      if (this.running) {
+        await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains(), false);
+      }
+      this.#routingEnabled = false;
+    }
+    if (this.running) {
+      const mode = route === "off" ? "--route-off" : "--route-on";
+      const proc = await this.#container.exec(
+        ["sh", "-c", `${AWAIT_READY}; exec desktop ${mode}`],
+        { env: SHELL_ENV },
+      );
+      const { exitCode, stderr } = await proc.output();
+      if (exitCode !== 0) {
+        throw new Error(
+          new TextDecoder().decode(stderr).trim() || "Could not reset browser connections",
+        );
+      }
+    }
   }
 
   /** Opens one of the desktop gateway's WebSockets. */
@@ -582,6 +664,10 @@ export class Sandbox {
     if (!this.#onlyScripts || this.#starting !== undefined) {
       return;
     }
+    await this.#profile.saveWithWarning(true);
+    if (!this.#onlyScripts || this.#starting !== undefined) {
+      return;
+    }
     const going = this.#container.destroy("its scripts have finished");
     this.#starting = going;
     try {
@@ -629,6 +715,7 @@ export class Sandbox {
           if (this.#current?.gen !== gen) {
             return;
           }
+          this.noteActivity();
           this.#markUnsaved();
           this.#active++;
           this.#touch();
@@ -721,7 +808,8 @@ export class Sandbox {
     return changes;
   }
 
-  async stop(): Promise<void> {
+  async stop(): Promise<string | undefined> {
+    const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
     const saved = await this.saveWorkspace().catch(() => {});
     this.#epoch++;
     this.terminal.end();
@@ -736,6 +824,7 @@ export class Sandbox {
     if (saved !== undefined) {
       this.#unsaved.set(false);
     }
+    return warning;
   }
 
   #touch(): void {
@@ -801,7 +890,7 @@ export class Sandbox {
       record.previous = { r2Key: existing.r2Key, savedAt: existing.savedAt };
     }
     // Routine backups go without: each snapshot is kept for 30 days.
-    if (!isRoutine) {
+    if (!isRoutine && !this.#profile.selected) {
       try {
         const snapshot = await this.#container.snapshotContainer({ name: `ws-${Date.now()}` });
         record.containerSnapshotId = snapshot.id;
@@ -900,16 +989,15 @@ export class Sandbox {
         if (this.#container.running) {
           await this.#container.destroy("its files were not restored");
         }
+        const settings =
+          this.#usesSettings() || this.#profile.selected ? await this.#loadSettings() : undefined;
         const owner = await this.#loadOwner();
+        if (settings) {
+          this.#profile.select(settings.profile);
+        }
         const allowedDomains = await this.#loadAllowedDomains();
-        const egressProps: EgressProps =
-          allowedDomains !== undefined
-            ? { owner, agentId: this.#agentId, target: "sandbox", allowedDomains }
-            : { owner, agentId: this.#agentId, target: "sandbox" };
-        // Intercept all HTTP/HTTPS through stateless Egress for logging, GitHub auth injection, and optional allowlist enforcement.
-        const egress = this.#egress({ props: egressProps });
-        await this.#container.interceptAllOutboundHttp(egress);
-        await this.#container.interceptOutboundHttps("*", egress);
+        this.#routingEnabled ||= settings !== undefined && settings.route !== "off";
+        await this.#intercept(owner, allowedDomains, this.#routingEnabled);
         const enableInternet = allowedDomains === undefined;
         if (epoch !== this.#epoch) {
           return;
@@ -918,10 +1006,11 @@ export class Sandbox {
         if (image === undefined) {
           throw new Error("Sandbox container image is not bound");
         }
+        const route = this.#routingEnabled ? "desktop --route-on && " : "";
         const entrypoint = [
           "sh",
           "-c",
-          `cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; exec sleep infinity`,
+          `${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; exec sleep infinity`,
         ];
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
@@ -949,7 +1038,12 @@ export class Sandbox {
           }
         };
         let restoredFromSnapshot = false;
-        if (saved?.containerSnapshotId !== undefined && saved.image === image && !moves) {
+        if (
+          saved?.containerSnapshotId !== undefined &&
+          saved.image === image &&
+          !moves &&
+          !this.#profile.selected
+        ) {
           restoredFromSnapshot = await startFrom(saved.containerSnapshotId, async () => {
             const probe = await this.#container.exec(["sh", "-c", `test -d ${SANDBOX_CWD}`]);
             return probe.exitCode;
@@ -993,6 +1087,12 @@ export class Sandbox {
             await this.#restoreWorkspace({ r2Key: saved.r2Key, savedAt: saved.savedAt });
           }
         }
+        try {
+          await this.#profile.restore();
+        } catch (error) {
+          await this.#container.destroy("its Chrome profile could not be restored");
+          throw error;
+        }
         this.#restoring.set(false);
         await this.#restored(undefined);
         if (this.#project.get() !== undefined) {
@@ -1002,8 +1102,10 @@ export class Sandbox {
         if (hasLostWork) {
           this.#tellAgent(replacedNotice(saved, restoredFromSnapshot));
         }
-        await this.#launch(setups !== undefined);
-        if (setups !== undefined) {
+        // A profile's sign-ins are the owner's, so the machine that has one is for its agent alone.
+        const isKeeping = setups !== undefined && !this.#profile.selected;
+        await this.#launch(isKeeping);
+        if (isKeeping) {
           void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
         void this.#loadKb().catch(() => {});
@@ -1028,6 +1130,11 @@ export class Sandbox {
       await this.#launch();
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+    this.noteActivity();
+  }
+
+  noteActivity(): void {
+    this.#profile.active(INACTIVITY_TIMEOUT_MS);
   }
 
   /** Starts the machine ahead of the agent's first command, as its project may take a while to set up. */
@@ -1088,6 +1195,7 @@ export class Sandbox {
   async ready(): Promise<void> {
     if (this.#isPrepared && this.#container.running && !this.#restoring.get()) {
       await this.#refreshSecrets();
+      this.noteActivity();
       return;
     }
     this.#waiting++;

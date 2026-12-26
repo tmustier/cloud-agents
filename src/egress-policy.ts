@@ -15,7 +15,32 @@ export type EgressLogEntry = {
   allowed: boolean;
   credential?: string;
   durationMs: number;
+  bytes?: number;
 };
+
+export function connectEntry(
+  owner: string,
+  agentId: string,
+  host: string,
+  port: number,
+  ts: number,
+  status: number,
+  bytes: number,
+): EgressLogEntry {
+  return {
+    owner,
+    agentId,
+    ts,
+    method: "CONNECT",
+    scheme: "tcp",
+    host,
+    path: `:${port}`,
+    status,
+    allowed: status === 200,
+    durationMs: Date.now() - ts,
+    bytes,
+  };
+}
 
 /**
  * Whether a browser sent the request, for a page it shows. Browsers add `sec-fetch-site` to HTTPS requests and
@@ -29,33 +54,12 @@ export function isFromBrowser(headers: Headers): boolean {
 /** What a sandbox sends in place of the owner's Cloudflare login, which only Egress holds. */
 export const CLOUDFLARE_PLACEHOLDER = "Bearer set-by-cloud-agents";
 
-const NAMED_WORKER =
-  /\/workers\/(?:scripts|services|dispatch\/namespaces\/[^/]+\/scripts)\/([^/]+)/;
-
-/**
- * Whether Egress should put the owner's Cloudflare login on a request. Uploads carry their own short-lived tokens,
- * so only the placeholder is replaced. A sandbox may read anything the login can. It may not change a Worker other
- * than a test copy of this one, since the live one is released by moving its branch. Changes that name no Worker,
- * such as to container applications, are limited only by what the login itself permits.
- */
-export function wantsCloudflareLogin(request: Request): boolean {
-  const url = new URL(request.url);
-  if (
-    url.protocol !== "https:" ||
-    url.hostname !== "api.cloudflare.com" ||
-    request.headers.get("authorization") !== CLOUDFLARE_PLACEHOLDER ||
-    isFromBrowser(request.headers)
-  ) {
-    return false;
-  }
-  if (request.method === "GET" || request.method === "HEAD") {
-    return true;
-  }
-  if (url.pathname.includes("/workers/domains") || url.pathname.includes("/workers/routes")) {
-    return false;
-  }
-  const worker = NAMED_WORKER.exec(url.pathname)?.[1];
-  return worker === undefined || worker.startsWith("cloud-agents-test-");
+export function hasCloudflarePlaceholder(request: Request): boolean {
+  return (
+    new URL(request.url).origin === "https://api.cloudflare.com" &&
+    request.headers.get("authorization") === CLOUDFLARE_PLACEHOLDER &&
+    !isFromBrowser(request.headers)
+  );
 }
 
 const VALID_DOMAIN_PATTERN =
@@ -119,6 +123,19 @@ export function isDomainAllowed(
     }
   }
   return false;
+}
+
+export function sandboxDomainAllowed(
+  host: string,
+  allowedDomains: ReadonlyArray<string> | undefined,
+  deployment: Pick<Env, "CLOUD_AGENTS_DOMAIN" | "ACCESS_TEAM_DOMAIN">,
+): boolean {
+  const normalized = host.toLowerCase().replace(/\.+$/, "");
+  return (
+    ![deployment.CLOUD_AGENTS_DOMAIN, deployment.ACCESS_TEAM_DOMAIN].some(
+      (domain) => domain && normalized === domain.trim().toLowerCase().replace(/\.+$/, ""),
+    ) && isDomainAllowed(host, allowedDomains)
+  );
 }
 
 /**

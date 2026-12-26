@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { CLOUDFLARE_PLACEHOLDER, wantsCloudflareLogin } from "../src/egress-policy";
+import { CLOUDFLARE_PLACEHOLDER, hasCloudflarePlaceholder } from "../src/egress-policy";
 import { parseTestCopy } from "../src/test-copy";
 
 function ask(url: string, method: string, headers: Record<string, string> = {}): boolean {
-  return wantsCloudflareLogin(
+  return hasCloudflarePlaceholder(
     new Request(url, { method, headers: { authorization: CLOUDFLARE_PLACEHOLDER, ...headers } }),
   );
 }
@@ -21,23 +21,10 @@ describe("test copies", () => {
     expect(parseTestCopy("cloud-agents-test-list", "t")).toBeUndefined();
   });
 
-  it("puts the Cloudflare login only where the sandbox left the placeholder, and only for test copies", () => {
+  it("recognizes the placeholder only on non-browser requests to Cloudflare", () => {
     const scripts = "https://api.cloudflare.com/client/v4/accounts/a/workers/scripts";
     expect(ask(`${scripts}/cloud-agents-test-list`, "PUT")).toBe(true);
     expect(ask(`${scripts}/cloud-agents-test-list/secrets`, "PUT")).toBe(true);
-    expect(ask(`${scripts}/cloud-agents`, "GET")).toBe(true);
-    expect(ask(`${scripts}/cloud-agents`, "PUT")).toBe(false);
-    expect(ask(`${scripts}/cloud-agents/secrets`, "PUT")).toBe(false);
-    expect(ask(`${scripts}/kb-mcp`, "DELETE")).toBe(false);
-    expect(
-      ask("https://api.cloudflare.com/client/v4/accounts/a/workers/services/cloud-agents", "PATCH"),
-    ).toBe(false);
-    expect(ask("https://api.cloudflare.com/client/v4/accounts/a/workers/domains", "PUT")).toBe(
-      false,
-    );
-    expect(
-      ask("https://api.cloudflare.com/client/v4/accounts/a/containers/applications", "POST"),
-    ).toBe(true);
     expect(
       ask(`${scripts}/cloud-agents-test-list`, "PUT", { authorization: "Bearer upload-jwt" }),
     ).toBe(false);

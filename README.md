@@ -138,6 +138,44 @@ cloud-agents start --allow-domain github.com --allow-domain api.github.com --wai
 cloud-agents egress                               # inspect allowed/blocked sandbox egress
 ```
 
+### A sandbox browsing from home
+
+`--share-network` is an opt-in on the existing paired runner. Unlike `--target runner:mac`, this keeps commands and Chrome in Linux. Only share a computer you trust. The runner can see ordinary routed HTTP requests, including cookies. For Desktop Chrome HTTPS it sees the destination and encrypted bytes, not the page or cookies.
+
+```sh
+cloud-agents runner start mac --share-network
+cloud-agents start --network on "Look up train times"
+cloud-agents network <agent>          # current setting and available sharing runners
+cloud-agents network <agent> mac      # require this runner; fail if unavailable
+cloud-agents network <agent> off
+```
+
+Routing starts off. `on` uses an available sharing runner, otherwise the cloud. `GET /agents/:id/network` reads it; `PUT` takes `{"route":"on"}` with `on`, `off` or a runner ID. The agent can change it with `network_route`, so this is not an owner-enforced firewall. The sandbox allowlist still applies. The runner checks DNS and connects only to a checked public IP.
+
+With routing off, Desktop Chrome starts and browses without a local proxy. Turning routing on or off briefly closes Chrome and reopens it with the same profile and last session. Tabs reload; unsaved input and downloads may be lost. The desktop stays open. Changing between routed settings closes connections without restarting Chrome. Reapplying a settled setting leaves them open.
+
+When routed, Desktop Chrome speaks HTTPS directly to sites through a CONNECT tunnel. Restart an old runner with the updated CLI and `--share-network` (look for `network,connect` in `cloud-agents runners`) and start a fresh sandbox. Only CONNECTs through a sharing runner are restricted to ports 80 and 443. With routing off or `on` without a tunnel-capable runner, Chrome uses the ordinary sandbox ports. A required runner that is unavailable returns 503. If the local proxy stops, HTTPS fails rather than switching to a direct connection. Opening Desktop again restarts the proxy. `cloud-agents egress <agent>` reports CONNECT hosts, ports and total encrypted bytes when connections close. A CONNECT 200 means the socket opened, not that the site returned 200. The allowlist checks the CONNECT destination, not paths or other requests inside the encrypted connection.
+
+Plain HTTP and tools such as curl and git keep the request-by-request relay. It streams both ways and sends redirects back for a fresh check. Outside the tunnel, WebSocket upgrades and requests with platform-injected credentials go directly in best-effort mode and fail in required mode. This isn't a VPN for other protocols or sandbox loopback. See the [manual check and trial results](docs/overnight/homenet/README.md).
+
+### Saved Chrome sign-ins
+
+```sh
+cloud-agents profiles create Travel
+cloud-agents profiles
+cloud-agents start --profile Travel "Open the site and let me sign in on Desktop"
+cloud-agents stop-sandbox <agent>    # close Chrome and save before another sandbox uses it
+cloud-agents profile <agent> Travel  # choose for an existing stopped sandbox
+cloud-agents profile <agent> --none
+cloud-agents profiles delete Travel
+```
+
+Only the owner chooses a profile. **Anything running in that sandbox can use those accounts.** Names use 3–32 letters, digits or hyphens and match without regard to case. Profiles save cookies, saved logins, local storage and IndexedDB, not open tabs. Control encrypts them with AES-GCM before writing to R2, separately from workspace backups. Each save authenticates the owner and profile ID. The sandbox receives only the selected profile, never the encryption key. With a profile selected the sandbox uses the workspace archive instead of a whole-machine snapshot, so installations outside the workspace don't survive a restart.
+
+Every sandbox is denied HTTP(S) and browser CONNECT requests to this deployment's page (`CLOUD_AGENTS_DOMAIN`) and Access team domain (`ACCESS_TEAM_DOMAIN`), even with no profile, routing off or an unrestricted allowlist. This prevents a normal browser sign-in to the service that controls it. The sandbox's profile packer also removes Access cookies from Chrome's cookie store. Control encrypts the supplied archive without inspecting its contents: it cannot guarantee removal of data manually imported or hidden by a modified packer.
+
+A sandbox loads the profile on startup, before Chrome can open. Saves run every two minutes while active, at `checkpoint-sandbox` and on explicit stop. A profile save failure returns a warning without blocking the workspace backup. Chrome can buffer writes and abrupt termination may lose recent changes. No live synchronization: last save wins. Deleting a profile erases its saved data and prevents further saves, but cannot revoke sessions already loaded in running sandboxes. Stop those first. The token API exposes `GET`/`POST /profiles` (`{"name":"Travel"}`), `DELETE /profiles/Travel`, `GET`/`PUT /agents/:id/profile` (`{"profile":"Travel"}` or `{"profile":null}` for no profile), and `profile` and `network` on `POST /agents`.
+
 ## Scheduled jobs
 
 A job runs a command on a schedule in a container of its own (`src/job.ts`, image in `container-jobs/`). No agent is involved, though a script may call a model through Pi, which the image has. Use one for work that is a script, and an agent for work that needs judgement.
@@ -219,6 +257,10 @@ The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.jso
 
 The Worker serves a page for phones and browsers (`web/`): every agent, its live chat, sending with files and pictures, choosing the model and thinking level, stopping, starting, renaming, compacting, archiving, approving, and changed files with comments on their lines. It needs neither Pi nor a Mac that is awake. The list puts what needs you first, then pinned agents and those at work, then one group for each repository.
 
+⌘K (Ctrl+K elsewhere), or the search above the list, finds agents by name, by task and by what was said in them, and runs actions: ⌥⏎ starts an agent, ⌃⌥↑ and ⌃⌥↓ go through the list, ⇧⌘E archives. While a message is being written, or in another field or dialog, only ⌘K acts. Each owner has an index in a Durable Object of its own (`src/said.ts`, `searchNameForOwner`), so it can never fill the storage of `Control`: messages and answers, without tool output, added when a run ends. It can be made again from the transcripts. An agent that has not run since this was added joins the index when it is next opened or `cloud-agents status <id>` reads it.
+
+Usage shows tokens and cost by day, model and agent, from what each agent reports to `Control` (`src/usage.ts`), beginning when this was first deployed. Costs are at list price. The model picker shows what is left of a Claude subscription, from headers that Anthropic sends with each answer but does not document; it shows nothing when they are missing.
+
 Buttons above the message box offer the likely replies, **Ship** and **Review**. Yes and No are sent at once; any other reply goes into the message box first, as a model wrote it. Ship asks the agent to follow `.agents/ship.md` in the repository, or without one to open a pull request and watch its checks.
 
 `node scripts/preview-page.mjs [port]` builds the page and serves it with invented agents, without Docker or Cloudflare.
@@ -282,9 +324,34 @@ npm run deploy                                  # scripts/deploy.sh
 printf '%s' "$TOKEN" | npx wrangler secret put API_TOKEN --name cloud-agents
 ```
 
+To enable saved Chrome profiles, set a unique secret **once** for the live Worker. Without it profiles are disabled. Replacing or losing the key makes saved profiles unreadable. Never give it to a test copy; `scripts/test-copy.sh` generates a separate key for each copy.
+
+```sh
+openssl rand -hex 32 | npx wrangler secret put PROFILE_KEY --name cloud-agents
+```
+
 To get an email when an agent runs out of memory, or when the Worker itself answers with an error or crashes, run `scripts/alerts.sh <email>...` once. It creates or updates two Cloudflare monitors on the Worker's logs, using `cf`'s sign-in. They repeat hourly while the trouble lasts, and need neither the Worker nor an agent to be working.
 
 Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and deployed with the Cloudflare CLI (`cf`). Set `CLOUD_AGENTS_WORKER` to deploy an isolated test copy without touching production. From a checkout, a production deploy refuses to run if commits from `origin/main` are missing; set `ALLOW_OUTDATED_DEPLOY=1` to roll back on purpose. Workers Builds releases only commits that are on `main`. `cf` keeps its own sign-in; `scripts/deploy.sh` passes it Wrangler's sign-in instead, so both tools use the same account. The config pins the account ID, so a deploy elsewhere fails. Durable Objects are reached through typed `exports` from `cloudflare:workers`, not bindings.
+
+### Test copies
+
+Run `scripts/test-copy.sh <name>` to deploy `cloud-agents-test-<name>` and `scripts/test-copy.sh <name> --delete` to remove it and its containers. Only `cloud-agents` binds the live buckets and site visits database. Every other deployment (including `npm run test:e2e`) shares two **test-only** buckets. Copies can read and change each other's data. Don't put private data there. The test knowledge base starts empty and `site_visits` is unavailable.
+
+In a cloud agent, `Egress` only replaces `Bearer set-by-cloud-agents` on non-browser HTTPS requests to the Cloudflare API. It permits reads within the `cloudflare-deploy` token's scope, including reads of production Worker settings and logs. It checks uploads and settings before attaching the token. Copies can use text, JSON, secrets, static assets, their own Durable Objects and containers, and the test buckets. Use the regular script deploy, not rollback to an old version. Delete pre-isolation copies before switching over: changing the deploy policy does not revoke bindings on versions already deployed.
+
+The login is shared, not per agent: a sandbox can change or delete **any** test copy and run code in it. The registry login is pull-only for the whole account. Copies reuse digest-pinned sandbox and jobs images; if a new image is needed, build it from a trusted checkout. The sandbox can't push, delete images, edit existing container applications, or set up custom domains, routes, schedules or tail consumers.
+
+The buckets are already provisioned. For a new account, run once from a signed-in checkout with the account ID from `.env`; the sandbox deploy token does not need bucket administration. Objects expire after one day (agent default, not requested).
+
+```sh
+set -a; . ./.env; set +a
+for bucket in cloud-agents-test-files cloud-agents-test-kb; do
+  npx wrangler r2 bucket create "$bucket"
+  # agent-default (not a user rule): 2026-12-26
+  npx wrangler r2 bucket lifecycle add "$bucket" expire-test-data '' --expire-days 1 --force
+done
+```
 
 ### Releasing while agents work
 

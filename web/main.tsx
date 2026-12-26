@@ -11,6 +11,8 @@ import { useApprovals } from "./approvals.tsx";
 import { Chat } from "./chat.tsx";
 import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
+import { Palette } from "./palette.tsx";
+import { Usage } from "./usage.tsx";
 
 function Page() {
   const route = useRoute();
@@ -20,10 +22,11 @@ function Page() {
   useSignInAgain(problem?.signedOut === true);
   const name = agents?.find((agent) => agent.id === route.id)?.name;
   useEffect(() => {
-    document.title = name ?? "Agents";
-  }, [name]);
+    document.title = name ?? (route.usage ? "Usage" : "Agents");
+  }, [name, route.usage]);
   return (
-    <main data-inside={route.id !== undefined || route.fresh ? "" : undefined}>
+    <main data-inside={route.id !== undefined || route.fresh || route.usage ? "" : undefined}>
+      <Palette agents={agents ?? []} selected={route.id} />
       <AgentList agents={agents} approvals={approvals} problem={problem} selected={route.id} />
       {route.id !== undefined ? (
         <Chat
@@ -37,6 +40,8 @@ function Page() {
           portal={route.portal}
           refresh={refresh}
         />
+      ) : route.usage ? (
+        <Usage agents={agents ?? []} />
       ) : (
         <NewAgent key={String(route.fresh)} models={models} onStarted={refresh} />
       )}

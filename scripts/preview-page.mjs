@@ -299,7 +299,66 @@ const MODELS = {
   })),
 };
 
+const DAY_MS = 86_400_000;
+const LIMITS = {
+  at: Date.now() - 4 * 60_000,
+  windows: [{ hours: 168, used: 0.31, resetsAt: Date.now() + 3 * DAY_MS }],
+};
+const used = (cost) => ({
+  input: Math.round(cost * 9e3),
+  output: Math.round(cost * 2e4),
+  cacheRead: Math.round(cost * 1.6e6),
+  cacheWrite: Math.round(cost * 9e4),
+  cost,
+});
+
+function usageReport(count) {
+  const days = Array.from({ length: count }, (_, back) =>
+    new Date(Date.now() - (count - 1 - back) * DAY_MS).toISOString().slice(0, 10),
+  );
+  const rows = [];
+  for (const [index, day] of days.entries()) {
+    for (const [place, { id, model }] of agents.entries()) {
+      if ((index * 7 + place * 5) % 4 !== 0) {
+        rows.push({ day, agentId: id, model, ...used(((index * 13 + place * 29) % 40) / 10) });
+      }
+    }
+  }
+  return { since: Date.now() - 40 * DAY_MS, days, rows };
+}
+
+function search(query) {
+  const word = query.toLowerCase();
+  return [...chats].flatMap(([agentId, entries]) => {
+    for (const { id, role, at, parts } of entries.toReversed()) {
+      const part = parts.findIndex(({ text }) => text?.toLowerCase().includes(word));
+      if (word !== "" && part !== -1 && role !== "tool") {
+        const { text } = parts[part];
+        const from = text.toLowerCase().indexOf(word);
+        const to = from + word.length;
+        const row = role === "assistant" ? `${id}-${part}` : `${id}`;
+        return [
+          {
+            agentId,
+            row,
+            at,
+            excerpt: [text.slice(0, from), text.slice(from, to), text.slice(to)],
+          },
+        ];
+      }
+    }
+    return [];
+  });
+}
+
 const READS = {
+  usage: (one) => ({
+    models: [{ model: one.model, requests: 212, ...used(38.9) }],
+    tools: [
+      { name: "bash", calls: 143, characters: 912_000 },
+      { name: "read", calls: 61, characters: 640_000 },
+    ],
+  }),
   changes: (one) => (one.repo === undefined ? { state: "none" } : CHANGES),
   files: () => ["README.md", "src/alerts.ts", "src/alerts.test.ts"],
   entries: () => ({ entries: [] }),
@@ -334,10 +393,19 @@ function stream(one, response) {
   response.write(`data: ${JSON.stringify(event)}\n\n`);
 }
 
-function answer(method, path, body) {
+function answer(method, path, body, query) {
   const [kind, id, action] = path.split("/").filter(Boolean);
   if (kind === "models") {
     return MODELS;
+  }
+  if (kind === "limits") {
+    return LIMITS;
+  }
+  if (kind === "usage-report") {
+    return usageReport(Number(query.get("days")));
+  }
+  if (kind === "search") {
+    return search(query.get("q") ?? "");
   }
   if (kind === "repositories") {
     return [APP, SITE].map((repo) => ({ repo, private: false }));
@@ -386,7 +454,7 @@ async function bodyOf(request) {
 }
 
 createServer(async (request, response) => {
-  const { pathname } = new URL(request.url ?? "/", "http://preview");
+  const { pathname, searchParams } = new URL(request.url ?? "/", "http://preview");
   if (pathname.startsWith("/api/")) {
     const path = pathname.slice("/api".length);
     const followed = /^\/agents\/([\w-]+)\/stream$/.exec(path)?.[1];
@@ -395,7 +463,7 @@ createServer(async (request, response) => {
       stream(one, response);
       return;
     }
-    const found = answer(request.method, path, await bodyOf(request));
+    const found = answer(request.method, path, await bodyOf(request), searchParams);
     response.writeHead(found === undefined ? 404 : 200, { "content-type": "application/json" });
     const missing = { error: `The preview has no answer to ${request.method} ${path}` };
     response.end(JSON.stringify(found ?? missing));

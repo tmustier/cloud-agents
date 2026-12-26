@@ -3,6 +3,9 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentChanges } from "../src/changes.ts";
 import type { AgentRecord, ModelOption, RepositoryOption } from "../src/protocol.ts";
 import type { SecretSummary } from "../src/secrets.ts";
+import type { ClaudeLimits } from "../src/claude-limits.ts";
+import type { Found } from "../src/said.ts";
+import type { AgentUsage, UsageReport } from "../src/usage.ts";
 import type { TimelineEntry, TimelineFile, TimelinePage } from "../src/timeline.ts";
 
 /** Cloudflare Access wants the person to sign in again. */
@@ -104,6 +107,11 @@ export const api = {
   decide: ({ key, agentId, taskId }: Approval, allow: boolean) =>
     change(`/approvals/${key}`, { allow, agentId, taskId }),
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
+  usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
+  usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
+  /** Null until a model has answered on a Claude subscription. */
+  limits: () => read<ClaudeLimits | null>("/limits"),
+  search: (text: string) => read<Array<Found>>(`/search?q=${encodeURIComponent(text)}`),
   /** `requestId` makes a retry after a lost answer start the same agent. */
   start: (of: {
     task: string;

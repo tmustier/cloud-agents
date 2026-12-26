@@ -5,6 +5,8 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { ChromeProfile } from "../src/chrome-profile";
+import type { NetworkRoute } from "../src/runner-protocol";
 import { Sandbox } from "../src/sandbox";
 import type { Project } from "../src/project";
 import type { ProjectSnapshot } from "../src/project-snapshots";
@@ -35,11 +37,29 @@ class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
 }
 
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
-function setUp({ loadOwner = async () => "ada", reuses = true } = {}) {
+function setUp({
+  withProfile = false,
+  route = "off",
+  reuses = true,
+  loadOwner = async () => "ada",
+}: {
+  withProfile?: boolean;
+  route?: NetworkRoute;
+  reuses?: boolean;
+  loadOwner?: () => Promise<string>;
+} = {}) {
+  const chosen = withProfile ? { name: "Work", id: "profile-id" } : undefined;
+  let active: ChromeProfile | undefined;
   const r2 = new Map<string, string>();
   const state = {
     files: "",
     running: false,
+    profileSaves: 0,
+    profileDeleted: false,
+    unavailableSettings: false,
+    routingOff: new Array<boolean | undefined>(),
+    uploadFails: false,
+    snapshots: 0,
     unsaved: false,
     restoring: false,
     record: undefined as WorkspaceSnapshotRecord | undefined,
@@ -52,7 +72,7 @@ function setUp({ loadOwner = async () => "ada", reuses = true } = {}) {
     kept: undefined as ProjectSnapshot | undefined,
     /** What each machine started from, and whether snapshots work here. */
     starts: new Array<string>(),
-    snapshots: false,
+    takesSnapshots: false,
     generation: 0,
     reuses,
     /** Whether the machine still waits when it is let go. */
@@ -72,6 +92,7 @@ function setUp({ loadOwner = async () => "ada", reuses = true } = {}) {
     secrets: "",
     cloneProblem: "",
     checkedOut: new Array<boolean>(),
+    entrypoint: "",
   };
   const run = async (command: string, stdin: ReadableStream | undefined) => {
     if (command.includes("codes=")) {
@@ -108,7 +129,12 @@ function setUp({ loadOwner = async () => "ada", reuses = true } = {}) {
     get running() {
       return state.running;
     },
-    start: (options: { image?: string; containerSnapshot?: { id: string } }) => {
+    start: (options: {
+      entrypoint: Array<string>;
+      image?: string;
+      containerSnapshot?: { id: string };
+    }) => {
+      state.entrypoint = options.entrypoint.join(" ");
       state.starts.push(options.containerSnapshot?.id ?? options.image ?? "");
       state.running = true;
       state.files = "";
@@ -120,7 +146,8 @@ function setUp({ loadOwner = async () => "ada", reuses = true } = {}) {
     interceptOutboundHttps: async () => {},
     setInactivityTimeout: async () => {},
     snapshotContainer: async () => {
-      if (!state.snapshots) {
+      state.snapshots++;
+      if (!state.takesSnapshots) {
         throw new Error("no snapshots here");
       }
       await state.whileSnapshotting();
@@ -140,8 +167,11 @@ function setUp({ loadOwner = async () => "ada", reuses = true } = {}) {
         (state.packFails && command.includes("codes=")) ||
         (state.environmentFails && command.includes(LOADS)) ||
         (state.unpackFails && command.includes("tar -x -C /workspace"));
-      const text =
-        args[0] === "cat" ? state.files : await run(command, options?.stdin ?? undefined);
+      const text = args.includes("save")
+        ? "5"
+        : args[0] === "cat"
+          ? state.files
+          : await run(command, options?.stdin ?? undefined);
       const exitCode = isFailing ? 1 : 0;
       return {
         stdout: new Blob([text]).stream(),
@@ -167,10 +197,35 @@ function setUp({ loadOwner = async () => "ada", reuses = true } = {}) {
   };
   const sandbox = new Sandbox({
     container: fake<Container>(container),
+    profile: {
+      selected: () => active,
+      load: async () => (state.profileDeleted ? undefined : null),
+      select: (profile) => {
+        active = profile;
+      },
+      save: async (_profile, body) => {
+        await body.cancel();
+        if (state.uploadFails) {
+          throw new Error("Upload rejected");
+        }
+        state.profileSaves++;
+        return true;
+      },
+    },
     id: "id",
     agentId: "agent",
+    usesSettings: () => withProfile || route !== "off",
+    loadSettings: async () => {
+      if (state.unavailableSettings) {
+        throw new Error("Cannot read settings");
+      }
+      return { route, profile: chosen };
+    },
     loadOwner,
-    egress: () => fake<Fetcher>({}),
+    egress: ({ props }) => {
+      state.routingOff.push(props.routingOff);
+      return fake<Fetcher>({});
+    },
     kb: fake<R2Bucket>({ get: async () => null }),
     files: fake<R2Bucket>(files),
     loadWorkspace: async () => state.record,
@@ -221,6 +276,114 @@ describe("workspace backups", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("saves a selected profile periodically, on checkpoint and on stop, never in a container snapshot", async () => {
+    const { sandbox, state } = setUp({ withProfile: true });
+    expect(sandbox.canChooseProfile).toBe(true);
+    await sandbox.ready();
+    expect(sandbox.canChooseProfile).toBe(false);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(state.profileSaves).toBe(1);
+    await sandbox.checkpoint();
+    expect(state.profileSaves).toBe(2);
+    await sandbox.stop();
+    expect(state.profileSaves).toBe(3);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(state.profileSaves).toBe(3);
+    expect(state.snapshots).toBe(0);
+    expect(sandbox.canChooseProfile).toBe(true);
+  });
+
+  it("starts without consulting Control for settings a sandbox never selected", async () => {
+    const { sandbox, state } = setUp();
+    state.unavailableSettings = true;
+    await sandbox.ready();
+    expect(state.running).toBe(true);
+    expect(state.routingOff).toEqual([true]);
+  });
+
+  it("does not start without registered settings and applies both on retry", async () => {
+    const { sandbox, state } = setUp({ withProfile: true, route: "runner:home" });
+    state.unavailableSettings = true;
+    await expect(sandbox.ready()).rejects.toThrow("Cannot read settings");
+    expect(state.running).toBe(false);
+    expect(state.routingOff).toEqual([]);
+    state.unavailableSettings = false;
+    await sandbox.ready();
+    expect(state.routingOff).toEqual([false]);
+    expect(state.entrypoint).toContain("desktop --route-on &&");
+    await sandbox.stop();
+    expect(state.profileSaves).toBe(1);
+    expect(state.snapshots).toBe(0);
+  });
+
+  it("leaves off-started sandboxes independent of route lookups until both handlers are rebound", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    expect(state.routingOff).toEqual([true]);
+    expect(state.entrypoint).not.toContain("desktop");
+    await sandbox.enableRouting();
+    await sandbox.resetBrowserConnections("on");
+    await sandbox.enableRouting();
+    await sandbox.resetBrowserConnections("runner:home");
+    await sandbox.resetBrowserConnections("off");
+    expect(state.routingOff).toEqual([true, false, true]);
+    expect(state.commands.filter((command) => command.includes("exec desktop"))).toEqual([
+      expect.stringContaining("desktop --route-on"),
+      expect.stringContaining("desktop --route-on"),
+      expect.stringContaining("desktop --route-off"),
+    ]);
+  });
+
+  it("returns a profile warning alongside a successful workspace checkpoint and keeps running", async () => {
+    const { sandbox, state, r2 } = setUp({ withProfile: true });
+    await sandbox.ready();
+    state.files = "keep this";
+    state.uploadFails = true;
+    const { workspace, warning } = await sandbox.checkpoint();
+    expect(warning).toContain("Upload rejected");
+    expect(state.notices).toContain(warning);
+    expect(workspace?.r2Key).toBe(FIRST);
+    expect(r2.get(FIRST)).toBe("keep this");
+    expect(state.running).toBe(true);
+    expect(state.snapshots).toBe(0);
+    state.uploadFails = false;
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(state.profileSaves).toBe(1);
+  });
+
+  it("reports profile upload errors but still backs up the workspace and stops", async () => {
+    const { sandbox, state, r2 } = setUp({ withProfile: true });
+    await sandbox.ready();
+    state.files = "keep this";
+    state.uploadFails = true;
+    const warning = await sandbox.stop();
+    expect(warning).toContain("Upload rejected");
+    expect(state.notices).toContain(warning);
+    expect(state.running).toBe(false);
+    expect(state.snapshots).toBe(0);
+    expect(r2.get(FIRST)).toBe("keep this");
+  });
+
+  it("renews the profile timer on prepared sandbox activity but not on backups alone", async () => {
+    const { sandbox, state } = setUp({ withProfile: true });
+    await sandbox.ready();
+    await vi.advanceTimersByTimeAsync(28 * 60_000);
+    await sandbox.ready();
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(state.profileSaves).toBe(16);
+    await vi.advanceTimersByTimeAsync(32 * 60_000);
+    expect(state.profileSaves).toBe(29);
+  });
+
+  it("drops a deleted selection rather than saving an empty replacement or suppressing future snapshots", async () => {
+    const { sandbox, state } = setUp({ withProfile: true });
+    state.profileDeleted = true;
+    await sandbox.ready();
+    await sandbox.stop();
+    expect(state.profileSaves).toBe(0);
+    expect(state.snapshots).toBe(1);
   });
 
   it("keeps the backup before the latest, and can go back to it", async () => {
@@ -304,7 +467,7 @@ describe("workspace backups", () => {
 
   it("saves files while a portal is in use, and the machine once it is quiet", async () => {
     const { sandbox, state, r2 } = setUp();
-    state.snapshots = true;
+    state.takesSnapshots = true;
     await sandbox.ready();
     await sandbox.saveWorkspace();
     state.files = "one";
@@ -539,9 +702,9 @@ const hasGoneOn = async (state: { commands: Array<string> }) => {
   await scheduler.wait(20);
 };
 
-function setUpProject(reuses = true) {
-  const { sandbox, state, r2 } = setUp({ reuses });
-  Object.assign(state, { project: PROJECT, snapshots: true });
+function setUpProject(reuses = true, withProfile = false) {
+  const { sandbox, state, r2 } = setUp({ reuses, withProfile });
+  Object.assign(state, { project: PROJECT, takesSnapshots: true });
   return { sandbox, state, r2 };
 }
 
@@ -624,6 +787,16 @@ describe("starting from an earlier setup", () => {
     await sandbox.prepare();
     await hasGoneOn(state);
     expect(state.kept).toBeUndefined();
+  });
+
+  it("keeps no machine that has the owner's Chrome profile, though it may start from one without", async () => {
+    const { sandbox, state } = setUpProject(true, true);
+    Object.assign(state, { setUp: "def\n", kept: KEPT });
+    await sandbox.prepare();
+    await scheduler.wait(20);
+    expect(state.starts).toEqual(["earlier"]);
+    expect([state.snapshots, released(state)]).toEqual([0, false]);
+    expect(state.kept).toBe(KEPT);
   });
 
   it("keeps nothing when the machine had stopped waiting", async () => {

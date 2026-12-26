@@ -51,6 +51,13 @@ export function controlNameForOwner(owner: string, defaultOwner: string): string
 }
 
 /**
+ * The `Directory` object that holds only the search index of `owner`. It can be made again from the transcripts, so it is
+ * kept apart from `Control`, whose storage it can then never fill. It has no class of its own because Cloudflare refuses
+ * to deploy an earlier release that lacks a class with objects, so there would be no going back.
+ */
+export const searchNameForOwner = (owner: string): string => `search:${owner}`;
+
+/**
  * Recovers the owner id from a Control Durable Object's `ctx.id.name`.
  */
 export function controlOwnerFromName(doName: string | undefined, defaultOwner: string): string {

@@ -3,6 +3,11 @@ import { Egress } from "../src/egress.ts";
 import type { EgressProps } from "../src/egress.ts";
 import { parseSecretUse, secretExports, secretHeaders, secretHosts } from "../src/secrets.ts";
 
+const deployment = {
+  CLOUD_AGENTS_DOMAIN: "agents.test",
+  ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
+};
+
 const secrets = [
   {
     name: "PAY",
@@ -14,6 +19,7 @@ const secrets = [
 ];
 
 const control = vi.hoisted(() => ({
+  forwarding: vi.fn(async () => ({ route: "on", runners: ["home"] })),
   recordEgress: vi.fn<(entry: { credential?: string }) => Promise<void>>(async () => {}),
   agentSecretHosts: vi.fn<(agentId: string) => Promise<Array<string>>>(),
   agentSecretHeaders: vi.fn<(...of: [string, string, string]) => Promise<Array<object>>>(),
@@ -45,18 +51,29 @@ function fake<T>(parts: unknown): T {
 let agents = 0;
 
 /** What reaches the internet when a sandbox sends `request`. */
-async function send(url: string, headers: HeadersInit = {}, props: Partial<EgressProps> = {}) {
+async function send(
+  url: string | Request,
+  headers: HeadersInit = {},
+  props: Partial<EgressProps> = {},
+) {
   const sent = vi.fn<(request: Request) => Promise<Response>>(async () => new Response("answer"));
   vi.stubGlobal("fetch", sent);
   const context = {
-    props: { owner: "ada", agentId: `agent-${agents++}`, target: "sandbox", ...props },
+    props: {
+      owner: "ada",
+      agentId: `agent-${agents++}`,
+      target: "sandbox",
+      ...props,
+    },
     waitUntil: () => {},
   };
   const egress = new Egress(
     fake<ExecutionContext<EgressProps>>(context),
-    fake<Env>({ OWNER: "ada" }),
+    fake<Env>({ OWNER: "ada", ACCOUNT_ID: "a", ...deployment }),
   );
-  const response = await egress.fetch(new Request(url, { headers }));
+  const response = await egress.fetch(
+    typeof url === "string" ? new Request(url, { headers }) : url,
+  );
   return { request: sent.mock.calls[0]?.[0], response };
 }
 
@@ -75,6 +92,45 @@ afterEach(() => {
 });
 
 describe("a sandbox's requests", () => {
+  it("skips forwarding lookups on legacy interception bindings and explicit off bindings", async () => {
+    control.forwarding.mockClear();
+    for (const props of [{}, { routingOff: true }]) {
+      const { request } = await send("https://example.org/", {}, props);
+      expect(request?.url).toBe("https://example.org/");
+    }
+    expect(control.forwarding).not.toHaveBeenCalled();
+  });
+
+  it("refuses the deployment's sign-in hosts before forwarding an ordinary request or CONNECT", async () => {
+    control.forwarding.mockClear();
+    const hosts = Object.values(deployment);
+    for (const host of hosts) {
+      const { request, response } = await send(`https://${host}/`);
+      expect(request).toBeUndefined();
+      expect(response.status).toBe(403);
+    }
+    const reply = vi.fn();
+    vi.stubGlobal(
+      "WebSocketPair",
+      class {
+        0 = {};
+        1 = { accept: vi.fn(), send: reply, close: vi.fn() };
+      },
+    );
+    // Node's Response rejects status 101; Workers return it with the browser WebSocket.
+    vi.stubGlobal("Response", class {});
+    for (const host of hosts) {
+      await send(
+        "http://192.0.2.1/browser-connect",
+        { upgrade: "websocket", "x-browser-connect": `${host}:443` },
+        { routingOff: false },
+      );
+      expect(reply).toHaveBeenLastCalledWith(JSON.stringify({ status: 403 }));
+    }
+    expect(reply).toHaveBeenCalledTimes(hosts.length);
+    expect(control.forwarding).not.toHaveBeenCalled();
+  });
+
   it("get a proxy secret in place of what the tool sent, and the log names it", async () => {
     const { request } = await send("https://api.pay.example/v1/charges", {
       authorization: "Bearer added-by-egress",
@@ -82,6 +138,17 @@ describe("a sandbox's requests", () => {
     expect(request?.headers.get("authorization")).toBe("Bearer pay-value");
     expect(control.recordEgress.mock.calls[0]?.[0]).toMatchObject({ credential: "PAY" });
     expect(JSON.stringify(control.recordEgress.mock.calls)).not.toContain("pay-value");
+  });
+
+  it("never relay proxy secrets through a home runner, even when it is required", async () => {
+    const url = "https://api.pay.example/v1/charges";
+    const bestEffort = await send(url, {}, { routingOff: false });
+    expect(bestEffort.request?.headers.get("authorization")).toBe("Bearer pay-value");
+    control.forwarding.mockResolvedValueOnce({ route: "runner:home", runners: ["home"] });
+    const required = await send(url, {}, { routingOff: false });
+    expect(required.request).toBeUndefined();
+    expect(required.response.status).toBe(503);
+    expect(await required.response.text()).toBe("Platform credentials cannot be routed");
   });
 
   it("get it on the usual port, however that is written", async () => {
@@ -140,6 +207,39 @@ describe("a sandbox's requests", () => {
     expect(request?.headers.get("authorization")).toBe("Bearer cloudflare-deploy-value");
     const other = await send(`${scripts}/cloud-agents-test-a`, { authorization: "Bearer own" });
     expect(other.request?.headers.get("authorization")).toBe("Bearer own");
+  });
+
+  it("check multipart uploads before forwarding them with the deploy login", async () => {
+    const script =
+      "https://api.cloudflare.com/client/v4/accounts/a/workers/scripts/cloud-agents-test-example";
+    const upload = (bucket: string) => {
+      const body = new FormData();
+      body.set(
+        "metadata",
+        JSON.stringify({ bindings: [{ name: "FILES", type: "r2_bucket", bucket_name: bucket }] }),
+      );
+      body.set("index.js", new File(["export default {}"], "index.js"));
+      return send(
+        new Request(script, {
+          method: "PUT",
+          body,
+          headers: { authorization: "Bearer set-by-cloud-agents" },
+        }),
+      );
+    };
+    const denied = await upload("cloud-agents-files");
+    expect(denied.request).toBeUndefined();
+    expect(denied.response.status).toBe(403);
+    expect(await denied.response.text()).toContain("FILES");
+    expect(control.recordEgress.mock.calls[0]?.[0]).toMatchObject({ allowed: false });
+    const accepted = await upload("cloud-agents-test-files");
+    expect(accepted.request?.headers.get("authorization")).toBe("Bearer cloudflare-deploy-value");
+    expect((await accepted.request?.formData())?.get("metadata")).toContain(
+      "cloud-agents-test-files",
+    );
+    expect(control.recordEgress.mock.calls[1]?.[0]).toMatchObject({
+      credential: "cloudflare-deploy",
+    });
   });
 
   it("fail when Control can't say which secrets there are", async () => {

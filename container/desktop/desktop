@@ -1,6 +1,6 @@
 #!/bin/bash
 # Starts whatever of the desktop isn't running: the screen, Chrome and the gateway that shows it to a viewer.
-# Prints the gateway's token. Usage: desktop
+# Prints the gateway's token. Usage: desktop [--route-on|--route-off]
 set -euo pipefail
 
 STATE=/run/desktop
@@ -28,6 +28,36 @@ run() {
   setsid "$@" >"$LOGS/$name.log" 2>&1 </dev/null 9>&- &
 }
 
+chrome_running() {
+  # A container's PID 1 may leave defunct Chrome children in the process table.
+  pgrep -r R,S,D,T,t -x chrome >/dev/null
+}
+
+chrome_stopped() {
+  ! chrome_running
+}
+
+proxy='node /usr/local/sbin/browser-proxy.ts'
+if [[ ${1:-} == --route-on || ${1:-} == --route-off ]]; then
+  if [[ $1 == --route-on ]]; then
+    if [ -e "$STATE/routed" ] && [ ! -e "$STATE/restarting" ]; then
+      pkill -USR2 -fx "$proxy" || test $? = 1
+      exit 0
+    fi
+    touch "$STATE/routed"
+  else
+    rm -f "$STATE/routed"
+    pkill -TERM -fx "$proxy" || true
+  fi
+  if chrome_running; then
+    touch "$STATE/restarting"
+    pkill -TERM -o -r R,S,D,T,t -x chrome
+    started chrome_stopped
+  elif [ ! -e "$STATE/restarting" ]; then
+    exit 0
+  fi
+fi
+
 if ! pgrep -x labwc >/dev/null; then
   # A restored sandbox has the sockets and locks of processes that are gone.
   pkill -x 'waymote-gateway|waymote-streamd|chrome' || true
@@ -37,7 +67,25 @@ if ! pgrep -x labwc >/dev/null; then
   started wlr-randr --output HEADLESS-1 --custom-mode 1280x800
 fi
 
-if ! pgrep -x chrome >/dev/null; then
+proxy_ready() {
+  local response
+  # agent-default (not a user rule): 2026-12-26 — bound each loopback probe to the startup polling interval.
+  response=$(curl -fsS --max-time 0.1 http://127.0.0.1:7421/ready) || response=
+  kill -0 "$proxy_pid" || exit 1
+  [[ "$response" == "browser-proxy:$proxy_pid" ]]
+}
+
+proxy_args=()
+if [ -e "$STATE/routed" ]; then
+  if ! proxy_pid=$(pgrep -fx "$proxy"); then
+    run proxy node /usr/local/sbin/browser-proxy.ts
+    proxy_pid=$!
+  fi
+  started proxy_ready
+  proxy_args+=(--proxy-server=https=127.0.0.1:7421)
+fi
+
+if ! chrome_running; then
   # Chrome opens no debugging port on its default profile.
   profile=$HOME/.config/desktop-chrome
   # The tabs it had when the sandbox stopped, or an empty one the first time.
@@ -55,9 +103,11 @@ if ! pgrep -x chrome >/dev/null; then
   # proxy, so no QUIC.
   run chrome google-chrome-stable --no-sandbox --test-type --no-first-run --no-default-browser-check \
     --password-store=basic --hide-crash-restore-bubble --disable-dev-shm-usage --disable-quic \
+    "${proxy_args[@]}" \
     --ozone-platform=wayland --start-maximized --user-data-dir="$profile" --remote-debugging-port=9222 "$tabs"
 fi
 started curl -fsS http://127.0.0.1:9222/json/version
+rm -f "$STATE/restarting"
 
 if ! pgrep -x waymote-gateway >/dev/null; then
   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$STATE/token"

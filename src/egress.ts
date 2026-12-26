@@ -1,19 +1,26 @@
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
+import { cloudflareRequest } from "./cloudflare-deploy";
 import { connectorById } from "./connectors";
 import {
-  isDomainAllowed,
+  connectEntry,
+  sandboxDomainAllowed,
   isFromBrowser,
   matchDomainPattern,
   sanitizeEgressPath,
-  wantsCloudflareLogin,
+  hasCloudflarePlaceholder,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
+import { selectTunnel } from "./runner-network";
+import { logEgress } from "./egress-log";
+import { connectDestination, runnerDoName } from "./runner-protocol";
+import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 
 export type EgressProps = {
   readonly owner: string;
   readonly agentId?: string;
+  readonly routingOff?: boolean;
   readonly target?: string;
   readonly allowedDomains?: ReadonlyArray<string>;
 };
@@ -33,6 +40,17 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const target = this.ctx.props.target ?? "sandbox";
+    if (
+      target === "sandbox" &&
+      url.href === "http://192.0.2.1/browser-connect" &&
+      request.headers.get("upgrade")?.toLowerCase() === "websocket" &&
+      this.ctx.props.agentId
+    ) {
+      return this.#browserConnect(
+        request.headers.get("x-browser-connect") ?? "",
+        this.ctx.props.agentId,
+      );
+    }
     if (target === "sandbox" || target === "github") {
       return this.#handleSandbox(url, request);
     }
@@ -66,6 +84,69 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return response;
   }
 
+  async #forwarding(agentId: string): Promise<{ route: NetworkRoute; runners: Array<string> }> {
+    if (this.ctx.props.routingOff !== false) {
+      return { route: "off", runners: [] };
+    }
+    return exports.Control.getByName(
+      controlNameForOwner(this.ctx.props.owner, this.env.OWNER),
+    ).forwarding(agentId);
+  }
+
+  async #suggestRoute(agentId: string): Promise<void> {
+    const { owner } = this.ctx.props;
+    const { route, runners } = await exports.Control.getByName(
+      controlNameForOwner(owner, this.env.OWNER),
+    ).network(agentId);
+    if (route === "off") {
+      for (const id of runners) {
+        if (await exports.Runner.getByName(runnerDoName(owner, id)).sharesNetwork()) {
+          await exports.Agent.getByName(agentId).webBlocked();
+          return;
+        }
+      }
+    }
+  }
+
+  async #browserConnect(authority: string, agentId: string): Promise<Response> {
+    const ts = Date.now();
+    const { owner, allowedDomains } = this.ctx.props;
+    const destination = connectDestination(authority);
+    if (!destination) {
+      return new Response(null, { status: 400 });
+    }
+    const { host, port } = destination;
+    const answer = (status: number | "direct") => {
+      if (status !== "direct") {
+        this.#logEgress(connectEntry(owner, agentId, host, port, ts, status, 0));
+      }
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      server.send(status === "direct" ? status : JSON.stringify({ status }));
+      server.close(1000);
+      return new Response(null, { status: 101, webSocket: client });
+    };
+    if (!sandboxDomainAllowed(host, allowedDomains, this.env)) {
+      return answer(403);
+    }
+    const { route, runners } = await this.#forwarding(agentId);
+    const runner = await selectTunnel(route, runners, port, (id) =>
+      exports.Runner.getByName(runnerDoName(owner, id)),
+    );
+    if (runner === "direct" || typeof runner === "number") {
+      return answer(runner);
+    }
+    const response = await runner.fetch("https://runner.internal/browser", {
+      headers: {
+        upgrade: "websocket",
+        "x-agent-id": agentId,
+        "x-host": host,
+        "x-port": String(port),
+      },
+    });
+    return response.webSocket ? response : answer(503);
+  }
+
   async #handleSandbox(url: URL, request: Request): Promise<Response> {
     const started = Date.now();
     const scheme = url.protocol.replace(/:$/, "");
@@ -94,7 +175,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       return this.#environment(url, request, agentId);
     }
 
-    if (!isDomainAllowed(host, this.ctx.props.allowedDomains)) {
+    if (!sandboxDomainAllowed(host, this.ctx.props.allowedDomains, this.env)) {
       this.#logEgress({
         owner,
         agentId,
@@ -110,15 +191,55 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       return new Response(`Blocked by sandbox egress allowlist: ${host}`, { status: 403 });
     }
 
-    const forwarded = new Request(url, request);
+    let forwarded = new Request(url, request);
     let credential: string | undefined;
     try {
+      if (hasCloudflarePlaceholder(request)) {
+        const token = await this.#control().secret(owner, "cloudflare-deploy");
+        if (token !== undefined) {
+          const checked = await cloudflareRequest(forwarded, this.env.ACCOUNT_ID, token);
+          if ("status" in checked) {
+            this.#logEgress({
+              owner,
+              agentId,
+              ts: started,
+              method: request.method,
+              scheme,
+              host,
+              path,
+              status: checked.status,
+              allowed: false,
+              durationMs: Date.now() - started,
+            });
+            return checked;
+          }
+          credential = "cloudflare-deploy";
+          forwarded = checked;
+        }
+      }
+
       // Another port may be another service, so only the usual one gets credentials.
-      if (url.protocol === "https:" && url.port === "" && !isFromBrowser(request.headers)) {
+      if (
+        credential === undefined &&
+        url.protocol === "https:" &&
+        url.port === "" &&
+        !isFromBrowser(request.headers)
+      ) {
         credential = await this.#addCredentials(request, forwarded.headers, agentId);
       }
       // Redirects return to the sandbox so credentials never leak and every redirect hop is re-checked and logged.
-      const response = await fetch(forwarded, { redirect: "manual" });
+      const { route, runners } = await this.#forwarding(agentId);
+      const response = await this.#forward(forwarded, route, runners, credential);
+      if (
+        route === "off" &&
+        this.ctx.props.agentId &&
+        credential === undefined &&
+        (response.status === 403 ||
+          response.status === 429 ||
+          response.headers.get("cf-mitigated") === "challenge")
+      ) {
+        this.ctx.waitUntil(this.#suggestRoute(agentId));
+      }
       const entry: EgressLogEntry = {
         owner,
         agentId,
@@ -186,10 +307,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return hosts;
   }
 
-  /**
-   * Adds the owner's secrets for this address, their GitHub token unless a secret takes its place, and the login for
-   * test copies when the request asks for it by its placeholder.
-   */
   async #addCredentials(
     request: Request,
     headers: Headers,
@@ -214,24 +331,40 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         );
       }
     }
-    if (wantsCloudflareLogin(request)) {
-      const token = await this.#control().secret(this.ctx.props.owner, "cloudflare-deploy");
-      if (token !== undefined) {
-        added.push("cloudflare-deploy");
-        headers.set("authorization", `Bearer ${token}`);
-      }
-    }
     return added.length === 0 ? undefined : added.join(", ");
   }
 
+  async #forward(
+    request: Request,
+    route: NetworkRoute,
+    runners: Array<string>,
+    credential?: string,
+  ): Promise<Response> {
+    if (route !== "off") {
+      if (credential === undefined && !request.headers.has("upgrade")) {
+        for (const id of runners) {
+          const runner = exports.Runner.getByName(runnerDoName(this.ctx.props.owner, id));
+          if (await runner.sharesNetwork()) {
+            return runner.route(request);
+          }
+        }
+      }
+      if (route !== "on") {
+        const reason =
+          credential !== undefined
+            ? "Platform credentials cannot be routed"
+            : request.headers.has("upgrade")
+              ? "WebSocket upgrades cannot be routed"
+              : `Required ${route} is offline or not sharing its network`;
+        return new Response(reason, { status: 503 });
+      }
+    }
+    return fetch(request, { redirect: "manual" });
+  }
+
   #logEgress(entry: EgressLogEntry): void {
-    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-    console.log(JSON.stringify({ event: "sandbox_egress", ...entry }));
-    this.ctx.waitUntil(
-      exports.Control.getByName(controlNameForOwner(entry.owner, this.env.OWNER))
-        .recordEgress(entry)
-        .catch(() => {}),
-    );
+    const control = exports.Control.getByName(controlNameForOwner(entry.owner, this.env.OWNER));
+    this.ctx.waitUntil(logEgress(control, entry));
   }
 }
 

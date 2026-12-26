@@ -1,3 +1,6 @@
+import type { ChromeProfile } from "./chrome-profile";
+import { profileKey } from "./chrome-profile";
+import { archiveSize, profileArchive, profilesEnabled, PROFILES_DISABLED } from "./profile-archive";
 import { fetchInstructions } from "./instructions";
 import type { Instructions } from "./instructions";
 import { DurableObject, exports } from "cloudflare:workers";
@@ -28,6 +31,10 @@ import { ProjectSnapshots } from "./project-snapshots";
 import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
+import { limitsLeft } from "./claude-limits";
+import type { ClaudeLimits } from "./claude-limits";
+import { UsageLedger } from "./usage";
+import type { UsageReport } from "./usage";
 import { failuresPath, failuresText } from "./worker-failures";
 import type { FailuresQuery } from "./worker-failures";
 import type { WorkerIssue } from "./worker-watch";
@@ -46,9 +53,11 @@ import type {
   FileRecord,
   RepositoryOption,
 } from "./protocol";
-import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
+import { networkReset } from "./network-reset";
+import type { NetworkReset } from "./network-reset";
+import { forwardingRunners, normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import type { LendResult, TestCopy } from "./test-copy";
-import type { RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
+import type { NetworkRoute, RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import {
   buildAlertBlocks,
   buildApprovalBlocks,
@@ -93,6 +102,8 @@ export type SpawnAgentInput = {
   cwd?: string;
   allowedDomains?: Array<string>;
   repo?: string;
+  profile?: ChromeProfile;
+  network?: NetworkRoute;
   /** Default: running, as a new agent starts on its task. */
   status?: AgentRunState;
 };
@@ -108,6 +119,7 @@ const MAX_EGRESS_LOG_ROWS = 2000;
 export type SpawnAgentResult = {
   record: AgentRecord;
   created: boolean;
+  usesSandboxSettings: boolean;
 };
 
 /**
@@ -123,6 +135,7 @@ export class Control extends DurableObject<Env> {
   readonly #jobWatches: JobWatches;
   readonly #secrets: SecretStore;
   readonly #projectSnapshots: ProjectSnapshots;
+  readonly #usage: UsageLedger;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -134,6 +147,9 @@ export class Control extends DurableObject<Env> {
       () => this.#origin(),
       (id) => this.secret(this.#owner(), `connector:${id}`),
     );
+    const since = ctx.storage.kv.get<number>("usageSince") ?? Date.now();
+    ctx.storage.kv.put("usageSince", since);
+    this.#usage = new UsageLedger(ctx.storage.sql, since, env.TIME_ZONE);
     this.#watches = new GitHubWatches(
       ctx.storage.sql,
       () => this.secret(this.#owner(), "github"),
@@ -246,6 +262,7 @@ export class Control extends DurableObject<Env> {
 				owner TEXT NOT NULL, agent_id TEXT NOT NULL, ts INTEGER NOT NULL,
 				method TEXT NOT NULL, scheme TEXT NOT NULL, host TEXT NOT NULL, path TEXT NOT NULL,
 				status INTEGER NOT NULL, allowed INTEGER NOT NULL, credential TEXT, duration_ms INTEGER NOT NULL)`);
+      ensureColumn(this.ctx.storage.sql, "egress_logs", "bytes", "INTEGER");
       this.ctx.storage.sql.exec(
         "CREATE INDEX IF NOT EXISTS idx_egress_owner_agent_ts ON egress_logs (owner, agent_id, ts DESC)",
       );
@@ -270,6 +287,7 @@ export class Control extends DurableObject<Env> {
 
   putCredential(owner: string, provider: string, credential: Credential): void {
     this.#write(owner, provider, credential);
+    this.#forgetLimits(owner, provider);
   }
 
   putInstructions(owner: string, source: keyof Instructions, text: string): void {
@@ -621,6 +639,7 @@ export class Control extends DurableObject<Env> {
       owner,
       provider,
     );
+    this.#forgetLimits(owner, provider);
   }
 
   async connectorStatus() {
@@ -961,7 +980,7 @@ export class Control extends DurableObject<Env> {
         )
         .toArray()[0];
       if (existing !== undefined) {
-        return { record: this.#agentRecord(existing), created: false };
+        return this.#registration(this.#agentRecord(existing), false);
       }
     }
     const now = Date.now();
@@ -999,34 +1018,49 @@ export class Control extends DurableObject<Env> {
     if (input.repo !== undefined) {
       record.repo = input.repo;
     }
-    this.ctx.storage.sql.exec(
-      `INSERT OR IGNORE INTO agents (
+    this.ctx.storage.transactionSync(() => {
+      if (input.profile) {
+        this.selectProfile(record.id, input.profile);
+      }
+      if (input.network) {
+        this.ctx.storage.kv.put(`network:${record.id}`, input.network);
+      }
+      this.ctx.storage.sql.exec(
+        `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
 				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      record.id,
-      record.owner,
-      record.requester,
-      record.parentId ?? null,
-      record.requestId ?? null,
-      record.name,
-      record.task,
-      record.model,
-      record.target ?? null,
-      record.cwd ?? null,
-      record.allowedDomains !== undefined ? JSON.stringify(record.allowedDomains) : null,
-      record.createdAt,
-      record.status,
-      null,
-      0,
-      0,
-      0,
-      0,
-      0,
-      record.updatedAt,
-      record.repo ?? null,
-    );
-    return { record, created: true };
+        record.id,
+        record.owner,
+        record.requester,
+        record.parentId ?? null,
+        record.requestId ?? null,
+        record.name,
+        record.task,
+        record.model,
+        record.target ?? null,
+        record.cwd ?? null,
+        record.allowedDomains !== undefined ? JSON.stringify(record.allowedDomains) : null,
+        record.createdAt,
+        record.status,
+        null,
+        0,
+        0,
+        0,
+        0,
+        0,
+        record.updatedAt,
+        record.repo ?? null,
+      );
+    });
+    return this.#registration(record, true);
+  }
+
+  #registration(record: AgentRecord, created: boolean): SpawnAgentResult {
+    const usesSandboxSettings =
+      this.#networkRoute(record.id) !== "off" ||
+      this.ctx.storage.kv.get(`selectedProfile:${record.id}`) !== undefined;
+    return { record, created, usesSandboxSettings };
   }
 
   reportAgentState(owner: string, id: string, report: AgentFleetReport): void {
@@ -1041,6 +1075,41 @@ export class Control extends DurableObject<Env> {
     const status: AgentRunState =
       pendingApprovals > 0 && report.status !== "stopped" ? "waiting_approval" : report.status;
     writeReport(this.ctx.storage.sql, owner, id, { ...report, status, pendingApprovals });
+    const agent = this.ctx.storage.sql
+      .exec<{ created_at: number }>(
+        "SELECT created_at FROM agents WHERE owner = ? AND id = ?",
+        owner,
+        id,
+      )
+      .toArray()[0];
+    if (agent !== undefined) {
+      this.#usage.record({ id, createdAt: agent.created_at }, report.models, Date.now());
+    }
+    if (report.limits !== undefined) {
+      this.#keepLimits(owner, report.limits);
+    }
+  }
+
+  usageReport(owner: string, days: number): UsageReport {
+    return this.#usage.report(owner, days, Date.now());
+  }
+
+  claudeLimits(owner: string): ClaudeLimits | undefined {
+    return limitsLeft(this.ctx.storage.kv.get<ClaudeLimits>(`claudeLimits:${owner}`), Date.now());
+  }
+
+  #keepLimits(owner: string, limits: ClaudeLimits): void {
+    const { kv } = this.ctx.storage;
+    if (limits.at > (kv.get<ClaudeLimits>(`claudeLimits:${owner}`)?.at ?? 0)) {
+      kv.put(`claudeLimits:${owner}`, limits);
+    }
+  }
+
+  /** What an agent heard before now was about another sign-in. */
+  #forgetLimits(owner: string, provider: string): void {
+    if (provider === "anthropic") {
+      this.#keepLimits(owner, { at: Date.now(), windows: [] });
+    }
   }
 
   setAgentStep(owner: string, id: string, step: string): void {
@@ -1242,8 +1311,8 @@ export class Control extends DurableObject<Env> {
   recordEgress(entry: EgressLogEntry): void {
     this.ctx.storage.sql.exec(
       `INSERT INTO egress_logs (
-				owner, agent_id, ts, method, scheme, host, path, status, allowed, credential, duration_ms
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				owner, agent_id, ts, method, scheme, host, path, status, allowed, credential, duration_ms, bytes
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       entry.owner,
       entry.agentId,
       entry.ts,
@@ -1255,6 +1324,7 @@ export class Control extends DurableObject<Env> {
       entry.allowed ? 1 : 0,
       entry.credential ?? null,
       entry.durationMs,
+      entry.bytes ?? null,
     );
     this.ctx.storage.sql.exec(
       `DELETE FROM egress_logs WHERE owner = ? AND id NOT IN (
@@ -1415,6 +1485,9 @@ export class Control extends DurableObject<Env> {
     if (this.#owner() !== this.env.OWNER) {
       return { text: "Your owner has no such sites.", isError: true };
     }
+    if (this.env.VISITS === undefined) {
+      return { text: "Site visits are unavailable on test copies.", isError: true };
+    }
     const { results } = await this.env.VISITS.prepare(VISITS_SQL)
       .bind(...visitsParameters(query))
       .all<VisitRow>();
@@ -1489,6 +1562,165 @@ export class Control extends DurableObject<Env> {
       .exec<{ name: string }>("SELECT name FROM jobs ORDER BY name")
       .toArray()
       .map(({ name }) => name);
+  }
+
+  #profileSecret(): string {
+    if (!profilesEnabled(this.env.PROFILE_KEY)) {
+      throw new Error(PROFILES_DISABLED);
+    }
+    return this.env.PROFILE_KEY;
+  }
+
+  profiles() {
+    this.#profileSecret();
+    return Array.from(
+      this.ctx.storage.kv.list<ChromeProfile>({ prefix: "profile:" }),
+      ([, profile]) => ({ name: profile.name }),
+    );
+  }
+
+  profile(name: string): ChromeProfile | undefined {
+    this.#profileSecret();
+    return this.ctx.storage.kv.get<ChromeProfile>(`profile:${name.toLowerCase()}`);
+  }
+
+  createProfile(name: string): boolean {
+    if (this.profile(name)) {
+      return false;
+    }
+    this.ctx.storage.kv.put(`profile:${name.toLowerCase()}`, {
+      name,
+      id: crypto.randomUUID(),
+    } satisfies ChromeProfile);
+    return true;
+  }
+
+  async deleteProfile(name: string): Promise<boolean> {
+    const profile = this.profile(name);
+    if (!profile) {
+      return false;
+    }
+    return this.#locked(profile.id, async () => {
+      if (this.profile(name)?.id !== profile.id) {
+        return false;
+      }
+      await this.env.FILES.delete(profileKey(this.#owner(), profile));
+      this.ctx.storage.kv.delete(`profile:${name.toLowerCase()}`);
+      return true;
+    });
+  }
+
+  selectProfile(agentId: string, profile: ChromeProfile | null): void {
+    const key = `selectedProfile:${agentId}`;
+    if (profile === null) {
+      this.ctx.storage.kv.delete(key);
+    } else if (this.profile(profile.name)?.id === profile.id) {
+      this.ctx.storage.kv.put(key, profile);
+    } else {
+      throw new Error("Profile was deleted");
+    }
+  }
+
+  sandboxSettings(agentId: string) {
+    const key = `selectedProfile:${agentId}`;
+    let profile = this.ctx.storage.kv.get<ChromeProfile>(key);
+    if (profile && this.profile(profile.name)?.id !== profile.id) {
+      this.ctx.storage.kv.delete(key);
+      profile = undefined;
+    }
+    return { profile, route: this.#networkRoute(agentId) };
+  }
+
+  async loadProfile(
+    profile: ChromeProfile,
+  ): Promise<ReadableStream<Uint8Array> | null | undefined> {
+    const owner = this.#owner();
+    if (this.profile(profile.name)?.id !== profile.id) {
+      return undefined;
+    }
+    const object = await this.env.FILES.get(profileKey(owner, profile));
+    return object === null
+      ? null
+      : profileArchive(
+          "decrypt",
+          this.#profileSecret(),
+          owner,
+          profile.id,
+          object.customMetadata?.["salt"],
+          object.size,
+          object.body,
+        );
+  }
+
+  async saveProfile(profile: ChromeProfile, body: ReadableStream, size: number): Promise<boolean> {
+    return this.#locked(profile.id, async () => {
+      if (this.profile(profile.name)?.id !== profile.id) {
+        await body.cancel();
+        return false;
+      }
+      const owner = this.#owner();
+      const salt = crypto.randomUUID();
+      const length = archiveSize(size);
+      const encrypted = await profileArchive(
+        "encrypt",
+        this.#profileSecret(),
+        owner,
+        profile.id,
+        salt,
+        length,
+        body,
+      );
+      await this.env.FILES.put(
+        profileKey(owner, profile),
+        encrypted.pipeThrough(new FixedLengthStream(length)),
+        {
+          customMetadata: { salt },
+        },
+      );
+      return true;
+    });
+  }
+
+  #networkRoute(agentId: string): NetworkRoute {
+    // agent-default (not a user rule): 2026-12-26 — routes are opt-in per sandbox, as in Amp.
+    return this.ctx.storage.kv.get<NetworkRoute>(`network:${agentId}`) ?? "off";
+  }
+
+  setNetwork(agentId: string, route: NetworkRoute) {
+    const { kv } = this.ctx.storage;
+    const previous = this.#networkRoute(agentId);
+    const key = `networkReset:${agentId}`;
+    const reset = networkReset(
+      previous,
+      route,
+      kv.get<NetworkReset>(key),
+      this.listRunners(this.#owner()),
+    );
+    if (reset && previous !== route) {
+      kv.put(`network:${agentId}`, route);
+      kv.put(key, reset);
+    }
+    return { ...this.network(agentId), reset };
+  }
+
+  confirmNetworkReset(agentId: string, id: string): void {
+    const key = `networkReset:${agentId}`;
+    if (this.ctx.storage.kv.get<NetworkReset>(key)?.id === id) {
+      this.ctx.storage.kv.delete(key);
+    }
+  }
+
+  network(agentId: string) {
+    const route = this.#networkRoute(agentId);
+    const runners = this.listRunners(this.#owner())
+      .filter((r) => r.online && r.revokedAt === undefined && r.capabilities?.includes("network"))
+      .map((r) => r.id);
+    return { route, runners };
+  }
+
+  forwarding(agentId: string) {
+    const { route, runners } = this.network(agentId);
+    return { route, runners: forwardingRunners(route, runners) };
   }
 
   getRunner(owner: string, id: string): RunnerRecord | undefined {
@@ -1610,6 +1842,7 @@ type EgressSqlRow = {
   allowed: number;
   credential: string | null;
   duration_ms: number;
+  bytes: number | null;
 };
 
 type RunnerSqlRow = {
@@ -1726,6 +1959,9 @@ function toEgressLogEntry(row: EgressSqlRow): EgressLogEntry {
     allowed: row.allowed === 1,
     durationMs: row.duration_ms,
   };
+  if (row.bytes !== null) {
+    entry.bytes = row.bytes;
+  }
   if (row.credential !== null) {
     entry.credential = row.credential;
   }

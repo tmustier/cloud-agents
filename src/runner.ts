@@ -1,9 +1,13 @@
+import { logEgress } from "./egress-log";
+import { connectEntry } from "./egress-policy";
+import { RunnerNetwork } from "./runner-network";
 import { DurableObject, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
 import { isJsonObject } from "./parse";
 import {
   decodeRunnerDataFrame,
   encodeRunnerDataFrame,
+  isTunnelPort,
   parseRunnerControlMessage,
 } from "./runner-protocol";
 import type { RunnerControlMessage, RunnerPresenceUpdate } from "./runner-protocol";
@@ -15,6 +19,8 @@ type DaemonAttachment = {
   owner: string;
   runnerId: string;
   connectedAt: number;
+  network?: boolean;
+  connect?: boolean;
 };
 
 type AgentAttachment = {
@@ -40,6 +46,35 @@ type RunnerMeta = {
  * multiplex concurrent Agent `pi-env` stdio sessions onto it with epoch fencing.
  */
 export class Runner extends DurableObject<Env> {
+  readonly #network = new RunnerNetwork();
+
+  #sharing(tunnel = false): WebSocket | undefined {
+    const daemon = this.#activeDaemon(this.#meta().epoch);
+    if (daemon?.readyState !== WebSocket.OPEN) {
+      return undefined;
+    }
+    const info = readAttachment(daemon);
+    return info?.role === "daemon" && info.network && (!tunnel || info.connect)
+      ? daemon
+      : undefined;
+  }
+
+  closeTunnels(agentId: string): void {
+    this.#network.closeTunnels(agentId);
+  }
+
+  sharesNetwork(tunnel = false): boolean {
+    return this.#sharing(tunnel) !== undefined;
+  }
+
+  async route(request: Request): Promise<Response> {
+    const daemon = this.#sharing();
+    if (daemon === undefined) {
+      return new Response("Runner isn't sharing its network", { status: 503 });
+    }
+    return this.#network.fetch(daemon, request);
+  }
+
   #meta(): RunnerMeta {
     const stored = this.ctx.storage.kv.get<RunnerMeta>("meta");
     if (stored !== undefined) {
@@ -70,6 +105,7 @@ export class Runner extends DurableObject<Env> {
     const meta = this.#meta();
     const nextMeta: RunnerMeta = { ...meta, epoch: meta.epoch + 1 };
     this.#saveMeta(nextMeta);
+    this.#network.disconnect();
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.close(4001, reason);
@@ -86,6 +122,32 @@ export class Runner extends DurableObject<Env> {
       return Response.json({ online: this.isOnline() });
     }
 
+    if (url.pathname === "/browser") {
+      const ts = Date.now();
+      const { owner, runnerId } = this.#meta();
+      const agentId = request.headers.get("x-agent-id");
+      const host = request.headers.get("x-host");
+      const port = Number(request.headers.get("x-port"));
+      if (!agentId || !host || !isTunnelPort(port)) {
+        return new Response(null, { status: 400 });
+      }
+      const control = exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
+      const { runners } = await control.forwarding(agentId);
+      const daemon = this.#sharing(true);
+      if (!daemon || !runners.includes(runnerId)) {
+        return new Response(null, { status: 503 });
+      }
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      this.#network.tunnel(daemon, server, agentId, `${host}:${port}`, (status, bytes) => {
+        const entry = connectEntry(owner, agentId, host, port, ts, status, bytes);
+        this.ctx.waitUntil(
+          logEgress(exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER)), entry),
+        );
+      });
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
     if (url.pathname === "/connect") {
       const owner = request.headers.get("x-runner-owner") ?? this.#meta().owner;
       const runnerId = request.headers.get("x-runner-id") ?? this.#meta().runnerId;
@@ -93,6 +155,7 @@ export class Runner extends DurableObject<Env> {
       const nextEpoch = prev.epoch + 1;
       const nextMeta: RunnerMeta = { owner, runnerId, epoch: nextEpoch };
       this.#saveMeta(nextMeta);
+      this.#network.disconnect();
 
       // Fence off and close any previous daemon and orphaned agent sessions from earlier epochs.
       for (const existing of this.ctx.getWebSockets()) {
@@ -169,6 +232,10 @@ export class Runner extends DurableObject<Env> {
     if (attachment.role === "daemon") {
       if (typeof message === "string") {
         const ctrl = parseRunnerControlMessage(message);
+        if (ctrl && "id" in ctrl) {
+          this.#network.control(ctrl);
+          return;
+        }
         if (ctrl === undefined) {
           return;
         }
@@ -177,6 +244,11 @@ export class Runner extends DurableObject<Env> {
           return;
         }
         if (ctrl.type === "hello") {
+          ws.serializeAttachment({
+            ...attachment,
+            network: ctrl.capabilities.includes("network"),
+            connect: ctrl.capabilities.includes("connect"),
+          });
           await this.#reportPresence(attachment.owner, attachment.runnerId, {
             online: true,
             hostname: ctrl.hostname,
@@ -213,6 +285,10 @@ export class Runner extends DurableObject<Env> {
 
       const decoded = decodeRunnerDataFrame(new Uint8Array(message));
       if (decoded === undefined) {
+        return;
+      }
+      if (decoded.sessionId.startsWith("net:")) {
+        this.#network.data(decoded.sessionId, decoded.payload);
         return;
       }
       const agentWs = this.ctx.getWebSockets(`session:${meta.epoch}:${decoded.sessionId}`)[0];
@@ -282,6 +358,7 @@ export class Runner extends DurableObject<Env> {
       return;
     }
     if (attachment.role === "daemon") {
+      this.#network.disconnect();
       for (const agentWs of this.ctx.getWebSockets(`epoch:${meta.epoch}`)) {
         try {
           agentWs.close(1012, `runner disconnected: ${reason}`);
@@ -332,7 +409,15 @@ function readAttachment(ws: WebSocket): SocketAttachment | undefined {
       typeof runnerId === "string" &&
       typeof connectedAt === "number"
     ) {
-      return { role: "daemon", epoch, owner, runnerId, connectedAt };
+      return {
+        role: "daemon",
+        epoch,
+        owner,
+        runnerId,
+        connectedAt,
+        network: value["network"] === true,
+        connect: value["connect"] === true,
+      };
     }
   }
   if (role === "agent") {
