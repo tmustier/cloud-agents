@@ -332,6 +332,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "seen_through", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "retry", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "portals", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
@@ -2641,6 +2642,7 @@ type AgentSqlRow = {
   owed: number | null;
   needs_answer: number | null;
   replies: string | null;
+  retry: string | null;
   pinned: number | null;
   portals: string | null;
   sharing: string | null;
@@ -2753,6 +2755,10 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   if (row.replies !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
     record.replies = JSON.parse(row.replies);
+  }
+  if (row.retry !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
+    record.retry = JSON.parse(row.retry);
   }
   if (row.parent_id !== null) {
     record.parentId = row.parent_id;

@@ -1,7 +1,7 @@
 import { createModels } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it, vi } from "vite-plus/test";
-import { claudeLimits, limitsLeft, providerWithLimits } from "../src/claude-limits.ts";
+import { claudeLimits, limitsLeft, providerWithHeaders } from "../src/claude-limits.ts";
 
 it("reads the limits a subscription's answers carry, and nothing from others", () => {
   const headers = {
@@ -37,7 +37,7 @@ it("still tells whoever else listens to answers", async () => {
   faux.setResponses([fauxAssistantMessage("hello")]);
   const models = createModels();
   const tell = vi.fn<() => void>();
-  models.setProvider(providerWithLimits(faux.provider, tell));
+  models.setProvider(providerWithHeaders(faux.provider, tell));
   const heard = vi.fn<() => void>();
   const answer = await models
     .streamSimple(
@@ -48,5 +48,5 @@ it("still tells whoever else listens to answers", async () => {
     .result();
   expect(answer.stopReason).toBe("stop");
   expect(heard).toHaveBeenCalledOnce();
-  expect(tell).not.toHaveBeenCalled();
+  expect(tell).toHaveBeenCalledOnce();
 });

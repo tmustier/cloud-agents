@@ -82,6 +82,9 @@ it("marks an agent at rest as waiting when what wakes it comes once, not when it
 	assert.deepEqual(mark({ watches: commit, unread: true }), ["unread", true]);
 	assert.deepEqual(mark({ watches: commit }, { status: "running" }), ["working", true]);
 	assert.deepEqual(mark({ watches: commit, needsYou: "question" }), ["needsYou", true]);
+	const retry = { at: NOON, why: "Rate limited" };
+	assert.deepEqual(mark({ status: "running", retry }), ["retrying", false]);
+	assert.deepEqual(mark({ status: "running" }, { status: "running", retry }), ["retrying", false]);
 	assert.deepEqual(mark({ watches: worker }), ["none", false]);
 	assert.deepEqual(mark({ schedules: [daily] }), ["none", false]);
 });

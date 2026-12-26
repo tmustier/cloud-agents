@@ -292,6 +292,22 @@ button {
   color: var(--semantic-color-text-negative);
 }
 
+.retrying {
+  color: var(--semantic-color-text-warning);
+}
+
+.retry {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tries {
+  display: block;
+  color: var(--quiet);
+  font-size: 14px;
+}
+
 .hidden {
   position: absolute;
   inline-size: 1px;
@@ -766,6 +782,10 @@ button {
 
 .line[data-kind] {
   color: var(--semantic-color-text-primary);
+}
+
+.line[data-kind="retry"] {
+  color: var(--semantic-color-text-warning);
 }
 
 .line[data-kind="failure"] {
@@ -2627,6 +2647,11 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 .sign[data-mark="waiting"]::before {
   border: 2px solid var(--semantic-color-text-positive);
+  content: "";
+}
+
+.sign[data-mark="retrying"]::before {
+  border: 2px solid var(--semantic-color-text-warning);
   content: "";
 }
 

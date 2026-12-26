@@ -51,6 +51,8 @@ export type AgentRow = {
 	readonly needsYou?: "approval" | "question" | "failure" | undefined;
 	/** Answers its owner is likely to give. */
 	readonly replies?: readonly string[] | undefined;
+	/** Its model turned it away, and it asks again at `at` by itself. */
+	readonly retry?: { readonly at: number; readonly why: string } | undefined;
 	readonly pinned?: boolean | undefined;
 	/** When its owner last had its newest answer on screen. */
 	readonly seenAt?: number | undefined;

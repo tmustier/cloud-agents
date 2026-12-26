@@ -5,7 +5,7 @@ import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
-import { createContext, memo, useContext, useMemo, useState } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
@@ -161,21 +161,55 @@ export const ChatRow = memo(function ChatRow({
         </Fold>
       );
     default:
-      return <p className="failed">{errorText(row.text)}</p>;
+      return <ErrorRow row={row} going={going} />;
   }
 });
 
-/** What a provider said went wrong, without the JSON around it. */
-function errorText(text: string): string {
-  const said = /"message":\s*("(?:[^"\\]|\\.)*")/.exec(text)?.[1];
-  if (said === undefined) {
-    return text;
-  }
-  try {
-    return String(JSON.parse(said));
-  } catch {
-    return text;
-  }
+/** Red once the run ended with it; the agent goes on by itself otherwise. */
+function ErrorRow({ row, going }: { row: Extract<Row, { kind: "error" }>; going: boolean }) {
+  const { from, to, times } = row;
+  const isOver = row.passed || !going;
+  const span =
+    isOver && from !== undefined && to !== undefined ? ` over ${spanWords(to - from)}` : "";
+  return (
+    <p className={row.passed ? "quiet" : going ? "retrying" : "failed"}>
+      {row.text}
+      {times > 1 && (
+        <span className="tries">
+          Tried {times} times
+          {span}
+          {row.passed && ", then went on"}
+          {!isOver && from !== undefined && (
+            <>
+              {" since "}
+              <Clock at={from} />
+            </>
+          )}
+        </span>
+      )}
+    </p>
+  );
+}
+
+/** What stands instead of "Working…" while the agent waits to ask its model again. */
+export function Retrying({
+  retry,
+}: {
+  retry: { at: number; why: string | undefined } | undefined;
+}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const left = (retry?.at ?? 0) - now;
+  return (
+    <p className="quiet retry">
+      <MarkSign mark="retrying" />
+      {retry?.why !== undefined && `${retry.why} `}
+      {left < 1000 ? "Trying again…" : `Trying again in ${spanWords(left)}`}
+    </p>
+  );
 }
 
 function workedFor(turn: Turn): string {
@@ -287,6 +321,7 @@ const FIRST: ReadonlyArray<Mark> = [
   "needsYou",
   "failed",
   "working",
+  "retrying",
   "waiting",
   "unread",
   "done",

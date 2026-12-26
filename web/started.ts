@@ -8,7 +8,8 @@ export function startedWords(below: ReadonlyArray<AgentRow>): string {
   };
   return [
     below.length === 1 ? "1 agent" : `${below.length} agents`,
-    ...count((agent) => agent.status === "running", "working"),
+    ...count((agent) => agent.status === "running" && agent.retry === undefined, "working"),
+    ...count((agent) => agent.retry !== undefined, "held up"),
     ...count((agent) => agent.needsYou !== undefined, "for you"),
   ].join(" · ");
 }
