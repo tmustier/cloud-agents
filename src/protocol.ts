@@ -18,6 +18,7 @@ export const MESSAGE_SOURCES = [
   "approval",
   "schedule",
   "webhook",
+  "watchdog",
 ] as const;
 
 export type MessageSource = (typeof MESSAGE_SOURCES)[number];
