@@ -582,6 +582,12 @@ export class Sandbox {
     }
   }
 
+  /** Notes that programs work in the sandbox by themselves, which keeps it awake and may change its files. */
+  noteWork(): void {
+    this.noteActivity();
+    this.#markUnsaved();
+  }
+
   /** Runs bash in the workspace once the project is set up, waking the sandbox; what it printed. */
   async run(script: string, env: Record<string, string>): Promise<string> {
     await this.ready();

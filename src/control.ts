@@ -64,6 +64,8 @@ import {
   signInMachine,
   signInToAntigravity,
 } from "./antigravity/sign-in";
+import { printedModels } from "./antigravity/models";
+import type { PlanModels } from "./antigravity/models";
 import { CA, ENVIRONMENT_HOST } from "./sandbox";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
@@ -527,6 +529,7 @@ export class Control extends DurableObject<Env> {
         throw new Error("The sign-in was not stored.");
       }
       this.ctx.storage.kv.put("antigravityModels", models ?? "");
+      this.ctx.storage.kv.delete("antigravityPlan");
     } finally {
       this.#awaitAntigravity.delete(owner);
       this.ctx.waitUntil(machine.runSignIn(owner, END_SIGN_IN, {}).catch(() => {}));
@@ -543,6 +546,21 @@ export class Control extends DurableObject<Env> {
     }
     this.putCredential(owner, ANTIGRAVITY, { type: "api_key", key: files });
     return true;
+  }
+
+  /** The models of `owner`'s Antigravity plan, as far as they are known; undefined when they are not signed in. */
+  antigravityPlan(owner: string): PlanModels | undefined {
+    const { kv } = this.ctx.storage;
+    return this.secret(owner, ANTIGRAVITY) === undefined
+      ? undefined
+      : (kv.get<PlanModels>("antigravityPlan") ?? {
+          models: printedModels(kv.get<string>("antigravityModels") ?? ""),
+        });
+  }
+
+  /** Keeps what a session of the Antigravity CLI offers, which is surer than what the CLI printed at the sign-in. */
+  setAntigravityPlan(plan: PlanModels): void {
+    this.ctx.storage.kv.put("antigravityPlan", plan);
   }
 
   /** What a provider's sign-in knows this installation by, the same at every sign-in. */
@@ -572,6 +590,10 @@ export class Control extends DurableObject<Env> {
 
   /** Returns the provider's credential, serialising OAuth refresh per (owner, provider). */
   async credential(owner: string, provider: string): Promise<Credential | undefined> {
+    if (provider === ANTIGRAVITY) {
+      // Only sandboxes get it, from Egress.
+      return undefined;
+    }
     const models = createModels({ credentials: this.#store(owner) });
     const known = modelProviders().find(({ id }) => id === provider);
     if (known !== undefined) {

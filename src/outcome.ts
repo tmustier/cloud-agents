@@ -1,5 +1,6 @@
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { STEP_TOOL } from "./antigravity/conversation.ts";
 import { isJsonObject } from "./parse.ts";
 import type { AgentRecord } from "./protocol.ts";
 
@@ -284,6 +285,10 @@ export function stepOf(name: string, args: JsonObject): string {
   const verb = STEPS.get(name);
   if (verb !== undefined && path !== undefined) {
     return oneLine(`${verb} ${path.split("/").slice(-2).join("/")}`, MAX_LINE) ?? verb;
+  }
+  const title = name === STEP_TOOL ? oneLine(given("title"), MAX_LINE) : undefined;
+  if (title !== undefined) {
+    return title;
   }
   const words = name.replaceAll(/[_.]+/g, " ").trim();
   return `Using ${words}`;

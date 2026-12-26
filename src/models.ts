@@ -4,6 +4,8 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { planModels } from "./antigravity/models";
+import type { PlanModels } from "./antigravity/models";
 import { ANTIGRAVITY_SIGN_IN } from "./antigravity/sign-in";
 import type { AgentSettings, CredentialSummary, ModelOption, Speed } from "./protocol";
 
@@ -64,23 +66,28 @@ export function signIns(): Array<SignIn> {
   ];
 }
 
-/** The models of the providers in `signedIn`. */
-export function modelOptions(signedIn: ReadonlySet<string>): Array<ModelOption> {
-  return modelProviders()
-    .filter((provider) => signedIn.has(provider.id))
-    .flatMap((provider) =>
-      provider.getModels().map((model) => ({
-        id: `${provider.id}/${model.id}`,
-        name: model.name,
-        provider: provider.name,
-        thinking: [
-          ...getSupportedThinkingLevels(model),
-          ...(supportsPersistent(model) ? ["persistent"] : []),
-        ],
-        speeds: speedsOf(model),
-        contextWindow: model.contextWindow,
-      })),
-    );
+const optionOf = (provider: string, model: Model<Api>): ModelOption => ({
+  id: `${model.provider}/${model.id}`,
+  name: model.name,
+  provider,
+  thinking: [
+    ...getSupportedThinkingLevels(model),
+    ...(supportsPersistent(model) ? ["persistent"] : []),
+  ],
+  speeds: speedsOf(model),
+  contextWindow: model.contextWindow,
+});
+
+/** The models of the providers in `signedIn`, and of the owner's Antigravity `plan` if they are signed in to that. */
+export function modelOptions(signedIn: ReadonlySet<string>, plan?: PlanModels): Array<ModelOption> {
+  return [
+    ...modelProviders()
+      .filter((provider) => signedIn.has(provider.id))
+      .flatMap((provider) => provider.getModels().map((model) => optionOf(provider.name, model))),
+    ...(plan === undefined ? [] : planModels(plan)).map((model) =>
+      optionOf(ANTIGRAVITY_SIGN_IN.name, model),
+    ),
+  ];
 }
 
 export function parseThinking(value: unknown): ModelThinkingLevel | undefined {

@@ -142,7 +142,11 @@ function endTurnsLeftRunning() {
   const known = new Set(Object.values(state.turns).map((entry) => entry.turn));
   for (const turn of known) {
     if (!ended.has(turn)) {
-      emit(turn, "end", { stop: "error", error: "The bridge was restarted while this turn ran." });
+      emit(turn, "end", {
+        stop: "error",
+        error: "The bridge was restarted while this turn ran.",
+        interrupted: true,
+      });
     }
   }
 }
@@ -423,8 +427,14 @@ async function prepare(request) {
   return isNew;
 }
 
-function withHistory(prompt, history) {
-  const told = `This conversation began before this session. What was said so far:\n\n${history}\n\nThe message to answer now follows.`;
+function withEarlier(prompt, isNew, { history, missed }) {
+  const [about, earlier] = isNew
+    ? ["This conversation began before this session. What was said so far:", history]
+    : ["Another model answered in this conversation since your last turn. What was said:", missed];
+  if (!earlier) {
+    return prompt;
+  }
+  const told = `${about}\n\n${earlier}\n\nThe message to answer now follows.`;
   return [{ type: "text", text: told }, ...prompt];
 }
 
@@ -463,10 +473,11 @@ function startTurn(turn, request) {
     ready: null,
   };
   running = run;
+  run.ended = new Promise((resolve) => {
+    run.end = resolve;
+  });
   run.ready = prepare(request);
-  addPrompt(run, (isNew) =>
-    isNew && request.history ? withHistory(request.prompt, request.history) : request.prompt,
-  );
+  addPrompt(run, (isNew) => withEarlier(request.prompt, isNew, request));
 }
 
 function addPrompt(run, blocksFor) {
@@ -512,13 +523,17 @@ function finish(run) {
   const { stop, error, code, usage } = run.last;
   const total = usage ?? run.reported;
   emit(run.turn, "end", {
-    stop: run.cancelled && stop !== "error" ? "cancelled" : stop,
+    stop: run.cancelled ? "cancelled" : stop,
     ...(error !== undefined && { error }),
     ...(code !== undefined && { code }),
     ...(total && { usage: total }),
   });
   running = null;
+  run.end();
 }
+
+// agent-default (not a user rule): 2026-12-26 — how long agy may take to end a cancelled turn before it is stopped.
+const CANCEL_MS = 10_000;
 
 function cancel() {
   const run = running;
@@ -526,8 +541,13 @@ function cancel() {
     return;
   }
   run.cancelled = true;
+  for (const answer of run.calls.values()) {
+    answer({ text: "The turn was stopped.", isError: true });
+  }
   if (run.sent > 0 && agy) {
     agy.notify("session/cancel", { sessionId: liveSession });
+    const stubborn = setTimeout(() => agy?.stop(), CANCEL_MS);
+    void run.ended.then(() => clearTimeout(stubborn));
   }
 }
 
@@ -569,6 +589,7 @@ function onToolUpdate(run, update) {
   const id = String(update.toolCallId);
   const before = run.tools.get(id) ?? {
     id,
+    first: events.length + 1,
     title: "",
     kind: "other",
     input: {},
@@ -713,6 +734,7 @@ function turnRequest(body) {
     id: text(body.id, "id", true),
     prompt: body.prompt,
     history: text(body.history, "history", false),
+    missed: text(body.missed, "missed", false),
     model: text(body.model, "model", false),
     effort: text(body.effort, "effort", false),
     instructions: text(body.instructions, "instructions", false),
@@ -729,8 +751,11 @@ function turnRequest(body) {
   };
 }
 
-function postTurn(body) {
+async function postTurn(body) {
   const request = turnRequest(body);
+  while (running?.cancelled) {
+    await running.ended;
+  }
   const known = state.turns[request.id];
   if (known) {
     return known;
@@ -754,8 +779,13 @@ function postResult(body) {
   if (!callIds.has(body.id)) {
     return { status: 404, json: { error: `No call has the id ${body.id}` } };
   }
-  running?.calls.get(body.id)?.({ text: body.text, isError: body.isError === true });
-  return { status: 200, json: {} };
+  const answer = running?.calls.get(body.id);
+  if (answer) {
+    emit(running.turn, "result", { id: body.id });
+    answer({ text: body.text, isError: body.isError === true });
+  }
+  const isDelivered = events.some((event) => event.type === "result" && event.id === body.id);
+  return { status: 200, json: { delivered: isDelivered } };
 }
 
 function count(url, name) {
@@ -832,7 +862,7 @@ async function route(request) {
     case "GET /events":
       return getEvents(url, request);
     case "POST /turns":
-      return { status: 200, json: postTurn(await readJson(request)) };
+      return { status: 200, json: await postTurn(await readJson(request)) };
     case "POST /results":
       return postResult(await readJson(request));
     case "POST /cancel":

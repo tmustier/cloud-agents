@@ -1,0 +1,284 @@
+import type {
+  AssistantMessage,
+  ImageContent,
+  Message,
+  TextContent,
+  Tool,
+  ToolResultMessage,
+  UserMessage,
+} from "@earendil-works/pi-ai";
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { isJsonObject } from "../parse";
+import type { CallEvent, PromptBlock, ToolEvent } from "./bridge-client";
+import { ANTIGRAVITY } from "./sign-in";
+
+/** The bridge's name for our tools' server (`MCP_SERVER` in bridge.mjs). */
+const SERVER = "cloud";
+
+/** Shows a step the CLI took itself that none of the agent's own tools stands for. */
+export const STEP_TOOL = "antigravity";
+
+/** Calls a tool that `tool_search` loaded: the CLI reads the list of tools once, when its session starts. */
+export const CALL_TOOL = "call_tool";
+
+/** What the CLI has tools of its own for, or can't be shown. */
+const NOT_OFFERED: ReadonlySet<string> = new Set([
+  "bash",
+  "read",
+  "edit",
+  "write",
+  "view_image",
+  STEP_TOOL,
+]);
+
+/** Where in the bridge's events a message of the CLI ends, kept as the message's `responseId`. */
+export type Place = { epoch: string; turn: string; seq: number };
+
+export function formatPlace({ epoch, turn, seq }: Place): string {
+  return `${epoch}/${seq}/${turn}`;
+}
+
+export function parsePlace(text: string | undefined): Place | undefined {
+  const [, epoch, seq, turn] = /^([0-9a-f]+)\/(\d+)\/(.+)$/.exec(text ?? "") ?? [];
+  return epoch === undefined || turn === undefined ? undefined : { epoch, turn, seq: Number(seq) };
+}
+
+/** What a tool call of the CLI stands for: the event it came with, and that its message ends at. */
+export type CallPlace = { epoch: string; kind: "step" | "call"; seq: number; end: number };
+
+export function formatCallId({ epoch, kind, seq, end }: CallPlace): string {
+  return `agy-${epoch}-${kind}-${seq}-${end}`;
+}
+
+export function parseCallId(id: string): CallPlace | undefined {
+  const [, epoch, kind, seq, end] = /^agy-([0-9a-f]+)-(step|call)-(\d+)-(\d+)$/.exec(id) ?? [];
+  return epoch === undefined
+    ? undefined
+    : { epoch, kind: kind === "step" ? "step" : "call", seq: Number(seq), end: Number(end) };
+}
+
+// How Pi starts the message that stands for what a compaction left out.
+const SUMMARY = "The conversation history before this point was compacted into";
+
+const textOf = (content: string | ReadonlyArray<TextContent | ImageContent>): string =>
+  typeof content === "string"
+    ? content
+    : content.map((part) => (part.type === "text" ? part.text : "[image]")).join("\n");
+
+const isSummary = (message: UserMessage): boolean => textOf(message.content).startsWith(SUMMARY);
+
+export type Standing = {
+  /** Where the CLI's last message ends; none before its first. */
+  place: Place | undefined;
+  /** What became of the calls in that message. */
+  results: Array<ToolResultMessage>;
+  /** What other models did since. */
+  missed: Array<Message>;
+  /** The messages to answer. */
+  asked: Array<UserMessage>;
+  /** All that was said before those. */
+  earlier: Array<Message>;
+};
+
+const isOwn = (message: Message): message is AssistantMessage =>
+  message.role === "assistant" && message.provider === ANTIGRAVITY;
+
+/** How the conversation stands for the CLI, whose session remembers its own part of it. */
+export function standingOf(transcript: ReadonlyArray<Message>): Standing {
+  const messages = transcript.filter(({ role }) => role !== "system");
+  const lastAnswer = messages.findLastIndex(({ role }) => role === "assistant");
+  const lastOwn = messages.findLastIndex(isOwn);
+  const own = messages[lastOwn];
+  const asked = messages
+    .slice(lastAnswer + 1)
+    .flatMap((message) => (message.role === "user" && !isSummary(message) ? [message] : []));
+  const isAsked = (message: Message) => message.role === "user" && asked.includes(message);
+  const since = lastOwn === -1 ? [] : messages.slice(lastOwn + 1);
+  return {
+    place: own !== undefined && isOwn(own) ? parsePlace(own.responseId) : undefined,
+    results:
+      lastOwn === lastAnswer
+        ? since.flatMap((message) => (message.role === "toolResult" ? [message] : []))
+        : [],
+    missed: lastOwn === lastAnswer ? [] : since.filter((message) => !isAsked(message)),
+    asked,
+    earlier: messages.filter((message) => !isAsked(message)),
+  };
+}
+
+// agent-default (not a user rule): 2026-12-26 — how much of a conversation a CLI without it is told, most recent first.
+export const MOST_HISTORY_CHARS = 200_000;
+// agent-default (not a user rule): 2026-12-26 — how much of one tool call and of its result that has.
+const MOST_CALL_CHARS = 500;
+
+function clip(text: string, most: number): string {
+  return text.length <= most ? text : `${text.slice(0, most)}…`;
+}
+
+function told(message: Message): string {
+  switch (message.role) {
+    case "user":
+      return isSummary(message)
+        ? textOf(message.content)
+        : `Message to you:\n${textOf(message.content)}`;
+    case "assistant":
+      return message.content
+        .flatMap((part) => {
+          if (part.type === "text") {
+            return part.text.trim() === "" ? [] : [`You:\n${part.text}`];
+          }
+          return part.type === "toolCall"
+            ? [`You used ${part.name}: ${clip(JSON.stringify(part.arguments), MOST_CALL_CHARS)}`]
+            : [];
+        })
+        .join("\n\n");
+    case "toolResult":
+      return `${message.isError ? "It failed" : "It gave"}: ${clip(resultText(message), MOST_CALL_CHARS)}`;
+    default:
+      return "";
+  }
+}
+
+/** The conversation as text, without its beginning when all of it is longer than `most`. */
+export function historyText(messages: ReadonlyArray<Message>, most = MOST_HISTORY_CHARS): string {
+  const pieces: Array<string> = [];
+  let size = 0;
+  for (const message of [...messages].reverse()) {
+    const text = told(message);
+    if (text === "") {
+      continue;
+    }
+    size += text.length;
+    if (size > most) {
+      pieces.push(
+        pieces.length === 0 ? clip(text, most) : "(What was said before is left out here.)",
+      );
+      break;
+    }
+    pieces.push(text);
+  }
+  return pieces.reverse().join("\n\n");
+}
+
+/** Names a message the same whenever it is asked for again. */
+export async function idOf(message: UserMessage): Promise<string> {
+  const bytes = new TextEncoder().encode(textOf(message.content));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return `m-${message.timestamp}-${Buffer.from(digest).toString("hex").slice(0, 12)}`;
+}
+
+export function promptOf(
+  message: UserMessage,
+  dataOf: (image: ImageContent) => string,
+): Array<PromptBlock> {
+  return typeof message.content === "string"
+    ? [{ type: "text", text: message.content }]
+    : message.content.map((part) =>
+        part.type === "text"
+          ? { type: "text", text: part.text }
+          : { type: "image", data: dataOf(part), mimeType: part.mimeType },
+      );
+}
+
+function resultText(result: ToolResultMessage): string {
+  return textOf(result.content);
+}
+
+/** A result as the CLI gets it: with how to call what a search loaded, as its list of tools stays as it was. */
+export function answerText(result: ToolResultMessage, tools: ReadonlyArray<Tool>): string {
+  const text = resultText(result);
+  const details: unknown = result.details;
+  const loaded: unknown = isJsonObject(details) ? details["loaded"] : undefined;
+  if (result.toolName !== "tool_search" || !Array.isArray(loaded)) {
+    return text;
+  }
+  const found = tools.filter(({ name }) => loaded.includes(name));
+  return found.length === 0
+    ? text
+    : [
+        text,
+        `Call them with ${CALL_TOOL}. Their arguments, as JSON Schema:`,
+        ...found.map(({ name, parameters }) => `${name}: ${JSON.stringify(parameters)}`),
+      ].join("\n");
+}
+
+/** The tools the CLI is given beside its own. */
+export function offeredTools(
+  tools: ReadonlyArray<Tool>,
+): Array<{ name: string; description: string; inputSchema: object }> {
+  return [
+    ...tools.flatMap(({ name, description, parameters }) =>
+      NOT_OFFERED.has(name)
+        ? []
+        : [{ name, description: description || name, inputSchema: parameters }],
+    ),
+    {
+      name: CALL_TOOL,
+      description:
+        "Calls a tool that tool_search loaded, by its name and with the arguments its schema there asks for.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "The tool's name, as tool_search gave it." },
+          arguments: { type: "object", description: "The tool's arguments." },
+        },
+        required: ["name"],
+      },
+    },
+  ];
+}
+
+export type ShownCall = { name: string; arguments: JsonObject };
+
+/** Which tool a call from the CLI is for, and with what. */
+export function calledTool(call: CallEvent): ShownCall {
+  const { name, arguments: given } = call.arguments;
+  if (call.name !== CALL_TOOL || typeof name !== "string") {
+    return { name: call.name, arguments: call.arguments };
+  }
+  return { name, arguments: isJsonObject(given) ? given : {} };
+}
+
+/** Whether a step is the CLI's own account of a call to one of our tools, which shows as that call already. */
+export function isOwnAccount(step: ToolEvent, names: ReadonlySet<string>): boolean {
+  const given = Object.values(step.input).filter((value) => typeof value === "string");
+  if (given.includes(SERVER) && given.some((value) => names.has(value))) {
+    return true;
+  }
+  return (
+    step.title.split(/[^A-Za-z0-9]+/).includes(SERVER) &&
+    [...names].some((name) => step.title.includes(name))
+  );
+}
+
+const COMMANDS = ["command", "CommandLine", "commandLine", "cmd"];
+const PATHS = [
+  "path",
+  "file_path",
+  "filePath",
+  "AbsolutePath",
+  "absolutePath",
+  "TargetFile",
+  "targetFile",
+  "file",
+];
+
+function firstText(input: JsonObject, names: ReadonlyArray<string>): string | undefined {
+  return names.map((name) => input[name]).find((value) => typeof value === "string");
+}
+
+/** A step of the CLI as a call of the tool of ours that does the same, or else of `STEP_TOOL`. */
+export function shownStep(step: ToolEvent): ShownCall {
+  const command = firstText(step.input, COMMANDS);
+  if (step.kind === "execute" && command !== undefined) {
+    return { name: "bash", arguments: { command } };
+  }
+  const path = firstText(step.input, PATHS);
+  if (step.kind === "read" && path !== undefined) {
+    return { name: "read", arguments: { path } };
+  }
+  if (step.kind === "edit" && path !== undefined) {
+    return { name: "edit", arguments: { path, edits: [] } };
+  }
+  return { name: STEP_TOOL, arguments: { title: step.title || step.kind, ...step.input } };
+}

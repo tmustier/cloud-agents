@@ -25,7 +25,7 @@ export function signInMachine(owner: string): string {
 }
 
 export const AGY = "/opt/agy/agy";
-const PROXY = "http://127.0.0.1:7421";
+export const PROXY = "http://127.0.0.1:7421";
 const WAITING = "/run/antigravity-sign-in";
 
 /**

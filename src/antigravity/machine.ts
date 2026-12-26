@@ -1,0 +1,191 @@
+import { formatError } from "../parse";
+import { CA, ENVIRONMENT_HOST } from "../sandbox";
+import { Bridge, BRIDGE_PORT } from "./bridge-client";
+import source from "./bridge.mjs?raw";
+import { AGY, failureIn, PROXY, takeSignIn, WITH_AGY } from "./sign-in";
+
+const DIR = "/root/.antigravity-bridge";
+const BRIDGE = `node ${DIR}/bridge.mjs`;
+
+// The desktop's launcher ends the proxy when the owner turns routing off, and finds a running one by this command line.
+const KEEP_PROXY = `while pgrep -fx "${BRIDGE}" >/dev/null; do
+  curl -fsS -m 2 ${PROXY}/ready >/dev/null 2>&1 || (setsid nohup node /usr/local/sbin/browser-proxy.ts >/tmp/agy-proxy.log 2>&1 &)
+  sleep 5
+done`;
+
+/**
+ * Bash that leaves the bridge running on this machine with the CLI signed in as its owner. Prints `RUNNING` when the
+ * one `BRIDGE_KEPT` is the token of still runs, `OK` after starting another, or `FAILED` and why.
+ */
+export const START_BRIDGE = `answers() { curl -fsS -m 2 -H "Authorization: Bearer $1" http://127.0.0.1:${BRIDGE_PORT}/health >/dev/null 2>&1; }
+if [ -n "$BRIDGE_KEPT" ] && answers "$BRIDGE_KEPT"; then echo RUNNING; exit 0; fi
+${WITH_AGY}
+${takeSignIn(CA, ENVIRONMENT_HOST)}
+workspace=$PWD
+mkdir -p ${DIR} && cd ${DIR} || { echo "FAILED The bridge has no folder on this machine."; exit 0; }
+printf '%s' "$BRIDGE_SOURCE" > bridge.mjs
+unset BRIDGE_SOURCE BRIDGE_KEPT
+if pkill -fx "${BRIDGE}"; then
+  for _ in $(seq 50); do pgrep -fx "${BRIDGE}" >/dev/null || break; sleep 0.1; done
+fi
+export BRIDGE_DIR=${DIR} BRIDGE_CWD="$workspace" BRIDGE_PORT=${BRIDGE_PORT} AGY_BIN=${AGY} NO_PROXY=127.0.0.1,localhost
+(cd "$workspace" && setsid nohup ${BRIDGE} >>${DIR}/out.log 2>&1 </dev/null &)
+for _ in $(seq 100); do
+  if answers "$BRIDGE_TOKEN"; then
+    pgrep -f '^sh -c while pgrep -fx .*antigravity-bridge' >/dev/null || (setsid nohup sh -c '${KEEP_PROXY}' >/dev/null 2>&1 </dev/null &)
+    echo OK; exit 0
+  fi
+  sleep 0.1
+done
+echo "FAILED The bridge to the Antigravity CLI did not start: $(tail -n 1 out.log | cut -c1-200)"`;
+
+export type KeptBridge = {
+  token: string;
+  epoch: string;
+  /** Of the bridge's code. */
+  version: string;
+  /** The turn that was asked for and has not been seen to end. */
+  open?: string;
+  /** The CLI has to take its owner's sign-in anew. */
+  isStale?: boolean;
+};
+
+export type BridgeHost = {
+  /** What the bridge's port answers; undefined when the machine sleeps or nothing listens there. */
+  visit: (port: number, request: Request) => Promise<Response | undefined>;
+  /** Runs bash in the workspace, waking the machine; what it printed. */
+  run: (script: string, env: Record<string, string>) => Promise<string>;
+  /** Hears of each request: the CLI works on the machine by itself, which keeps it awake and changes its files. */
+  used: () => void;
+  /** The token of the bridge that was started last. Only the agent's object has it. */
+  kept: { get: () => KeptBridge | undefined; put: (kept: KeptBridge) => void };
+};
+
+const randomHex = (bytes: number): string =>
+  Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
+
+async function versionOf(code: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
+  return Buffer.from(digest).toString("hex").slice(0, 16);
+}
+
+/** The bridge on an agent's machine: started when it is not there, with a token only the agent's object knows. */
+export class BridgeMachine {
+  readonly #host: BridgeHost;
+  #starting: Promise<Bridge> | undefined;
+  #stopping: Promise<void> = Promise.resolve();
+
+  constructor(host: BridgeHost) {
+    this.#host = host;
+  }
+
+  #bridgeOf({ token, epoch }: KeptBridge): Bridge {
+    return new Bridge(epoch, async (path, { method, body, signal }) => {
+      this.#host.used();
+      return this.#host.visit(
+        BRIDGE_PORT,
+        new Request(`http://bridge${path}`, {
+          method,
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          ...(body !== undefined && { body }),
+          ...(signal !== undefined && { signal }),
+        }),
+      );
+    });
+  }
+
+  #change(change: Partial<KeptBridge>): void {
+    const kept = this.#host.kept.get();
+    if (kept !== undefined) {
+      this.#host.kept.put({ ...kept, ...change });
+    }
+  }
+
+  /** The bridge started as `epoch`, if no other was started since. */
+  known(epoch: string): Bridge | undefined {
+    const kept = this.#host.kept.get();
+    return kept?.epoch === epoch ? this.#bridgeOf(kept) : undefined;
+  }
+
+  /** The bridge for the next turn, once a stop that is under way is over: started if it does not run as it should. */
+  async bridge(): Promise<Bridge> {
+    await this.#stopping;
+    const version = await versionOf(source);
+    const kept = this.#host.kept.get();
+    if (kept !== undefined && kept.isStale !== true) {
+      const bridge = this.#bridgeOf(kept);
+      const health = await bridge.health().catch(() => undefined);
+      if (health !== undefined && (kept.version === version || health.turn !== undefined)) {
+        return bridge;
+      }
+    }
+    this.#starting ??= this.#start(kept, version).finally(() => {
+      this.#starting = undefined;
+    });
+    return this.#starting;
+  }
+
+  async #start(before: KeptBridge | undefined, version: string): Promise<Bridge> {
+    const next: KeptBridge = { token: randomHex(24), epoch: randomHex(4), version };
+    const isReplaced = before?.isStale === true || before?.version !== version;
+    const said = await this.#host.run(START_BRIDGE, {
+      BRIDGE_TOKEN: next.token,
+      BRIDGE_KEPT: isReplaced ? "" : before.token,
+      BRIDGE_SOURCE: source,
+    });
+    if (before !== undefined && /^RUNNING$/m.test(said)) {
+      return this.#bridgeOf(before);
+    }
+    if (!/^OK$/m.test(said)) {
+      throw new Error(
+        failureIn(said) ??
+          "The bridge to the Antigravity CLI could not be started on this machine.",
+      );
+    }
+    this.#host.kept.put(next);
+    return this.#bridgeOf(next);
+  }
+
+  /** Has the next turn start the CLI again with the sign-in its owner has by then. */
+  signInAgain(): void {
+    this.#change({ isStale: true });
+  }
+
+  get openTurn(): string | undefined {
+    return this.#host.kept.get()?.open;
+  }
+
+  opened(turn: string): void {
+    this.#change({ open: turn });
+  }
+
+  ended(): void {
+    const kept = this.#host.kept.get();
+    if (kept?.open !== undefined) {
+      const { open: _, ...rest } = kept;
+      this.#host.kept.put(rest);
+    }
+  }
+
+  /** Cancels the CLI's turn if one is open, which nobody waits for any more. */
+  async stopTurn(): Promise<void> {
+    const kept = this.#host.kept.get();
+    if (kept?.open === undefined) {
+      return;
+    }
+    this.ended();
+    try {
+      await this.#bridgeOf(kept).cancel();
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "antigravity_not_stopped", error: formatError(error) }));
+    }
+  }
+
+  /** Stops the CLI's turn once the agent's own run is aborted; the next turn waits for both. */
+  async stopAfter(abort: Promise<unknown>): Promise<void> {
+    const stopping = abort.then(() => this.stopTurn());
+    this.#stopping = stopping.catch(() => {});
+    await stopping;
+  }
+}
