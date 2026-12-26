@@ -51,13 +51,16 @@ export function writeReport(
   );
 }
 
-/** The owner saw the conversation up to entry `through`; 0 marks it as unread. */
-export function writeSeen(sql: Sql, owner: string, id: string, through: number): void {
+/** The owner saw the conversation up to entry `through` at `now`; 0 marks it as unread. */
+export function writeSeen(sql: Sql, owner: string, id: string, through: number, now: number): void {
   sql.exec(
-    `UPDATE agents SET seen_through = CASE WHEN ? = 0 THEN 0 ELSE MAX(COALESCE(seen_through, 0), ?) END
+    `UPDATE agents SET seen_through = CASE WHEN ? = 0 THEN 0 ELSE MAX(COALESCE(seen_through, 0), ?) END,
+       seen_at = CASE WHEN ? = 0 THEN seen_at ELSE ? END
      WHERE owner = ? AND id = ?`,
     through,
     through,
+    through,
+    now,
     owner,
     id,
   );

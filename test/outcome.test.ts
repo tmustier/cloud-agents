@@ -237,13 +237,14 @@ describe("what waits for the owner", () => {
     expect(attentionOf({ ...idle, saidThrough: 5, owed: false })).toEqual({});
   });
 
-  it("clears a question and a failure once seen, but not an approval", () => {
+  it("keeps a question and a failure after they were seen, until the agent runs again", () => {
     const asks = { ...idle, needsAnswer: true, saidThrough: 5 };
     const failed = { ...idle, status: "failed", saidThrough: 5 } as const;
-    expect(attentionOf(asks).needsYou).toBe("question");
-    expect(attentionOf(failed).needsYou).toBe("failure");
-    expect(attentionOf({ ...asks, seenThrough: 6 })).toEqual({});
-    expect(attentionOf({ ...failed, seenThrough: 6 })).toEqual({});
+    expect(attentionOf(asks)).toEqual({ unread: true, needsYou: "question" });
+    expect(attentionOf(failed)).toEqual({ unread: true, needsYou: "failure" });
+    expect(attentionOf({ ...asks, seenThrough: 6 })).toEqual({ needsYou: "question" });
+    expect(attentionOf({ ...failed, seenThrough: 6 })).toEqual({ needsYou: "failure" });
+    expect(attentionOf({ ...asks, status: "running" })).toEqual({});
     const waits = {
       ...idle,
       status: "waiting_approval",
@@ -251,6 +252,16 @@ describe("what waits for the owner", () => {
       seenThrough: 6,
     } as const;
     expect(attentionOf(waits)).toEqual({ needsYou: "approval" });
+  });
+
+  it("leaves the question of an agent that another agent asked, or that was stopped, to whoever looks", () => {
+    const asks = { ...idle, needsAnswer: true, saidThrough: 5, seenThrough: 5 };
+    expect(attentionOf({ ...asks, owed: false })).toEqual({});
+    expect(attentionOf({ ...asks, owed: false, seenThrough: 0 })).toEqual({
+      unread: true,
+      needsYou: "question",
+    });
+    expect(attentionOf({ ...asks, status: "stopped" })).toEqual({});
   });
 
   it("leaves a running agent alone", () => {

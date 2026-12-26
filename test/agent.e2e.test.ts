@@ -612,8 +612,33 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
     const seen = await row();
     expect(seen?.["unread"]).toBeUndefined();
-    expect(seen?.["needsYou"]).toBeUndefined();
+    expect(seen?.["needsYou"]).toBe("question");
+    expect(seen?.["seenAt"]).toBeTypeOf("number");
     expect(seen?.["updatedAt"]).toBe(asked?.["updatedAt"]);
+  });
+
+  it("lists how far a branch that an agent committed to has got", async ({ expect }) => {
+    const repo = "octocat/Spoon-Knife";
+    const commit = [
+      "mkdir /workspace/app && cd /workspace/app && git init -q -b e2e-landing",
+      `git remote add origin https://github.com/${repo}.git`,
+      "git -c user.name=T -c user.email=t@example.com commit -q --allow-empty -m e2e && echo ok",
+    ].join(" && ");
+    const { agentId, status } = await runAgent(
+      `Run exactly this in bash, then reply with DONE: ${commit}`,
+      QUICK,
+    );
+    expect(status).toBe("done");
+    const landings = async () => {
+      const { json } = await api("GET", "/agents");
+      const row = Array.isArray(json)
+        ? json.filter(isJsonObject).find(({ id }) => id === agentId)
+        : undefined;
+      return row?.["landings"];
+    };
+    await expect
+      .poll(landings, { timeout: 60_000, interval: 2000 })
+      .toEqual([{ repo, branch: "e2e-landing", stage: "unpushed", over: false }]);
   });
 
   const read = async (path: string) => (await api("GET", path)).json;

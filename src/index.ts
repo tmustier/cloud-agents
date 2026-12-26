@@ -699,6 +699,7 @@ async function answerApi(
     }
     if (parts[0] === "agents") {
       if (request.method === "GET" && parts.length === 1) {
+        await control.archiveQuiet(owner);
         const own = await control.listAgents(owner, url.searchParams.get("all") === "1");
         if (url.searchParams.get("shared") !== "1") {
           return json(own);

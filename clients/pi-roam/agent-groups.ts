@@ -1,23 +1,34 @@
+import { landedOf, landingsOf } from "./agent-landing.ts";
 import type { AgentRow } from "./agent-row.ts";
 import { type AgentNode, familyOf, lastActive, treeOf } from "./agent-tree.ts";
 
 export type AgentGroup = {
-	readonly kind: "needsYou" | "pinned" | "atWork" | "repository" | "shared" | "waiting" | "older" | "archived";
+	readonly kind:
+		| "needsYou"
+		| "pinned"
+		| "atWork"
+		| "repository"
+		| "shared"
+		| "waiting"
+		| "done"
+		| "older"
+		| "archived";
 	/** Of a `repository` group; undefined for agents that started in none. */
 	readonly repo?: string | undefined;
 	readonly nodes: readonly AgentNode[];
 };
 
 const BEFORE: readonly AgentGroup["kind"][] = ["needsYou", "pinned", "atWork"];
-const AFTER: readonly AgentGroup["kind"][] = ["shared", "waiting", "older", "archived"];
+const AFTER: readonly AgentGroup["kind"][] = ["shared", "waiting", "done", "older", "archived"];
 
-// agent-default (not a user rule): 2026-12-26
-const QUIET_MS = 7 * 24 * 3_600_000;
+// The owner's number: "maybe try 3 days".
+const QUIET_MS = 3 * 24 * 3_600_000;
 
 /**
  * Agents with the ones below them, last active first: those waiting for the person, pinned and at work; then a group for
- * each repository; then those other members shared, those that only wait for a schedule or news, quiet ones and
- * archived ones.
+ * each repository; then those other members shared, those that only wait for a schedule or news, those whose branches
+ * are all as far as they can get, quiet ones and archived ones. A question or failure the person saw and left for
+ * three days no longer counts as waiting for them.
  */
 export function groupsOf(agents: readonly AgentRow[], now: number): AgentGroup[] {
 	const groups = new Map<AgentGroup["kind"], AgentNode[]>();
@@ -46,11 +57,13 @@ function add<K>(groups: Map<K, AgentNode[]>, key: K, node: AgentNode): void {
 function kindOf(node: AgentNode, now: number): AgentGroup["kind"] {
 	const family = familyOf(node);
 	if (node.agent.access !== undefined) return "shared";
-	if (family.some((agent) => agent.needsYou !== undefined)) return "needsYou";
+	const lastSeen = Math.max(lastActive(node), ...family.map((agent) => agent.seenAt ?? 0));
+	const quiet = now - lastSeen > QUIET_MS && !family.some((agent) => agent.unread === true);
+	if (family.some(({ needsYou }) => needsYou === "approval" || (needsYou !== undefined && !quiet))) return "needsYou";
 	if (family.some((agent) => agent.pinned === true)) return "pinned";
 	if (family.some((agent) => agent.status === "running")) return "atWork";
 	if (family.some(({ watches = [], schedules = [] }) => watches.length + schedules.length > 0)) return "waiting";
-	const quiet = now - lastActive(node) > QUIET_MS && !family.some((agent) => agent.unread === true);
+	if (landedOf(landingsOf(family))?.over === true) return "done";
 	return quiet ? "older" : "repository";
 }
 
