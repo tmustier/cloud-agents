@@ -35,6 +35,11 @@ const ScheduleRow = obj({
 	last: opt(obj({ at: num(), result: str() })),
 });
 
+/**
+ * What an agent needs from its owner: a yes to a tool call, an answer to what it asked, or a look at a run that failed.
+ */
+export const Need = oneOf("approval", "question", "failure");
+
 export const AgentRow = obj({
 	id: str(),
 	name: str(),
@@ -43,6 +48,8 @@ export const AgentRow = obj({
 	status: str(),
 	activity: opt(str()),
 	parentId: opt(str()),
+	/** `start:<parent>:<callId>` when an `agent_start` call made it. */
+	requestId: opt(str()),
 	target: opt(str()),
 	watches: opt(arr(str())),
 	schedules: opt(arr(ScheduleRow)),
@@ -51,8 +58,33 @@ export const AgentRow = obj({
 	createdAt: num(),
 	updatedAt: num(),
 	archivedAt: opt(num()),
+	/** The GitHub repository it started in, `owner/name`. */
+	repo: opt(str()),
+	/** Its last run ended after its owner last looked. */
+	unread: opt(bool()),
+	/** The newest entry of its last run, which `needsYou` and `replies` are about. */
+	saidThrough: opt(num()),
+	needsYou: opt(Need),
+	/** Answers its owner is likely to give, the likeliest first. */
+	replies: opt(arr(str())),
+	pinned: opt(bool()),
 });
 export type AgentRow = Static<typeof AgentRow>;
+
+/** How a run ended, or that it still goes on. */
+export const Outcome = obj({
+	status: oneOf("running", "done", "unanswered"),
+	/** The agent's answer, once `done`. */
+	text: opt(str()),
+	/** Why there is none, once `unanswered`. */
+	reason: opt(str()),
+});
+export type Outcome = Static<typeof Outcome>;
+
+/** A task or a message for an agent. */
+export const Said = str({ min: 1, max: 100_000 }); // agent-default (not a user rule): 2026-12-26
+/** An agent's id. */
+export const AgentId = str({ min: 1, max: 100 });
 
 export const ApprovalRow = obj({
 	key: str(),
@@ -80,6 +112,27 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 	},
 	methods: {
 		refresh: method(),
+		/** Asks the Worker now. Answers its agents, newest first, which `agents` then holds too. */
+		list: method(obj({}), obj({ agents: arr(AgentRow) })),
+		/**
+		 * Starts an agent on a task: in a GitHub repository (`owner/name`), else in an empty folder of its own. `model`
+		 * is the Worker's name for one, `provider/model`. Answers the agent, the Pi session showing it and the run to
+		 * `wait` for.
+		 */
+		start: method(
+			obj({ task: Said, repo: opt(str({ max: 200 })), model: opt(str({ max: 200 })), name: opt(str({ max: 200 })) }),
+			obj({ agent: str(), session: SessionId, operation: str() }),
+		),
+		/** Sends an agent a message, read when its run ends or, with `steer`, during it. Answers the run to `wait` for. */
+		send: method(obj({ agent: AgentId, text: Said, steer: opt(bool()) }), obj({ operation: str() })),
+		/** Waits a few seconds for a run to end. */
+		wait: method(obj({ agent: AgentId, operation: str({ min: 1, max: 300 }) }), Outcome),
+		/** Stops what an agent does now. It stays ready for the next message. */
+		abort: method(obj({ agent: AgentId })),
+		/** Stops an agent, its sandbox, its schedules and its watches, with `tree` also those of the agents it started. */
+		stop: method(obj({ agent: AgentId, tree: opt(bool()) })),
+		/** Its owner has seen an agent's conversation up to entry `through` (a row's `saidThrough`); 0 marks it unread. */
+		seen: method(obj({ agent: AgentId, through: num() })),
 		/** Restores an archived agent. Answers the session that shows it. */
 		restore: method(obj({ agent: str({ max: 100 }) }), obj({ session: SessionId })),
 		/** Ends one of the agent's schedules. */
@@ -108,12 +161,26 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["url", "hasToken", "error", "agents", "approvals", "refreshedAt", "sessions", "refresh"],
+			gives: ["url", "hasToken", "error", "agents", "approvals", "refreshedAt", "sessions", "refresh", "list"],
 			atLeast: viewer,
 		},
 		use: {
 			label: messages.message("tickUse"),
-			gives: ["read", "restore", "unwatch", "unschedule", "decide", "agentOf", "desktop"],
+			gives: [
+				"read",
+				"restore",
+				"unwatch",
+				"unschedule",
+				"decide",
+				"agentOf",
+				"desktop",
+				"start",
+				"send",
+				"wait",
+				"abort",
+				"stop",
+				"seen",
+			],
 			atLeast: participant,
 		},
 		setup: {

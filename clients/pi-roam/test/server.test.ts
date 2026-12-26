@@ -45,6 +45,14 @@ const fakeFetch = async (input: string, init?: RequestInit) => {
 	if (auth !== "Bearer secret-token") return Response.json({ error: "unauthorised" }, { status: 401 });
 	if (method === "GET" && path === "/agents") return Response.json(worker.agents);
 	if (method === "GET" && path === "/approvals") return Response.json(worker.approvals);
+	if (method === "GET" && /^\/agents\/[^/]+\/wait\/[^/]+$/.test(path)) {
+		return worker.busy
+			? Response.json({ status: "running" }, { status: 202 })
+			: Response.json({ status: "done", text: "Done." });
+	}
+	if (method === "POST" && /^\/agents\/[^/]+\/messages$/.test(path)) {
+		return Response.json({ operationId: "op1", accepted: true });
+	}
 	const one = /^\/agents\/([^/]+)(?:\/(\w+))?$/.exec(path);
 	if (one && method === "POST" && one[2] === "stop") worker.busy = false;
 	if (one && method === "POST" && one[2] === "archive" && worker.busy) {
@@ -148,11 +156,53 @@ it("lets a Participant decide and end what an agent waits for, each followed by 
 	assert.ok(worker.calls.filter((c) => c === "GET /agents").length >= 3, "a refresh after each change");
 });
 
+it("says what each agent needs from its owner, in the list kept and in one asked for now", async () => {
+	const { ann, connection } = await as("viewer");
+	const asks = { needsYou: "question", replies: ["Yes", "No"], unread: true, saidThrough: 11, repo: "ann/site" };
+	worker.agents = [{ ...agent("a1", 1), ...asks, pinned: true, needsYou: "question" }, agent("a2", 2)];
+	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
+		const { agents } = await ref.list!({}, ctx);
+		assert.deepEqual(agents[1], { ...agent("a1", 1), ...asks, pinned: true });
+		assert.deepEqual(agents[0], agent("a2", 2));
+		await until(ref.agents!, (kept) => kept[1]?.needsYou === "question", within("the list kept", ctx));
+		worker.failing = true;
+		await assert.rejects(ref.list!({}, ctx), /500/);
+	});
+});
+
+it("lets a Participant message an agent, wait for its answer, mark it seen and stop it", async () => {
+	const { ann, connection } = await as("participant");
+	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
+		worker.calls = [];
+		worker.busy = true;
+		const { operation } = await ref.send!({ agent: "a1", text: "Yes", steer: true }, ctx);
+		assert.deepEqual(await ref.wait!({ agent: "a1", operation }, ctx), { status: "running" });
+		await ref.abort!({ agent: "a1" }, ctx);
+		worker.busy = false;
+		assert.deepEqual(await ref.wait!({ agent: "a1", operation }, ctx), { status: "done", text: "Done." });
+		await ref.seen!({ agent: "a1", through: 11 }, ctx);
+		await ref.stop!({ agent: "a1", tree: true }, ctx);
+		assert.deepEqual(
+			worker.calls.filter((call) => !call.startsWith("GET /a")),
+			[
+				'POST /agents/a1/messages {"text":"Yes","steer":true}',
+				"POST /agents/a1/abort",
+				'POST /agents/a1/seen {"through":11}',
+				'POST /agents/a1/stop {"tree":true}',
+			],
+		);
+		assert.equal(worker.calls.filter((call) => call.startsWith("GET /agents/a1/wait/op1")).length, 2);
+	});
+});
+
 it("lets a Viewer read and refresh, not run agents or configure", async () => {
 	const { ann, connection } = await as("viewer");
 	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
 		assert.equal(ref.configure, undefined);
 		assert.equal(ref.decide, undefined);
+		assert.equal(ref.start, undefined);
+		assert.equal(ref.send, undefined);
+		assert.equal(ref.stop, undefined);
 		await ref.refresh!(ctx);
 		await until(ref.agents!, (agents) => agents.length === 2, within("the agents", ctx));
 	});

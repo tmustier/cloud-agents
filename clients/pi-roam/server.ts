@@ -28,15 +28,17 @@ import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
 
+type Kept = { agents: AgentRow[]; approvals: ApprovalRow[]; refreshedAt: number; error: string };
+
+/** The first version whose approvals say which call asked. */
+const CALLS_NAMED = 7;
+
 const Snapshot = cloudPlugin.thingValue(ConnectionKind, "snapshot", {
-	version: 7,
+	version: 8,
 	schema: obj({ agents: arr(AgentRow), approvals: arr(ApprovalRow), refreshedAt: num(), error: str() }),
 	empty: { agents: [], approvals: [], refreshedAt: 0, error: "" },
-	/** Approvals are read again at once; older ones do not say which call asked. */
-	migrate: (old: JsonValue) => ({
-		...(old as { agents: AgentRow[]; refreshedAt: number; error: string }),
-		approvals: [],
-	}),
+	migrate: (old: JsonValue, from: number): Kept =>
+		from < CALLS_NAMED ? { ...(old as Kept), approvals: [] } : (old as Kept),
 });
 
 const CLI_CONFIG = join(homedir(), ".config", "cloud-agents", "config.json");
@@ -72,10 +74,15 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 
 				const withApi = apiOf({ thing, url: url.value, tokenRef: tokenRef.value, fetchImpl, vault });
 
+				const read = async (ctx: Context) => {
+					const [agents, approvals] = await withApi(ctx, (api) => Promise.all([api.agents(), api.approvals()]));
+					await snapshot.update(() => ({ agents, approvals, refreshedAt: Date.now(), error: "" }), ctx);
+					return agents;
+				};
+
 				const refresh = async (ctx: Context) => {
 					try {
-						const [agents, approvals] = await withApi(ctx, (api) => Promise.all([api.agents(), api.approvals()]));
-						await snapshot.update(() => ({ agents, approvals, refreshedAt: Date.now(), error: "" }), ctx);
+						await read(ctx);
 					} catch (error) {
 						const why = error instanceof Error ? error.message : String(error);
 						await snapshot.update((s) => ({ ...s, error: why }), ctx);
@@ -116,6 +123,22 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					refreshedAt: () => self.derive([snapshot.value], ([s]) => s.refreshedAt),
 					sessions: () => self.derive([placements.inCloud], ([value]) => value),
 					refresh: (ctx) => refresh(ctx),
+					list: async (_args, ctx) => ({ agents: await read(ctx) }),
+					start: async (of, ctx) => {
+						const list = await ctx.get(SessionList, { connection: thing });
+						const started = await list.start(of, ctx);
+						await refresh(ctx);
+						return started;
+					},
+					send: async ({ agent, text, steer }, ctx) => {
+						const operation = await withApi(ctx, (api) => api.send(agent, { text, steer: steer === true }));
+						await refresh(ctx);
+						return { operation };
+					},
+					wait: ({ agent, operation }, ctx) => withApi(ctx, (api) => api.wait(agent, operation)),
+					abort: ({ agent }, ctx) => change(ctx, (api) => api.abort(agent)),
+					stop: ({ agent, tree }, ctx) => change(ctx, (api) => api.stop(agent, tree === true)),
+					seen: ({ agent, through }, ctx) => change(ctx, (api) => api.seen(agent, through)),
 					restore: async ({ agent }, ctx) => {
 						const list = await ctx.get(SessionList, { connection: thing });
 						const shown = await list.restore({ agent }, ctx);

@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -260,6 +262,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/messages`, { text: "Come back" });
     await says(id, "assistant", "You said: Come back");
     expect(await listed()).toContain(id);
+  });
+
+  it("answers Pi in its own session protocol, for a session of Pi's that runs here", async () => {
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const asked = request(`${worker.url}/sessions/${randomUUID()}/connect`, {
+        headers: {
+          authorization: `Bearer ${worker.token}`,
+          connection: "Upgrade",
+          upgrade: "websocket",
+          "sec-websocket-version": "13",
+          "sec-websocket-key": randomBytes(16).toString("base64"),
+        },
+      });
+      asked.on("upgrade", ({ statusCode }, socket) => {
+        socket.destroy();
+        resolve(statusCode);
+      });
+      asked.on("response", (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      asked.on("error", reject);
+      asked.end();
+    });
+    expect(status).toBe(101);
   });
 
   it("tells an agent that it has no sandbox, and goes on", async () => {
