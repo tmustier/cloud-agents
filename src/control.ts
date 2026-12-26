@@ -33,7 +33,8 @@ import type { BranchHead } from "./landing";
 import { Landings } from "./landings";
 import { quietFamilies } from "./quiet";
 import { writeReport, writeSeen, writeStep } from "./agent-rows";
-import { agentPage, deliverToOwner, eitherWay, slackPerson } from "./owner-message";
+import { agentPage, deliverToOwner, slackPerson, tellOwner } from "./owner-message";
+import type { Notified } from "./owner-message";
 import type { Delivery } from "./owner-message";
 import { ProjectSnapshots } from "./project-snapshots";
 import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
@@ -981,22 +982,23 @@ export class Control extends DurableObject<Env> {
   }
 
   /**
-   * Sends the owner a direct message in Slack, whose thread then reaches the agent, and a notification with `words`
-   * to the devices that asked for them. A new message each time, as Slack need not notify about a reply in a thread.
+   * Sends a notification with `words` to the devices that asked for them, and the owner a direct message in Slack,
+   * whose thread then reaches the agent, unless a signed-in device took the notification. A new message each time,
+   * as Slack need not notify about a reply in a thread.
    */
   async #messageOwner(
     agentId: string,
     { text, blocks, words }: { text: string; blocks: Array<SlackBlock>; words: string },
     onSent = () => {},
   ): Promise<Delivery> {
-    const [inSlack, pushed] = await Promise.all([
-      this.#messageInSlack(agentId, text, blocks, onSent),
-      this.#push(agentId, words),
-    ]);
-    if (inSlack.kind !== "delivered" && pushed.kind === "delivered") {
+    const { delivery, inSlack } = await tellOwner({
+      notify: () => this.#push(agentId, words),
+      slack: () => this.#messageInSlack(agentId, text, blocks, onSent),
+    });
+    if (delivery.kind === "delivered" && !inSlack) {
       onSent();
     }
-    return eitherWay(inSlack, pushed);
+    return delivery;
   }
 
   async #messageInSlack(
@@ -1146,11 +1148,11 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Notifies every device of the owner's about `agentId`, under its name; none of someone who may no longer sign in. */
-  async #push(agentId: string, words: string): Promise<Delivery> {
+  async #push(agentId: string, words: string): Promise<Notified> {
     const owner = this.#owner();
     const user = await exports.Directory.getByName("directory").user(owner);
     if (user?.disabledAt !== undefined) {
-      return { kind: "unavailable", why: "This user is disabled" };
+      return { kind: "unavailable", why: "This user is disabled", inFull: false };
     }
     const devices = this.ctx.storage.sql
       .exec<PushDevice & { until: number | null }>(
@@ -1170,18 +1172,18 @@ export class Control extends DurableObject<Env> {
   async #pushTo(
     devices: ReadonlyArray<PushDevice & { until: number | null }>,
     message: { title: string; body: string; url: string; tag?: string },
-  ): Promise<Delivery> {
+  ): Promise<Notified> {
     if (devices.length === 0) {
-      return { kind: "unavailable", why: "No device asked for notifications" };
+      return { kind: "unavailable", why: "No device asked for notifications", inFull: false };
     }
     const keys = await this.#pushKeys();
     const said = JSON.stringify(message);
     const hinted = JSON.stringify(SIGNED_OUT_PUSH);
     const sender = this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
     const results = await Promise.all(
-      devices.map(async (device): Promise<Pushed> => {
+      devices.map(async (device): Promise<{ pushed: Pushed; isSignedIn: boolean }> => {
+        const isSignedIn = device.until === null || device.until > Date.now();
         try {
-          const isSignedIn = device.until === null || device.until > Date.now();
           const text = isSignedIn ? said : hinted;
           const request = await pushRequest(device, text, keys, sender, Date.now());
           const response = await fetch(request, { signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) });
@@ -1200,20 +1202,21 @@ export class Control extends DurableObject<Env> {
           if (pushed === "gone") {
             this.removePushDevice(device.endpoint);
           }
-          return pushed;
+          return { pushed, isSignedIn };
         } catch (error) {
           // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
           console.log(JSON.stringify({ event: "push_failed", error: formatError(error) }));
-          return "failed";
+          return { pushed: "failed", isSignedIn };
         }
       }),
     );
-    if (results.includes("delivered")) {
-      return { kind: "delivered" };
+    const took = results.filter(({ pushed }) => pushed === "delivered");
+    if (took.length > 0) {
+      return { kind: "delivered", inFull: took.some(({ isSignedIn }) => isSignedIn) };
     }
-    return results.includes("failed")
-      ? { kind: "failed", why: "A push service did not answer" }
-      : { kind: "unavailable", why: "No device took the notification" };
+    return results.some(({ pushed }) => pushed === "failed")
+      ? { kind: "failed", why: "A push service did not answer", inFull: false }
+      : { kind: "unavailable", why: "No device took the notification", inFull: false };
   }
 
   async #notify(agentId: string, ask: ApprovalAsk): Promise<void> {
@@ -1650,11 +1653,17 @@ export class Control extends DurableObject<Env> {
     await this.#landings.report(agentId, heads);
   }
 
-  /** Archives the agents that have been quiet for long enough, each with those below it. */
-  archiveQuiet(owner: string): Array<string> {
-    return quietFamilies(this.listAgents(owner), Date.now()).flatMap(
+  /** Archives the agents that have been quiet for long enough, each with those below it, and closes their portals. */
+  async archiveQuiet(owner: string): Promise<Array<string>> {
+    const archived = quietFamilies(this.listAgents(owner), Date.now()).flatMap(
       (root) => this.archiveAgentTree(owner, root).archived,
     );
+    for (const id of archived) {
+      if (this.agent(owner, id)?.portals !== undefined) {
+        await exports.Agent.getByName(id).closePortals();
+      }
+    }
+    return archived;
   }
 
   /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */

@@ -5,12 +5,31 @@ import type { SlackPostResult } from "./slack.ts";
 /** `failed` is worth another try; `unavailable` would fail the same way. */
 export type Delivery = { kind: "delivered" } | { kind: "unavailable" | "failed"; why: string };
 
+/** How a notification went. `inFull` when a device still signed in took all of it, rather than only the hint. */
+export type Notified = Delivery & { inFull: boolean };
+
 /** How a message sent two ways went: delivered if one took it, and worth another try if one may yet. */
-export function eitherWay(one: Delivery, other: Delivery): Delivery {
+function eitherWay(one: Delivery, other: Delivery): Delivery {
   const all = [one, other];
   return (
     all.find(({ kind }) => kind === "delivered") ?? all.find(({ kind }) => kind === "failed") ?? one
   );
+}
+
+/**
+ * Tells the owner by notification, and in Slack only when no signed-in device took all of it: both would reach the
+ * same person twice. `inSlack` says whether Slack has it.
+ */
+export async function tellOwner(ways: {
+  notify: () => Promise<Notified>;
+  slack: () => Promise<Delivery>;
+}): Promise<{ delivery: Delivery; inSlack: boolean }> {
+  const { inFull, ...notified } = await ways.notify();
+  if (notified.kind === "delivered" && inFull) {
+    return { delivery: notified, inSlack: false };
+  }
+  const inSlack = await ways.slack();
+  return { delivery: eitherWay(inSlack, notified), inSlack: inSlack.kind === "delivered" };
 }
 
 /** Where a user gets private messages; undefined for one who gets none. `slackPostMessage` checks that it is a person. */
