@@ -132,6 +132,7 @@ describe("an MCP server its owner adds", () => {
   it("is refused under a built-in name, an odd name, or an address that is not plain https", () => {
     const refused: Array<[string, unknown]> = [
       ["linear", { url: "https://x.example/mcp" }],
+      ["tools", { url: "https://x.example/mcp" }],
       ["Sentry", { url: "https://x.example/mcp" }],
       ["a", { url: "https://x.example/mcp" }],
       ["connector:x", { url: "https://x.example/mcp" }],

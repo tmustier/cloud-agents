@@ -100,6 +100,8 @@ export function connectorById(id: string): Connector | undefined {
 }
 
 const ADDED_ID = /^[a-z][a-z0-9-]{1,30}$/;
+/** What follows `/connectors/` in the API besides a connector's name. */
+const API_WORDS: ReadonlySet<string> = new Set(["tools", "callback"]);
 const AUTHS: ReadonlyArray<Connector["auth"]> = ["oauth", "bearer"];
 const ACCESSES: ReadonlyArray<Connector["access"]> = ["read", "write", "open"];
 // agent-default (not a user rule): 2026-12-26 — a server its owner added asks before it changes anything, unless they say otherwise.
@@ -115,7 +117,7 @@ export function parseAddedConnector(id: string, body: unknown): Connector {
   if (!ADDED_ID.test(id)) {
     throw new Error("name it with 2 to 31 lower-case letters, digits and hyphens, a letter first");
   }
-  if (connectorById(id) !== undefined) {
+  if (connectorById(id) !== undefined || API_WORDS.has(id)) {
     throw new Error(`${id} is built in; pick another name`);
   }
   if (!isJsonObject(body) || typeof body["url"] !== "string") {
