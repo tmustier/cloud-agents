@@ -150,7 +150,21 @@ describe("Cloudflare test copy deployments", () => {
     expect(form.get("metadata")).toBe(JSON.stringify(captured));
     const file = form.get("index.js");
     expect(typeof file !== "string" && (await file?.text())).toBe("export default {}");
-    await allowed("POST", `${script}/versions?bindings_inherit=strict`, upload(captured));
+  });
+
+  it("accepts the metadata from wrangler 4.172 versions upload", async () => {
+    const version = {
+      main_module: "index.js",
+      bindings: [{ name: "FILES", type: "r2_bucket", bucket_name: "cloud-agents-test-files" }],
+      compatibility_date: "2026-12-01",
+      compatibility_flags: [],
+      keep_bindings: ["secret_text", "secret_key"],
+      annotations: { "workers/message": "Check typed upload on disposable copy" },
+    };
+    await allowed("POST", `${script}/versions?bindings_inherit=strict`, upload(version));
+  });
+
+  it("accepts test-only settings patches", async () => {
     await allowed(
       "PATCH",
       `${script}/settings`,
@@ -286,6 +300,16 @@ describe("Cloudflare test copy deployments", () => {
     await refused("DELETE", "workers/scripts/cloud-agents");
     await refused("POST", `${script}/deployments`, "{}");
     await refused("POST", `workers/workers/${id}/versions`, "{}");
+  });
+
+  it("sends canonical settings and refuses changes in another account", async () => {
+    const result = await allowed(
+      "PATCH",
+      `${script}/settings`,
+      '{"bindings":[{"name":"OTHER","type":"service"}],"bindings":[]}',
+    );
+    expect(await result.text()).toBe('{"bindings":[]}');
+    await refused("PUT", `../another/${script}`, upload(captured), "Not this account");
   });
 
   it("checks Worker and application IDs with Cloudflare and fails closed on lookup errors", async () => {
