@@ -72,9 +72,9 @@ describe("signing in to Antigravity", () => {
       start: ASKS,
       finish: 'FAILED Error: token exchange failed: oauth2: "invalid_grant" "Bad Request"',
     });
-    await expect(refused.done).rejects.toThrow(
-      'token exchange failed: oauth2: "invalid_grant" "Bad Request"',
-    );
+    await expect(refused.done).rejects.toThrow("Google did not take that code");
+    const other = signIn({ start: ASKS, finish: "FAILED Error: no route to host" });
+    await expect(other.done).rejects.toThrow(/^no route to host$/);
     const late = signIn({
       start: ASKS,
       finish: "FAILED Error: login timed out after 5m0s waiting for authorization code",
