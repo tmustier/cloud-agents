@@ -357,3 +357,39 @@ export class LandingBook {
 function dueAt(row: LandingRow): number {
   return row.checked_at === null ? row.reported_at : lookAgainAt(row.reported_at, row.checked_at);
 }
+
+/**
+ * The job that asks GitHub again. A Durable Object's capabilities share one set of job ids, so each id names its
+ * capability.
+ */
+export const LOOK = "landings:look";
+/** What the job was called in the release that brought it, which is the id of GitHub watches' own job. */
+const FORMER_LOOK = "look";
+// agent-default (not a user rule): 2026-12-26 — how long one round of questions to GitHub may take before it counts as hung.
+const HUNG_S = 10 * 60;
+
+type Jobs = {
+  push(job: {
+    id: string;
+    fn: string;
+    time: number;
+    singleflight: boolean;
+    hungTimeoutSeconds: number;
+  }): Promise<object>;
+  /** Only a job of the capability that asks is cancelled. */
+  cancel(id: string): Promise<boolean>;
+};
+
+/** Plans the next look for `next`, in place of one planned before; none when nothing is due. */
+export async function planLook(jobs: Jobs, next: number | undefined, now: number): Promise<void> {
+  await jobs.cancel(FORMER_LOOK);
+  if (next !== undefined) {
+    await jobs.push({
+      id: LOOK,
+      fn: LOOK,
+      time: Math.max(next, now),
+      singleflight: true,
+      hungTimeoutSeconds: HUNG_S,
+    });
+  }
+}

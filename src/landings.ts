@@ -1,10 +1,8 @@
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
+import { planLook } from "./landing";
 import type { BranchHead, LandingBook } from "./landing";
-
-const LOOK = "look";
-// agent-default (not a user rule): 2026-12-26 — how long one round of questions to GitHub may take before it counts as hung.
-const HUNG_S = 10 * 60;
+import { formatError } from "./parse";
 
 /** Control's part of following branches: it asks GitHub again when the next one is due. */
 export class Landings extends LifecycleCapability {
@@ -32,18 +30,17 @@ export class Landings extends LifecycleCapability {
     await this.#plan();
   }
 
-  /** Plans the next look for when the next branch is due, in place of one planned before. */
+  /** A look that can't be planned must not keep Control from starting, or an agent's report from being kept. */
   async #plan(): Promise<void> {
     const jobs = this.lifecycleServices?.jobs;
-    const next = this.book.nextLookAt();
-    if (jobs !== undefined && next !== undefined) {
-      await jobs.push({
-        id: LOOK,
-        fn: LOOK,
-        time: Math.max(next, Date.now()),
-        singleflight: true,
-        hungTimeoutSeconds: HUNG_S,
-      });
+    if (jobs === undefined) {
+      return;
+    }
+    try {
+      await planLook(jobs, this.book.nextLookAt(), Date.now());
+    } catch (error: unknown) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "landings_unplanned", error: formatError(error) }));
     }
   }
 }

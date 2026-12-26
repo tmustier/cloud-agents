@@ -5,6 +5,7 @@ import {
   LandingBook,
   lookAgainAt,
   parseBranchHeads,
+  planLook,
 } from "../src/landing.ts";
 import type { BranchHead } from "../src/landing.ts";
 import type { AskGitHub } from "../src/project.ts";
@@ -315,5 +316,48 @@ describe("the book of branches", () => {
     expect(lookAgainAt(0, 0)).toBe(2 * MINUTE);
     expect(lookAgainAt(0, 2 * HOUR)).toBe(2 * HOUR + 6 * MINUTE);
     expect(lookAgainAt(0, 100 * HOUR)).toBe(101 * HOUR);
+  });
+});
+
+/** The jobs of one Durable Object as the `agents` package keeps them: one set of ids for all its capabilities. */
+function jobTable(held: Record<string, { owner: string; time: number }> = {}) {
+  const jobsOf = (owner: string) => ({
+    push: ({ id, time }: { id: string; time: number }) => {
+      const holder = held[id]?.owner;
+      if (holder !== undefined && holder !== owner) {
+        return Promise.reject(new Error(`Job id "${id}" already belongs to "${holder}"`));
+      }
+      const job = { owner, time };
+      held[id] = job;
+      return Promise.resolve(job);
+    },
+    cancel: (id: string) => {
+      const mine = held[id]?.owner === owner;
+      if (mine) {
+        delete held[id];
+      }
+      return Promise.resolve(mine);
+    },
+  });
+  return { held, jobsOf };
+}
+
+describe("the job that looks again", () => {
+  it("has an id of its own beside the job of GitHub watches", async () => {
+    const watches = { owner: "github-watches", time: 5 };
+    const { held, jobsOf } = jobTable({ look: watches });
+    await planLook(jobsOf("landings"), 100, 40);
+    expect(held).toEqual({ look: watches, "landings:look": { owner: "landings", time: 100 } });
+    await planLook(jobsOf("landings"), 20, 40);
+    expect(held["landings:look"]?.time).toBe(40);
+  });
+
+  it("gives back the id an earlier release took, so that GitHub watches can plan theirs", async () => {
+    const { held, jobsOf } = jobTable({ look: { owner: "landings", time: 5 } });
+    await expect(jobsOf("github-watches").push({ id: "look", time: 9 })).rejects.toThrow("belongs");
+    await planLook(jobsOf("landings"), undefined, 40);
+    expect(held).toEqual({});
+    await jobsOf("github-watches").push({ id: "look", time: 9 });
+    expect(held).toEqual({ look: { owner: "github-watches", time: 9 } });
   });
 });
