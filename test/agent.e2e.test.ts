@@ -696,6 +696,64 @@ describe.concurrent("ephemeral deployment e2e", () => {
     });
   });
 
+  it("types a card into a page once the owner approves, and keeps it from the agent", async ({
+    expect,
+  }) => {
+    const number = "4242424242424242";
+    const card = { number, expiry: "12/30", code: "737", name: "Ada Lovelace" };
+    const kept = await api("PUT", "/secrets/E2E_CARD", {
+      value: JSON.stringify(card),
+      use: { kind: "typed", form: "card" },
+    });
+    expect(kept.json).toMatchObject({ how: expect.stringContaining("Visa ending 4242") });
+    const form =
+      "<form><input name=ccname autocomplete=cc-name><input name=cardnumber autocomplete=cc-number><input name=exp autocomplete=cc-exp><input name=cvc autocomplete=cc-csc></form>";
+    const open = [
+      "mkdir -p /tmp/shop && cd /tmp/shop",
+      `echo '${form}' > index.html`,
+      "(python3 -m http.server 8377 --bind 127.0.0.1 > /dev/null 2>&1 &)",
+      "sleep 1",
+      "agent-browser open http://localhost:8377/ > /dev/null",
+      "echo opened",
+    ].join("; ");
+    const look =
+      "agent-browser snapshot -i; echo digits=$(agent-browser eval 'document.querySelector(\"[name=cardnumber]\").value.length'); echo kept=$(grep -rlaF $(printf '4242%.0s' 1 2 3 4) /root/.config/desktop-chrome | wc -l)";
+    const run = runAgent(
+      [
+        `Run this in bash, exactly: ${open}`,
+        'Then call type_secret with secret E2E_CARD, site localhost and reason "an e2e test, nothing is paid".',
+        `Then run this in bash, exactly: sleep 5; ${look}`,
+        "Then reply with DONE.",
+      ].join("\n"),
+      { model: SONNET },
+    );
+    const waiting = async () => {
+      const rows = (await api("GET", "/approvals")).json;
+      return Array.isArray(rows)
+        ? rows.filter(isJsonObject).find((one) => one["tool"] === "type_secret")
+        : undefined;
+    };
+    await expect.poll(waiting, { timeout: 240_000, interval: POLL_MS }).toBeDefined();
+    const asked = await waiting();
+    expect(asked?.["arguments"]).toMatchObject({ secret: "E2E_CARD", site: "localhost" });
+    const decided = await api("POST", `/approvals/${String(asked?.["key"])}`, {
+      allow: true,
+      agentId: asked?.["agentId"],
+      taskId: asked?.["taskId"],
+    });
+    expect(decided.status).toBe(200);
+    const { agentId, status } = await run;
+    expect(status).toBe("done");
+    const results = await resultsOf(agentId);
+    expect(results).toContain("Card typed into the payment form on localhost");
+    expect(results).toContain("[E2E_CARD number]");
+    expect(results).toContain("[E2E_CARD security code]");
+    expect(results).toContain("digits=16");
+    expect(results).toContain("kept=0");
+    expect(JSON.stringify(await transcript(agentId))).not.toContain(number);
+    expect((await api("DELETE", "/secrets/E2E_CARD")).status).toBe(200);
+  });
+
   it("wakes an agent with what its scheduled script prints", async ({ expect }) => {
     const { agentId, status } = await runAgent(
       "Call the schedule tool once: action add, in_minutes 1, message `Reply with what the script printed, only.`, script `echo tick-$((40 + 2))`. Then end your turn.",

@@ -24,6 +24,8 @@ import { JobWatches } from "./job-watches";
 import { SecretStore } from "./secret-store";
 import { secretExports, secretHeaders, secretHosts } from "./secrets";
 import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
+import { withoutTyped } from "./typed-secrets";
+import type { CardPart, ToType } from "./typed-secrets";
 import type { PortalRow } from "./portals";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
@@ -705,6 +707,33 @@ export class Control extends DurableObject<Env> {
   /** For stateless Egress: what the agent's sandbox has in its environment. */
   agentSecretExports(agentId: string): string {
     return secretExports(this.#secrets.valuesForAgent(agentId));
+  }
+
+  /**
+   * For an `Agent` whose owner approved typing the secret `name`, or one part of that card, into a page: what its
+   * sandbox trades for the value.
+   */
+  typedSecretTicket(
+    agentId: string,
+    name: string,
+    part: CardPart | undefined,
+  ): { ticket: string } | { error: string } {
+    try {
+      return { ticket: this.#secrets.typedTicket(agentId, name, part, Date.now()) };
+    } catch (error) {
+      return { error: formatError(error) };
+    }
+  }
+
+  /** For stateless Egress: what a ticket stands for, once. */
+  redeemTypedSecret(agentId: string, ticket: string): ToType | undefined {
+    return this.#secrets.redeemTyped(agentId, ticket, Date.now());
+  }
+
+  /** For an `Agent`: what a tool printed, without the values of secrets that were typed into a page. */
+  withoutTypedSecrets(agentId: string, outputs: ReadonlyArray<string>): Array<string> {
+    const typed = this.#secrets.typedForAgent(agentId);
+    return outputs.map((output) => withoutTyped(output, typed));
   }
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */

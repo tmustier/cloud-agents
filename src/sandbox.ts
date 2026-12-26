@@ -13,6 +13,7 @@ import type {
 } from "@earendil-works/pi-env";
 import script from "../container/changes.py?raw";
 import branchesScript from "./branches.py?raw";
+import typeSecretScript from "./type-secret.mjs?raw";
 import { parseWorkspaceChanges } from "./changes";
 import { parseBranchHeads } from "./landing";
 import type { WorkspaceChanges } from "./changes";
@@ -195,6 +196,15 @@ const SHELL_ENV = {
   DISPLAY: ":0",
   BASH_ENV: ENVIRONMENT,
 };
+
+// agent-default (not a user rule): 2026-12-27 — longest that typing a secret into a page may take.
+const TYPE_SECRET_TIMEOUT_S = 60;
+
+/**
+ * Where a secret is typed: on a page of `site`, as a `wholeCard` into its payment form or into the field with the
+ * cursor. With a `ticket` it is typed; without, the sandbox only says whether it could be.
+ */
+export type TypingRequest = { site: string; wholeCard: boolean; ticket?: string };
 
 /** The port of the gateway that container/desktop/desktop starts. */
 const DESKTOP_PORT = 7420;
@@ -504,6 +514,35 @@ export class Sandbox {
       throw new Error(errors.trim() || "The desktop did not start");
     }
     return token.trim();
+  }
+
+  /** Types a secret into a page of the sandbox's Chrome, or checks that it could; what to tell the agent. */
+  async typeSecret({
+    site,
+    wholeCard,
+    ticket,
+  }: TypingRequest): Promise<{ ok: boolean; said: string }> {
+    await this.ready();
+    const request =
+      ticket === undefined ? { site, wholeCard, check: true } : { site, wholeCard, ticket };
+    const proc = await this.#container.exec(
+      [
+        "timeout",
+        String(TYPE_SECRET_TIMEOUT_S),
+        "node",
+        "--input-type=module",
+        "-e",
+        typeSecretScript,
+      ],
+      { env: SHELL_ENV, stdin: new Blob([JSON.stringify(request)]).stream() },
+    );
+    const { stdout, stderr, exitCode } = await proc.output();
+    const decoder = new TextDecoder();
+    if (exitCode === 0) {
+      return { ok: true, said: decoder.decode(stdout).trim() };
+    }
+    const reason = exitCode === 124 ? "Chrome took too long." : decoder.decode(stderr).trim();
+    return { ok: false, said: reason === "" ? "Typing failed." : reason };
   }
 
   async #intercept(

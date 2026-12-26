@@ -24,6 +24,7 @@ const control = vi.hoisted(() => ({
   agentSecretHosts: vi.fn<(agentId: string) => Promise<Array<string>>>(),
   agentSecretHeaders: vi.fn<(...of: [string, string, string]) => Promise<Array<object>>>(),
   agentSecretExports: vi.fn<(agentId: string) => Promise<string>>(),
+  redeemTypedSecret: vi.fn<(agentId: string, ticket: string) => Promise<object | undefined>>(),
   secret: vi.fn<(owner: string, provider: string) => Promise<string>>(
     async (_, provider) => `${provider}-value`,
   ),
@@ -287,5 +288,22 @@ describe("a sandbox's environment", () => {
       expect(response.status).toBe(403);
       expect(await response.text()).not.toContain("plain-value");
     }
+  });
+
+  it("trades a ticket for what is typed into a page, but not for a page in Chrome", async () => {
+    const card = { card: { number: "4242424242424242" } };
+    control.redeemTypedSecret.mockImplementation(async (_agent, ticket) =>
+      ticket === "ticket-1" ? card : undefined,
+    );
+    const traded = await send(`${url}typed/ticket-1`, {}, { agentId: "typing" });
+    expect(traded.request).toBeUndefined();
+    expect(await traded.response.json()).toEqual(card);
+    expect(traded.response.headers.get("cache-control")).toBe("no-store");
+    expect(control.redeemTypedSecret).toHaveBeenCalledWith("typing", "ticket-1");
+    expect((await send(`${url}typed/other`)).response.status).toBe(404);
+    control.redeemTypedSecret.mockClear();
+    const page = await send(`${url}typed/ticket-1`, { "sec-fetch-site": "cross-site" });
+    expect(page.response.status).toBe(403);
+    expect(control.redeemTypedSecret).not.toHaveBeenCalled();
   });
 });

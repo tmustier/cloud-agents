@@ -488,6 +488,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/credentials/antigravity");
   });
 
+  it("types no secret that an agent does not have, and asks nobody about it", async () => {
+    const card = { number: "4242 4242 4242 4242", expiry: "03/30", code: "737", name: "Ada" };
+    const kept = await worker.api("PUT", "/secrets/CARD", {
+      value: JSON.stringify(card),
+      use: { kind: "typed", form: "card" },
+    });
+    expect(kept.json).toMatchObject({ how: expect.stringContaining("Visa ending 4242") });
+    expect(JSON.stringify(await rows("/secrets"))).not.toContain("737");
+    const id = await start(
+      '/type_secret {"secret":"PASSPORT","site":"shop.example","reason":"A$50 deposit"}',
+    );
+    await says(
+      id,
+      "tool error",
+      "PASSPORT is no secret that is typed into pages. Those are: CARD.",
+    );
+    expect((await rows("/approvals")).filter((row) => row["agentId"] === id)).toEqual([]);
+    await worker.api("POST", `/agents/${id}/stop`);
+    await worker.api("DELETE", "/secrets/CARD");
+  });
+
   it("shares an agent with another member, to read and then to prompt", async () => {
     const admin = (method: string, path: string, body?: unknown) => worker.api(method, path, body);
     await admin("POST", "/users", { owner: "bob", displayName: "Bob", email: "Bob@example.com" });
