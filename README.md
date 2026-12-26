@@ -173,8 +173,8 @@ cloud-agents ls --shared                          # yours and those other member
 
 |                                                                                                                                                | Its owner | Member, `prompt` | Member, `view` |
 | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---------------- | -------------- |
-| See it in the list, read it, its files, changes and cost                                                                                       | yes       | yes              | yes            |
-| Send a message with files, stop the current run                                                                                                | yes       | yes              | no             |
+| See it in the list, read it, the files in it, its changes and cost                                                                             | yes       | yes              | yes            |
+| Send a message with files, stop the current run, list its machine’s files                                                                      | yes       | yes              | no             |
 | Approve what it asks, Desktop, Terminal, rename, model, compact, archive, stop it and its agents, schedules, watches, pin, mark as read, share | yes       | no               | no             |
 
 An agent shared to `prompt` works for a member as it does for its owner: with the owner's sign-ins, on the owner's machine and at the owner's cost. The page says so before the owner chooses it. A member's message is delivered with the agent's owner as `owner` and the member as `requester` and `author`; the model sees `[source=user author=<member> requester=<member>]` above it, and the page shows the member's name. A file a member attaches is kept with the agent's owner (`POST /files?name=…&agent=<id>`), and a member reads a file of the conversation with `GET /files/<file>?agent=<id>`.

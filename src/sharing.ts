@@ -16,13 +16,14 @@ const READS: ReadonlySet<string | undefined> = new Set([
   undefined,
   "transcript",
   "stream",
-  "files",
   "usage",
   "changes",
   "entries",
   "wait",
 ]);
 const PROMPTS: ReadonlySet<string | undefined> = new Set(["messages", "abort"]);
+/** Listing an agent's files starts its machine, at its owner's cost, as a message does. */
+const PROMPTING_READS: ReadonlySet<string | undefined> = new Set(["files"]);
 
 export function parseSharing(value: unknown): Sharing | undefined {
   return SHARINGS.find((sharing) => sharing === value);
@@ -44,7 +45,8 @@ function needOf(method: string, action: string | undefined): Need {
   if (method === "GET" && READS.has(action)) {
     return "read";
   }
-  return method === "POST" && PROMPTS.has(action) ? "prompt" : "own";
+  const prompts = method === "POST" ? PROMPTS : method === "GET" ? PROMPTING_READS : undefined;
+  return prompts?.has(action) === true ? "prompt" : "own";
 }
 
 /** Whether someone with `access` to an agent may call `METHOD /agents/:id/<action>`. */

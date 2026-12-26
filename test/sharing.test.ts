@@ -2,16 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { AgentRecord } from "../src/protocol.ts";
 import { accessTo, forMember, mayCall, parseSharing } from "../src/sharing.ts";
 
-const READS = [
-  undefined,
-  "transcript",
-  "stream",
-  "files",
-  "usage",
-  "changes",
-  "entries",
-  "wait",
-] as const;
+const READS = [undefined, "transcript", "stream", "usage", "changes", "entries", "wait"] as const;
 const OWNERS_GETS = ["terminal", "machine", "desktop", "watches", "schedules", "egress", "profile"];
 const OWNERS_POSTS = [
   "sharing",
@@ -52,6 +43,9 @@ describe("who reaches an agent", () => {
       expect(mayCall("prompt", "POST", action)).toBe(true);
       expect(mayCall("owner", "POST", action)).toBe(true);
     }
+    expect(mayCall("view", "GET", "files")).toBe(false);
+    expect(mayCall("prompt", "GET", "files")).toBe(true);
+    expect(mayCall("owner", "GET", "files")).toBe(true);
   });
 
   it("keeps everything else with the owner, also what nobody has named yet", () => {
