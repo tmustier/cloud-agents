@@ -487,7 +487,9 @@ async function answerApi(
           name:
             typeof body["name"] === "string" && body["name"] !== ""
               ? body["name"]
-              : task === undefined ? PI_SESSION_NAME : automaticName(task),
+              : task === undefined
+                ? PI_SESSION_NAME
+                : automaticName(task),
           task: task ?? PI_SESSION_NAME,
           model: typeof body["model"] === "string" ? body["model"] : DEFAULT_MODEL,
         };

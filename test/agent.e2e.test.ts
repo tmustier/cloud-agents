@@ -929,7 +929,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(listing).not.toMatch(/^late$/m);
   });
 
-  function terminal(agentId: string) {
+  function terminal(agentId: string, check: typeof expect) {
     const socket = openAuthenticatedWebSocket(
       `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/terminal?cols=100&rows=30`,
       apiToken,
@@ -950,15 +950,20 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     return {
       type: (text: string) => socket.send(new TextEncoder().encode(text)),
       see: (text: string) =>
-        expect.poll(() => seen, { timeout: 120_000, interval: 200 }).toContain(text),
+        check.poll(() => seen, { timeout: 120_000, interval: 200 }).toContain(text),
       close: () => socket.close(),
-      closed: () => expect.poll(() => closed, { timeout: 60_000 }),
+      closed: () => check.poll(() => closed, { timeout: 60_000 }),
     };
   }
 
   it("validates and registers the profile and route of a repository-only agent once", async () => {
     const profile = "profile-idle";
-    const input = { repo: "octocat/Hello-World", requestId: randomUUID(), profile, network: "on" };
+    const input = {
+      repo: "octocat/git-consortium",
+      requestId: randomUUID(),
+      profile,
+      network: "on",
+    };
     expect((await api("POST", "/agents", input)).status).toBe(400);
     expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
     try {
@@ -968,7 +973,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         throw new Error(`Could not start idle sandbox: ${started.status}`);
       }
       const id = started.json["id"];
-      createdWorkspaces.push(`workspaces/${OWNER}/${id}`);
       try {
         expect(await api("POST", "/agents", input)).toMatchObject({ status: 200, json: { id } });
         expect((await api("GET", `/agents/${id}/profile`)).json).toEqual({ profile });
@@ -981,16 +985,18 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     }
   });
 
-  it("refuses to start Chrome when another HTTP server occupies the proxy port", async () => {
+  it("refuses to start Chrome when another HTTP server occupies the proxy port", async ({
+    expect,
+  }) => {
     const started = await api("POST", "/agents", {
       task: "Reply ok, no tools.",
-      model: "anthropic/claude-sonnet-5-5",
+      ...QUICK,
     });
     if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
       throw new Error(`Could not start sandbox: ${started.status}`);
     }
     const id = started.json["id"];
-    const shell = terminal(id);
+    const shell = terminal(id, expect);
     try {
       await shell.see('{"type":"live"}');
       shell.type(
@@ -1008,21 +1014,22 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     }
   });
 
-  it("restores a named profile in a second sandbox without bringing Access cookies along", async () => {
+  it("restores a named profile in a second sandbox without bringing Access cookies along", async ({
+    expect,
+  }) => {
     const profile = "profile-e2e";
     expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
     const visit = async (script: string, proof: string) => {
       const started = await api("POST", "/agents", {
         profile,
-        model: "anthropic/claude-sonnet-5-5",
+        ...QUICK,
         task: "Reply ok, no tools.",
       });
       if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
         throw new Error(`Could not start sandbox: ${started.status}`);
       }
       const id = started.json["id"];
-      createdWorkspaces.push(`workspaces/${OWNER}/${id}`);
-      const shell = terminal(id);
+      const shell = terminal(id, expect);
       try {
         await shell.see('{"type":"live"}');
         shell.type(
@@ -1046,7 +1053,9 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     }
   });
 
-  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async () => {
+  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async ({
+    expect,
+  }) => {
     const started = await api("POST", "/agents", {
       name: "terminal-e2e",
       ...QUICK,
@@ -1058,7 +1067,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const agentId = started.json["id"];
     expect((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
 
-    const first = terminal(agentId);
+    const first = terminal(agentId, expect);
     await first.see('{"type":"live"}');
     first.type("stty size; tty; X=kept$((40+2)); echo typed > /workspace/typed.txt; pwd\r");
     await first.see("30 100");
@@ -1069,7 +1078,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     await new Promise<void>((resolve) => {
       setTimeout(resolve, 150_000);
     });
-    const second = terminal(agentId);
+    const second = terminal(agentId, expect);
     await second.see("30 100");
     await second.see('{"type":"live"}');
     second.type("echo again-$X; exit 3\r");

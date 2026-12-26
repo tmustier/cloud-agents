@@ -34,7 +34,11 @@ class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
 }
 
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
-function setUp({ withProfile = false, route = "off", loadOwner = async () => "ada" }: {withProfile?: boolean; route?: NetworkRoute; loadOwner?: () => Promise<string>} = {}) {
+function setUp({
+  withProfile = false,
+  route = "off",
+  loadOwner = async () => "ada",
+}: { withProfile?: boolean; route?: NetworkRoute; loadOwner?: () => Promise<string> } = {}) {
   const chosen = withProfile ? { name: "Work", id: "profile-id" } : undefined;
   let active: ChromeProfile | undefined;
   const r2 = new Map<string, string>();
@@ -217,7 +221,7 @@ describe("workspace backups", () => {
   });
 
   it("saves a selected profile periodically, on checkpoint and on stop, never in a container snapshot", async () => {
-    const { sandbox, state } = setUp({withProfile: true});
+    const { sandbox, state } = setUp({ withProfile: true });
     expect(sandbox.canChooseProfile).toBe(true);
     await sandbox.ready();
     expect(sandbox.canChooseProfile).toBe(false);
@@ -234,7 +238,7 @@ describe("workspace backups", () => {
   });
 
   it("does not start without registered settings and applies both on retry", async () => {
-    const { sandbox, state } = setUp({withProfile: true, route: "runner:home"});
+    const { sandbox, state } = setUp({ withProfile: true, route: "runner:home" });
     state.unavailableSettings = true;
     await expect(sandbox.ready()).rejects.toThrow("Cannot read settings");
     expect(state.running).toBe(false);
@@ -257,7 +261,7 @@ describe("workspace backups", () => {
   });
 
   it("reports profile upload errors but still backs up the workspace and stops", async () => {
-    const { sandbox, state, r2 } = setUp({withProfile: true});
+    const { sandbox, state, r2 } = setUp({ withProfile: true });
     await sandbox.ready();
     state.files = "keep this";
     state.uploadFails = true;
@@ -270,7 +274,7 @@ describe("workspace backups", () => {
   });
 
   it("renews the profile timer on prepared sandbox activity but not on backups alone", async () => {
-    const { sandbox, state } = setUp({withProfile: true});
+    const { sandbox, state } = setUp({ withProfile: true });
     await sandbox.ready();
     await vi.advanceTimersByTimeAsync(28 * 60_000);
     await sandbox.ready();
@@ -281,7 +285,7 @@ describe("workspace backups", () => {
   });
 
   it("drops a deleted selection rather than saving an empty replacement or suppressing future snapshots", async () => {
-    const { sandbox, state } = setUp({withProfile: true});
+    const { sandbox, state } = setUp({ withProfile: true });
     state.profileDeleted = true;
     await sandbox.ready();
     await sandbox.stop();

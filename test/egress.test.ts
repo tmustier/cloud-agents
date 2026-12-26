@@ -11,7 +11,10 @@ import {
 
 describe("egress allowlist policy", () => {
   it("denies this deployment's page and Access sign-in even with an unrestricted sandbox", () => {
-    const deployment = { DOMAIN: "Agents.test", ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com" };
+    const deployment = {
+      SANDBOX_PAGE_DOMAIN: "Agents.test",
+      ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
+    };
     for (const host of ["agents.test.", "TEAM.cloudflareaccess.com", "agents.test"]) {
       expect(sandboxDomainAllowed(host, ["*"], deployment)).toBe(false);
       expect(sandboxDomainAllowed(host, undefined, deployment)).toBe(false);
@@ -19,7 +22,10 @@ describe("egress allowlist policy", () => {
     expect(sandboxDomainAllowed("agents.test.example", undefined, deployment)).toBe(true);
     expect(sandboxDomainAllowed("example.com", [], deployment)).toBe(false);
     expect(
-      sandboxDomainAllowed("example.com", undefined, { DOMAIN: "", ACCESS_TEAM_DOMAIN: "" }),
+      sandboxDomainAllowed("example.com", undefined, {
+        SANDBOX_PAGE_DOMAIN: "",
+        ACCESS_TEAM_DOMAIN: "",
+      }),
     ).toBe(true);
   });
   it("normalizes and deduplicates valid domain patterns", () => {
