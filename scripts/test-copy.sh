@@ -32,10 +32,8 @@ if [ "${2:-}" = --delete ]; then
   exit 0
 fi
 
-if [ ! -f "$secrets" ]; then
-  (umask 077 && printf 'API_TOKEN=%s\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(24).toString("hex"))')" >"$secrets")
-fi
-if ! grep -q '^PROFILE_KEY=' "$secrets"; then
+if [ ! -f "$secrets" ] || ! grep -q '^PROFILE_KEY=' "$secrets"; then
+  [ -f "$secrets" ] || (umask 077 && printf 'API_TOKEN=%s\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(24).toString("hex"))')" >"$secrets")
   printf 'PROFILE_KEY=%s\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')" >>"$secrets"
 fi
 scripts/deploy.sh --secrets-file "$secrets"
