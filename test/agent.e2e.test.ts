@@ -706,8 +706,12 @@ describe.concurrent("ephemeral deployment e2e", () => {
       use: { kind: "typed", form: "card" },
     });
     expect(kept.json).toMatchObject({ how: expect.stringContaining("Visa ending 4242") });
-    const form =
-      "<form><input name=ccname autocomplete=cc-name><input name=cardnumber autocomplete=cc-number><input name=exp autocomplete=cc-exp><input name=cvc autocomplete=cc-csc></form>";
+    // Like some real checkouts, it blocks style elements and rewrites the number, which then isn't autofilled any more.
+    const form = [
+      '<meta http-equiv="Content-Security-Policy" content="style-src https:">',
+      "<form><input name=ccname autocomplete=cc-name><input name=cardnumber autocomplete=cc-number><input name=exp autocomplete=cc-exp><input name=cvc autocomplete=cc-csc></form>",
+      '<script>document.querySelector("[name=cardnumber]").addEventListener("input", ({ target }) => setTimeout(() => { target.value = target.value.replace(/(.{4})(?=.)/g, "$1 "); }), { once: true });</script>',
+    ].join("");
     const open = [
       "mkdir -p /tmp/shop && cd /tmp/shop",
       `echo '${form}' > index.html`,
@@ -717,7 +721,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       "echo opened",
     ].join("; ");
     const look =
-      "agent-browser snapshot -i; echo digits=$(agent-browser eval 'document.querySelector(\"[name=cardnumber]\").value.length'); echo kept=$(grep -rlaF $(printf '4242%.0s' 1 2 3 4) /root/.config/desktop-chrome | wc -l)";
+      "agent-browser snapshot -i; echo digits=$(agent-browser eval 'document.querySelector(\"[name=cardnumber]\").value.length'); echo dots=$(agent-browser eval '[...document.querySelectorAll(\"input\")].filter((field) => getComputedStyle(field).webkitTextSecurity === \"disc\").length'); echo kept=$(grep -rlaF $(printf '4242%.0s' 1 2 3 4) /root/.config/desktop-chrome | wc -l)";
     const run = runAgent(
       [
         `Run this in bash, exactly: ${open}`,
@@ -748,7 +752,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(results).toContain("Card typed into the payment form on localhost");
     expect(results).toContain("[E2E_CARD number]");
     expect(results).toContain("[E2E_CARD security code]");
-    expect(results).toContain("digits=16");
+    expect(results).toContain("digits=19");
+    expect(results).toContain("dots=4");
     expect(results).toContain("kept=0");
     expect(JSON.stringify(await transcript(agentId))).not.toContain(number);
     expect((await api("DELETE", "/secrets/E2E_CARD")).status).toBe(200);
