@@ -54,6 +54,7 @@ import type { AgentAccess } from "./sharing";
 import { isDraftKey, parseDraft } from "./drafts";
 import type { SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
+import { isLivePage, livePageAnswer } from "./live-page";
 import { webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 
@@ -697,6 +698,12 @@ async function answerApi(
             : await reached.control.agentFile(reached.record.owner, reached.record.id, fileId);
         if (meta === undefined) {
           return json({ error: "no such file" }, 404);
+        }
+        if (url.searchParams.get("as") === "page" && isLivePage(meta.contentType)) {
+          const page = await env.FILES.get(meta.r2Key);
+          return page === null
+            ? json({ error: "file missing from storage" }, 404)
+            : livePageAnswer(await page.text());
         }
         const part = partOf(request.headers.get("range"), meta.size);
         if (part === "none") {

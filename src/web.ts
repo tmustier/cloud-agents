@@ -109,7 +109,7 @@ export function webRefusal(request: Request, inner: URL): string | undefined {
 /**
  * `response` from the assets, with the page's own headers. The assets answer a missing file with the page itself, as
  * happens while a deploy rolls out; kept under a script's address, that would break the page until its cache expires.
- * It may show the portals under `portalDomain`.
+ * It may show live pages (`live-page.ts`) and the portals under `portalDomain`.
  */
 export function assetAnswer(
   response: Response,
@@ -125,12 +125,11 @@ export function assetAnswer(
   for (const [name, value] of Object.entries(PAGE_HEADERS)) {
     headers.set(name, value);
   }
-  if (portalDomain !== "") {
-    headers.set(
-      "content-security-policy",
-      `${PAGE_HEADERS["content-security-policy"]}; frame-src https://*.${portalDomain}`,
-    );
-  }
+  const framed = portalDomain === "" ? "'self'" : `'self' https://*.${portalDomain}`;
+  headers.set(
+    "content-security-policy",
+    `${PAGE_HEADERS["content-security-policy"]}; frame-src ${framed}`,
+  );
   headers.set("cache-control", hashed ? FILE_CACHE : "no-store");
   return new Response(response.body, { status: response.status, headers });
 }
