@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { pluginOptions } from "../offline/config.ts";
+import { offlineServers } from "./offline-servers.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -42,15 +43,13 @@ describe("offline mode", () => {
       cwd: ROOT,
       stdio: "ignore",
     });
-    const running = () =>
-      spawnSync("ps", ["-Ao", "stat=,args="], { encoding: "utf8" })
-        .stdout.split("\n")
-        .filter((line) => line.includes(String(port)) && !line.startsWith("Z"))
-        .filter((line) => line.includes("--strictPort"));
     try {
-      await vi.waitUntil(() => running().length > 1, { timeout: 20_000, interval: 100 });
+      await vi.waitUntil(() => offlineServers(port).length > 1, { timeout: 20_000, interval: 100 });
       starting.kill("SIGINT");
-      await vi.waitUntil(() => running().length === 0, { timeout: 20_000, interval: 100 });
+      await vi.waitUntil(() => offlineServers(port).length === 0, {
+        timeout: 20_000,
+        interval: 100,
+      });
     } finally {
       starting.kill("SIGKILL");
       rmSync(state, { recursive: true, force: true, maxRetries: 5 });

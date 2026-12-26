@@ -12,6 +12,7 @@ import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { openInChrome } from "./chrome.ts";
+import { offlineServers } from "./offline-servers.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 // agent-default (not a user rule): 2026-12-26
@@ -137,8 +138,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const refused = await start(mail("no@example.com"));
     const yes = await approval(allowed);
     const no = await approval(refused);
+    const port = Number(new URL(worker.url).port);
     await worker.stop();
-    worker = await startOffline({ port: Number(new URL(worker.url).port), state });
+    expect(offlineServers(port)).toEqual([]);
+    worker = await startOffline({ port, state });
     await worker.api("POST", `/approvals/${String(yes)}`, { allow: true });
     await worker.api("POST", `/approvals/${String(no)}`, { allow: false, reason: "not today" });
     await says(allowed, "assistant", "It returned: Sent email 1 to yes@example.com");
