@@ -259,7 +259,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`${button}?.disabled === false && (${button}.click(), true)`);
     };
     const shows = (text: string) =>
-      until(`document.body.innerText.includes(${JSON.stringify(text)})`);
+      until(`document.body?.innerText.includes(${JSON.stringify(text)})`);
     try {
       await shows("Claude Opus");
       await send("Hello from the page");
@@ -274,7 +274,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         writeFileSync(join(PICTURES, "page-phone.png"), await page.picture());
       }
     } catch (error) {
-      const { value } = await page.run("document.body.innerText");
+      const { value } = await page.run("document.body?.innerText");
       throw new Error(`The page shows:\n${String(value)}`, { cause: error });
     } finally {
       await page.close();
