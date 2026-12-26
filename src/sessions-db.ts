@@ -10,13 +10,20 @@ const PARALLEL = 8;
 
 const ROLLBACK = new Error("Every query is rolled back");
 
+type Copying = {
+  owner: string;
+  done: Promise<Array<string>>;
+  finish: (notCopied: Array<string>) => void;
+  fail: (error: unknown) => void;
+};
+
 /**
  * Each owner's queryable copy of their agents' transcripts. A query first copies what the agents said since the last
  * one, from each agent that did something since, then runs in a transaction that is always rolled back.
  */
 export class Sessions extends DurableObject<Env> {
   readonly #store: SessionStore;
-  #copying: Promise<Array<string>> | undefined;
+  #copying: Copying | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -24,11 +31,45 @@ export class Sessions extends DurableObject<Env> {
   }
 
   async query(owner: string, query: string): Promise<QueryResult & { notCopied: Array<string> }> {
-    this.#copying ??= this.#copy(owner).finally(() => {
-      this.#copying = undefined;
-    });
-    const notCopied = await this.#copying;
+    const notCopied = await this.#copied(owner);
     return { ...this.#readOnly(query), notCopied };
+  }
+
+  // Cloudflare ends a chain of calls between Workers and Durable Objects at 16, and work an object goes on with after
+  // answering continues the chain of whichever call reached it last. A copy made for the asking agent would put every
+  // busy agent two calls further along that agent's chain, and their queries further again. An alarm starts a new one.
+  async #copied(owner: string): Promise<Array<string>> {
+    if (this.#copying === undefined) {
+      const {
+        promise: done,
+        resolve: finish,
+        reject: fail,
+      } = Promise.withResolvers<Array<string>>();
+      const copying = { owner, done, finish, fail };
+      this.#copying = copying;
+      try {
+        await this.ctx.storage.setAlarm(Date.now());
+      } catch (error) {
+        this.#copying = undefined;
+        throw error;
+      }
+      return copying.done;
+    }
+    return this.#copying.done;
+  }
+
+  override async alarm(): Promise<void> {
+    const copying = this.#copying;
+    if (copying === undefined) {
+      return;
+    }
+    try {
+      copying.finish(await this.#copy(copying.owner));
+    } catch (error) {
+      copying.fail(error);
+    } finally {
+      this.#copying = undefined;
+    }
   }
 
   /** Copies the new entries of every agent that may have some; answers the agents that could not be read. */

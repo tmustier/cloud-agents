@@ -177,6 +177,8 @@ const LAST_ENTRIES = 10;
 const MAX_TOLD_INPUTS = 50;
 // agent-default (not a user rule): 2026-12-22 — how often a working Pi session proves it still works; eviction takes over a minute.
 const PI_SESSION_CHECK_MS = 15_000;
+// agent-default (not a user rule): 2026-12-26 — how often a busy agent's calls start a new chain; see ShortCallChain.
+const NEW_CALL_CHAIN_MS = 10_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
 const PI_SCRATCH = "/cloud/scratch";
 const PI_AGENTS = "/cloud/agents";
@@ -328,6 +330,35 @@ class AgentSyncCapability extends LifecycleCapability {
 }
 
 /**
+ * Cloudflare ends a chain of calls between Workers and Durable Objects at 16. A run goes on after the call that started
+ * it was answered, and its calls then continue the chain of whichever call reached the agent last: one from another
+ * agent's run, or its own ping. An alarm starts a new chain, so a busy agent has one often.
+ */
+class ShortCallChain extends LifecycleCapability {
+  readonly #isBusy: () => Promise<boolean>;
+
+  constructor(isBusy: () => Promise<boolean>) {
+    super("cloud-agent-call-chain");
+    this.#isBusy = isBusy;
+  }
+
+  trigger(): void {
+    void this.lifecycleServices?.jobs
+      .push({
+        id: "shorten",
+        fn: "shorten",
+        time: Date.now() + NEW_CALL_CHAIN_MS,
+        singleflight: true,
+      })
+      .catch(() => {});
+  }
+
+  async onJob(): Promise<LifecycleJobOutcome> {
+    return (await this.#isBusy()) ? { rescheduleAt: Date.now() + NEW_CALL_CHAIN_MS } : undefined;
+  }
+}
+
+/**
  * One durable cloud agent backed by SQLite storage, PiHarness, a per-agent container sandbox, and stateless Egress
  * proxies for GitHub and MCP connectors.
  */
@@ -337,6 +368,7 @@ export class Agent extends DurableObject<Env> {
   readonly connectors: ConnectorProxyPool;
   readonly harness: PiHarness;
   readonly sync: AgentSyncCapability;
+  readonly callChain: ShortCallChain;
   readonly schedules: Schedules;
   readonly portals: Portals;
   readonly lifecycle: Lifecycle<Env>;
@@ -462,6 +494,7 @@ export class Agent extends DurableObject<Env> {
       await this.#indexSaid();
       return again ?? ((await this.#piSessionWorks()) ? PI_SESSION_CHECK_MS : undefined);
     });
+    this.callChain = new ShortCallChain(async () => (await this.#live()).live?.run !== undefined);
     this.harness = new PiHarness({
       harness: async ({ storage, context, instrument }) => {
         this.#submissions = storage;
@@ -662,6 +695,7 @@ export class Agent extends DurableObject<Env> {
     this.lifecycle = Lifecycle.install(this)
       .use(this.harness)
       .use(this.sync)
+      .use(this.callChain)
       .use(this.schedules)
       .use(portalJobs);
     void ctx.blockConcurrencyWhile(async () => {
@@ -3123,6 +3157,9 @@ export class Agent extends DurableObject<Env> {
       (model, usage) => this.#bookUsage(model, usage),
     );
     const { busy, stopped, failure, aborted } = await this.#state();
+    if (busy) {
+      this.callChain.trigger();
+    }
     if (busy && this.ctx.storage.kv.get("asked") === undefined) {
       this.#runAsked("", record.parentId === undefined);
     }
