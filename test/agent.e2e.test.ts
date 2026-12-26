@@ -516,7 +516,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const look = async (command: string) => {
       const { agentId, status } = await runAgent(
         `Run exactly \`${command}\` in bash, then reply with DONE.`,
-        repo,
+        { ...QUICK, repo },
       );
       expect(status).toBe("done");
       const result = (await transcript(agentId)).find(({ role }) => role === "tool result");
