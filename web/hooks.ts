@@ -6,7 +6,7 @@ import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
-import { keep, kept, storeAgents, storedAgents } from "./kept.ts";
+import { forgetAll, keep, kept, storeAgents, storedAgents } from "./kept.ts";
 
 // agent-default (not a user rule): 2026-12-22 — how often the list is read while the page shows.
 const LIST_MS = 5000;
@@ -201,7 +201,11 @@ export function useAgents() {
       storeAgents(found);
       setProblem(undefined);
     } catch (error) {
-      setProblem(problemOf(error));
+      const problem = problemOf(error);
+      if (problem.signedOut) {
+        forgetAll();
+      }
+      setProblem(problem);
     }
   }, []);
   useShown(() => void refresh());

@@ -13,6 +13,9 @@ const AHEAD_MS = 15_000;
 
 const AGENTS = "agents/1";
 
+/** Where one release kept the list for good, also after a sign-out. */
+const OUTLIVED = "agents/1";
+
 const chats = new Map<string, KeptChat>();
 const ahead = new Set<string>();
 
@@ -78,10 +81,14 @@ function isRow(row: unknown): row is AgentRow {
   return TEXTS.every((name) => has(name, "string")) && NUMBERS.every((name) => has(name, "number"));
 }
 
-/** The list as it was last read on this device, shown until it is read again. */
+/**
+ * The list as it was last read in this tab or installed page, shown until it is read again. It goes when that is
+ * closed and when the sign-in ends.
+ */
 export function storedAgents(): ReadonlyArray<AgentRow> | undefined {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(AGENTS) ?? "null");
+    localStorage.removeItem(OUTLIVED);
+    const stored: unknown = JSON.parse(sessionStorage.getItem(AGENTS) ?? "null");
     return Array.isArray(stored) && stored.every(isRow) ? stored : undefined;
   } catch {
     return undefined;
@@ -97,8 +104,15 @@ export function storeAgents(agents: ReadonlyArray<AgentRow>): void {
   }
   stored = next;
   try {
-    localStorage.setItem(AGENTS, next);
+    sessionStorage.setItem(AGENTS, next);
   } catch {
     // A full store only costs the head start.
   }
+}
+
+/** Forgets the list and every chat, for when the person is signed out. */
+export function forgetAll(): void {
+  stored = undefined;
+  sessionStorage.removeItem(AGENTS);
+  chats.clear();
 }
