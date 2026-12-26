@@ -15,6 +15,8 @@ export type ChromePage = {
   /** Runs an expression in the page and gives its JSON value. */
   run: (expression: string) => Promise<{ value: unknown }>;
   type: (text: string) => Promise<void>;
+  /** Presses where `selector` is, `below` pixels under its top left corner: also inside a frame, which `run` can't reach. */
+  pressAt: (selector: string, below: number) => Promise<void>;
   resize: (size: Size) => Promise<void>;
   picture: () => Promise<Buffer>;
   close: () => Promise<void>;
@@ -87,17 +89,30 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
     await send("Emulation.setDeviceMetricsOverride", metrics);
   };
   await resize(size);
+  const run = async (expression: string): Promise<{ value: unknown }> => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (exceptionDetails !== undefined) {
+      throw new Error(`In the page: ${JSON.stringify(exceptionDetails)}`);
+    }
+    return { value: isJsonObject(result) ? result["value"] : undefined };
+  };
   return {
-    run: async (expression) => {
-      const { result, exceptionDetails } = await send("Runtime.evaluate", {
-        expression,
-        returnByValue: true,
-        awaitPromise: true,
-      });
-      if (exceptionDetails !== undefined) {
-        throw new Error(`In the page: ${JSON.stringify(exceptionDetails)}`);
+    run,
+    pressAt: async (selector, below) => {
+      const { value } = await run(`(() => {
+        const element = document.querySelector(${JSON.stringify(selector)});
+        element.scrollIntoView({ block: "center", behavior: "instant" });
+        const { x, y } = element.getBoundingClientRect();
+        return { x: x + 12, y: y + ${below} };
+      })()`);
+      const at = isJsonObject(value) ? value : {};
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
       }
-      return { value: isJsonObject(result) ? result["value"] : undefined };
     },
     type: async (text) => {
       await send("Input.insertText", { text });

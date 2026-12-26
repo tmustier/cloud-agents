@@ -1,0 +1,51 @@
+import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { CHANNEL } from "../src/live-page.ts";
+import { said } from "./live-answers.ts";
+import type { LiveAnswers, Told } from "./live-answers.ts";
+
+/** Undefined where nobody can answer: a chat that is only read. */
+export const LiveAnswersContext = createContext<LiveAnswers | undefined>(undefined);
+
+/** A web page the agent sent, running in the chat. */
+export function LivePage({ id, src, name }: { id: string; src: string; name: string }) {
+  const answers = useContext(LiveAnswersContext);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState<number>();
+  // Not once painted: a frame that loads fast would speak before anyone listens.
+  useLayoutEffect(() => {
+    const tell = (message: Told) =>
+      // The frame's origin is opaque, so there is none to name; `frame` is the only one to hear it.
+      frame.current?.contentWindow?.postMessage({ channel: CHANNEL, ...message }, "*");
+    const hear = (event: MessageEvent<unknown>) => {
+      if (event.source === null || event.source !== frame.current?.contentWindow) {
+        return;
+      }
+      const message = said(event.data);
+      if (message?.kind === "height") {
+        setHeight(message.height);
+      } else if (message?.kind === "answer") {
+        answers?.offer(id, message.answer);
+      } else if (message?.kind === "ready") {
+        answers?.loaded(id);
+      }
+    };
+    window.addEventListener("message", hear);
+    const leave = answers?.join(id, tell);
+    return () => {
+      window.removeEventListener("message", hear);
+      leave?.();
+    };
+  }, [answers, id]);
+  return (
+    <iframe
+      ref={frame}
+      className="live-page"
+      src={src}
+      title={name}
+      sandbox="allow-scripts"
+      referrerPolicy="no-referrer"
+      data-drawn={height !== undefined}
+      style={{ blockSize: height }}
+    />
+  );
+}

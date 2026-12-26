@@ -3,14 +3,15 @@ import type { TimelineFile } from "../src/timeline.ts";
 import { api } from "./api.ts";
 
 /**
- * A chip in a message: an attached file, on its way until it has `file`, an answer quoted whole, a file the agent has, or
- * a comment on a line it changed.
+ * A chip in a message: an attached file, on its way until it has `file`, an answer quoted whole, a file the agent has, a
+ * comment on a line it changed, or what was picked in a live page, whose `state` lets that page draw it again.
  */
 export type MessageChip =
   | { kind: "file"; id: string; label: string; file?: TimelineFile }
   | { kind: "quote"; id: string; label: string; text: string }
   | { kind: "path"; id: string; label: string; path: string }
-  | { kind: "comment"; id: string; label: string; on: string; code: string; text: string };
+  | { kind: "comment"; id: string; label: string; on: string; code: string; text: string }
+  | { kind: "answer"; id: string; label: string; page: string; text: string; state: unknown };
 
 export type Message = ComposerValue<MessageChip>;
 
@@ -32,6 +33,9 @@ export function toSend(message: Message): Written {
       }
       if (part.kind === "comment") {
         return `\n\nOn ${part.on}:\n> ${part.code}\n\n${part.text}\n\n`;
+      }
+      if (part.kind === "answer") {
+        return `\n\n${part.text}\n\n`;
       }
       if (part.file !== undefined) {
         files.push(part.file.id);
