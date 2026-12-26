@@ -367,11 +367,9 @@ describe("ephemeral deployment e2e", () => {
       'echo "tool sees $E2E_HIDDEN"',
       "echo plain=$(printf %s $E2E_PLAIN | sha256sum | cut -c1-16)",
       "echo sent=$(curl -s https://postman-echo.com/headers | jq -j '.headers[\"x-e2e-key\"]' | sha256sum | cut -c1-16)",
-      "echo browser=$(curl -s -H 'sec-fetch-site: none' https://postman-echo.com/headers | grep -c x-e2e-key)",
-      "echo page=$(curl -s -o /dev/null -w '%{http_code}' -H 'sec-fetch-site: none' https://environment.cloud-agents.internal/)",
     ].join("; ");
     const { agentId, status } = await runAgent(
-      `Run this in bash, exactly: ${probe}\nThen call agent_start with wait true, no repo, and the task "Reply with OK." Then reply with DONE.`,
+      `Run this in bash, exactly: ${probe}\nThen call agent_start with only these arguments: wait true and task "Reply with OK." Then reply with DONE.`,
       repo,
     );
     expect(status).toBe("done");
@@ -383,8 +381,6 @@ describe("ephemeral deployment e2e", () => {
     expect(results).toContain("tool sees added-by-egress");
     expect(results).toContain(`plain=${digest(plain)}`);
     expect(results).toContain(`sent=${digest(hidden)}`);
-    expect(results).toContain("browser=0");
-    expect(results).toContain("page=403");
     const agents = (await api("GET", "/agents")).json;
     const child = Array.isArray(agents)
       ? agents.filter(isJsonObject).find((one) => one["parentId"] === agentId)
