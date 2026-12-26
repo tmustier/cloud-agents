@@ -1,10 +1,15 @@
 import { spawn } from "node:child_process";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { isJsonObject } from "../src/parse.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 // agent-default (not a user rule): 2026-12-26 — a first start bundles every dependency.
 const START_MS = 180_000;
+// agent-default (not a user rule): 2026-12-26
+const POLL_MS = 500;
+// agent-default (not a user rule): 2026-12-26
+const PORT = 8788;
 
 export type OfflineWorker = {
   url: string;
@@ -17,6 +22,9 @@ export type OfflineWorker = {
 export async function startOffline(of: { port: number; state: string }): Promise<OfflineWorker> {
   const url = `http://localhost:${of.port}`;
   const token = "offline";
+  if (await isTaken(of.port)) {
+    throw new Error(`Port ${of.port} is in use, perhaps by an offline Worker that still runs`);
+  }
   const server = spawn(
     "npx",
     ["cf", "dev", "--mode", "offline"].concat(["--", "--port", String(of.port), "--strictPort"]),
@@ -34,11 +42,22 @@ export async function startOffline(of: { port: number; state: string }): Promise
       resolve();
     });
   });
-  const stop = async () => {
+  const end = () => {
     if (!hasEnded && server.pid !== undefined) {
       process.kill(-server.pid, "SIGTERM");
     }
+  };
+  // The server has a process group of its own, which a Ctrl-C here doesn't reach.
+  const ENDINGS = ["SIGINT", "SIGTERM", "exit"];
+  for (const ending of ENDINGS) {
+    process.on(ending, end);
+  }
+  const stop = async () => {
+    end();
     await ended;
+    for (const ending of ENDINGS) {
+      process.off(ending, end);
+    }
   };
 
   const api = async (method: string, path: string, body?: unknown): Promise<{ json: unknown }> => {
@@ -61,7 +80,7 @@ export async function startOffline(of: { port: number; state: string }): Promise
         throw new Error("The local Worker did not start");
       }
       await new Promise((resolve) => {
-        setTimeout(resolve, 500);
+        setTimeout(resolve, POLL_MS);
       });
     }
     await api("PUT", "/credentials/anthropic", { type: "api_key", key: "offline" });
@@ -78,10 +97,20 @@ export async function startOffline(of: { port: number; state: string }): Promise
   }
 }
 
+function isTaken(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ port, host: "localhost" });
+    const settle = (taken: boolean) => {
+      socket.destroy();
+      resolve(taken);
+    };
+    socket.once("connect", () => settle(true));
+    socket.once("error", () => settle(false));
+  });
+}
+
 if (import.meta.main) {
-  const { url, token, stop } = await startOffline({ port: 8788, state: ".cloudflare/offline" });
-  process.once("SIGINT", () => void stop());
-  process.once("SIGTERM", () => void stop());
+  const { url, token } = await startOffline({ port: PORT, state: ".cloudflare/offline" });
   console.log(`
 The page:    ${url}
 The CLI:     CLOUD_AGENTS_URL=${url} CLOUD_AGENTS_TOKEN=${token} node cli/cloud-agents.ts ls

@@ -1,4 +1,4 @@
-/** Stands in for the container of an object that was given none: it never runs, and says why it can't start. */
+/** Stands in for an agent's container: it never runs, and says why it can't start. */
 export class NoContainer implements Container {
   readonly running = false;
   readonly images = {};

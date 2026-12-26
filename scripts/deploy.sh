@@ -11,6 +11,10 @@ if [ -f .env ]; then
 fi
 : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in .env (see .env.example)}"
 export CLOUDFLARE_ACCOUNT_ID
+if [ "${CLOUD_AGENTS_WORKER:-cloud-agents}" != cloud-agents ]; then
+  # Workers Builds has these replace the name of any Worker deployed there by its own, which is the live one's.
+  unset CLOUDFLARE_CI_OVERRIDE_WORKER_NAME WRANGLER_CI_OVERRIDE_NAME
+fi
 if [[ "${CLOUD_AGENTS_WORKER:-}" == cloud-agents-test-* && -n "${E2E_TIME_ZONE:-}" ]]; then
   export CLOUD_AGENTS_TIME_ZONE="$E2E_TIME_ZONE"
 fi

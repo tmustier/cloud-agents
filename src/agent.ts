@@ -131,7 +131,6 @@ import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
-import { NoContainer } from "./no-container";
 import { SANDBOX_CWD, Sandbox } from "./sandbox";
 import type { DesktopChannel, WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
@@ -320,10 +319,13 @@ export class Agent extends DurableObject<Env> {
   readonly #judging = new Judging();
   #runnerTarget: RunnerTarget | undefined;
 
-  constructor(ctx: DurableObjectState, env: Env) {
+  constructor(ctx: DurableObjectState, env: Env, container = ctx.container) {
     super(ctx, env);
+    if (container === undefined) {
+      throw new Error("Agent Durable Object requires a bound container");
+    }
     this.sandbox = new Sandbox({
-      container: ctx.container ?? new NoContainer(),
+      container,
       profile: {
         selected: () => ctx.storage.kv.get<ChromeProfile>("chromeProfile"),
         load: async (profile) => this.#controlFor(await this.#owner()).loadProfile(profile),

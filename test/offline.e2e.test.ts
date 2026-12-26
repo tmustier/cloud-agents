@@ -14,6 +14,7 @@ import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { openInChrome } from "./chrome.ts";
 
 const ROOT = join(import.meta.dirname, "..");
+// agent-default (not a user rule): 2026-12-26
 const WAIT = { timeout: 30_000, interval: 200 };
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
@@ -73,6 +74,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("refuses a call without a token", async () => {
     expect((await fetch(`${worker.url}/agents`)).status).toBe(401);
+  });
+
+  it("signs a browser in to the page only", async () => {
+    const ask = async (method: string, path: string, headers: Record<string, string>) =>
+      (
+        await fetch(`${worker.url}${path}`, {
+          method,
+          headers,
+          body: method === "GET" ? null : "{}",
+        })
+      ).status;
+    const page = { "sec-fetch-site": "same-origin", origin: worker.url };
+    expect(await ask("GET", "/", { "sec-fetch-site": "none" })).toBe(200);
+    expect(await ask("GET", "/api/agents", page)).toBe(200);
+    expect(await ask("GET", "/api/credentials", page)).toBe(403);
+    for (const path of ["/agents", "/credentials", "/users", "/tokens", "/runners"]) {
+      expect(await ask("GET", path, page)).toBe(401);
+      expect(await ask("POST", path, page)).toBe(401);
+    }
+    const elsewhere = { "sec-fetch-site": "cross-site", origin: "https://elsewhere.example" };
+    expect(await ask("POST", "/api/agents", elsewhere)).toBe(401);
+    expect(
+      await ask("POST", "/api/agents", { ...elsewhere, ...page, origin: elsewhere.origin }),
+    ).toBe(403);
+  });
+
+  it("does not take a server that already runs for its own", async () => {
+    const port = Number(new URL(worker.url).port);
+    await expect(startOffline({ port, state })).rejects.toThrow("in use");
   });
 
   it("streams an answer as it is written, and serves the same entries afterwards", async () => {
@@ -167,6 +197,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "It returned: It is");
     expect(await rows(`/agents/${id}/schedules`)).toHaveLength(1);
     await vi.waitUntil(async () => (await rows(`/agents/${id}/schedules`)).length === 0, {
+      // agent-default (not a user rule): 2026-12-26
       timeout: 90_000,
       interval: 1000,
     });
