@@ -1,9 +1,5 @@
-import { Meter, Popover } from "@earendil-works/elanor-react";
-
-const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-
-const cost = (spent: number) => (spent > 0 && spent < 0.005 ? "<$0.01" : dollars.format(spent));
+import { Button, Meter, Popover } from "@earendil-works/elanor-react";
+import { costText, countText, percentText } from "./figure-text.ts";
 
 /** How full the model's context is and what the agent has cost. */
 export function Figures({
@@ -11,22 +7,24 @@ export function Figures({
   size,
   cached,
   spent,
+  onUsage,
 }: {
   context: number | undefined;
   size: number | undefined;
   /** The share of the last prompt read from the cache. */
   cached: number | undefined;
   spent: number;
+  onUsage: () => void;
 }) {
   const share = context === undefined || size === undefined ? 0 : Math.min(context / size, 1);
   const semantic = share < 0.8 ? "neutral" : share < 0.95 ? "warning" : "negative";
-  const percent = `${share > 0 && share < 0.01 ? "<1" : Math.round(share * 100)}%`;
-  const rate = cached === undefined ? "–" : `${Math.round(cached * 100)}%`;
+  const percent = percentText(share);
+  const rate = percentText(cached);
   return (
     <Popover.Root>
       <Popover.Trigger
         className="figures"
-        aria-label={`Context ${percent} full, cost ${cost(spent)}`}
+        aria-label={`Context ${percent} full, cost ${costText(spent)}`}
       >
         <Meter.Root aria-hidden className="meter only-wide" semantic={semantic} value={share * 100}>
           <Meter.Track>
@@ -34,11 +32,11 @@ export function Figures({
           </Meter.Track>
         </Meter.Root>
         <span>
-          {context === undefined ? "–" : count.format(context)}
-          {size !== undefined && `/${count.format(size)}`}
+          {context === undefined ? "–" : countText(context)}
+          {size !== undefined && `/${countText(size)}`}
         </span>
         <span className="only-wide">CH {rate}</span>
-        <span>{cost(spent)}</span>
+        <span>{costText(spent)}</span>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={4}>
@@ -46,14 +44,17 @@ export function Figures({
             <dl className="detail">
               <dt>Context</dt>
               <dd>
-                {context === undefined ? "–" : count.format(context)}
-                {size !== undefined && ` of ${count.format(size)} tokens (${percent})`}
+                {context === undefined ? "–" : countText(context)}
+                {size !== undefined && ` of ${countText(size)} tokens (${percent})`}
               </dd>
               <dt>Read from cache</dt>
               <dd>{rate}</dd>
               <dt>Cost so far</dt>
-              <dd>{cost(spent)}</dd>
+              <dd>{costText(spent)}</dd>
             </dl>
+            <Popover.Close render={<Button hierarchy="secondary" />} onClick={onUsage}>
+              By model and tool
+            </Popover.Close>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

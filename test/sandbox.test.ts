@@ -69,6 +69,7 @@ function setUp({
     cloneProblem: "",
     checkedOut: new Array<boolean>(),
     commands: new Array<string>(),
+    entrypoint: "",
   };
   const run = async (command: string, stdin: ReadableStream | undefined) => {
     if (command.includes("codes=")) {
@@ -94,7 +95,8 @@ function setUp({
     get running() {
       return state.running;
     },
-    start: () => {
+    start: ({ entrypoint }: { entrypoint: Array<string> }) => {
+      state.entrypoint = entrypoint.join(" ");
       state.running = true;
       state.files = "";
     },
@@ -168,6 +170,7 @@ function setUp({
     },
     id: "id",
     agentId: "agent",
+    usesSettings: () => withProfile || route !== "off",
     loadSettings: async () => {
       if (state.unavailableSettings) {
         throw new Error("Cannot read settings");
@@ -237,6 +240,14 @@ describe("workspace backups", () => {
     expect(sandbox.canChooseProfile).toBe(true);
   });
 
+  it("starts without consulting Control for settings a sandbox never selected", async () => {
+    const { sandbox, state } = setUp();
+    state.unavailableSettings = true;
+    await sandbox.ready();
+    expect(state.running).toBe(true);
+    expect(state.routingOff).toEqual([true]);
+  });
+
   it("does not start without registered settings and applies both on retry", async () => {
     const { sandbox, state } = setUp({ withProfile: true, route: "runner:home" });
     state.unavailableSettings = true;
@@ -246,6 +257,7 @@ describe("workspace backups", () => {
     state.unavailableSettings = false;
     await sandbox.ready();
     expect(state.routingOff).toEqual([false]);
+    expect(state.entrypoint).toContain("desktop --route-on &&");
     await sandbox.stop();
     expect(state.profileSaves).toBe(1);
     expect(state.snapshots).toBe(0);
@@ -255,9 +267,35 @@ describe("workspace backups", () => {
     const { sandbox, state } = setUp();
     await sandbox.ready();
     expect(state.routingOff).toEqual([true]);
+    expect(state.entrypoint).not.toContain("desktop");
     await sandbox.enableRouting();
+    await sandbox.resetBrowserConnections("on");
     await sandbox.enableRouting();
-    expect(state.routingOff).toEqual([true, false]);
+    await sandbox.resetBrowserConnections("runner:home");
+    await sandbox.resetBrowserConnections("off");
+    expect(state.routingOff).toEqual([true, false, true]);
+    expect(state.commands.filter((command) => command.includes("exec desktop"))).toEqual([
+      expect.stringContaining("desktop --route-on"),
+      expect.stringContaining("desktop --route-on"),
+      expect.stringContaining("desktop --route-off"),
+    ]);
+  });
+
+  it("returns a profile warning alongside a successful workspace checkpoint and keeps running", async () => {
+    const { sandbox, state, r2 } = setUp({ withProfile: true });
+    await sandbox.ready();
+    state.files = "keep this";
+    state.uploadFails = true;
+    const { workspace, warning } = await sandbox.checkpoint();
+    expect(warning).toContain("Upload rejected");
+    expect(state.notices).toContain(warning);
+    expect(workspace?.r2Key).toBe(FIRST);
+    expect(r2.get(FIRST)).toBe("keep this");
+    expect(state.running).toBe(true);
+    expect(state.snapshots).toBe(0);
+    state.uploadFails = false;
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(state.profileSaves).toBe(1);
   });
 
   it("reports profile upload errors but still backs up the workspace and stops", async () => {

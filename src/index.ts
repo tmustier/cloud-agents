@@ -6,7 +6,12 @@ import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings } from "./access";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "./models";
-import { controlNameForOwner, extractBearerToken, timingSafeEqualStrings } from "./auth";
+import {
+  controlNameForOwner,
+  extractBearerToken,
+  searchNameForOwner,
+  timingSafeEqualStrings,
+} from "./auth";
 import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
@@ -341,6 +346,23 @@ async function answerApi(
         models: modelOptions(new Set(signedIn)),
       });
     }
+    if (parts[0] === "limits" && request.method === "GET" && parts.length === 1) {
+      return json((await control.claudeLimits(owner)) ?? null);
+    }
+    if (parts[0] === "usage-report" && request.method === "GET" && parts.length === 1) {
+      const days = url.searchParams.get("days") ?? "";
+      // agent-default (not a user rule): 2026-12-26 — the most days one answer lists.
+      return /^[1-9]\d{0,2}$/.test(days)
+        ? json(await control.usageReport(owner, Number(days)))
+        : json({ error: "days must be a number from 1 to 999" }, 400);
+    }
+    if (parts[0] === "search" && request.method === "GET" && parts.length === 1) {
+      return json(
+        await exports.Directory.getByName(searchNameForOwner(owner)).searchSaid(
+          url.searchParams.get("q") ?? "",
+        ),
+      );
+    }
     if (parts[0] === "repositories" && request.method === "GET" && parts.length === 1) {
       return json(await control.repositories());
     }
@@ -563,8 +585,11 @@ async function answerApi(
             return json({ error: "task is required" }, 400);
           }
           // A Pi session gives it its first message, which also names it.
-          const { record, created } = await control.spawnAgent({ ...spawnInput, status: "idle" });
-          await exports.Agent.getByName(record.id).startIdle(record, project);
+          const { record, created, usesSandboxSettings } = await control.spawnAgent({
+            ...spawnInput,
+            status: "idle",
+          });
+          await exports.Agent.getByName(record.id).startIdle(record, project, usesSandboxSettings);
           return json(record, created ? 201 : 200);
         }
         const files = await filesOf(body, control, owner);
@@ -585,7 +610,8 @@ async function answerApi(
           }
           first.thinking = thinking;
         }
-        const { record, created } = await control.spawnAgent(spawnInput);
+        const { record, created, usesSandboxSettings } = await control.spawnAgent(spawnInput);
+        first.usesSandboxSettings = usesSandboxSettings;
         const { operationId } = await exports.Agent.getByName(record.id).start(
           record,
           undefined,
@@ -679,6 +705,9 @@ async function answerApi(
       }
       if (request.method === "GET" && action === "files") {
         return json(await agent.files());
+      }
+      if (request.method === "GET" && action === "usage") {
+        return json(await agent.usage());
       }
       if (request.method === "GET" && action === "changes") {
         return json(await agent.changes());
@@ -854,7 +883,7 @@ async function answerApi(
         return json({ restored: ids });
       }
       if (request.method === "POST" && action === "checkpoint-sandbox") {
-        return json({ workspace: (await agent.checkpointSandbox()) ?? null });
+        return json(await agent.checkpointSandbox());
       }
       if (request.method === "POST" && action === "use-previous-backup") {
         try {

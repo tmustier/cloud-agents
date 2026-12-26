@@ -28,6 +28,10 @@ import { agentPage, deliverToOwner, slackPerson } from "./owner-message";
 import type { Delivery } from "./owner-message";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
+import { limitsLeft } from "./claude-limits";
+import type { ClaudeLimits } from "./claude-limits";
+import { UsageLedger } from "./usage";
+import type { UsageReport } from "./usage";
 import { failuresPath, failuresText } from "./worker-failures";
 import type { FailuresQuery } from "./worker-failures";
 import type { WorkerIssue } from "./worker-watch";
@@ -112,6 +116,7 @@ const MAX_EGRESS_LOG_ROWS = 2000;
 export type SpawnAgentResult = {
   record: AgentRecord;
   created: boolean;
+  usesSandboxSettings: boolean;
 };
 
 /**
@@ -126,6 +131,7 @@ export class Control extends DurableObject<Env> {
   readonly #workerWatches: WorkerWatches;
   readonly #jobWatches: JobWatches;
   readonly #secrets: SecretStore;
+  readonly #usage: UsageLedger;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -136,6 +142,9 @@ export class Control extends DurableObject<Env> {
       () => this.#origin(),
       (id) => this.secret(this.#owner(), `connector:${id}`),
     );
+    const since = ctx.storage.kv.get<number>("usageSince") ?? Date.now();
+    ctx.storage.kv.put("usageSince", since);
+    this.#usage = new UsageLedger(ctx.storage.sql, since, env.TIME_ZONE);
     this.#watches = new GitHubWatches(
       ctx.storage.sql,
       () => this.secret(this.#owner(), "github"),
@@ -272,6 +281,7 @@ export class Control extends DurableObject<Env> {
 
   putCredential(owner: string, provider: string, credential: Credential): void {
     this.#write(owner, provider, credential);
+    this.#forgetLimits(owner, provider);
   }
 
   putInstructions(owner: string, source: keyof Instructions, text: string): void {
@@ -619,6 +629,7 @@ export class Control extends DurableObject<Env> {
       owner,
       provider,
     );
+    this.#forgetLimits(owner, provider);
   }
 
   async connectorStatus() {
@@ -959,7 +970,7 @@ export class Control extends DurableObject<Env> {
         )
         .toArray()[0];
       if (existing !== undefined) {
-        return { record: toAgentRecord(existing), created: false };
+        return this.#registration(toAgentRecord(existing), false);
       }
     }
     const now = Date.now();
@@ -1032,7 +1043,14 @@ export class Control extends DurableObject<Env> {
         record.repo ?? null,
       );
     });
-    return { record, created: true };
+    return this.#registration(record, true);
+  }
+
+  #registration(record: AgentRecord, created: boolean): SpawnAgentResult {
+    const usesSandboxSettings =
+      this.#networkRoute(record.id) !== "off" ||
+      this.ctx.storage.kv.get(`selectedProfile:${record.id}`) !== undefined;
+    return { record, created, usesSandboxSettings };
   }
 
   reportAgentState(owner: string, id: string, report: AgentFleetReport): void {
@@ -1047,6 +1065,41 @@ export class Control extends DurableObject<Env> {
     const status: AgentRunState =
       pendingApprovals > 0 && report.status !== "stopped" ? "waiting_approval" : report.status;
     writeReport(this.ctx.storage.sql, owner, id, { ...report, status, pendingApprovals });
+    const agent = this.ctx.storage.sql
+      .exec<{ created_at: number }>(
+        "SELECT created_at FROM agents WHERE owner = ? AND id = ?",
+        owner,
+        id,
+      )
+      .toArray()[0];
+    if (agent !== undefined) {
+      this.#usage.record({ id, createdAt: agent.created_at }, report.models, Date.now());
+    }
+    if (report.limits !== undefined) {
+      this.#keepLimits(owner, report.limits);
+    }
+  }
+
+  usageReport(owner: string, days: number): UsageReport {
+    return this.#usage.report(owner, days, Date.now());
+  }
+
+  claudeLimits(owner: string): ClaudeLimits | undefined {
+    return limitsLeft(this.ctx.storage.kv.get<ClaudeLimits>(`claudeLimits:${owner}`), Date.now());
+  }
+
+  #keepLimits(owner: string, limits: ClaudeLimits): void {
+    const { kv } = this.ctx.storage;
+    if (limits.at > (kv.get<ClaudeLimits>(`claudeLimits:${owner}`)?.at ?? 0)) {
+      kv.put(`claudeLimits:${owner}`, limits);
+    }
+  }
+
+  /** What an agent heard before now was about another sign-in. */
+  #forgetLimits(owner: string, provider: string): void {
+    if (provider === "anthropic") {
+      this.#keepLimits(owner, { at: Date.now(), windows: [] });
+    }
   }
 
   setAgentStep(owner: string, id: string, step: string): void {

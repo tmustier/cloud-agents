@@ -1,7 +1,8 @@
+import { BarChartIcon } from "@earendil-works/elanor-icons-react/bar-chart";
 import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { useEffect, useMemo, useState } from "react";
-import { groupsOf, matching, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
+import { groupsOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentGroup } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
@@ -12,6 +13,7 @@ import { go } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, NewIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
+import { SearchTrigger } from "./palette.tsx";
 
 const HEADINGS: Record<AgentGroup["kind"], string> = {
   needsYou: "Needs you",
@@ -49,51 +51,41 @@ export function AgentList({
   problem: Problem | undefined;
   selected: string | undefined;
 }) {
-  const [search, setSearch] = useState("");
   const groups = useGroups(agents);
   const names = useMemo(() => repositoryNames(agents ?? []), [agents]);
   const elsewhere = {
     ...approvals,
     waiting: approvals.waiting.filter((approval) => approval.agentId !== selected),
   };
-  const query = search.trim();
   return (
     <section className="list" aria-label="Agents">
       <header className="bar">
         <h1>Agents</h1>
-        <button type="button" className="icon" aria-label="New agent" onClick={() => go("/new")}>
-          <NewIcon />
-        </button>
+        <div className="buttons">
+          <button type="button" className="icon" aria-label="Usage" onClick={() => go("/usage")}>
+            <BarChartIcon />
+          </button>
+          <button type="button" className="icon" aria-label="New agent" onClick={() => go("/new")}>
+            <NewIcon />
+          </button>
+        </div>
       </header>
       <div className="scroll">
         <ApprovalCards approvals={elsewhere} agents={agents ?? []} />
-        <input
-          className="search"
-          type="search"
-          placeholder="Search"
-          aria-label="Search agents"
-          value={search}
-          onChange={(event) => setSearch(event.currentTarget.value)}
-        />
+        <SearchTrigger />
         <Notice problem={problem} />
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
-        {query === "" ? (
-          <>
-            {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
-            {groups.map(({ kind, repo, nodes }) => (
-              <Group
-                key={repo ?? kind}
-                id={repo ?? kind}
-                heading={(repo === undefined ? undefined : names.get(repo)) ?? HEADINGS[kind]}
-                title={repo}
-                nodes={nodes}
-                selected={selected}
-              />
-            ))}
-          </>
-        ) : (
-          <Found agents={matching(agents ?? [], query)} selected={selected} />
-        )}
+        {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
+        {groups.map(({ kind, repo, nodes }) => (
+          <Group
+            key={repo ?? kind}
+            id={repo ?? kind}
+            heading={(repo === undefined ? undefined : names.get(repo)) ?? HEADINGS[kind]}
+            title={repo}
+            nodes={nodes}
+            selected={selected}
+          />
+        ))}
       </div>
     </section>
   );
@@ -157,14 +149,6 @@ function useGroups(agents: ReadonlyArray<AgentRow> | undefined) {
     return () => clearInterval(timer);
   }, []);
   return useMemo(() => groupsOf(agents ?? [], now), [agents, now]);
-}
-
-function Found({ agents, selected }: { agents: Array<AgentRow>; selected: string | undefined }) {
-  return agents.length === 0 ? (
-    <p className="quiet pad">No agent matches.</p>
-  ) : (
-    <Rows nodes={agents.map((agent) => ({ agent, children: [] }))} selected={selected} />
-  );
 }
 
 function Rows({

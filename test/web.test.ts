@@ -80,6 +80,16 @@ function ask(method: string, path: string, headers: Record<string, string> = {})
   return webRefusal(new Request(url, { method, headers }), web.url);
 }
 
+const kindOf = (path: string) => webRequest(new URL(`https://agents.example${path}`))?.kind;
+
+it("keeps the page's addresses apart from those of the token API", () => {
+  expect(kindOf("/usage")).toBe("page");
+  expect(kindOf("/api/usage-report?days=1")).toBe("api");
+  for (const path of ["/usage-report?days=1", "/search?q=x", "/limits", "/agents/a1/usage"]) {
+    expect(kindOf(path)).toBeUndefined();
+  }
+});
+
 describe("what the page may ask for", () => {
   const own = { origin: "https://agents.example" };
 
@@ -91,6 +101,7 @@ describe("what the page may ask for", () => {
       "/a1/entries",
       "/a1/entries/4",
       "/a1/changes",
+      "/a1/usage",
       "/a1/files",
     ]) {
       expect(ask("GET", `/api/agents${path}`)).toBeUndefined();
@@ -116,7 +127,14 @@ describe("what the page may ask for", () => {
   });
 
   it("picks models, brings files and shows pictures", () => {
-    for (const path of ["/models", "/files/f1", "/agents/a1/entries/4/images/0"]) {
+    for (const path of [
+      "/models",
+      "/limits",
+      "/usage-report",
+      "/search",
+      "/files/f1",
+      "/agents/a1/entries/4/images/0",
+    ]) {
       expect(ask("GET", `/api${path}`)).toBeUndefined();
     }
     for (const path of [

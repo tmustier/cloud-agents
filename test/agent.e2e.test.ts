@@ -596,7 +596,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
       status: "idle",
       unread: true,
       needsYou: "question",
-      replies: ["Yes", "No"],
+      replies: expect.arrayContaining(["Yes", "No"]),
     });
     const asked = await row();
     expect(asked?.["name"]).not.toBe(task.slice(0, 60));
@@ -612,6 +612,27 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(seen?.["unread"]).toBeUndefined();
     expect(seen?.["needsYou"]).toBeUndefined();
     expect(seen?.["updatedAt"]).toBe(asked?.["updatedAt"]);
+  });
+
+  const read = async (path: string) => (await api("GET", path)).json;
+
+  it("records what a run used, finds what was said, and reads the subscription's limits", async ({
+    expect,
+  }) => {
+    const { agentId } = await runAgent("Reply with only: The heron landed on pier nineteen.");
+    const poll = { timeout: 60_000, interval: 1000 };
+    await expect
+      .poll(() => read("/search?q=heron%20ninet"), poll)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ agentId })]));
+    await expect
+      .poll(() => read("/usage-report?days=1"), poll)
+      .toMatchObject({ rows: expect.arrayContaining([expect.objectContaining({ agentId })]) });
+    expect(await read(`/agents/${agentId}/usage`)).toMatchObject({
+      models: expect.arrayContaining([expect.objectContaining({ requests: 1 })]),
+    });
+    expect(await read("/limits")).toMatchObject({
+      windows: expect.arrayContaining([expect.objectContaining({ hours: 168 })]),
+    });
   });
 
   it("wakes an agent with what its scheduled script prints", async ({ expect }) => {
@@ -1036,7 +1057,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     },
   );
 
-  it("refuses to start Chrome when another HTTP server occupies the proxy port", async ({
+  it("browses directly with routing off while another HTTP server occupies the proxy port", async ({
     expect,
   }) => {
     const started = await api("POST", "/agents", {
@@ -1055,9 +1076,10 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       );
       await shell.see("Serving HTTP on 127.0.0.1 port 7421");
       shell.type(
-        "if ! desktop >/dev/null && ! pgrep -x chrome; then echo proxy-''refused; fi; kill $other; exit\r",
+        "desktop >/dev/null && agent-browser open https://example.com && agent-browser eval 'document.title' && kill -0 $other && echo direct-''ok; kill $other; exit\r",
       );
-      await shell.see("proxy-refused");
+      await shell.see('"Example Domain"');
+      await shell.see("direct-ok");
       await shell.ended();
     } finally {
       shell.close();

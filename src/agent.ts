@@ -6,6 +6,7 @@ import type {
   AssistantMessage,
   CredentialStore,
   ImageContent,
+  Usage,
   UserMessage,
 } from "@earendil-works/pi-ai";
 import {
@@ -13,6 +14,7 @@ import {
   defineExtension,
   defineSignal,
   Harness,
+  recordUsage,
   hook,
   LiveDoc,
   ROOT_CONVERSATION_ID,
@@ -68,7 +70,7 @@ import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
-import { controlNameForOwner } from "./auth";
+import { controlNameForOwner, searchNameForOwner } from "./auth";
 import { ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
@@ -89,6 +91,8 @@ import skills from "./skills.json";
 import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
 import { imageBlock } from "./message-images";
+import { providerWithLimits } from "./claude-limits";
+import type { ClaudeLimits } from "./claude-limits";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelProviders } from "./models";
 import { formatError, isJsonObject } from "./parse";
 import { describeSchedule, parseNewSchedule } from "./schedule";
@@ -127,6 +131,9 @@ import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
 import { resetConnections } from "./network-reset";
 import { formatAgentTarget, parseAgentTarget, networkRoute, runnerDoName } from "./runner-protocol";
+import { saidIn } from "./said";
+import { bookJudgeSpent, countHistory, usageByModel } from "./usage";
+import type { AgentUsage } from "./usage";
 import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, relayDaemon } from "./machine";
@@ -174,10 +181,6 @@ export const ChildResult = defineSignal({
     reason: opt(str()),
   }),
 });
-
-type Spent = { input: number; output: number; cost: number };
-
-const NOTHING_SPENT: Spent = { input: 0, output: 0, cost: 0 };
 
 export type ModelRef = { provider: string; modelId: string };
 
@@ -318,6 +321,8 @@ export class Agent extends DurableObject<Env> {
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
   readonly #judging = new Judging();
   #runnerTarget: RunnerTarget | undefined;
+  #limits: ClaudeLimits | undefined;
+  #networkChange = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env, container = ctx.container) {
     super(ctx, env);
@@ -342,6 +347,7 @@ export class Agent extends DurableObject<Env> {
       id: ctx.id.toString(),
       agentId: objectName(ctx) ?? ctx.id.toString(),
       loadOwner: () => this.#owner(),
+      usesSettings: () => ctx.storage.kv.get<boolean>("usesSandboxSettings") === true,
       loadSettings: async () => {
         const record = ctx.storage.kv.get<AgentRecord>("record");
         if (!record) {
@@ -407,6 +413,7 @@ export class Agent extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(() => this.sandbox.keepAfterRestart());
     this.sync = new AgentSyncCapability(async () => {
       const again = await this.#reconcile();
+      await this.#indexSaid();
       return again ?? ((await this.#piSessionWorks()) ? PI_SESSION_CHECK_MS : undefined);
     });
     this.harness = new PiHarness({
@@ -497,7 +504,11 @@ export class Agent extends DurableObject<Env> {
           }),
         );
         for (const provider of modelProviders()) {
-          this.#models.setProvider(providerWithImages(provider, images));
+          this.#models.setProvider(
+            providerWithLimits(providerWithImages(provider, images), (limits) => {
+              this.#limits = limits;
+            }),
+          );
         }
         const instrumented = instrument({
           models: this.#models,
@@ -672,8 +683,18 @@ export class Agent extends DurableObject<Env> {
     return this.#runnerTarget !== undefined ? this.#runnerTarget.env() : this.sandbox.env();
   }
 
-  async setNetwork(route: NetworkRoute): Promise<{ route: NetworkRoute; runners: Array<string> }> {
+  setNetwork(route: NetworkRoute): Promise<{ route: NetworkRoute; runners: Array<string> }> {
+    const next = this.#networkChange.then(() => this.#setNetwork(route));
+    this.#networkChange = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+
+  async #setNetwork(route: NetworkRoute) {
     if (route !== "off") {
+      this.ctx.storage.kv.put("usesSandboxSettings", true);
       await this.sandbox.enableRouting();
     }
     const owner = await this.#owner();
@@ -682,7 +703,7 @@ export class Agent extends DurableObject<Env> {
     const { reset, ...result } = await control.setNetwork(agentId, route);
     await resetConnections(
       reset,
-      () => this.sandbox.resetBrowserConnections(),
+      () => this.sandbox.resetBrowserConnections(route),
       (runner) => exports.Runner.getByName(runnerDoName(owner, runner)).closeTunnels(agentId),
       (id) => control.confirmNetworkReset(agentId, id),
     );
@@ -1610,6 +1631,9 @@ export class Agent extends DurableObject<Env> {
     const existing = await this.ctx.storage.get<AgentRecord>("record");
     const activeRecord = existing ?? record;
     if (existing === undefined) {
+      if (first.usesSandboxSettings) {
+        this.ctx.storage.kv.put("usesSandboxSettings", true);
+      }
       await this.ctx.storage.put("record", record);
       this.#takeProject(first.project);
     }
@@ -1654,10 +1678,17 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** Makes a new agent that waits for a Pi session to give it its task. */
-  async startIdle(record: AgentRecord, project: Project): Promise<void> {
+  async startIdle(
+    record: AgentRecord,
+    project: Project,
+    usesSandboxSettings: boolean,
+  ): Promise<void> {
     await this.#takeInstructions(record.owner, "sandbox");
     const { kv } = this.ctx.storage;
     if (!kv.get("record")) {
+      if (usesSandboxSettings) {
+        kv.put("usesSandboxSettings", true);
+      }
       kv.put("folder", `${PI_AGENTS}/${record.id}`);
       kv.put("piSession", true);
       kv.put("record", record);
@@ -2155,12 +2186,15 @@ export class Agent extends DurableObject<Env> {
       if (!record || !this.sandbox.canChooseProfile) {
         return false;
       }
+      if (profile) {
+        this.ctx.storage.kv.put("usesSandboxSettings", true);
+      }
       await this.#controlFor(record.owner).selectProfile(record.id, profile);
       return true;
     });
   }
 
-  async checkpointSandbox(): Promise<WorkspaceSnapshotRecord | undefined> {
+  checkpointSandbox() {
     return this.sandbox.checkpoint();
   }
 
@@ -2180,7 +2214,7 @@ export class Agent extends DurableObject<Env> {
     const pi = await this.harness.pi();
     const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
     const usage = await pi.usage(BACKGROUND_CONTEXT);
-    const totals = this.#spent(usage.models);
+    const totals = sumUsage(usage.models);
     const result: AgentStatus = {
       id: this.#selfId(),
       target: record?.target ?? "sandbox",
@@ -2213,6 +2247,62 @@ export class Agent extends DurableObject<Env> {
       result.runFailure = explainRunFailure(live.runFailure);
     }
     return result;
+  }
+
+  /** Sends what was said since the last time to the index that searches read, once a run is over. */
+  async #indexSaid(): Promise<void> {
+    const { kv } = this.ctx.storage;
+    try {
+      if ((await this.harness.pi()).wake().active) {
+        return;
+      }
+      const search = exports.Directory.getByName(searchNameForOwner(await this.#owner()));
+      for await (const entries of this.#history(kv.get<number>("saidThrough"))) {
+        const said = saidIn(toTimelineEntries(entries));
+        if (said.length > 0) {
+          await search.addSaid(this.#selfId(), said);
+        }
+        kv.put("saidThrough", Number(entries.at(-1)?.id));
+      }
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "index_said_failed", error: formatError(error) }));
+    }
+  }
+
+  /** Transcript entries after entry `after`, or all, oldest first in pages. */
+  async *#history(after = -1): AsyncGenerator<ReadonlyArray<EntryRecord>> {
+    let last = after;
+    for (;;) {
+      const { items } = await this.harness.session().entries(
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+        { minEntryId: (last + 1) as EntryId, order: "ascending" },
+        TIMELINE_PAGE,
+      );
+      const newest = items.at(-1);
+      if (newest === undefined) {
+        return;
+      }
+      yield items;
+      last = Number(newest.id);
+    }
+  }
+
+  async usage(): Promise<AgentUsage> {
+    const { models } = await (await this.harness.pi()).usage(BACKGROUND_CONTEXT);
+    const requests = new Map<string, number>();
+    const tools = new Map<string, AgentUsage["tools"][number]>();
+    for await (const entries of this.#history()) {
+      countHistory(entries, requests, tools);
+    }
+    return {
+      models: Object.entries(usageByModel(models)).map(([model, used]) => ({
+        model,
+        requests: requests.get(model) ?? 0,
+        ...used,
+      })),
+      tools: [...tools.values()],
+    };
   }
 
   async transcript(): Promise<Array<TranscriptLine>> {
@@ -2368,6 +2458,17 @@ export class Agent extends DurableObject<Env> {
     kv.put("toldInputs", [...known, ...inputs].slice(-MAX_TOLD_INPUTS));
   }
 
+  async #bookUsage(
+    { provider, id }: { provider: string; id: string },
+    usage: Usage,
+  ): Promise<void> {
+    const pi = await this.harness.pi();
+    await pi.commit(
+      (tx) => recordUsage(tx, ROOT_CONVERSATION_ID, "models", `${provider}/${id}`, usage),
+      BACKGROUND_CONTEXT,
+    );
+  }
+
   /** Decides once what an ended run came to, unless the agent is at work again by then. */
   async #judgeRun(asked: Asked, ended: Ended, signal: AbortSignal): Promise<void> {
     const { kv } = this.ctx.storage;
@@ -2387,13 +2488,7 @@ export class Agent extends DurableObject<Env> {
               maxRetries: JUDGE_RETRIES,
               signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
             });
-            const { input, output, cost } = message.usage;
-            const spent = kv.get<Spent>("judgeSpent") ?? NOTHING_SPENT;
-            kv.put<Spent>("judgeSpent", {
-              input: spent.input + input,
-              output: spent.output + output,
-              cost: spent.cost + cost.total,
-            });
+            await this.#bookUsage(model, message.usage);
             return message;
           },
       { task: record.task, asked: asked.text, answer: answer?.text ?? "" },
@@ -2503,17 +2598,6 @@ export class Agent extends DurableObject<Env> {
     return { pi, live: await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT) };
   }
 
-  /** What the agent cost, with what judging its runs did. */
-  #spent(models: Parameters<typeof sumUsage>[0]): Spent {
-    const own = sumUsage(models);
-    const judged = this.ctx.storage.kv.get<Spent>("judgeSpent") ?? NOTHING_SPENT;
-    return {
-      input: own.input + judged.input,
-      output: own.output + judged.output,
-      cost: own.cost + judged.cost,
-    };
-  }
-
   /** How the agent is now, for itself and for the list. */
   async #state() {
     const { pi, live } = await this.#live();
@@ -2527,12 +2611,13 @@ export class Agent extends DurableObject<Env> {
       stopped,
       failure,
       aborted: ending?.reason === "aborted",
-      usage: this.#spent(models),
+      models,
     };
   }
 
   async #report(record: AgentRecord): Promise<void> {
-    const { busy, stopped, failure, usage } = await this.#state();
+    const { busy, stopped, failure, models } = await this.#state();
+    const usage = sumUsage(models);
     const said = await this.#lastSaid();
     const { kv } = this.ctx.storage;
     const outcome = kv.get<Outcome>("outcome");
@@ -2547,6 +2632,7 @@ export class Agent extends DurableObject<Env> {
       }),
       sandbox: this.#runnerTarget !== undefined ? this.#runnerTarget.running : this.sandbox.running,
       pendingApprovals: 0,
+      models: usageByModel(models),
       usageInput: usage.input,
       usageOutput: usage.output,
       usageCost: usage.cost,
@@ -2566,6 +2652,9 @@ export class Agent extends DurableObject<Env> {
     if (failure !== undefined) {
       report.activity = whyFailed(failure);
     }
+    if (this.#limits !== undefined) {
+      report.limits = this.#limits;
+    }
     await this.#controlFor(record.owner)
       .reportAgentState(record.owner, record.id, report)
       .catch(() => {});
@@ -2577,6 +2666,12 @@ export class Agent extends DurableObject<Env> {
     if (record === undefined) {
       return undefined;
     }
+    const { provider, modelId } = parseModel(record.model);
+    await bookJudgeSpent(
+      this.ctx.storage.kv,
+      judgeModelFor({ provider, model: modelId }) ?? { provider, id: modelId },
+      (model, usage) => this.#bookUsage(model, usage),
+    );
     const { busy, stopped, failure, aborted } = await this.#state();
     if (busy && this.ctx.storage.kv.get("asked") === undefined) {
       this.#runAsked("", record.parentId === undefined);
@@ -2708,7 +2803,7 @@ function startingAfter<Tool extends ToolRegistration>(
 
 function sumUsage(
   models: Record<string, { input: number; output: number; cost: { total: number } }>,
-): Spent {
+): { input: number; output: number; cost: number } {
   return Object.values(models).reduce(
     (sum, u) => ({
       input: sum.input + u.input,

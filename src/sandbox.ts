@@ -234,6 +234,7 @@ export class Sandbox {
   readonly #profile: SandboxProfile;
   readonly #id: string;
   readonly #agentId: string;
+  readonly #usesSettings: () => boolean;
   readonly #loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
   readonly #loadOwner: () => Promise<string>;
   readonly #egress: EgressBinding;
@@ -280,6 +281,7 @@ export class Sandbox {
     profile: ProfileAccess;
     id: string;
     agentId: string;
+    usesSettings: () => boolean;
     loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
     loadOwner: () => Promise<string>;
     egress: EgressBinding;
@@ -316,6 +318,7 @@ export class Sandbox {
     this.#files = options.files;
     this.#id = options.id;
     this.#agentId = options.agentId;
+    this.#usesSettings = options.usesSettings;
     this.#loadSettings = options.loadSettings;
     this.#loadOwner = options.loadOwner;
     this.#egress = options.egress;
@@ -370,11 +373,9 @@ export class Sandbox {
     return !this.#container.running && this.#starting === undefined;
   }
 
-  async checkpoint(): Promise<WorkspaceSnapshotRecord | undefined> {
-    if (!this.#restoring.get()) {
-      await this.#profile.save();
-    }
-    return this.saveWorkspace();
+  async checkpoint() {
+    const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(false);
+    return { workspace: (await this.saveWorkspace()) ?? null, warning };
   }
 
   get dirty(): boolean {
@@ -493,15 +494,27 @@ export class Sandbox {
     this.#routingEnabled = true;
   }
 
-  async resetBrowserConnections(): Promise<void> {
+  async resetBrowserConnections(route: NetworkRoute): Promise<void> {
+    if (this.#starting) {
+      await this.#starting;
+    }
+    if (route === "off") {
+      if (this.running) {
+        await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains(), false);
+      }
+      this.#routingEnabled = false;
+    }
     if (this.running) {
-      const proc = await this.#container.exec([
-        "sh",
-        "-c",
-        "pkill -USR2 -fx 'node /usr/local/sbin/browser-proxy.ts' || test $? = 1",
-      ]);
-      if ((await proc.exitCode) !== 0) {
-        throw new Error("Could not reset browser connections");
+      const mode = route === "off" ? "--route-off" : "--route-on";
+      const proc = await this.#container.exec(
+        ["sh", "-c", `${AWAIT_READY}; exec desktop ${mode}`],
+        { env: SHELL_ENV },
+      );
+      const { exitCode, stderr } = await proc.output();
+      if (exitCode !== 0) {
+        throw new Error(
+          new TextDecoder().decode(stderr).trim() || "Could not reset browser connections",
+        );
       }
     }
   }
@@ -591,7 +604,7 @@ export class Sandbox {
     if (!this.#onlyScripts || this.#starting !== undefined) {
       return;
     }
-    await this.#profile.saveBeforeStop();
+    await this.#profile.saveWithWarning(true);
     if (!this.#onlyScripts || this.#starting !== undefined) {
       return;
     }
@@ -736,7 +749,7 @@ export class Sandbox {
   }
 
   async stop(): Promise<string | undefined> {
-    const warning = this.#restoring.get() ? undefined : await this.#profile.saveBeforeStop();
+    const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
     const saved = await this.saveWorkspace().catch(() => {});
     this.#epoch++;
     this.terminal.end();
@@ -913,11 +926,14 @@ export class Sandbox {
         if (this.#container.running) {
           await this.#container.destroy("its files were not restored");
         }
-        const settings = await this.#loadSettings();
+        const settings =
+          this.#usesSettings() || this.#profile.selected ? await this.#loadSettings() : undefined;
         const owner = await this.#loadOwner();
-        this.#profile.select(settings.profile);
+        if (settings) {
+          this.#profile.select(settings.profile);
+        }
         const allowedDomains = await this.#loadAllowedDomains();
-        this.#routingEnabled ||= settings.route !== "off";
+        this.#routingEnabled ||= settings !== undefined && settings.route !== "off";
         await this.#intercept(owner, allowedDomains, this.#routingEnabled);
         const enableInternet = allowedDomains === undefined;
         if (epoch !== this.#epoch) {
@@ -927,10 +943,11 @@ export class Sandbox {
         if (image === undefined) {
           throw new Error("Sandbox container image is not bound");
         }
+        const route = this.#routingEnabled ? "desktop --route-on && " : "";
         const entrypoint = [
           "sh",
           "-c",
-          `cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; exec sleep infinity`,
+          `${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; exec sleep infinity`,
         ];
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();

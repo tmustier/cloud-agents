@@ -3,6 +3,7 @@ import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-l
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useRef, useState } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
+import { ClaudeLimit } from "./claude-limit.tsx";
 import type { ModelOption } from "../src/protocol.ts";
 
 export type Choice = { model: string; thinking: string };
@@ -74,6 +75,7 @@ export function ModelPicker({
               <SearchableDropdown.InputGroup>
                 <SearchableDropdown.Input aria-label="Search models" placeholder="Search models" />
               </SearchableDropdown.InputGroup>
+              <ClaudeLimit />
               <SearchableDropdown.Empty>No model matches.</SearchableDropdown.Empty>
               <SearchableDropdown.List aria-label="Models">
                 {ranked === undefined
