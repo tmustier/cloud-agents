@@ -15,7 +15,7 @@ import { AgentsContext, ChatRow, Said } from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
 import type { LineComment } from "./line-comment.ts";
 import { Desktop } from "./desktop.tsx";
-import { back, go, useAction, useOnScreen, useSeen, useTarget, useTimeline } from "./hooks.ts";
+import { back, go, useAction, useEndSeen, useSeen, useTarget, useTimeline } from "./hooks.ts";
 import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
 import { Figures } from "./figures.tsx";
@@ -49,7 +49,7 @@ export function Chat({
   refresh: () => Promise<void>;
 }) {
   const agent = agents.find((one) => one.id === id);
-  const { live, known, problem, earlier } = useTimeline(id);
+  const { live, known, problem, earlier, fresh } = useTimeline(id);
   const action = useAction();
   const busy = live?.busy ?? agent?.status === "running";
   const names = useMemo(() => new Map(agents.map((one) => [one.id, one.name])), [agents]);
@@ -72,9 +72,10 @@ export function Chat({
   const target = useTarget();
   const reached = useRef<string>(undefined);
   const atEnd = useRef(target === undefined);
-  const onScreen = useOnScreen(scroller);
-  const newest = settledEntry(known, live, problem !== undefined);
-  useSeen(id, onScreen && !away ? newest : undefined, agent?.unread === true, refresh);
+  const end = useRef<HTMLDivElement>(null);
+  const newest = settledEntry(known, live, !fresh);
+  const read = useEndSeen(end, newest) ? newest : undefined;
+  useSeen(id, read, agent?.unread === true, refresh);
   const composer = useRef<ComposerActions<MessageChip>>(null);
   const [renaming, setRenaming] = useState(false);
   const [picked, setPicked] = useState<Choice>();
@@ -316,6 +317,7 @@ export function Chat({
                 </p>
               )}
             <Notice problem={action.problem} />
+            <div ref={end} className="end" />
           </div>
         </div>
         <Notice problem={problem} />
@@ -342,7 +344,7 @@ export function Chat({
           />
           <NextSteps
             changes={changes.changes}
-            replies={repliesAt(newest, agent)}
+            replies={repliesAt(read, agent)}
             about={newest}
             busy={busy || live === undefined}
             shipping={agent?.watches?.some((url) => url.includes("/pull/")) === true}

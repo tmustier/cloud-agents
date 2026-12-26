@@ -383,6 +383,11 @@ button {
   overflow-wrap: anywhere;
 }
 
+.rows > .end {
+  block-size: 1px;
+  margin-block-start: -14px;
+}
+
 .rows > .plain {
   align-self: center;
 }
