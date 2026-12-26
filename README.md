@@ -378,7 +378,7 @@ For local containers, put `API_TOKEN=...` in `.dev.vars` and run `npx cf dev` wi
 
 ## Defaults the user did not set
 
-These are marked `agent-default` in the code and are free to change: 30-minute sandbox idle timeout, a workspace backup every 10 minutes of work, 3 tries at restoring one, `standard-2` sandboxes (1 vCPU, 6 GiB), a one-day approval wait, the Superhuman free and blocked tool lists, 2-minute daemon connection idle, 5 model retries, 200 tool rounds per run, 25-second longest wait per request, 16 MB of images per request to providers other than Anthropic, memory alert checks every 5 minutes, medium thinking, 15 seconds before a question goes to Slack, 6,000 characters of each text for judging a run, and a week before a quiet agent moves to Older.
+These are marked `agent-default` in the code and are free to change: 30-minute sandbox idle timeout, a workspace backup every 10 minutes of work, 3 tries at restoring one, `standard-2` sandboxes (1 vCPU, 6 GiB), a one-day approval wait, the Superhuman free and blocked tool lists, 2-minute daemon connection idle, 5 model retries, 25-second longest wait per request, 16 MB of images per request to providers other than Anthropic, memory alert checks every 5 minutes, medium thinking, 15 seconds before a question goes to Slack, 6,000 characters of each text for judging a run, and a week before a quiet agent moves to Older.
 
 ## Interactive architecture & statechart
 
