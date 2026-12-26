@@ -5,9 +5,13 @@ import { useMemo, useRef, useState } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { ClaudeLimit } from "./claude-limit.tsx";
 import { ChevronIcon } from "./icons.tsx";
-import type { ModelOption } from "../src/protocol.ts";
+import type { ModelOption, Speed } from "../src/protocol.ts";
 
-export type Choice = { model: string; thinking: string };
+export type Choice = { model: string; thinking: string; speed: Speed };
+
+export function fittingSpeed(model: ModelOption | undefined, speed: string | undefined): Speed {
+  return model?.speeds?.find((one) => one === speed) ?? "standard";
+}
 
 const SHORT = new Map([
   ["minimal", "min"],
@@ -20,7 +24,7 @@ export function fittingLevel(model: ModelOption | undefined, level: string): str
   if (model === undefined || model.thinking.includes(level)) {
     return level;
   }
-  const below = LEVELS.slice(0, LEVELS.indexOf(level) + 1);
+  const below = LEVELS.slice(0, LEVELS.indexOf(level === "persistent" ? "medium" : level) + 1);
   return below.findLast((one) => model.thinking.includes(one)) ?? model.thinking[0] ?? level;
 }
 
@@ -44,6 +48,8 @@ export function ModelPicker({
   const ranked = useMemo(() => rankedModels(groups, query), [groups, query]);
   const chosen = models.find((model) => model.id === value.model);
   const levels = chosen?.thinking ?? [];
+  const speeds = chosen?.speeds ?? [];
+  const showRow = levelsInRow && !levels.includes("persistent");
   return (
     <>
       <SearchableDropdown.Root
@@ -56,7 +62,11 @@ export function ModelPicker({
         onValueChange={(next: ListedModel | null) => {
           const model = models.find((one) => one.id === next?.info.model);
           if (model !== undefined && model.id !== value.model) {
-            onChange({ model: model.id, thinking: fittingLevel(model, value.thinking) });
+            onChange({
+              model: model.id,
+              thinking: fittingLevel(model, value.thinking),
+              speed: fittingSpeed(model, value.speed),
+            });
           }
         }}
       >
@@ -100,7 +110,7 @@ export function ModelPicker({
           </SearchableDropdown.Positioner>
         </SearchableDropdown.Portal>
       </SearchableDropdown.Root>
-      {levels.length > 1 && levelsInRow && (
+      {levels.length > 1 && showRow && (
         <SegmentedControl.Root
           aria-label="Thinking level"
           className="levels"
@@ -118,41 +128,67 @@ export function ModelPicker({
           ))}
         </SegmentedControl.Root>
       )}
-      {levels.length > 1 && !levelsInRow && (
-        <Dropdown.Root
+      {levels.length > 1 && !showRow && (
+        <ModePicker
+          label="Thinking level"
+          options={levels}
           value={value.thinking}
-          onValueChange={(next) => {
-            if (next !== null && next !== value.thinking) {
-              onChange({ ...value, thinking: next });
-            }
-          }}
-        >
-          <Dropdown.Trigger
-            aria-label="Thinking level"
-            variant="ghost"
-            density="compact"
-            className="pick level"
-          >
-            {SHORT.get(value.thinking) ?? value.thinking}
-            <ChevronIcon />
-          </Dropdown.Trigger>
-          <Dropdown.Portal>
-            <Dropdown.Positioner>
-              <Dropdown.Popup>
-                <Dropdown.List aria-label="Thinking level">
-                  {levels.map((level) => (
-                    <Dropdown.Item key={level} value={level}>
-                      <Dropdown.ItemText>{level}</Dropdown.ItemText>
-                      <Dropdown.ItemIndicator />
-                    </Dropdown.Item>
-                  ))}
-                </Dropdown.List>
-              </Dropdown.Popup>
-            </Dropdown.Positioner>
-          </Dropdown.Portal>
-        </Dropdown.Root>
+          choose={(thinking) => onChange({ ...value, thinking })}
+        />
+      )}
+      {speeds.length > 1 && (
+        <ModePicker
+          label="Speed"
+          options={speeds}
+          value={value.speed}
+          choose={(speed) => onChange({ ...value, speed })}
+        />
       )}
     </>
+  );
+}
+
+function ModePicker<T extends string>({
+  label,
+  options,
+  value,
+  choose,
+}: {
+  label: string;
+  options: ReadonlyArray<T>;
+  value: T;
+  choose: (next: T) => void;
+}) {
+  return (
+    <Dropdown.Root
+      value={value}
+      onValueChange={(next) => {
+        const found = options.find((option) => option === next);
+        if (found !== undefined && found !== value) {
+          choose(found);
+        }
+      }}
+    >
+      <Dropdown.Trigger aria-label={label} variant="ghost" density="compact" className="pick level">
+        {SHORT.get(value) ?? value}
+        <ChevronIcon />
+      </Dropdown.Trigger>
+      <Dropdown.Portal>
+        <Dropdown.Positioner>
+          <Dropdown.Popup>
+            <Dropdown.List aria-label={label}>
+              {options.map((option) => (
+                <Dropdown.Item key={option} value={option}>
+                  <Dropdown.ItemText>{option}</Dropdown.ItemText>
+                  {option === "persistent" && <span className="quiet">Uses more quota</span>}
+                  <Dropdown.ItemIndicator />
+                </Dropdown.Item>
+              ))}
+            </Dropdown.List>
+          </Dropdown.Popup>
+        </Dropdown.Positioner>
+      </Dropdown.Portal>
+    </Dropdown.Root>
   );
 }
 

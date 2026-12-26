@@ -8,7 +8,7 @@ import { namesIn } from "./draft.ts";
 import { back, go } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { MessageBox } from "./message-box.tsx";
-import { fittingLevel, ModelPicker } from "./model-picker.tsx";
+import { fittingLevel, fittingSpeed, ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
@@ -42,11 +42,12 @@ function rememberPlace(place: Place): void {
 
 /** What was picked here last, while it is still offered. */
 function lastChoice({ default: usual, models }: Models): Choice {
-  const [model, thinking] = (localStorage.getItem(LAST) ?? "").split(" ");
+  const [model, thinking, speed] = (localStorage.getItem(LAST) ?? "").split(" ");
   const known =
     models.find((one) => one.id === model) ?? models.find((one) => one.id === usual.model);
   return {
     model: known?.id ?? usual.model,
+    speed: fittingSpeed(known, speed),
     thinking: fittingLevel(known, thinking === undefined ? usual.thinking : thinking),
   };
 }
@@ -185,7 +186,9 @@ export function NewAgent({
                 value={choice}
                 onChange={(next) => {
                   setPicked(next);
-                  localStorage.setItem(LAST, `${next.model} ${next.thinking}`);
+                  const level =
+                    next.thinking === "persistent" ? lastChoice(models).thinking : next.thinking;
+                  localStorage.setItem(LAST, `${next.model} ${level} ${next.speed}`);
                 }}
               />
             )}

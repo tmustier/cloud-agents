@@ -1,4 +1,4 @@
-import { configure } from "@earendil-works/pi-durable";
+import { AgentDoc, configure } from "@earendil-works/pi-durable";
 import type { AgentChange, EntryRecord, Harness, Wake } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { imageLimits } from "@earendil-works/pi-durable/tools";
@@ -52,7 +52,7 @@ import { sessionMentionWorker } from "pi-roam-plugins/sessions/session-expansion
 import { serveSessionControl } from "pi-roam-plugins/sessions/session-control.ts";
 import { serveSettings } from "pi-roam-plugins/sessions/settings.ts";
 import { serveStart } from "pi-roam-plugins/sessions/start.ts";
-import { parseThinking } from "../models";
+import { parseThinking, selectModel } from "../models";
 import { formatError, isJsonObject } from "../parse";
 import { AgentThings } from "./agent-things";
 import { withPictures } from "./pictures";
@@ -352,7 +352,17 @@ function contributeHarness(
     await durable.commit(async (tx) => {
       for (const [id, change] of changes) {
         if ((await tx.conversation(id)) !== undefined) {
-          await configure(tx, id, change);
+          const current = await tx.doc(AgentDoc, id);
+          const model =
+            change.model &&
+            selectModel(
+              change.model,
+              change.thinkingLevel && change.thinkingLevel !== current.thinkingLevel
+                ? { thinking: change.thinkingLevel }
+                : {},
+              current.model,
+            );
+          await configure(tx, id, { ...change, model });
         }
       }
     }, context);

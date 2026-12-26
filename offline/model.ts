@@ -126,3 +126,29 @@ function events(model: string, { text, call }: Turn): ReadableStream<Uint8Array>
   void write().catch(() => {});
   return readable;
 }
+
+/** A Codex SSE answer that reports the tier and sequence of efforts the request actually sent. */
+export async function answerCodex(request: Request): Promise<Response> {
+  const body = parseJsonObject(await request.text());
+  const input = Array.isArray(body["input"]) ? body["input"].filter(isJsonObject) : [];
+  const updates = input.filter((item) => item["type"] === "configuration_update");
+  const efforts = [body, ...updates].flatMap((item) => {
+    const reasoning = item["reasoning"];
+    return isJsonObject(reasoning) ? [String(reasoning["effort"])] : [];
+  });
+  const text = `Tier: ${String(body["service_tier"] ?? "standard")}; efforts: ${efforts.join(" → ")}`;
+  const item = {
+    type: "message",
+    role: "assistant",
+    id: `msg_${crypto.randomUUID()}`,
+    content: [{ type: "output_text", text }],
+  };
+  const events = [
+    { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
+    { type: "response.output_item.done", output_index: 0, item },
+    { type: "response.completed", response: { status: "completed", output: [item] } },
+  ];
+  return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+    headers: { "content-type": "text/event-stream" },
+  });
+}
