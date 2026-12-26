@@ -34,8 +34,9 @@ const NAMED_WORKER =
 
 /**
  * Whether Egress should put the owner's Cloudflare login on a request. Uploads carry their own short-lived tokens,
- * so only the placeholder is replaced. A sandbox may read anything the login can, and change only test copies of this
- * Worker: the live one is released by moving its branch.
+ * so only the placeholder is replaced. A sandbox may read anything the login can. It may not change a Worker other
+ * than a test copy of this one, since the live one is released by moving its branch. Changes that name no Worker,
+ * such as to container applications, are limited only by what the login itself permits.
  */
 export function wantsCloudflareLogin(request: Request): boolean {
   const url = new URL(request.url);

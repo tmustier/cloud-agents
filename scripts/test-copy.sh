@@ -17,6 +17,7 @@ if [ -f .env ]; then
   set +a
 elif [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
   export CLOUDFLARE_API_TOKEN=set-by-cloud-agents
+  in_sandbox="  export CLOUDFLARE_API_TOKEN=set-by-cloud-agents CLOUDFLARE_ACCOUNT_ID="
 fi
 if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
   CLOUDFLARE_ACCOUNT_ID="$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
@@ -43,7 +44,8 @@ cat <<EOF
 $CLOUD_AGENTS_WORKER is deployed. To use it:
   export CLOUD_AGENTS_URL=https://$CLOUD_AGENTS_WORKER.$subdomain.workers.dev
   export CLOUD_AGENTS_TOKEN=\$(cut -d= -f2 $secrets)
-  node cli/cloud-agents.ts whoami
+${in_sandbox:+$in_sandbox$CLOUDFLARE_ACCOUNT_ID
+}  node cli/cloud-agents.ts whoami
 It has no model sign-in yet. A cloud agent gives it one with the test_copy_login tool (worker $CLOUD_AGENTS_WORKER and
 that token); on a Mac, "node cli/cloud-agents.ts test-copy-login $CLOUD_AGENTS_WORKER" does the same from the live
 service. Read its logs with: npx wrangler tail $CLOUD_AGENTS_WORKER --format json
