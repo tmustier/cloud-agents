@@ -1,3 +1,4 @@
+import { logEgress } from "./egress-log";
 import { connectEntry } from "./egress-policy";
 import { RunnerNetwork } from "./runner-network";
 import { DurableObject, exports } from "cloudflare:workers";
@@ -141,7 +142,7 @@ export class Runner extends DurableObject<Env> {
       this.#network.tunnel(daemon, server, agentId, `${host}:${port}`, (status, bytes) => {
         const entry = connectEntry(owner, agentId, host, port, ts, status, bytes);
         this.ctx.waitUntil(
-          exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER)).recordEgress(entry),
+          logEgress(exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER)), entry),
         );
       });
       return new Response(null, { status: 101, webSocket: client });

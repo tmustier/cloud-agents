@@ -10,7 +10,9 @@ import {
   wantsCloudflareLogin,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
-import { connectDestination, isTunnelPort, runnerDoName } from "./runner-protocol";
+import { selectTunnel } from "./runner-network";
+import { logEgress } from "./egress-log";
+import { connectDestination, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 
@@ -127,27 +129,21 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       return answer(403);
     }
     const { route, runners } = await this.#forwarding(agentId);
-    if (route === "off") {
-      return answer("direct");
+    const runner = await selectTunnel(route, runners, port, (id) =>
+      exports.Runner.getByName(runnerDoName(owner, id)),
+    );
+    if (runner === "direct" || typeof runner === "number") {
+      return answer(runner);
     }
-    if (!isTunnelPort(port)) {
-      return answer(403);
-    }
-    for (const id of runners) {
-      const runner = exports.Runner.getByName(runnerDoName(owner, id));
-      if (await runner.sharesNetwork(true)) {
-        const response = await runner.fetch("https://runner.internal/browser", {
-          headers: {
-            upgrade: "websocket",
-            "x-agent-id": agentId,
-            "x-host": host,
-            "x-port": String(port),
-          },
-        });
-        return response.webSocket ? response : answer(503);
-      }
-    }
-    return answer(route === "on" ? "direct" : 503);
+    const response = await runner.fetch("https://runner.internal/browser", {
+      headers: {
+        upgrade: "websocket",
+        "x-agent-id": agentId,
+        "x-host": host,
+        "x-port": String(port),
+      },
+    });
+    return response.webSocket ? response : answer(503);
   }
 
   async #handleSandbox(url: URL, request: Request): Promise<Response> {
@@ -348,13 +344,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   }
 
   #logEgress(entry: EgressLogEntry): void {
-    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-    console.log(JSON.stringify({ event: "sandbox_egress", ...entry }));
-    this.ctx.waitUntil(
-      exports.Control.getByName(controlNameForOwner(entry.owner, this.env.OWNER))
-        .recordEgress(entry)
-        .catch(() => {}),
-    );
+    const control = exports.Control.getByName(controlNameForOwner(entry.owner, this.env.OWNER));
+    this.ctx.waitUntil(logEgress(control, entry));
   }
 }
 

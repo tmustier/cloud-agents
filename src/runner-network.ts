@@ -1,9 +1,27 @@
-import type { NetworkMessage } from "./runner-protocol";
-import { encodeRunnerDataFrame } from "./runner-protocol";
+import type { NetworkMessage, NetworkRoute } from "./runner-protocol";
+import { encodeRunnerDataFrame, isTunnelPort } from "./runner-protocol";
 import { NetworkStream, FRAME_BYTES, WINDOW } from "./network";
 
 // agent-default (not a user rule): 2026-12-26 — give up if a runner stops answering before headers or CONNECT.
 const OPEN_MS = 120_000;
+
+export async function selectTunnel<T extends { sharesNetwork(tunnel: boolean): Promise<boolean> }>(
+  route: NetworkRoute,
+  runners: Array<string>,
+  port: number,
+  getRunner: (id: string) => T,
+): Promise<T | 403 | 503 | "direct"> {
+  if (route === "off") {
+    return "direct";
+  }
+  for (const id of runners) {
+    const runner = getRunner(id);
+    if (await runner.sharesNetwork(true)) {
+      return isTunnelPort(port) ? runner : 403;
+    }
+  }
+  return route === "on" ? "direct" : 503;
+}
 
 export class RunnerNetwork {
   readonly #tunnels = new Map<

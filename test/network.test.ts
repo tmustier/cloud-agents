@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { isDomainAllowed, connectEntry } from "../src/egress-policy.ts";
 import { publicAddress, SharedNetwork, upstreamHeaders } from "../cli/network.ts";
 import { NetworkStream, WINDOW, FRAME_BYTES } from "../src/network.ts";
-import { RunnerNetwork } from "../src/runner-network.ts";
+import { logEgress } from "../src/egress-log";
+import { RunnerNetwork, selectTunnel } from "../src/runner-network.ts";
 import {
   connectDestination,
   networkRoute,
@@ -26,6 +27,44 @@ function socket(send: (data: string | Uint8Array) => void): WebSocket {
 }
 
 describe("runner CONNECT", () => {
+  it("limits ports only after selecting a connected sharing runner", async () => {
+    const home = { sharesNetwork: async (tunnel: boolean) => tunnel };
+    for (const [route, online, port, expected] of [
+      ["off", true, 8443, "direct"],
+      ["on", false, 8443, "direct"],
+      ["on", true, 8443, 403],
+      ["runner:home", false, 8443, 503],
+      ["runner:home", true, 8443, 403],
+      ["on", true, 443, home],
+      ["runner:home", true, 80, home],
+    ] as const) {
+      expect(
+        await selectTunnel(route, ["home"], port, () =>
+          online ? home : { sharesNetwork: async () => false },
+        ),
+      ).toBe(expected);
+    }
+    expect(await selectTunnel("on", [], 8443, () => home)).toBe("direct");
+  });
+  it("records matching structured events and rows for successful and denied connections", async () => {
+    const recordEgress = vi.fn(async () => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      for (const [status, bytes] of [
+        [200, 1024],
+        [403, 0],
+      ] as const) {
+        const entry = connectEntry("owner", "agent", "example.com", 443, Date.now(), status, bytes);
+        await logEgress({ recordEgress }, entry);
+        expect(recordEgress).toHaveBeenLastCalledWith(entry);
+        expect(log).toHaveBeenLastCalledWith(JSON.stringify({ event: "sandbox_egress", ...entry }));
+      }
+      expect(recordEgress).toHaveBeenCalledTimes(2);
+      expect(log).toHaveBeenCalledTimes(2);
+    } finally {
+      log.mockRestore();
+    }
+  });
   it("canonicalizes a single authority and rejects URL and header syntax", () => {
     expect(connectDestination("EXAMPLE.com:443")).toEqual({ host: "example.com", port: 443 });
     expect(connectDestination("0x7f000001:80")).toEqual({ host: "127.0.0.1", port: 80 });
