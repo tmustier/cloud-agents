@@ -29,10 +29,11 @@ npm run check       # regenerates cf types, runs oxfmt check + type-aware oxlint
 npm run check:specs # model-checks TLA+ specs under specs/ with everystate
 npm test            # fast unit tests (Vitest via Vite+)
 npm run test:e2e    # deploys a disposable test Worker, runs real agents, and deletes the Worker
+npm run test:e2e:smoke # page and docs only; still deploys and runs real agents
 npm run fmt         # formats code with oxfmt via Vite+
 ```
 
-Run `npm run check` and `npm test` after every change. Run `npm run test:e2e` before deploying changes to production.
+Run `npm run check` and `npm test` after every change. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
 
 ## Releasing
 

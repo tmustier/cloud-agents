@@ -57,6 +57,9 @@ export default defineConfig(({ mode }) => ({
     options: { typeAware: true, typeCheck: true },
   },
   test: process.env["SUITE"]
-    ? { include: [`test/${process.env["SUITE"]}.e2e.test.ts`] }
+    ? {
+        tags: [{ name: "smoke" }, { name: "redeploy" }],
+        include: [`test/${process.env["SUITE"]}.e2e.test.ts`],
+      }
     : { include: ["test/**/*.test.ts"], exclude: ["test/**/*.e2e.test.ts"] },
 }));

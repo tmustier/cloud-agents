@@ -12,8 +12,16 @@ import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
+import { workerIssuesUrl } from "../src/worker-watch.ts";
 
 const OWNER_SLACK_ID = "U0E2EOWNER";
+const SONNET = "anthropic/claude-sonnet-5-5";
+// agent-default (not a user rule): 2026-12-26
+const QUICK = { model: "anthropic/claude-haiku-5-5", thinking: "off" };
+// agent-default (not a user rule): 2026-12-26
+const POLL_MS = 1000;
+const COMMAND_SECONDS = 420;
+const lasting = (seconds: number) => `for i in $(seq 1 ${seconds}); do echo $i; sleep 1; done`;
 
 const ROOT = join(import.meta.dirname, "..");
 if (existsSync(join(ROOT, ".env"))) {
@@ -79,7 +87,7 @@ async function anthropicTestCredential(): Promise<JsonObject> {
     throw new Error(`Missing anthropic OAuth credential in ${path}`);
   }
   let { access, expires } = saved;
-  // agent-default (not a user rule): 2026-12-22 — a full run takes about 7 minutes.
+  // agent-default (not a user rule): 2026-12-22
   if (expires < Date.now() + 60 * 60_000) {
     const oauth = anthropicProvider().auth.oauth;
     if (oauth === undefined) {
@@ -130,32 +138,13 @@ async function waitUntilStatus(
   throw new Error(`${url} did not return ${expectedStatus} within ${timeoutMs}ms`);
 }
 
-/** Deleting the Worker leaves its sandbox images in the registry, so remove them too. */
-function deleteTestImages(workerName: string, cfToken: string): void {
-  const env = { ...process.env, CLOUDFLARE_API_TOKEN: cfToken, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID };
-  const listed: unknown = JSON.parse(
-    execFileSync(
-      "npx",
-      ["wrangler", "containers", "images", "list", "--json", "--filter", `${workerName}-`],
-      { cwd: ROOT, env, encoding: "utf8" },
-    ),
+async function deleteWorkspace(key: string, cfToken: string): Promise<void> {
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/r2/buckets/cloud-agents-files/objects/${key}`,
+    { method: "DELETE", headers: { authorization: `Bearer ${cfToken}` } },
   );
-  const images = Array.isArray(listed) ? listed.filter(isJsonObject) : [];
-  for (const image of images) {
-    const name = image["name"];
-    const tags = Array.isArray(image["tags"]) ? image["tags"] : [];
-    if (typeof name !== "string" || !name.includes(`${workerName}-`)) {
-      continue;
-    }
-    for (const tag of tags) {
-      if (typeof tag === "string") {
-        execFileSync("npx", ["wrangler", "containers", "images", "delete", `${name}:${tag}`], {
-          cwd: ROOT,
-          env,
-          stdio: "ignore",
-        });
-      }
-    }
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`Could not delete ${key} (${response.status})`);
   }
 }
 
@@ -163,16 +152,15 @@ function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
-describe("ephemeral deployment e2e", () => {
+describe.concurrent("ephemeral deployment e2e", () => {
   const workerName = `cloud-agents-test-${Date.now().toString(36)}`;
   let workerUrl = "";
   const apiToken = randomBytes(24).toString("hex");
   const secretDir = mkdtempSync(join(tmpdir(), "cloud-agents-e2e-"));
   const secretsFile = join(secretDir, "secrets.env");
-  let cfToken = "";
   let deployed = false;
-  const createdFileIds: Array<string> = [];
-  const createdWorkspaces: Array<string> = [];
+  // agent-default (not a user rule): 2026-12-26
+  const smoke = { tags: "smoke" };
 
   async function api(
     method: string,
@@ -185,7 +173,9 @@ describe("ephemeral deployment e2e", () => {
       headers.set("content-type", "application/json");
       init.body = JSON.stringify(body);
     }
-    const response = await fetch(`${workerUrl}${path}`, init);
+    const response = await fetch(`${workerUrl}${path}`, init).catch((error: unknown) => {
+      throw new Error(`${method} ${path} failed`, { cause: error });
+    });
     const text = await response.text();
     if (text === "") {
       return { status: response.status, json: undefined };
@@ -200,10 +190,9 @@ describe("ephemeral deployment e2e", () => {
 
   async function runAgent(
     task: string,
-    repo?: string,
+    options: { model: string; thinking?: string; repo?: string } = QUICK,
   ): Promise<{ agentId: string; status: string | undefined }> {
-    const of = { task, model: "anthropic/claude-sonnet-5-5" };
-    const started = await api("POST", "/agents", repo === undefined ? of : { ...of, repo });
+    const started = await api("POST", "/agents", { task, ...options });
     expect(started.status).toBe(201);
     if (
       !isJsonObject(started.json) ||
@@ -245,16 +234,21 @@ describe("ephemeral deployment e2e", () => {
       .map(({ text }) => String(text))
       .join("\n");
 
+  async function assistantReplies(agentId: string) {
+    return (await transcript(agentId)).flatMap(({ role, text }) =>
+      role === "assistant" && typeof text === "string" ? [text] : [],
+    );
+  }
+
   const startNamed = async (name: string, task: string) => {
     const started = await api("POST", "/agents", {
       name,
       task,
-      model: "anthropic/claude-sonnet-5-5",
+      model: SONNET,
     });
     if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
-    createdWorkspaces.push(`workspaces/${OWNER}/${started.json["id"]}`);
     return started.json["id"];
   };
 
@@ -263,7 +257,7 @@ describe("ephemeral deployment e2e", () => {
       (entry) => entry["role"] === "tool call" && String(entry["text"]).startsWith(tool),
     );
 
-  function deploy(settings: Record<string, string> = {}): void {
+  function deploy(cfToken: string, settings: Record<string, string> = {}): void {
     execFileSync(join(ROOT, "scripts", "deploy.sh"), ["--secrets-file", secretsFile], {
       cwd: ROOT,
       env: {
@@ -279,71 +273,162 @@ describe("ephemeral deployment e2e", () => {
     });
   }
 
-  beforeAll(async () => {
-    cfToken = resolveCloudflareToken();
+  let interrupted: { command: string; script: string } | undefined;
+
+  // Cloudflare lets busy objects run the old version for up to five minutes after a deploy.
+  async function interruptWork() {
+    const [command, script] = await Promise.all([
+      startNamed(
+        "deploy-command",
+        `Run exactly this as one bash call with a timeout of 900 seconds, and reply with its last two lines: ${lasting(COMMAND_SECONDS)}; echo "followed for $(ps -o etimes= -C tail | sort -n | head -1) seconds"; echo lasted`,
+      ),
+      startNamed(
+        "deploy-script",
+        `Use the schedule tool once with in_minutes 1, script_minutes 15 and this script: ${lasting(COMMAND_SECONDS - 60)} > /dev/null; echo script-lasted. Then end your turn. When it wakes you, reply with exactly what it printed.`,
+      ),
+    ]);
+    await vi.waitUntil(
+      async () => (await isRunning(command, "bash")) && (await isRunning(script, "schedule")),
+      { timeout: 120_000, interval: POLL_MS },
+    );
+    deploy(resolveCloudflareToken(), {
+      E2E_TIME_ZONE:
+        process.env["CLOUD_AGENTS_TIME_ZONE"] === "Europe/Paris" ? "UTC" : "Europe/Paris",
+    });
+    return { command, script };
+  }
+
+  // oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring its fixtures argument to access the suite.
+  beforeAll(async ({}, suite) => {
+    const cfToken = resolveCloudflareToken();
     workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
     writeFileSync(secretsFile, `API_TOKEN=${apiToken}\n`, { mode: 0o600 });
-    deploy();
+    deploy(cfToken);
     deployed = true;
     await waitUntilStatus(`${workerUrl}/agents`, 401);
 
-    // Every agent test needs these, so upload them once rather than inside the first test.
     const anthropic = await anthropicTestCredential();
     const github = readLocalKey("gh", ["auth", "token"]);
     expect((await api("PUT", "/credentials/anthropic", anthropic)).status).toBe(200);
     expect((await api("PUT", "/credentials/github", { type: "api_key", key: github })).status).toBe(
       200,
     );
+    if (suite.tasks.some((task) => task.mode === "run" && task.tags?.includes("redeploy"))) {
+      interrupted = await interruptWork();
+    }
   });
+
+  async function listedIds(path: string) {
+    const { status, json } = await api("GET", path);
+    if (!Array.isArray(json)) {
+      throw new Error(`Could not list ${path} (${status})`);
+    }
+    return json.map((row: unknown) => {
+      const id = isJsonObject(row) ? row["id"] : undefined;
+      if (typeof id !== "string" || !/^[a-f0-9-]+$/.test(id)) {
+        throw new Error(`Invalid test id in ${path}`);
+      }
+      return id;
+    });
+  }
+
+  async function deleteDeployment() {
+    const keys: Array<string> = [];
+    try {
+      for (const id of await listedIds("/agents?all=1")) {
+        const folder = `workspaces/${OWNER}/${id}`;
+        keys.push(`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`);
+      }
+      for (const id of await listedIds("/files")) {
+        expect((await api("DELETE", `/files/${id}`)).status).toBe(200);
+      }
+    } finally {
+      const cfToken = resolveCloudflareToken();
+      execFileSync(
+        "npx",
+        ["cf", "workers", "delete", workerName, "--delete-containers", "--force"],
+        {
+          cwd: ROOT,
+          env: {
+            ...process.env,
+            CLOUDFLARE_API_TOKEN: cfToken,
+            CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+          },
+          stdio: "inherit",
+        },
+      );
+      await Promise.all([
+        waitUntilStatus(`${workerUrl}/agents`, 404),
+        ...keys.map((key) => deleteWorkspace(key, cfToken)),
+      ]);
+    }
+  }
 
   afterAll(async () => {
     try {
       if (deployed) {
-        for (const fileId of createdFileIds) {
-          await api("DELETE", `/files/${fileId}`).catch(() => {});
-        }
-        for (const key of createdWorkspaces.flatMap((folder) => [
-          `${folder}/workspace.tar.zst`,
-          `${folder}/workspace-2.tar.zst`,
-        ])) {
-          execFileSync(
-            "npx",
-            ["wrangler", "r2", "object", "delete", `cloud-agents-files/${key}`, "--remote"],
-            { cwd: ROOT, stdio: "ignore" },
-          );
-        }
-        execFileSync(
-          "npx",
-          ["cf", "workers", "delete", workerName, "--delete-containers", "--force"],
-          {
-            cwd: ROOT,
-            env: {
-              ...process.env,
-              CLOUDFLARE_API_TOKEN: cfToken,
-              CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
-            },
-            stdio: "inherit",
-          },
-        );
-        await waitUntilStatus(`${workerUrl}/agents`, 404);
-        deleteTestImages(workerName, cfToken);
+        await deleteDeployment();
       }
     } finally {
       rmSync(secretDir, { recursive: true, force: true });
     }
   });
 
-  it("rejects unauthenticated requests", async () => {
+  it("finishes the work a deploy interrupts", { tags: "redeploy" }, async () => {
+    if (interrupted === undefined) {
+      throw new Error("The work did not start before the redeploy");
+    }
+    const { command, script } = interrupted;
+    const results = await vi.waitUntil(
+      async () => {
+        const entries = (await Promise.all([transcript(command), transcript(script)])).flat();
+        const texts = entries.flatMap((entry) =>
+          entry["role"] === "user" || entry["role"] === "tool call" ? [] : [String(entry["text"])],
+        );
+        return texts.some((text) => /^lasted$/m.test(text)) &&
+          texts.some((text) => text.includes("which printed:\n\nscript-lasted"))
+          ? { entries, texts }
+          : undefined;
+      },
+      // agent-default (not a user rule): 2026-12-26
+      { timeout: 720_000, interval: 5000 },
+    );
+    expect(results.entries.filter((entry) => entry["role"] === "tool error")).toEqual([]);
+    const followed = /^followed for +(\d+) seconds$/m.exec(results.texts.join("\n"))?.[1];
+    // Shorter than the command itself, so the agent did restart and follow it again.
+    expect(Number(followed)).toBeLessThan(400);
+  });
+
+  it("serves the built page and its script behind the page login", smoke, async () => {
+    expect((await fetch(workerUrl)).status).toBe(401);
+    const headers = { authorization: `Bearer ${apiToken}` };
+    const page = await fetch(workerUrl, { headers });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    const script = /<script[^>]* src="(\/assets\/[\w.-]+\.js)"/.exec(await page.text())?.[1];
+    if (script === undefined) {
+      throw new Error("The deployed page has no bundled script");
+    }
+    const bundle = await fetch(`${workerUrl}${script}`, { headers });
+    expect(bundle.status).toBe(200);
+    expect(bundle.headers.get("content-type")).toContain("javascript");
+    expect((await bundle.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    expect((await api("GET", "/api/agents")).status).toBe(200);
+    expect((await api("GET", "/api/credentials")).status).toBe(403);
+  });
+
+  it("rejects unauthenticated requests", smoke, async () => {
     const unauthed = await fetch(`${workerUrl}/agents`);
     expect(unauthed.status).toBe(401);
   });
 
   it("starts in a GitHub repository, with its code there", async () => {
+    const repo = "octocat/Spoon-Knife";
     const missing = await api("POST", "/agents", { task: "Hello", repo: "octocat/no-such-thing" });
     expect(missing.status).toBe(400);
     const { agentId, status } = await runAgent(
       "Run `git remote get-url origin && ls` in bash, then reply with DONE.",
-      "octocat/Hello-World",
+      { ...QUICK, repo },
     );
     expect(status).toBe("done");
     const lines = await transcript(agentId);
@@ -352,13 +437,15 @@ describe("ephemeral deployment e2e", () => {
         ({ role, text }) =>
           role === "tool result" &&
           typeof text === "string" &&
-          text.includes("octocat/Hello-World") &&
+          text.includes(repo) &&
           text.includes("README"),
       ),
     ).toBe(true);
   });
 
-  it("gives an agent the secrets of the repository it runs in, and pages in its Chrome none", async () => {
+  it("gives an agent the secrets of the repository it runs in, and pages in its Chrome none", async ({
+    expect,
+  }) => {
     const repo = "octocat/Hello-World";
     const hidden = randomBytes(12).toString("hex");
     const plain = randomBytes(12).toString("hex");
@@ -389,7 +476,7 @@ describe("ephemeral deployment e2e", () => {
         `---\nRun this in bash, exactly: ${probe}\nThen reply with DONE.\n---`,
         "Then reply with DONE.",
       ].join("\n"),
-      repo,
+      { model: SONNET, repo },
     );
     expect(status).toBe("done");
     const has = ["tool sees added-by-egress", `plain=${digest(plain)}`, `sent=${digest(hidden)}`];
@@ -437,7 +524,9 @@ describe("ephemeral deployment e2e", () => {
     };
     const log = "grep -E '^== ' /run/project/log";
     expect(await look(`${log}; touch ~/private /workspace/private`)).not.toContain("started from");
-    expect((await api("GET", "/setups")).json).toMatchObject([{ repo, branch: "main" }]);
+    expect((await api("GET", "/setups")).json).toEqual([
+      expect.objectContaining({ repo, branch: "main" }),
+    ]);
     const second = await look(
       `${log}; ls ~/private /workspace/private; ls -d node_modules; curl -sS -o /dev/null -w '%{http_code}' https://example.com`,
     );
@@ -449,7 +538,7 @@ describe("ephemeral deployment e2e", () => {
     expect(second).toContain("200");
   });
 
-  it("runs a real agent that uses bash in its sandbox", async () => {
+  it("runs a real agent that uses bash in its sandbox", smoke, async () => {
     const { agentId, status } = await runAgent(
       "Run `cat /etc/hostname > /workspace/host && echo ok` in bash. Reply with the bash output only.",
     );
@@ -473,10 +562,12 @@ describe("ephemeral deployment e2e", () => {
     ).toBe(true);
   });
 
-  it("says how a run ended, and keeps that time when the agent is only looked at", async () => {
+  it("says how a run ended, and keeps that time when the agent is only looked at", async ({
+    expect,
+  }) => {
     const task =
       "Don't use any tool. Tell me that the login page is fixed, and ask me whether you should open a pull request for it.";
-    const { agentId, status } = await runAgent(task);
+    const { agentId, status } = await runAgent(task, { model: SONNET });
     expect(status).toBe("done");
     const row = async () => {
       const { json } = await api("GET", "/agents");
@@ -506,32 +597,30 @@ describe("ephemeral deployment e2e", () => {
     expect(seen?.["updatedAt"]).toBe(asked?.["updatedAt"]);
   });
 
-  it("wakes an agent with what its scheduled script prints", async () => {
-    const { agentId } = await runAgent(
+  it("wakes an agent with what its scheduled script prints", async ({ expect }) => {
+    const { agentId, status } = await runAgent(
       "Call the schedule tool once: action add, in_minutes 1, message `Reply with what the script printed, only.`, script `echo tick-$((40 + 2))`. Then end your turn.",
+      { model: SONNET },
     );
-    const saysTick = async () =>
-      (await transcript(agentId)).some(
-        ({ role, text }) =>
-          role === "assistant" && typeof text === "string" && /^tick-42$/m.test(text),
-      );
-    const deadline = Date.now() + 150_000;
-    while (!(await saysTick()) && Date.now() < deadline) {
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 3000);
-      });
-    }
-    expect(await saysTick()).toBe(true);
+    expect(status).toBe("done");
+    await expect
+      .poll(() => assistantReplies(agentId), { timeout: 150_000, interval: POLL_MS })
+      .toContainEqual(expect.stringMatching(/^tick-42$/m));
     expect((await api("GET", `/agents/${agentId}/schedules`)).json).toEqual([]);
   });
 
-  it("wakes an agent with a Cloudflare alert that has the secret", async () => {
+  it("wakes an agent with a Cloudflare alert that has the secret", async ({ expect }) => {
     const secret = crypto.randomUUID();
     const stored = { type: "api_key", key: secret };
     expect((await api("PUT", "/credentials/cloudflare-alerts", stored)).status).toBe(200);
-    const { agentId } = await runAgent(
+    const { agentId, status } = await runAgent(
       "Call the worker_watch tool to watch the Worker e2e-shop, then end your turn. When you are woken, reply with only the function name in the error.",
+      { model: SONNET },
     );
+    expect(status).toBe("done");
+    expect((await api("GET", `/agents/${agentId}/watches`)).json).toMatchObject([
+      { url: workerIssuesUrl("e2e-shop") },
+    ]);
     const alert = {
       alert_type: "workers_observability_real_time_issue",
       event_id: crypto.randomUUID(),
@@ -553,20 +642,18 @@ describe("ephemeral deployment e2e", () => {
     };
     expect(await send("wrong")).toBe(401);
     expect(await send(secret)).toBe(200);
-    await vi.waitUntil(
-      async () =>
-        (await transcript(agentId)).some(
-          ({ role, text }) =>
-            role === "assistant" && typeof text === "string" && text.trim() === "priceOfTea",
-        ),
-      { timeout: 90_000, interval: 3000 },
-    );
+    await expect
+      .poll(async () => (await assistantReplies(agentId)).map((text) => text.trim()), {
+        timeout: 90_000,
+        interval: POLL_MS,
+      })
+      .toContain("priceOfTea");
   });
 
-  it("streams a run as it happens, and serves the same entries afterwards", async () => {
+  it("streams a run as it happens, and serves the same entries afterwards", smoke, async () => {
     const started = await api("POST", "/agents", {
-      model: "anthropic/claude-sonnet-5-5",
-      task: "Run `for i in 1 2 3; do echo line-$i; sleep 1; done` in bash, then write about 800 words on rivers.",
+      ...QUICK,
+      task: "Run `for i in 1 2 3; do echo line-$i; sleep 1; done` in bash, then write a short paragraph about rivers.",
     });
     expect(started.status).toBe(201);
     if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
@@ -615,7 +702,8 @@ describe("ephemeral deployment e2e", () => {
 
   it("reads and remembers more image data than its memory holds", async () => {
     // 60 images of 1.2 MB as base64. Before images were stored apart from the transcript, 30 to 36 ended the agent.
-    const { agentId, status } = await runAgent(`Run this in bash first:
+    const { agentId, status } = await runAgent(
+      `Run this in bash first:
 python3 - <<'PY'
 import os,struct,zlib
 C=[('red',(220,20,20)),('green',(20,200,20)),('blue',(20,20,220)),('yellow',(230,220,20))]
@@ -626,7 +714,9 @@ for n in range(60):
     rows=b''.join(b'\\0'+(bytes(rgb)*W if y<60 else os.urandom(W*3)) for y in range(H))
     open(f'/tmp/i/{n:02d}.png','wb').write(b'\\x89PNG\\r\\n\\x1a\\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',W,H,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(rows,1))+chunk(b'IEND',b''))
 PY
-Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.png to /tmp/i/59.png in order with the read tool, 10 read calls per step in parallel, writing nothing between steps. Then reply with only the 60 band colours (red, green, blue or yellow), one per line with the image's number, like: 00 red`);
+Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.png to /tmp/i/59.png in order with the read tool, 10 read calls per step in parallel, writing nothing between steps. Then reply with only the 60 band colours (red, green, blue or yellow), one per line with the image's number, like: 00 red`,
+      { model: SONNET },
+    );
     expect(status).toBe("done");
     const lines = await transcript(agentId);
     const shown = lines.filter(
@@ -653,9 +743,9 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const marker = `e2e-artifact-${Date.now().toString(36)}`;
     const started = await api("POST", "/agents", {
       name: "parent-e2e",
-      model: "anthropic/claude-sonnet-5-5",
+      model: SONNET,
       task: [
-        `Use agent_start with wait=true, name="child-e2e", model="anthropic/claude-sonnet-5-5",`,
+        `Use agent_start with wait=true, name="child-e2e", model="${SONNET}",`,
         `and task="Call send_file with content='${marker}' and name='hello.txt', then reply with ONLY the fileId."`,
         `Once the child finishes, call read_file_ref on that fileId and reply with the exact file content you read.`,
       ].join(" "),
@@ -710,7 +800,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const fileId = typeof uploaded?.["id"] === "string" ? uploaded["id"] : undefined;
     expect(fileId).toBeDefined();
     if (fileId !== undefined) {
-      createdFileIds.push(fileId);
       const raw = await fetch(`${workerUrl}/files/${fileId}`, {
         headers: { authorization: `Bearer ${apiToken}` },
       });
@@ -728,39 +817,36 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(stoppedIds).toContain(parentId);
     expect(stoppedIds).toContain(child?.["id"]);
 
-    const listed = async (path: string) => {
-      const rows = (await api("GET", path)).json;
-      return Array.isArray(rows) ? rows.filter(isJsonObject).map((row) => row["id"]) : [];
-    };
     expect((await api("POST", `/agents/${parentId}/archive`)).status).toBe(200);
-    expect(await listed("/agents")).not.toContain(parentId);
-    expect(await listed("/agents")).not.toContain(child?.["id"]);
-    expect(await listed("/agents?all=1")).toEqual(
+    const visible = await listedIds("/agents");
+    expect(visible).not.toContain(parentId);
+    expect(visible).not.toContain(child?.["id"]);
+    expect(await listedIds("/agents?all=1")).toEqual(
       expect.arrayContaining([parentId, child?.["id"]]),
     );
 
     await api("POST", `/agents/${parentId}/messages`, {
       text: "Run `sleep 20` in bash, then reply with ok.",
     });
-    await vi.waitFor(async () => expect(await listed("/agents")).toContain(parentId), {
+    await vi.waitFor(async () => expect(await listedIds("/agents")).toContain(parentId), {
       timeout: 30_000,
       interval: 500,
     });
-    expect(await listed("/agents")).not.toContain(child?.["id"]);
+    expect(await listedIds("/agents")).not.toContain(child?.["id"]);
     await vi.waitFor(
       async () => expect((await api("POST", `/agents/${parentId}/archive`)).status).toBe(409),
       { timeout: 15_000, interval: 500 },
     );
 
     await api("POST", `/agents/${parentId}/restore`);
-    expect(await listed("/agents")).toContain(child?.["id"]);
+    expect(await listedIds("/agents")).toContain(child?.["id"]);
   });
 
   it("persists /workspace files and git commits across stop-sandbox and container restart", async () => {
     const marker = `persist-${Date.now().toString(36)}`;
     const started = await api("POST", "/agents", {
       name: "persist-e2e",
-      model: "anthropic/claude-sonnet-5-5",
+      ...QUICK,
       task: `In bash, write "${marker}" to /workspace/persist.txt, initialize a git repo at /workspace/repo with a committed file note.txt containing "${marker}", and reply with "written".`,
     });
     expect(started.status).toBe(201);
@@ -772,7 +858,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
-    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
     const firstOp = started.json["operationId"];
 
     const waitOp = async (opId: string): Promise<{ status?: string; text?: string }> => {
@@ -848,37 +933,38 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     );
     await vi.waitUntil(() => isRunning(id, 'bash {"command":"sleep 60"'), {
       timeout: 120_000,
-      interval: 2000,
+      interval: POLL_MS,
     });
     await vi.waitUntil(
       async () => {
         const { json } = await api("POST", `/agents/${id}/checkpoint-sandbox`);
         return isJsonObject(json) && isJsonObject(json["workspace"]);
       },
-      { timeout: 50_000, interval: 5000 },
+      { timeout: 50_000, interval: POLL_MS },
     );
     const listing = await vi.waitUntil(
       async () =>
         (await transcript(id))
           .map((entry) => String(entry["text"]))
           .find((text) => text.includes("was replaced")),
-      { timeout: 180_000, interval: 5000 },
+      { timeout: 180_000, interval: POLL_MS },
     );
     expect(listing).toMatch(/^early$/m);
     expect(listing).not.toMatch(/^late$/m);
   });
 
-  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async () => {
+  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async ({
+    expect,
+  }) => {
     const started = await api("POST", "/agents", {
       name: "terminal-e2e",
-      model: "anthropic/claude-sonnet-5-5",
+      ...QUICK,
       task: "Reply with ok. Use no tools.",
     });
     if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
-    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
     expect((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
 
     const connect = () => {
@@ -1031,17 +1117,16 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(interactionRes.status).toBe(409);
   });
 
-  it("starts a desktop and shows it to a viewer", async () => {
+  it("starts a desktop and shows it to a viewer", smoke, async ({ expect }) => {
     const started = await api("POST", "/agents", {
       name: "desktop-e2e",
-      model: "anthropic/claude-sonnet-5-5",
+      ...QUICK,
       task: "Reply with ok. Use no tools.",
     });
     if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
       throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
     }
     const agentId = started.json["id"];
-    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
     expect((await api("GET", `/agents/${agentId}/desktop/stream`)).status).toBe(426);
     expect(await api("POST", `/agents/${agentId}/desktop`)).toMatchObject({ status: 200 });
 
@@ -1061,7 +1146,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   it("enforces sandbox domain allowlist and logs allowed/blocked egress", async () => {
     const start = await api("POST", "/agents", {
       name: "e2e-egress-allowlist",
-      model: "anthropic/claude-sonnet-5-5",
+      ...QUICK,
       allowedDomains: ["example.com"],
       task: "Run two curl commands in bash: first `curl -sS -o /dev/null -w '%{http_code}' https://example.com` and second `curl -sS -o /dev/null -w '%{http_code}' https://cloudflare.com || true`. Report both HTTP status codes clearly.",
     });
@@ -1074,7 +1159,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       throw new Error(`Unexpected start response: ${JSON.stringify(start.json)}`);
     }
     const agentId = start.json["id"];
-    createdWorkspaces.push(`workspaces/${OWNER}/${agentId}`);
 
     let settled: { status: string; text?: string } | undefined;
     const deadline = Date.now() + 180_000;
@@ -1108,10 +1192,13 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(blockedHit).toBeDefined();
   });
 
-  it("runs a job in its own container, with its credentials and hosts only", async () => {
+  it("runs a job in its own container, with its credentials and hosts only", async ({
+    onTestFinished,
+  }) => {
     const spec = {
       command: [
-        "git ls-remote https://github.com/tmustier/cloud-agents.git HEAD | grep -q HEAD && echo own-repo-ok",
+        "sync-repo https://github.com/tmustier/cloud-agents.git /root/repo | grep -q '^cloned:'",
+        "git -C /root/repo rev-parse --verify HEAD >/dev/null && echo own-repo-ok",
         "! git ls-remote https://github.com/tmustier/how-i-ai.git HEAD 2>/dev/null && echo other-repo-refused",
         "! curl -fsS https://example.com >/dev/null 2>&1 && echo other-host-refused",
         "! env -u JOB_COMMAND env | grep -qE 'gh[opsu]_|github_pat_' && echo no-token",
@@ -1133,6 +1220,10 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     };
     expect((await api("PUT", "/jobs/bad", { ...spec, maxMinutes: 0 })).status).toBe(400);
     expect((await api("PUT", "/jobs/probe", spec)).status).toBe(200);
+    onTestFinished(async () => {
+      expect((await api("DELETE", "/jobs/probe")).status).toBe(200);
+      expect((await api("GET", "/jobs/probe")).status).toBe(404);
+    });
     expect((await api("POST", "/jobs/probe/run")).status).toBe(200);
     expect((await api("POST", "/jobs/probe/run")).status).toBe(409);
     const last = await vi.waitUntil(
@@ -1140,7 +1231,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         const { json } = await api("GET", "/jobs/probe");
         return isJsonObject(json) && Array.isArray(json["runs"]) ? json["runs"][0] : undefined;
       },
-      { timeout: 240_000, interval: 5000 },
+      { timeout: 240_000, interval: POLL_MS },
     );
     expect(last).toMatchObject({ outcome: "failed", exitCode: 3 });
     const log = await fetch(`${workerUrl}/jobs/probe/log`, {
@@ -1149,15 +1240,14 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(await log.text()).toBe(
       "own-repo-ok\nother-repo-refused\nother-host-refused\nno-token\n",
     );
-    expect((await api("DELETE", "/jobs/probe")).status).toBe(200);
-    expect((await api("GET", "/jobs/probe")).status).toBe(404);
   });
 
   it("runs a checkpointed command again at its requested time", async () => {
     const path = "/jobs/retry";
     const spec = {
       enabled: true,
-      command: 'date -d "+1 minute" +%s%3N | tee "$JOB_RETRY_AT_MS_FILE"; exit 79',
+      // agent-default (not a user rule): 2026-12-26
+      command: 'date -d "+30 seconds" +%s%3N | tee "$JOB_RETRY_AT_MS_FILE"; exit 79',
       schedule: {
         everyMinutes: 1440,
         offsetMinutes: (Math.floor(Date.now() / 60_000) + 720) % 1440,
@@ -1179,7 +1269,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
           const runs = json["runs"].filter(isJsonObject);
           return runs.length >= 2 ? runs.slice(-2) : undefined;
         },
-        { timeout: 240_000, interval: 3000 },
+        { timeout: 240_000, interval: POLL_MS },
       );
       expect(first).toMatchObject({ outcome: "deferred", exitCode: 79 });
       expect(retry).toMatchObject({ outcome: "deferred", exitCode: 79 });
@@ -1190,10 +1280,18 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     }
   });
 
-  it("starts a job with the disk its last run left, and with an empty one after a failure", async () => {
+  it("starts a job with the disk its last run left, and with an empty one after a failure", async ({
+    onTestFinished,
+  }) => {
     const spec = {
       command: [
-        "sync-repo https://github.com/tmustier/cloud-agents.git /root/repo | cut -d: -f1",
+        "if [ ! -d /root/origin ]; then",
+        "  git init -q -b main /root/origin",
+        "  echo fixture > /root/origin/README.md",
+        "  git -C /root/origin add README.md",
+        "  git -C /root/origin -c user.name=E2E -c user.email=e2e@example.invalid commit -qm fixture",
+        "fi",
+        "sync-repo file:///root/origin /root/repo | cut -d: -f1",
         "cd /root/repo",
         "stat -c %y README.md > .git/now",
         "! cmp -s .git/now .git/before || echo files-untouched",
@@ -1207,17 +1305,12 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       maxMinutes: 5,
       maxHoursPerMonth: 1,
       keepDisk: true,
-      allowedDomains: ["github.com"],
-      credentials: [
-        {
-          host: "github.com",
-          pathPrefix: "/tmustier/cloud-agents.git/",
-          auth: "basic-token",
-          credential: "github",
-        },
-      ],
+      allowedDomains: [],
     };
     expect((await api("PUT", "/jobs/disk", spec)).status).toBe(200);
+    onTestFinished(async () => {
+      expect((await api("DELETE", "/jobs/disk")).status).toBe(200);
+    });
     for (const [outcome, printed] of [
       ["done", "cloned\n1\n"],
       ["done", "updated\nfiles-untouched\n2\n"],
@@ -1232,14 +1325,13 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
           const runs = isJsonObject(json) && Array.isArray(json["runs"]) ? json["runs"] : [];
           return runs.filter(isJsonObject).find((row) => row["id"] === id);
         },
-        { timeout: 240_000, interval: 3000 },
+        { timeout: 240_000, interval: POLL_MS },
       );
       expect(run).toMatchObject({ outcome, tail: printed });
     }
-    expect((await api("DELETE", "/jobs/disk")).status).toBe(200);
   });
 
-  it("isolates multi-user tenants and revokes user tokens cleanly", async () => {
+  it("isolates multi-user tenants and revokes user tokens cleanly", smoke, async () => {
     const me = await api("GET", "/whoami");
     expect(me.status).toBe(200);
     expect(isJsonObject(me.json) ? me.json["owner"] : undefined).toBe(OWNER);
@@ -1376,7 +1468,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
 
       const start = await api("POST", "/agents", {
         name: "e2e-runner-agent",
-        model: "anthropic/claude-sonnet-5-5",
+        ...QUICK,
         target: "runner:e2e-mac",
         cwd: runnerDir,
         task: `Read seed.txt in your working directory, write "ack:${marker}" to output.txt, and reply with the exact contents of seed.txt.`,
@@ -1425,41 +1517,5 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       daemon.kill("SIGTERM");
       rmSync(runnerDir, { recursive: true, force: true });
     }
-  });
-
-  // Cloudflare lets a busy object run its old code for up to 5 minutes before it restarts it on the new one.
-  it("finishes the work a deploy interrupts", async () => {
-    const lasting = "for i in $(seq 1 420); do echo $i; sleep 1; done";
-    const command = await startNamed(
-      "deploy-command",
-      `Run exactly this as one bash call with a timeout of 900 seconds, and reply with its last two lines: ${lasting}; echo "followed for $(ps -o etimes= -C tail | sort -n | head -1) seconds"; echo lasted`,
-    );
-    const script = await startNamed(
-      "deploy-script",
-      `Use the schedule tool once with in_minutes 1, script_minutes 15 and this script: ${lasting} > /dev/null; echo script-lasted. Then end your turn. When it wakes you, reply with exactly what it printed.`,
-    );
-    await vi.waitUntil(
-      async () => (await isRunning(command, "bash")) && (await isRunning(script, "schedule")),
-      { timeout: 120_000, interval: 5000 },
-    );
-    deploy({ CLOUD_AGENTS_TIME_ZONE: "Europe/Paris" });
-
-    const results = await vi.waitUntil(
-      async () => {
-        const entries = [...(await transcript(command)), ...(await transcript(script))];
-        const texts = entries.flatMap((entry) =>
-          entry["role"] === "user" || entry["role"] === "tool call" ? [] : [String(entry["text"])],
-        );
-        return texts.some((text) => /^lasted$/m.test(text)) &&
-          texts.some((text) => text.includes("which printed:\n\nscript-lasted"))
-          ? { entries, texts }
-          : undefined;
-      },
-      { timeout: 720_000, interval: 10_000 },
-    );
-    expect(results.entries.filter((entry) => entry["role"] === "tool error")).toEqual([]);
-    const followed = /^followed for +(\d+) seconds$/m.exec(results.texts.join("\n"))?.[1];
-    // Shorter than the command itself, so the agent did restart and follow it again.
-    expect(Number(followed)).toBeLessThan(400);
   });
 });
