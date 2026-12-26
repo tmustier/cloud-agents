@@ -43,6 +43,18 @@ const STEP_MS = 20_000;
 // agent-default (not a user rule): 2026-12-26 — well under the minute after which an idle Durable Object may leave memory.
 const BEAT_MS = 15_000;
 
+// agent-default (not a user rule): 2026-12-26 — a flow's own error may carry a request, an answer and a stack trace.
+const MOST_ERROR = 300;
+
+/** Why a sign-in failed, in a line: what the provider said where the flow quotes it, or the start of its error. */
+export function whyOf(error: unknown): string {
+  const text = formatError(error);
+  const said = /"error_description":\s*"([^"]+)"/.exec(text)?.[1];
+  return said === undefined
+    ? (text.split("\n")[0] ?? "").slice(0, MOST_ERROR)
+    : `The provider said: ${said}`;
+}
+
 /** Whether the sign-in can only go on once the person has done something. */
 const isSettled = ({ state, ask, code }: LoginStep): boolean =>
   state !== "waiting" || ask !== undefined || code !== undefined;
@@ -136,8 +148,7 @@ export class Logins {
     this.#stayWhileWaiting();
     void this.#run(provider, interaction).then(
       () => change((step) => ({ ...step, state: "done" })),
-      (error: unknown) =>
-        change((step) => ({ ...step, state: "failed", error: formatError(error) })),
+      (error: unknown) => change((step) => ({ ...step, state: "failed", error: whyOf(error) })),
     );
     return this.#settled(session);
   }

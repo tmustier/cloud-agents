@@ -1,6 +1,6 @@
 import type { AuthInteraction } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vite-plus/test";
-import { Logins } from "../src/logins.ts";
+import { Logins, whyOf } from "../src/logins.ts";
 
 const WAYS = {
   type: "select" as const,
@@ -52,6 +52,16 @@ describe("a sign-in on the page", () => {
       state: "failed",
       error: "The provider refused the code",
     });
+  });
+
+  it("says in a line what the provider refused", () => {
+    const quoted =
+      'Token exchange request failed. url=https://p.example/token; details=Error: HTTP request failed. status=400; body={"error": "invalid_grant", "error_description": "Invalid \'code\' in request."}; stack=Error: HTTP\n    at postJson (file:///x.js:1:1)';
+    expect(whyOf(new Error(quoted))).toBe("The provider said: Invalid 'code' in request.");
+    expect(whyOf(new Error(`Device flow timed out\n    at poll (x.js)`))).toBe(
+      "Device flow timed out",
+    );
+    expect(whyOf(new Error("x".repeat(1000)))).toHaveLength(300);
   });
 
   it("shows a code to type and goes on by itself once the provider knows the person", async () => {
