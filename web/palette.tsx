@@ -43,6 +43,11 @@ const ALWAYS: ReadonlyArray<Command> = [
   { name: "next", label: "Next agent in the list", run: () => step(1) },
   { name: "previous", label: "Previous agent in the list", run: () => step(-1) },
   { name: "all-usage", label: "Usage of all agents", run: () => go("/usage") },
+  {
+    name: "settings",
+    label: "Settings: sign-ins, keys, connections and secrets",
+    run: () => go("/settings"),
+  },
 ];
 
 /** The commands that a held key runs again. */

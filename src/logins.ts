@@ -40,6 +40,8 @@ const WITHOUT_A_BROWSER: ReadonlySet<string> = new Set(["copy_code", "device_cod
 const LASTS_MS = 20 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-26 — how long a call waits for the sign-in's next step before it answers anyway.
 const STEP_MS = 20_000;
+// agent-default (not a user rule): 2026-12-26 — well under the minute after which an idle Durable Object may leave memory.
+const BEAT_MS = 15_000;
 
 /** Whether the sign-in can only go on once the person has done something. */
 const isSettled = ({ state, ask, code }: LoginStep): boolean =>
@@ -51,6 +53,7 @@ const isSettled = ({ state, ask, code }: LoginStep): boolean =>
  */
 export class Logins {
   readonly #sessions = new Map<string, Session>();
+  #beat: ReturnType<typeof setInterval> | undefined;
   readonly #run: RunLogin;
   readonly #now: () => number;
 
@@ -74,6 +77,7 @@ export class Logins {
       const { changed } = session;
       session.changed = Promise.withResolvers();
       changed.resolve();
+      this.#stayWhileWaiting();
     };
     const ask = (prompt: AuthPrompt, options?: Array<{ id: string; label: string }>) =>
       new Promise<string>((resolve, reject) => {
@@ -129,6 +133,7 @@ export class Logins {
         }
       },
     };
+    this.#stayWhileWaiting();
     void this.#run(provider, interaction).then(
       () => change((step) => ({ ...step, state: "done" })),
       (error: unknown) =>
@@ -155,7 +160,23 @@ export class Logins {
   cancel(id: string): boolean {
     const session = this.#sessions.get(id);
     session?.abort.abort(new Error("Login cancelled"));
-    return this.#sessions.delete(id);
+    const wasThere = this.#sessions.delete(id);
+    this.#stayWhileWaiting();
+    return wasThere;
+  }
+
+  /**
+   * A Durable Object that waits only for its next request leaves memory after about a minute, and these sign-ins
+   * with it, while their person is still at the provider. A pending timer keeps it.
+   */
+  #stayWhileWaiting(): void {
+    const waits = [...this.#sessions.values()].some(({ step }) => step.state === "waiting");
+    if (waits && this.#beat === undefined) {
+      this.#beat = setInterval(() => this.#forgetOld(), BEAT_MS);
+    } else if (!waits && this.#beat !== undefined) {
+      clearInterval(this.#beat);
+      this.#beat = undefined;
+    }
   }
 
   async #settled(session: Session): Promise<LoginStep> {
