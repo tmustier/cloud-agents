@@ -30,11 +30,13 @@ import { AgentLink } from "./agent-link.tsx";
 import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, Marks, NodeSign } from "./agent-list.tsx";
 import { BeforeAfter } from "./before-after.tsx";
-import { fileUrl, imageUrl } from "./api.ts";
+import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { useAction } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
+import { isLivePage } from "../src/live-page.ts";
+import { LivePage } from "./live-page.tsx";
 import { Pictures, PictureStrip, Recording } from "./pictures.tsx";
 import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
@@ -265,13 +267,18 @@ const shotOf = (agent: string, { entry, index }: Picture): Shot => ({
 
 function MadeRow({ agent, made }: { agent: string; made: Made }) {
   const urlOf = useFileUrl(agent);
+  const shared = useSharedAgent(agent);
+  const pages = made.files.filter((file) => isLivePage(file.contentType));
   return (
     <div className="made">
       {made.changes.map((change) => (
         <BeforeAfter key={change.after.id} change={change} urlOf={urlOf} />
       ))}
       <PictureStrip shots={made.pictures.map((picture) => shotOf(agent, picture))} />
-      <Files agent={agent} files={made.files} />
+      <Files agent={agent} files={made.files.filter((file) => !pages.includes(file))} />
+      {pages.map((page) => (
+        <LivePage key={page.id} id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />
+      ))}
       <StartedAgents parent={agent} started={made.agents} />
     </div>
   );
@@ -486,8 +493,14 @@ function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "mes
 
 /** Where the files in `agent`'s conversation are read: by way of the agent when it is another member's. */
 function useFileUrl(agent: string): (file: TimelineFile) => string {
+  const shared = useSharedAgent(agent);
+  return (file) => fileUrl(file.id, shared);
+}
+
+/** `agent` when it is another member's, through whom its files are read. */
+function useSharedAgent(agent: string): string | undefined {
   const isShared = useContext(AgentsContext).find((one) => one.id === agent)?.access !== undefined;
-  return (file) => fileUrl(file.id, isShared ? agent : undefined);
+  return isShared ? agent : undefined;
 }
 
 function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {

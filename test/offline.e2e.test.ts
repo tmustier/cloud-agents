@@ -861,6 +861,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("runs a web page the agent sent, whose reader sends what they picked in it", async () => {
+    const html = `<!doctype html><button style="height:200px" onclick="pi.onSent(() => (document.body.style.height = '500px')); pi.answer('Picked, origin ' + origin + ', cookie ' + cookieOf())">Pick</button>
+      <script>const cookieOf = () => { try { return document.cookie; } catch { return 'refused'; } };</script>`;
+    const id = await start(`/send_file ${JSON.stringify({ name: "pick.html", content: html })}`);
+    await says(id, "assistant", "Uploaded file");
+    const { page, until, press, shows, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(`document.querySelector(".live-page")?.clientHeight >= 200`);
+      expect(
+        (await page.run(`document.querySelector(".live-page").contentDocument === null`)).value,
+      ).toBe(true);
+      await page.pressAt(".live-page", 100);
+      await until(
+        `document.querySelector(".field")?.innerText.includes("Picked, origin null") === true`,
+      );
+      await press(".field .send");
+      await until(`document.querySelector(".live-page").clientHeight === 500`);
+      await shows("You said: Picked, origin null, cookie refused");
+    });
+  });
+
   it("shows a change before and after on the page, and sends a part of a file that is asked for", async () => {
     await onRunner("shows", async (cwd) => {
       writeFileSync(join(cwd, "before.png"), DOT);

@@ -315,8 +315,8 @@ describe("portals on the page", () => {
     expect(webRequest(new URL("https://agents.example/a/a1/portal/3000"), true)).toEqual({
       kind: "page",
     });
-    expect(policy("portals.example")).toContain("frame-src https://*.portals.example");
-    expect(policy()).not.toContain("frame-src");
+    expect(policy("portals.example")).toContain("frame-src 'self' https://*.portals.example");
+    expect(policy()).toMatch(/frame-src 'self'$/);
   });
 
   it("answers nothing about them without a domain", () => {

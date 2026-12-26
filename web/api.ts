@@ -129,6 +129,10 @@ const ofRepo = (repo: string | undefined) =>
 export const fileUrl = (id: string, agent?: string) =>
   `/api/files/${id}${agent === undefined ? "" : `?agent=${agent}`}`;
 
+/** Where a web page an agent sent runs, for a frame (`src/live-page.ts`). */
+export const livePageUrl = (id: string, agent?: string) =>
+  `/api/files/${id}?as=page${agent === undefined ? "" : `&agent=${agent}`}`;
+
 /** Signs the browser in to a portal, for a tab of its own. */
 export const portalUrl = (agent: string, port: number) => `/portal/${agent}/${port}`;
 

@@ -24,6 +24,8 @@ import { Changes, ChangesStat, useChanges } from "./changes.tsx";
 import { AgentsContext } from "./agent-mentions.tsx";
 import { Below, ChatRow, NodesContext, nodesOf, Retrying, Said } from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
+import { LiveAnswers } from "./live-answers.ts";
+import { LiveAnswersContext } from "./live-page.tsx";
 import type { LineComment } from "./line-comment.ts";
 import { Desktop } from "./desktop.tsx";
 import {
@@ -280,6 +282,7 @@ export function Chat({
     );
   }, []);
 
+  const [answers] = useState(() => new LiveAnswers());
   const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
   const mayArchive = !archived && !busy && canArchive(agents, id);
@@ -482,22 +485,24 @@ export function Chat({
               </button>
             )}
             {live === undefined && problem === undefined && <p className="quiet">Loading…</p>}
-            <AgentsContext value={agents}>
-              <NodesContext value={nodes}>
-                {rows.map((row, index) => (
-                  <ChatRow
-                    key={row.key}
-                    row={row}
-                    agent={id}
-                    reader={reader}
-                    onQuote={quote}
-                    going={busy && index === newestRow}
-                    whole={whole}
-                    target={target}
-                  />
-                ))}
-              </NodesContext>
-            </AgentsContext>
+            <LiveAnswersContext value={access === "view" ? undefined : answers}>
+              <AgentsContext value={agents}>
+                <NodesContext value={nodes}>
+                  {rows.map((row, index) => (
+                    <ChatRow
+                      key={row.key}
+                      row={row}
+                      agent={id}
+                      reader={reader}
+                      onQuote={quote}
+                      going={busy && index === newestRow}
+                      whole={whole}
+                      target={target}
+                    />
+                  ))}
+                </NodesContext>
+              </AgentsContext>
+            </LiveAnswersContext>
             <ApprovalCards approvals={asked} />
             {live?.queued.map((message) => (
               <Said
@@ -614,6 +619,7 @@ export function Chat({
               placeholder={isMine ? "Message this agent" : `Message ${ownerName}’s agent`}
               uploadTo={isMine ? undefined : id}
               files={files}
+              answers={answers}
               commands={commands}
               actionsRef={composer}
               send={(message) => post(message, busy, true)}

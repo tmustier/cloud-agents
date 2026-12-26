@@ -2,6 +2,7 @@ import { Chip, Composer } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
+import { CheckCircleIcon } from "@earendil-works/elanor-icons-react/check-circle";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import {
@@ -19,6 +20,7 @@ import {
 import type { Message, MessageChip, Written } from "./draft.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";
 import { Suggestions } from "./suggestions.tsx";
 import type { Command } from "./suggestions.tsx";
@@ -49,6 +51,7 @@ export function MessageBox({
   files: listFiles,
   commands = NO_COMMANDS,
   uploadTo,
+  answers,
 }: {
   draft: string;
   model: string | undefined;
@@ -68,6 +71,8 @@ export function MessageBox({
   commands?: ReadonlyArray<Command>;
   /** Another member's agent, whose owner keeps what is attached. */
   uploadTo?: string | undefined;
+  /** What is picked in the chat's live pages goes in the box. */
+  answers?: LiveAnswers;
 }) {
   const [message, setMessage] = useState<Message>(() => storedDraft(draft));
   const { pending, problem, run } = useAction();
@@ -84,6 +89,15 @@ export function MessageBox({
   const ways = useRef(new Map<string, AbortController>());
   useEffect(() => storeDraft(draft, message), [draft, message]);
   const isTouched = useRef(false);
+  useEffect(
+    () =>
+      answers?.attach((change) => {
+        isTouched.current = true;
+        setMessage(change);
+      }),
+    [answers],
+  );
+  useEffect(() => answers?.update(message), [answers, message]);
   useEffect(() => {
     let isCurrent = true;
     newerDraft(draft).then(
@@ -183,6 +197,7 @@ export function MessageBox({
     }
     const written = message;
     const settle = keepWhileSent(draft, written);
+    answers?.sent(written);
     setMessage([]);
     setFailed(undefined);
     setJustSent(true);
@@ -275,6 +290,13 @@ export function MessageBox({
   );
 }
 
+const CHIP_ICONS = {
+  file: <AttachFileIcon />,
+  path: <AttachFileIcon />,
+  comment: <AddCommentIcon />,
+  answer: <CheckCircleIcon />,
+};
+
 function MessageChipView({ chip }: { chip: MessageChip }) {
   if (chip.kind === "quote") {
     return (
@@ -285,7 +307,7 @@ function MessageChipView({ chip }: { chip: MessageChip }) {
   }
   return (
     <Chip.Root variant="soft" density="compact">
-      <Chip.Icon>{chip.kind === "comment" ? <AddCommentIcon /> : <AttachFileIcon />}</Chip.Icon>
+      <Chip.Icon>{CHIP_ICONS[chip.kind]}</Chip.Icon>
       <Chip.Label>{chip.label}</Chip.Label>
       {chip.kind === "file" && chip.file === undefined && (
         <Chip.Progress value={null} aria-label={`Uploading ${chip.label}`} />
