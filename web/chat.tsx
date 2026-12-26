@@ -76,7 +76,9 @@ export function Chat({
   const atEnd = useRef(target === undefined);
   const end = useRef<HTMLDivElement>(null);
   const newest = settledEntry(known, live, !fresh);
-  const read = useEndSeen(end, newest) ? newest : undefined;
+  const [arrived, setArrived] = useState<string>();
+  const isJumping = target !== undefined && target !== arrived;
+  const read = useEndSeen(end, isJumping ? undefined : newest) ? newest : undefined;
   useSeen(id, read, agent?.unread === true, refresh);
   const composer = useRef<ComposerActions<MessageChip>>(null);
   const [renaming, setRenaming] = useState(false);
@@ -106,6 +108,7 @@ export function Chat({
       return;
     }
     reached.current = target;
+    requestAnimationFrame(() => setArrived(target));
     if (element === null) {
       atEnd.current = true;
       toEnd();
