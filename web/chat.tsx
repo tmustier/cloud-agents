@@ -230,7 +230,7 @@ export function Chat({
   const usual = models?.default;
   const model = live?.model ?? agent?.model ?? usual?.model ?? "";
   const thinking = live?.thinking ?? usual?.thinking ?? "";
-  const choice = picked ?? { model, thinking };
+  const choice: Choice = picked ?? { model, thinking, speed: live?.speed ?? "standard" };
   const configure = (next: Choice) => {
     setPicked(next);
     void action.run(async () => {
@@ -369,6 +369,7 @@ export function Chat({
           models.models.find((one) => one.id === choice.model)?.name ?? modelName(choice.model),
           choice.thinking,
           figures,
+          choice.speed,
         );
   const pickers = models !== undefined && (
     <>

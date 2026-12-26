@@ -939,4 +939,41 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start("Listen", { model: "openai-codex/gpt-6.3-astra", files: [file["id"]] });
     await says(id, "assistant", "Native audio: 48044 bytes");
   });
+
+  it("sends the selected tier and switches Persistent on and off in a Codex conversation", async () => {
+    await worker.api(
+      "PUT",
+      "/credentials/openai-codex",
+      await chatGptSignIn().read("openai-codex"),
+    );
+    const model = "openai-codex/gpt-6.3-astra";
+    await expect(start("Unsupported", { model, speed: "ultrafast" })).rejects.toThrow("400");
+    const id = await start("First", { model, speed: "fast", thinking: "persistent" });
+    const path = `/agents/${id}`;
+    await says(id, "assistant", "Tier: priority; efforts: disabled");
+    const response = await fetch(`${worker.url}${path}/stream`, {
+      headers: { authorization: `Bearer ${worker.token}` },
+    });
+    if (!response.body) {
+      throw new Error("The stream has no body");
+    }
+    const events = readTimelineEvents(response.body);
+    expect((await events.next()).value).toMatchObject({
+      live: { model, thinking: "persistent", speed: "fast" },
+    });
+    await events.return(undefined);
+    await worker.api("POST", `${path}/settings`, { thinking: "high" });
+    await worker.api("POST", `${path}/messages`, { text: "Second" });
+    await says(id, "assistant", "Tier: priority; efforts: disabled → high");
+    await worker.api("POST", `${path}/settings`, { thinking: "persistent", speed: "standard" });
+    await worker.api("POST", `${path}/messages`, { text: "Third" });
+    await says(id, "assistant", "Tier: standard; efforts: disabled → high → disabled");
+    const sol = "openai-codex/gpt-6.2-sol";
+    await expect(
+      worker.api("POST", `${path}/settings`, { model: sol, thinking: "persistent" }),
+    ).rejects.toThrow("400");
+    await worker.api("POST", `${path}/settings`, { model: sol, speed: "ultrafast" });
+    await worker.api("POST", `${path}/messages`, { text: "Fourth" });
+    await says(id, "assistant", "Tier: ultrafast; efforts: high");
+  });
 });

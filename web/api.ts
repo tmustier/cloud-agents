@@ -8,6 +8,7 @@ import type {
   AgentRecord,
   CredentialSummary,
   ModelOption,
+  Speed,
   RepositoryOption,
 } from "../src/protocol.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
@@ -209,6 +210,7 @@ export const api = {
     files: Array<string>;
     model: string;
     thinking: string;
+    speed: Speed;
     requestId: string;
     /** A project's id. Without `repo` the agent starts in the project's repository. */
     project?: string;
@@ -233,7 +235,7 @@ export const api = {
   /** What an agent in `repo` gets, or one in none. */
   secrets: (repo: string | null) =>
     read<Array<SecretSummary>>(`/secrets?repo=${encodeURIComponent(repo ?? "none")}`),
-  settings: (id: string, of: { model?: string; thinking?: string }) =>
+  settings: (id: string, of: { model?: string; thinking?: string; speed?: Speed }) =>
     change(`/agents/${id}/settings`, of),
   rename: (id: string, name: string) => change(`/agents/${id}/name`, { name }),
   compact: (id: string) => change(`/agents/${id}/compact`),

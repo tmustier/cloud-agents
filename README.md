@@ -35,6 +35,15 @@ node cli/cloud-agents.ts --help        # every command
 
 The examples below call it `cloud-agents`. The default model is in `DEFAULT_MODEL` in `src/models.ts`; `--model provider/model` picks another.
 
+On the page, choose speed next to the thinking level when starting an agent or in its chat. **Fast** requests priority on Codex models or the Fast beta on Claude Opus 4.6. **Ultrafast** is available on GPT-6 Astra, 6.1 Sol, 6.2 Astra and 6.2 Sol. Choose **Standard** to stop requesting acceleration. Access and usage rates depend on your plan; the cost estimate may not reflect the higher rate.
+
+On GPT-6.3 Astra, pick **persistent** instead of a thinking level to work towards a verified result with a rolling 24-hour budget. It can use much more quota. Pick any ordinary level to turn it off. Persistent is per agent and works with Fast. Changes apply from the next request.
+
+```sh
+cloud-agents start --model openai-codex/gpt-6.3-astra --thinking persistent --speed fast "…"
+cloud-agents start --model openai-codex/gpt-6.2-sol --speed ultrafast "…"
+```
+
 ### Voice
 
 On the page, tap the microphone, speak and tap **Finish**. With **GPT-6.3 Astra** on OpenAI Codex, the recording becomes a WAV attachment. Send it alone or with text. Astra receives the sound itself and can use `read_audio` to listen to files on its machine. The usual 25 MB upload limit allows about eight and a half minutes.

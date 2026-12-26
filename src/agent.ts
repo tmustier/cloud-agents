@@ -12,6 +12,8 @@ import type {
   UserMessage,
 } from "@earendil-works/pi-ai";
 import {
+  AgentDoc,
+  ProviderDoc,
   createRegistry,
   defineExtension,
   defineSignal,
@@ -35,7 +37,6 @@ import type {
   Storage,
   SubmissionId,
   Wake,
-  AgentChange,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
@@ -105,7 +106,15 @@ import { audioBlock, readAudio } from "./audio";
 import { imageBlock } from "./message-images";
 import { providerWithLimits } from "./claude-limits";
 import type { ClaudeLimits } from "./claude-limits";
-import { DEFAULT_MODEL, DEFAULT_THINKING, modelProviders } from "./models";
+import type { SelectedModel } from "./models";
+import {
+  DEFAULT_MODEL,
+  DEFAULT_THINKING,
+  modelProviders,
+  persistentInstructions,
+  providerWithModes,
+  selectModel,
+} from "./models";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject } from "./parse";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
@@ -554,6 +563,17 @@ export class Agent extends DurableObject<Env> {
               section("preamble", () => buildPreamble(owner, target, this.#folder(), record?.cwd), {
                 tag: false,
               }),
+              section("persistent_mode", ({ agent, conversationId }) => {
+                const selected: SelectedModel | undefined = agent.model;
+                if (conversationId !== ROOT_CONVERSATION_ID || !selected?.persistent) {
+                  return undefined;
+                }
+                const now = Date.now();
+                return persistentInstructions(
+                  this.ctx.storage.kv.get<Asked>("asked")?.at ?? now,
+                  now,
+                );
+              }),
               section("added-connectors", () => addedConnectorsText(connectors)),
               section("skills", () => (target.kind === "sandbox" ? skillsText(skills) : undefined)),
               section("project", () => {
@@ -598,11 +618,22 @@ export class Agent extends DurableObject<Env> {
             ],
           }),
         );
+        const selected = async (sessionId: string) => {
+          const pi = await this.harness.pi();
+          const root = await pi.snapshot(ProviderDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
+          if (root?.sessionId !== sessionId) {
+            return undefined;
+          }
+          return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
+        };
         for (const provider of modelProviders()) {
           this.#models.setProvider(
-            providerWithLimits(providerWithImages(provider, images), (limits) => {
-              this.#limits = limits;
-            }),
+            providerWithLimits(
+              providerWithImages(providerWithModes(provider, selected), images),
+              (limits) => {
+                this.#limits = limits;
+              },
+            ),
           );
         }
         const instrumented = instrument({
@@ -1935,7 +1966,11 @@ export class Agent extends DurableObject<Env> {
     const target = this.#configureTarget(activeRecord);
     const cwd = target.kind === "runner" ? (activeRecord.cwd ?? ".") : SANDBOX_CWD;
     await this.harness.root({
-      agent: { model: parseModel(activeRecord.model), cwd, thinkingLevel: first.thinking },
+      agent: {
+        model: selectModel(parseModel(activeRecord.model), first),
+        cwd,
+        thinkingLevel: first.thinking === "persistent" ? DEFAULT_THINKING : first.thinking,
+      },
     });
     const envelope: MessageEnvelope = {
       id: `task:${record.id}`,
@@ -2181,11 +2216,15 @@ export class Agent extends DurableObject<Env> {
   /** Changes what the next model request uses. */
   async configure(change: AgentSettings): Promise<void> {
     const pi = await this.harness.pi();
-    const agent: AgentChange = {
-      ...(change.model !== undefined && { model: parseModel(change.model) }),
-      ...(change.thinking !== undefined && { thinkingLevel: change.thinking }),
-    };
-    await pi.commit((tx) => configure(tx, ROOT_CONVERSATION_ID, agent), BACKGROUND_CONTEXT);
+    await pi.commit(async (tx) => {
+      const previous = (await tx.doc(AgentDoc, ROOT_CONVERSATION_ID)).model;
+      const model = change.model === undefined ? previous : parseModel(change.model);
+      await configure(tx, ROOT_CONVERSATION_ID, {
+        ...(model && { model: selectModel(model, change, previous) }),
+        ...(change.thinking !== undefined &&
+          change.thinking !== "persistent" && { thinkingLevel: change.thinking }),
+      });
+    }, BACKGROUND_CONTEXT);
     if (change.model !== undefined) {
       await this.#recordModel(change.model);
     }

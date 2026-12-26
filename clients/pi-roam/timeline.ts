@@ -78,6 +78,7 @@ export type TimelineLive = {
   /** The `provider/model` and thinking level the next request uses. */
   model?: string;
   thinking?: string;
+  speed?: "standard" | "fast" | "ultrafast";
   retry?: { at: number; error: string };
   /** Why the last run ended without an answer. */
   failure?: { reason: string; detail?: string };

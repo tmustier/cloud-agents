@@ -27,6 +27,8 @@ type StartAgentPayload = {
   profile?: string;
   name?: string;
   model?: string;
+  speed?: string;
+  thinking?: string;
   target?: string;
   cwd?: string;
   repo?: string;
@@ -111,7 +113,7 @@ const USAGE = `cloud-agents <command>
                                 Connect a connector. OAuth ones print a sign-in link;
                                 bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
   disconnect <id>               Remove a connector's sign-in tokens and stored key, and one you added altogether
-  start [--name N] [--model provider/model] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
+  start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id. In a project it starts in the project's repository
   profiles [create|delete <name>] List, create or delete saved Chrome profiles
   profile <agent> [name|--none] Show or choose a profile while the sandbox is stopped
@@ -495,6 +497,8 @@ async function main(argv: Array<string>): Promise<void> {
     case "start": {
       const name = option(rest, "--name");
       const model = option(rest, "--model");
+      const speed = option(rest, "--speed");
+      const thinking = option(rest, "--thinking");
       const target = option(rest, "--target");
       const cwd = option(rest, "--cwd");
       const repo = option(rest, "--repo");
@@ -507,10 +511,10 @@ async function main(argv: Array<string>): Promise<void> {
       const task = positional(rest).join(" ");
       if (task === "") {
         throw new Error(
-          "usage: cloud-agents start [--name N] [--model M] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
+          "usage: cloud-agents start [--name N] [--model M] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
         );
       }
-      const payload: StartAgentPayload = { task, network, profile };
+      const payload: StartAgentPayload = { task, network, profile, speed, thinking };
       if (name) {
         payload.name = name;
       }

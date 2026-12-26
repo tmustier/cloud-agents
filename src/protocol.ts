@@ -82,17 +82,23 @@ export type ModelOption = {
   provider: string;
   /** The levels it takes; only `off` for one that does not reason. */
   thinking: Array<string>;
+  speeds: Array<Speed>;
   contextWindow: number;
 };
 
+export type Speed = "standard" | "fast" | "ultrafast";
+
 /** What `POST /agents/:id/settings` changes, from the next model request on. */
-export type AgentSettings = { model?: string; thinking?: ModelThinkingLevel };
+export type AgentSettings = {
+  model?: string;
+  thinking?: ModelThinkingLevel | "persistent";
+  speed?: Speed;
+};
 
 /** What the first message of a new agent brings besides its task. */
-export type FirstMessage = {
+export type FirstMessage = Omit<AgentSettings, "model"> & {
   usesSandboxSettings?: boolean;
   files?: Array<FileRef>;
-  thinking?: ModelThinkingLevel;
   /** Where the agent starts. */
   project?: Project;
 };

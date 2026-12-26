@@ -40,7 +40,7 @@ import {
 } from "../src/images.ts";
 import type { ImageStore } from "../src/images.ts";
 import { audioBlock } from "../src/audio";
-import { modelProviders } from "../src/models.ts";
+import { modelProviders, providerWithModes } from "../src/models.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 
 const IMAGE_SIZE = 1_200_000;
@@ -247,7 +247,7 @@ describe("providerWithImages", () => {
 });
 
 describe("a ChatGPT subscription's requests, which its client compresses", () => {
-  it("streams a voice upload and read_audio result as audio on Astra only", async () => {
+  it("streams a voice upload and read_audio result as audio on Astra only, even in fast mode", async () => {
     vi.stubGlobal(
       "FixedLengthStream",
       class extends TransformStream {
@@ -264,7 +264,16 @@ describe("a ChatGPT subscription's requests, which its client compresses", () =>
     }
     const store = new MapStore();
     const models = createModels({ credentials: chatGptSignIn() });
-    models.setProvider(providerWithImages(codex, store));
+    models.setProvider(
+      providerWithImages(
+        providerWithModes(codex, async () => ({
+          provider: codex.id,
+          modelId: astra.id,
+          speed: "fast",
+        })),
+        store,
+      ),
+    );
     const wav = Buffer.alloc(32_044);
     wav.write("RIFF");
     wav.writeUInt32LE(wav.length - 8, 4);
@@ -323,6 +332,7 @@ describe("a ChatGPT subscription's requests, which its client compresses", () =>
       vi.unstubAllGlobals();
     }
     expect(JSON.parse(sent[0] ?? "null")).toMatchObject({
+      service_tier: "priority",
       input: expect.arrayContaining([
         expect.objectContaining({
           role: "user",
