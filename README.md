@@ -65,6 +65,19 @@ cloud-agents secrets
 
 `cloud-agents sql "SELECT …"` runs read-only SQLite SQL over a copy of all your agents' transcripts, archived ones included. It covers when each message came, the model, tokens, cost, tool calls and how long they took, and a `turns` view. `cloud-agents sql` alone prints the tables. Agents have the same as `sessions_sql`, and `POST /sessions/sql` takes `{"query": "…"}`. Each owner's copy is a `Sessions` Durable Object (`src/sessions.ts`). A query first copies whatever agents said since the last one, so the first query wakes every agent once and can take a while.
 
+### Papercuts
+
+When an agent hits a small snag it can work past, it can call `papercut` with a short `note`, the affected `surface` and optional task `context`. Ask an agent to review recurring papercuts, or query your own inbox directly:
+
+```sh
+cloud-agents sql "SELECT surface, count(*) AS reports, count(DISTINCT agent_id) AS agents FROM papercuts GROUP BY surface ORDER BY reports DESC"
+cloud-agents sql "SELECT datetime(at/1000,'unixepoch'), repo, surface, note, context, agent_id, entry FROM papercuts ORDER BY at DESC"
+```
+
+The `papercuts` view shows successful reports even after the agent is archived. It links each report to the transcript (`agent_id`, result `entry`, `call_id`) and includes the starting repo, sandbox or runner, Worker revision, model, thinking level, speed, and tokens used by the reporting model call (including cache and output) alongside the context window. Join `agents` on `agent_id` for the project or parent.
+
+Nothing goes to GitHub, a project file or a notification. Agents are asked to omit private content and skip uncertain cases. The tool rejects common credential patterns and email addresses. Like other tool calls, even rejected attempts are in the transcript, visible to anyone the agent is shared with.
+
 ### Connectors
 
 `cloud-agents connectors`, `connect <id>`, `disconnect <id>`, or Settings → Connections. Linear, Notion, Granola, Monaco and Superhuman are built in, with rules in `src/connector-policy.ts`. You can add any MCP server (`cloud-agents connectors add`). Whether one of its tools only reads is what that server says, so add only servers you trust.

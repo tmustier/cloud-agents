@@ -24,6 +24,7 @@ const inDependencies = {
 
 export default defineConfig((run) => ({
   publicDir: "web/public",
+  define: { WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local") },
   resolve: {
     alias: [
       { find: /^pi-roam-plugins\//, replacement: `${piRoam}/plugins/` },

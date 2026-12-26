@@ -71,6 +71,7 @@ import type { Asked, Ended, Outcome, RunEnd } from "./outcome";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
 import { Portals } from "./portal-server";
+import { papercutTool } from "./papercut";
 import { portalTool } from "./portal-tool";
 import { insidePort, portalOrigin } from "./portals";
 import { projectText, repoRefusal } from "./project";
@@ -248,6 +249,8 @@ Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \
 ${machineParagraph}
 
 Connectors: you can access any MCP connectors your owner has connected (such as Linear, Notion, Granola, Monaco and Superhuman). Their tools are not loaded by default: call tool_search (for example "linear issues" or "superhuman draft") to load the ones you need. In Linear, Notion and Granola you can read and make changes without asking, when the task calls for it. Monaco is read-only. In Superhuman you can read and write drafts freely; sending an email and other actions that reach people wait for your owner's approval. The call pauses until they answer, and you get their decision as the tool result. Ask only for what the task needs, and show them the exact text you want to send.
+
+When you hit a small tool, UI or workflow snag that need not interrupt the task, record it once with papercut and continue. Omit secrets, private or customer content, raw messages and command output. If unsure, skip it. Handle blockers normally instead.
 
 Other agents and files:
 - agents_list shows your owner's fleet tree (status, parent, target, sandbox, spend) without waking other agents.
@@ -574,6 +577,7 @@ export class Agent extends DurableObject<Env> {
             ],
             tools: [
               ...this.#agentTools(agentId),
+              papercutTool(target.kind),
               ...(env.PORTAL_DOMAIN !== "" && target.kind === "sandbox"
                 ? [portalTool(this.portals)]
                 : []),
