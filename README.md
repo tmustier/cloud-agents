@@ -93,7 +93,7 @@ The cloud agents need their own sign-in to each model provider. Refresh tokens r
 
 **On the page**, Settings has it all: sign in to Claude or ChatGPT with a subscription, store an API key for a provider that takes one, and set the GitHub token and any other key. See [Settings](#settings-on-the-page).
 
-**From a Mac**, with a sign-in made there:
+**From a terminal**, `cloud-agents login anthropic` and `cloud-agents login openai-codex` sign in by the same steps. A sign-in that pi-ai made in a file can still be uploaded:
 
 ```sh
 cd ~/.config/cloud-agents

@@ -9,6 +9,7 @@ import type { JsonValue } from "../src/parse.ts";
 import { formatFleetTree } from "../src/protocol.ts";
 import type { AgentRecord, AgentRunState } from "../src/protocol.ts";
 import { runOutboundRunner } from "./runner.ts";
+import { login } from "./login.ts";
 import { readSecretValue } from "./secrets.ts";
 import { runShell } from "./shell.ts";
 
@@ -56,6 +57,8 @@ const USAGE = `cloud-agents <command>
   tokens create [--owner O] [--label L]
                                 Create a bearer token (raw token printed once)
   tokens revoke <id>            Revoke a bearer token
+  login <provider> [--link]     Sign in to a subscription: anthropic (Claude) or openai-codex (ChatGPT).
+                                --link signs in to ChatGPT with a link when its codes are switched off
   creds                         List stored provider credentials (no secrets)
   creds push <provider> [--from <auth.json>]
                                 Upload one provider's credential from a pi-ai auth.json
@@ -228,6 +231,9 @@ async function main(argv: Array<string>): Promise<void> {
       }
       return;
     }
+    case "login":
+      await login(apiObject, need(rest[0]), rest.includes("--link") ? "browser" : undefined);
+      return;
     case "creds": {
       if (rest[0] === "push") {
         const provider = rest[1];
