@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { bindings, defineConfig, defineContainer, exports } from "cf/config";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
@@ -8,12 +8,11 @@ if (existsSync(".env")) {
 }
 
 const workerName = process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
+const live = workerName === "cloud-agents";
 const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] || undefined;
 // Only the real Worker takes the address; test Workers read the same .env.
 const domains =
-  workerName === "cloud-agents" && process.env["CLOUD_AGENTS_DOMAIN"]
-    ? [process.env["CLOUD_AGENTS_DOMAIN"]]
-    : [];
+  live && process.env["CLOUD_AGENTS_DOMAIN"] ? [process.env["CLOUD_AGENTS_DOMAIN"]] : [];
 const owner = process.env["CLOUD_AGENTS_OWNER"] || "owner";
 
 // scripts/deploy.sh names the images it built or found; without it the CLI builds them from the Dockerfiles.
@@ -36,6 +35,26 @@ const jobs = defineContainer({
     jobs: jobsImage ? { reference: jobsImage } : { dockerfile: "./container-jobs/Dockerfile" },
   },
 });
+
+// cf dev excludes modules imported by its config from the Worker module graph.
+const testStorage: unknown = JSON.parse(readFileSync("src/test-storage.json", "utf8"));
+if (
+  typeof testStorage !== "object" ||
+  testStorage === null ||
+  !("FILES" in testStorage) ||
+  typeof testStorage.FILES !== "string" ||
+  !("KB" in testStorage) ||
+  typeof testStorage.KB !== "string"
+) {
+  throw new Error("Missing test bucket names in src/test-storage.json");
+}
+const storage = live
+  ? {
+      KB: bindings.r2({ name: "cloud-agents-kb" }),
+      FILES: bindings.r2({ name: "cloud-agents-files" }),
+      VISITS: bindings.d1({ name: "kb-telemetry", id: "00000000-0000-4000-8000-000000000006" }),
+    }
+  : { KB: bindings.r2({ name: testStorage.KB }), FILES: bindings.r2({ name: testStorage.FILES }) };
 
 export default defineConfig({
   accountId,
@@ -63,9 +82,7 @@ export default defineConfig({
       ACCESS_EMAILS: bindings.text(process.env["ACCESS_EMAILS"] ?? ""),
       SHARED_INSTRUCTIONS_URL: bindings.text(process.env["SHARED_INSTRUCTIONS_URL"] ?? ""),
       TIME_ZONE: bindings.text(process.env["CLOUD_AGENTS_TIME_ZONE"] || "UTC"),
-      KB: bindings.r2({ name: "cloud-agents-kb" }),
-      FILES: bindings.r2({ name: "cloud-agents-files" }),
-      VISITS: bindings.d1({ name: "kb-telemetry", id: "00000000-0000-4000-8000-000000000006" }),
+      ...storage,
     },
     exports: {
       Agent: exports.durableObject({ storage: "sqlite", container: sandbox }),

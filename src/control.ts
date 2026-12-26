@@ -1363,6 +1363,9 @@ export class Control extends DurableObject<Env> {
     if (this.#owner() !== this.env.OWNER) {
       return { text: "Your owner has no such sites.", isError: true };
     }
+    if (this.env.VISITS === undefined) {
+      return { text: "Site visits are unavailable on test copies.", isError: true };
+    }
     const { results } = await this.env.VISITS.prepare(VISITS_SQL)
       .bind(...visitsParameters(query))
       .all<VisitRow>();

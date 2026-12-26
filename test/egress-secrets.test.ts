@@ -45,7 +45,11 @@ function fake<T>(parts: unknown): T {
 let agents = 0;
 
 /** What reaches the internet when a sandbox sends `request`. */
-async function send(url: string, headers: HeadersInit = {}, props: Partial<EgressProps> = {}) {
+async function send(
+  url: string | Request,
+  headers: HeadersInit = {},
+  props: Partial<EgressProps> = {},
+) {
   const sent = vi.fn<(request: Request) => Promise<Response>>(async () => new Response("answer"));
   vi.stubGlobal("fetch", sent);
   const context = {
@@ -54,9 +58,11 @@ async function send(url: string, headers: HeadersInit = {}, props: Partial<Egres
   };
   const egress = new Egress(
     fake<ExecutionContext<EgressProps>>(context),
-    fake<Env>({ OWNER: "ada" }),
+    fake<Env>({ OWNER: "ada", ACCOUNT_ID: "a" }),
   );
-  const response = await egress.fetch(new Request(url, { headers }));
+  const response = await egress.fetch(
+    typeof url === "string" ? new Request(url, { headers }) : url,
+  );
   return { request: sent.mock.calls[0]?.[0], response };
 }
 
@@ -140,6 +146,39 @@ describe("a sandbox's requests", () => {
     expect(request?.headers.get("authorization")).toBe("Bearer cloudflare-deploy-value");
     const other = await send(`${scripts}/cloud-agents-test-a`, { authorization: "Bearer own" });
     expect(other.request?.headers.get("authorization")).toBe("Bearer own");
+  });
+
+  it("check multipart uploads before forwarding them with the deploy login", async () => {
+    const script =
+      "https://api.cloudflare.com/client/v4/accounts/a/workers/scripts/cloud-agents-test-example";
+    const upload = (bucket: string) => {
+      const body = new FormData();
+      body.set(
+        "metadata",
+        JSON.stringify({ bindings: [{ name: "FILES", type: "r2_bucket", bucket_name: bucket }] }),
+      );
+      body.set("index.js", new File(["export default {}"], "index.js"));
+      return send(
+        new Request(script, {
+          method: "PUT",
+          body,
+          headers: { authorization: "Bearer set-by-cloud-agents" },
+        }),
+      );
+    };
+    const denied = await upload("cloud-agents-files");
+    expect(denied.request).toBeUndefined();
+    expect(denied.response.status).toBe(403);
+    expect(await denied.response.text()).toContain("FILES");
+    expect(control.recordEgress.mock.calls[0]?.[0]).toMatchObject({ allowed: false });
+    const accepted = await upload("cloud-agents-test-files");
+    expect(accepted.request?.headers.get("authorization")).toBe("Bearer cloudflare-deploy-value");
+    expect((await accepted.request?.formData())?.get("metadata")).toContain(
+      "cloud-agents-test-files",
+    );
+    expect(control.recordEgress.mock.calls[1]?.[0]).toMatchObject({
+      credential: "cloudflare-deploy",
+    });
   });
 
   it("fail when Control can't say which secrets there are", async () => {
