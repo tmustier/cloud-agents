@@ -33,5 +33,10 @@ export function withoutSender<Part>(
 /** The images of one of the entry's messages, without those Pi read of a person's mentions. */
 export function picturesOf(entry: Entry, message: Message): Array<ImageContent> {
   const content = message.role === "user" ? withoutSender(entry, message.content) : message.content;
-  return typeof content === "string" ? [] : content.filter((block) => block.type === "image");
+  return typeof content === "string"
+    ? []
+    : content.filter(
+        (block): block is ImageContent =>
+          block.type === "image" && !block.mimeType.startsWith("audio/"),
+      );
 }

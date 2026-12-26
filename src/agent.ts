@@ -88,6 +88,7 @@ import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
 import { resolveChildAllowedDomains } from "./egress-policy";
 import {
+  storedBlock,
   imageBytes,
   imagesExtension,
   imagesOf,
@@ -102,6 +103,7 @@ import { secretsText } from "./secrets";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
+import { audioBlock, readAudio } from "./audio";
 import { imageBlock } from "./message-images";
 import { providerWithLimits } from "./claude-limits";
 import type { ClaudeLimits } from "./claude-limits";
@@ -578,6 +580,7 @@ export class Agent extends DurableObject<Env> {
             tools: [
               ...this.#agentTools(agentId),
               papercutTool(target.kind),
+              readAudio((path, ctx) => this.#fileAt(path, ctx)),
               ...(env.PORTAL_DOMAIN !== "" && target.kind === "sandbox"
                 ? [portalTool(this.portals)]
                 : []),
@@ -2145,9 +2148,8 @@ export class Agent extends DurableObject<Env> {
     this.ctx.waitUntil(this.#controlFor(owner).noteAsked(owner, this.#selfId()));
   }
 
-  /** A person's pictures go to the model with their message; it reads any other file when it wants to. */
   async #inputOf(envelope: MessageEnvelope): Promise<UserMessage["content"]> {
-    const text = formatDeliveredMessage(envelope);
+    let text = formatDeliveredMessage(envelope);
     if (envelope.source !== "user" || envelope.files === undefined) {
       return text;
     }
@@ -2155,6 +2157,22 @@ export class Agent extends DurableObject<Env> {
     const images: Array<ImageContent> = [];
     for (const { id } of envelope.files) {
       const file = await control.getFile(envelope.owner, id);
+      if (
+        file !== undefined &&
+        (/^audio\/(?:x-)?wav(?:;|$)/i.test(file.contentType) || /\.wav$/i.test(file.name))
+      ) {
+        const bytes = await this.env.FILES.get(file.r2Key);
+        const block =
+          bytes === null
+            ? "Missing WAV file."
+            : audioBlock(new Uint8Array(await bytes.arrayBuffer()), "audio/wav");
+        if (typeof block === "string") {
+          text += `\n${file.name}: ${block}`;
+        } else {
+          images.push(storedBlock(block, new SqlImageStore(this.ctx.storage)));
+        }
+        continue;
+      }
       const image =
         file === undefined
           ? undefined

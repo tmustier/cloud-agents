@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type {
   Api,
@@ -23,6 +24,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 
+import { codexAudio, takesAudio } from "./audio";
 import { picturesOf } from "./pi-session/input";
 
 type Content = TextContent | ImageContent;
@@ -104,17 +106,21 @@ function parseRef(data: string): StoredRef | undefined {
   return id === undefined || size === undefined ? undefined : { id, size: Number(size) };
 }
 
-async function imageId(image: ImageContent): Promise<string> {
-  const bytes = new TextEncoder().encode(image.data);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return [...digest.subarray(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+export function storedBlock(image: ImageContent, store: ImageStore): ImageContent {
+  const hash = createHash("sha256");
+  for (let i = 0; i < image.data.length; i += CHUNK) {
+    hash.update(image.data.slice(i, i + CHUNK));
+  }
+  const id = hash.digest("hex").slice(0, 16);
+  store.save(id, image.data);
+  return { ...image, data: `stored:${id}:${image.data.length}` };
 }
 
 /** `content` with each image moved to `store`; `content` itself when it holds none. */
-async function storeImages<T extends Content>(
+function storeImages<T extends Content>(
   content: ReadonlyArray<T>,
   store: ImageStore,
-): Promise<ReadonlyArray<T | ImageContent>> {
+): ReadonlyArray<T | ImageContent> {
   const result: Array<T | ImageContent> = [];
   let changed = false;
   for (const block of content) {
@@ -122,9 +128,7 @@ async function storeImages<T extends Content>(
       result.push(block);
       continue;
     }
-    const id = await imageId(block);
-    store.save(id, block.data);
-    result.push({ ...block, data: `stored:${id}:${block.data.length}` });
+    result.push(storedBlock(block, store));
     changed = true;
   }
   return changed ? result : content;
@@ -144,7 +148,7 @@ async function storeEntryImages(entry: EntryRecord, store: ImageStore): Promise<
       model.push(message);
       continue;
     }
-    const content = await storeImages(message.content, store);
+    const content = storeImages(message.content, store);
     changed ||= content !== message.content;
     model.push(content === message.content ? message : { ...message, content: [...content] });
   }
@@ -265,24 +269,49 @@ function holdsBlocks(message: Message): message is ImageMessage {
 }
 
 /** `messages` with a note in place of each image that is over `limits`. */
-function leaveOutImages(messages: ReadonlyArray<Message>, limits: ImageLimits): Array<Message> {
+function leaveOutImages(
+  messages: ReadonlyArray<Message>,
+  limits: ImageLimits,
+  audio: boolean,
+): Array<Message> {
   const steps: Array<Array<number>> = [[]];
+  let audioSize = 0;
   for (const message of messages) {
     if (message.role === "assistant") {
       steps.push([]);
     } else if (holdsBlocks(message)) {
       for (const block of message.content) {
         if (block.type === "image") {
-          steps.at(-1)?.push(parseRef(block.data)?.size ?? block.data.length);
+          const size = parseRef(block.data)?.size ?? block.data.length;
+          if (block.mimeType.startsWith("audio/")) {
+            audioSize += size;
+          } else {
+            steps.at(-1)?.push(size);
+          }
         }
       }
     }
   }
   const { leftOut, seen } = fitImages(steps, limits);
+  // agent-default (not a user rule): 2026-12-26 — leave room for images and text under the 100 MiB DO request limit.
+  const maxAudioSize = 70_000_000;
   let next = 0;
   const attach = (block: Content): Content => {
     if (block.type !== "image") {
       return block;
+    }
+    if (block.mimeType.startsWith("audio/")) {
+      if (!audio) {
+        return { type: "text", text: "[Audio omitted: this model does not accept audio.]" };
+      }
+      if (audioSize <= maxAudioSize) {
+        return block;
+      }
+      audioSize -= parseRef(block.data)?.size ?? block.data.length;
+      return {
+        type: "text",
+        text: "[Audio omitted to fit the request. Use read_audio to hear it again.]",
+      };
     }
     const index = next++;
     const ref = parseRef(block.data);
@@ -303,7 +332,7 @@ function leftOutNote(id: string, seen: boolean): string {
 
 /** An image reference where a request body holds image data: Anthropic's form, Google's, or a data URL. */
 const BODY_REF =
-  /(?<="type":"base64","media_type":"[a-z/]{1,20}","data":"|"inlineData":\{(?:"mimeType":"[a-z/]{1,20}",)?"data":"|"data:[a-z/]{1,20};base64,)stored:([0-9a-f]{16}):(\d+)(?=")/g;
+  /(?<="type":"base64","media_type":"[a-z0-9/]{1,20}","data":"|"inlineData":\{(?:"mimeType":"[a-z0-9/]{1,20}",)?"data":"|"data:[a-z0-9/]{1,20};base64,)stored:([0-9a-f]{16}):(\d+)(?=")/g;
 
 type ExpandedBody = { length: number; chunks: Iterable<Uint8Array> };
 
@@ -392,7 +421,14 @@ function fetchWithImages(store: ImageStore, send: typeof fetch): typeof fetch {
 }
 
 function fitContext(model: Model<Api>, context: TranscriptContext): TranscriptContext {
-  return { ...context, messages: leaveOutImages(context.messages, requestLimits(model)) };
+  return {
+    ...context,
+    messages: leaveOutImages(
+      context.messages,
+      requestLimits(model),
+      takesAudio(model.provider, model.id),
+    ),
+  };
 }
 
 /** `provider`, sending the images its transcripts refer to from `store`. */
@@ -407,7 +443,13 @@ export function providerWithImages<TApi extends Api>(
   return {
     ...provider,
     streamSimple: (model, context, options) =>
-      provider.streamSimple(model, fitContext(model, context), withFetch(options)),
+      provider.streamSimple(model, fitContext(model, context), {
+        ...withFetch(options),
+        ...(takesAudio(model.provider, model.id) && {
+          onPayload: async (payload: unknown) =>
+            codexAudio((await options?.onPayload?.(payload, model)) ?? payload),
+        }),
+      }),
   };
 }
 
@@ -444,7 +486,7 @@ export function imagesExtension(store: ImageStore): Extension {
           if (call.parent !== undefined || result.output === undefined) {
             return undefined;
           }
-          const output = await storeImages(result.output, store);
+          const output = storeImages(result.output, store);
           return output === result.output ? undefined : { ...result, output: [...output] };
         },
       }),
