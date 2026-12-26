@@ -48,6 +48,20 @@ const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
 const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-09 — 1 vCPU, 6 GiB, 12 GB disk; `lite` could not unpack and index the knowledge base.
 const INSTANCE = "standard-2";
+const INSTANCES = [
+  "lite",
+  "basic",
+  "standard-1",
+  "standard-2",
+  "standard-3",
+  "standard-4",
+] as const;
+export type SandboxInstance = (typeof INSTANCES)[number];
+
+/** The instance type `SANDBOX_INSTANCE` names; the live Worker's when it names none. */
+export function sandboxInstance(value: string | undefined): SandboxInstance {
+  return INSTANCES.find((one) => one === value) ?? INSTANCE;
+}
 const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 const READY = "/run/sandbox-ready";
 /** Names the image the container runs. A deploy changes the bound image under a running one. */
@@ -236,6 +250,7 @@ export class Sandbox {
   readonly #profile: SandboxProfile;
   readonly #id: string;
   readonly #agentId: string;
+  readonly #instance: SandboxInstance;
   readonly #usesSettings: () => boolean;
   readonly #loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
   readonly #loadOwner: () => Promise<string>;
@@ -283,6 +298,7 @@ export class Sandbox {
     profile: ProfileAccess;
     id: string;
     agentId: string;
+    instance: SandboxInstance;
     usesSettings: () => boolean;
     loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
     loadOwner: () => Promise<string>;
@@ -320,6 +336,7 @@ export class Sandbox {
     this.#files = options.files;
     this.#id = options.id;
     this.#agentId = options.agentId;
+    this.#instance = options.instance;
     this.#usesSettings = options.usesSettings;
     this.#loadSettings = options.loadSettings;
     this.#loadOwner = options.loadOwner;
@@ -977,7 +994,7 @@ export class Sandbox {
           try {
             this.#container.start({
               containerSnapshot: { id: saved.containerSnapshotId },
-              instance: INSTANCE,
+              instance: this.#instance,
               enableInternet,
               entrypoint,
             });
@@ -998,7 +1015,7 @@ export class Sandbox {
         if (!restoredFromSnapshot) {
           this.#container.start({
             image,
-            instance: INSTANCE,
+            instance: this.#instance,
             enableInternet,
             entrypoint,
           });

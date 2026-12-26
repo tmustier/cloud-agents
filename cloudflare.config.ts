@@ -89,6 +89,8 @@ export default defineConfig({
       ACCESS_EMAILS: bindings.text(process.env["ACCESS_EMAILS"] ?? ""),
       SHARED_INSTRUCTIONS_URL: bindings.text(process.env["SHARED_INSTRUCTIONS_URL"] ?? ""),
       TIME_ZONE: bindings.text(process.env["CLOUD_AGENTS_TIME_ZONE"] || "UTC"),
+      // agent-default (not a user rule): 2026-12-26 — test copies' sandboxes are the smallest that runs the end-to-end tests.
+      SANDBOX_INSTANCE: bindings.text(live ? "standard-2" : "basic"),
       ...storage,
     },
     exports: {

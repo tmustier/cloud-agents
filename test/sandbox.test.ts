@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { Project } from "../src/project";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
-import { Sandbox } from "../src/sandbox";
+import { Sandbox, sandboxInstance } from "../src/sandbox";
 import type { WorkspaceSnapshotRecord } from "../src/sandbox";
 
 const FOLDER = "workspaces/ada/agent";
@@ -170,6 +170,7 @@ function setUp({
     },
     id: "id",
     agentId: "agent",
+    instance: "standard-2",
     usesSettings: () => withProfile || route !== "off",
     loadSettings: async () => {
       if (state.unavailableSettings) {
@@ -609,4 +610,10 @@ describe("the sandbox's environment", () => {
     lost("mv");
     rmSync(folder, { recursive: true });
   });
+});
+
+it("starts the instance type the Worker names, or the live Worker's", () => {
+  expect(sandboxInstance("basic")).toBe("basic");
+  expect(sandboxInstance(undefined)).toBe("standard-2");
+  expect(sandboxInstance("huge")).toBe("standard-2");
 });

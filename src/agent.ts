@@ -149,7 +149,7 @@ import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
-import { SANDBOX_CWD, Sandbox } from "./sandbox";
+import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
 import type { DesktopChannel, WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
 
@@ -368,6 +368,7 @@ export class Agent extends DurableObject<Env> {
       },
       id: ctx.id.toString(),
       agentId: objectName(ctx) ?? ctx.id.toString(),
+      instance: sandboxInstance(env.SANDBOX_INSTANCE),
       loadOwner: () => this.#owner(),
       usesSettings: () => ctx.storage.kv.get<boolean>("usesSandboxSettings") === true,
       loadSettings: async () => {
