@@ -13,16 +13,28 @@ STORES = {"IndexedDB", "Local Storage", "WebStorage", "File System"}
 
 
 def database(source, target):
-    with contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as live, \
-            contextlib.closing(sqlite3.connect(target)) as copy:
-        live.backup(copy)
-        if source.name == "Cookies":
-            copy.execute("PRAGMA secure_delete = ON")
-            copy.execute("""DELETE FROM cookies WHERE lower(name) GLOB 'cf_authorization*'
-                         OR lower(name) GLOB 'cf_appsession*'
-                         OR lower(host_key) LIKE '%.cloudflareaccess.com'""")
-            copy.commit()
-            copy.execute("VACUUM")
+    # Chrome's exclusive lock on Login Data makes SQLite's online backup wait until Chrome exits.
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = pathlib.Path(tmp) / source.name
+        before = source.stat().st_mtime_ns
+        for suffix in ("", "-journal", "-wal"):
+            file = source.with_name(source.name + suffix)
+            if file.is_file() and not file.is_symlink():
+                shutil.copyfile(file, snapshot.with_name(snapshot.name + suffix))
+        if before != source.stat().st_mtime_ns:
+            raise RuntimeError("Chrome was writing to the database")
+        with (contextlib.closing(sqlite3.connect(snapshot)) as saved,
+              contextlib.closing(sqlite3.connect(target)) as copy):
+            if saved.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                raise RuntimeError("Inconsistent Chrome database")
+            saved.backup(copy)
+            if source.name == "Cookies":
+                copy.execute("PRAGMA secure_delete = ON")
+                copy.execute("""DELETE FROM cookies WHERE lower(name) GLOB 'cf_authorization*'
+                             OR lower(name) GLOB 'cf_appsession*'
+                             OR lower(host_key) LIKE '%.cloudflareaccess.com'""")
+                copy.commit()
+                copy.execute("VACUUM")
 
 
 def save(folder, output):

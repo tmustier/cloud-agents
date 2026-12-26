@@ -32,11 +32,13 @@ class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
 }
 
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
-function setUp({ loadOwner = async () => "ada" } = {}) {
+function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
   const r2 = new Map<string, string>();
   const state = {
     files: "",
     running: false,
+    profileSaves: 0,
+    snapshots: 0,
     unsaved: false,
     restoring: false,
     record: undefined as WorkspaceSnapshotRecord | undefined,
@@ -91,6 +93,7 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
     interceptOutboundHttps: async () => {},
     setInactivityTimeout: async () => {},
     snapshotContainer: async () => {
+      state.snapshots++;
       throw new Error("no snapshots here");
     },
     exec: async (args: Array<string>, options?: { stdin?: ReadableStream }) => {
@@ -106,8 +109,11 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
         (state.packFails && command.includes("codes=")) ||
         (state.environmentFails && command.includes(LOADS)) ||
         (state.unpackFails && command.includes("tar -x -C /workspace"));
-      const text =
-        args[0] === "cat" ? state.files : await run(command, options?.stdin ?? undefined);
+      const text = args.includes("save")
+        ? "5"
+        : args[0] === "cat"
+          ? state.files
+          : await run(command, options?.stdin ?? undefined);
       const exitCode = isFailing ? 1 : 0;
       return {
         stdout: new Blob([text]).stream(),
@@ -133,7 +139,14 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
   };
   const sandbox = new Sandbox({
     container: fake<Container>(container),
-    profile: { selected: () => undefined, save: async () => true },
+    profile: {
+      selected: () => (withProfile ? { name: "Work", id: "profile-id" } : undefined),
+      save: async (_profile, body) => {
+        await body.cancel();
+        state.profileSaves++;
+        return true;
+      },
+    },
     id: "id",
     agentId: "agent",
     loadOwner,
@@ -177,6 +190,23 @@ describe("workspace backups", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("saves a selected profile periodically, on checkpoint and on stop, never in a container snapshot", async () => {
+    const { sandbox, state } = setUp(true);
+    expect(sandbox.canChooseProfile).toBe(true);
+    await sandbox.ready();
+    expect(sandbox.canChooseProfile).toBe(false);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(state.profileSaves).toBe(1);
+    await sandbox.checkpoint();
+    expect(state.profileSaves).toBe(2);
+    await sandbox.stop();
+    expect(state.profileSaves).toBe(3);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(state.profileSaves).toBe(3);
+    expect(state.snapshots).toBe(0);
+    expect(sandbox.canChooseProfile).toBe(true);
   });
 
   it("keeps the backup before the latest, and can go back to it", async () => {

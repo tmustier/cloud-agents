@@ -49,7 +49,19 @@ with sqlite3.connect(sys.argv[1]) as db:
       ]);
       writeFileSync(join(data, "Cookies-journal.bak"), "private-journal");
       const archive = join(dir, "saved");
-      execFileSync("python3", ["-I", script, "save", dir, archive]);
+      execFileSync("python3", [
+        "-I",
+        "-c",
+        `import sqlite3,sys,subprocess
+with sqlite3.connect(sys.argv[1]) as locked:
+    locked.execute("CREATE TABLE logins (origin TEXT)")
+    locked.execute("BEGIN EXCLUSIVE")
+    subprocess.run([sys.executable,"-I",sys.argv[2],"save",sys.argv[3],sys.argv[4]],check=True,timeout=5)`,
+        join(data, "Login Data"),
+        script,
+        dir,
+        archive,
+      ]);
       const bytes = readFileSync(archive);
       expect(gunzipSync(bytes).includes("private-")).toBe(false);
       const restored = join(dir, "second");
