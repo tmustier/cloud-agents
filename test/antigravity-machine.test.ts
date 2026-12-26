@@ -157,6 +157,22 @@ describe("an Antigravity plan's models", () => {
       { id: "gemini-3.5-pro", name: "Gemini 3.5 Pro" },
       { id: "Claude Opus 5.5", name: "Claude Opus 5.5" },
     ]);
+    // As agy 1.6.4 printed them.
+    expect(
+      printedModels(
+        [
+          "Fetching available models...",
+          "gemini-4-neon-high\tGemini Neon (High)",
+          "gemini-4-neon-xhigh\tGemini Neon (XHigh)",
+          "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+          "claude-opus-5-5-low\tClaude Opus 5.5 (Low)",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      { id: "gemini-4-neon", name: "Gemini Neon" },
+      { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+      { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+    ]);
     const plan = offeredIn([
       { id: "model", values: [{ value: "m1", name: "Model 1" }] },
       {
@@ -223,6 +239,28 @@ describe("the conversation, for the CLI", () => {
       name: "antigravity",
       arguments: { title: "Run it" },
     });
+    // As agy 1.6.4 sent them.
+    const edit = step({
+      title: "File note.txt",
+      kind: "edit",
+      input: { Path: "/w/note.txt", Replacement: "goodbye", Target: "hello" },
+    });
+    expect(shownStep(edit)).toEqual({
+      name: "edit",
+      arguments: { path: "/w/note.txt", edits: [] },
+    });
+    const search = step({
+      title: '"Node LTS" on Web',
+      kind: "search",
+      input: { query: "Node LTS" },
+    });
+    expect(shownStep(search)).toMatchObject({ name: "antigravity" });
+    const own = step({
+      title: "Run mcp_cloud_agents_list",
+      kind: "other",
+      input: { toolSummary: "List cloud agents" },
+    });
+    expect(isOwnAccount(own, new Set(["agents_list"]))).toBe(true);
     const names = new Set(["agent_send"]);
     expect(isOwnAccount(step({ title: "mcp_cloud_agent_send" }), names)).toBe(true);
     expect(isOwnAccount(step({ input: { server: "cloud", tool: "agent_send" } }), names)).toBe(

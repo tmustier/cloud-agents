@@ -253,6 +253,7 @@ export function isOwnAccount(step: ToolEvent, names: ReadonlySet<string>): boole
 
 const COMMANDS = ["command", "CommandLine", "commandLine", "cmd"];
 const PATHS = [
+  "Path",
   "path",
   "file_path",
   "filePath",

@@ -57,12 +57,23 @@ function modelOf(
   };
 }
 
+/** `agy models` lists a model once for each effort, as `gemini-helium-low`; a session takes only `gemini-helium`. */
+function withoutEffort({ id, name }: PlanModel): PlanModel {
+  const model = /^(.+)-(none|low|medium|high|xhigh|max)$/.exec(id);
+  const named = /^(.+) \((none|low|medium|high|xhigh|max)\)$/i.exec(name);
+  return model?.[1] !== undefined &&
+    named?.[1] !== undefined &&
+    model[2] === named[2]?.toLowerCase()
+    ? { id: model[1], name: named[1] }
+    : { id, name };
+}
+
 /**
  * The models in what `agy models` printed. How it prints them is not documented, so this takes the first column of each
  * line that is not a sentence; `offeredIn` replaces it once a session told them.
  */
 export function printedModels(printed: string): Array<PlanModel> {
-  return printed.split("\n").flatMap((line) => {
+  const models = printed.split("\n").flatMap((line) => {
     const [id = "", name = ""] = line
       .replace(/^[\s*•>✓-]+/, "")
       .trim()
@@ -70,8 +81,9 @@ export function printedModels(printed: string): Array<PlanModel> {
     const bare = id.replace(/\s*\((?:current|default|selected)\)$/i, "");
     return bare === "" || /[.:…]$/.test(bare) || /^(?:models?|name|id)$/i.test(bare)
       ? []
-      : [{ id: bare, name: name || bare }];
+      : [withoutEffort({ id: bare, name: name || bare })];
   });
+  return [...new Map(models.map((model) => [model.id, model])).values()];
 }
 
 /** What a session of the CLI offers. */

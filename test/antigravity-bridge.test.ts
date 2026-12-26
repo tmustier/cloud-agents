@@ -197,7 +197,9 @@ describe("the Antigravity bridge", () => {
     expect((await call("POST", "/cancel")).status).toBe(200);
     expect((await call("POST", "/cancel")).status).toBe(200);
     const next = turn("two", "still there?");
-    const events = await untilEnd();
+    const read = await untilEnd();
+    // The next turn may have begun by the time this is read.
+    const events = read.slice(0, read.findIndex((event) => event["type"] === "end") + 1);
     expect(await call("POST", "/results", { id: "call-2", text: "Late." })).toEqual({
       status: 200,
       json: { delivered: false },

@@ -183,17 +183,22 @@ connects them directly unless routing is on.
 Tests: `test/antigravity-provider.test.ts` runs a real Pi harness on the real bridge and the stand-in;
 `test/antigravity-machine.test.ts` has the parts without a process.
 
-## Not known until a real signed-in turn
+## What real turns showed
 
-- Which files `agy` keeps its sign-in in without a keyring, and whether they work in another sandbox.
-- The exact ACP updates `agy` sends for its tools, and how it names MCP tools.
-- Whether a call of one of our tools also comes as a `tool` event (`agy` reporting its own MCP call) beside the
-  `call`, and whether `isOwnAccount` recognises it. If not, both show, but nothing blocks.
-- How `agy` names the inputs of its tools. `shownStep` knows some likely names; a step with others shows as
-  `antigravity` with its title.
-- How long `agy` waits for an MCP tool before giving up: some of ours park for a long time. If it gives up, the result
-  reaches it with the next prompt.
-- How `agy models` prints a plan's models, and whether `agy` takes images in a prompt.
-- Whether the system-prompt append and the eager tools take effect as read from the binary, and how usage adds up.
-- When `agy` answers the two prompts of a steered turn.
-- Whether its model traffic uses the proxy like its sign-in does, and all hosts it needs.
+`agy` 1.6.4, signed in, driven through the bridge on 26 December 2026:
+
+- The sign-in is one small file, `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`, and works in another sandbox.
+- Model traffic takes `HTTPS_PROXY` as the sign-in does. It needs `daily-cloudcode-pa`, `aicode`, `oauth2`, `www` and
+  `play` at `googleapis.com`, and `lh3.googleusercontent.com`.
+- The system-prompt append takes effect, our tools can be called directly, and images in a prompt are seen.
+- A call of one of our tools also comes as a `tool` event, titled `Run mcp_cloud_<name>`; `isOwnAccount` knows it.
+- `agy` waited 150 seconds for one of our tools. Its limit, if there is one, is not known.
+- Its own tools name a file `Path` and a command `CommandLine`. A web search shows as `antigravity` with its title.
+- A session is taken up again after `agy` and the bridge were started anew, and remembers what it did.
+- A steered turn has one `end`, after an answer to both prompts. A cancel ends the running command and the turn at once.
+- `agy models` lists a model once for each effort; a session has one entry for a model, and effort apart.
+
+## Not known yet
+
+- How long `agy` waits at most for one of our tools. If it gives up, the result reaches it with the next prompt.
+- What a turn does that runs into the plan's limit.
