@@ -107,10 +107,39 @@ function conversation(
   };
 }
 
+function speakReply(channel: RTCDataChannel, reply: string) {
+  const send = (text: string) =>
+    channel.send(
+      JSON.stringify({
+        type: "session.context.append",
+        channel: "speakable",
+        content: [{ type: "input_text", text }],
+      }),
+    );
+  // pi-live-voice splits Codex Live context appends at 500 UTF-8 bytes.
+  const encoder = new TextEncoder();
+  let chunk = "";
+  let size = 0;
+  for (const character of reply.trim()) {
+    const bytes = encoder.encode(character).length;
+    if (size + bytes > 500) {
+      send(chunk);
+      chunk = "";
+      size = 0;
+    }
+    chunk += character;
+    size += bytes;
+  }
+  if (chunk) {
+    send(chunk);
+  }
+}
+
 export async function startCall(
   signal: AbortSignal,
   onTask: (text: string) => void,
   onStatus: (text: string) => void,
+  subscribe?: (publish: (reply: string) => void) => () => void,
 ): Promise<void> {
   if (signal.aborted) {
     return;
@@ -125,6 +154,7 @@ export async function startCall(
   const end = () => ended.resolve();
   signal.addEventListener("abort", end, { once: true });
   let mic: MediaStream | undefined;
+  let unsubscribe: (() => void) | undefined;
   async function connect() {
     onStatus("Requesting microphone");
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -160,8 +190,25 @@ export async function startCall(
     const channel = peer.createDataChannel("oai-events");
     const receive = conversation(onTask, onStatus, channel, end);
     channel.onopen = () => {
-      input.enabled = true;
-      onStatus("Listening");
+      if (lifetime.signal.aborted || signal.aborted) {
+        return;
+      }
+      try {
+        unsubscribe = subscribe?.((reply) => {
+          if (lifetime.signal.aborted || signal.aborted || channel.readyState !== "open") {
+            return;
+          }
+          try {
+            speakReply(channel, reply);
+          } catch (error) {
+            ended.reject(error);
+          }
+        });
+        input.enabled = true;
+        onStatus("Listening");
+      } catch (error) {
+        ended.reject(error);
+      }
     };
     channel.onclose = end;
     channel.onerror = () => ended.reject(new Error("Voice channel failed"));
@@ -198,5 +245,6 @@ export async function startCall(
     peer.close();
     audio.pause();
     audio.srcObject = null;
+    unsubscribe?.();
   }
 }

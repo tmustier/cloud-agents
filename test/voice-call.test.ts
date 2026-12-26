@@ -5,7 +5,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function browser() {
+function browser(subscribe?: Parameters<typeof startCall>[3]) {
   const input = { enabled: true, stop: vi.fn() };
   const stream = { getTracks: () => [input], getAudioTracks: () => [input] };
   const permission = Promise.withResolvers<typeof stream>();
@@ -13,6 +13,7 @@ function browser() {
   const fetch = vi.fn(async () => new Response("answer"));
   vi.stubGlobal("fetch", fetch);
   const channel = {
+    readyState: "open",
     onopen: vi.fn(),
     onmessage: vi.fn<(event: { data: string }) => void>(),
     send: vi.fn(),
@@ -41,7 +42,7 @@ function browser() {
   );
   const abort = new AbortController();
   const task = vi.fn();
-  const done = startCall(abort.signal, task, vi.fn());
+  const done = startCall(abort.signal, task, vi.fn(), subscribe);
   return {
     input,
     allow: () => permission.resolve(stream),
@@ -121,4 +122,32 @@ it("reports remote errors and releases the microphone", async () => {
   call.event({ type: "error", error: { message: "Session expired" } });
   await expect(call.done).rejects.toThrow("Session expired");
   expect(call.input.stop).toHaveBeenCalledOnce();
+});
+
+const frame = (text: string) =>
+  JSON.stringify({
+    type: "session.context.append",
+    channel: "speakable",
+    content: [{ type: "input_text", text }],
+  });
+
+it("forwards agent replies as speakable UTF-8 chunks only during the call", async () => {
+  let publish: (text: string) => void = vi.fn();
+  const unsubscribe = vi.fn();
+  const call = browser((send) => {
+    publish = send;
+    return unsubscribe;
+  });
+  call.allow();
+  await call.ready;
+  call.channel.onopen();
+  const first = "a".repeat(499);
+  publish(`${first}🚀`);
+  expect(call.channel.send).toHaveBeenNthCalledWith(1, frame(first));
+  expect(call.channel.send).toHaveBeenNthCalledWith(2, frame("🚀"));
+  call.abort.abort();
+  await call.done;
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  publish("After hangup");
+  expect(call.channel.send).toHaveBeenCalledTimes(2);
 });
