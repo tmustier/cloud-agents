@@ -9,9 +9,10 @@ import { createRoot } from "react-dom/client";
 import { AgentList } from "./agent-list.tsx";
 import { useApprovals } from "./approvals.tsx";
 import { Chat } from "./chat.tsx";
+import { tidyDevice } from "./device.ts";
 import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
-import { useNotificationPresses } from "./notifications.tsx";
+import { useNotificationPresses, useNotificationsWhileSignedIn } from "./notifications.tsx";
 import { Palette } from "./palette.tsx";
 import { Settings } from "./settings.tsx";
 import { useSwipeBack } from "./swipe-back.ts";
@@ -28,6 +29,10 @@ function Page() {
     document.title = name ?? (route.usage ? "Usage" : route.settings ? "Settings" : "Agents");
   }, [name, route.usage, route.settings]);
   useNotificationPresses();
+  useNotificationsWhileSignedIn(
+    problem?.signedOut === true,
+    agents !== undefined && problem === undefined,
+  );
   const isInside = route.id !== undefined || route.fresh || route.usage || route.settings;
   const main = useRef<HTMLElement>(null);
   useSwipeBack(
@@ -85,6 +90,8 @@ function followKeyboard(viewport: VisualViewport) {
   viewport.addEventListener("scroll", fit);
   fit();
 }
+
+tidyDevice();
 
 if (window.visualViewport !== null) {
   followKeyboard(window.visualViewport);

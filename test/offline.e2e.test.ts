@@ -571,6 +571,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("keeps what was written and not sent, the newest of it, until it is sent", async () => {
+    const id = await start("Hello");
+    const draft = async () => (await worker.api("GET", `/drafts/${id}`)).json;
+    expect(await draft()).toEqual({ message: [], at: 0 });
+    const chip = { kind: "path", id: "p1", label: "a.ts", path: "src/a.ts" };
+    await worker.api("POST", `/drafts/${id}`, { message: ["Look at ", chip], at: 10 });
+    await worker.api("POST", `/drafts/${id}`, { message: ["older"], at: 5 });
+    expect(await draft()).toEqual({ message: ["Look at ", chip], at: 10 });
+    await worker.api("POST", `/agents/${id}/messages`, { text: "A reply that is no draft" });
+    expect(await draft()).toEqual({ message: ["Look at ", chip], at: 10 });
+    await worker.api("POST", `/agents/${id}/messages`, { text: "Look at a.ts", sendsDraft: true });
+    expect(await draft()).toEqual({ message: [], at: 0 });
+    await worker.api("POST", `/drafts/${id}`, { message: ["again"], at: 20 });
+    await worker.api("POST", `/drafts/${id}`, { message: [], at: 30 });
+    expect(await draft()).toEqual({ message: [], at: 0 });
+    const answer = await fetch(`${worker.url}/agents`, {
+      headers: { authorization: `Bearer ${worker.token}` },
+    });
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    expect(
+      (
+        await fetch(`${worker.url}/drafts/${id}`, {
+          headers: { authorization: `Bearer ${worker.token}` },
+        })
+      ).headers.get("cache-control"),
+    ).toBe("no-store");
+  });
+
+  it("makes a key for browsers to subscribe with, and takes no subscription from elsewhere", async () => {
+    const { json } = await worker.api("GET", "/push");
+    expect(json).toMatchObject({ key: expect.stringMatching(/^B[\w-]{86}$/), on: false });
+    expect((await worker.api("GET", "/push")).json).toEqual(json);
+    const elsewhere = { endpoint: "https://example.com/push", p256dh: "a", auth: "b" };
+    await expect(worker.api("POST", "/push", elsewhere)).rejects.toThrow("push subscription");
+  });
+
   it("holds a conversation on the page", async () => {
     const { page, send, shows, during } = await openPage();
     await during(async () => {

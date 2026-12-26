@@ -7,7 +7,9 @@ import type { ReactNode, RefObject } from "react";
 import {
   before,
   dropDraft,
+  holdDraft,
   keepWhileSent,
+  newerDraft,
   storeDraft,
   storedDraft,
   toSend,
@@ -75,6 +77,21 @@ export function MessageBox({
   }, [hasJustSent]);
   const ways = useRef(new Map<string, AbortController>());
   useEffect(() => storeDraft(draft, message), [draft, message]);
+  const isTouched = useRef(false);
+  useEffect(() => {
+    let isCurrent = true;
+    newerDraft(draft).then(
+      (newer) => {
+        if (isCurrent && newer !== undefined && !isTouched.current) {
+          setMessage(newer);
+        }
+      },
+      () => {},
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [draft]);
   useEffect(() => {
     if (focused) {
       actionsRef.current?.focus();
@@ -119,8 +136,16 @@ export function MessageBox({
     const key = tried.current?.said === said ? tried.current.key : crypto.randomUUID();
     tried.current = undefined;
     if (!sendsAtOnce) {
-      if (await run(() => send({ text, files, key }))) {
-        dropDraft(draft);
+      const sent = await run(async () => {
+        const release = await holdDraft(draft);
+        try {
+          await send({ text, files, key });
+          dropDraft(draft);
+        } finally {
+          release();
+        }
+      });
+      if (sent) {
         setMessage([]);
       } else {
         tried.current = { said, key };
@@ -132,6 +157,7 @@ export function MessageBox({
     setMessage([]);
     setFailed(undefined);
     setJustSent(true);
+    const release = await holdDraft(draft);
     try {
       await send({ text, files, key });
       settle();
@@ -142,12 +168,15 @@ export function MessageBox({
       storeDraft(draft, before(written, storedDraft(draft)));
       setFailed(problemOf(error));
       setMessage((now) => before(written, now));
+    } finally {
+      release();
     }
   };
   return (
     <Composer.Root
       value={message}
       onValueChange={(next, details) => {
+        isTouched.current = true;
         setFailed(undefined);
         for (const chip of details.removedChips) {
           ways.current.get(chip.id)?.abort();

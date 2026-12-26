@@ -122,6 +122,14 @@ export type SpawnAgentResult = {
   usesSandboxSettings: boolean;
 };
 
+/** All that a device hears once its sign-in has ended. */
+const SIGNED_OUT_PUSH = {
+  title: "Agents",
+  body: "An agent has something for you. Sign in to see it.",
+  url: "/",
+  tag: "signed-out",
+};
+
 // agent-default (not a user rule): 2026-12-26 — how long a push service gets to answer.
 const PUSH_TIMEOUT_MS = 10_000;
 
@@ -260,9 +268,13 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "approvals", "delivered_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
+				owner TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
+				PRIMARY KEY (owner, key))`);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS push_devices (
 				owner TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
-				created_at INTEGER NOT NULL, PRIMARY KEY (owner, endpoint))`);
+				created_at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (owner, endpoint))`);
+      ensureColumn(this.ctx.storage.sql, "push_devices", "until", "INTEGER");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS files (
 				id TEXT PRIMARY KEY, owner TEXT NOT NULL, requester TEXT NOT NULL, agent_id TEXT NOT NULL,
 				target_agent_id TEXT, name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL,
@@ -941,6 +953,45 @@ export class Control extends DurableObject<Env> {
     return delivery;
   }
 
+  /** What the owner wrote for `key` and has not sent: its message as JSON, and when it was written. */
+  draft(key: string): { message: string; at: number } | undefined {
+    return this.ctx.storage.sql
+      .exec<{ message: string; at: number }>(
+        "SELECT message, at FROM drafts WHERE owner = ? AND key = ?",
+        this.#owner(),
+        key,
+      )
+      .toArray()[0];
+  }
+
+  /** Keeps `draft` unless a newer one is kept already; an empty one is forgotten. */
+  keepDraft(key: string, draft: { message: string; at: number }): void {
+    const { sql } = this.ctx.storage;
+    if (draft.message === "[]") {
+      sql.exec(
+        "DELETE FROM drafts WHERE owner = ? AND key = ? AND at <= ?",
+        this.#owner(),
+        key,
+        draft.at,
+      );
+      return;
+    }
+    sql.exec(
+      `INSERT INTO drafts (owner, key, message, at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (owner, key) DO UPDATE SET message = excluded.message, at = excluded.at
+       WHERE excluded.at >= drafts.at`,
+      this.#owner(),
+      key,
+      draft.message,
+      draft.at,
+    );
+  }
+
+  /** Forgets the draft for `key`, which was sent. */
+  dropDraft(key: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM drafts WHERE owner = ? AND key = ?", this.#owner(), key);
+  }
+
   /** The key browsers subscribe with, made the first time one asks. */
   async pushKey(): Promise<string> {
     return (await this.#pushKeys()).publicKey;
@@ -959,18 +1010,30 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  /** Has `device` notified of what the owner is told from now on, if it gets a first notification that says so. */
-  async addPushDevice(device: PushDevice): Promise<Delivery> {
+  /**
+   * Has `device` notified of what the owner is told from now on, and of no more than that something waits once
+   * its sign-in has ended at `until`. With `tellsIt`, only if it gets a first notification that says so; without,
+   * for a device that is notified already and shows that it is still signed in.
+   */
+  async addPushDevice(
+    device: PushDevice,
+    until: number | undefined,
+    tellsIt: boolean,
+  ): Promise<Delivery> {
     this.ctx.storage.sql.exec(
-      `INSERT INTO push_devices (owner, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (owner, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth`,
+      `INSERT INTO push_devices (owner, endpoint, p256dh, auth, created_at, until) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (owner, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, until = excluded.until`,
       this.#owner(),
       device.endpoint,
       device.p256dh,
       device.auth,
       Date.now(),
+      until ?? null,
     );
-    const first = await this.#pushTo([device], {
+    if (!tellsIt) {
+      return { kind: "delivered" };
+    }
+    const first = await this.#pushTo([{ ...device, until: until ?? null }], {
       title: "Notifications are on",
       body: "This device is told when an agent asks you something, fails or waits for your approval.",
       url: "/",
@@ -1002,35 +1065,44 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Notifies every device of the owner's about `agentId`, under its name. */
-  #push(agentId: string, words: string): Promise<Delivery> {
+  /** Notifies every device of the owner's about `agentId`, under its name; none of someone who may no longer sign in. */
+  async #push(agentId: string, words: string): Promise<Delivery> {
+    const owner = this.#owner();
+    const user = await exports.Directory.getByName("directory").user(owner);
+    if (user?.disabledAt !== undefined) {
+      return { kind: "unavailable", why: "This user is disabled" };
+    }
     const devices = this.ctx.storage.sql
-      .exec<PushDevice>(
-        "SELECT endpoint, p256dh, auth FROM push_devices WHERE owner = ?",
-        this.#owner(),
+      .exec<PushDevice & { until: number | null }>(
+        "SELECT endpoint, p256dh, auth, until FROM push_devices WHERE owner = ?",
+        owner,
       )
       .toArray();
     return this.#pushTo(devices, {
-      title: this.agent(this.#owner(), agentId)?.name ?? agentId,
+      title: this.agent(owner, agentId)?.name ?? agentId,
       body: words,
       url: `/a/${agentId}`,
       tag: agentId,
     });
   }
 
+  /** A device whose sign-in has ended is told only that something waits, not what or from whom. */
   async #pushTo(
-    devices: ReadonlyArray<PushDevice>,
+    devices: ReadonlyArray<PushDevice & { until: number | null }>,
     message: { title: string; body: string; url: string; tag?: string },
   ): Promise<Delivery> {
     if (devices.length === 0) {
       return { kind: "unavailable", why: "No device asked for notifications" };
     }
     const keys = await this.#pushKeys();
-    const text = JSON.stringify(message);
+    const said = JSON.stringify(message);
+    const hinted = JSON.stringify(SIGNED_OUT_PUSH);
     const sender = this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
     const results = await Promise.all(
       devices.map(async (device): Promise<Pushed> => {
         try {
+          const isSignedIn = device.until === null || device.until > Date.now();
+          const text = isSignedIn ? said : hinted;
           const request = await pushRequest(device, text, keys, sender, Date.now());
           const response = await fetch(request, { signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) });
           const pushed = pushedBy(response.status);

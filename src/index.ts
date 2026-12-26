@@ -4,7 +4,7 @@ import { PI_SESSION_NAME } from "./agent";
 import { parseRepo, repoRefusal } from "./project";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { accessEmail, accessSettings, pagePrincipal } from "./access";
+import { accessEmail, accessSettings, pagePrincipal, signedInUntil } from "./access";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "./models";
 import {
   controlNameForOwner,
@@ -18,7 +18,7 @@ import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
 import { parseAddedConnector } from "./connector-policy";
 import { readAskingCall } from "./approvals";
-import { fileAnswer, ifChanged, noSuchPart, partOf } from "./downloads";
+import { fileAnswer, noSuchPart, partOf } from "./downloads";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
@@ -48,6 +48,7 @@ import {
 } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess, Sharing } from "./sharing";
+import { isDraftKey, parseDraft } from "./drafts";
 import { parsePushDevice } from "./web-push";
 import { webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
@@ -465,6 +466,25 @@ async function answerApi(
         return json(result);
       }
     }
+    const draftKey = parts[0] === "drafts" && parts.length === 2 ? parts[1] : undefined;
+    if (draftKey !== undefined && isDraftKey(draftKey)) {
+      if (request.method === "GET") {
+        const kept = await control.draft(draftKey);
+        return new Response(`{"message":${kept?.message ?? "[]"},"at":${kept?.at ?? 0}}`, {
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
+      const body = request.method === "POST" ? await readJsonObject(request) : undefined;
+      const draft = body === undefined ? undefined : parseDraft(body);
+      if (draft === undefined) {
+        return json({ error: "not a draft" }, 400);
+      }
+      await control.keepDraft(draftKey, {
+        message: JSON.stringify(draft.message),
+        at: draft.at,
+      });
+      return json({ ok: true });
+    }
     if (parts[0] === "push") {
       if (request.method === "GET" && parts.length === 1) {
         const endpoint = url.searchParams.get("endpoint");
@@ -479,7 +499,11 @@ async function answerApi(
         if (device === undefined) {
           return json({ error: "not a browser's push subscription" }, 400);
         }
-        const told = await control.addPushDevice(device);
+        const told = await control.addPushDevice(
+          device,
+          signedInUntil(request),
+          body["isQuiet"] !== true,
+        );
         return told.kind === "delivered"
           ? json({ ok: true })
           : json({ error: `The first notification could not be sent: ${told.why}` }, 502);
@@ -586,9 +610,7 @@ async function answerApi(
         if (object === null) {
           return json({ error: "file missing from storage" }, 404);
         }
-        return part === undefined
-          ? await ifChanged(request, fileAnswer(object.body, meta))
-          : fileAnswer(object.body, meta, part);
+        return fileAnswer(object.body, meta, part);
       }
       if (request.method === "DELETE" && parts.length === 2 && fileId !== undefined) {
         const removed = await control.deleteFile(owner, fileId);
@@ -847,6 +869,9 @@ async function answerApi(
           undefined,
           first,
         );
+        if (body["sendsDraft"] === true) {
+          await control.dropDraft("new");
+        }
         return json({ ...record, operationId }, created ? 201 : 200);
       }
       const id = parts[1];
@@ -972,7 +997,7 @@ async function answerApi(
           return json(await agent.timelinePage(Number(raw)));
         }
         if (parts[4] === "images" && /^\d+$/.test(parts[5] ?? "")) {
-          return await ifChanged(request, await agent.entryImage(Number(raw), Number(parts[5])));
+          return await agent.entryImage(Number(raw), Number(parts[5]));
         }
         const entry = await agent.timelineEntry(Number(raw));
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
@@ -1025,7 +1050,11 @@ async function answerApi(
             id,
           );
         }
-        return json(await agent.deliver(envelope));
+        const receipt = await agent.deliver(envelope);
+        if (body["sendsDraft"] === true) {
+          await control.dropDraft(id);
+        }
+        return json(receipt);
       }
       const opId = parts[3];
       if (request.method === "GET" && action === "wait" && opId !== undefined) {
@@ -1267,8 +1296,9 @@ function isTimeout(error: unknown): boolean {
   return /timeout|aborted/i.test(formatError(error));
 }
 
+/** An answer no browser or cache may keep: what agents and their owners said is in most of them. */
 function json(value: unknown, status = 200): Response {
-  return Response.json(value, { status });
+  return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
 
 async function handleRunnerConnect(

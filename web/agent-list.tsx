@@ -11,6 +11,7 @@ import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
+import { markOf } from "./device.ts";
 import { go, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, NewIcon, SearchIcon, SendIcon } from "./icons.tsx";
@@ -326,7 +327,7 @@ function Behind({ agent }: { agent: AgentRow }) {
 
 /** Whether a group is folded, as last left on this device. */
 function useFold(id: string): [boolean, (folded: boolean) => void] {
-  const key = `folded:${id}`;
+  const key = `folded/${markOf(id)}`;
   const [folded, setFolded] = useState(() => {
     const kept = localStorage.getItem(key);
     return kept === null ? FOLDED.has(id) : kept === "true";
@@ -444,7 +445,7 @@ function Started({
   selected: string | undefined;
   refresh: () => Promise<void>;
 }) {
-  const key = `started:${node.agent.id}`;
+  const key = `started/${markOf(node.agent.id)}`;
   const [isOpen, setOpen] = useState(() => localStorage.getItem(key) === "open");
   const below = node.children.flatMap(familyOf);
   const shows = isOpen || below.some((agent) => agent.id === selected);

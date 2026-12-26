@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { MessageChip } from "./draft.ts";
+import { markOf } from "./device.ts";
 import { back, go } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { MessageBox } from "./message-box.tsx";
@@ -11,7 +12,8 @@ import type { Choice } from "./model-picker.tsx";
 import { RepositoryPicker } from "./repository-picker.tsx";
 
 const LAST = "last-choice";
-const LAST_REPOSITORY = "last-repository";
+/** Where the device keeps which repository was picked last, without its name. */
+const lastMark = (repo: string) => `last-repository/${markOf(repo)}`;
 
 /** What was picked here last, while it is still offered. */
 function lastChoice({ default: usual, models }: Models): Choice {
@@ -45,7 +47,7 @@ export function NewAgent({
 }) {
   const [picked, setPicked] = useState<Choice>();
   const [repositories, setRepositories] = useState<Array<string>>();
-  const [lastRepo, setLastRepo] = useState(() => localStorage.getItem(LAST_REPOSITORY));
+  const [picksRepo, setPicksRepo] = useState<string | null>();
   useEffect(() => {
     api.repositories().then(
       (found) => setRepositories(found.map((one) => one.repo)),
@@ -53,7 +55,10 @@ export function NewAgent({
     );
   }, []);
   const actions = useRef<ComposerActions<MessageChip>>(null);
-  const repo = lastRepo !== null && repositories?.includes(lastRepo) === false ? null : lastRepo;
+  const repo =
+    picksRepo === undefined
+      ? (repositories?.find((one) => localStorage.getItem(lastMark(one)) !== null) ?? null)
+      : picksRepo;
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   return (
     <section className="chat" aria-label="New agent">
@@ -96,6 +101,7 @@ export function NewAgent({
             task: text,
             files,
             requestId: key,
+            sendsDraft: true,
             ...choice,
             ...(repo !== null && { repo }),
           });
@@ -108,11 +114,12 @@ export function NewAgent({
               repositories={repositories}
               value={repo}
               onChange={(next) => {
-                setLastRepo(next);
-                if (next === null) {
-                  localStorage.removeItem(LAST_REPOSITORY);
-                } else {
-                  localStorage.setItem(LAST_REPOSITORY, next);
+                setPicksRepo(next);
+                for (const one of repositories ?? []) {
+                  localStorage.removeItem(lastMark(one));
+                }
+                if (next !== null) {
+                  localStorage.setItem(lastMark(next), "");
                 }
               }}
             />
