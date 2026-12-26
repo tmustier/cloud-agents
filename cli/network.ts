@@ -1,10 +1,12 @@
 import { lookup } from "node:dns/promises";
 import { request as http } from "node:http";
 import { request as https } from "node:https";
-import { BlockList, isIP } from "node:net";
+import { once } from "node:events";
+import { BlockList, connect, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { NetworkStream } from "../src/network.ts";
-import type { NetworkRequest, NetworkMessage } from "../src/runner-protocol.ts";
+import { connectDestination } from "../src/runner-protocol.ts";
+import type { NetworkRequest, NetworkMessage, NetworkConnect } from "../src/runner-protocol.ts";
 import type { IncomingMessage } from "node:http";
 
 const special = new BlockList();
@@ -69,16 +71,30 @@ function hopByHop(name: string): boolean {
   );
 }
 
+async function publicDestination(host: string): Promise<string | undefined> {
+  const addresses = await lookup(host, { all: true, order: "ipv4first" });
+  return addresses.every(({ address }) => publicAddress(address))
+    ? addresses[0]?.address
+    : undefined;
+}
+
+// agent-default (not a user rule): 2026-12-26 — bound a stalled upstream socket, not the duration of a transfer.
+const IDLE_MS = 90_000;
+
 export class SharedNetwork {
   readonly #requests = new Map<string, { stream: NetworkStream; abort: AbortController }>();
 
   control(ws: WebSocket, message: NetworkMessage): void {
     const { id } = message;
-    if (message.type === "request" && !this.#requests.has(id)) {
+    if ((message.type === "request" || message.type === "connect") && !this.#requests.has(id)) {
       const stream = new NetworkStream(ws, id, () => this.#close(id));
       const abort = new AbortController();
       this.#requests.set(id, { stream, abort });
-      void this.#fetch(message, stream, abort.signal)
+      const task =
+        message.type === "connect"
+          ? this.#connect(message, stream, abort.signal)
+          : this.#fetch(message, stream, abort.signal);
+      void task
         .catch(() => {
           if (!abort.signal.aborted && ws.readyState === WebSocket.OPEN) {
             stream.send({ type: "failed", id });
@@ -113,6 +129,50 @@ export class SharedNetwork {
     }
   }
 
+  async #connect(
+    message: NetworkConnect,
+    stream: NetworkStream,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { id, authority } = message;
+    const destination = connectDestination(authority);
+    if (!destination || (destination.port !== 443 && destination.port !== 80)) {
+      stream.send({ type: "denied", id });
+      return;
+    }
+    const address = await publicDestination(destination.host.replaceAll(/^\[|\]$/g, ""));
+    if (!address) {
+      stream.send({ type: "denied", id });
+      return;
+    }
+    signal.throwIfAborted();
+    const socket = connect({ host: address, port: destination.port, signal });
+    socket.setTimeout(IDLE_MS, () => socket.destroy(new Error("Upstream idle")));
+    await once(socket, "connect");
+    stream.send({ type: "response", id, status: 200, headers: [] });
+    void stream.body
+      .pipeTo(
+        new WritableStream<Uint8Array>({
+          async write(chunk: Uint8Array) {
+            if (!socket.write(chunk)) {
+              await once(socket, "drain", { signal });
+            }
+          },
+          close() {
+            socket.end();
+          },
+        }),
+      )
+      .catch(() => socket.destroy());
+    for await (const chunk of socket) {
+      if (!Buffer.isBuffer(chunk)) {
+        throw new Error("Unexpected TCP data");
+      }
+      await stream.write(chunk);
+    }
+    stream.end();
+  }
+
   async #fetch(message: NetworkRequest, stream: NetworkStream, signal: AbortSignal): Promise<void> {
     const { id, method } = message;
     const url = new URL(message.url);
@@ -126,9 +186,8 @@ export class SharedNetwork {
       return;
     }
     const host = url.hostname.replaceAll(/^\[|\]$/g, "");
-    const addresses = await lookup(host, { all: true, order: "ipv4first" });
-    const address = addresses[0]?.address;
-    if (address === undefined || addresses.some((item) => !publicAddress(item.address))) {
+    const address = await publicDestination(host);
+    if (!address) {
       stream.send({ type: "denied", id });
       return;
     }
@@ -152,8 +211,7 @@ export class SharedNetwork {
       agent: false,
       signal,
     });
-    // agent-default (not a user rule): 2026-12-26 — bound a stalled upstream socket, not the duration of a transfer.
-    request.setTimeout(90_000, () => request.destroy(new Error("Upstream idle")));
+    request.setTimeout(IDLE_MS, () => request.destroy(new Error("Upstream idle")));
     const response = new Promise<IncomingMessage>((resolve, reject) => {
       request.once("response", resolve);
       request.on("error", reject);

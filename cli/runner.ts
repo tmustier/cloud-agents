@@ -74,7 +74,7 @@ export async function runOutboundRunner(options: StartRunnerOptions): Promise<vo
   const piEnvBin = resolveLocalPiEnvBinary();
   const capabilities = detectCapabilities();
   if (options.shareNetwork) {
-    capabilities.push("network");
+    capabilities.push("network", "connect");
   }
   const wsUrl = toWebSocketUrl(options.workerUrl, options.runnerId);
   let stopping = false;

@@ -3,6 +3,7 @@ import { publicAddress, SharedNetwork } from "../cli/network.ts";
 import { NetworkStream } from "../src/network.ts";
 import { RunnerNetwork } from "../src/runner-network.ts";
 import {
+  connectDestination,
   networkRoute,
   parseRunnerControlMessage,
   decodeRunnerDataFrame,
@@ -12,6 +13,55 @@ function socket(send: (data: string | Uint8Array) => void): WebSocket {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the sending side of the socket is exercised.
   return { send, readyState: WebSocket.OPEN } as WebSocket;
 }
+
+describe("runner CONNECT", () => {
+  it("canonicalizes a single authority and rejects URL and header syntax", () => {
+    expect(connectDestination("EXAMPLE.com:443")).toEqual({ host: "example.com", port: 443 });
+    expect(connectDestination("0x7f000001:80")).toEqual({ host: "127.0.0.1", port: 80 });
+    expect(connectDestination("[::1]:443")).toEqual({ host: "[::1]", port: 443 });
+    for (const authority of [
+      "",
+      "a:0",
+      "a:65536",
+      "a:b",
+      "https://a:443",
+      "a@b:443",
+      "a/b:443",
+      "a:443?x",
+      "a:443\r\nHost: b",
+      "a%2fb:443",
+    ]) {
+      expect(connectDestination(authority), authority).toBeUndefined();
+    }
+  });
+  it("refuses private literals, private DNS answers and unsupported ports on the sharing machine", async () => {
+    const runner = new SharedNetwork();
+    for (const authority of [
+      "192.168.0.1:80",
+      "127.0.0.1:8799",
+      "localhost:443",
+      "[::ffff:127.0.0.1]:443",
+      "1.1.1.1:22",
+    ]) {
+      const msg = parseRunnerControlMessage(
+        JSON.stringify({ type: "connect", id: "net:connect", authority }),
+      );
+      if (msg?.type !== "connect") {
+        throw new Error("Missing CONNECT");
+      }
+      const { promise, resolve } = Promise.withResolvers<string>();
+      runner.control(
+        socket((data) => resolve(String(data))),
+        msg,
+      );
+      expect(parseRunnerControlMessage(await promise), authority).toEqual({
+        type: "denied",
+        id: msg.id,
+      });
+      runner.disconnect();
+    }
+  });
+});
 
 describe("runner HTTP relay", () => {
   it("separates a required runner from best effort and off", () => {

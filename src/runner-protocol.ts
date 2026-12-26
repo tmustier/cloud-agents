@@ -12,9 +12,11 @@ export type NetworkRequest = {
   method: string;
   headers: Fields;
 };
+export type NetworkConnect = { type: "connect"; id: string; authority: string };
 export type NetworkResponse = { type: "response"; id: string; status: number; headers: Fields };
 export type NetworkMessage =
   | NetworkRequest
+  | NetworkConnect
   | NetworkResponse
   | { type: "credit" | "cancel" | "denied" | "failed"; id: string };
 
@@ -38,6 +40,9 @@ function networkMessage(value: JsonObject): NetworkMessage | undefined {
   if (type === "cancel" || type === "failed" || type === "credit" || type === "denied") {
     return { type, id };
   }
+  if (type === "connect" && typeof value["authority"] === "string") {
+    return { type, id, authority: value["authority"] };
+  }
   if (!fields(headers)) {
     return undefined;
   }
@@ -54,6 +59,23 @@ function networkMessage(value: JsonObject): NetworkMessage | undefined {
     return { type, id, status, headers };
   }
   return undefined;
+}
+
+export function connectDestination(authority: string) {
+  const match = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+):([0-9]{1,5})$/iu.exec(authority);
+  if (match === null) {
+    return undefined;
+  }
+  try {
+    const url = new URL(`https://${authority}`);
+    const port = Number(match[2]);
+    if (!port || !url.hostname || url.hostname.replaceAll(".", "") === "") {
+      return undefined;
+    }
+    return { host: url.hostname, port };
+  } catch {
+    return undefined;
+  }
 }
 
 export type NetworkRoute = "off" | "on" | `runner:${string}`;
