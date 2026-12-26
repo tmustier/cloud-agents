@@ -240,6 +240,15 @@ describe("the conversation, for the CLI", () => {
       arguments: { title: "Run it" },
     });
     // As agy 1.6.4 sent them.
+    const command = step({
+      title: "uname -sr",
+      kind: "execute",
+      input: { CommandLine: "uname -sr", WaitMsBeforeAsync: 5000, toolSummary: "Run uname" },
+    });
+    expect(shownStep(command)).toEqual({
+      name: "bash",
+      arguments: { command: "uname -sr", doing: "Run uname" },
+    });
     const edit = step({
       title: "File note.txt",
       kind: "edit",

@@ -54,6 +54,7 @@ import type { AgentAccess } from "./sharing";
 import { isDraftKey, parseDraft } from "./drafts";
 import type { SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
+import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
 import { webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
@@ -1539,7 +1540,7 @@ async function dispatchSlackMessage(
       .map(({ agent: a, depth }) => {
         const indent = "  ".repeat(depth);
         const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
-        return `${indent}• \`${a.id.slice(0, 8)}\` [${a.status}${a.sandbox ? " sandbox" : ""}${cost}] *${slackEscape(a.name)}*`;
+        return `${indent}• *${slackEscape(a.name)}* \`${a.id.slice(0, 8)}\`${cost}\n${indent}  ${slackEscape(moveLine(moveOf(a)))}`;
       });
     await reply(lines.length > 0 ? lines.join("\n") : "No cloud agents yet.");
     return;
@@ -1572,9 +1573,11 @@ async function dispatchSlackMessage(
       await reply("No agent is bound to this thread yet.");
       return;
     }
-    const status = await exports.Agent.getByName(boundAgentId).status();
+    const bound = await control.agent(owner, boundAgentId);
     await reply(
-      `Agent \`${boundAgentId}\` (*${slackEscape(status.name ?? boundAgentId)}*): busy=${status.busy}, sandbox=${status.sandbox}, cost=$${status.usage.cost.toFixed(4)}`,
+      bound === undefined
+        ? "This thread's agent is gone."
+        : `*${slackEscape(bound.name)}*\n${slackEscape(moveLine(moveOf(bound)))}`,
     );
     return;
   }

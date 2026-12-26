@@ -8,6 +8,9 @@ import {
 	type TimelinePart,
 } from "./timeline.ts";
 
+/** All that an agent says when it was woken and has nothing to tell (`NO_REPLY` in the Worker). It shows as no answer. */
+const NO_REPLY = "NO_REPLY";
+
 type Result = Extract<TimelinePart, { type: "tool_result" }>;
 
 /** How Pi ends the result of a tool that was running when its agent was stopped. */
@@ -311,7 +314,11 @@ function wakes(row: Row): boolean {
 function folded(rows: readonly Row[]): (Shown | Turn)[] {
 	const [first] = rows;
 	const from = first !== undefined && wakes(first) ? 1 : 0;
-	const last = rows.findLastIndex((row) => row.kind === "answer");
+	const answer = rows.findLastIndex((row) => row.kind === "answer");
+	const end = rows.at(-1);
+	// It did its work and said nothing.
+	const isQuiet = from === 1 && first?.kind !== "message" && answer === -1 && (end?.kind === "call" || end?.kind === "thought");
+	const last = isQuiet ? rows.length : answer;
 	const said = rows[last];
 	let to = last;
 	while (to > from && rows[to - 1]?.kind === "answer") to--;
@@ -475,8 +482,11 @@ function senderOf(text: string): string | undefined {
 }
 
 function spokenRow(key: string, part: TimelinePart, writing: boolean): Row | undefined {
-	if (part.type === "text")
-		return part.text.trim() === "" ? undefined : { kind: "answer", key, text: part.text, writing };
+	if (part.type === "text") {
+		const text = part.text.trim();
+		const isNothing = text === "" || text === NO_REPLY || (writing && NO_REPLY.startsWith(text));
+		return isNothing ? undefined : { kind: "answer", key, text: part.text, writing };
+	}
 	if (part.type === "thinking") {
 		return part.text.trim() === "" ? undefined : { kind: "thought", key, text: part.text, writing };
 	}

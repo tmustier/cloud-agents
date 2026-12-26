@@ -64,12 +64,17 @@ import {
   LUNA,
   Judging,
   MAX_JUDGED,
+  NO_REPLY,
   outcomeAlert,
+  quietOutcome,
+  withOpenQuestion,
   stepOf,
   tellAt,
   textOf as answerText,
 } from "./outcome";
-import type { Asked, Ended, Outcome, RunEnd } from "./outcome";
+import type { Asked, Ended, OpenQuestion, Outcome, RunEnd } from "./outcome";
+import { withDoing } from "./doing";
+import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
 import { Portals } from "./portal-server";
@@ -290,7 +295,11 @@ Failing Workers: to be woken when one of your owner's Cloudflare Workers fails, 
 
 Later and repeated work: use the schedule tool and end your turn, instead of sleeping or looping in bash. For anything code can check, such as a site, a feed or a number, give the schedule a script: it runs without waking you, and only what it prints does.
 
-Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own: the whole result, any question and every link your owner needs, also those you gave earlier.
+Going ahead: on anything that can be undone, act on your own recommendation instead of asking, and say in your last message what you chose for your owner, so that they can overturn it. What waits for their yes: spending money, anything another person will see, production of other products than the one you work on, anything that can't be undone, and a change of goal.
+
+Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. In this order: the result, in a sentence; what you need from them, if anything; what you chose for them; what you checked and what you didn't; then the rest, kept short, as they often read it on a phone. Put a question in one line that a "yes" can only answer one way, with your recommendation and what each answer sets off. Number several. If another agent started you, that agent is the one to ask.
+
+Nothing to say: when GitHub, a schedule, a Worker or another agent wakes you and there is nothing your owner needs to know or do, end your turn with ${NO_REPLY} and not a word more. They see that you were woken, and are not called back to a conversation without news. A question you asked before stays open for them.
 
 Reaching your owner: they see what you write here only when they open this conversation. For a reminder, something urgent, or a decision you cannot go on without, use alert_owner too.
 
@@ -550,7 +559,7 @@ export class Agent extends DurableObject<Env> {
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
-        const codingTools = readImagesSafely(createCodingTools());
+        const codingTools = withDoing(readImagesSafely(createCodingTools()));
         const steps: StepSource = {
           bridge: (epoch) => this.#antigravity.known(epoch),
           stopTurn: () => this.#antigravity.stopTurn(),
@@ -1057,7 +1066,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, task) without waking other agents. Archived agents are left out. Your own id is marked.",
+          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out. Your own id is marked.",
         parameters: { type: "object", properties: {} },
         replay: "safe",
         execute: async () => {
@@ -1074,7 +1083,7 @@ export class Agent extends DurableObject<Env> {
                 a.schedules === undefined ? "" : ` schedules:${a.schedules.length}`,
                 a.watches === undefined ? "" : ` watches:${a.watches.length}`,
               ].join("");
-              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  task: ${a.task.slice(0, 300)}`;
+              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${a.task.slice(0, 300)}`;
             })
             .join("\n");
           return { output: [{ type: "text", text: text || "No agents." }] };
@@ -2262,7 +2271,13 @@ export class Agent extends DurableObject<Env> {
       this.#recordPendingReply(receipt.operationId, envelope.replyTo);
     }
     if (receipt.accepted) {
-      this.#runAsked(envelope.text, envelope.source !== "agent");
+      const isUser = envelope.source === "user";
+      const record = await this.ctx.storage.get<AgentRecord>("record");
+      this.#runAsked(
+        envelope.text,
+        isUser || (envelope.source !== "agent" && record?.parentId === undefined),
+        isUser,
+      );
       if (envelope.source === "user") {
         this.#noteAsked(envelope.owner);
       }
@@ -2539,7 +2554,7 @@ export class Agent extends DurableObject<Env> {
       env: () => this.#executionEnv(),
       withImageData: (entry) => withImageData(entry, new SqlImageStore(this.ctx.storage)),
       onMessage: (text) => {
-        this.#runAsked(text, true);
+        this.#runAsked(text, true, true);
         this.ctx.waitUntil(this.#nameFromMessage(text));
         this.sync.trigger();
       },
@@ -2984,15 +2999,23 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  /** Notes that a run has work to do, and for whom; what the last one came to no longer counts. */
-  #runAsked(text: string, owed: boolean): void {
+  /**
+   * Notes that a run has work to do, and for whom. What the last one came to is over once a person wrote; until then its
+   * question stays open.
+   */
+  #runAsked(text: string, owed: boolean, byPerson: boolean): void {
     const { kv } = this.ctx.storage;
-    const before = kv.get<Asked>("asked");
+    const asked = kv.get<Asked>("asked");
+    const before = byPerson ? undefined : (kv.get<Outcome>("outcome") ?? asked?.before);
     kv.put<Asked>("asked", {
       text: text.slice(0, MAX_JUDGED),
       at: Date.now(),
-      owed: owed || before?.owed === true,
+      owed: owed || asked?.owed === true,
+      ...(before !== undefined && { before }),
     });
+    if (byPerson) {
+      kv.delete("question");
+    }
     kv.delete("outcome");
     kv.delete("archiveOnceDone");
   }
@@ -3172,9 +3195,17 @@ export class Agent extends DurableObject<Env> {
       return;
     }
     const { answer } = await this.#lastSaid();
+    if (answer?.text === NO_REPLY) {
+      const quiet = quietOutcome(ended, asked.before);
+      kv.put<Outcome>("outcome", { ...quiet, owed: asked.before?.owed === true });
+      kv.delete("asked");
+      await this.#report(record);
+      return;
+    }
+    const open = kv.get<OpenQuestion>("question");
     const small = answer === undefined ? undefined : judgeModelFor(answer.message);
     const model = small === undefined ? undefined : this.#models.getModel(small.provider, small.id);
-    const { title, ...verdict } = await judge(
+    const { title, isStillOpen, ...verdict } = await judge(
       model === undefined
         ? undefined
         : async (context) => {
@@ -3186,14 +3217,26 @@ export class Agent extends DurableObject<Env> {
             await this.#bookUsage(model, message.usage);
             return message;
           },
-      { task: record.task, asked: asked.text, answer: answer?.text ?? "" },
+      { task: record.task, asked: asked.text, answer: answer?.text ?? "", open },
     );
     const { busy } = await this.#state();
     const now = kv.get<Asked>("asked");
     if (busy || now?.at !== asked.at || now.ended?.through !== ended.through) {
       return;
     }
+    const isAsking = verdict.needsAnswer && verdict.unsure !== true;
+    if (isAsking) {
+      const { line, replies } = verdict;
+      kv.put<OpenQuestion>("question", { ...(line !== undefined && { line }), replies });
+    } else if (isStillOpen === false) {
+      kv.delete("question");
+    }
     this.#keepOutcome({ ...verdict, ...ended }, asked, record, false);
+    const kept = kv.get<Outcome>("outcome");
+    if (kept !== undefined) {
+      // Only now: the owner was told of this question when it was asked.
+      kv.put<Outcome>("outcome", withOpenQuestion(kept, isStillOpen === false ? undefined : open));
+    }
     const named = await this.ctx.storage.get<AgentRecord>("record");
     if (title !== undefined && named !== undefined && named.name === automaticName(named.task)) {
       await this.rename(title);
@@ -3235,6 +3278,9 @@ export class Agent extends DurableObject<Env> {
       );
       return JUDGE_MS;
     }
+    if (end === "aborted") {
+      kv.delete("question");
+    }
     if (end === "failed") {
       const outcome = { ...ended, needsAnswer: false, replies: [] };
       this.#keepOutcome(outcome, asked, record, true);
@@ -3259,7 +3305,7 @@ export class Agent extends DurableObject<Env> {
     const { answer, settledBy } = await this.#lastSaid();
     const text =
       failure === undefined
-        ? outcomeAlert(outcome.line, answer?.text ?? "")
+        ? outcomeAlert(outcome.line, answer?.text.replace(NO_REPLY, "") ?? "")
         : outcomeAlert("It stopped before it was done", whyFailed(failure));
     const isDone =
       (await this.#toldElsewhere({
@@ -3344,6 +3390,9 @@ export class Agent extends DurableObject<Env> {
         report.activity = outcome.line;
       }
       report.needsAnswer = outcome.needsAnswer;
+      if (outcome.quietSince !== undefined) {
+        report.quietSince = outcome.quietSince;
+      }
     }
     if (failure !== undefined) {
       report.activity = whyFailed(failure);
@@ -3380,7 +3429,7 @@ export class Agent extends DurableObject<Env> {
       this.callChain.trigger();
     }
     if (busy && this.ctx.storage.kv.get("asked") === undefined) {
-      this.#runAsked("", record.parentId === undefined);
+      this.#runAsked("", record.parentId === undefined, false);
     }
     const pendingOps = new Set((await this.harness.pending()).map((op) => op.operationId));
     const ended = !busy && pendingOps.size === 0;

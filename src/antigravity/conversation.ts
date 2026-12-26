@@ -272,7 +272,8 @@ function firstText(input: JsonObject, names: ReadonlyArray<string>): string | un
 export function shownStep(step: ToolEvent): ShownCall {
   const command = firstText(step.input, COMMANDS);
   if (step.kind === "execute" && command !== undefined) {
-    return { name: "bash", arguments: { command } };
+    const doing = firstText(step.input, ["toolSummary"]);
+    return { name: "bash", arguments: { command, ...(doing !== undefined && { doing }) } };
   }
   const path = firstText(step.input, PATHS);
   if (step.kind === "read" && path !== undefined) {

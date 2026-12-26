@@ -249,6 +249,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(waits, "assistant", "to twice@example.com");
   });
 
+  const agent = async (id: string) => (await rows("/agents")).find((row) => row["id"] === id);
+
   it("wakes an agent when its schedule is due", { timeout: 150_000 }, async () => {
     const id = await start('/schedule {"action":"add","in_minutes":1,"message":"Time for tea"}');
     await says(id, "assistant", "It returned: It is");
@@ -260,6 +262,50 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     await says(id, "assistant", "Time for tea");
   });
+
+  it(
+    "keeps a question open while an agent is woken without news",
+    { timeout: 200_000 },
+    async () => {
+      const id = await start('/schedule {"action":"add","in_minutes":1,"message":"/quiet"}');
+      await says(id, "assistant", "It returned: It is");
+      await worker.api("POST", `/agents/${id}/messages`, { text: "Shall I merge it?" });
+      const question = {
+        status: "idle",
+        needsYou: "question",
+        activity: "You said: Shall I merge it?",
+        replies: ["Yes", "No"],
+      };
+      await vi.waitFor(async () => expect(await agent(id)).toMatchObject(question), WAIT);
+      const asked = Number((await agent(id))?.["saidThrough"]);
+      await worker.api("POST", `/agents/${id}/seen`, { through: asked });
+      expect((await agent(id))?.["unread"]).toBeUndefined();
+
+      await vi.waitFor(async () => expect((await agent(id))?.["saidThrough"]).not.toBe(asked), {
+        // agent-default (not a user rule): 2026-12-27
+        timeout: 100_000,
+        interval: 200,
+      });
+      await vi.waitFor(async () => expect(await agent(id)).toMatchObject(question), WAIT);
+      const after = await agent(id);
+      expect(Number(after?.["saidThrough"])).toBeGreaterThan(asked);
+      expect(after?.["unread"]).toBeUndefined();
+
+      const { page, shows, during } = await openPage(`/a/${id}`);
+      await during(async () => {
+        await shows("Needs you · You said: Shall I merge it?");
+        const { value } = await page.run("document.querySelector('.rows').innerText");
+        expect(value).not.toContain("NO_REPLY");
+      });
+
+      await worker.api("POST", `/agents/${id}/messages`, { text: "Yes" });
+      await says(id, "assistant", "You said: Yes");
+      await vi.waitFor(
+        async () => expect((await agent(id))?.["activity"]).toBe("You said: Yes"),
+        WAIT,
+      );
+    },
+  );
 
   it("starts an agent and waits for its answer, and archives both", async () => {
     const id = await start('/agent_start {"task":"Say cheese","wait":true}');

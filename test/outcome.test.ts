@@ -11,10 +11,12 @@ import {
   judgeModelFor,
   Judging,
   outcomeAlert,
+  quietOutcome,
   parseVerdict,
   SMALL_MODELS,
   stepOf,
   tellAt,
+  withOpenQuestion,
 } from "../src/outcome.ts";
 import type { Outcome } from "../src/outcome.ts";
 import { modelProviders } from "../src/models.ts";
@@ -312,4 +314,55 @@ it("says why a run failed in words", () => {
 
 it("knows a name nobody chose", () => {
   expect(automaticName("x".repeat(99))).toBe("x".repeat(60));
+});
+
+describe("a question that waits", () => {
+  const ended = { at: 5, through: 9 };
+  const asked: Outcome = {
+    at: 1,
+    through: 4,
+    owed: true,
+    needsAnswer: true,
+    line: "Asks whether to merge",
+    replies: ["Yes", "No"],
+  };
+  const news: Outcome = { ...ended, owed: true, needsAnswer: false, line: "Green", replies: [] };
+
+  it("stays when a later run asks nothing, and gives way to a new one", () => {
+    expect(withOpenQuestion(news, asked)).toMatchObject({
+      through: 9,
+      needsAnswer: true,
+      line: "Asks whether to merge",
+      replies: ["Yes", "No"],
+    });
+    const another = { ...news, needsAnswer: true, line: "Asks for a token" };
+    expect(withOpenQuestion(another, asked)).toEqual(another);
+    expect(withOpenQuestion(news, undefined)).toEqual(news);
+  });
+
+  it("is put to the judge, who may say that it is settled", async () => {
+    let text = "";
+    const verdict = await judge(
+      async ({ messages }) => {
+        text = JSON.stringify(messages);
+        return said('{"needsAnswer":false,"replies":[],"status":"Merged","stillOpen":false}');
+      },
+      { ...EXCHANGE, open: asked },
+    );
+    expect(text).toContain("Asks whether to merge");
+    expect(verdict.isStillOpen).toBe(false);
+  });
+
+  it("is all there is after a run that had nothing to say, which is news to nobody", () => {
+    const quiet = quietOutcome(ended, asked);
+    expect(quiet).toMatchObject({ through: 9, quietSince: 4, needsAnswer: true });
+    expect(quietOutcome({ at: 7, through: 12 }, { ...quiet, owed: true }).quietSince).toBe(4);
+    expect(quietOutcome(ended, undefined)).toEqual({ ...ended, needsAnswer: false, replies: [] });
+  });
+});
+
+it("shows what a command is for rather than the command", () => {
+  expect(stepOf("bash", { command: "sleep 600; tail x", doing: "Waiting for the tests" })).toBe(
+    "Waiting for the tests",
+  );
 });

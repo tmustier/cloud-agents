@@ -1,0 +1,64 @@
+import type { AgentRow } from "./agent-row.ts";
+import { awaitedBy } from "./awaited.ts";
+import { moment, scheduleLabel } from "./schedule-label.ts";
+import { watchLabel } from "./watch-label.ts";
+
+/**
+ * Whose move it is: its owner's, the agent's own, that of something it waits for, or nobody's. `standing` agents keep
+ * watch or run on a schedule without an end; `held` ones wait for their model's provider.
+ */
+export type Move = {
+	readonly state: "needsYou" | "failed" | "working" | "held" | "waiting" | "standing" | "stopped" | "done";
+	/** The state in the words every place uses for it. */
+	readonly words: string;
+	/** What is asked, done, waited for or came of it. */
+	readonly about?: string | undefined;
+};
+
+type Moving = Pick<
+	AgentRow,
+	"status" | "activity" | "needsYou" | "pendingApprovals" | "retry" | "watches" | "schedules" | "archivedAt"
+>;
+
+/** What a watch on GitHub waits for: a commit's checks, or whatever comes on an issue or a pull request. */
+export function awaitedNews(url: string): string {
+	const label = watchLabel(url);
+	return `${label.includes("@") ? "the checks of" : "news of"} ${label}`;
+}
+
+export function moveOf(agent: Moving, timeZone?: string): Move {
+	const { status, activity, needsYou, retry, watches = [], schedules = [] } = agent;
+	if (needsYou === "approval" || agent.pendingApprovals > 0) {
+		return { state: "needsYou", words: "Needs you", about: "waits for your approval" };
+	}
+	if (status === "running" || status === "waiting_approval") {
+		return retry === undefined
+			? { state: "working", words: "Working", about: activity }
+			: { state: "held", words: "Held up", about: retry.why };
+	}
+	if (needsYou === "question") return { state: "needsYou", words: "Needs you", about: activity };
+	if (status === "failed") return { state: "failed", words: "Failed", about: activity };
+	if (status === "stopped") return { state: "stopped", words: "Stopped" };
+	if (agent.archivedAt === undefined) {
+		const awaited = awaitedBy(agent);
+		const next = awaited.schedules.toSorted((a, b) => a.nextAt - b.nextAt)[0];
+		const [news] = awaited.watches;
+		if (news !== undefined) return { state: "waiting", words: "Waiting", about: `for ${awaitedNews(news)}` };
+		if (next !== undefined) {
+			return { state: "waiting", words: "Waiting", about: `until ${moment(next.nextAt, "en", timeZone)}` };
+		}
+		const [watch] = watches;
+		const [schedule] = schedules;
+		if (watch !== undefined) return { state: "standing", words: "Standing", about: `watches ${watchLabel(watch)}` };
+		if (schedule !== undefined) {
+			return { state: "standing", words: "Standing", about: scheduleLabel(schedule, "en", timeZone) };
+		}
+	}
+	return { state: "done", words: "Done", about: activity };
+}
+
+/** `move` in one line, such as "Waiting for the checks of weather-app#41". */
+export function moveLine({ state, words, about }: Move): string {
+	if (about === undefined || about === "") return words;
+	return state === "waiting" ? `${words} ${about}` : `${words} · ${about}`;
+}

@@ -29,6 +29,7 @@ export function writeReport(
          status = ?, sandbox = ?, pending_approvals = ?,
          usage_input = ?, usage_output = ?, usage_cost = ?,
          updated_at = MAX(COALESCE(updated_at, 0), ?),
+         seen_through = CASE WHEN seen_through >= ? THEN MAX(seen_through, ?) ELSE seen_through END,
          said_through = ?, owed = ?, needs_answer = ?, replies = ?, retry = ?,
          archived_at = CASE WHEN ? THEN NULL ELSE archived_at END
      WHERE owner = ? AND id = ?`,
@@ -41,6 +42,8 @@ export function writeReport(
     report.usageOutput,
     report.usageCost,
     report.updatedAt,
+    report.quietSince ?? null,
+    report.saidThrough ?? null,
     report.saidThrough ?? null,
     report.owed === true ? 1 : 0,
     report.needsAnswer === true ? 1 : 0,

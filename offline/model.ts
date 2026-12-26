@@ -11,7 +11,8 @@ const WORD_MS = 30;
 /**
  * Stands in for Anthropic's Messages API. A message's lines such as `/bash {"command":"ls"}` are the tools the model
  * calls, one per turn; then it answers with what the last one returned. Without any, it repeats the message. The line
- * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit.
+ * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit. After
+ * `/quiet` it has nothing to say.
  */
 export async function answerModel(request: Request): Promise<Response> {
   const body: unknown = await request.json();
@@ -28,7 +29,7 @@ export async function answerModel(request: Request): Promise<Response> {
   if (refusal !== undefined) {
     return refusal;
   }
-  const turn = observed(body["messages"]) ?? nextTurn(body["messages"]);
+  const turn = observed(body["messages"]) ?? judged(body["messages"]) ?? nextTurn(body["messages"]);
   return new Response(events(String(body["model"]), turn), {
     headers: { "content-type": "text/event-stream" },
   });
@@ -81,6 +82,18 @@ function observed(messages: ReadonlyArray<unknown>): Turn | undefined {
   return { text: isStuck ? "STUCK: it makes the same call again and again" : "OK" };
 }
 
+/** What a model says of an ended run: that an answer with a question mark at its end asks, and that an open one stays open. */
+function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
+  const [asked = ""] = messages.flatMap(blocks).map(textOf);
+  const answer = /<answer>\n([\s\S]*)\n<\/answer>/.exec(asked)?.[1];
+  const needsAnswer = answer?.endsWith("?") === true;
+  if (answer === undefined || (!needsAnswer && !asked.includes("<open_question>"))) {
+    return undefined;
+  }
+  const replies = needsAnswer ? ["Yes", "No"] : [];
+  return { text: JSON.stringify({ status: answer, needsAnswer, replies, stillOpen: true }) };
+}
+
 /** What the model does next in a conversation given as Anthropic's `messages`. */
 export function nextTurn(messages: ReadonlyArray<unknown>): Turn {
   let asked = "";
@@ -104,6 +117,9 @@ export function nextTurn(messages: ReadonlyArray<unknown>): Turn {
   const [, name, input] = calls[called] ?? [];
   if (name !== undefined && input !== undefined) {
     return { text: `I'll use ${name}.`, call: { name, input: parseJsonObject(input) } };
+  }
+  if (/^\/quiet$/m.test(asked)) {
+    return { text: "NO_REPLY" };
   }
   return { text: returned === undefined ? `You said: ${asked}` : `It returned: ${returned}` };
 }
