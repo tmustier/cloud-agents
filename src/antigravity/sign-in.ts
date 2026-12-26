@@ -124,9 +124,13 @@ export function failureIn(said: string): string | undefined {
   if (failed === undefined) {
     return undefined;
   }
-  return failed.includes("timed out")
-    ? "The Antigravity CLI waits five minutes for the code, and they were over. Start again."
-    : failed.replace(/^Error: /, "");
+  if (failed.includes("timed out")) {
+    return "The Antigravity CLI waits five minutes for the code, and they were over. Start again.";
+  }
+  if (failed.includes("invalid_grant")) {
+    return "Google did not take that code. Start again, and paste the code from the new link.";
+  }
+  return failed.replace(/^Error: /, "");
 }
 
 /** The models listed after `OK`, as the CLI printed them. */
