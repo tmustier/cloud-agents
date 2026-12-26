@@ -1,0 +1,118 @@
+import { Button } from "@earendil-works/elanor-react";
+import { useEffect, useRef, useState } from "react";
+import type { AgentChanges } from "../src/changes.ts";
+import { changedCount, changedLines } from "./changes.tsx";
+import { useAction } from "./hooks.ts";
+import { SendIcon } from "./icons.tsx";
+import { Notice } from "./notice.tsx";
+
+const SHIP =
+  "Ship this. If the repository has a file .agents/ship.md, do what it says. Otherwise open a pull request and watch its checks.";
+const REVIEW =
+  "Review all your changes as someone who sees them for the first time. Look for mistakes, missing tests and anything that isn't needed. Fix what you find and tell me what you fixed.";
+
+// agent-default (not a user rule): 2026-12-26 — how long Ship waits for its second press.
+const SURE_MS = 5000;
+
+/** What the person is likely to do next, one press away. Each button but the first sends a message. */
+export function NextSteps({
+  changes,
+  replies,
+  since,
+  busy,
+  shipping,
+  onChanges,
+  send,
+}: {
+  changes: AgentChanges | undefined;
+  replies: ReadonlyArray<string>;
+  /** When the agent last did something, which tells an answered question from the next one. */
+  since: number | undefined;
+  busy: boolean;
+  /** Its pull request is open already. */
+  shipping: boolean;
+  onChanges: () => void;
+  /** The same `key` counts once. */
+  send: (text: string, key: string) => Promise<void>;
+}) {
+  const { pending, problem, run } = useAction();
+  const tried = useRef<{ text: string; key: string }>(undefined);
+  const [answered, setAnswered] = useState<number>();
+  const [sure, setSure] = useState(false);
+  useEffect(() => {
+    if (!sure) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setSure(false), SURE_MS);
+    return () => clearTimeout(timer);
+  }, [sure]);
+
+  const said = async (text: string) => {
+    if (tried.current?.text !== text) {
+      tried.current = { text, key: crypto.randomUUID() };
+    }
+    const { key } = tried.current;
+    if (await run(() => send(text, key))) {
+      tried.current = undefined;
+      setAnswered(since);
+    }
+  };
+  const count = changedCount(changes);
+  const { additions, deletions, inRepository } = changedLines(changes);
+  const offered = busy || (since !== undefined && answered === since) ? [] : replies;
+  const lands = inRepository && !busy;
+  if (count === 0 && offered.length === 0 && problem === undefined) {
+    return null;
+  }
+  return (
+    <div className="next">
+      <Notice problem={problem} />
+      {offered.map((reply) => (
+        <Button
+          key={reply}
+          hierarchy="secondary"
+          iconStart={<SendIcon />}
+          disabled={pending}
+          onClick={() => void said(reply)}
+        >
+          {reply}
+        </Button>
+      ))}
+      {count > 0 && (
+        <Button
+          hierarchy="secondary"
+          aria-label={`Changes: ${count === 1 ? "1 file" : `${count} files`}`}
+          onClick={onChanges}
+        >
+          {additions + deletions === 0 ? (
+            `${count === 1 ? "1 file" : `${count} files`}`
+          ) : (
+            <span className="lines">
+              <span className="added">+{additions}</span>{" "}
+              <span className="removed">−{deletions}</span>
+            </span>
+          )}
+        </Button>
+      )}
+      {lands && !shipping && (
+        <Button
+          hierarchy="secondary"
+          disabled={pending}
+          onClick={() => {
+            setSure(!sure);
+            if (sure) {
+              void said(SHIP);
+            }
+          }}
+        >
+          {sure ? "Press again to ship" : "Ship"}
+        </Button>
+      )}
+      {lands && (
+        <Button hierarchy="secondary" disabled={pending} onClick={() => void said(REVIEW)}>
+          Review
+        </Button>
+      )}
+    </div>
+  );
+}

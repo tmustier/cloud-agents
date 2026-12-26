@@ -243,6 +243,18 @@ export function useTimeline(id: string) {
   return { live: timeline?.live, known, problem, earlier };
 }
 
+/** Tells the Worker that the person sees an agent: when it opens, `news` arrives or the page shows again. */
+export function useSeen(id: string, news: string, onSeen: () => Promise<void>): void {
+  const tell = useCallback(async () => {
+    if (document.visibilityState === "visible") {
+      // The list, read all the time, shows what is wrong; the next news tries again.
+      await api.seen(id).then(onSeen, () => {});
+    }
+  }, [id, onSeen]);
+  useShown(() => void tell());
+  useEffect(() => void tell(), [tell, news]);
+}
+
 /** The models agents can use; undefined until they are read. */
 export function useModels(): Models | undefined {
   const [models, setModels] = useState<Models>();

@@ -1,24 +1,28 @@
 import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { useEffect, useMemo, useState } from "react";
-import { groupsOf, matching } from "../clients/pi-roam/agent-groups.ts";
-import type { GroupKey } from "../clients/pi-roam/agent-groups.ts";
+import { groupsOf, matching, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
+import type { AgentGroup } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { markOf, treeOf } from "../clients/pi-roam/agent-tree.ts";
+import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { go } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { NewIcon } from "./icons.tsx";
+import { ChevronIcon, NewIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 
-const GROUPS: Record<GroupKey, string> = {
+const HEADINGS: Record<AgentGroup["kind"], string> = {
   needsYou: "Needs you",
+  pinned: "Pinned",
   atWork: "Working",
-  today: "Today",
-  yesterday: "Yesterday",
-  thisWeek: "Last 7 days",
+  repository: "No repository",
+  waiting: "Waiting",
   older: "Older",
+  archived: "Archived",
 };
+
+// agent-default (not a user rule): 2026-12-26 — what is over starts folded.
+const FOLDED: ReadonlySet<string> = new Set(["older", "archived"]);
 
 export function ago(at: number, now = Date.now()): string {
   const minutes = Math.floor((now - at) / 60_000);
@@ -42,13 +46,8 @@ export function AgentList({
   selected: string | undefined;
 }) {
   const [search, setSearch] = useState("");
-  const [archive, setArchive] = useState(false);
-  const inUse = useMemo(() => agents?.filter((agent) => agent.archivedAt === undefined), [agents]);
-  const archived = useMemo(
-    () => agents?.filter((agent) => agent.archivedAt !== undefined) ?? [],
-    [agents],
-  );
-  const groups = useGroups(inUse);
+  const groups = useGroups(agents);
+  const names = useMemo(() => repositoryNames(agents ?? []), [agents]);
   const query = search.trim();
   return (
     <section className="list" aria-label="Agents">
@@ -71,32 +70,74 @@ export function AgentList({
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
         {query === "" ? (
           <>
-            {inUse?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
-            {groups.map((group) => (
-              <div key={group.key} className="group">
-                <h2>{GROUPS[group.key]}</h2>
-                <Rows nodes={group.nodes} selected={selected} />
-              </div>
+            {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
+            {groups.map(({ kind, repo, nodes }) => (
+              <Group
+                key={repo ?? kind}
+                id={repo ?? kind}
+                heading={(repo === undefined ? undefined : names.get(repo)) ?? HEADINGS[kind]}
+                title={repo}
+                nodes={nodes}
+                selected={selected}
+              />
             ))}
-            {archived.length > 0 && (
-              <div className="group">
-                <button
-                  type="button"
-                  className="archived"
-                  aria-expanded={archive}
-                  onClick={() => setArchive(!archive)}
-                >
-                  Archived ({archived.length})
-                </button>
-                {archive && <Rows nodes={treeOf(archived)} selected={selected} />}
-              </div>
-            )}
           </>
         ) : (
           <Found agents={matching(agents ?? [], query)} selected={selected} />
         )}
       </div>
     </section>
+  );
+}
+
+/** Whether a group is folded, as last left on this device. */
+function useFold(id: string): [boolean, (folded: boolean) => void] {
+  const key = `folded:${id}`;
+  const [folded, setFolded] = useState(() => {
+    const kept = localStorage.getItem(key);
+    return kept === null ? FOLDED.has(id) : kept === "true";
+  });
+  return [
+    folded,
+    (next) => {
+      setFolded(next);
+      localStorage.setItem(key, String(next));
+    },
+  ];
+}
+
+function Group({
+  id,
+  heading,
+  title,
+  nodes,
+  selected,
+}: {
+  id: string;
+  heading: string;
+  title: string | undefined;
+  nodes: ReadonlyArray<AgentNode>;
+  selected: string | undefined;
+}) {
+  const [folded, setFolded] = useFold(id);
+  const hidesNews = folded && nodes.flatMap(familyOf).some((agent) => agent.unread === true);
+  return (
+    <div className="group">
+      <h2>
+        <button
+          type="button"
+          title={title}
+          aria-expanded={!folded}
+          onClick={() => setFolded(!folded)}
+        >
+          {hidesNews && <span className="unread" role="img" aria-label="unread" />}
+          {heading}
+          {folded && <span className="count">{nodes.length}</span>}
+          <ChevronIcon />
+        </button>
+      </h2>
+      {!folded && <Rows nodes={nodes} selected={selected} />}
+    </div>
   );
 }
 
@@ -138,8 +179,7 @@ function Rows({
               }
             }}
           >
-            <span className="name">{node.agent.name}</span>
-            <Status node={node} />
+            <Row agent={node.agent} />
           </a>
           {node.children.length > 0 && <Rows nodes={node.children} selected={selected} />}
         </li>
@@ -148,28 +188,52 @@ function Rows({
   );
 }
 
-function Status({ node }: { node: AgentNode }) {
-  const mark = markOf(node, false);
-  switch (mark.kind) {
-    case "running":
-      return <span className="working" role="img" aria-label="working" />;
-    case "approval":
-      return <span className="attention">waiting for approval</span>;
-    case "failed":
-      return <span className="failed">failed</span>;
-    case "watching":
-      return (
-        <span className="watching" role="img" aria-label="watching for news">
-          <VisibilityIcon />
+function Row({ agent }: { agent: AgentRow }) {
+  const line = lineOf(agent);
+  return (
+    <>
+      {agent.unread === true && <span className="unread" role="img" aria-label="unread" />}
+      <span className="name">{agent.name}</span>
+      <span className="state">
+        <State agent={agent} />
+      </span>
+      {line !== undefined && (
+        <span className="line" data-kind={agent.needsYou} title={line}>
+          {line}
         </span>
-      );
-    case "scheduled":
-      return (
+      )}
+    </>
+  );
+}
+
+function lineOf({ activity, status, needsYou }: AgentRow): string | undefined {
+  if (needsYou === "approval") {
+    return "Waits for your approval";
+  }
+  if (status === "failed") {
+    return activity === undefined ? "Failed" : `Failed: ${activity}`;
+  }
+  return activity;
+}
+
+function State({ agent }: { agent: AgentRow }) {
+  const { status, schedules = [], watches = [], updatedAt } = agent;
+  if (status === "running") {
+    return <span className="working" role="img" aria-label="working" />;
+  }
+  return (
+    <>
+      {schedules.length > 0 && (
         <span className="watching" role="img" aria-label="has a schedule">
           <CalendarMonthIcon />
         </span>
-      );
-    default:
-      return <time>{ago(node.agent.createdAt)}</time>;
-  }
+      )}
+      {watches.length > 0 && (
+        <span className="watching" role="img" aria-label="watching for news">
+          <VisibilityIcon />
+        </span>
+      )}
+      <time>{ago(updatedAt)}</time>
+    </>
+  );
 }

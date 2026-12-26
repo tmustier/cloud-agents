@@ -2,7 +2,7 @@ import type { AgentRow } from "./agent-row.ts";
 
 export type AgentNode = { readonly agent: AgentRow; readonly children: readonly AgentNode[] };
 
-/** Agents under the agent that started them: newest first at the top, children in the order they started. */
+/** Agents under the agent that started them: last active first at the top, children in the order they started. */
 export function treeOf(agents: readonly AgentRow[]): AgentNode[] {
 	const known = new Set(agents.map((agent) => agent.id));
 	const children = new Map<string, AgentRow[]>();
@@ -18,9 +18,14 @@ export function treeOf(agents: readonly AgentRow[]): AgentNode[] {
 		const own = (children.get(agent.id) ?? []).toSorted((a, b) => a.createdAt - b.createdAt);
 		return { agent, children: own.flatMap((child) => (visited.has(child.id) ? [] : [node(child)])) };
 	};
-	const tree = roots.toSorted((a, b) => b.createdAt - a.createdAt).map(node);
+	const tree = roots.map(node);
 	for (const agent of agents) if (!visited.has(agent.id)) tree.push(node(agent));
-	return tree;
+	return tree.toSorted((a, b) => lastActive(b) - lastActive(a));
+}
+
+/** When `node` or an agent below it last did something. */
+export function lastActive(node: AgentNode): number {
+	return Math.max(...familyOf(node).map((agent) => agent.updatedAt));
 }
 
 /** The agents above `id`, nearest first. */
@@ -35,27 +40,9 @@ export function ancestorsOf(agents: readonly AgentRow[], id: string): string[] {
 	return above;
 }
 
-export type Mark =
-	| { readonly kind: "approval"; readonly count: number }
-	| { readonly kind: "running" }
-	| { readonly kind: "failed" }
-	| { readonly kind: "watching" }
-	| { readonly kind: "scheduled" }
-	| { readonly kind: "none" };
-
-/** What a row signals; a folded one also speaks for the agents hidden below it. */
-export function markOf(node: AgentNode, folded: boolean): Mark {
-	const shown = folded ? family(node) : [node.agent];
-	const count = shown.reduce((sum, agent) => sum + agent.pendingApprovals, 0);
-	if (count > 0) return { kind: "approval", count };
-	if (shown.some((agent) => agent.status === "running")) return { kind: "running" };
-	if (shown.some((agent) => agent.status === "failed")) return { kind: "failed" };
-	if (shown.some(({ schedules = [] }) => schedules.length > 0)) return { kind: "scheduled" };
-	return shown.some(({ watches = [] }) => watches.length > 0) ? { kind: "watching" } : { kind: "none" };
-}
-
-function family(node: AgentNode): AgentRow[] {
-	return [node.agent, ...node.children.flatMap(family)];
+/** `node`'s agent and every agent below it. */
+export function familyOf(node: AgentNode): AgentRow[] {
+	return [node.agent, ...node.children.flatMap(familyOf)];
 }
 
 /** Whether `id` and every agent below it have finished, so the Worker lets them be archived. */

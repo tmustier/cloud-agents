@@ -32,6 +32,19 @@ function filesOf(changes: AgentChanges | undefined): Array<ChangedFile> {
     : [];
 }
 
+/** Lines added and removed, and whether any of it is in a repository. */
+export function changedLines(changes: AgentChanges | undefined) {
+  const files = filesOf(changes);
+  return {
+    additions: files.reduce((sum, file) => sum + file.additions, 0),
+    deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+    inRepository:
+      changes !== undefined &&
+      "repos" in changes &&
+      changes.repos.some((repo) => repo.path !== "" && repo.files.length > 0),
+  };
+}
+
 export function changedCount(changes: AgentChanges | undefined): number {
   return filesOf(changes).length + (changes !== undefined && "more" in changes ? changes.more : 0);
 }

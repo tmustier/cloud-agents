@@ -8,6 +8,7 @@ export type AgentRow = {
 	readonly task: string;
 	readonly model: string;
 	readonly status: string;
+	/** What it does now, or how its last run ended. */
 	readonly activity?: string | undefined;
 	readonly parentId?: string | undefined;
 	/** Where it works when that is no sandbox: `runner:<id>`. */
@@ -20,4 +21,12 @@ export type AgentRow = {
 	readonly createdAt: number;
 	readonly updatedAt: number;
 	readonly archivedAt?: number | undefined;
+	/** The GitHub repository it started in, `owner/name`. */
+	readonly repo?: string | undefined;
+	/** Its last run ended after its owner last looked. */
+	readonly unread?: boolean | undefined;
+	readonly needsYou?: "approval" | "question" | "failure" | undefined;
+	/** Answers its owner is likely to give. */
+	readonly replies?: readonly string[] | undefined;
+	readonly pinned?: boolean | undefined;
 };

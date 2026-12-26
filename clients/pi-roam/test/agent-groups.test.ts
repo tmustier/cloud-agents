@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { groupsOf, matching } from "../agent-groups.ts";
-import type { AgentRow } from "../contract.ts";
+import { groupsOf, matching, repositoryNames } from "../agent-groups.ts";
+import type { AgentRow } from "../agent-row.ts";
 import { modelName } from "../model-name.ts";
 
 const NOON = new Date(2026, 11, 22, 12).getTime();
@@ -16,32 +16,64 @@ const agent = (id: string, hoursAgo: number, more: Partial<AgentRow> = {}): Agen
 	pendingApprovals: 0,
 	usageCost: 0,
 	createdAt: NOON - hoursAgo * HOUR,
-	updatedAt: NOON,
+	updatedAt: NOON - hoursAgo * HOUR,
 	...more,
 });
 
-it("puts agents that need the person first, then those at work, then the rest by day", () => {
-	const groups = groupsOf(
-		[
-			agent("old", 24 * 30),
-			agent("week", 24 * 3),
-			agent("late", 13),
-			agent("early", 2),
-			agent("parent", 24 * 30),
-			agent("child", 1, { parentId: "parent", status: "running" }),
-			agent("asks", 24 * 30, { status: "waiting_approval", pendingApprovals: 1 }),
-		],
-		NOON,
-	);
+const shown = (agents: readonly AgentRow[]) =>
+	groupsOf(agents, NOON).map(({ kind, repo, nodes }) => [repo ?? kind, nodes.map((node) => node.agent.id)]);
+
+it("puts what waits for the person first, repositories in the middle and what is over last", () => {
+	const watches = ["https://github.com/o/r/pull/6"];
 	assert.deepEqual(
-		groups.map((group) => [group.key, group.nodes.map((node) => node.agent.id)]),
+		shown([
+			agent("quiet", 24 * 30, { repo: "o/app" }),
+			agent("read", 24 * 3, { repo: "o/app" }),
+			agent("loose", 5),
+			agent("fresh", 2, { repo: "o/site" }),
+			agent("fixed", 24 * 30, { pinned: true, status: "running" }),
+			agent("parent", 24 * 30, { repo: "o/app" }),
+			agent("child", 1, { parentId: "parent", status: "running" }),
+			agent("asks", 24 * 30, { needsYou: "question", pinned: true, watches }),
+			agent("waits", 1, { watches, unread: true }),
+			agent("gone", 1, { archivedAt: NOON, needsYou: "failure" }),
+		]),
 		[
 			["needsYou", ["asks"]],
+			["pinned", ["fixed"]],
 			["atWork", ["parent"]],
-			["today", ["early"]],
-			["yesterday", ["late"]],
-			["thisWeek", ["week"]],
-			["older", ["old"]],
+			["o/site", ["fresh"]],
+			["repository", ["loose"]],
+			["o/app", ["read"]],
+			["waiting", ["waits"]],
+			["older", ["quiet"]],
+			["archived", ["gone"]],
+		],
+	);
+});
+
+it("shows an agent among those that need the person when one below it does, and keeps an unread one out of Older", () => {
+	assert.deepEqual(
+		shown([
+			agent("parent", 24 * 30),
+			agent("child", 24 * 30, { parentId: "parent", needsYou: "approval" }),
+			agent("unread", 24 * 30, { unread: true, repo: "o/app" }),
+		]),
+		[
+			["needsYou", ["parent"]],
+			["o/app", ["unread"]],
+		],
+	);
+});
+
+it("names a repository without its owner unless two share the name", () => {
+	const agents = ["o/app", "p/app", "o/site"].map((repo) => agent(repo, 1, { repo }));
+	assert.deepEqual(
+		[...repositoryNames(agents)],
+		[
+			["o/app", "o/app"],
+			["p/app", "p/app"],
+			["o/site", "site"],
 		],
 	);
 });

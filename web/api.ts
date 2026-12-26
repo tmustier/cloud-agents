@@ -70,8 +70,7 @@ export const api = {
   startDesktop: async (id: string): Promise<void> => {
     await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
   },
-  agents: async (): Promise<Array<AgentRow>> =>
-    (await read<Array<AgentRecord>>("/agents?all=1")).toSorted((a, b) => b.createdAt - a.createdAt),
+  agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1"),
   stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
     const { body } = await call(`/agents/${id}/stream`, { signal });
     if (body === null) {
@@ -119,6 +118,8 @@ export const api = {
   },
   abort: (id: string) => change(`/agents/${id}/abort`),
   stopTree: (id: string) => change(`/agents/${id}/stop`, { tree: true }),
+  seen: (id: string, seen = true) => change(`/agents/${id}/seen`, { seen }),
+  pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
   archive: (id: string) => change(`/agents/${id}/archive`),
   unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),
   unschedule: (id: string, schedule: string) =>

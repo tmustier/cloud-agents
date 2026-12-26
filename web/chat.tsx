@@ -7,16 +7,17 @@ import { canArchive } from "../clients/pi-roam/agent-tree.ts";
 import { rowsOf, withoutEnvelope, withSteps } from "../clients/pi-roam/chat-model.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
-import { changedCount, Changes, useChanges } from "./changes.tsx";
+import { Changes, useChanges } from "./changes.tsx";
 import { ChatRow, Said } from "./chat-rows.tsx";
 import { Desktop } from "./desktop.tsx";
-import { back, go, useAction, useTimeline } from "./hooks.ts";
+import { back, go, useAction, useSeen, useTimeline } from "./hooks.ts";
 import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
 import { Figures } from "./figures.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
+import { NextSteps } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
 import { WatchChips } from "./watch-chips.tsx";
 
@@ -51,7 +52,7 @@ export function Chat({
     [known, live, names],
   );
   const changes = useChanges(id, String(busy));
-  const count = changedCount(changes.changes);
+  useSeen(id, `${busy} ${agent?.unread === true}`, refresh);
 
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -141,6 +142,17 @@ export function Chat({
   const archived = agent?.archivedAt !== undefined;
   const items = [
     { name: "rename", label: "Rename", run: async () => setRenaming(true) },
+    agent?.pinned === true
+      ? { name: "unpin", label: "Unpin", run: () => api.pin(id, false) }
+      : { name: "pin", label: "Pin", run: () => api.pin(id, true) },
+    {
+      name: "unread",
+      label: "Mark as unread",
+      run: async () => {
+        await api.seen(id, false);
+        go("/");
+      },
+    },
     ...(busy
       ? [{ name: "stop", label: "Stop it and its agents", run: () => api.stopTree(id) }]
       : [{ name: "compact", label: "Compact the conversation", run: () => api.compact(id) }]),
@@ -172,11 +184,6 @@ export function Chat({
             )}
             <h1>{agent?.name ?? "Agent"}</h1>
           </div>
-          {count > 0 && (
-            <button type="button" className="plain" onClick={() => go(`/a/${id}/changes`)}>
-              {count === 1 ? "1 file" : `${count} files`}
-            </button>
-          )}
           {agent !== undefined && !archived && agent.target?.startsWith("runner:") !== true && (
             <button
               type="button"
@@ -271,6 +278,18 @@ export function Chat({
             disabled={action.pending}
             onStop={(url) => act(() => api.unwatch(id, url))}
             onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
+          />
+          <NextSteps
+            changes={changes.changes}
+            replies={agent?.replies ?? []}
+            since={agent?.updatedAt}
+            busy={busy || live === undefined}
+            shipping={agent?.watches?.some((url) => url.includes("/pull/")) === true}
+            onChanges={() => go(showChanges ? `/a/${id}` : `/a/${id}/changes`)}
+            send={async (text, key) => {
+              atEnd.current = true;
+              await api.send(id, { text, files: [], steer: false, id: key });
+            }}
           />
           <MessageBox
             key={id}

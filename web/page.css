@@ -193,11 +193,6 @@ button {
   color: var(--semantic-color-text-negative);
 }
 
-.attention {
-  color: var(--semantic-color-text-primary);
-  font-weight: 600;
-}
-
 .hidden {
   position: absolute;
   inline-size: 1px;
@@ -218,19 +213,36 @@ button {
   appearance: none;
 }
 
-.group h2,
-.archived {
-  display: block;
-  padding: 16px 16px 4px;
-  color: var(--quiet);
+.group h2 {
+  padding-block-start: 8px;
   font-size: 14px;
   font-weight: 400;
 }
 
-.archived {
+.group h2 button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   inline-size: 100%;
-  min-block-size: 52px;
+  min-block-size: 36px;
+  padding: 4px 16px;
+  color: var(--quiet);
   text-align: start;
+}
+
+.group h2 svg {
+  inline-size: 14px;
+  block-size: 14px;
+  opacity: 0.7;
+}
+
+.group h2 [aria-expanded="true"] svg {
+  rotate: 90deg;
+}
+
+.group .count {
+  font-variant-numeric: tabular-nums;
 }
 
 .list ul {
@@ -242,9 +254,12 @@ button {
 }
 
 .list a {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
   align-items: center;
-  gap: 12px;
+  column-gap: 12px;
   min-block-size: 48px;
   padding: 6px 16px;
   color: inherit;
@@ -255,16 +270,51 @@ button {
   background: var(--fill);
 }
 
-.name {
-  flex: 1;
+.name,
+.line {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.list a > :last-child {
-  flex: none;
+.unread + .name {
+  font-weight: 600;
+}
+
+.line {
+  grid-column: 1 / -1;
+  color: var(--quiet);
   font-size: 14px;
+}
+
+.line[data-kind] {
+  color: var(--semantic-color-text-primary);
+}
+
+.line[data-kind="failure"] {
+  color: var(--semantic-color-text-negative);
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.unread {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 5px;
+  inline-size: 7px;
+  block-size: 7px;
+  margin-block-start: -3.5px;
+  border-radius: 50%;
+  background: var(--semantic-color-focus-ring);
+}
+
+.list ul ul .unread {
+  inset-inline-start: 25px;
 }
 
 .list time {
@@ -463,6 +513,30 @@ button {
   justify-content: center;
   gap: 8px;
   padding: 0 12px 8px;
+}
+
+.next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  inline-size: 100%;
+  max-inline-size: 760px;
+  margin-inline: auto;
+  padding: 0 12px 8px;
+}
+
+.next .notice {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.next button svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.lines {
+  font-variant-numeric: tabular-nums;
 }
 
 .watches a {

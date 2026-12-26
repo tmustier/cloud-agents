@@ -1,44 +1,76 @@
 import type { AgentRow } from "./agent-row.ts";
-import { type AgentNode, markOf, treeOf } from "./agent-tree.ts";
+import { type AgentNode, familyOf, lastActive, treeOf } from "./agent-tree.ts";
 
-export type GroupKey = "needsYou" | "atWork" | "today" | "yesterday" | "thisWeek" | "older";
-export type AgentGroup = { readonly key: GroupKey; readonly nodes: readonly AgentNode[] };
+export type AgentGroup = {
+	readonly kind: "needsYou" | "pinned" | "atWork" | "repository" | "waiting" | "older" | "archived";
+	/** Of a `repository` group; undefined for agents that started in none. */
+	readonly repo?: string | undefined;
+	readonly nodes: readonly AgentNode[];
+};
 
-const ORDER: readonly GroupKey[] = ["needsYou", "atWork", "today", "yesterday", "thisWeek", "older"];
+const BEFORE: readonly AgentGroup["kind"][] = ["needsYou", "pinned", "atWork"];
+const AFTER: readonly AgentGroup["kind"][] = ["waiting", "older", "archived"];
 
-/** Agents with the ones below them: those waiting for the person, those at work, the rest by the day they started. */
+// agent-default (not a user rule): 2026-12-26
+const QUIET_MS = 7 * 24 * 3_600_000;
+
+/**
+ * Agents with the ones below them, last active first: those waiting for the person, pinned and at work; then a group for
+ * each repository; then those that only wait for a schedule or news, quiet ones and archived ones.
+ */
 export function groupsOf(agents: readonly AgentRow[], now: number): AgentGroup[] {
-	const groups = new Map<GroupKey, AgentNode[]>();
-	for (const node of treeOf(agents)) {
-		const key = groupOf(node, now);
-		groups.set(key, [...(groups.get(key) ?? []), node]);
+	const groups = new Map<AgentGroup["kind"], AgentNode[]>();
+	const repositories = new Map<string | undefined, AgentNode[]>();
+	for (const node of treeOf(agents.filter((agent) => agent.archivedAt === undefined))) {
+		const kind = kindOf(node, now);
+		if (kind === "repository") add(repositories, node.agent.repo, node);
+		else add(groups, kind, node);
 	}
-	return ORDER.flatMap((key) => {
-		const nodes = groups.get(key);
-		return nodes === undefined ? [] : [{ key, nodes }];
-	});
+	for (const node of treeOf(agents.filter((agent) => agent.archivedAt !== undefined))) add(groups, "archived", node);
+	const some = (kind: AgentGroup["kind"]): AgentGroup[] => {
+		const nodes = groups.get(kind);
+		return nodes === undefined ? [] : [{ kind, nodes }];
+	};
+	return [
+		...BEFORE.flatMap(some),
+		...[...repositories].map(([repo, nodes]) => ({ kind: "repository" as const, repo, nodes })),
+		...AFTER.flatMap(some),
+	];
 }
 
-function groupOf(node: AgentNode, now: number): GroupKey {
-	const mark = markOf(node, true).kind;
-	if (mark === "approval") return "needsYou";
-	if (mark === "running") return "atWork";
-	const midnight = new Date(now);
-	midnight.setHours(0, 0, 0, 0);
-	const daysBack = (days: number) => new Date(midnight).setDate(midnight.getDate() - days);
-	const { createdAt } = node.agent;
-	if (createdAt >= midnight.getTime()) return "today";
-	if (createdAt >= daysBack(1)) return "yesterday";
-	return createdAt >= daysBack(7) ? "thisWeek" : "older";
+function add<K>(groups: Map<K, AgentNode[]>, key: K, node: AgentNode): void {
+	groups.set(key, [...(groups.get(key) ?? []), node]);
 }
 
-/** The agents whose name or task holds every word of `search`. */
+function kindOf(node: AgentNode, now: number): AgentGroup["kind"] {
+	const family = familyOf(node);
+	if (family.some((agent) => agent.needsYou !== undefined)) return "needsYou";
+	if (node.agent.pinned === true) return "pinned";
+	if (family.some((agent) => agent.status === "running")) return "atWork";
+	if (family.some(({ watches = [], schedules = [] }) => watches.length + schedules.length > 0)) return "waiting";
+	const quiet = now - lastActive(node) > QUIET_MS && !family.some((agent) => agent.unread === true);
+	return quiet ? "older" : "repository";
+}
+
+/** Repositories by name, with their owner where two share one. */
+export function repositoryNames(agents: readonly AgentRow[]): ReadonlyMap<string, string> {
+	const repos = [...new Set(agents.flatMap(({ repo }) => (repo === undefined ? [] : [repo])))];
+	const nameOf = (repo: string) => repo.slice(repo.indexOf("/") + 1);
+	return new Map(
+		repos.map((repo) => [
+			repo,
+			repos.some((other) => other !== repo && nameOf(other) === nameOf(repo)) ? repo : nameOf(repo),
+		]),
+	);
+}
+
+/** The agents whose name, task, status line or repository holds every word of `search`. */
 export function matching(agents: readonly AgentRow[], search: string): AgentRow[] {
 	const words = search.toLowerCase().split(/\s+/);
 	return agents
 		.filter((agent) => {
-			const text = `${agent.name} ${agent.task}`.toLowerCase();
+			const text = `${agent.name} ${agent.task} ${agent.activity ?? ""} ${agent.repo ?? ""}`.toLowerCase();
 			return words.every((word) => text.includes(word));
 		})
-		.toSorted((a, b) => b.createdAt - a.createdAt);
+		.toSorted((a, b) => b.updatedAt - a.updatedAt);
 }
