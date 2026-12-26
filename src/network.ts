@@ -1,7 +1,7 @@
 import { encodeRunnerDataFrame } from "./runner-protocol.ts";
 import type { NetworkMessage } from "./runner-protocol.ts";
 
-// agent-default (not a user rule): 2026-12-26 — flow control per HTTP body, not a download size limit.
+// agent-default (not a user rule): 2026-12-26 — flow control per body or tunnel direction, not a download size limit.
 export const WINDOW = 16;
 export const FRAME_BYTES = 64 * 1024;
 

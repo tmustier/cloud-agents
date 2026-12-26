@@ -10,7 +10,7 @@ import {
   wantsCloudflareLogin,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
-import { connectDestination, runnerDoName } from "./runner-protocol";
+import { connectDestination, isTunnelPort, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 
@@ -107,7 +107,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     if (route === "off") {
       return answer("direct");
     }
-    if (port !== 80 && port !== 443) {
+    if (!isTunnelPort(port)) {
       return answer(403);
     }
     for (const id of runners) {

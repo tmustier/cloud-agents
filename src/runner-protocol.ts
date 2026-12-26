@@ -61,6 +61,10 @@ function networkMessage(value: JsonObject): NetworkMessage | undefined {
   return undefined;
 }
 
+export function isTunnelPort(port: number): boolean {
+  return port === 443 || port === 80;
+}
+
 export function connectDestination(authority: string) {
   const match = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+):([0-9]{1,5})$/iu.exec(authority);
   if (match === null) {

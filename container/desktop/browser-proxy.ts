@@ -15,6 +15,7 @@ proxy.on("connect", (request, browser, head) => {
     return;
   }
   connections.add(browser);
+  // agent-default (not a user rule): 2026-12-26 — intercepted TEST-NET-1 address, never a public relay.
   const relay = new WebSocket("ws://192.0.2.1/browser-connect", {
     headers: { "x-browser-connect": authority },
   });
@@ -96,4 +97,5 @@ proxy.on("connect", (request, browser, head) => {
     }
   };
 });
+// agent-default (not a user rule): 2026-12-26 — loopback only, next to the desktop gateway.
 proxy.listen(7421, "127.0.0.1");

@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { BlockList, connect, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { NetworkStream } from "../src/network.ts";
-import { connectDestination } from "../src/runner-protocol.ts";
+import { connectDestination, isTunnelPort } from "../src/runner-protocol.ts";
 import type { NetworkRequest, NetworkMessage, NetworkConnect } from "../src/runner-protocol.ts";
 import type { IncomingMessage } from "node:http";
 
@@ -136,7 +136,7 @@ export class SharedNetwork {
   ): Promise<void> {
     const { id, authority } = message;
     const destination = connectDestination(authority);
-    if (!destination || (destination.port !== 443 && destination.port !== 80)) {
+    if (!destination || !isTunnelPort(destination.port)) {
       stream.send({ type: "denied", id });
       return;
     }

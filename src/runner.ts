@@ -6,6 +6,7 @@ import { isJsonObject } from "./parse";
 import {
   decodeRunnerDataFrame,
   encodeRunnerDataFrame,
+  isTunnelPort,
   parseRunnerControlMessage,
 } from "./runner-protocol";
 import type { RunnerControlMessage, RunnerPresenceUpdate } from "./runner-protocol";
@@ -126,7 +127,7 @@ export class Runner extends DurableObject<Env> {
       const agentId = request.headers.get("x-agent-id");
       const host = request.headers.get("x-host");
       const port = Number(request.headers.get("x-port"));
-      if (!agentId || !host || (port !== 80 && port !== 443)) {
+      if (!agentId || !host || !isTunnelPort(port)) {
         return new Response(null, { status: 400 });
       }
       const control = exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
