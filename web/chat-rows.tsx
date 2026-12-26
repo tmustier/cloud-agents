@@ -379,7 +379,7 @@ function AgentLines({
               <span className="name" data-unread={node.agent.unread}>
                 {node.agent.name}
               </span>
-              <span className="line">{lineOf(node.agent)}</span>
+              <span className="line">{lineOf(node.agent).join(" · ")}</span>
               {node.agent.status !== "running" && <time>{ago(node.agent.updatedAt)}</time>}
             </AgentLink>
           )}

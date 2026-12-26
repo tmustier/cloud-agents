@@ -152,7 +152,7 @@ const agents = [
     activity: "Ready for you to merge, pull request 9",
     landings: [{ repo: SITE, branch: "footer", stage: "merged", pull: 9, over: true }],
   }),
-  agent("trip", "Trains to Lisbon", 2 * DAY, { activity: "Found 2 routes under 24 hours" }),
+  agent("trains", "Trains to Lisbon", 2 * DAY, { activity: "Found 2 routes under 24 hours" }),
   agent("pull", "Faster start-up", 3 * HOUR, {
     repo: APP,
     watches: [PULL],

@@ -118,7 +118,8 @@ function ApprovalCard({
           "Waiting for your approval"
         ) : (
           <>
-            <AgentLink agent={asker.id}>{asker.name}</AgentLink> waits for your approval
+            <AgentLink agent={asker.id}>{asker.name}</AgentLink>
+            {asker.project !== undefined && ` in ${asker.project.name}`} waits for your approval
           </>
         )}
       </p>
