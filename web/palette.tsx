@@ -6,7 +6,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Found } from "../src/said.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
-import { go, problemOf } from "./hooks.ts";
+import { go, newIn, problemOf, useNarrow } from "./hooks.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { focusOf, isPressed, keyNames, mayAct, maySearch } from "./shortcuts.ts";
 import type { Keys } from "./shortcuts.ts";
@@ -24,6 +24,7 @@ const OPEN: Keys = { key: "k", mod: true };
 /** The shortcuts of Amp's web app. */
 const KEYS = new Map<string, Keys>([
   ["new", { key: "Enter", alt: true }],
+  ["new-here", { key: "Enter", alt: true, shift: true }],
   ["previous", { key: "ArrowUp", ctrl: true, alt: true }],
   ["next", { key: "ArrowDown", ctrl: true, alt: true }],
   ["archive", { key: "e", mod: true, shift: true }],
@@ -43,7 +44,29 @@ const ALWAYS: ReadonlyArray<Command> = [
   { name: "next", label: "Next agent in the list", run: () => step(1) },
   { name: "previous", label: "Previous agent in the list", run: () => step(-1) },
   { name: "all-usage", label: "Usage of all agents", run: () => go("/usage") },
+  {
+    name: "settings",
+    label: "Settings: sign-ins, keys, connections and secrets",
+    run: () => go("/settings"),
+  },
 ];
+
+/** A new agent in each project of the list, by the project it was last asked something in. */
+function newInEach(agents: ReadonlyArray<AgentRow>): Array<Command> {
+  const projects = new Map<string, string>();
+  for (const { project, access, archivedAt } of agents.toSorted(
+    (a, b) => (b.askedAt ?? b.createdAt) - (a.askedAt ?? a.createdAt),
+  )) {
+    if (project !== undefined && access === undefined && archivedAt === undefined) {
+      projects.set(project.id, project.name);
+    }
+  }
+  return [...projects].map(([id, name]) => ({
+    name: `new-in ${id}`,
+    label: `New agent in ${name}`,
+    run: () => go(newIn(id)),
+  }));
+}
 
 /** The commands that a held key runs again. */
 const REPEATED = new Set(["next", "previous"]);
@@ -87,11 +110,17 @@ function onKey(event: KeyboardEvent): void {
 
 export function SearchTrigger() {
   return (
-    <SearchDialog.Trigger handle={palette} className="search" shortcut={<KeysView keys={OPEN} />}>
+    <SearchDialog.Trigger
+      handle={palette}
+      className="search only-wide"
+      shortcut={<KeysView keys={OPEN} />}
+    >
       Search
     </SearchDialog.Trigger>
   );
 }
+
+export const openSearch = (): void => palette.open(null);
 
 /** Finds any agent, action or thing said, from a press of ⌘K or the list's search. */
 export function Palette({
@@ -102,6 +131,7 @@ export function Palette({
   selected: string | undefined;
 }) {
   const [text, setText] = useState("");
+  const narrow = useNarrow();
   useEffect(() => {
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
@@ -115,9 +145,16 @@ export function Palette({
         }
       }}
     >
-      <SearchDialog.Popup aria-label="Search" value={text} onValueChange={setText}>
+      <SearchDialog.Popup
+        aria-label="Search"
+        className="palette"
+        value={text}
+        onValueChange={setText}
+      >
         <SearchDialog.Form onSubmit={(event) => event.preventDefault()}>
-          <SearchDialog.Input placeholder="Search agents, actions and what was said" />
+          <SearchDialog.Input
+            placeholder={narrow ? "Search" : "Search agents, actions and what was said"}
+          />
           <SearchDialog.Close aria-label="Close search" />
         </SearchDialog.Form>
         <Results agents={agents} selected={selected} query={text.trim()} />
@@ -138,8 +175,17 @@ function Results({
   const offers = useOffers();
   const { found, problem, isSearching } = useSaid(query);
   const words = query.toLowerCase().split(/\s+/);
-  const actions = [...offers, ...ALWAYS].filter(({ label, name }) =>
-    words.every((word) => `${label} ${name}`.toLowerCase().includes(word)),
+  const narrow = useNarrow();
+  const each = useMemo(() => newInEach(agents), [agents]);
+  const offered = new Set(offers.map(({ label }) => label));
+  const actions = [
+    ...offers,
+    ...ALWAYS,
+    ...(query === "" ? [] : each.filter(({ label }) => !offered.has(label))),
+  ].filter(
+    ({ label, name }) =>
+      !(narrow && REPEATED.has(name)) &&
+      words.every((word) => `${label} ${name}`.toLowerCase().includes(word)),
   );
   const named = useMemo(
     () =>
@@ -177,9 +223,11 @@ function Results({
           {said.map(({ agent, row, at, excerpt }) => (
             <AgentResult key={agent.id} agent={agent} row={row} at={at}>
               <SearchDialog.ResultExcerpt>
-                {excerpt.map((piece, index) =>
-                  index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece,
-                )}
+                {excerpt
+                  .map(withoutMarks)
+                  .map((piece, index) =>
+                    index % 2 === 1 ? <mark key={index}>{piece}</mark> : piece,
+                  )}
               </SearchDialog.ResultExcerpt>
             </AgentResult>
           ))}
@@ -279,6 +327,9 @@ function KeysView({ keys }: { keys: Keys }) {
     </KeyboardShortcut>
   );
 }
+
+/** What was said without Markdown's signs for bold and code, which an excerpt doesn't draw. */
+const withoutMarks = (piece: string): string => piece.replaceAll(/\*\*|`/g, "");
 
 const NOTHING: Array<Found> = [];
 

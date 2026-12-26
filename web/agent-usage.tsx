@@ -58,9 +58,16 @@ export function AgentUsageDialog({
 function Used({ usage, family }: { usage: AgentUsage; family: number }) {
   const total = sumOf(usage.models);
   const requests = new Map(usage.models.map((one) => [one.model, one.requests]));
+  const below = family + (usage.cloudflare?.below ?? 0);
   const facts = [
-    ["Cost", costText(total.cost)],
-    ...(family > 0 ? [["Agents it started", costText(family)]] : []),
+    ...(usage.cloudflare === undefined
+      ? [["Cost", costText(total.cost)]]
+      : [
+          ["Cost", costText(total.cost + usage.cloudflare.own)],
+          ["Models", costText(total.cost)],
+          ["Cloudflare", costText(usage.cloudflare.own)],
+        ]),
+    ...(below > 0 ? [["Agents it started", costText(below)]] : []),
     ["Tokens", countText(tokensOf(total))],
     ["Read from cache", percentText(cachedShare(total))],
     ["Written", countText(total.output)],

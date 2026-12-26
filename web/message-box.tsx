@@ -4,7 +4,17 @@ import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
-import { storeDraft, storedDraft, toSend, uploading } from "./draft.ts";
+import {
+  before,
+  dropDraft,
+  holdDraft,
+  keepWhileSent,
+  newerDraft,
+  storeDraft,
+  storedDraft,
+  toSend,
+  uploading,
+} from "./draft.ts";
 import type { Message, MessageChip, Written } from "./draft.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -17,6 +27,9 @@ const touch = window.matchMedia("(pointer: coarse)");
 
 const NO_COMMANDS: ReadonlyArray<Command> = [];
 
+// agent-default (not a user rule): 2026-12-26 — how long Send keeps its place after a press, so that a second press doesn't stop the agent.
+const SWAP_MS = 700;
+
 export type Sent = Written & { key: string };
 
 /** Keeps what is written until `send` succeeded; a second try carries the same `key`. */
@@ -28,8 +41,10 @@ export function MessageBox({
   footer,
   actionsRef,
   focused = false,
+  sendsAtOnce = false,
   files: listFiles,
   commands = NO_COMMANDS,
+  uploadTo,
 }: {
   draft: string;
   placeholder: string;
@@ -39,17 +54,44 @@ export function MessageBox({
   footer: ReactNode;
   actionsRef: RefObject<ComposerActions<MessageChip> | null>;
   focused?: boolean;
+  /** Empties the box when a message is sent, and writes it back if `send` fails. */
+  sendsAtOnce?: boolean;
   /** The agent's files, for `@`. */
   files?: () => Promise<Array<string>>;
   /** What `/` offers at the start of a message. */
   commands?: ReadonlyArray<Command>;
+  /** Another member's agent, whose owner keeps what is attached. */
+  uploadTo?: string | undefined;
 }) {
   const [message, setMessage] = useState<Message>(() => storedDraft(draft));
   const { pending, problem, run } = useAction();
   const [failed, setFailed] = useState<Problem>();
   const tried = useRef<{ said: string; key: string }>(undefined);
+  const [hasJustSent, setJustSent] = useState(false);
+  useEffect(() => {
+    if (!hasJustSent) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setJustSent(false), SWAP_MS);
+    return () => clearTimeout(timer);
+  }, [hasJustSent]);
   const ways = useRef(new Map<string, AbortController>());
   useEffect(() => storeDraft(draft, message), [draft, message]);
+  const isTouched = useRef(false);
+  useEffect(() => {
+    let isCurrent = true;
+    newerDraft(draft).then(
+      (newer) => {
+        if (isCurrent && newer !== undefined && !isTouched.current) {
+          setMessage(newer);
+        }
+      },
+      () => {},
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [draft]);
   useEffect(() => {
     if (focused) {
       actionsRef.current?.focus();
@@ -66,7 +108,7 @@ export function MessageBox({
     const way = new AbortController();
     ways.current.set(chip.id, way);
     try {
-      const kept = await upload(file, way.signal);
+      const kept = await upload(file, way.signal, uploadTo);
       setMessage((now) =>
         now.map((part) =>
           typeof part !== "string" && part.kind === "file" && part.id === chip.id
@@ -91,19 +133,50 @@ export function MessageBox({
       return;
     }
     const said = JSON.stringify({ text, files });
-    if (tried.current?.said !== said) {
-      tried.current = { said, key: crypto.randomUUID() };
+    const key = tried.current?.said === said ? tried.current.key : crypto.randomUUID();
+    tried.current = undefined;
+    if (!sendsAtOnce) {
+      const sent = await run(async () => {
+        const release = await holdDraft(draft);
+        try {
+          await send({ text, files, key });
+          dropDraft(draft);
+        } finally {
+          release();
+        }
+      });
+      if (sent) {
+        setMessage([]);
+      } else {
+        tried.current = { said, key };
+      }
+      return;
     }
-    const { key } = tried.current;
-    if (await run(() => send({ text, files, key }))) {
-      tried.current = undefined;
-      setMessage([]);
+    const written = message;
+    const settle = keepWhileSent(draft, written);
+    setMessage([]);
+    setFailed(undefined);
+    setJustSent(true);
+    const release = await holdDraft(draft);
+    try {
+      await send({ text, files, key });
+      settle();
+    } catch (error) {
+      tried.current = { said, key };
+      settle();
+      // The box may be gone by now: the draft it would have kept gets the message back all the same.
+      storeDraft(draft, before(written, storedDraft(draft)));
+      setFailed(problemOf(error));
+      setMessage((now) => before(written, now));
+    } finally {
+      release();
     }
   };
   return (
     <Composer.Root
       value={message}
       onValueChange={(next, details) => {
+        isTouched.current = true;
         setFailed(undefined);
         for (const chip of details.removedChips) {
           ways.current.get(chip.id)?.abort();
@@ -133,26 +206,29 @@ export function MessageBox({
         <Composer.Header>
           <Notice problem={problem ?? failed} />
         </Composer.Header>
-        <Composer.InputGroup>
+        <Composer.InputGroup className="field">
           <Suggestions listFiles={listFiles} commands={commands} actionsRef={actionsRef} />
+          <Composer.Attach multiple />
           <Composer.Prompt aria-label={placeholder} placeholder={placeholder} maxRows={12} />
-          <Composer.Controls className="controls">
-            <Composer.Attach multiple />
-            {onStop !== undefined && message.length === 0 ? (
-              <Composer.Stop
-                key="stop"
-                disabled={pending}
-                onClick={() =>
-                  void run(async () => {
-                    const dropped = await onStop();
-                    setMessage(dropped === "" ? [] : [dropped]);
-                  })
-                }
-              />
-            ) : (
-              <Composer.Submit key="send" disabled={pending || text === "" || waiting} />
-            )}
-          </Composer.Controls>
+          {onStop !== undefined && message.length === 0 && !hasJustSent ? (
+            <Composer.Stop
+              key="stop"
+              className="stop"
+              disabled={pending}
+              onClick={() =>
+                void run(async () => {
+                  const dropped = await onStop();
+                  setMessage(dropped === "" ? [] : [dropped]);
+                })
+              }
+            />
+          ) : (
+            <Composer.Submit
+              key="send"
+              className="send"
+              disabled={pending || text === "" || waiting}
+            />
+          )}
         </Composer.InputGroup>
         <Composer.Footer className="footer">{footer}</Composer.Footer>
       </Composer.Panel>

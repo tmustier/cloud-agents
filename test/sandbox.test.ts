@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
-import { Sandbox } from "../src/sandbox";
+import { Sandbox, sandboxInstance } from "../src/sandbox";
 import type { Project } from "../src/project";
 import type { ProjectSnapshot } from "../src/project-snapshots";
 import type { WorkspaceSnapshotRecord } from "../src/sandbox";
@@ -218,6 +218,7 @@ function setUp({
     },
     id: "id",
     agentId: "agent",
+    instance: "standard-2",
     usesSettings: () => withProfile || route !== "off",
     loadSettings: async () => {
       if (state.unavailableSettings) {
@@ -857,4 +858,10 @@ describe("starting from an earlier setup", () => {
     expect(state.files).toBe("work");
     vi.unstubAllGlobals();
   });
+});
+
+it("starts the instance type the Worker names, or the live Worker's", () => {
+  expect(sandboxInstance("basic")).toBe("basic");
+  expect(sandboxInstance(undefined)).toBe("standard-2");
+  expect(sandboxInstance("huge")).toBe("standard-2");
 });

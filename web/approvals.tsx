@@ -90,6 +90,16 @@ function words(value: JsonObject[string]): string {
   return JSON.stringify(value, null, isDeep ? 2 : undefined);
 }
 
+/** The arguments on one line, to tell one call from another before it is opened. */
+function gistOf(call: JsonObject): string {
+  return Object.entries(call)
+    .map(([name, value]) => {
+      const isList = Array.isArray(value) && value.every((item) => typeof item === "string");
+      return `${name}: ${isList ? value.join(", ") : words(value)}`;
+    })
+    .join(" · ");
+}
+
 function ApprovalCard({
   approval,
   decide,
@@ -100,6 +110,7 @@ function ApprovalCard({
   asker: AgentRow | undefined;
 }) {
   const { pending, problem, run } = useAction();
+  const [isOpen, setOpen] = useState(asker === undefined);
   return (
     <section className="approval" aria-label={`Approve ${approval.tool}?`}>
       <p className="quiet">
@@ -114,14 +125,25 @@ function ApprovalCard({
       <p>
         <b>{approval.tool}</b>
       </p>
-      <dl>
-        {Object.entries(approval.arguments).map(([name, value]) => (
-          <div key={name}>
-            <dt className="quiet">{name}</dt>
-            <dd>{words(value)}</dd>
-          </div>
-        ))}
-      </dl>
+      {isOpen ? (
+        <dl>
+          {Object.entries(approval.arguments).map(([name, value]) => (
+            <div key={name}>
+              <dt className="quiet">{name}</dt>
+              <dd>{words(value)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <button
+          type="button"
+          className="gist-of"
+          aria-expanded="false"
+          onClick={() => setOpen(true)}
+        >
+          {gistOf(approval.arguments)}
+        </button>
+      )}
       <Notice problem={problem} />
       <div className="buttons">
         <Button disabled={pending} onClick={() => void run(() => decide(approval, true))}>
@@ -134,7 +156,15 @@ function ApprovalCard({
         >
           Refuse
         </Button>
-        <span className="quiet">Refused if you don’t answer by {moment(approval.until, "en")}</span>
+        {isOpen ? (
+          <span className="quiet">
+            Refused if you don’t answer by {moment(approval.until, "en")}
+          </span>
+        ) : (
+          <button type="button" className="plain" onClick={() => setOpen(true)}>
+            Show all of it
+          </button>
+        )}
       </div>
     </section>
   );

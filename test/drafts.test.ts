@@ -1,0 +1,154 @@
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { isDraftKey, parseDraft } from "../src/drafts.ts";
+import { webRefusal } from "../src/web.ts";
+
+function storageOf(held: Map<string, string>) {
+  return {
+    get length() {
+      return held.size;
+    },
+    key: (index: number) => [...held.keys()][index] ?? null,
+    getItem: (name: string) => held.get(name) ?? null,
+    setItem: (name: string, value: string) => void held.set(name, value),
+    removeItem: (name: string) => void held.delete(name),
+  };
+}
+
+const kept = new Map<string, string>();
+const lasting = new Map<string, string>();
+vi.stubGlobal("sessionStorage", storageOf(kept));
+vi.stubGlobal("localStorage", storageOf(lasting));
+
+const saved: Array<{ key: string; text: string }> = [];
+const worker = { draft: { message: [] as Array<string>, at: 0 }, fails: false };
+vi.mock("../web/api.ts", () => ({
+  api: {
+    draft: async () => worker.draft,
+    keepDraft: async (key: string, draft: { message: Array<string> }) => {
+      if (worker.fails) {
+        throw new Error("offline");
+      }
+      saved.push({ key, text: draft.message.join("") });
+    },
+  },
+}));
+
+const drafts = await import("../web/draft.ts");
+const { markOf } = await import("../web/device.ts");
+
+const inTab = (key: string): string => kept.get(`draft/${key}`) ?? "";
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  kept.clear();
+  lasting.clear();
+  saved.length = 0;
+  worker.draft = { message: [], at: 0 };
+  worker.fails = false;
+});
+
+describe("a draft on the page", () => {
+  it("is in the tab at once and on the Worker once writing rests", async () => {
+    drafts.storeDraft("a", ["Hel"]);
+    drafts.storeDraft("a", ["Hello"]);
+    expect(drafts.storedDraft("a")).toEqual(["Hello"]);
+    expect(saved).toEqual([]);
+    await vi.runAllTimersAsync();
+    expect(saved).toEqual([{ key: "a", text: "Hello" }]);
+    expect(inTab("a")).toContain('"isSaved":true');
+  });
+
+  it("stays for another try when the Worker can't be reached, and only then outlives a sign-out", async () => {
+    worker.fails = true;
+    drafts.storeDraft("a", ["Unsaved"]);
+    await vi.runAllTimersAsync();
+    drafts.forgetSavedDrafts();
+    expect(drafts.storedDraft("a")).toEqual(["Unsaved"]);
+    worker.fails = false;
+    drafts.saveDrafts();
+    await vi.runAllTimersAsync();
+    expect(saved).toEqual([{ key: "a", text: "Unsaved" }]);
+    drafts.forgetSavedDrafts();
+    expect(inTab("a")).toBe("");
+  });
+
+  it("is left to the Worker while it is sent, which forgets it with the message", async () => {
+    drafts.storeDraft("a", ["Yes"]);
+    const settle = drafts.keepWhileSent("a", ["Yes"]);
+    drafts.storeDraft("a", []);
+    const release = await drafts.holdDraft("a");
+    await vi.runAllTimersAsync();
+    expect(saved).toEqual([]);
+    expect(drafts.storedDraft("a")).toEqual([]);
+    settle();
+    release();
+    await vi.runAllTimersAsync();
+    expect(saved).toEqual([{ key: "a", text: "" }]);
+    expect(inTab("a")).toBe("");
+  });
+
+  it("is back in the box when the page was reloaded while it was sent", () => {
+    kept.set(
+      "draft/a",
+      JSON.stringify({ message: ["more"], at: 5, isSaved: false, leaving: ["Yes"] }),
+    );
+    expect(drafts.storedDraft("a")).toEqual(["Yes", "\n\n", "more"]);
+  });
+
+  it("gives way to a newer one written elsewhere", async () => {
+    drafts.storeDraft("a", ["old"]);
+    worker.draft = { message: ["from the desk"], at: Date.now() + 1000 };
+    expect(await drafts.newerDraft("a")).toEqual(["from the desk"]);
+    expect(drafts.storedDraft("a")).toEqual(["from the desk"]);
+    worker.draft = { message: ["older"], at: 1 };
+    expect(await drafts.newerDraft("a")).toBeUndefined();
+  });
+
+  it("is taken off the device where an earlier release left it", () => {
+    lasting.set("draft/b", JSON.stringify(["kept for good"]));
+    drafts.adoptOldDrafts();
+    expect(lasting.size).toBe(0);
+    expect(inTab("b")).toContain('"message":["kept for good"]');
+    expect(inTab("b")).toContain('"isSaved":false');
+  });
+});
+
+const asks = (method: string, path: string) =>
+  webRefusal(
+    new Request(`https://agents.example/api${path}`, {
+      method,
+      headers: { origin: "https://agents.example" },
+    }),
+    new URL(`https://agents.example${path}`),
+  );
+
+describe("a draft on the Worker", () => {
+  it("is text and chips under an agent's id or `new`, and not endless", () => {
+    expect(parseDraft({ message: ["Hi ", { kind: "path", path: "a.ts" }], at: 5 })).toEqual({
+      message: ["Hi ", { kind: "path", path: "a.ts" }],
+      at: 5,
+    });
+    expect(parseDraft({ message: [], at: 5 })).toEqual({ message: [], at: 5 });
+    expect(parseDraft({ message: [1], at: 5 })).toBeUndefined();
+    expect(parseDraft({ message: "Hi", at: 5 })).toBeUndefined();
+    expect(parseDraft({ message: ["Hi"] })).toBeUndefined();
+    expect(parseDraft({ message: ["x".repeat(300_000)], at: 5 })).toBeUndefined();
+    expect(isDraftKey("new")).toBe(true);
+    expect(isDraftKey("0c2b06ff-abb2-4d49-97bb-0558bf63612e")).toBe(true);
+    expect(isDraftKey("a/b")).toBe(false);
+  });
+
+  it("is the page's to read and keep", () => {
+    expect(asks("GET", "/drafts/new")).toBeUndefined();
+    expect(asks("POST", "/drafts/0c2b06ff-abb2")).toBeUndefined();
+    expect(asks("POST", "/drafts/a/b")).toBe("not available here");
+  });
+});
+
+describe("what stays on a device", () => {
+  it("is named by a mark that doesn't say what it is for", () => {
+    expect(markOf("tmustier/cloud-agents")).toMatch(/^[\da-f]{8}$/);
+    expect(markOf("tmustier/cloud-agents")).toBe(markOf("tmustier/cloud-agents"));
+    expect(markOf("tmustier/cloud-agents")).not.toBe(markOf("tmustier/cloud-agent"));
+  });
+});

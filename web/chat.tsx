@@ -1,34 +1,53 @@
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
-import { Button, IconButton, Input } from "@earendil-works/elanor-react";
+import { Button, Drawer, Input } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { canArchive } from "../clients/pi-roam/agent-tree.ts";
-import { rowsOf, withoutEnvelope, withTurns } from "../clients/pi-roam/chat-model.ts";
+import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
+import { ancestorsOf, canArchive } from "../clients/pi-roam/agent-tree.ts";
+import { modelName } from "../clients/pi-roam/model-name.ts";
+import { rowsOf, withoutEnvelope, withTurns, writtenBy } from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
-import { Changes, useChanges } from "./changes.tsx";
+import { Changes, ChangesStat, useChanges } from "./changes.tsx";
 import { AgentsContext, ChatRow, Said } from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
 import type { LineComment } from "./line-comment.ts";
 import { Desktop } from "./desktop.tsx";
-import { back, go, useAction, useEndSeen, useSeen, useTarget, useTimeline } from "./hooks.ts";
-import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
+import {
+  back,
+  go,
+  newIn,
+  useAction,
+  useEndSeen,
+  useNarrow,
+  useSeen,
+  useTarget,
+  useTimeline,
+} from "./hooks.ts";
+import { BackIcon, ChangesIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
-import { Figures } from "./figures.tsx";
+import { figureLine } from "./figure-text.ts";
+import { FigureCard, Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
 import { AgentUsageDialog } from "./agent-usage.tsx";
 import { MessageBox } from "./message-box.tsx";
+import type { Sent } from "./message-box.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
 import { NextSteps } from "./next-steps.tsx";
+import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
 import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
+import { hasArrived, useSending } from "./sending.ts";
+import { MoveDialog } from "./project-move.tsx";
+import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
+import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
 import { WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
@@ -54,22 +73,39 @@ export function Chat({
   refresh: () => Promise<void>;
 }) {
   const agent = agents.find((one) => one.id === id);
-  const { live, known, problem, earlier, fresh } = useTimeline(id);
+  const { live, known, problem, earlier, fresh, isFromBefore } = useTimeline(id);
   const action = useAction();
-  const busy = live?.busy ?? agent?.status === "running";
-  const names = useMemo(() => new Map(agents.map((one) => [one.id, one.name])), [agents]);
+  const narrow = useNarrow();
+  const busy =
+    live === undefined || (isFromBefore && agent !== undefined)
+      ? agent?.status === "running"
+      : live.busy;
+  const workspace = useWorkspace();
+  const access = agent?.access ?? "owner";
+  const isMine = access === "owner";
+  const ownerName = nameIn(workspace, agent?.owner);
+  const me = workspace?.me.owner ?? (isMine ? agent?.owner : undefined);
+  const reader = me === undefined ? undefined : nameIn(workspace, me);
+  const names = useMemo(
+    () =>
+      new Map([
+        ...(workspace?.members ?? []).map((one) => [one.owner, one.displayName] as const),
+        ...agents.map((one) => [one.id, one.name] as const),
+      ]),
+    [agents, workspace],
+  );
   const [away, setAway] = useState(false);
   const [isOpen, setOpen] = useState(busy);
   if (isOpen !== busy && (busy || !away)) {
     setOpen(busy);
   }
-  const rows = useMemo(
-    () =>
-      known === undefined || live === undefined
-        ? []
-        : withTurns(rowsOf(known.entries, live, names), isOpen),
-    [known, live, names, isOpen],
+  const said = useMemo(
+    () => (known === undefined || live === undefined ? [] : rowsOf(known.entries, live, names)),
+    [known, live, names],
   );
+  const rows = useMemo(() => withTurns(said, isOpen), [said, isOpen]);
+  const { sending, send } = useSending(known?.entries.at(-1)?.id ?? 0);
+  const onTheirWay = sending.filter((one) => !hasArrived(one, said, live?.queued ?? []));
   const changes = useChanges(id, String(busy));
 
   const scroller = useRef<HTMLDivElement>(null);
@@ -82,10 +118,13 @@ export function Chat({
   const [arrived, setArrived] = useState<string>();
   const isJumping = target !== undefined && target !== arrived;
   const read = useEndSeen(end, isJumping ? undefined : newest) ? newest : undefined;
-  useSeen(id, read, agent?.unread === true, refresh);
+  useSeen(id, isMine && agent !== undefined ? read : undefined, agent?.unread === true, refresh);
   const composer = useRef<ComposerActions<MessageChip>>(null);
   const [renaming, setRenaming] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [picked, setPicked] = useState<Choice>();
   const toEnd = useCallback(() => {
     const element = scroller.current;
@@ -93,7 +132,7 @@ export function Chat({
       element.scrollTop = element.scrollHeight;
     }
   }, []);
-  useLayoutEffect(toEnd, [toEnd, rows]);
+  useLayoutEffect(toEnd, [toEnd, rows, onTheirWay.length]);
   const { run } = action;
   useEffect(() => {
     if (target === undefined || target === reached.current) {
@@ -154,7 +193,13 @@ export function Chat({
   const stop = async () => {
     const waiting = live?.queued.map((message) => message.text) ?? [];
     await api.abort(id);
-    return waiting.filter((text) => withoutEnvelope(text) === text).join("\n\n");
+    const own = isMine
+      ? waiting.filter((text) => withoutEnvelope(text) === text)
+      : waiting.flatMap((text) => {
+          const written = writtenBy(me, text);
+          return written === text ? [] : [written];
+        });
+    return own.join("\n\n");
   };
 
   const usual = models?.default;
@@ -206,8 +251,21 @@ export function Chat({
 
   const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
-  const items = [
+  const usageItem = {
+    name: "usage",
+    label: "Tokens and cost",
+    run: async () => setShowUsage(true),
+  };
+  const ownItems = [
     { name: "rename", label: "Rename", run: async () => setRenaming(true) },
+    ...(hasOthers(workspace) || agent?.sharing !== undefined
+      ? [{ name: "share", label: sharingLabel(agent?.sharing), run: async () => setSharing(true) }]
+      : []),
+    {
+      name: "move",
+      label: agent?.project === undefined ? "Put in a project" : "Move to another project",
+      run: async () => setMoving(true),
+    },
     agent?.pinned === true
       ? { name: "unpin", label: "Unpin", run: () => api.pin(id, false) }
       : { name: "pin", label: "Pin", run: () => api.pin(id, true) },
@@ -219,7 +277,7 @@ export function Chat({
         go("/");
       },
     },
-    { name: "usage", label: "Tokens and cost", run: async () => setShowUsage(true) },
+    usageItem,
     ...(busy
       ? [{ name: "stop", label: "Stop it and its agents", run: () => api.stopTree(id) }]
       : [{ name: "compact", label: "Compact the conversation", run: () => api.compact(id) }]),
@@ -228,21 +286,72 @@ export function Chat({
       ? [{ name: "archive", label: "Archive", run: () => api.archive(id) }]
       : []),
   ];
+  const items = isMine ? ownItems : [usageItem];
   const commands = items.map((item) => ({ ...item, run: () => act(item.run) }));
   const asked = {
     ...approvals,
     waiting: approvals.waiting.filter((approval) => approval.agentId === id),
   };
   const hasDesktop =
-    agent !== undefined && !archived && agent.target?.startsWith("runner:") !== true;
+    agent !== undefined && isMine && !archived && agent.target?.startsWith("runner:") !== true;
+  const project = isMine ? agent?.project : undefined;
   useOffered([
     ...commands,
+    ...(project === undefined
+      ? []
+      : [
+          {
+            name: "new-here",
+            label: `New agent in ${project.name}`,
+            run: () => go(newIn(project.id)),
+          },
+        ]),
     { name: "changes", label: "Show changed files", run: () => go(`/a/${id}/changes`) },
     ...(hasDesktop
       ? [{ name: "desktop", label: "Show its desktop", run: () => go(`/a/${id}/desktop`) }]
       : []),
   ]);
   const parent = agents.find((one) => one.id === agent?.parentId);
+  const news = useMemo(() => withNews(agents, id), [agents, id]);
+  const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
+  const isLanded = landedOf(landingsOf(family))?.over === true;
+  const post = ({ text, files, key }: Sent, steer: boolean, sendsDraft: boolean) => {
+    atEnd.current = true;
+    return send(key, text, async () => {
+      await api.send(id, { text, files, steer, id: key, sendsDraft });
+    });
+  };
+  const figures = {
+    context: measured?.context,
+    cached: measured?.cached,
+    size: models?.models.find((one) => one.id === choice.model)?.contextWindow,
+    spent: agent?.usageCost ?? 0,
+    onUsage: () => {
+      setShowMore(false);
+      setShowUsage(true);
+    },
+  };
+  const facts =
+    models === undefined || live === undefined
+      ? undefined
+      : figureLine(
+          models.models.find((one) => one.id === choice.model)?.name ?? modelName(choice.model),
+          choice.thinking,
+          figures,
+        );
+  const pickers = models !== undefined && (
+    <>
+      {isMine && (
+        <ModelPicker
+          models={models.models}
+          value={choice}
+          onChange={configure}
+          levelsInRow={narrow}
+        />
+      )}
+      {!narrow && <Figures {...figures} />}
+    </>
+  );
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
   return (
@@ -255,16 +364,32 @@ export function Chat({
           <button
             type="button"
             className="icon only-narrow"
-            aria-label="All agents"
+            aria-label={news.length === 0 ? "All agents" : `All agents, ${news.length} with news`}
             onClick={() => back("/")}
           >
             <BackIcon />
+            {news.length > 0 && <span className="count">{news.length}</span>}
           </button>
           <div className="title">
             {parent !== undefined && <AgentLink agent={parent.id}>{parent.name}</AgentLink>}
             <h1>{agent?.name ?? "Agent"}</h1>
+            {narrow && (
+              <button
+                type="button"
+                className="under"
+                aria-haspopup="dialog"
+                aria-label={`About this agent: ${facts ?? agent?.activity ?? agent?.repo ?? ""}`}
+                onClick={() => setShowMore(true)}
+              >
+                {facts ?? agent?.activity ?? agent?.repo ?? "\u00a0"}
+              </button>
+            )}
           </div>
-          {hasDesktop && (
+          <ChangesStat
+            changes={changes.changes}
+            onOpen={() => go(showChanges ? `/a/${id}` : `/a/${id}/changes`)}
+          />
+          {hasDesktop && !narrow && (
             <button
               type="button"
               className="icon"
@@ -275,7 +400,20 @@ export function Chat({
               <DesktopIcon />
             </button>
           )}
-          <Menu items={items} act={act} />
+          {narrow ? (
+            <button
+              type="button"
+              className="icon"
+              aria-label="More"
+              aria-haspopup="dialog"
+              aria-expanded={showMore}
+              onClick={() => setShowMore(true)}
+            >
+              <MoreIcon />
+            </button>
+          ) : (
+            <Menu items={items} act={act} />
+          )}
         </header>
         <div
           ref={scroller}
@@ -305,7 +443,7 @@ export function Chat({
                   key={row.key}
                   row={row}
                   agent={id}
-                  reader={agent?.owner}
+                  reader={reader}
                   onQuote={quote}
                   going={busy && index === newestRow}
                   whole={whole}
@@ -320,6 +458,9 @@ export function Chat({
                 text={withoutEnvelope(message.text)}
                 note={message.steer ? "Sending to the running agent" : "Queued"}
               />
+            ))}
+            {onTheirWay.map((one) => (
+              <Said key={`sending-${one.key}`} text={one.text} note="Sending…" isLeaving />
             ))}
             {busy && lastKind !== "steps" && (
               <p className="quiet">
@@ -339,15 +480,27 @@ export function Chat({
                 </p>
               )}
             <Notice problem={action.problem} />
+            {isMine && (
+              <WatchChips
+                watches={agent?.watches ?? []}
+                schedules={agent?.schedules ?? []}
+                portals={agent?.portals ?? []}
+                disabled={action.pending}
+                onStop={(url) => act(() => api.unwatch(id, url))}
+                onOpen={(port) => go(`/a/${id}/portal/${port}`)}
+                onClose={(port) => act(() => api.closePortal(id, port))}
+                onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
+              />
+            )}
             <div ref={end} className="end" />
           </div>
         </div>
         <Notice problem={problem} />
         <div className="dock">
           {away && (
-            <IconButton
+            <button
+              type="button"
               className="to-end"
-              hierarchy="secondary"
               aria-label="Scroll to the end"
               onClick={() => {
                 atEnd.current = true;
@@ -355,65 +508,130 @@ export function Chat({
               }}
             >
               <ArrowDownwardIcon />
-            </IconButton>
+            </button>
           )}
-          <WatchChips
-            watches={agent?.watches ?? []}
-            schedules={agent?.schedules ?? []}
-            portals={agent?.portals ?? []}
-            disabled={action.pending}
-            onStop={(url) => act(() => api.unwatch(id, url))}
-            onOpen={(port) => go(`/a/${id}/portal/${port}`)}
-            onClose={(port) => act(() => api.closePortal(id, port))}
-            onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
-          />
-          <NextSteps
-            changes={changes.changes}
-            replies={repliesAt(read, agent)}
-            about={newest}
-            busy={busy || live === undefined}
-            shipping={agent?.watches?.some((url) => url.includes("/pull/")) === true}
-            onEdit={(text) => {
-              composer.current?.insert(text, { space: true });
-              composer.current?.focus();
-            }}
-            onChanges={() => go(showChanges ? `/a/${id}` : `/a/${id}/changes`)}
-            send={async (text, key) => {
-              atEnd.current = true;
-              await api.send(id, { text, files: [], steer: false, id: key });
-            }}
-          />
-          <MessageBox
-            key={id}
-            draft={id}
-            placeholder="Message this agent"
-            files={files}
-            commands={commands}
-            actionsRef={composer}
-            send={async ({ text, files, key }) => {
-              atEnd.current = true;
-              await api.send(id, { text, files, steer: busy, id: key });
-            }}
-            onStop={busy ? stop : undefined}
-            footer={
-              models !== undefined &&
-              live !== undefined && (
-                <>
-                  <ModelPicker models={models.models} value={choice} onChange={configure} />
-                  <Figures
-                    context={measured?.context}
-                    cached={measured?.cached}
-                    size={models.models.find((one) => one.id === choice.model)?.contextWindow}
-                    spent={agent?.usageCost ?? 0}
-                    onUsage={() => setShowUsage(true)}
-                  />
-                </>
-              )
-            }
-          />
+          {isMine && (
+            <NextSteps
+              changes={changes.changes}
+              replies={repliesAt(read, agent)}
+              about={newest}
+              busy={busy || live === undefined || onTheirWay.length > 0}
+              shipping={agent?.watches?.some((url) => url.includes("/pull/")) === true}
+              next={narrow && agent?.needsYou === undefined ? news[0] : undefined}
+              onNext={(next) => go(`/a/${next}`, true)}
+              onArchive={
+                isLanded && !archived && canArchive(agents, id)
+                  ? async () => {
+                      await api.archive(id);
+                      await refresh();
+                      go(news[0] === undefined ? "/" : `/a/${news[0].id}`, true);
+                    }
+                  : undefined
+              }
+              onEdit={(text) => {
+                composer.current?.insert(text, { space: true });
+                composer.current?.focus();
+              }}
+              send={(text, key) => post({ text, files: [], key }, false, false)}
+            />
+          )}
+          {access === "view" ? (
+            <ReadOnly owner={ownerName} />
+          ) : (
+            <MessageBox
+              key={id}
+              draft={id}
+              placeholder={isMine ? "Message this agent" : `Message ${ownerName}’s agent`}
+              uploadTo={isMine ? undefined : id}
+              files={files}
+              commands={commands}
+              actionsRef={composer}
+              send={(message) => post(message, busy, true)}
+              sendsAtOnce
+              onStop={busy ? stop : undefined}
+              footer={!narrow && models !== undefined && live !== undefined && pickers}
+            />
+          )}
         </div>
+        {narrow && (
+          <Drawer.Root open={showMore} onOpenChange={setShowMore}>
+            <Drawer.Portal>
+              <Drawer.Backdrop className="scrim" />
+              <Drawer.Viewport>
+                <Drawer.Popup className="sheet">
+                  <Drawer.Content>
+                    <div className="grab" aria-hidden="true" />
+                    <Drawer.Title className="name">{agent?.name ?? "Agent"}</Drawer.Title>
+                    {(agent?.project ?? agent?.repo) !== undefined && (
+                      <p className="quiet">
+                        {[agent?.project?.name, agent?.repo].filter(Boolean).join(" · ")}
+                      </p>
+                    )}
+                    {!isMine && (
+                      <p className="quiet">
+                        {ownerName}’s agent, shared with the workspace to{" "}
+                        {access === "prompt"
+                          ? "prompt. It works with their sign-ins and at their cost."
+                          : "read."}
+                      </p>
+                    )}
+                    {models !== undefined && live !== undefined && (
+                      <>
+                        {isMine && <div className="picks">{pickers}</div>}
+                        <FigureCard {...figures} />
+                      </>
+                    )}
+                    <div className="doors">
+                      {hasDesktop && (
+                        <Drawer.Close className="door" onClick={() => go(`/a/${id}/desktop`)}>
+                          <DesktopIcon />
+                          Desktop
+                        </Drawer.Close>
+                      )}
+                      <Drawer.Close className="door" onClick={() => go(`/a/${id}/changes`)}>
+                        <ChangesIcon />
+                        Changes
+                      </Drawer.Close>
+                    </div>
+                    <div className="acts-list">
+                      {items.map(
+                        (item) =>
+                          (item.name !== "usage" || models === undefined || live === undefined) && (
+                            <Drawer.Close
+                              key={item.name}
+                              className="act"
+                              data-kind={item.name}
+                              onClick={() => act(item.run)}
+                            >
+                              {item.label}
+                            </Drawer.Close>
+                          ),
+                      )}
+                    </div>
+                  </Drawer.Content>
+                </Drawer.Popup>
+              </Drawer.Viewport>
+            </Drawer.Portal>
+          </Drawer.Root>
+        )}
         {showUsage && (
           <AgentUsageDialog id={id} agents={agents} onClose={() => setShowUsage(false)} />
+        )}
+        {sharing && agent !== undefined && (
+          <ShareDialog
+            sharing={agent.sharing ?? "private"}
+            onClose={() => setSharing(false)}
+            onShare={(next) => act(() => api.share(id, next))}
+          />
+        )}
+        {moving && agent !== undefined && (
+          <MoveDialog
+            agent={id}
+            current={agent.project?.id}
+            workspace={workspace}
+            onMoved={refresh}
+            onClose={() => setMoving(false)}
+          />
         )}
         {renaming && agent !== undefined && (
           <Rename

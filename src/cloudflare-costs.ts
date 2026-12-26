@@ -1,0 +1,674 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { formatError, isJsonObject } from "./parse";
+import type { Sql } from "./sql";
+
+/** What Cloudflare bills for, as the Usage page names it. Containers are split by what they ran for. */
+export type CloudflareProduct =
+  | "sandboxes"
+  | "jobs"
+  | "containers"
+  | "durableObjects"
+  | "workers"
+  | "r2"
+  | "d1"
+  | "builds";
+
+/** What one product cost on one of Cloudflare's days (UTC), at list price. */
+export type CloudflareRow = {
+  day: string;
+  product: CloudflareProduct;
+  /** The owner's agent it ran for: its sandbox and its Durable Object. */
+  agentId?: string;
+  /** The scheduled job whose container it was. */
+  job?: string;
+  cost: number;
+};
+
+/** `UsageReport.cloudflare`: the whole Cloudflare account's costs, as its analytics count them. */
+export type CloudflareCosts = {
+  /** When every product was last read; undefined while one never has been. */
+  readAt?: number;
+  /** Why some were not read the last time. */
+  problem?: string;
+  rows: Array<CloudflareRow>;
+  /** The calendar month so far: the plan, and what went past the usage it includes. */
+  month: { from: string; charge: number };
+};
+
+type MeterName =
+  | "containerCpu"
+  | "containerMemory"
+  | "containerDisk"
+  | "containerEgress"
+  | "workerRequests"
+  | "workerCpu"
+  | "objectRequests"
+  | "objectDuration"
+  | "objectRowsRead"
+  | "objectRowsWritten"
+  | "objectStorage"
+  | "r2ClassA"
+  | "r2ClassB"
+  | "r2Storage"
+  | "d1RowsRead"
+  | "d1RowsWritten"
+  | "d1Storage"
+  | "buildMinutes";
+
+type Meter = {
+  product: "containers" | "durableObjects" | "workers" | "r2" | "d1" | "builds";
+  /** Dollars a unit. */
+  price: number;
+  /** Units the plan includes each month. */
+  included: number;
+  /** A level held, in GB, billed by the GB-month; others are amounts used. */
+  isLevel?: true;
+};
+
+const MILLION = 1_000_000;
+const GIB = 2 ** 30;
+const GB = 1e9;
+
+/** Workers Paid list prices and what it includes, from Cloudflare's pricing pages on 26 December 2026. */
+const METERS: Record<MeterName, Meter> = {
+  containerCpu: { product: "containers", price: 0.00002, included: 375 * 60 },
+  containerMemory: { product: "containers", price: 0.0000025, included: 25 * 3600 },
+  containerDisk: { product: "containers", price: 0.00000007, included: 200 * 3600 },
+  // agent-default (not a user rule): 2026-12-26 — the North America and Europe rate, where the sandboxes run.
+  containerEgress: { product: "containers", price: 0.025, included: 1000 },
+  workerRequests: { product: "workers", price: 0.3 / MILLION, included: 10 * MILLION },
+  workerCpu: { product: "workers", price: 0.02 / MILLION, included: 30 * MILLION },
+  objectRequests: { product: "durableObjects", price: 0.15 / MILLION, included: MILLION },
+  objectDuration: { product: "durableObjects", price: 12.5 / MILLION, included: 400_000 },
+  objectRowsRead: { product: "durableObjects", price: 0.001 / MILLION, included: 25_000 * MILLION },
+  objectRowsWritten: { product: "durableObjects", price: 1 / MILLION, included: 50 * MILLION },
+  objectStorage: { product: "durableObjects", price: 0.2, included: 5, isLevel: true },
+  r2ClassA: { product: "r2", price: 4.5 / MILLION, included: MILLION },
+  r2ClassB: { product: "r2", price: 0.36 / MILLION, included: 10 * MILLION },
+  // Accounts that subscribed before 2027 pay this until 15 March 2027, then $0.0185.
+  r2Storage: { product: "r2", price: 0.015, included: 10, isLevel: true },
+  d1RowsRead: { product: "d1", price: 0.001 / MILLION, included: 25_000 * MILLION },
+  d1RowsWritten: { product: "d1", price: 1 / MILLION, included: 50 * MILLION },
+  d1Storage: { product: "d1", price: 0.75, included: 5, isLevel: true },
+  buildMinutes: { product: "builds", price: 0.005, included: 6000 },
+};
+
+/** Workers Paid, a month. */
+const PLAN = 5;
+
+const R2_FREE = new Set(["DeleteObject", "DeleteBucket", "AbortMultipartUpload"]);
+const R2_CLASS_A = new Set([
+  "ListBuckets",
+  "PutBucket",
+  "ListObjects",
+  "PutObject",
+  "CopyObject",
+  "CompleteMultipartUpload",
+  "CreateMultipartUpload",
+  "LifecycleStorageTierTransition",
+  "ListMultipartUploads",
+  "UploadPart",
+  "UploadPartCopy",
+  "ListParts",
+  "PutBucketEncryption",
+  "PutBucketCors",
+  "PutBucketLifecycleConfiguration",
+]);
+
+/** One meter's amount on a day, for whom: `agent:<id>`, `job:<name>` or "" for the account. */
+export type Reading = { day: string; meter: MeterName; subject: string; quantity: number };
+
+type Dataset = {
+  name: string;
+  /** Its field under `accounts`. */
+  field: string;
+  meters: ReadonlyArray<MeterName>;
+  /** Its selection, given its own filter. */
+  body: (filter: string) => string;
+  /** By `date`, or by `datetime`, as each dataset is known to accept. */
+  byTime?: true;
+  read: (row: JsonObject, known: Known) => Array<Reading>;
+};
+
+/** The agents an object's name may be, and the name of each Durable Object seen, by its id. */
+type Known = { agents: ReadonlySet<string>; names: ReadonlyMap<string, string> };
+
+/**
+ * Who a Durable Object, or the container it runs, is for: an agent by its id, or a job by the name `<owner>:<job>` of
+ * the object that runs it.
+ */
+function subjectOf(name: string, agents: ReadonlySet<string>): string {
+  if (agents.has(name)) {
+    return `agent:${name}`;
+  }
+  const job = /^[^:]+:([a-z0-9][a-z0-9-]*)$/.exec(name)?.[1];
+  return job === undefined ? "" : `job:${job}`;
+}
+
+const DATASETS: ReadonlyArray<Dataset> = [
+  {
+    name: "Durable Objects",
+    field: "durableObjectsPeriodicGroups",
+    meters: ["objectDuration", "objectRowsRead", "objectRowsWritten"],
+    body: (filter) =>
+      `durableObjectsPeriodicGroups(${filter}) {
+        dimensions { date name objectId } sum { duration rowsRead rowsWritten } }`,
+    read: (row, { agents }) => {
+      const dimensions = part(row, "dimensions");
+      const sum = part(row, "sum");
+      const subject = subjectOf(text(dimensions["name"]), agents);
+      return readings(text(dimensions["date"]), subject.startsWith("agent:") ? subject : "", {
+        objectDuration: amount(sum["duration"]),
+        objectRowsRead: amount(sum["rowsRead"]),
+        objectRowsWritten: amount(sum["rowsWritten"]),
+      });
+    },
+  },
+  {
+    name: "Containers",
+    field: "containersUsageAdaptiveGroups",
+    meters: ["containerCpu", "containerMemory", "containerDisk", "containerEgress"],
+    // A container's instance has the id of the Durable Object that runs it.
+    body: (filter) =>
+      `containersUsageAdaptiveGroups(${filter}) {
+        dimensions { date instanceId } sum { cpuTimeSec allocatedMemory allocatedDisk txBytes } }`,
+    read: (row, { agents, names }) => {
+      const dimensions = part(row, "dimensions");
+      const sum = part(row, "sum");
+      const name = names.get(text(dimensions["instanceId"])) ?? "";
+      return readings(text(dimensions["date"]), subjectOf(name, agents), {
+        containerCpu: amount(sum["cpuTimeSec"]),
+        containerMemory: amount(sum["allocatedMemory"]) / GIB,
+        containerDisk: amount(sum["allocatedDisk"]) / GB,
+        containerEgress: amount(sum["txBytes"]) / GB,
+      });
+    },
+  },
+  {
+    name: "Durable Object requests",
+    field: "durableObjectsInvocationsAdaptiveGroups",
+    meters: ["objectRequests"],
+    body: (filter) =>
+      `durableObjectsInvocationsAdaptiveGroups(${filter}) { dimensions { date } sum { requests } }`,
+    read: (row) =>
+      readings(text(part(row, "dimensions")["date"]), "", {
+        objectRequests: amount(part(row, "sum")["requests"]),
+      }),
+  },
+  {
+    name: "Durable Object storage",
+    field: "durableObjectsSqlStorageGroups",
+    meters: ["objectStorage"],
+    body: (filter) =>
+      `durableObjectsSqlStorageGroups(${filter}) { dimensions { date namespaceId } max { storedBytes } }`,
+    read: (row) =>
+      readings(text(part(row, "dimensions")["date"]), "", {
+        objectStorage: amount(part(row, "max")["storedBytes"]) / GB,
+      }),
+  },
+  {
+    name: "Workers",
+    field: "workersInvocationsAdaptive",
+    meters: ["workerRequests", "workerCpu"],
+    body: (filter) =>
+      `workersInvocationsAdaptive(${filter}) {
+        dimensions { date eventType } sum { requests cpuTimeUs } }`,
+    read: (row) => {
+      const dimensions = part(row, "dimensions");
+      const sum = part(row, "sum");
+      return readings(text(dimensions["date"]), "", {
+        // Tail Workers' invocations are not billed as requests; their CPU time is.
+        workerRequests: dimensions["eventType"] === "tail" ? 0 : amount(sum["requests"]),
+        workerCpu: amount(sum["cpuTimeUs"]) / 1000,
+      });
+    },
+  },
+  {
+    name: "R2 operations",
+    field: "r2OperationsAdaptiveGroups",
+    meters: ["r2ClassA", "r2ClassB"],
+    byTime: true,
+    body: (filter) =>
+      `r2OperationsAdaptiveGroups(${filter}) { dimensions { date actionType } sum { requests } }`,
+    read: (row) => {
+      const dimensions = part(row, "dimensions");
+      const action = text(dimensions["actionType"]);
+      const requests = R2_FREE.has(action) ? 0 : amount(part(row, "sum")["requests"]);
+      return readings(text(dimensions["date"]), "", {
+        r2ClassA: R2_CLASS_A.has(action) ? requests : 0,
+        r2ClassB: R2_CLASS_A.has(action) ? 0 : requests,
+      });
+    },
+  },
+  {
+    name: "R2 storage",
+    field: "r2StorageAdaptiveGroups",
+    meters: ["r2Storage"],
+    body: (filter) =>
+      `r2StorageAdaptiveGroups(${filter}) {
+        dimensions { date bucketName } max { payloadSize metadataSize } }`,
+    read: (row) => {
+      const max = part(row, "max");
+      return readings(text(part(row, "dimensions")["date"]), "", {
+        r2Storage: (amount(max["payloadSize"]) + amount(max["metadataSize"])) / GB,
+      });
+    },
+  },
+  {
+    name: "D1",
+    field: "d1AnalyticsAdaptiveGroups",
+    meters: ["d1RowsRead", "d1RowsWritten"],
+    body: (filter) =>
+      `d1AnalyticsAdaptiveGroups(${filter}) { dimensions { date } sum { rowsRead rowsWritten } }`,
+    read: (row) => {
+      const sum = part(row, "sum");
+      return readings(text(part(row, "dimensions")["date"]), "", {
+        d1RowsRead: amount(sum["rowsRead"]),
+        d1RowsWritten: amount(sum["rowsWritten"]),
+      });
+    },
+  },
+  {
+    name: "D1 storage",
+    field: "d1StorageAdaptiveGroups",
+    meters: ["d1Storage"],
+    body: (filter) =>
+      `d1StorageAdaptiveGroups(${filter}) {
+        dimensions { date databaseId } max { databaseSizeBytes } }`,
+    read: (row) =>
+      readings(text(part(row, "dimensions")["date"]), "", {
+        d1Storage: amount(part(row, "max")["databaseSizeBytes"]) / GB,
+      }),
+  },
+  {
+    name: "Workers Builds",
+    field: "workersBuildsBuildMinutesAdaptiveGroups",
+    meters: ["buildMinutes"],
+    body: (filter) =>
+      `workersBuildsBuildMinutesAdaptiveGroups(${filter}) { dimensions { date } sum { buildMinutes } }`,
+    read: (row) =>
+      readings(text(part(row, "dimensions")["date"]), "", {
+        buildMinutes: amount(part(row, "sum")["buildMinutes"]),
+      }),
+  },
+];
+
+/** The dataset whose rows name the Durable Objects, which the containers' rows need. */
+const OBJECTS = "durableObjectsPeriodicGroups";
+
+function readings(
+  day: string,
+  subject: string,
+  amounts: Partial<Record<MeterName, number>>,
+): Array<Reading> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    return [];
+  }
+  return Object.entries(amounts).flatMap(([meter, quantity]) =>
+    isMeterName(meter) && quantity > 0 ? [{ day, meter, subject, quantity }] : [],
+  );
+}
+
+function isMeterName(name: string): name is MeterName {
+  return Object.hasOwn(METERS, name);
+}
+
+function part(row: JsonObject, key: string): JsonObject {
+  const value = row[key];
+  return isJsonObject(value) ? value : {};
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function amount(value: unknown): number {
+  const number = typeof value === "number" ? value : typeof value === "string" ? Number(value) : 0;
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+/** A GraphQL request to Cloudflare's analytics. */
+export type AnalyticsQuery = { query: string; variables: Record<string, string | number> };
+
+// agent-default (not a user rule): 2026-12-26 — rows asked for at once; a window that fills them is split in two.
+const LIMIT = 10_000;
+
+export function datasetQuery(
+  dataset: Pick<Dataset, "body" | "byTime">,
+  account: string,
+  start: string,
+  end: string,
+): AnalyticsQuery {
+  const [declared, filter, variables] =
+    dataset.byTime === true
+      ? [
+          "$from: Time!, $to: Time!",
+          "filter: { datetime_geq: $from, datetime_lt: $to }",
+          { from: `${start}T00:00:00Z`, to: `${dayAfter(end)}T00:00:00Z` },
+        ]
+      : [
+          "$start: Date!, $end: Date!",
+          "filter: { date_geq: $start, date_leq: $end }",
+          { start, end },
+        ];
+  return {
+    query: `query ($account: string!, ${declared}, $limit: uint64!) {
+  viewer { accounts(filter: { accountTag: $account }) { ${dataset.body(`limit: $limit, ${filter}`)} } }
+}`,
+    variables: { account, ...variables, limit: LIMIT },
+  };
+}
+
+/** The rows of `field` in Cloudflare's answer, or why there are none. */
+export function answerRows(answer: JsonObject, field: string): Array<JsonObject> {
+  const errors = Array.isArray(answer["errors"]) ? answer["errors"].filter(isJsonObject) : [];
+  if (errors.length > 0) {
+    throw new Error(errors.map((error) => text(error["message"]) || "an error").join("; "));
+  }
+  const accounts = part(answer, "data")["viewer"];
+  const account = isJsonObject(accounts) ? accounts["accounts"] : undefined;
+  const first = Array.isArray(account) ? account[0] : undefined;
+  if (!isJsonObject(first)) {
+    throw new Error("Cloudflare's answer has no account; the token may be for another one");
+  }
+  const rows = first[field];
+  if (rows === null || rows === undefined) {
+    return [];
+  }
+  if (!Array.isArray(rows)) {
+    throw new TypeError(`Cloudflare's ${field} is not a list`);
+  }
+  return rows.filter(isJsonObject);
+}
+
+const DAY_MS = 86_400_000;
+// agent-default (not a user rule): 2026-12-26 — Cloudflare refuses to reach back further than 4 weeks and 4 days.
+const REACH_DAYS = 30;
+// agent-default (not a user rule): 2026-12-26 — days read again each time, as Cloudflare's counts of them still grow.
+const REREAD_DAYS = 2;
+
+const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+const dayAfter = (day: string) => utcDay(Date.parse(day) + DAY_MS);
+
+function daysBetween(start: string, end: string): number {
+  return Math.round((Date.parse(end) - Date.parse(start)) / DAY_MS);
+}
+
+type ReadRow = {
+  dataset: string;
+  read_at: number | null;
+  good_at: number | null;
+  problem: string | null;
+};
+
+/** Control's copy of what Cloudflare's analytics counted, by day, meter and agent or job. */
+export class CloudflareLedger {
+  readonly #sql: Sql;
+
+  constructor(sql: Sql) {
+    this.#sql = sql;
+    sql.exec(`CREATE TABLE IF NOT EXISTS cloudflare_usage (
+      day TEXT NOT NULL, meter TEXT NOT NULL, subject TEXT NOT NULL, quantity REAL NOT NULL,
+      PRIMARY KEY (day, meter, subject)) WITHOUT ROWID`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS cloudflare_objects (
+      object_id TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS cloudflare_reads (
+      dataset TEXT PRIMARY KEY, read_at INTEGER, good_at INTEGER, problem TEXT)`);
+  }
+
+  /** When everything was last read, whether or not it worked; undefined while something never was. */
+  readAt(): number | undefined {
+    const reads = this.#reads();
+    const times = DATASETS.map(({ name }) => reads.get(name)?.read_at ?? undefined);
+    return times.every((time) => time !== undefined) ? Math.min(...times) : undefined;
+  }
+
+  /**
+   * Reads what Cloudflare counted since each dataset was last read well, and keeps it in place of what it had for those
+   * days. `ask` sends one query; `agents` are the ids of the agents a Durable Object's name may be. The Durable Objects
+   * go first, as their names say whom each container ran for.
+   */
+  async read(
+    ask: (query: AnalyticsQuery) => Promise<JsonObject>,
+    account: string,
+    agents: ReadonlySet<string>,
+    now: number,
+  ): Promise<void> {
+    const reads = this.#reads();
+    const today = utcDay(now);
+    const earliest = utcDay(now - REACH_DAYS * DAY_MS);
+    const readOne = async (dataset: Dataset) => {
+      const good = reads.get(dataset.name)?.good_at ?? undefined;
+      const after = good === undefined ? earliest : utcDay(good - REREAD_DAYS * DAY_MS);
+      const start = after > earliest ? after : earliest;
+      let problem: string | undefined;
+      try {
+        const rows = await readWindow(ask, dataset, account, start, today);
+        if (dataset.field === OBJECTS) {
+          this.#name(rows);
+        }
+        const known = { agents, names: this.#names() };
+        this.#keep(
+          dataset.meters,
+          start,
+          today,
+          rows.flatMap((row) => dataset.read(row, known)),
+        );
+      } catch (error) {
+        problem = `${dataset.name}: ${formatError(error).slice(0, 300)}`;
+      }
+      this.#sql.exec(
+        `INSERT INTO cloudflare_reads (dataset, read_at, good_at, problem) VALUES (?, ?, ?, ?)
+         ON CONFLICT (dataset) DO UPDATE SET read_at = excluded.read_at,
+           good_at = COALESCE(excluded.good_at, good_at), problem = excluded.problem`,
+        dataset.name,
+        now,
+        problem === undefined ? now : null,
+        problem ?? null,
+      );
+    };
+    const objects = DATASETS.find(({ field }) => field === OBJECTS);
+    if (objects !== undefined) {
+      await readOne(objects);
+    }
+    await Promise.all(
+      DATASETS.flatMap((dataset) => (dataset === objects ? [] : [readOne(dataset)])),
+    );
+  }
+
+  /** The costs on `days`, Cloudflare's, with `agentId` only for agents of `owner`. */
+  report(owner: string, days: ReadonlyArray<string>, now: number): CloudflareCosts {
+    const first = days[0] ?? utcDay(now);
+    const monthStart = `${utcDay(now).slice(0, 7)}-01`;
+    const stored = this.#sql
+      .exec<{ day: string; meter: string; subject: string; quantity: number; mine: number }>(
+        `SELECT day, meter, subject, quantity,
+           EXISTS (SELECT 1 FROM agents WHERE agents.owner = ? AND 'agent:' || agents.id = subject) AS mine
+         FROM cloudflare_usage WHERE day >= ? ORDER BY day`,
+        owner,
+        first < monthStart ? first : monthStart,
+      )
+      .toArray();
+    const rows = new Map<string, CloudflareRow>();
+    const month = new Map<MeterName, number>();
+    for (const { day, meter, subject, quantity, mine } of stored) {
+      if (!isMeterName(meter)) {
+        continue;
+      }
+      if (day >= monthStart) {
+        month.set(meter, (month.get(meter) ?? 0) + quantity);
+      }
+      if (day < first) {
+        continue;
+      }
+      const row = rowOf(day, METERS[meter].product, subject, mine === 1);
+      const key = [row.day, row.product, row.agentId ?? "", row.job ?? ""].join("\n");
+      const sum = rows.get(key) ?? row;
+      sum.cost += dayCost(METERS[meter], quantity, day);
+      rows.set(key, sum);
+    }
+    const problems = [...this.#reads().values()].flatMap(({ problem }) => problem ?? []);
+    const costs: CloudflareCosts = {
+      rows: [...rows.values()].filter(({ cost }) => cost > 0),
+      month: {
+        from: monthStart,
+        charge: monthCharge(
+          month,
+          daysBetween(monthStart, utcDay(now)) + 1,
+          daysInMonth(monthStart),
+        ),
+      },
+    };
+    const readAt = this.readAt();
+    if (readAt !== undefined) {
+      costs.readAt = readAt;
+    }
+    if (problems.length > 0) {
+      costs.problem = problems.join("; ");
+    }
+    return costs;
+  }
+
+  /** What `ids` cost Cloudflare, each, on every day kept. */
+  spentBy(ids: ReadonlyArray<string>): Map<string, number> {
+    const spent = new Map<string, number>();
+    for (const id of ids) {
+      const stored = this.#sql
+        .exec<{ day: string; meter: string; quantity: number }>(
+          "SELECT day, meter, quantity FROM cloudflare_usage WHERE subject = ?",
+          `agent:${id}`,
+        )
+        .toArray();
+      let cost = 0;
+      for (const { day, meter, quantity } of stored) {
+        cost += isMeterName(meter) ? dayCost(METERS[meter], quantity, day) : 0;
+      }
+      spent.set(id, cost);
+    }
+    return spent;
+  }
+
+  #keep(meters: ReadonlyArray<MeterName>, start: string, end: string, found: Array<Reading>): void {
+    for (const meter of meters) {
+      this.#sql.exec(
+        "DELETE FROM cloudflare_usage WHERE meter = ? AND day >= ? AND day <= ?",
+        meter,
+        start,
+        end,
+      );
+    }
+    for (const { day, meter, subject, quantity } of found) {
+      this.#sql.exec(
+        `INSERT INTO cloudflare_usage (day, meter, subject, quantity) VALUES (?, ?, ?, ?)
+         ON CONFLICT (day, meter, subject) DO UPDATE SET quantity = quantity + excluded.quantity`,
+        day,
+        meter,
+        subject,
+        quantity,
+      );
+    }
+  }
+
+  #name(rows: ReadonlyArray<JsonObject>): void {
+    for (const row of rows) {
+      const dimensions = part(row, "dimensions");
+      const id = text(dimensions["objectId"]);
+      const name = text(dimensions["name"]);
+      if (id !== "" && name !== "") {
+        this.#sql.exec(
+          "INSERT OR REPLACE INTO cloudflare_objects (object_id, name) VALUES (?, ?)",
+          id,
+          name,
+        );
+      }
+    }
+  }
+
+  #names(): Map<string, string> {
+    return new Map(
+      this.#sql
+        .exec<{ object_id: string; name: string }>("SELECT object_id, name FROM cloudflare_objects")
+        .toArray()
+        .map((row) => [row.object_id, row.name]),
+    );
+  }
+
+  #reads(): Map<string, ReadRow> {
+    return new Map(
+      this.#sql
+        .exec<ReadRow>("SELECT * FROM cloudflare_reads")
+        .toArray()
+        .map((row) => [row.dataset, row]),
+    );
+  }
+}
+
+async function readWindow(
+  ask: (query: AnalyticsQuery) => Promise<JsonObject>,
+  dataset: Dataset,
+  account: string,
+  start: string,
+  end: string,
+): Promise<Array<JsonObject>> {
+  const rows = answerRows(await ask(datasetQuery(dataset, account, start, end)), dataset.field);
+  if (rows.length < LIMIT) {
+    return rows;
+  }
+  const span = daysBetween(start, end);
+  if (span === 0) {
+    throw new Error(`more than ${LIMIT} rows on ${start}`);
+  }
+  const middle = utcDay(Date.parse(start) + Math.floor(span / 2) * DAY_MS);
+  return [
+    ...(await readWindow(ask, dataset, account, start, middle)),
+    ...(await readWindow(ask, dataset, account, dayAfter(middle), end)),
+  ];
+}
+
+function rowOf(
+  day: string,
+  product: Meter["product"],
+  subject: string,
+  isMine: boolean,
+): CloudflareRow {
+  const isAgent = subject.startsWith("agent:");
+  const row: CloudflareRow = { day, product, cost: 0 };
+  if (product === "containers") {
+    row.product = isAgent ? "sandboxes" : subject.startsWith("job:") ? "jobs" : "containers";
+  }
+  if (isAgent && isMine) {
+    row.agentId = subject.slice("agent:".length);
+  } else if (subject.startsWith("job:")) {
+    row.job = subject.slice("job:".length);
+  }
+  return row;
+}
+
+function daysInMonth(day: string): number {
+  const [year = 0, month = 1] = day.split("-").map(Number);
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** At list price: a level is a day's share of a GB-month. */
+function dayCost(meter: Meter, quantity: number, day: string): number {
+  return meter.isLevel === true
+    ? (quantity * meter.price) / daysInMonth(day)
+    : quantity * meter.price;
+}
+
+/** What `used` comes to, in a month of `length` days whose first `elapsed` it covers, after the plan's allowances. */
+function monthCharge(
+  used: ReadonlyMap<MeterName, number>,
+  elapsed: number,
+  length: number,
+): number {
+  let charge = PLAN;
+  for (const [name, quantity] of used) {
+    const meter = METERS[name];
+    charge +=
+      meter.isLevel === true
+        ? Math.max(0, quantity / elapsed - meter.included) * meter.price * (elapsed / length)
+        : Math.max(0, quantity - meter.included) * meter.price;
+  }
+  return charge;
+}

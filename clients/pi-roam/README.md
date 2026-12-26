@@ -19,16 +19,23 @@ approve cloud agents.
 - **Under a cloud session's message box:** gated tool calls to approve or refuse, what the agent waits for on GitHub or
   Cloudflare, and its schedules. Press a schedule for its script, its next run and how the last went; a cross ends it.
 - **Desktop:** the agent's own browser and screen, beside the chat.
-- **Cloud agents** (kind `tmustier.cloud.connection`): one per Pi, in Global's settings. It keeps the Worker's address,
-  the API token in Pi's vault, and the last agent and approval lists.
+- **For agents** (`tmustier__cloud__connection`, behind code mode): a session's agents on this device or another of
+  Pi's machines list the cloud agents with what each needs, start one on a task, message it, wait for its answer and
+  stop it. Approving a cloud agent's gated call stays a person's.
+- **For other plugins** (`tmustier-cloud/contract`): the agents with what each needs from its owner, the approvals,
+  the session that shows each agent, and the calls that start, message and stop agents. A plugin of your own can
+  draw them anywhere in Pi; [docs/extending.md](docs/extending.md) says how, with a whole example.
 
 ## Who may do what
 
 | Role at the connection | Can |
 | --- | --- |
 | Viewer | see agents and approvals; refresh |
-| Participant | also decide approvals, end watches and schedules, and use the desktop |
+| Participant | also start, message and stop agents, decide approvals, end watches and schedules, and use the desktop |
 | Admin (people) | also set the Worker address and token |
+
+A session's agents have the role their session gives them here, a Participant's at most. Their tools start, message
+and stop agents; none decides an approval.
 
 ## Set up
 
@@ -43,12 +50,16 @@ approve cloud agents.
 
 ```sh
 npm run check   # tsc, Biome, pi-roam plugin check
-npm test        # the connection against a stand-in Worker and vault
+npm test        # the connection against a stand-in Worker and vault; the agents' tools on a real Pi server
 pi-roam apply   # load a change into the running Pi
 ```
 
 After a change to `package.json`, its version included, Pi asks for an install and a restart. Removing the plugin
 source and installing it again does the same without a restart; the connection stays.
+
+Without your own Pi, or without the real agents: `npm run dev:pi` from the repository's root starts a Pi with this
+plugin, signed in to a Worker on this machine whose model is a stand-in (the repository's README, "Local
+development"). It prints the two things to press the first time. Run it again to load a change.
 
 `timeline.ts` is a copy of the Worker's `src/timeline.ts`; change that one, then copy it here. From the repository's
 root, `npm run check:clients` compares them and runs both commands above.

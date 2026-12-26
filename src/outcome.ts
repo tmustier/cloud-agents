@@ -46,6 +46,7 @@ type ModelName = { provider: string; id: string };
 // agent-default (not a user rule): 2026-12-26 — which model counts as the small one.
 export const SMALL_MODELS: ReadonlyArray<ModelName & { of: string }> = [
   { provider: "anthropic", of: "claude-", id: "claude-haiku-5-5" },
+  { provider: "openai-codex", of: "gpt-", id: "gpt-6-luna" },
   { provider: "openrouter", of: "anthropic/", id: "anthropic/claude-haiku-5.5" },
   { provider: "openrouter", of: "openai/", id: "openai/gpt-5.4-nano" },
   { provider: "openrouter", of: "google/", id: "google/gemini-3.5-flash-lite" },
@@ -70,6 +71,9 @@ export function judgeModelFor({
   const small = SMALL_MODELS.find((one) => one.provider === provider && model.startsWith(one.of));
   return small === undefined ? undefined : { provider, id: small.id };
 }
+
+/** The user's choice for the watchdog. */
+export const LUNA: ModelName = { provider: "openai-codex", id: "gpt-6-luna" };
 
 // agent-default (not a user rule): 2026-12-26 — a verdict takes about 100 tokens; some models think first.
 export const JUDGE_MAX_TOKENS = 1000;
@@ -291,9 +295,13 @@ type Attention = Pick<AgentRecord, "status" | "pendingApprovals"> & {
   seenThrough?: number;
   owed: boolean;
   needsAnswer: boolean;
+  archived: boolean;
 };
 
-/** Whether an agent said something its owner hasn't seen, and whether that waits for them. */
+/**
+ * Whether an agent said something its owner hasn't seen, and whether it waits for them. A question or a failure waits
+ * until the agent runs again, seen or not, or until it is archived.
+ */
 export function attentionOf({
   status,
   pendingApprovals,
@@ -301,18 +309,21 @@ export function attentionOf({
   seenThrough,
   owed,
   needsAnswer,
+  archived,
 }: Attention): Pick<AgentRecord, "unread" | "needsYou"> {
   if (pendingApprovals > 0) {
     return { needsYou: "approval" };
   }
-  const unread = seenThrough === 0 || (owed && (saidThrough ?? 0) > (seenThrough ?? 0));
-  if (!unread || status === "running" || status === "waiting_approval") {
+  if (status === "running" || status === "waiting_approval") {
     return {};
   }
-  if (status === "failed") {
-    return { unread, needsYou: "failure" };
-  }
-  return needsAnswer ? { unread, needsYou: "question" } : { unread };
+  const unread = seenThrough === 0 || (owed && (saidThrough ?? 0) > (seenThrough ?? 0));
+  const waits = unread || (owed && saidThrough !== undefined);
+  const needsYou = status === "failed" ? "failure" : needsAnswer ? "question" : undefined;
+  return {
+    ...(unread && { unread }),
+    ...(waits && !archived && status !== "stopped" && needsYou !== undefined && { needsYou }),
+  };
 }
 
 // Slack takes 12,000 characters in such a message; a question stands at the end of a long answer.

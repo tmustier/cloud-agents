@@ -29,6 +29,7 @@ npm run check       # regenerates cf types, runs oxfmt check + type-aware oxlint
 npm run check:specs # model-checks TLA+ specs under specs/ with everystate
 npm test            # fast unit tests (Vitest via Vite+)
 npm run test:offline # the Worker and its page here, with a stand-in model; no Docker or sign-in
+npm run dev:pi      # a Pi with the plugin in clients/pi-roam, signed in to that Worker, to look at in a browser
 npm run test:e2e    # deploys a disposable test Worker, runs real agents, and deletes the Worker
 npm run test:e2e:smoke # page and docs only; still deploys and runs real agents
 npm run fmt         # formats code with oxfmt via Vite+
@@ -38,4 +39,6 @@ Run `npm run check` and `npm test` after every change, and `npm run test:offline
 
 ## Releasing
 
-Merge to `main`, then move the `release` branch to that commit; Cloudflare builds and deploys it. README "Deploy" has the command, how to check the result and how to go back. Agents hold no Cloudflare login and need none.
+Push finished work to `main` directly; no pull request is needed unless Thomas asks for one. Use a branch while something is unfinished or waits for his decision. The checks run on `main` too: watch them after a push, and fix or revert what they find.
+
+To release, move the `release` branch to a commit on `main`; Cloudflare builds and deploys it. README "Deploy" has the command, how to check the result and how to go back. Agents hold no Cloudflare login and need none.

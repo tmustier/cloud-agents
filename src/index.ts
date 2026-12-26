@@ -2,9 +2,10 @@ import { profileName } from "./chrome-profile";
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
 import { repoRefusal } from "./project";
+import type { ProjectChange } from "./agent-projects";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { accessEmail, accessSettings } from "./access";
+import { accessEmail, accessSettings, pagePrincipal, signedInUntil } from "./access";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "./models";
 import {
   controlNameForOwner,
@@ -16,8 +17,9 @@ import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
+import { parseAddedConnector } from "./connector-policy";
 import { readAskingCall } from "./approvals";
-import { fileAnswer, ifChanged } from "./downloads";
+import { fileAnswer, noSuchPart, partOf } from "./downloads";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
@@ -25,7 +27,13 @@ import { JOB_NAME } from "./job-spec";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
 import { answerSecrets } from "./secrets-api";
-import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
+import type {
+  AgentRecord,
+  AgentSettings,
+  FileRef,
+  FirstMessage,
+  MessageEnvelope,
+} from "./protocol";
 import { answerPortal, isPort, isPortalHost, portalEntrance, portalSettings } from "./portals";
 import { parseTestCopy } from "./test-copy";
 import { formatAgentTarget, parseAgentTarget, runnerDoName, networkRoute } from "./runner-protocol";
@@ -40,6 +48,11 @@ import {
   slackRespondToInteraction,
   verifySlackSignature,
 } from "./slack";
+import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
+import type { AgentAccess } from "./sharing";
+import { isDraftKey, parseDraft } from "./drafts";
+import type { SpawnAgentInput, SpawnAgentResult } from "./control";
+import { parsePushDevice } from "./web-push";
 import { webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 
@@ -59,6 +72,50 @@ function controlForOwner(owner: string, defaultOwner: string) {
 
 function getDirectory() {
   return exports.Directory.getByName("directory");
+}
+
+/** Keeps a new agent that no other agent started, shared as its project says or else as the workspace does. */
+async function keepNew(defaultOwner: string, input: SpawnAgentInput): Promise<SpawnAgentResult> {
+  const directory = getDirectory();
+  const kept = await controlForOwner(input.owner, defaultOwner).spawnAgent({
+    ...input,
+    workspaceSharing: await directory.defaultSharing(),
+  });
+  if (kept.record.sharing !== undefined) {
+    await directory.addSharer(input.owner);
+  }
+  return kept;
+}
+
+type ReachedAgent = {
+  record: AgentRecord;
+  access: AgentAccess;
+  /** Its owner's. */
+  control: ReturnType<typeof controlForOwner>;
+};
+
+/** Agent `id` for `person`: their own, or one another member shared with the workspace. */
+async function reachAgent(
+  person: string,
+  id: string,
+  defaultOwner: string,
+): Promise<ReachedAgent | undefined> {
+  const own = controlForOwner(person, defaultOwner);
+  const record = await own.agent(person, id);
+  if (record !== undefined) {
+    return { record, access: "owner", control: own };
+  }
+  const shared = await Promise.all(
+    (await getDirectory().sharers(person)).map(async (sharer) => {
+      const control = controlForOwner(sharer, defaultOwner);
+      const theirs = await control.agent(sharer, id);
+      const access = theirs === undefined ? undefined : accessTo(theirs, person);
+      return theirs === undefined || access === undefined
+        ? undefined
+        : { record: theirs, access, control };
+    }),
+  );
+  return shared.find((reached) => reached !== undefined);
 }
 
 /**
@@ -157,7 +214,9 @@ async function signedIn(request: Request, env: Env): Promise<AuthPrincipal | und
     emails: env.ACCESS_EMAILS,
   });
   const email = settings === undefined ? undefined : await accessEmail(request, settings);
-  return email === undefined ? undefined : { owner: env.OWNER, role: "member" };
+  return settings === undefined || email === undefined
+    ? undefined
+    : pagePrincipal(email, await getDirectory().userByEmail(email), settings, env.OWNER);
 }
 
 async function answerApi(
@@ -178,8 +237,94 @@ async function answerApi(
         owner,
         role: principal.role,
         displayName: user?.displayName ?? owner,
+        email: user?.email ?? null,
         slackUserId: user?.slackUserId ?? null,
       });
+    }
+    if (parts[0] === "projects" && parts.length <= 2) {
+      const id = parts[1];
+      if (request.method === "GET" && id === undefined) {
+        return json({ projects: await control.projects() });
+      }
+      if (request.method === "DELETE" && id !== undefined) {
+        return (await control.removeProject(id))
+          ? json({ removed: id })
+          : json({ error: "no such project" }, 404);
+      }
+      const isNew = request.method === "POST" && id === undefined;
+      const isChange = request.method === "PUT" && id !== undefined;
+      const body = isNew || isChange ? await readJsonObject(request) : undefined;
+      if (body === undefined) {
+        return json({ error: "POST /projects or PUT /projects/:id with a JSON object" }, 400);
+      }
+      const change: ProjectChange = {};
+      if (typeof body["name"] === "string") {
+        change.name = body["name"];
+      }
+      if (body["sharing"] !== undefined) {
+        const sharing = parseSharing(body["sharing"]);
+        if (sharing === undefined && body["sharing"] !== null) {
+          return json(
+            { error: "sharing is private, view or prompt, or null to follow the workspace" },
+            400,
+          );
+        }
+        change.sharing = sharing ?? null;
+      }
+      if (typeof body["repo"] === "string" && body["repo"].trim() !== "") {
+        const opened = await control.openProject(body["repo"]);
+        if ("error" in opened) {
+          return json({ error: opened.error }, 400);
+        }
+        change.repo = opened.project.repo;
+      } else if (body["repo"] !== undefined) {
+        change.repo = null;
+      }
+      if (change.sharing !== undefined && change.sharing !== null && change.sharing !== "private") {
+        await directory.addSharer(owner);
+      }
+      if (id === undefined) {
+        const { name, repo, sharing } = change;
+        const added = await control.addProject({
+          name: name ?? "",
+          ...(typeof repo === "string" && { repo }),
+          ...(typeof sharing === "string" && { sharing }),
+        });
+        return "error" in added ? json(added, 400) : json(added, 201);
+      }
+      const changed = await control.changeProject(id, change);
+      if (changed === undefined) {
+        return json({ error: "no such project" }, 404);
+      }
+      return "error" in changed
+        ? json(changed, 400)
+        : json({ ...changed.project, changedAgents: changed.agents });
+    }
+    if (parts[0] === "workspace" && parts.length === 1) {
+      if (request.method === "PUT") {
+        if (!isAdmin) {
+          return json({ error: "admin role required" }, 403);
+        }
+        const sharing = parseSharing((await readJsonObject(request))?.["sharing"]);
+        if (sharing === undefined) {
+          return json({ error: "sharing is required: private, view or prompt" }, 400);
+        }
+        await directory.setDefaultSharing(sharing);
+      }
+      if (request.method === "GET" || request.method === "PUT") {
+        const members = await directory.listUsers();
+        return json({
+          me: { owner, role: principal.role },
+          sharing: await directory.defaultSharing(),
+          members: members.map((member) => ({
+            owner: member.owner,
+            displayName: member.displayName,
+            role: member.role,
+            email: member.email ?? null,
+            disabled: member.disabledAt !== undefined,
+          })),
+        });
+      }
     }
     if (parts[0] === "users") {
       if (!isAdmin) {
@@ -199,13 +344,20 @@ async function answerApi(
         if (typeof body["displayName"] === "string") {
           input.displayName = body["displayName"];
         }
+        if (typeof body["email"] === "string") {
+          input.email = body["email"];
+        }
         if (typeof body["slackUserId"] === "string") {
           input.slackUserId = body["slackUserId"];
         }
         if (role !== undefined) {
           input.role = role;
         }
-        return json(await directory.upsertUser(input), 201);
+        try {
+          return json(await directory.upsertUser(input), 201);
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
       }
       const targetOwner = parts[1];
       if (request.method === "DELETE" && parts.length === 2 && targetOwner !== undefined) {
@@ -271,6 +423,38 @@ async function answerApi(
         return json({ ok: true });
       }
     }
+    if (parts[0] === "logins") {
+      const loginId = parts[1];
+      if (parts.length === 1 && request.method === "GET") {
+        return json(await control.signIns(owner));
+      }
+      if (parts.length === 1 && request.method === "POST") {
+        const body = await readOptionalJsonObject(request);
+        if (typeof body["provider"] !== "string") {
+          return json({ error: "provider is required" }, 400);
+        }
+        const method = typeof body["method"] === "string" ? body["method"] : undefined;
+        return json(await control.startLogin(owner, body["provider"], method), 201);
+      }
+      if (parts.length === 2 && loginId !== undefined) {
+        if (request.method === "DELETE") {
+          return json({ cancelled: await control.cancelLogin(owner, loginId) });
+        }
+        const { answer } = request.method === "POST" ? await readOptionalJsonObject(request) : {};
+        if (request.method === "POST" && typeof answer !== "string") {
+          return json({ error: "answer is required" }, 400);
+        }
+        const step =
+          typeof answer === "string"
+            ? await control.answerLogin(owner, loginId, answer)
+            : request.method === "GET"
+              ? await control.loginStep(owner, loginId)
+              : undefined;
+        return step === undefined
+          ? json({ error: "This sign-in is over. Start it again." }, 404)
+          : json(step);
+      }
+    }
     const copyName = parts[1];
     if (
       parts[0] === "test-copies" &&
@@ -306,6 +490,16 @@ async function answerApi(
       if (request.method === "DELETE" && parts.length === 2 && connectorId !== undefined) {
         return json(await control.disconnectConnector(connectorId));
       }
+      if (request.method === "PUT" && parts.length === 2 && connectorId !== undefined) {
+        let added;
+        try {
+          added = parseAddedConnector(connectorId, await request.json());
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
+        await control.addConnector(added);
+        return json(added);
+      }
       if (request.method === "POST" && parts.length === 2 && connectorId !== undefined) {
         const body = await readOptionalJsonObject(request);
         const key = typeof body["key"] === "string" ? body["key"] : undefined;
@@ -321,6 +515,56 @@ async function answerApi(
           }
         }
         return json(result);
+      }
+    }
+    const draftKey = parts[0] === "drafts" && parts.length === 2 ? parts[1] : undefined;
+    if (draftKey !== undefined && isDraftKey(draftKey)) {
+      if (request.method === "GET") {
+        const kept = await control.draft(draftKey);
+        return new Response(`{"message":${kept?.message ?? "[]"},"at":${kept?.at ?? 0}}`, {
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
+      const body = request.method === "POST" ? await readJsonObject(request) : undefined;
+      const draft = body === undefined ? undefined : parseDraft(body);
+      if (draft === undefined) {
+        return json({ error: "not a draft" }, 400);
+      }
+      await control.keepDraft(draftKey, {
+        message: JSON.stringify(draft.message),
+        at: draft.at,
+      });
+      return json({ ok: true });
+    }
+    if (parts[0] === "push") {
+      if (request.method === "GET" && parts.length === 1) {
+        const endpoint = url.searchParams.get("endpoint");
+        return json({
+          key: await control.pushKey(),
+          on: endpoint !== null && (await control.hasPushDevice(endpoint)),
+        });
+      }
+      const body = request.method === "POST" ? await readJsonObject(request) : undefined;
+      if (body !== undefined && parts.length === 1) {
+        const device = parsePushDevice(body);
+        if (device === undefined) {
+          return json({ error: "not a browser's push subscription" }, 400);
+        }
+        const told = await control.addPushDevice(
+          device,
+          signedInUntil(request),
+          body["isQuiet"] !== true,
+        );
+        return told.kind === "delivered"
+          ? json({ ok: true })
+          : json({ error: `The first notification could not be sent: ${told.why}` }, 502);
+      }
+      if (body !== undefined && parts.length === 2 && parts[1] === "remove") {
+        if (typeof body["endpoint"] !== "string") {
+          return json({ error: "endpoint is required" }, 400);
+        }
+        await control.removePushDevice(body["endpoint"]);
+        return json({ ok: true });
       }
     }
     if (parts[0] === "approvals") {
@@ -394,8 +638,16 @@ async function answerApi(
       }
     }
     if (parts[0] === "files") {
+      const ofAgent = url.searchParams.get("agent");
+      const reached = ofAgent === null ? undefined : await reachAgent(owner, ofAgent, env.OWNER);
+      if (ofAgent !== null && reached === undefined) {
+        return json({ error: "no such agent" }, 404);
+      }
       if (request.method === "POST" && parts.length === 1) {
-        return await uploadFile(request, url, owner, env);
+        if (reached !== undefined && !mayCall(reached.access, "POST", "messages")) {
+          return json({ error: "its owner shared this agent to read only" }, 403);
+        }
+        return await uploadFile(request, url, { owner, to: reached?.record }, env);
       }
       if (request.method === "GET" && parts.length === 1) {
         const agentId = url.searchParams.get("agentId") ?? undefined;
@@ -403,15 +655,22 @@ async function answerApi(
       }
       const fileId = parts[1];
       if (request.method === "GET" && parts.length === 2 && fileId !== undefined) {
-        const meta = await control.getFile(owner, fileId);
+        const meta =
+          reached === undefined || reached.access === "owner"
+            ? await control.getFile(owner, fileId)
+            : await reached.control.agentFile(reached.record.owner, reached.record.id, fileId);
         if (meta === undefined) {
           return json({ error: "no such file" }, 404);
         }
-        const object = await env.FILES.get(meta.r2Key);
+        const part = partOf(request.headers.get("range"), meta.size);
+        if (part === "none") {
+          return noSuchPart(meta.size);
+        }
+        const object = await env.FILES.get(meta.r2Key, part === undefined ? {} : { range: part });
         if (object === null) {
           return json({ error: "file missing from storage" }, 404);
         }
-        return await ifChanged(request, fileAnswer(object.body, meta));
+        return fileAnswer(object.body, meta, part);
       }
       if (request.method === "DELETE" && parts.length === 2 && fileId !== undefined) {
         const removed = await control.deleteFile(owner, fileId);
@@ -508,7 +767,7 @@ async function answerApi(
       if (opened === undefined) {
         return json({ error: "no such session" }, 404);
       }
-      await control.spawnAgent({ ...opened, status: "idle" });
+      await keepNew(env.OWNER, { ...opened, status: "idle" });
       const socket = parts[2] === "machine" ? `machine${url.search}` : `pi?session=${sessionId}`;
       return await agent.fetch(
         new Request(`https://agent.internal/${socket}`, {
@@ -518,7 +777,20 @@ async function answerApi(
     }
     if (parts[0] === "agents") {
       if (request.method === "GET" && parts.length === 1) {
-        return json(await control.listAgents(owner, url.searchParams.get("all") === "1"));
+        await control.archiveQuiet(owner);
+        const own = await control.listAgents(owner, url.searchParams.get("all") === "1");
+        if (url.searchParams.get("shared") !== "1") {
+          return json(own);
+        }
+        const shared = await Promise.all(
+          (await directory.sharers(owner)).map(async (sharer) =>
+            (await controlForOwner(sharer, env.OWNER).sharedAgents(sharer)).flatMap((record) => {
+              const access = accessTo(record, owner);
+              return access === undefined || access === "owner" ? [] : [forMember(record, access)];
+            }),
+          ),
+        );
+        return json([...own, ...shared.flat()]);
       }
       if (request.method === "POST" && parts.length === 1) {
         const body = await readJsonObject(request);
@@ -595,24 +867,37 @@ async function answerApi(
           spawnInput.profile = selected;
         }
         let project: Project | undefined;
-        if (typeof body["repo"] === "string" && body["repo"].trim() !== "") {
+        const into =
+          typeof body["project"] === "string" ? await control.project(body["project"]) : undefined;
+        if (body["project"] !== undefined && into === undefined) {
+          return json({ error: "no such project" }, 400);
+        }
+        if (into !== undefined) {
+          spawnInput.project = into.id;
+        }
+        const repo = typeof body["repo"] === "string" ? body["repo"].trim() : (into?.repo ?? "");
+        if (repo !== "") {
           const refusal = repoRefusal(spawnInput.target);
           if (refusal !== undefined) {
             return json({ error: refusal }, 400);
           }
-          const opened = await control.openProject(body["repo"]);
+          const opened = await control.openProject(repo);
           if ("error" in opened) {
             return json({ error: opened.error }, 400);
           }
           project = opened.project;
           spawnInput.repo = project.repo;
         }
+        const sharing = parseSharing(body["sharing"]);
+        if (sharing !== undefined) {
+          spawnInput.sharing = sharing;
+        }
         if (task === undefined) {
           if (project === undefined) {
             return json({ error: "task is required" }, 400);
           }
           // A Pi session gives it its first message, which also names it.
-          const { record, created, usesSandboxSettings } = await control.spawnAgent({
+          const { record, created, usesSandboxSettings } = await keepNew(env.OWNER, {
             ...spawnInput,
             status: "idle",
           });
@@ -637,22 +922,70 @@ async function answerApi(
           }
           first.thinking = thinking;
         }
-        const { record, created, usesSandboxSettings } = await control.spawnAgent(spawnInput);
+        const { record, created, usesSandboxSettings } = await keepNew(env.OWNER, spawnInput);
+        await control.bindFiles(
+          owner,
+          files.map((file) => file.id),
+          record.id,
+        );
         first.usesSandboxSettings = usesSandboxSettings;
         const { operationId } = await exports.Agent.getByName(record.id).start(
           record,
           undefined,
           first,
         );
+        if (body["sendsDraft"] === true) {
+          await control.dropDraft("new");
+        }
         return json({ ...record, operationId }, created ? 201 : 200);
       }
       const id = parts[1];
-      const agentRecord = id === undefined ? undefined : await control.agent(owner, id);
-      if (id === undefined || agentRecord === undefined) {
+      const reached = id === undefined ? undefined : await reachAgent(owner, id, env.OWNER);
+      if (id === undefined || reached === undefined) {
         return json({ error: "no such agent" }, 404);
       }
-      const agent = exports.Agent.getByName(id);
+      const agentRecord = reached.record;
       const action = parts[2];
+      if (!mayCall(reached.access, request.method, action)) {
+        return json(
+          {
+            error: mayCall("prompt", request.method, action)
+              ? "its owner shared this agent to read only"
+              : "only its owner can do this",
+          },
+          403,
+        );
+      }
+      const agent = exports.Agent.getByName(id);
+      if (request.method === "POST" && action === "sharing") {
+        const sharing = parseSharing((await readOptionalJsonObject(request))["sharing"]);
+        if (sharing === undefined) {
+          return json({ error: "sharing is required: private, view or prompt" }, 400);
+        }
+        if (sharing !== "private") {
+          await directory.addSharer(owner);
+        }
+        return json({ sharing, agents: await control.shareAgentTree(owner, id, sharing) });
+      }
+      if (request.method === "POST" && action === "project") {
+        const to = (await readOptionalJsonObject(request))["project"];
+        if (typeof to !== "string" && to !== null) {
+          return json({ error: "project is a project's id, or null for none" }, 400);
+        }
+        const moved = await control.moveAgent(
+          owner,
+          id,
+          to ?? undefined,
+          await directory.defaultSharing(),
+        );
+        if (moved === undefined) {
+          return json({ error: "no such project" }, 404);
+        }
+        if (moved.sharing !== "private") {
+          await directory.addSharer(owner);
+        }
+        return json({ project: to, ...moved });
+      }
       if (action === "profile" && parts.length === 3) {
         if (agentRecord.target?.startsWith("runner:")) {
           return json({ error: "not a sandbox" }, 409);
@@ -748,7 +1081,7 @@ async function answerApi(
           return json(await agent.timelinePage(Number(raw)));
         }
         if (parts[4] === "images" && /^\d+$/.test(parts[5] ?? "")) {
-          return await ifChanged(request, await agent.entryImage(Number(raw), Number(parts[5])));
+          return await agent.entryImage(Number(raw), Number(parts[5]));
         }
         const entry = await agent.timelineEntry(Number(raw));
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
@@ -758,15 +1091,18 @@ async function answerApi(
         if (body === undefined || typeof body["text"] !== "string") {
           return json({ error: "text is required" }, 400);
         }
-        const source = isMessageSource(body["source"]) ? body["source"] : "user";
+        const isOwner = reached.access === "owner";
+        const source = isOwner && isMessageSource(body["source"]) ? body["source"] : "user";
         const requester =
-          typeof body["requester"] === "string" && body["requester"] !== ""
+          isOwner && typeof body["requester"] === "string" && body["requester"] !== ""
             ? body["requester"]
             : owner;
         const author =
-          typeof body["author"] === "string" && body["author"] !== "" ? body["author"] : requester;
+          isOwner && typeof body["author"] === "string" && body["author"] !== ""
+            ? body["author"]
+            : requester;
         const envelope: MessageEnvelope = {
-          owner,
+          owner: agentRecord.owner,
           requester,
           author,
           source,
@@ -777,14 +1113,32 @@ async function answerApi(
         if (typeof body["id"] === "string" && body["id"] !== "") {
           envelope.id = body["id"];
         }
-        const files = await filesOf(body, control, owner);
-        if (files === undefined) {
+        const files = await filesOf(body, reached.control, agentRecord.owner);
+        const areOfAgent =
+          isOwner ||
+          (
+            await Promise.all(
+              (files ?? []).map((file) =>
+                reached.control.agentFile(agentRecord.owner, id, file.id),
+              ),
+            )
+          ).every((file) => file !== undefined);
+        if (files === undefined || !areOfAgent) {
           return json({ error: "no such file" }, 400);
         }
         if (files.length > 0) {
           envelope.files = files;
+          await reached.control.bindFiles(
+            agentRecord.owner,
+            files.map((file) => file.id),
+            id,
+          );
         }
-        return json(await agent.deliver(envelope));
+        const receipt = await agent.deliver(envelope);
+        if (body["sendsDraft"] === true) {
+          await control.dropDraft(id);
+        }
+        return json(receipt);
       }
       const opId = parts[3];
       if (request.method === "GET" && action === "wait" && opId !== undefined) {
@@ -911,15 +1265,7 @@ async function answerApi(
         return json({ stopped: ids, warnings: warnings.length ? warnings : undefined });
       }
       if (request.method === "POST" && action === "archive") {
-        const result = await control.archiveAgentTree(owner, id);
-        for (const archived of result.archived) {
-          await control.unwatch(archived);
-          const record = await control.agent(owner, archived);
-          if (record?.schedules !== undefined) {
-            await exports.Agent.getByName(archived).unschedule();
-          }
-          await exports.Agent.getByName(archived).closePortals();
-        }
+        const result = await control.archive(owner, id);
         return result.busy.length > 0
           ? json({ error: `still running: ${result.busy.join(", ")}` }, 409)
           : json({ archived: result.archived });
@@ -957,8 +1303,14 @@ async function answerApi(
 // agent-default (not a user rule): 2026-12-22 — largest file a message may bring; it is held in memory once.
 const MAX_UPLOAD_BYTES = 25_000_000;
 
-/** `POST /files?name=`, with the file as its body: kept for a message to bring. */
-async function uploadFile(request: Request, url: URL, owner: string, env: Env): Promise<Response> {
+/** `POST /files?name=`, with the file as its body: kept for a message to bring, by `agent`'s owner when one is named. */
+async function uploadFile(
+  request: Request,
+  url: URL,
+  by: { owner: string; to: Pick<AgentRecord, "id" | "owner"> | undefined },
+  env: Env,
+): Promise<Response> {
+  const owner = by.to?.owner ?? by.owner;
   const name = (url.searchParams.get("name") ?? "").replaceAll(/[\p{Cc}/\\]/gu, "_").slice(0, 200);
   if (name === "") {
     return json({ error: "name is required" }, 400);
@@ -985,8 +1337,9 @@ async function uploadFile(request: Request, url: URL, owner: string, env: Env): 
   await exports.Control.getByName(controlNameForOwner(owner, env.OWNER)).registerFile({
     ...file,
     owner,
-    requester: owner,
+    requester: by.owner,
     agentId: "",
+    ...(by.to !== undefined && { targetAgentId: by.to.id }),
     r2Key,
     createdAt: Date.now(),
   });
@@ -1039,8 +1392,9 @@ function isTimeout(error: unknown): boolean {
   return /timeout|aborted/i.test(formatError(error));
 }
 
+/** An answer no browser or cache may keep: what agents and their owners said is in most of them. */
 function json(value: unknown, status = 200): Response {
-  return Response.json(value, { status });
+  return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
 
 async function handleRunnerConnect(
@@ -1206,7 +1560,7 @@ async function dispatchSlackMessage(
     return;
   }
 
-  const { record, created } = await control.spawnAgent({
+  const { record, created } = await keepNew(defaultOwner, {
     owner,
     requester: owner,
     requestId: `slack:${event.channel}:${event.threadTs}`,

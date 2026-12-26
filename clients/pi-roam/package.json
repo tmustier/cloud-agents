@@ -1,9 +1,10 @@
 {
 	"name": "tmustier-cloud",
-	"version": "0.20.0",
+	"version": "0.21.0",
 	"type": "module",
 	"exports": {
-		"./contract": "./contract.ts"
+		"./contract": "./contract.ts",
+		"./contract.web": "./contract.web.ts"
 	},
 	"engines": {
 		"node": ">=26.15.1"

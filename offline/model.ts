@@ -22,10 +22,26 @@ export async function answerModel(request: Request): Promise<Response> {
     const error = { type: "invalid_request_error", message };
     return Response.json({ type: "error", error }, { status: 400 });
   }
-  const turn = nextTurn(body["messages"]);
+  const turn = observed(body["messages"]) ?? nextTurn(body["messages"]);
   return new Response(events(String(body["model"]), turn), {
     headers: { "content-type": "text/event-stream" },
   });
+}
+
+/** What a model that watches an agent finds: stuck after the same call five times, hung on `sleep 600`. */
+function observed(messages: ReadonlyArray<unknown>): Turn | undefined {
+  const [asked] = messages.flatMap(blocks).map(textOf);
+  const activity = /<activity>\n([\s\S]*)\n<\/activity>/.exec(asked ?? "")?.[1];
+  if (activity === undefined) {
+    return undefined;
+  }
+  const [, live = ""] = activity.split("Tools running right now");
+  if (live.includes("sleep 600")) {
+    return { text: "HUNG: it only sleeps, go on without it" };
+  }
+  const calls = activity.match(/^Agent ran tool .*$/gm) ?? [];
+  const isStuck = calls.some((call) => calls.filter((other) => other === call).length >= 5);
+  return { text: isStuck ? "STUCK: it makes the same call again and again" : "OK" };
 }
 
 /** What the model does next in a conversation given as Anthropic's `messages`. */

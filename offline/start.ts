@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { isJsonObject } from "../src/parse.ts";
 
 const ROOT = join(import.meta.dirname, "..");
+const CF = join(ROOT, "node_modules/cf/bin/cf");
 // agent-default (not a user rule): 2026-12-26 — a first start bundles every dependency.
 const START_MS = 180_000;
 // agent-default (not a user rule): 2026-12-26
@@ -25,9 +26,10 @@ export async function startOffline(of: { port: number; state: string }): Promise
   if (await isTaken(of.port)) {
     throw new Error(`Port ${of.port} is in use, perhaps by an offline Worker that still runs`);
   }
+  // cf ends only once the server it started has, which is in a process group of its own; npx would end before it.
   const server = spawn(
-    "npx",
-    ["cf", "dev", "--mode", "offline"].concat([
+    process.execPath,
+    [CF, "dev", "--mode", "offline"].concat([
       "--",
       "--port",
       String(of.port),

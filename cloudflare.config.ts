@@ -64,6 +64,10 @@ const storage = live
     }
   : { KB: bindings.r2({ name: testStorage.KB }), FILES: bindings.r2({ name: testStorage.FILES }) };
 
+// Durable Objects stay where they were first asked for, and Control is near London: a Worker near a distant caller would
+// cross the world for each of a request's calls, and leave new agents there. Test copies may not set this.
+const placed = live ? { placement: { region: "aws:eu-west-2" } } : {};
+
 export default defineConfig({
   accountId,
   containers: [sandbox, jobs],
@@ -78,6 +82,7 @@ export default defineConfig({
     workersDev: true,
     domains,
     triggers: portalDomain === "" ? [] : [triggers.fetch({ pattern: `*.${portalDomain}/*` })],
+    ...placed,
     observability: { enabled: true, issues: { enabled: true } },
     env: {
       OWNER: bindings.text(owner),
@@ -95,6 +100,8 @@ export default defineConfig({
       ACCESS_EMAILS: bindings.text(process.env["ACCESS_EMAILS"] ?? ""),
       SHARED_INSTRUCTIONS_URL: bindings.text(process.env["SHARED_INSTRUCTIONS_URL"] ?? ""),
       TIME_ZONE: bindings.text(process.env["CLOUD_AGENTS_TIME_ZONE"] || "UTC"),
+      // agent-default (not a user rule): 2026-12-26 — test copies' sandboxes are the smallest that runs the end-to-end tests.
+      SANDBOX_INSTANCE: bindings.text(live ? "standard-2" : "basic"),
       ...storage,
     },
     exports: {

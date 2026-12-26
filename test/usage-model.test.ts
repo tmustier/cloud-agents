@@ -1,6 +1,16 @@
 import { expect, it } from "vite-plus/test";
 import { costText, dayText, percentText } from "../web/figure-text.ts";
-import { cachedShare, costBelow, sharesOf, tokensOf } from "../web/usage-model.ts";
+import {
+  ACCOUNT,
+  cachedShare,
+  costBelow,
+  NO_PROJECT,
+  placesOf,
+  pressed,
+  sharesOf,
+  spendsOf,
+  tokensOf,
+} from "../web/usage-model.ts";
 
 const usage = (cost: number, input: number, cacheRead = 0) => ({
   input,
@@ -58,4 +68,54 @@ it("adds up what the agents below one cost, once each", () => {
   expect(costBelow(agents, "top")).toBe(3);
   expect(costBelow(agents, "grandchild")).toBe(0);
   expect(costBelow(agents, "round")).toBe(8);
+});
+
+it("puts each agent with the one its owner started, and in its project or its starter's", () => {
+  const places = placesOf([
+    { id: "top", repo: "ada/app" },
+    { id: "child", parentId: "top" },
+    { id: "grandchild", parentId: "child", repo: "ada/site" },
+    { id: "loop", parentId: "loop" },
+    { id: "alone" },
+  ]);
+  expect(["top", "child", "grandchild", "loop", "gone"].map(places.topOf)).toEqual([
+    "top",
+    "top",
+    "top",
+    "loop",
+    "gone",
+  ]);
+  expect(places.projectOf({ agentId: "child" })).toBe("ada/app");
+  expect(places.projectOf({ agentId: "grandchild" })).toBe("ada/site");
+  expect(places.projectOf({ agentId: "alone" })).toBe(NO_PROJECT);
+  expect(places.projectOf({})).toBe(ACCOUNT);
+});
+
+it("shows a pressed day, then the days to the next one pressed, then all", () => {
+  const one = pressed(undefined, "2026-12-24");
+  expect(one).toEqual({ from: "2026-12-24", to: "2026-12-24" });
+  expect(pressed(one, "2026-12-24")).toBeUndefined();
+  const span = pressed(one, "2026-12-20");
+  expect(span).toEqual({ from: "2026-12-20", to: "2026-12-24" });
+  expect(pressed(span, "2026-12-22")).toBeUndefined();
+});
+
+it("counts Cloudflare's costs beside the models', without tokens", () => {
+  const rows = spendsOf({
+    since: 0,
+    days: ["2026-12-26"],
+    rows: [{ day: "2026-12-26", agentId: "a", model: "m", ...usage(2, 10) }],
+    cloudflare: {
+      rows: [
+        { day: "2026-12-26", product: "sandboxes", agentId: "a", cost: 0.5 },
+        { day: "2026-12-26", product: "workers", cost: 0.1 },
+      ],
+      month: { from: "2026-12-01", charge: 5 },
+    },
+  });
+  const byAgent = sharesOf(rows, ({ agentId = "" }) => agentId, "cost");
+  expect(byAgent.map(({ key, cost, input }) => [key, cost, input])).toEqual([
+    ["a", 2.5, 10],
+    ["", 0.1, 0],
+  ]);
 });

@@ -1,9 +1,12 @@
 import type { PortalRow } from "./portals";
+import { contentTypeOf } from "./content-type.ts";
+import type { Landing } from "./landing";
 import type { Project } from "./project";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ClaudeLimits } from "./claude-limits";
 import type { Schedule } from "./schedule";
 import type { UsageByModel } from "./usage";
+import type { SharedAccess, Sharing } from "./sharing";
 /**
  * Pure runtime-free protocol types and formatting helpers for unified message delivery,
  * parent/child orchestration, R2 file hand-offs, and fleet status.
@@ -16,6 +19,7 @@ export const MESSAGE_SOURCES = [
   "approval",
   "schedule",
   "webhook",
+  "watchdog",
 ] as const;
 
 export type MessageSource = (typeof MESSAGE_SOURCES)[number];
@@ -145,6 +149,8 @@ export type AgentRecord = {
   portals?: Array<PortalRow>;
   /** The GitHub repository it started in, `owner/name`. */
   repo?: string;
+  /** The project its owner keeps it in. */
+  project?: { id: string; name: string };
   /** Its last run ended after its owner last looked. */
   unread?: boolean;
   /** The newest entry of its last run, which `needsYou` and `replies` are about. */
@@ -153,9 +159,27 @@ export type AgentRecord = {
   /** Answers its owner is likely to give, the likeliest first. */
   replies?: Array<string>;
   pinned?: boolean;
+  /** When its owner last had its newest answer on screen. */
+  seenAt?: number;
+  /** When a person last wrote to it; missing until they do after it started. */
+  askedAt?: number;
+  /** How far each branch it committed to has got; left out when it committed to none. */
+  landings?: Array<Landing>;
+  /** Left out when it is private. */
+  sharing?: Sharing;
+  /** What the reader may do with it, on another member's agent only. */
+  access?: SharedAccess;
 };
 
 export type RepositoryOption = { repo: string; private: boolean };
+
+/** A stored credential without its value (`GET /credentials`). */
+export type CredentialSummary = {
+  provider: string;
+  type: "api_key" | "oauth";
+  expires?: number;
+  updatedAt: number;
+};
 
 export type ChildResultPayload = {
   childId: string;
@@ -218,7 +242,7 @@ export function withoutFileList(text: string): string {
 
 export function formatDeliveredMessage(envelope: MessageEnvelope): string {
   const parts: Array<string> = [];
-  if (envelope.source !== "user") {
+  if (envelope.source !== "user" || envelope.requester !== envelope.owner) {
     parts.push(
       `[source=${envelope.source} author=${envelope.author} requester=${envelope.requester}]`,
     );
@@ -248,6 +272,40 @@ export function formatChildResultMessage(result: ChildResultPayload): string {
 export function formatSentFile(file: FileRef, toAgent?: string): string {
   const told = toAgent === undefined ? "" : ` (notified agent ${toAgent})`;
   return `Uploaded file "${file.name}" (${file.size} bytes, ${file.contentType}). fileId=${file.id}${told}`;
+}
+
+/** Whether a file of `type` is a picture or a recording; undefined for anything else. */
+const kind = (type: string) => /^(?:image|video)(?=\/)/.exec(type)?.[0];
+
+/**
+ * What `send_file` shows before a file of `contentType`, under `note`: the type of the file at `path`, or why the two
+ * can't be shown as before and after.
+ */
+export function parseBefore(
+  path: string,
+  note: string | undefined,
+  contentType: string,
+): { what: string; contentType: string } | { error: string } {
+  const what = (note ?? "").replaceAll(/\s+/g, " ").trim();
+  if (what === "") {
+    return { error: "Say in `note` what the two show." };
+  }
+  const before = contentTypeOf(path) ?? "";
+  if (kind(before) === undefined || kind(contentType) === undefined) {
+    return {
+      error:
+        "Before and after are each a picture (png, jpg, webp, gif) or a recording (mp4, webm).",
+    };
+  }
+  if (kind(before) !== kind(contentType)) {
+    return { error: "Show two pictures or two recordings, not one of each." };
+  }
+  return { what, contentType: before };
+}
+
+/** What `send_file` adds to its answer for a file it shows after `before`. Clients read both from it, so old transcripts keep this form. */
+export function formatSentBefore(what: string, before: FileRef): string {
+  return `Before it: ${formatSentFile(before)}\nShown before and after: ${what}`;
 }
 
 export type FleetTreeEntry = {

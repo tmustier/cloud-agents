@@ -8,15 +8,15 @@ import {
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
 import { DurableObjectOAuthClientProvider } from "agents";
 import { MCPClientManager } from "agents/mcp/client";
-import {
-  CONNECTORS,
-  connectorById,
-  gate,
-  isRead,
-  normalizeCallResult,
-  toolName,
+import { connectorById, gate, isRead, normalizeCallResult, toolName } from "./connector-policy";
+import type {
+  CallResult,
+  CatalogTool,
+  ConnectResult,
+  Connector,
+  ConnectorStatusRow,
+  McpTool,
 } from "./connector-policy";
-import type { CallResult, CatalogTool, Connector, McpTool } from "./connector-policy";
 import { isJsonObject, parseJsonObject } from "./parse";
 
 export {
@@ -27,7 +27,15 @@ export {
   normalizeCallResult,
   toolName,
 } from "./connector-policy";
-export type { CallResult, CatalogTool, Connector, Gate, McpTool } from "./connector-policy";
+export type {
+  CallResult,
+  CatalogTool,
+  ConnectResult,
+  Connector,
+  ConnectorStatusRow,
+  Gate,
+  McpTool,
+} from "./connector-policy";
 
 type StaticClient = { client_id: string; client_secret: string; scope: string };
 
@@ -113,30 +121,23 @@ function toMcpTools(rawTools: ReadonlyArray<unknown>): Array<McpTool> {
   return tools;
 }
 
-export type ConnectResult = { state: string; authUrl?: string; error?: string };
-
-export type ConnectorStatusRow = {
-  id: string;
-  state: string;
-  tools: number;
-  offered: number;
-  approval: number;
-  authUrl?: string;
-};
-
 /**
  * Control-side connector registry: owns OAuth sign-in callbacks, token storage, refresh, and tool catalog discovery.
  */
 export class Connectors {
   readonly mcp: MCPClientManager;
   readonly #origin: () => string;
+  /** The built-in connectors and those the owner added. */
+  readonly #all: () => ReadonlyArray<Connector>;
 
   constructor(
     storage: DurableObjectStorage,
     origin: () => string,
     clientSecret: (connector: string) => string | undefined,
+    all: () => ReadonlyArray<Connector>,
   ) {
     this.#origin = origin;
+    this.#all = all;
     const lookup = (serverId: string): StaticClient | undefined => {
       const connector = connectorById(serverId);
       if (connector?.client === undefined) {
@@ -193,12 +194,16 @@ export class Connectors {
     await this.mcp.waitForConnections({ timeout: 10_000 });
     const rows = new Map(this.mcp.listServers().map((row) => [row.id, row]));
     const tools = toMcpTools(this.mcp.listTools());
-    return CONNECTORS.map((connector) => {
+    return this.#all().map((connector) => {
       const row = rows.get(connector.id);
       const own = tools.filter((tool) => tool.serverId === connector.id);
       const gates = own.map((tool) => gate(connector, tool));
       const statusRow: ConnectorStatusRow = {
         id: connector.id,
+        description: connector.description,
+        auth: connector.auth,
+        access: connector.access,
+        ...(connectorById(connector.id) === undefined && { added: connector.url }),
         state:
           this.mcp.mcpConnections[connector.id]?.connectionState ??
           (row ? "registered" : "not connected"),
@@ -215,8 +220,9 @@ export class Connectors {
 
   async catalog(): Promise<Array<CatalogTool>> {
     await this.mcp.waitForConnections({ timeout: 10_000 });
+    const all = this.#all();
     return toMcpTools(this.mcp.listTools()).flatMap((tool) => {
-      const connector = connectorById(tool.serverId);
+      const connector = all.find(({ id }) => id === tool.serverId);
       const g = connector && gate(connector, tool);
       if (connector === undefined || g === undefined) {
         return [];
@@ -307,9 +313,15 @@ export class Connectors {
 export class ConnectorProxyPool {
   readonly #clients = new Map<string, Promise<Client>>();
   readonly #proxyFor: (connectorId: string) => Fetcher | Promise<Fetcher>;
+  readonly #added: (connectorId: string) => Promise<Connector | undefined>;
 
-  constructor(proxyFor: (connectorId: string) => Fetcher | Promise<Fetcher>) {
+  /** `added` finds a connector that is not built in. */
+  constructor(
+    proxyFor: (connectorId: string) => Fetcher | Promise<Fetcher>,
+    added: (connectorId: string) => Promise<Connector | undefined>,
+  ) {
     this.#proxyFor = proxyFor;
+    this.#added = added;
   }
 
   async call(
@@ -318,7 +330,7 @@ export class ConnectorProxyPool {
     args: JsonObject,
     options?: { retryable?: boolean },
   ): Promise<CallResult> {
-    const connector = connectorById(connectorId);
+    const connector = connectorById(connectorId) ?? (await this.#added(connectorId));
     if (connector === undefined) {
       return {
         isError: true,
@@ -395,10 +407,11 @@ export class ConnectorProxyPool {
  * Builds one deferred pi-durable extension per connector so `tool_search` loads tools on demand.
  */
 export function connectorExtensions(
+  connectors: ReadonlyArray<Pick<Connector, "id" | "description">>,
   catalog: ReadonlyArray<CatalogTool>,
   call: (tool: CatalogTool, args: JsonObject) => Promise<CallResult>,
 ): Array<Extension> {
-  return CONNECTORS.map((connector) => ({
+  return connectors.map((connector) => ({
     name: `connector.${connector.id}`,
     namespace: { name: connector.id, description: connector.description },
     tools: catalog.flatMap((tool): Array<ToolRegistration> => {

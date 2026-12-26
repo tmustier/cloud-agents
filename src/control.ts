@@ -8,11 +8,15 @@ import { createModels } from "@earendil-works/pi-ai";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
+import { parseSharing } from "./sharing";
+import type { Sharing } from "./sharing";
+import { AgentProjects } from "./agent-projects";
+import type { AgentProject, ProjectChange } from "./agent-projects";
 import { approvalToDecide, onlyCall, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
-import type { CatalogTool } from "./connectors";
+import type { CatalogTool, Connector } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
 import { GitHubWatches } from "./github-watches";
@@ -24,17 +28,26 @@ import type { PortalRow } from "./portals";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
+import { LandingBook } from "./landing";
+import type { BranchHead } from "./landing";
+import { Landings } from "./landings";
+import { quietFamilies } from "./quiet";
 import { writeReport, writeSeen, writeStep } from "./agent-rows";
-import { agentPage, deliverToOwner, slackPerson } from "./owner-message";
+import { agentPage, deliverToOwner, eitherWay, slackPerson } from "./owner-message";
 import type { Delivery } from "./owner-message";
 import { ProjectSnapshots } from "./project-snapshots";
 import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
+import { makePushKeys, pushedBy, pushedWords, pushRequest } from "./web-push";
+import type { PushDevice, Pushed, PushKeys } from "./web-push";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
 import { limitsLeft } from "./claude-limits";
 import type { ClaudeLimits } from "./claude-limits";
 import { UsageLedger } from "./usage";
 import type { UsageReport } from "./usage";
+import { CloudflareLedger } from "./cloudflare-costs";
+import type { AnalyticsQuery } from "./cloudflare-costs";
+import type { JsonObject } from "@earendil-works/pi-durable";
 import { failuresPath, failuresText } from "./worker-failures";
 import type { FailuresQuery } from "./worker-failures";
 import type { WorkerIssue } from "./worker-watch";
@@ -43,9 +56,12 @@ import type { Watch } from "./github-watches";
 import type { Schedule } from "./schedule";
 import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
-import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
-import { modelProviders } from "./models";
+import { Logins } from "./logins";
+import type { LoginStep } from "./logins";
+import { modelProviders, signIns } from "./models";
+import type { SignInRow } from "./models";
 import type {
+  CredentialSummary,
   FileRef,
   AgentFleetReport,
   AgentRecord,
@@ -80,14 +96,7 @@ export type DecidedApproval = {
   argumentsJson: string;
 };
 
-export type CredentialSummary = {
-  provider: string;
-  type: Credential["type"];
-  expires?: number;
-  updatedAt: number;
-};
-
-export type { AgentFleetReport, AgentRecord, AgentRunState, FileRecord };
+export type { AgentFleetReport, AgentRecord, AgentRunState, CredentialSummary, FileRecord };
 
 export type SpawnAgentInput = {
   id?: string;
@@ -106,6 +115,12 @@ export type SpawnAgentInput = {
   network?: NetworkRoute;
   /** Default: running, as a new agent starts on its task. */
   status?: AgentRunState;
+  /** For an agent no other started, which goes where that one is. Default: its repository's project. */
+  project?: string;
+  /** For an agent no other started, which is shared as that one is. Default: as its project says. */
+  sharing?: Sharing;
+  /** How it is shared when neither `sharing` nor its project says. Default: private. */
+  workspaceSharing?: Sharing;
 };
 
 export type RegisteredRunnerResult = {
@@ -116,11 +131,48 @@ export type RegisteredRunnerResult = {
 // agent-default (not a user rule): 2026-12-09 — cap retained egress log entries per owner in Control SQLite.
 const MAX_EGRESS_LOG_ROWS = 2000;
 
+/** An account API token that can only read Cloudflare's analytics ("Account Analytics Read"). */
+const CLOUDFLARE_KEY = "cloudflare-analytics";
+const CLOUDFLARE_STALE_MS = {
+  // agent-default (not a user rule): 2026-12-26 — how old Cloudflare's figures may be when the Usage page opens.
+  looked: 15 * 60_000,
+  // agent-default (not a user rule): 2026-12-26 — how often they are read while agents work, so no day is missed.
+  quiet: 6 * 3_600_000,
+};
+// agent-default (not a user rule): 2026-12-26 — how long one question to Cloudflare's analytics may take.
+const CLOUDFLARE_TIMEOUT_MS = 20_000;
+
+async function askCloudflare(key: string, query: AnalyticsQuery): Promise<JsonObject> {
+  const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify(query),
+    signal: AbortSignal.timeout(CLOUDFLARE_TIMEOUT_MS),
+  });
+  const body = await response.text();
+  try {
+    return parseJsonObject(body);
+  } catch {
+    throw new Error(`Cloudflare answered ${response.status}: ${body.slice(0, 200)}`);
+  }
+}
+
 export type SpawnAgentResult = {
   record: AgentRecord;
   created: boolean;
   usesSandboxSettings: boolean;
 };
+
+/** All that a device hears once its sign-in has ended. */
+const SIGNED_OUT_PUSH = {
+  title: "Agents",
+  body: "An agent has something for you. Sign in to see it.",
+  url: "/",
+  tag: "signed-out",
+};
+
+// agent-default (not a user rule): 2026-12-26 — how long a push service gets to answer.
+const PUSH_TIMEOUT_MS = 10_000;
 
 /**
  * Per-owner control plane holding that owner's credentials, OAuth grants, agent registry, approvals,
@@ -131,30 +183,51 @@ export class Control extends DurableObject<Env> {
   readonly connectors: Connectors;
   readonly lifecycle: Lifecycle<Env>;
   readonly #watches: GitHubWatches;
+  readonly #landings: Landings;
   readonly #workerWatches: WorkerWatches;
   readonly #jobWatches: JobWatches;
   readonly #secrets: SecretStore;
   readonly #projectSnapshots: ProjectSnapshots;
   readonly #usage: UsageLedger;
+  readonly #logins = new Map<string, Logins>();
+  readonly #projects: AgentProjects;
+  readonly #cloudflare: CloudflareLedger;
+  #readingCloudflare: Promise<void> | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     objectName(ctx);
     this.#secrets = new SecretStore(ctx.storage.sql);
     this.#projectSnapshots = new ProjectSnapshots(ctx.storage.sql);
+    this.#projects = new AgentProjects(ctx.storage.sql);
     this.connectors = new Connectors(
       ctx.storage,
       () => this.#origin(),
       (id) => this.secret(this.#owner(), `connector:${id}`),
+      () => this.connectorList(),
     );
     const since = ctx.storage.kv.get<number>("usageSince") ?? Date.now();
     ctx.storage.kv.put("usageSince", since);
     this.#usage = new UsageLedger(ctx.storage.sql, since, env.TIME_ZONE);
+    this.#cloudflare = new CloudflareLedger(ctx.storage.sql);
     this.#watches = new GitHubWatches(
       ctx.storage.sql,
       () => this.secret(this.#owner(), "github"),
       () => `${env.WORKER_ORIGIN}/github/events/${encodeURIComponent(this.#owner())}`,
       (agentId, id, text) => exports.Agent.getByName(agentId).hear("GitHub", id, text),
+    );
+    this.#landings = new Landings(
+      new LandingBook(
+        ctx.storage.sql,
+        () => {
+          const token = this.secret(this.#owner(), "github");
+          return token === undefined ? undefined : askGitHub(token);
+        },
+        (agentId) =>
+          ctx.storage.sql
+            .exec("SELECT 1 FROM agents WHERE id = ? AND archived_at IS NOT NULL", agentId)
+            .toArray().length > 0,
+      ),
     );
     this.#workerWatches = new WorkerWatches(ctx.storage.sql, (agentId, id, text) =>
       exports.Agent.getByName(agentId).hear("Cloudflare", id, text),
@@ -162,10 +235,16 @@ export class Control extends DurableObject<Env> {
     this.connectors.mcp.configureOAuthCallback({
       customHandler: (result) =>
         new Response(
-          result.authSuccess
-            ? `<p>${result.serverId} connected. You can close this tab.</p>`
-            : `<p>${result.serverId} failed: ${result.authError ?? "unknown error"}</p>`,
-          { status: result.authSuccess ? 200 : 400, headers: { "content-type": "text/html" } },
+          connectedPage(
+            result.authSuccess
+              ? `${result.serverId} is connected.`
+              : `${result.serverId} could not be connected: ${result.authError ?? "unknown error"}`,
+            env.DOMAIN,
+          ),
+          {
+            status: result.authSuccess ? 200 : 400,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          },
         ),
     });
     this.#jobWatches = new JobWatches({
@@ -199,6 +278,7 @@ export class Control extends DurableObject<Env> {
     this.lifecycle = Lifecycle.install(this)
       .use(this.connectors.mcp)
       .use(this.#watches)
+      .use(this.#landings)
       .use(this.#jobWatches);
     void ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
@@ -238,6 +318,21 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "portals", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "asked_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "project", "TEXT");
+      if (this.ctx.storage.kv.get("repositoriesAdopted") !== true) {
+        try {
+          this.ctx.storage.transactionSync(() => this.#projects.adoptRepositories());
+          this.ctx.storage.kv.put("repositoriesAdopted", true);
+        } catch (error) {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(
+            JSON.stringify({ event: "repositories_not_adopted", error: formatError(error) }),
+          );
+        }
+      }
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -249,6 +344,13 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "approvals", "delivered_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
+				owner TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
+				PRIMARY KEY (owner, key))`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS push_devices (
+				owner TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+				created_at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (owner, endpoint))`);
+      ensureColumn(this.ctx.storage.sql, "push_devices", "until", "INTEGER");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS files (
 				id TEXT PRIMARY KEY, owner TEXT NOT NULL, requester TEXT NOT NULL, agent_id TEXT NOT NULL,
 				target_agent_id TEXT, name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL,
@@ -268,6 +370,9 @@ export class Control extends DurableObject<Env> {
       );
       this.ctx.storage.sql.exec(
         "CREATE TABLE IF NOT EXISTS jobs (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)",
+      );
+      this.ctx.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS added_connectors (id TEXT PRIMARY KEY, connector TEXT NOT NULL, created_at INTEGER NOT NULL)",
       );
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS runners (
 				id TEXT PRIMARY KEY,
@@ -353,11 +458,64 @@ export class Control extends DurableObject<Env> {
       });
   }
 
+  /** The providers `owner` can sign in to, and which they are signed in to. */
+  signIns(owner: string): Array<SignInRow> {
+    const stored = new Map(
+      this.credentialInfo(owner).map((summary) => [summary.provider, summary]),
+    );
+    return signIns().map((signIn) => {
+      const signedIn = stored.get(signIn.provider);
+      return signedIn === undefined ? signIn : { ...signIn, signedIn };
+    });
+  }
+
+  #loginsOf(owner: string): Logins {
+    let logins = this.#logins.get(owner);
+    if (logins === undefined) {
+      logins = new Logins(async (provider, interaction) => {
+        const known = modelProviders().find(({ id }) => id === provider);
+        if (known?.auth.oauth === undefined) {
+          throw new Error(`${provider} has no sign-in`);
+        }
+        const models = createModels({ credentials: this.#store(owner) });
+        models.setProvider(known);
+        await models.login(provider, "oauth", interaction, { getDeviceId: () => this.#deviceId() });
+        this.#forgetLimits(owner, provider);
+      });
+      this.#logins.set(owner, logins);
+    }
+    return logins;
+  }
+
+  /** What a provider's sign-in knows this installation by, the same at every sign-in. */
+  #deviceId(): string {
+    const { kv } = this.ctx.storage;
+    const id = kv.get<string>("deviceId") ?? crypto.randomUUID();
+    kv.put("deviceId", id);
+    return id;
+  }
+
+  /** Starts signing `owner` in to a model provider; the answer says what to do next. */
+  startLogin(owner: string, provider: string, method?: string): Promise<LoginStep> {
+    return this.#loginsOf(owner).start(provider, method);
+  }
+
+  loginStep(owner: string, id: string): LoginStep | undefined {
+    return this.#loginsOf(owner).step(id);
+  }
+
+  answerLogin(owner: string, id: string, text: string): Promise<LoginStep | undefined> {
+    return this.#loginsOf(owner).answer(id, text);
+  }
+
+  cancelLogin(owner: string, id: string): boolean {
+    return this.#loginsOf(owner).cancel(id);
+  }
+
   /** Returns the provider's credential, serialising OAuth refresh per (owner, provider). */
   async credential(owner: string, provider: string): Promise<Credential | undefined> {
     const models = createModels({ credentials: this.#store(owner) });
-    // Scheduled jobs can use a ChatGPT sign-in; agents are not offered its models.
-    const known = [...modelProviders(), openaiCodexProvider()].find(({ id }) => id === provider);
+    const known = modelProviders().find(({ id }) => id === provider);
     if (known !== undefined) {
       models.setProvider(known);
       await models.getAuth(provider);
@@ -470,7 +628,7 @@ export class Control extends DurableObject<Env> {
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */
   async connectorBearer(owner: string, id: string): Promise<string | undefined> {
-    const connector = connectorById(id);
+    const connector = this.connector(id);
     if (connector === undefined) {
       return undefined;
     }
@@ -494,7 +652,7 @@ export class Control extends DurableObject<Env> {
     id: string,
     staleToken?: string,
   ): Promise<string | undefined> {
-    const connector = connectorById(id);
+    const connector = this.connector(id);
     if (connector === undefined || connector.auth === "bearer") {
       return this.connectorBearer(owner, id);
     }
@@ -586,9 +744,10 @@ export class Control extends DurableObject<Env> {
     this.ctx.storage.kv.put("origin", origin);
     await this.lifecycle.start();
     const owner = this.#owner();
-    const connector = connectorById(id);
+    const connector = this.connector(id);
     if (connector === undefined) {
-      throw new Error(`Unknown connector ${id}; known: ${CONNECTORS.map((c) => c.id).join(", ")}`);
+      const known = this.connectorList().map((one) => one.id);
+      throw new Error(`Unknown connector ${id}; known: ${known.join(", ")}`);
     }
     let resolvedKey = key;
     if (
@@ -621,6 +780,7 @@ export class Control extends DurableObject<Env> {
     return this.connectors.connect(connector, bearer);
   }
 
+  /** Ends a connector's sign-in. One the owner added goes altogether. */
   async disconnectConnector(id: string): Promise<{ removed: boolean }> {
     await this.lifecycle.start();
     const owner = this.#owner();
@@ -630,7 +790,36 @@ export class Control extends DurableObject<Env> {
     }
     const stored = this.secret(owner, `connector:${id}`) !== undefined;
     this.deleteCredential(owner, `connector:${id}`);
-    return { removed: registered || stored };
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      "DELETE FROM added_connectors WHERE id = ?",
+      id,
+    );
+    return { removed: registered || stored || rowsWritten > 0 };
+  }
+
+  /** The built-in connectors, then those this owner added. */
+  connectorList(): Array<Connector> {
+    const added = this.ctx.storage.sql
+      .exec<{ connector: string }>("SELECT connector FROM added_connectors ORDER BY created_at")
+      .toArray()
+      // oxlint-disable-next-line typescript/no-unsafe-return -- Written by `addConnector` alone.
+      .map(({ connector }): Connector => JSON.parse(connector));
+    return [...CONNECTORS, ...added];
+  }
+
+  connector(id: string): Connector | undefined {
+    return connectorById(id) ?? this.connectorList().find((one) => one.id === id);
+  }
+
+  /** Adds an MCP server of the owner's, or changes one they added. Connecting it is a step of its own. */
+  addConnector(connector: Connector): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO added_connectors (id, connector, created_at) VALUES (?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET connector = excluded.connector`,
+      connector.id,
+      JSON.stringify(connector),
+      Date.now(),
+    );
   }
 
   deleteCredential(owner: string, provider: string): void {
@@ -792,14 +981,29 @@ export class Control extends DurableObject<Env> {
   }
 
   /**
-   * Sends the owner a direct message, whose thread then reaches the agent. A new one each time, as Slack need not
-   * notify about a reply in a thread.
+   * Sends the owner a direct message in Slack, whose thread then reaches the agent, and a notification with `words`
+   * to the devices that asked for them. A new message each time, as Slack need not notify about a reply in a thread.
    */
   async #messageOwner(
     agentId: string,
+    { text, blocks, words }: { text: string; blocks: Array<SlackBlock>; words: string },
+    onSent = () => {},
+  ): Promise<Delivery> {
+    const [inSlack, pushed] = await Promise.all([
+      this.#messageInSlack(agentId, text, blocks, onSent),
+      this.#push(agentId, words),
+    ]);
+    if (inSlack.kind !== "delivered" && pushed.kind === "delivered") {
+      onSent();
+    }
+    return eitherWay(inSlack, pushed);
+  }
+
+  async #messageInSlack(
+    agentId: string,
     text: string,
     blocks: Array<SlackBlock>,
-    onSent = () => {},
+    onSent: () => void,
   ): Promise<Delivery> {
     const owner = this.#owner();
     const delivery = await deliverToOwner({
@@ -829,6 +1033,189 @@ export class Control extends DurableObject<Env> {
     return delivery;
   }
 
+  /** What the owner wrote for `key` and has not sent: its message as JSON, and when it was written. */
+  draft(key: string): { message: string; at: number } | undefined {
+    return this.ctx.storage.sql
+      .exec<{ message: string; at: number }>(
+        "SELECT message, at FROM drafts WHERE owner = ? AND key = ?",
+        this.#owner(),
+        key,
+      )
+      .toArray()[0];
+  }
+
+  /** Keeps `draft` unless a newer one is kept already; an empty one is forgotten. */
+  keepDraft(key: string, draft: { message: string; at: number }): void {
+    const { sql } = this.ctx.storage;
+    if (draft.message === "[]") {
+      sql.exec(
+        "DELETE FROM drafts WHERE owner = ? AND key = ? AND at <= ?",
+        this.#owner(),
+        key,
+        draft.at,
+      );
+      return;
+    }
+    sql.exec(
+      `INSERT INTO drafts (owner, key, message, at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (owner, key) DO UPDATE SET message = excluded.message, at = excluded.at
+       WHERE excluded.at >= drafts.at`,
+      this.#owner(),
+      key,
+      draft.message,
+      draft.at,
+    );
+  }
+
+  /** Forgets the draft for `key`, which was sent. */
+  dropDraft(key: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM drafts WHERE owner = ? AND key = ?", this.#owner(), key);
+  }
+
+  /** The key browsers subscribe with, made the first time one asks. */
+  async pushKey(): Promise<string> {
+    return (await this.#pushKeys()).publicKey;
+  }
+
+  #pushKeys(): Promise<PushKeys> {
+    return this.#locked("web-push", async () => {
+      const kept = this.secret(this.#owner(), "web-push");
+      if (kept !== undefined) {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only this method writes that credential.
+        return JSON.parse(kept) as PushKeys;
+      }
+      const made = await makePushKeys();
+      this.#write(this.#owner(), "web-push", { type: "api_key", key: JSON.stringify(made) });
+      return made;
+    });
+  }
+
+  /**
+   * Has `device` notified of what the owner is told from now on, and of no more than that something waits once
+   * its sign-in has ended at `until`. With `tellsIt`, only if it gets a first notification that says so; without,
+   * for a device that is notified already and shows that it is still signed in.
+   */
+  async addPushDevice(
+    device: PushDevice,
+    until: number | undefined,
+    tellsIt: boolean,
+  ): Promise<Delivery> {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO push_devices (owner, endpoint, p256dh, auth, created_at, until) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (owner, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, until = excluded.until`,
+      this.#owner(),
+      device.endpoint,
+      device.p256dh,
+      device.auth,
+      Date.now(),
+      until ?? null,
+    );
+    if (!tellsIt) {
+      return { kind: "delivered" };
+    }
+    const first = await this.#pushTo([{ ...device, until: until ?? null }], {
+      title: "Notifications are on",
+      body: "This device is told when an agent asks you something, fails or waits for your approval.",
+      url: "/",
+    });
+    if (first.kind !== "delivered") {
+      this.removePushDevice(device.endpoint);
+    }
+    return first;
+  }
+
+  removePushDevice(endpoint: string): void {
+    this.ctx.storage.sql.exec(
+      "DELETE FROM push_devices WHERE owner = ? AND endpoint = ?",
+      this.#owner(),
+      endpoint,
+    );
+  }
+
+  /** Whether `endpoint` is told what the owner is told. */
+  hasPushDevice(endpoint: string): boolean {
+    return (
+      this.ctx.storage.sql
+        .exec(
+          "SELECT 1 FROM push_devices WHERE owner = ? AND endpoint = ?",
+          this.#owner(),
+          endpoint,
+        )
+        .toArray().length > 0
+    );
+  }
+
+  /** Notifies every device of the owner's about `agentId`, under its name; none of someone who may no longer sign in. */
+  async #push(agentId: string, words: string): Promise<Delivery> {
+    const owner = this.#owner();
+    const user = await exports.Directory.getByName("directory").user(owner);
+    if (user?.disabledAt !== undefined) {
+      return { kind: "unavailable", why: "This user is disabled" };
+    }
+    const devices = this.ctx.storage.sql
+      .exec<PushDevice & { until: number | null }>(
+        "SELECT endpoint, p256dh, auth, until FROM push_devices WHERE owner = ?",
+        owner,
+      )
+      .toArray();
+    return this.#pushTo(devices, {
+      title: this.agent(owner, agentId)?.name ?? agentId,
+      body: words,
+      url: `/a/${agentId}`,
+      tag: agentId,
+    });
+  }
+
+  /** A device whose sign-in has ended is told only that something waits, not what or from whom. */
+  async #pushTo(
+    devices: ReadonlyArray<PushDevice & { until: number | null }>,
+    message: { title: string; body: string; url: string; tag?: string },
+  ): Promise<Delivery> {
+    if (devices.length === 0) {
+      return { kind: "unavailable", why: "No device asked for notifications" };
+    }
+    const keys = await this.#pushKeys();
+    const said = JSON.stringify(message);
+    const hinted = JSON.stringify(SIGNED_OUT_PUSH);
+    const sender = this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
+    const results = await Promise.all(
+      devices.map(async (device): Promise<Pushed> => {
+        try {
+          const isSignedIn = device.until === null || device.until > Date.now();
+          const text = isSignedIn ? said : hinted;
+          const request = await pushRequest(device, text, keys, sender, Date.now());
+          const response = await fetch(request, { signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) });
+          const pushed = pushedBy(response.status);
+          if (pushed !== "delivered") {
+            // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+            console.log(
+              JSON.stringify({
+                event: "push_not_delivered",
+                status: response.status,
+                host: new URL(device.endpoint).hostname,
+                answer: (await response.text()).slice(0, 300),
+              }),
+            );
+          }
+          if (pushed === "gone") {
+            this.removePushDevice(device.endpoint);
+          }
+          return pushed;
+        } catch (error) {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(JSON.stringify({ event: "push_failed", error: formatError(error) }));
+          return "failed";
+        }
+      }),
+    );
+    if (results.includes("delivered")) {
+      return { kind: "delivered" };
+    }
+    return results.includes("failed")
+      ? { kind: "failed", why: "A push service did not answer" }
+      : { kind: "unavailable", why: "No device took the notification" };
+  }
+
   async #notify(agentId: string, ask: ApprovalAsk): Promise<void> {
     const name = this.agent(this.#owner(), agentId)?.name ?? agentId;
     const blocks = buildApprovalBlocks({
@@ -839,7 +1226,11 @@ export class Control extends DurableObject<Env> {
       argumentsJson: ask.argumentsJson,
       key: ask.key,
     });
-    await this.#messageOwner(agentId, `${name} wants to run ${ask.tool}`, blocks);
+    await this.#messageOwner(agentId, {
+      text: `${name} wants to run ${ask.tool}`,
+      blocks,
+      words: `Waits for your approval of ${ask.tool}`,
+    });
   }
 
   /** Answers what went wrong, if anything did. */
@@ -856,7 +1247,11 @@ export class Control extends DurableObject<Env> {
       agentId,
     });
     const blocks = buildAlertBlocks({ agentName, text, ...(url !== undefined && { url }) });
-    return this.#messageOwner(agentId, `${agentName}: ${text}`, blocks, onSent);
+    return this.#messageOwner(
+      agentId,
+      { text: `${agentName}: ${text}`, blocks, words: pushedWords(text) },
+      onSent,
+    );
   }
 
   /**
@@ -974,7 +1369,7 @@ export class Control extends DurableObject<Env> {
     if (input.requestId !== undefined) {
       const existing = this.ctx.storage.sql
         .exec<AgentSqlRow>(
-          "SELECT * FROM agents WHERE owner = ? AND request_id = ?",
+          `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? AND request_id = ?`,
           input.owner,
           input.requestId,
         )
@@ -1018,6 +1413,21 @@ export class Control extends DurableObject<Env> {
     if (input.repo !== undefined) {
       record.repo = input.repo;
     }
+    const parent =
+      input.parentId === undefined ? undefined : this.agent(input.owner, input.parentId);
+    const kept = input.id === undefined ? undefined : this.agent(input.owner, input.id);
+    const own = parent === undefined && kept === undefined ? this.#projectOfNew(input) : undefined;
+    const project = own ?? (kept ?? parent)?.project;
+    if (project !== undefined) {
+      record.project = { id: project.id, name: project.name };
+    }
+    const sharing =
+      parent === undefined
+        ? (input.sharing ?? own?.sharing ?? input.workspaceSharing)
+        : parent.sharing;
+    if (sharing !== undefined && sharing !== "private") {
+      record.sharing = sharing;
+    }
     this.ctx.storage.transactionSync(() => {
       if (input.profile) {
         this.selectProfile(record.id, input.profile);
@@ -1028,8 +1438,9 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
-				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing,
+				project
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -1051,9 +1462,18 @@ export class Control extends DurableObject<Env> {
         0,
         record.updatedAt,
         record.repo ?? null,
+        record.sharing ?? null,
+        record.project?.id ?? null,
       );
     });
     return this.#registration(record, true);
+  }
+
+  #projectOfNew({ project, repo }: SpawnAgentInput): AgentProject | undefined {
+    if (project !== undefined) {
+      return this.#projects.get(project);
+    }
+    return repo === undefined ? undefined : this.#projects.ofRepo(repo);
   }
 
   #registration(record: AgentRecord, created: boolean): SpawnAgentResult {
@@ -1085,13 +1505,73 @@ export class Control extends DurableObject<Env> {
     if (agent !== undefined) {
       this.#usage.record({ id, createdAt: agent.created_at }, report.models, Date.now());
     }
+    this.ctx.waitUntil(
+      this.#readCloudflare(CLOUDFLARE_STALE_MS.quiet).catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.error(
+          JSON.stringify({ event: "cloudflare_read_failed", error: formatError(error) }),
+        );
+      }),
+    );
     if (report.limits !== undefined) {
       this.#keepLimits(owner, report.limits);
     }
   }
 
-  usageReport(owner: string, days: number): UsageReport {
-    return this.#usage.report(owner, days, Date.now());
+  /** What `owner`'s agents used, and what the Cloudflare account cost once the owner has given a key to read it. */
+  async usageReport(owner: string, days: number): Promise<UsageReport> {
+    const report = this.#usage.report(owner, days, Date.now());
+    if (this.secret(this.#owner(), CLOUDFLARE_KEY) === undefined) {
+      return report;
+    }
+    await this.#readCloudflare(CLOUDFLARE_STALE_MS.looked);
+    return { ...report, cloudflare: this.#cloudflare.report(owner, report.days, Date.now()) };
+  }
+
+  /** What `id` and the agents below it cost Cloudflare; undefined until the owner has given a key to read it. */
+  cloudflareSpentOf(owner: string, id: string): { own: number; below: number } | undefined {
+    if (this.secret(this.#owner(), CLOUDFLARE_KEY) === undefined) {
+      return undefined;
+    }
+    const agents = this.ctx.storage.sql
+      .exec<{ id: string; parent_id: string | null }>(
+        "SELECT id, parent_id FROM agents WHERE owner = ?",
+        owner,
+      )
+      .toArray()
+      .map((row) => ({ id: row.id, parentId: row.parent_id ?? undefined }));
+    const below = collectDescendants(agents, id).filter((one) => one !== id);
+    const spent = this.#cloudflare.spentBy([id, ...below]);
+    let belowCost = 0;
+    for (const one of below) {
+      belowCost += spent.get(one) ?? 0;
+    }
+    return { own: spent.get(id) ?? 0, below: belowCost };
+  }
+
+  /** Reads Cloudflare's analytics again when what Control has is older than `stale`; never fails. */
+  #readCloudflare(stale: number): Promise<void> {
+    const key = this.secret(this.#owner(), CLOUDFLARE_KEY);
+    const readAt = this.#cloudflare.readAt();
+    if (key === undefined || (readAt !== undefined && Date.now() - readAt < stale)) {
+      return Promise.resolve();
+    }
+    this.#readingCloudflare ??= this.#cloudflare
+      .read(
+        (query) => askCloudflare(key, query),
+        this.env.ACCOUNT_ID,
+        new Set(
+          this.ctx.storage.sql
+            .exec<{ id: string }>("SELECT id FROM agents")
+            .toArray()
+            .map(({ id }) => id),
+        ),
+        Date.now(),
+      )
+      .finally(() => {
+        this.#readingCloudflare = undefined;
+      });
+    return this.#readingCloudflare;
   }
 
   claudeLimits(owner: string): ClaudeLimits | undefined {
@@ -1116,8 +1596,18 @@ export class Control extends DurableObject<Env> {
     writeStep(this.ctx.storage.sql, owner, id, step, Date.now());
   }
 
+  /** Keeps when a person last wrote to an agent. */
+  noteAsked(owner: string, id: string): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE agents SET asked_at = ? WHERE owner = ? AND id = ?",
+      Date.now(),
+      owner,
+      id,
+    );
+  }
+
   markSeen(owner: string, id: string, through: number): void {
-    writeSeen(this.ctx.storage.sql, owner, id, through);
+    writeSeen(this.ctx.storage.sql, owner, id, through, Date.now());
   }
 
   pinAgent(owner: string, id: string, pinned: boolean): void {
@@ -1135,9 +1625,10 @@ export class Control extends DurableObject<Env> {
     for (const { agentId, url } of this.#workerWatches.all()) {
       watched.set(agentId, [...(watched.get(agentId) ?? []), url]);
     }
+    const landed = this.#landings.book.all();
     return this.ctx.storage.sql
       .exec<AgentSqlRow>(
-        "SELECT * FROM agents WHERE owner = ? AND (? OR archived_at IS NULL) ORDER BY created_at DESC",
+        `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? AND (? OR archived_at IS NULL) ORDER BY created_at DESC`,
         owner,
         includeArchived ? 1 : 0,
       )
@@ -1145,8 +1636,132 @@ export class Control extends DurableObject<Env> {
       .map((row) => {
         const record = this.#agentRecord(row);
         const watches = watched.get(record.id);
-        return watches === undefined ? record : { ...record, watches };
+        const landings = landed.get(record.id);
+        return {
+          ...record,
+          ...(watches !== undefined && { watches }),
+          ...(landings !== undefined && { landings }),
+        };
       });
+  }
+
+  /** Takes the branches an agent's sandbox says it committed to, and asks GitHub how far each has got. */
+  async reportBranches(agentId: string, heads: ReadonlyArray<BranchHead>): Promise<void> {
+    await this.#landings.report(agentId, heads);
+  }
+
+  /** Archives the agents that have been quiet for long enough, each with those below it. */
+  archiveQuiet(owner: string): Array<string> {
+    return quietFamilies(this.listAgents(owner), Date.now()).flatMap(
+      (root) => this.archiveAgentTree(owner, root).archived,
+    );
+  }
+
+  /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */
+  sharedAgents(owner: string): Array<AgentRecord> {
+    return this.ctx.storage.sql
+      .exec<AgentSqlRow>(
+        `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? AND sharing IN ('view', 'prompt') AND archived_at IS NULL ORDER BY created_at DESC`,
+        owner,
+      )
+      .toArray()
+      .map(toAgentRecord);
+  }
+
+  /** This owner's projects by name, each with how many agents no other agent started are in it. */
+  projects(): Array<AgentProject & { agents: number }> {
+    return this.#projects.all();
+  }
+
+  project(id: string): AgentProject | undefined {
+    return this.#projects.get(id);
+  }
+
+  addProject(project: Omit<AgentProject, "id">): AgentProject | { error: string } {
+    try {
+      return this.#projects.add(project);
+    } catch (error) {
+      return { error: formatError(error) };
+    }
+  }
+
+  /**
+   * Changes a project; undefined when there is none. With a `sharing`, the agents in it are shared so at once. Without
+   * one they follow the workspace from now on, and those that exist stay as they are.
+   */
+  changeProject(
+    id: string,
+    change: ProjectChange,
+  ): { project: AgentProject; agents: Array<string> } | { error: string } | undefined {
+    try {
+      const project = this.#projects.change(id, change);
+      if (project === undefined) {
+        return undefined;
+      }
+      const { sharing } = change;
+      const agents = sharing === undefined || sharing === null ? [] : this.#projects.agents(id);
+      for (const agent of agents) {
+        this.ctx.storage.sql.exec(
+          "UPDATE agents SET sharing = ? WHERE id = ?",
+          sharing === "private" ? null : (sharing ?? null),
+          agent,
+        );
+      }
+      return { project, agents };
+    } catch (error) {
+      return { error: formatError(error) };
+    }
+  }
+
+  /** Its agents stay as they are, in no project. */
+  removeProject(id: string): boolean {
+    return this.#projects.remove(id);
+  }
+
+  /**
+   * Puts an agent in a project, or in none, with the agent that started it and every agent below that one. They are
+   * then shared as a new agent there would be: as the project says, or else as `workspaceSharing` does. Undefined when
+   * there is no such agent or project.
+   */
+  moveAgent(
+    owner: string,
+    agentId: string,
+    projectId: string | undefined,
+    workspaceSharing: Sharing,
+  ): { agents: Array<string>; sharing: Sharing } | undefined {
+    const project = projectId === undefined ? undefined : this.#projects.get(projectId);
+    const all = this.listAgents(owner, true);
+    const byId = new Map(all.map((agent) => [agent.id, agent]));
+    let top = byId.get(agentId);
+    if (top === undefined || (projectId !== undefined && project === undefined)) {
+      return undefined;
+    }
+    const passed = new Set([top.id]);
+    for (
+      let above = byId.get(top.parentId ?? "");
+      above !== undefined && !passed.has(above.id);
+      above = byId.get(top.parentId ?? "")
+    ) {
+      passed.add(above.id);
+      top = above;
+    }
+    const sharing = project?.sharing ?? workspaceSharing;
+    this.#projects.put(collectDescendants(all, top.id), project?.id);
+    return { agents: this.shareAgentTree(owner, top.id, sharing), sharing };
+  }
+
+  /** Shares `rootId` and every agent below it as `sharing` says. */
+  shareAgentTree(owner: string, rootId: string, sharing: Sharing): Array<string> {
+    const tree = this.agentTree(owner, rootId);
+    for (const id of tree) {
+      this.ctx.storage.sql.exec(
+        "UPDATE agents SET sharing = ? WHERE owner = ? AND id = ?",
+        sharing === "private" ? null : sharing,
+        owner,
+        id,
+      );
+    }
+    return tree;
   }
 
   /** Archives `rootId` and every agent below it, or none of them while one is busy. */
@@ -1168,6 +1783,19 @@ export class Control extends DurableObject<Env> {
       );
     }
     return { archived: [...tree], busy: [] };
+  }
+
+  /** Archives an agent and every agent below it, and ends what would wake them. */
+  async archive(owner: string, rootId: string): Promise<ArchiveResult> {
+    const result = this.archiveAgentTree(owner, rootId);
+    for (const id of result.archived) {
+      await this.unwatch(id);
+      if (this.agent(owner, id)?.schedules !== undefined) {
+        await exports.Agent.getByName(id).unschedule();
+      }
+      await exports.Agent.getByName(id).closePortals();
+    }
+    return result;
   }
 
   restoreAgents(owner: string, ids: ReadonlyArray<string>): void {
@@ -1231,7 +1859,11 @@ export class Control extends DurableObject<Env> {
 
   agent(owner: string, id: string): AgentRecord | undefined {
     const row = this.ctx.storage.sql
-      .exec<AgentSqlRow>("SELECT * FROM agents WHERE owner = ? AND id = ?", owner, id)
+      .exec<AgentSqlRow>(
+        `SELECT ${AGENT_COLUMNS} FROM agents WHERE owner = ? AND id = ?`,
+        owner,
+        id,
+      )
       .toArray()[0];
     return row === undefined ? undefined : this.#agentRecord(row);
   }
@@ -1249,6 +1881,36 @@ export class Control extends DurableObject<Env> {
         : [{ id: file.id, name: file.name, contentType: file.contentType, size: file.size }];
     });
     return refs.length === ids.length ? refs : undefined;
+  }
+
+  /** Says that a person's uploads `ids` came with a message to `agentId`, for those who may read that agent. */
+  bindFiles(owner: string, ids: ReadonlyArray<string>, agentId: string): void {
+    for (const id of ids) {
+      this.ctx.storage.sql.exec(
+        "UPDATE files SET target_agent_id = ? WHERE owner = ? AND id = ? AND agent_id = '' AND target_agent_id IS NULL",
+        agentId,
+        owner,
+        id,
+      );
+    }
+  }
+
+  /**
+   * A file of `agentId`'s conversation, for a member who may read it: one the agent made or was sent. An upload that
+   * no message has brought yet, or brought before uploads were tied to an agent, is one too.
+   */
+  agentFile(owner: string, agentId: string, id: string): FileRecord | undefined {
+    const row = this.ctx.storage.sql
+      .exec<FileSqlRow>(
+        `SELECT * FROM files WHERE owner = ? AND id = ?
+         AND (agent_id = ? OR target_agent_id = ? OR (agent_id = '' AND target_agent_id IS NULL))`,
+        owner,
+        id,
+        agentId,
+        agentId,
+      )
+      .toArray()[0];
+    return row === undefined ? undefined : toFileRecord(row);
   }
 
   registerFile(record: FileRecord): void {
@@ -1802,6 +2464,8 @@ type AgentSqlRow = {
   usage_cost: number | null;
   updated_at: number | null;
   archived_at: number | null;
+  seen_at: number | null;
+  asked_at: number | null;
   schedules: string | null;
   said_through: number | null;
   /** 0 after the owner marked it as unread. */
@@ -1811,6 +2475,9 @@ type AgentSqlRow = {
   replies: string | null;
   pinned: number | null;
   portals: string | null;
+  sharing: string | null;
+  project: string | null;
+  project_name: string | null;
 };
 
 type FileSqlRow = {
@@ -1870,6 +2537,9 @@ function parseRunState(value: string | null): AgentRunState {
   }
 }
 
+const AGENT_COLUMNS =
+  "agents.*, (SELECT name FROM projects WHERE projects.id = agents.project) AS project_name";
+
 function toAgentRecord(row: AgentSqlRow): AgentRecord {
   const record: AgentRecord = {
     id: row.id,
@@ -1891,6 +2561,7 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
       pendingApprovals: row.pending_approvals ?? 0,
       needsAnswer: row.needs_answer === 1,
       owed: row.owed === 1,
+      archived: row.archived_at !== null,
       ...(row.said_through !== null && { saidThrough: row.said_through }),
       ...(row.seen_through !== null && { seenThrough: row.seen_through }),
     }),
@@ -1900,6 +2571,16 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.pinned === 1) {
     record.pinned = true;
+  }
+  if (row.asked_at !== null) {
+    record.askedAt = row.asked_at;
+  }
+  if (row.seen_at !== null) {
+    record.seenAt = row.seen_at;
+  }
+  const sharing = parseSharing(row.sharing);
+  if (sharing !== undefined && sharing !== "private") {
+    record.sharing = sharing;
   }
   if (row.replies !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
@@ -1922,6 +2603,9 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.repo !== null) {
     record.repo = row.repo;
+  }
+  if (row.project !== null && row.project_name !== null) {
+    record.project = { id: row.project, name: row.project_name };
   }
   if (row.archived_at !== null) {
     record.archivedAt = row.archived_at;
@@ -2017,6 +2701,18 @@ function toFileRecord(row: FileSqlRow): FileRecord {
     record.note = row.note;
   }
   return record;
+}
+
+const escapeHtml = (text: string): string =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+/** What a connector's sign-in ends on, legible on a phone, with the way back to the page when there is one. */
+function connectedPage(said: string, domain: string): string {
+  const back =
+    domain === ""
+      ? "You can close this tab."
+      : `<a href="https://${escapeHtml(domain)}/settings">Back to Settings</a>`;
+  return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connection</title><body style="font: 16px/1.45 system-ui, sans-serif; margin: 24px"><p>${escapeHtml(said)}</p><p>${back}</p>`;
 }
 
 function ensureColumn(sql: SqlStorage, table: string, column: string, definition: string): void {

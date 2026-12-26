@@ -11,9 +11,11 @@ import {
   formatDeliveredMessage,
   formatFleetTree,
   formatSentFile,
+  formatSentBefore,
   isMessageSource,
   explainReason,
   explainRunFailure,
+  parseBefore,
 } from "../src/protocol";
 import type { AgentRecord } from "../src/protocol";
 import { IDLE } from "../src/timeline";
@@ -73,6 +75,56 @@ describe("what clients read from an agent's own words", () => {
     }
   });
 
+  it("finds the two files that a finished send_file showed, before and after", () => {
+    const before = { id: "f-1", name: 'old "list".png', contentType: "image/png", size: 40 };
+    const after = { id: "f-2", name: "new (2).png", contentType: "image/png", size: 42 };
+    const what = "The list: on a phone";
+    for (const sent of [formatSentFile(after), formatSentFile(after, "agent-2")]) {
+      expect(answered("send_file", `${sent}\n${formatSentBefore(what, before)}`)).toMatchObject([
+        { kind: "steps" },
+        { kind: "made", changes: [{ what, before, after }], files: [] },
+      ]);
+    }
+    expect(answered("send_file", formatSentBefore(what, before))).toMatchObject([
+      { kind: "steps" },
+    ]);
+  });
+
+  it("still finds what the show_change of one release showed", () => {
+    const before = { id: "f-1", name: "old.png", contentType: "image/png", size: 40 };
+    const after = { id: "f-2", name: "new.png", contentType: "image/png", size: 42 };
+    const said = `Showing before and after: The list\nBefore: ${formatSentFile(before)}\nAfter: ${formatSentFile(after)}`;
+    expect(answered("show_change", said)).toMatchObject([
+      { kind: "steps" },
+      { kind: "made", changes: [{ what: "The list", before, after }], files: [] },
+    ]);
+    expect(answered("send_file", said)).toMatchObject([{ kind: "steps" }]);
+  });
+
+  it("shows two pictures or two recordings, under one line", () => {
+    expect(parseBefore("/tmp/a.png", " The list,\n on a phone ", "image/jpeg")).toEqual({
+      what: "The list, on a phone",
+      contentType: "image/png",
+    });
+    expect(parseBefore("a.MP4", "Opening", "video/webm")).toEqual({
+      what: "Opening",
+      contentType: "video/mp4",
+    });
+    const refused: Array<Parameters<typeof parseBefore>> = [
+      ["a.png", undefined, "image/png"],
+      ["a.png", " \n", "image/png"],
+      ["a.html", "The list", "image/png"],
+      ["notes", "The list", "image/png"],
+      ["a.png", "The list", "text/html; charset=utf-8"],
+      ["a.png", "The list", "video/mp4"],
+      ["a.mp4", "The list", "image/png"],
+      ["a.png", "The list", "imagery/png"],
+    ];
+    for (const args of refused) {
+      expect(parseBefore(...args)).toEqual({ error: expect.any(String) });
+    }
+  });
+
   it("knows a file's type by its name", () => {
     expect(contentTypeOf("Shot.PNG")).toBe("image/png");
     expect(contentTypeOf("report")).toBeUndefined();
@@ -124,6 +176,15 @@ describe("protocol helpers", () => {
       text: "Check the logs",
     });
     expect(plainUser).toBe("Check the logs");
+
+    const fromMember = formatDeliveredMessage({
+      owner: "ada",
+      requester: "bob",
+      author: "bob",
+      source: "user",
+      text: "Also the logout",
+    });
+    expect(fromMember).toBe("[source=user author=bob requester=bob]\n\nAlso the logout");
 
     const fromChild = formatDeliveredMessage({
       owner: "ada",

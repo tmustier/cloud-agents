@@ -17,3 +17,31 @@ export const percentText = (share: number | undefined): string =>
 
 /** `2026-12-25` as Fri 25 Dec. */
 export const dayText = (day: string): string => dayName.format(Date.parse(day)).replace(",", "");
+
+export type Measures = {
+  context: number | undefined;
+  size: number | undefined;
+  /** The share of the last prompt read from the cache. */
+  cached: number | undefined;
+  spent: number;
+};
+
+type Fill = Pick<Measures, "context" | "size">;
+
+const SHORT = new Map([
+  ["minimal", "min"],
+  ["medium", "med"],
+]);
+
+/** How full the context is, 0 to 1. */
+export const shareOf = ({ context, size }: Fill): number =>
+  context === undefined || size === undefined ? 0 : Math.min(context / size, 1);
+
+export const contextText = ({ context, size }: Fill): string =>
+  `${context === undefined ? "–" : countText(context)}${size === undefined ? "" : `/${countText(size)}`}`;
+
+/** How full the context is, what the agent has cost, its model and thinking level, on one line that may be cut short. */
+export function figureLine(model: string, thinking: string, measures: Measures): string {
+  const level = thinking === "" || thinking === "off" ? "" : ` ${SHORT.get(thinking) ?? thinking}`;
+  return `${contextText(measures)} · ${costText(measures.spent)} · ${model.replace(/^Claude /, "")}${level}`;
+}

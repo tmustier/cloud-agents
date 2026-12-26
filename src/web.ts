@@ -1,14 +1,37 @@
 import type { PortalPlace } from "./portals";
 
-const PAGE = /^\/(?:$|new$|usage$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|portal\/\d{1,5}))?$)/;
-const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest)$/;
+const PAGE =
+  /^\/(?:$|new$|usage$|settings$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|portal\/\d{1,5}))?$)/;
+const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js)$/;
 const PORTAL = /^\/portal\/([\w-]{1,100})\/(\d{1,5})$/;
 const API = "/api";
 
-const READS =
-  /^\/(?:models|limits|usage-report|search|repositories|secrets|approvals|files\/[\w-]{1,100}|agents(?:\/[\w-]{1,100}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)?)$/;
-const WRITES =
-  /^\/(?:files|approvals\/[\da-f]{64}|agents(?:\/[\w-]{1,100}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|portals))?)$/;
+const AGENT = String.raw`agents\/[\w-]{1,100}`;
+const NAMED = String.raw`[\w.-]{1,100}`;
+
+/** What the page may ask for with each method, by the path after `/api`. */
+const CALLS: ReadonlyMap<string, RegExp> = new Map([
+  [
+    "GET",
+    new RegExp(
+      String.raw`^\/(?:models|limits|usage-report|search|repositories|projects|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+    ),
+  ],
+  [
+    "POST",
+    new RegExp(
+      String.raw`^\/(?:files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}|projects|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|portals|sharing|project))$`,
+    ),
+  ],
+  [
+    "PUT",
+    new RegExp(String.raw`^\/(?:workspace|(?:credentials|secrets|connectors|projects)\/${NAMED})$`),
+  ],
+  [
+    "DELETE",
+    new RegExp(String.raw`^\/(?:credentials|secrets|connectors|logins|users|projects)\/${NAMED}$`),
+  ],
+]);
 const SOCKETS = /^\/agents\/[\w-]{1,100}\/desktop\/(?:stream|control)$/;
 
 // agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.
@@ -21,7 +44,9 @@ const PAGE_HEADERS = {
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data: blob:",
+    "media-src 'self'",
     "connect-src 'self'",
+    "worker-src 'self'",
     "manifest-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -63,7 +88,9 @@ export function webRequest(url: URL, hasPortals = false): WebRequest | undefined
 }
 
 /**
- * Why the page's login may not make this call. It reaches agents and what they ask approval for, never users, tokens, credentials or connectors; of secrets it sees the names.
+ * Why the page's login may not make this call. It reaches agents, what they ask approval for, and its person's own
+ * sign-ins, connections and secrets, whose values it can set and never read. An admin's also reaches the workspace's
+ * members and its default for sharing. It reaches no tokens, runners, jobs, terminals or logs.
  * The browser sends the login by itself, so a change or a socket must also come from the page's own origin.
  */
 export function webRefusal(request: Request, inner: URL): string | undefined {
@@ -71,10 +98,10 @@ export function webRefusal(request: Request, inner: URL): string | undefined {
     if (request.method !== "GET" || !SOCKETS.test(inner.pathname)) {
       return "not available here";
     }
-  } else if (request.method === "GET") {
-    return READS.test(inner.pathname) ? undefined : "not available here";
-  } else if (request.method !== "POST" || !WRITES.test(inner.pathname)) {
+  } else if (CALLS.get(request.method)?.test(inner.pathname) !== true) {
     return "not available here";
+  } else if (request.method === "GET") {
+    return undefined;
   }
   return request.headers.get("origin") === inner.origin ? undefined : "sent from another site";
 }

@@ -85,10 +85,14 @@ export type Steps = { readonly kind: "steps"; readonly key: string; readonly ste
 
 export type StartedAgent = { readonly callId: string; readonly name: string };
 
+/** The same thing before and after the agent's work, as two pictures or two recordings. */
+export type Change = { readonly what: string; readonly before: TimelineFile; readonly after: TimelineFile };
+
 /** What steps left behind to look at. It stays in view when the steps are folded away. */
 export type Made = {
 	readonly kind: "made";
 	readonly key: string;
+	readonly changes: readonly Change[];
 	readonly files: readonly TimelineFile[];
 	/** Pictures its tools returned. */
 	readonly pictures: readonly Picture[];
@@ -160,13 +164,13 @@ export function rowsOf(
 		}
 		if (entry.role === "user") {
 			const own = isOwn(entry);
-			const text = own ? textOf(entry.parts) : withoutEnvelope(textOf(entry.parts));
+			const text = own ? writtenBy(entry.author, textOf(entry.parts)) : withoutEnvelope(textOf(entry.parts));
 			const report = entry.source === "child_result" ? reportOf(text) : undefined;
 			if (report !== undefined) {
 				rows.push({ kind: "report", key: `${entry.id}`, ...report, at: entry.at });
 				continue;
 			}
-			if (entry.source === "webhook" || entry.source === "schedule") {
+			if (entry.source === "webhook" || entry.source === "schedule" || entry.source === "watchdog") {
 				const news = newsOf(text, entry.source);
 				rows.push({ kind: "event", key: `${entry.id}`, from: entry.author ?? entry.source, ...news, at: entry.at });
 				continue;
@@ -301,6 +305,7 @@ function gathered(rows: readonly Lasting[], turn: string): Made[] {
 	const made = rows.filter((row) => row.kind === "made");
 	const spoken = rows.filter((row) => row.kind === "image");
 	return madeRow(turn, {
+		changes: made.flatMap(({ changes }) => changes),
 		files: made.flatMap(({ files }) => files),
 		pictures: [...spoken, ...made.flatMap(({ pictures }) => pictures)],
 		agents: made.flatMap(({ agents }) => agents),
@@ -310,25 +315,58 @@ function gathered(rows: readonly Lasting[], turn: string): Made[] {
 function madeBy(steps: readonly Step[], key: string): Made[] {
 	const calls = steps.filter((step) => step.kind === "call");
 	return madeRow(key, {
+		changes: calls.flatMap((call) => [...sentChange(call), ...shownChange(call)]),
 		files: calls.flatMap(sentFile),
 		pictures: calls.flatMap(({ pictures = [] }) => pictures),
 		agents: calls.flatMap(startedAgent),
 	});
 }
 
-function madeRow(key: string, things: Pick<Made, "files" | "pictures" | "agents">): Made[] {
-	const { files, pictures, agents } = things;
-	return files.length + pictures.length + agents.length === 0 ? [] : [{ kind: "made", key: `made-${key}`, ...things }];
+function madeRow(key: string, things: Omit<Made, "kind" | "key">): Made[] {
+	const { changes, files, pictures, agents } = things;
+	return changes.length + files.length + pictures.length + agents.length === 0
+		? []
+		: [{ kind: "made", key: `made-${key}`, ...things }];
 }
 
-/** The file a finished `send_file` kept, from the Worker's `formatSentFile`. */
-function sentFile(call: Call): TimelineFile[] {
-	if (call.name !== "send_file" || call.status !== "done") return [];
-	const sent = /^Uploaded file "(.*)" \((\d+) bytes, (.*)\)\. fileId=([\w-]+)/.exec(call.output);
+/** A file as the Worker's `formatSentFile` names it. */
+function namedFile(text: string | undefined): TimelineFile | undefined {
+	const sent = /^Uploaded file "(.*)" \((\d+) bytes, (.*)\)\. fileId=([\w-]+)/.exec(text ?? "");
 	const [, name, bytes, contentType, id] = sent ?? [];
 	return name === undefined || contentType === undefined || id === undefined
-		? []
-		: [{ id, name, contentType, size: Number(bytes) }];
+		? undefined
+		: { id, name, contentType, size: Number(bytes) };
+}
+
+/** What a finished `send_file` adds for a file it showed after another, from the Worker's `formatSentBefore`. */
+const SENT_BEFORE = /\nBefore it: (.*)\nShown before and after: (.*)$/;
+
+/** The file a finished `send_file` kept, unless it showed it after another. */
+function sentFile(call: Call): TimelineFile[] {
+	if (call.name !== "send_file" || call.status !== "done" || SENT_BEFORE.test(call.output)) return [];
+	const file = namedFile(call.output);
+	return file === undefined ? [] : [file];
+}
+
+const changeOf = (
+	what: string | undefined,
+	before: TimelineFile | undefined,
+	after: TimelineFile | undefined,
+): Change[] => (what === undefined || before === undefined || after === undefined ? [] : [{ what, before, after }]);
+
+/** The two files that a finished `send_file` with `before` showed. */
+function sentChange(call: Call): Change[] {
+	if (call.name !== "send_file" || call.status !== "done") return [];
+	const [, before, what] = SENT_BEFORE.exec(call.output) ?? [];
+	return changeOf(what, namedFile(before), namedFile(call.output));
+}
+
+/** What a finished `show_change` showed. One release had that tool, so some transcripts hold its calls. */
+function shownChange(call: Call): Change[] {
+	if (call.name !== "show_change" || call.status !== "done") return [];
+	const [, what, before, after] =
+		/^Showing before and after: (.*)\nBefore: (.*)\nAfter: (.*)$/.exec(call.output) ?? [];
+	return changeOf(what, namedFile(before), namedFile(after));
 }
 
 function startedAgent(call: Call): StartedAgent[] {
@@ -461,6 +499,13 @@ function textOf(parts: readonly TimelinePart[]): string {
 		.map((part) => (part.type === "text" || part.type === "thinking" ? part.text : part.type === "image" ? "🖼" : ""))
 		.filter((text) => text !== "")
 		.join("\n\n");
+}
+
+/** A person's message as they wrote it: without the line the Worker puts above one that is not its agent's owner's. */
+export function writtenBy(author: string | undefined, text: string): string {
+	return author !== undefined && text.startsWith(`[source=user author=${author} requester=`)
+		? withoutEnvelope(text)
+		: text;
 }
 
 /** A message without the routing line the Worker's `formatDeliveredMessage` puts above it for the model. */

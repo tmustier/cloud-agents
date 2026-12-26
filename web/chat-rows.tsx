@@ -22,14 +22,16 @@ import { watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
 import { AgentLink } from "./agent-link.tsx";
+import { BeforeAfter } from "./before-after.tsx";
 import { fileUrl, imageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { useAction } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
-import { Pictures, PictureStrip } from "./pictures.tsx";
+import { Pictures, PictureStrip, Recording } from "./pictures.tsx";
 import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
+import { withoutPictureMarks } from "./sending.ts";
 
 type Whole = (entries: ReadonlyArray<number>) => Promise<Array<TimelineEntry>>;
 
@@ -219,10 +221,14 @@ const shotOf = (agent: string, { entry, index }: Picture): Shot => ({
 });
 
 function MadeRow({ agent, made }: { agent: string; made: Made }) {
+  const urlOf = useFileUrl(agent);
   return (
     <div className="made">
+      {made.changes.map((change) => (
+        <BeforeAfter key={change.after.id} change={change} urlOf={urlOf} />
+      ))}
       <PictureStrip shots={made.pictures.map((picture) => shotOf(agent, picture))} />
-      <Files files={made.files} />
+      <Files agent={agent} files={made.files} />
       {made.agents.map((started) => (
         <StartedCard key={started.callId} parent={agent} started={started} />
       ))}
@@ -272,6 +278,7 @@ export function Said({
   id,
   agent,
   linked = false,
+  isLeaving = false,
   text,
   note,
   at,
@@ -280,16 +287,22 @@ export function Said({
   id?: string;
   agent?: string;
   linked?: boolean;
+  /** On its way to the agent. */
+  isLeaving?: boolean;
   text: string;
   note?: ReactNode;
   at?: number | undefined;
   children?: ReactNode;
 }) {
+  const [showsActs, setShowsActs] = useState(false);
   return (
     <div
       className="said"
       id={id === undefined ? undefined : `m${id}`}
       data-linked={linked ? "" : undefined}
+      data-leaving={isLeaving ? "" : undefined}
+      data-acts={showsActs || linked ? "" : undefined}
+      onClick={() => setShowsActs(!showsActs)}
     >
       {note !== undefined && <span className="quiet">{note}</span>}
       {children}
@@ -336,7 +349,7 @@ export function quotesOf(text: string): Array<{ quoted: boolean; words: string }
   });
 }
 
-const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 
 function Clock({ at }: { at: number }) {
@@ -350,13 +363,6 @@ function Clock({ at }: { at: number }) {
   );
 }
 
-/** `text` without the sign the chat model leaves for each picture, which show themselves here. */
-const withoutPictureMarks = (text: string) =>
-  text
-    .split("\n\n")
-    .filter((part) => part !== "\u{1F5BC}")
-    .join("\n\n");
-
 /** The files and pictures a message came with. */
 function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "message" }> }) {
   const pictures = Array.from({ length: row.images }, (_, index) =>
@@ -365,23 +371,34 @@ function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "mes
   return (
     <>
       <Pictures shots={pictures} />
-      <Files files={row.files} />
+      <Files agent={agent} files={row.files} />
     </>
   );
 }
 
-function Files({ files }: { files: ReadonlyArray<TimelineFile> }) {
+/** Where the files in `agent`'s conversation are read: by way of the agent when it is another member's. */
+function useFileUrl(agent: string): (file: TimelineFile) => string {
+  const isShared = useContext(AgentsContext).find((one) => one.id === agent)?.access !== undefined;
+  return (file) => fileUrl(file.id, isShared ? agent : undefined);
+}
+
+function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {
+  const urlOf = useFileUrl(agent);
   const pictures = files.filter((file) => file.contentType.startsWith("image/"));
-  const others = files.filter((file) => !pictures.includes(file));
+  const recordings = files.filter((file) => file.contentType.startsWith("video/"));
+  const others = files.filter((file) => !pictures.includes(file) && !recordings.includes(file));
   return (
     <>
-      <Pictures shots={pictures.map((file) => ({ src: fileUrl(file.id), alt: file.name }))} />
+      <Pictures shots={pictures.map((file) => ({ src: urlOf(file), alt: file.name }))} />
+      {recordings.map((file) => (
+        <Recording key={file.id} src={urlOf(file)} label={file.name} />
+      ))}
       {others.map((file) => (
         <FileCard.Root key={file.id}>
           <FileCard.Icon>
             <DraftIcon />
           </FileCard.Icon>
-          <FileCard.Title render={<a href={fileUrl(file.id)} download={file.name} />}>
+          <FileCard.Title render={<a href={urlOf(file)} download={file.name} />}>
             {file.name}
           </FileCard.Title>
           <FileCard.Description>{size(file.size)}</FileCard.Description>

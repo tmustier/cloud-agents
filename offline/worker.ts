@@ -7,9 +7,18 @@ export { Control, Directory, Egress, Job, JobEgress, Runner } from "../src/index
 
 globalThis.fetch = outside;
 
+// agent-default (not a user rule): 2026-12-26 — short enough to see the watchdog act.
+const WATCHDOG = {
+  tickMs: 500,
+  minRunMs: 1000,
+  checkIntervalMs: 1000,
+  longToolMs: 3000,
+  cooldownMs: 1000,
+};
+
 export class Agent extends LiveAgent {
   constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env, new NoContainer());
+    super(ctx, env, new NoContainer(), WATCHDOG);
   }
 }
 

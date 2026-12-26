@@ -1,4 +1,5 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
+// PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -10,6 +11,7 @@ import process from "node:process";
 const root = join(import.meta.dirname, "..");
 const folder = join(tmpdir(), "cloud-agents-page");
 const port = Number(process.argv[2] ?? 4173);
+const slowMs = Number(process.env.PREVIEW_SLOW_MS ?? 0);
 execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir"], {
   cwd: root,
   env: { ...process.env, VITEST: "1" },
@@ -22,6 +24,17 @@ const DAY = 24 * HOUR;
 const now = Date.now();
 const APP = "ada/weather-app";
 const SITE = "ada/website";
+
+let projects = [
+  { id: "p-app", name: "weather-app", repo: APP },
+  { id: "p-site", name: "website", repo: SITE, sharing: "view" },
+  { id: "p-trip", name: "Australia 2026" },
+];
+const inProject = (id) => {
+  const found = projects.find((project) => project.id === id);
+  return found === undefined ? undefined : { id: found.id, name: found.name };
+};
+const projectOfRepo = (repo) => inProject(projects.find((project) => project.repo === repo)?.id);
 
 const PULL = `https://github.com/${APP}/pull/41`;
 const MORNING = {
@@ -47,16 +60,29 @@ function agent(id, name, ago, more = {}) {
     usageInput: 210_000,
     usageOutput: 9000,
     usageCost: 1.27,
+    ...(more.owner === undefined &&
+      more.repo !== undefined && { project: projectOfRepo(more.repo) }),
     ...more,
   };
 }
 
 const agents = [
+  agent("devloop", "overnight-devloop", 2 * MINUTE, {
+    repo: APP,
+    unread: true,
+    needsYou: "question",
+    activity: "Asks whether to merge pull request 12",
+    landings: [{ repo: APP, branch: "devloop", stage: "open", pull: 12, over: false }],
+    replies: ["Merge PR #12", "Show me the skipped tests", "Hold, not yet"],
+    usageInput: 477_300,
+    usageCost: 12.23,
+  }),
   agent("asks", "Rain alerts", 4 * MINUTE, {
     repo: APP,
     unread: true,
     needsYou: "question",
     activity: "Asks whether to open a pull request",
+    landings: [{ repo: APP, branch: "rain-alerts", stage: "pushed", over: false }],
     replies: ["Yes", "No"],
   }),
   agent("failed", "Upgrade the map library", 25 * MINUTE, {
@@ -87,25 +113,47 @@ const agents = [
     status: "running",
     activity: "Reading src/offline.ts",
   }),
+  ...["Safari 15", "Firefox ESR", "Samsung Internet", "Chrome on Android 10"].map((browser, at) =>
+    agent(`reader-${at}`, `Try ${browser}`, (at + 2) * 20 * MINUTE, {
+      repo: APP,
+      parentId: "works",
+      activity:
+        at === 2 ? "Asks whether to go on without a device" : `Offline mode works in ${browser}`,
+    }),
+  ),
   agent("merged", "Dark mode for the charts", 2 * HOUR, {
     repo: APP,
     unread: true,
     activity: "Merged, checks green",
+    landings: [{ repo: APP, branch: "dark-charts", stage: "released", pull: 38, over: true }],
   }),
   agent("choice", "Pick a font for the headings", 5 * HOUR, {
     repo: SITE,
+    needsYou: "question",
+    seenAt: now - 4 * HOUR,
     activity: "Offers three fonts to choose from",
     replies: ["Use Inter", "Use Literata", "Show me both"],
   }),
   agent("typo", "Typos on the about page", DAY, {
     repo: SITE,
     activity: "Fixed 4 typos and pushed them to main",
+    landings: [{ repo: SITE, branch: "main", stage: "merged", over: true }],
+  }),
+  agent("footer", "Footer links", 2 * DAY, {
+    repo: SITE,
+    activity: "Ready for you to merge, pull request 9",
+    landings: [{ repo: SITE, branch: "footer", stage: "merged", pull: 9, over: true }],
   }),
   agent("trip", "Trains to Lisbon", 2 * DAY, { activity: "Found 2 routes under 24 hours" }),
   agent("pull", "Faster start-up", 3 * HOUR, {
     repo: APP,
     watches: [PULL],
     activity: "Opened a pull request, waits for its checks",
+    landings: [{ repo: APP, branch: "faster-start", stage: "open", pull: 41, over: false }],
+  }),
+  agent("trip", "Two weeks from Sydney to Cairns", 6 * HOUR, {
+    project: inProject("p-trip"),
+    activity: "Drafted a route with five stops",
   }),
   agent("daily", "Morning sign-ups", 15 * HOUR, {
     schedules: [MORNING],
@@ -113,7 +161,98 @@ const agents = [
   }),
   agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
+  agent("theirs-read", "Why sign-ups dipped in March", 40 * MINUTE, {
+    owner: "grace",
+    requester: "grace",
+    repo: APP,
+    sharing: "view",
+    access: "view",
+    activity: "Found the cause: the form timed out on slow phones",
+  }),
+  agent("theirs-prompt", "Plan the offsite", 3 * HOUR, {
+    owner: "grace",
+    requester: "grace",
+    sharing: "prompt",
+    access: "prompt",
+    activity: "Compared three venues near Lisbon",
+  }),
+  agent("theirs-child", "Ask the venues for prices", 4 * HOUR, {
+    owner: "grace",
+    requester: "grace",
+    parentId: "theirs-prompt",
+    sharing: "prompt",
+    access: "prompt",
+    activity: "Two of three venues answered",
+  }),
 ];
+
+const workspace = {
+  me: { owner: "ada", role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin" },
+  sharing: "private",
+  members: [
+    { owner: "ada", displayName: "Ada Lovelace", role: "admin", email: "ada@example.com" },
+    { owner: "grace", displayName: "Grace Hopper", role: "member", email: "grace@example.com" },
+    { owner: "alan", displayName: "Alan", role: "member", email: null },
+    { owner: "old-laptop", displayName: "Charles", role: "member", email: "charles@example.com" },
+  ].map((member) => ({ ...member, disabled: member.owner === "old-laptop" })),
+};
+
+function workspaceAnswer(method, kind, id, body, query) {
+  if (kind === "projects" && method === "GET") {
+    return {
+      projects: projects.map((project) => ({
+        ...project,
+        agents: agents.filter((one) => one.project?.id === project.id && one.parentId === undefined)
+          .length,
+      })),
+    };
+  }
+  if (kind === "projects" && method === "DELETE") {
+    projects = projects.filter((project) => project.id !== id);
+    for (const one of agents.filter((known) => known.project?.id === id)) {
+      delete one.project;
+    }
+    return { removed: id };
+  }
+  if (kind === "projects") {
+    const taken = projects.some(
+      (project) => project.id !== id && project.name.toLowerCase() === body.name?.toLowerCase(),
+    );
+    if (taken) {
+      return undefined;
+    }
+    const project = projects.find((known) => known.id === id) ?? { id: randomUUID() };
+    Object.assign(project, body);
+    for (const key of ["repo", "sharing"]) {
+      if (project[key] === null) {
+        delete project[key];
+      }
+    }
+    projects = [...projects.filter((known) => known.id !== project.id), project].toSorted((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const one of agents.filter((known) => known.project?.id === project.id)) {
+      one.project = inProject(project.id);
+      Object.assign(one, body.sharing && { sharing: body.sharing });
+    }
+    return project;
+  }
+  if (kind === "workspace") {
+    Object.assign(workspace, method === "PUT" && { sharing: body.sharing });
+    return workspace;
+  }
+  if (kind !== "users") {
+    return undefined;
+  }
+  const member = workspace.members.find(({ owner }) => owner === (id ?? body.owner));
+  if (method === "DELETE") {
+    return Object.assign(member, { disabled: true });
+  }
+  if (member === undefined) {
+    workspace.members.push({ displayName: body.owner, role: "member", email: null, ...body });
+  }
+  return Object.assign(member ?? {}, body, { disabled: false, email: body.email || null });
+}
 
 let approvals = [
   {
@@ -158,12 +297,65 @@ const answered = (id, text, at) => ({
   cached: 0.93,
 });
 
-function chatOf({ task, updatedAt, activity, needsYou }) {
+const REPORT = `All lanes are merged and the checks pass. Here is where things stand.
+
+**What changed**
+
+- **Sandbox WebSockets:** \`Egress\` now removes the doubled \`Upgrade\` header, so Node accepts the answer.
+- \`flock\` **errors:** they no longer appear above command output.
+
+**Still open**
+
+- **After the release:** run the commands in \`e2e.md\` from a new agent. My end-to-end runs used a small local workaround for WebSockets, because my sandbox was on the release before that fix.
+- **For Ada:** the four skipped tests need a GitHub token that can only read this repository. Store it with \`cloud-agents secrets set E2E_GITHUB_TOKEN --env --repo ada/weather-app\`.
+
+\`\`\`sh
+npm run test:e2e > /tmp/e2e.log 2>&1 &
+\`\`\`
+
+| Suite | Passed | Time |
+| --- | --- | --- |
+| full | 22 of 26 | 8:45 |
+| smoke | 4 of 4 | 1:10 |
+
+Shall I merge [pull request 12](https://github.com/ada/weather-app/pull/12)?`;
+
+function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
   const start = updatedAt - 6 * MINUTE;
+  if (id === "theirs-prompt") {
+    const envelope = "[source=user author=ada requester=ada]\n\n";
+    return [
+      said(1, "Find a place for the offsite in May, 12 people, near Lisbon.", start - HOUR, {
+        author: "grace",
+      }),
+      answered(2, "Three venues fit. Ericeira is the cheapest, Sintra the closest.", start),
+      said(3, `${envelope}Sintra, please: half of us fly in that morning.`, start + MINUTE),
+      answered(4, "Sintra it is. I asked them for a price for 12 people.", updatedAt),
+    ];
+  }
+  if (id === "devloop") {
+    return [
+      said(
+        1,
+        "Make the end-to-end tests run from a cloud agent's own sandbox, and tell me what is left.",
+        start - 3 * HOUR,
+      ),
+      answered(
+        2,
+        "I'll start with the WebSocket failures, then the lock errors.",
+        start - 3 * HOUR + MINUTE,
+      ),
+      said(3, "Good. Keep the Mac out of it.", start - 2 * HOUR),
+      ...chatOf({ task, updatedAt, activity })
+        .slice(1, 3)
+        .map((entry, index) => ({ ...entry, id: 4 + index })),
+      { ...answered(6, REPORT, updatedAt), context: 477_300 },
+    ];
+  }
   const asks =
     needsYou === "question" ? "\n\nShall I open a pull request for it?" : `\n\n${activity ?? ""}.`;
   return [
-    said(1, task, start),
+    said(1, task, start, { author: owner ?? "ada" }),
     {
       id: 2,
       role: "assistant",
@@ -247,14 +439,17 @@ function hear(one, text) {
     replies: undefined,
     archivedAt: undefined,
   });
-  add(one, (id) => said(id, text, Date.now()));
+  const envelope = one.access === undefined ? "" : "[source=user author=ada requester=ada]\n\n";
+  add(one, (id) => said(id, `${envelope}${text}`, Date.now()));
   setTimeout(() => {
     Object.assign(one, {
       status: "idle",
       activity: "Asks whether to go on",
-      unread: true,
-      needsYou: "question",
-      replies: ["Yes", "No"],
+      ...(one.access === undefined && {
+        unread: true,
+        needsYou: "question",
+        replies: ["Yes", "No"],
+      }),
     });
     add(one, (id) => answered(id, "I looked into it. Shall I go on?", Date.now()));
   }, 3000);
@@ -295,7 +490,7 @@ const MODELS = {
     name: `Claude ${name[0].toUpperCase()}${name.slice(1)} 5.5`,
     provider: "Anthropic",
     thinking: ["off", "low", "medium", "high"],
-    contextWindow: 200_000,
+    contextWindow: 1_000_000,
   })),
 };
 
@@ -324,7 +519,33 @@ function usageReport(count) {
       }
     }
   }
-  return { since: Date.now() - 40 * DAY_MS, days, rows };
+  const cloudflare = [];
+  for (const [index, day] of days.entries()) {
+    for (const [place, { id }] of agents.entries()) {
+      if ((index * 3 + place * 5) % 3 !== 0) {
+        cloudflare.push(
+          { day, product: "sandboxes", agentId: id, cost: ((index + place) % 5) / 8 },
+          { day, product: "durableObjects", agentId: id, cost: 0.01 },
+        );
+      }
+    }
+    cloudflare.push(
+      { day, product: "workers", cost: 0.02 },
+      { day, product: "durableObjects", cost: 0.03 },
+      { day, product: "r2", cost: 0.004 },
+      ...(index % 2 === 0 ? [{ day, product: "jobs", job: "nightly", cost: 0.12 }] : []),
+    );
+  }
+  return {
+    since: Date.now() - 40 * DAY_MS,
+    days,
+    rows,
+    cloudflare: {
+      readAt: Date.now() - 6 * 60_000,
+      rows: cloudflare,
+      month: { from: `${days.at(-1).slice(0, 7)}-01`, charge: 23.4 },
+    },
+  };
 }
 
 function search(query) {
@@ -353,6 +574,7 @@ function search(query) {
 
 const READS = {
   usage: (one) => ({
+    cloudflare: { own: 2.41, below: 0.73 },
     models: [{ model: one.model, requests: 212, ...used(38.9) }],
     tools: [
       { name: "bash", calls: 143, characters: 912_000 },
@@ -365,11 +587,14 @@ const READS = {
 };
 const WRITES = {
   messages: (one, { text }) => hear(one, text),
+  project: (one, { project }) => {
+    const family = agents.filter((known) => known.id === one.id || known.parentId === one.id);
+    for (const member of family) {
+      Object.assign(member, { project: inProject(project) });
+    }
+  },
   seen: (one, { through }) =>
-    Object.assign(one, {
-      unread: through === 0,
-      ...(through > 0 && one.needsYou !== "approval" && { needsYou: undefined }),
-    }),
+    Object.assign(one, { unread: through === 0, ...(through > 0 && { seenAt: Date.now() }) }),
   pin: (one, { pinned }) => Object.assign(one, { pinned }),
   name: (one, { name }) => Object.assign(one, { name }),
   abort: (one) => Object.assign(one, { status: "idle", activity: undefined }),
@@ -382,6 +607,8 @@ const WRITES = {
     Object.assign(one, { schedules: one.schedules?.filter(({ id }) => id !== stop) }),
   settings: () => {},
   compact: () => {},
+  sharing: (one, { sharing }) =>
+    Object.assign(one, { sharing: sharing === "private" ? undefined : sharing }),
 };
 
 function stream(one, response) {
@@ -392,6 +619,229 @@ function stream(one, response) {
   const event = { type: "snapshot", entries: entriesOf(one), live: live(one.id) };
   response.write(`data: ${JSON.stringify(event)}\n\n`);
 }
+
+const BEARER = 'added to HTTPS requests to registry.npmjs.org as "Authorization: Bearer {secret}"';
+const stored = (provider, type, daysAgo) => ({ provider, type, updatedAt: now - daysAgo * DAY });
+const settings = {
+  signIns: [
+    {
+      provider: "anthropic",
+      name: "Anthropic",
+      subscription: "Anthropic (Claude Pro/Max)",
+      takesKey: true,
+      signedIn: stored("anthropic", "oauth", 12),
+    },
+    {
+      provider: "openai-codex",
+      name: "OpenAI Codex",
+      subscription: "OpenAI (ChatGPT Plus/Pro)",
+      takesKey: false,
+    },
+    { provider: "openrouter", name: "OpenRouter", takesKey: true },
+    { provider: "opencode-go", name: "OpenCode Go", takesKey: true },
+  ],
+  keys: [stored("github", "api_key", 40), stored("slack-bot", "api_key", 40)],
+  connectors: [
+    {
+      id: "linear",
+      access: "open",
+      description: "Linear issues and projects",
+      auth: "oauth",
+      state: "ready",
+      tools: 23,
+      offered: 23,
+      approval: 0,
+    },
+    {
+      id: "notion",
+      access: "open",
+      description: "Notion pages and databases",
+      auth: "oauth",
+      state: "not connected",
+      tools: 0,
+      offered: 0,
+      approval: 0,
+    },
+    {
+      id: "monaco",
+      access: "read",
+      description: "Monaco CRM: accounts, deals, contacts",
+      auth: "bearer",
+      state: "not connected",
+      tools: 0,
+      offered: 0,
+      approval: 0,
+    },
+    {
+      id: "superhuman",
+      access: "write",
+      description:
+        "Superhuman email and calendar as the owner: read and draft; sending needs their approval",
+      auth: "oauth",
+      state: "ready",
+      tools: 41,
+      offered: 33,
+      approval: 9,
+    },
+  ],
+  secrets: [
+    {
+      name: "NPM_TOKEN",
+      use: { kind: "proxy", hosts: ["registry.npmjs.org"] },
+      how: BEARER,
+      updatedAt: now - 3 * DAY,
+    },
+    {
+      name: "SENTRY_TOKEN",
+      repo: APP,
+      use: { kind: "env" },
+      how: "environment variable, readable by agents",
+      updatedAt: now - DAY,
+    },
+  ],
+  logins: new Map(),
+};
+
+/** A sign-in as the Worker steps through it: Claude asks for a code to paste, ChatGPT shows one to type. */
+function loginStep(id, provider, method) {
+  const step = { id, provider, state: "waiting" };
+  if (provider === "anthropic" || method === "browser") {
+    step.open = { url: "https://claude.ai/oauth/authorize?client_id=preview" };
+    step.ask = {
+      message: "Paste the code Anthropic shows after you sign in:",
+      placeholder: "code#state",
+      secret: false,
+    };
+  } else {
+    step.code = { url: "https://auth.openai.com/codex/device", text: "ND75-5SR1P" };
+  }
+  return step;
+}
+
+function signIn(provider, type) {
+  const row = settings.signIns.find((one) => one.provider === provider);
+  if (row !== undefined) {
+    row.signedIn = stored(provider, type, 0);
+  }
+}
+
+function settingsAnswer(method, kind, id, body, query) {
+  if (kind === "whoami") {
+    return { owner: "ada", role: "admin", displayName: "Ada Lovelace" };
+  }
+  if (kind === "logins" && id === undefined) {
+    if (method === "GET") {
+      return settings.signIns;
+    }
+    const step = loginStep(randomUUID(), body.provider, body.method);
+    settings.logins.set(step.id, { step, polls: 0 });
+    return step;
+  }
+  if (kind === "logins") {
+    const login = settings.logins.get(id);
+    if (login === undefined || method === "DELETE") {
+      settings.logins.delete(id);
+      return method === "DELETE" ? { cancelled: true } : undefined;
+    }
+    login.polls++;
+    if (method === "POST" && body.answer.includes("fail")) {
+      login.step = {
+        ...login.step,
+        state: "failed",
+        error: "The provider refused that code.",
+        ask: undefined,
+      };
+    } else if (method === "POST" || login.polls > 3) {
+      login.step = { id, provider: login.step.provider, state: "done" };
+      signIn(login.step.provider, "oauth");
+    }
+    return login.step;
+  }
+  if (kind === "credentials") {
+    const row = settings.signIns.find((one) => one.provider === id);
+    if (method === "GET") {
+      return [...settings.keys, ...settings.signIns.flatMap((one) => one.signedIn ?? [])];
+    }
+    settings.keys = settings.keys.filter((key) => key.provider !== id);
+    if (row !== undefined) {
+      delete row.signedIn;
+    }
+    if (method === "PUT" && row !== undefined) {
+      signIn(id, "api_key");
+    } else if (method === "PUT") {
+      settings.keys.push(stored(id, "api_key", 0));
+    }
+    return { ok: true };
+  }
+  if (kind === "connectors") {
+    if (method === "PUT") {
+      const { url, description, auth, access } = body;
+      const added = {
+        id,
+        description: description || `MCP server at ${new URL(url).host}`,
+        auth,
+        access,
+        added: url,
+      };
+      settings.connectors.push({
+        ...added,
+        state: "not connected",
+        tools: 0,
+        offered: 0,
+        approval: 0,
+      });
+      return added;
+    }
+    const row = settings.connectors.find((one) => one.id === id);
+    if (method === "GET" || row === undefined) {
+      return method === "GET" ? settings.connectors : undefined;
+    }
+    if (method === "DELETE") {
+      Object.assign(row, { state: "not connected", tools: 0, offered: 0, approval: 0 });
+      delete row.authUrl;
+      settings.connectors = settings.connectors.filter(
+        (one) => one.added === undefined || one !== row,
+      );
+      return { removed: true };
+    }
+    if (row.auth === "bearer") {
+      Object.assign(row, { state: "ready", tools: 12, offered: 9 });
+      return { state: "ready" };
+    }
+    Object.assign(row, { state: "authenticating", authUrl: `https://${id}.example/sign-in` });
+    return { state: row.state, authUrl: row.authUrl };
+  }
+  if (kind === "secrets") {
+    const asked = query.get("repo");
+    const repo = asked === null || asked === "none" ? undefined : asked;
+    if (method === "GET") {
+      return asked === null
+        ? settings.secrets
+        : settings.secrets.filter((secret) => secret.repo === undefined || secret.repo === repo);
+    }
+    const others = settings.secrets.filter((secret) => secret.name !== id || secret.repo !== repo);
+    const was = settings.secrets.find((secret) => secret.name === id && secret.repo === repo);
+    if (method === "DELETE") {
+      settings.secrets = others;
+      return { deleted: id };
+    }
+    const use = body.use ?? was?.use ?? { kind: "env" };
+    const how =
+      use.kind === "env"
+        ? "environment variable, readable by agents"
+        : `added to HTTPS requests to ${use.hosts.join(", ")} as "${use.header ?? "Authorization: Bearer {secret}"}"`;
+    const kept = { name: id, ...(repo && { repo }), use, how, updatedAt: now };
+    settings.secrets = [...others, kept];
+    return kept;
+  }
+  return undefined;
+}
+
+/** A key browsers can subscribe with; nothing is ever sent to them from here. */
+const PUSH_KEY =
+  "BEKmMBt8nvarhTdd3F0K3OaGebK7Bpa5KhKvks79DALfeZdQsRofrrU_vO5LS_uo4Zl_XZ8jc6WiQBXJx0tU_t0";
+let notified = false;
+const drafts = new Map();
 
 function answer(method, path, body, query) {
   const [kind, id, action] = path.split("/").filter(Boolean);
@@ -410,11 +860,26 @@ function answer(method, path, body, query) {
   if (kind === "repositories") {
     return [APP, SITE].map((repo) => ({ repo, private: false }));
   }
-  if (kind === "secrets") {
-    return [{ name: "NPM_TOKEN" }, { name: "SENTRY_TOKEN" }];
+  const ofWorkspace = workspaceAnswer(method, kind, id, body, query);
+  if (ofWorkspace !== undefined) {
+    return ofWorkspace;
+  }
+  const ofSettings = settingsAnswer(method, kind, id, body, query);
+  if (ofSettings !== undefined) {
+    return ofSettings;
   }
   if (kind === "approvals") {
     return method === "GET" ? approvals : decide(id, body);
+  }
+  if (kind === "drafts") {
+    if (method === "POST") {
+      drafts.set(id, body);
+    }
+    return method === "GET" ? (drafts.get(id) ?? { message: [], at: 0 }) : { ok: true };
+  }
+  if (kind === "push") {
+    notified = method === "GET" ? notified : id !== "remove";
+    return method === "GET" ? { key: PUSH_KEY, on: notified } : { ok: true };
   }
   if (kind !== "agents") {
     return undefined;
@@ -424,14 +889,32 @@ function answer(method, path, body, query) {
   }
   if (id === undefined) {
     const made = agent(randomUUID(), body.task.slice(0, 60), 0, { task: body.task });
-    agents.unshift(Object.assign(made, body.repo && { repo: body.repo }));
+    const into = projects.find((project) => project.id === body.project);
+    const repo = body.repo ?? into?.repo;
+    if (repo !== undefined && into === undefined && projectOfRepo(repo) === undefined) {
+      projects.push({ id: randomUUID(), name: repo.split("/").at(-1), repo });
+    }
+    agents.unshift(
+      Object.assign(
+        made,
+        repo && { repo },
+        (into ?? repo) && { project: inProject(into?.id) ?? projectOfRepo(repo) },
+      ),
+    );
     chats.set(made.id, []);
     hear(made, body.task);
     return made;
   }
   const one = agents.find((known) => known.id === id);
+  if (action === "messages" && body.sendsDraft === true) {
+    drafts.delete(id);
+  }
   const does = (method === "GET" ? READS : WRITES)[action];
-  if (one === undefined || does === undefined) {
+  if (
+    one === undefined ||
+    does === undefined ||
+    (action === "messages" && body.text.includes("fail"))
+  ) {
     return undefined;
   }
   return does(one, body) ?? { ok: true };
@@ -456,6 +939,13 @@ async function bodyOf(request) {
 createServer(async (request, response) => {
   const { pathname, searchParams } = new URL(request.url ?? "/", "http://preview");
   if (pathname.startsWith("/api/")) {
+    const body = await bodyOf(request).catch(() => undefined);
+    if (body === undefined) {
+      return;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, slowMs);
+    });
     const path = pathname.slice("/api".length);
     const followed = /^\/agents\/([\w-]+)\/stream$/.exec(path)?.[1];
     const one = agents.find(({ id }) => id === followed);
@@ -463,7 +953,7 @@ createServer(async (request, response) => {
       stream(one, response);
       return;
     }
-    const found = answer(request.method, path, await bodyOf(request), searchParams);
+    const found = answer(request.method, path, body, searchParams);
     response.writeHead(found === undefined ? 404 : 200, { "content-type": "application/json" });
     const missing = { error: `The preview has no answer to ${request.method} ${path}` };
     response.end(JSON.stringify(found ?? missing));
@@ -473,7 +963,10 @@ createServer(async (request, response) => {
   const file = extname(path) === "" ? "/index.html" : path;
   try {
     const bytes = readFileSync(join(folder, file));
-    response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
+    response.writeHead(200, {
+      "content-type": TYPES[extname(file)] ?? "application/octet-stream",
+      "cache-control": "no-store",
+    });
     response.end(bytes);
   } catch {
     response.writeHead(404).end();

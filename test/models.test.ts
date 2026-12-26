@@ -1,6 +1,15 @@
-import { describe, expect, it } from "vite-plus/test";
+import { createModels } from "@earendil-works/pi-ai";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { imageBlock } from "../src/message-images";
-import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "../src/models";
+import {
+  DEFAULT_MODEL,
+  DEFAULT_THINKING,
+  modelOptions,
+  modelProviders,
+  parseThinking,
+  signIns,
+} from "../src/models";
+import { chatGptSignIn } from "./chatgpt";
 
 describe("models", () => {
   it("offers those of signed-in providers, the default among them", () => {
@@ -9,6 +18,65 @@ describe("models", () => {
     const usual = models.find((model) => model.id === DEFAULT_MODEL);
     expect(usual?.thinking).toContain(DEFAULT_THINKING);
     expect(models.every((model) => model.id.startsWith("anthropic/"))).toBe(true);
+  });
+
+  it("offers a ChatGPT subscription's models once signed in, by its sign-in alone", () => {
+    const models = modelOptions(new Set(["openai-codex"]));
+    expect(models.length).toBeGreaterThan(0);
+    expect(models.every((model) => model.id.startsWith("openai-codex/"))).toBe(true);
+    expect(signIns().find(({ provider }) => provider === "openai-codex")).toEqual({
+      provider: "openai-codex",
+      name: "OpenAI Codex",
+      subscription: "OpenAI (ChatGPT Plus/Pro)",
+      takesKey: false,
+    });
+    expect(signIns().find(({ provider }) => provider === "anthropic")).toMatchObject({
+      subscription: "Anthropic (Claude Pro/Max)",
+      takesKey: true,
+    });
+    expect(signIns().find(({ provider }) => provider === "opencode-go")).toEqual({
+      provider: "opencode-go",
+      name: "OpenCode Go",
+      takesKey: true,
+    });
+  });
+
+  it("asks a ChatGPT subscription over server-sent events, never a socket", async () => {
+    const sockets: Array<string> = [];
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        constructor(url: string) {
+          sockets.push(url);
+          throw new Error("A Worker opens no socket with headers");
+        }
+      },
+    );
+    const provider = modelProviders().find(({ id }) => id === "openai-codex");
+    const model = provider?.getModels()[0];
+    if (provider === undefined || model === undefined) {
+      throw new Error("no ChatGPT models");
+    }
+    const asked: Array<{ url: string; accept: string | null }> = [];
+    const models = createModels({ credentials: chatGptSignIn() });
+    models.setProvider(provider);
+    await models.completeSimple(
+      model,
+      { messages: [{ role: "user", content: "Hello", timestamp: 0 }] },
+      {
+        maxRetries: 0,
+        fetch: async (input, init) => {
+          const request = new Request(input, init);
+          asked.push({ url: request.url, accept: request.headers.get("accept") });
+          return new Response("{}", { status: 400 });
+        },
+      },
+    );
+    vi.unstubAllGlobals();
+    expect(sockets).toEqual([]);
+    expect(asked).toEqual([
+      { url: "https://chatgpt.com/backend-api/codex/responses", accept: "text/event-stream" },
+    ]);
   });
 
   it("knows a thinking level from anything else", () => {

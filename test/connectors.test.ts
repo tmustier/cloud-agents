@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
-import { connectorById, gate, isRead, normalizeCallResult } from "../src/connector-policy.ts";
+import {
+  addedConnectorsText,
+  CONNECTORS,
+  connectorById,
+  gate,
+  isRead,
+  normalizeCallResult,
+  parseAddedConnector,
+} from "../src/connector-policy.ts";
 import { isJsonObject, parseCredential } from "../src/parse.ts";
 
 describe("connector gating", () => {
@@ -94,5 +102,60 @@ describe("boundary parsers", () => {
     expect(parseCredential("not-an-object")).toBeUndefined();
     expect(isJsonObject({ a: [1, "x", null, { b: true }] })).toBe(true);
     expect(isJsonObject([1, 2])).toBe(false);
+  });
+});
+
+describe("an MCP server its owner adds", () => {
+  it("asks before it changes anything, unless its owner says otherwise", () => {
+    const sentry = parseAddedConnector("sentry", { url: " https://mcp.sentry.dev/mcp#x " });
+    expect(sentry).toEqual({
+      id: "sentry",
+      url: "https://mcp.sentry.dev/mcp",
+      description: "MCP server at mcp.sentry.dev",
+      auth: "oauth",
+      access: "write",
+    });
+    expect(gate(sentry, { name: "search_issues" })).toBe("run");
+    expect(gate(sentry, { name: "update_issue" })).toBe("approve");
+    const open = parseAddedConnector("notes", {
+      url: "https://notes.example/mcp",
+      description: "My notes",
+      auth: "bearer",
+      access: "open",
+    });
+    expect(open).toMatchObject({ description: "My notes", auth: "bearer", access: "open" });
+    expect(gate(open, { name: "update_note" })).toBe("run");
+    const read = parseAddedConnector("crm", { url: "https://crm.example/mcp", access: "read" });
+    expect(gate(read, { name: "update_deal" })).toBeUndefined();
+  });
+
+  it("is refused under a built-in name, an odd name, or an address that is not plain https", () => {
+    const refused: Array<[string, unknown]> = [
+      ["linear", { url: "https://x.example/mcp" }],
+      ["tools", { url: "https://x.example/mcp" }],
+      ["Sentry", { url: "https://x.example/mcp" }],
+      ["a", { url: "https://x.example/mcp" }],
+      ["connector:x", { url: "https://x.example/mcp" }],
+      ["sentry", {}],
+      ["sentry", { url: "mcp.sentry.dev" }],
+      ["sentry", { url: "http://mcp.sentry.dev/mcp" }],
+      ["sentry", { url: "https://user:key@mcp.sentry.dev/mcp" }],
+      ["sentry", { url: "https://mcp.sentry.dev/mcp", auth: "client" }],
+      ["sentry", { url: "https://mcp.sentry.dev/mcp", access: "all" }],
+    ];
+    for (const [id, body] of refused) {
+      expect(() => parseAddedConnector(id, body)).toThrow();
+    }
+  });
+
+  it("is told to agents with what they may do there", () => {
+    expect(addedConnectorsText(CONNECTORS)).toBeUndefined();
+    const sentry = parseAddedConnector("sentry", {
+      url: "https://mcp.sentry.dev/mcp",
+      description: "Sentry issues",
+    });
+    expect(addedConnectorsText([...CONNECTORS, sentry])).toContain(
+      "- sentry: Sentry issues. You can read freely; a change waits for your owner's approval.",
+    );
   });
 });

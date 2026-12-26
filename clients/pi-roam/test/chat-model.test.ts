@@ -95,6 +95,28 @@ it("names the agent a message came from, without the routing line above it", () 
 	assert.deepEqual(from({ source: "user", author: "tmustier" }), [undefined, text]);
 });
 
+it("shows another member's message as they wrote it, under their name", () => {
+	const rows = rowsOf(
+		[
+			{ ...said(1, "user", "fix the login"), source: "user", author: "ada" },
+			{
+				...said(2, "user", "[source=user author=bob requester=bob]\n\nalso the logout"),
+				source: "user",
+				author: "bob",
+			},
+		],
+		IDLE,
+		new Map([["bob", "Bob"]]),
+	);
+	assert.deepEqual(
+		rows.map((row) => row.kind === "message" && [row.from, row.text]),
+		[
+			["ada", "fix the login"],
+			["Bob", "also the logout"],
+		],
+	);
+});
+
 it("joins the steps between two answers, under a key that lasts as steps join", () => {
 	const more: TimelineEntry = {
 		id: 3,
@@ -269,6 +291,13 @@ it("shows news as one line with its address, which starts a turn of its own", ()
 		[schedule?.url, schedule?.title, schedule?.more],
 		[undefined, "Look again", "Your schedule s1 (every day)."],
 	);
+});
+
+it("shows a note from the watchdog as an event, not as a message", () => {
+	const text = "[source=watchdog author=Watchdog requester=watchdog]\n\nYou may be going in circles.\n\nPause.";
+	const [row] = rowsOf([{ ...said(1, "user", text), source: "watchdog", author: "Watchdog" }], IDLE);
+	assert.ok(row?.kind === "event");
+	assert.deepEqual([row.from, row.title, row.more], ["Watchdog", "You may be going in circles.", "Pause."]);
 });
 
 it("links a message to the agent that sent it", () => {

@@ -1,9 +1,8 @@
-import { Button } from "@earendil-works/elanor-react";
 import { useEffect, useRef, useState } from "react";
 import type { AgentChanges } from "../src/changes.ts";
-import { changedCount, changedLines } from "./changes.tsx";
+import { changedLines } from "./changes.tsx";
 import { useAction } from "./hooks.ts";
-import { SendIcon } from "./icons.tsx";
+import { ChevronIcon, SendIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 
 const SHIP =
@@ -12,7 +11,7 @@ const REVIEW =
   "Review all your changes as someone who sees them for the first time. Look for mistakes, missing tests and anything that isn't needed. Fix what you find and tell me what you fixed.";
 
 /** A model wrote the replies after reading what may come from anywhere; only these are sent as they are. */
-const AT_ONCE: ReadonlySet<string> = new Set(["Yes", "No"]);
+export const AT_ONCE: ReadonlySet<string> = new Set(["Yes", "No"]);
 
 // agent-default (not a user rule): 2026-12-26 — how long Ship waits for its second press.
 const SURE_MS = 5000;
@@ -24,7 +23,9 @@ export function NextSteps({
   about,
   busy,
   shipping,
-  onChanges,
+  next,
+  onNext,
+  onArchive,
   onEdit,
   send,
 }: {
@@ -35,7 +36,11 @@ export function NextSteps({
   busy: boolean;
   /** Its pull request is open already. */
   shipping: boolean;
-  onChanges: () => void;
+  /** Another agent with news, offered once this one asks nothing. */
+  next: { id: string; name: string } | undefined;
+  onNext: (id: string) => void;
+  /** Offered once all the agent committed is as far as it can get; it also moves on. */
+  onArchive: (() => Promise<void>) | undefined;
   /** Puts a reply in the message box, to change or send. */
   onEdit: (text: string) => void;
   /** The same `key` counts once. */
@@ -58,67 +63,92 @@ export function NextSteps({
       tried.current = { text, about, key: crypto.randomUUID() };
     }
     const { key } = tried.current;
+    setAnswered(about);
     if (await run(() => send(text, key))) {
       tried.current = undefined;
-      setAnswered(about);
+    } else {
+      setAnswered(undefined);
     }
   };
-  const count = changedCount(changes);
-  const { additions, deletions, inRepository } = changedLines(changes);
-  const offered = busy || (about !== undefined && answered === about) ? [] : replies;
-  const lands = inRepository && !busy;
-  if (count === 0 && offered.length === 0 && problem === undefined) {
+  const { inRepository } = changedLines(changes);
+  // Once something is sent, nothing that sends takes its place under the same finger.
+  const isAnswered = about !== undefined && answered === about;
+  const offered = busy || isAnswered ? [] : replies;
+  const lands = inRepository && !busy && !isAnswered;
+  const onward = offered.length === 0 ? next : undefined;
+  const archive = busy || isAnswered ? undefined : onArchive;
+  if (
+    !lands &&
+    offered.length === 0 &&
+    onward === undefined &&
+    archive === undefined &&
+    problem === undefined
+  ) {
     return null;
   }
   return (
     <div className="next">
       <Notice problem={problem} />
-      {offered.map((reply) => (
-        <Button
-          key={reply}
-          hierarchy="secondary"
-          iconStart={AT_ONCE.has(reply) ? <SendIcon /> : undefined}
-          disabled={pending}
-          onClick={() => (AT_ONCE.has(reply) ? void said(reply) : onEdit(reply))}
-        >
-          {reply}
-        </Button>
-      ))}
-      {count > 0 && (
-        <Button
-          hierarchy="secondary"
-          aria-label={`Changes: ${count === 1 ? "1 file" : `${count} files`}`}
-          onClick={onChanges}
-        >
-          {additions + deletions === 0 ? (
-            `${count === 1 ? "1 file" : `${count} files`}`
-          ) : (
-            <span className="lines">
-              <span className="added">+{additions}</span>{" "}
-              <span className="removed">−{deletions}</span>
-            </span>
-          )}
-        </Button>
-      )}
-      {lands && !shipping && (
-        <Button
-          hierarchy="secondary"
-          disabled={pending}
-          onClick={() => {
-            setSure(!sure);
-            if (sure) {
-              void said(SHIP);
-            }
-          }}
-        >
-          {sure ? "Press again to ship" : "Ship"}
-        </Button>
-      )}
-      {lands && (
-        <Button hierarchy="secondary" disabled={pending} onClick={() => void said(REVIEW)}>
-          Review
-        </Button>
-      )}
+      <div className="steps" role="group" aria-label="Next steps">
+        {offered.map((reply) => (
+          <button
+            key={reply}
+            type="button"
+            className="step"
+            disabled={pending}
+            onClick={() => (AT_ONCE.has(reply) ? void said(reply) : onEdit(reply))}
+          >
+            {AT_ONCE.has(reply) && <SendIcon />}
+            <span className="gist">{reply}</span>
+          </button>
+        ))}
+        {archive !== undefined && (
+          <button
+            type="button"
+            className="step"
+            disabled={pending}
+            onClick={() => void run(archive)}
+          >
+            Archive
+          </button>
+        )}
+        {lands && offered.length > 0 && <span className="rule" aria-hidden="true" />}
+        {lands && !shipping && (
+          <button
+            type="button"
+            className="step"
+            data-sure={sure ? "" : undefined}
+            disabled={pending}
+            onClick={() => {
+              setSure(!sure);
+              if (sure) {
+                void said(SHIP);
+              }
+            }}
+          >
+            {sure && <SendIcon />}
+            {sure ? "Press again to ship" : "Ship"}
+          </button>
+        )}
+        {lands && (
+          <button
+            type="button"
+            className="step"
+            disabled={pending}
+            onClick={() => void said(REVIEW)}
+          >
+            <SendIcon />
+            Review
+          </button>
+        )}
+        {onward !== undefined && (
+          <button type="button" className="step onward" onClick={() => onNext(onward.id)}>
+            <span className="quiet">Next</span>
+            <span className="gist">{onward.name}</span>
+            <ChevronIcon />
+          </button>
+        )}
+      </div>
     </div>
   );
 }

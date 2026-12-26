@@ -1,0 +1,14 @@
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+
+/** What the agents below one are up to, in a few words. */
+export function startedWords(below: ReadonlyArray<AgentRow>): string {
+  const count = (of: (agent: AgentRow) => boolean, words: string) => {
+    const found = below.filter(of).length;
+    return found === 0 ? [] : [`${found} ${words}`];
+  };
+  return [
+    below.length === 1 ? "1 agent" : `${below.length} agents`,
+    ...count((agent) => agent.status === "running", "working"),
+    ...count((agent) => agent.needsYou !== undefined, "for you"),
+  ].join(" · ");
+}

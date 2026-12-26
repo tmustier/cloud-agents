@@ -12,7 +12,9 @@ import type {
   TransportEvents,
 } from "@earendil-works/pi-env";
 import script from "../container/changes.py?raw";
+import branchesScript from "./branches.py?raw";
 import { parseWorkspaceChanges } from "./changes";
+import { parseBranchHeads } from "./landing";
 import type { WorkspaceChanges } from "./changes";
 import { LastingEnv, killCommand } from "./lasting-commands";
 import type { CommandRun } from "./lasting-commands";
@@ -51,6 +53,20 @@ const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
 const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-09 — 1 vCPU, 6 GiB, 12 GB disk; `lite` could not unpack and index the knowledge base.
 const INSTANCE = "standard-2";
+const INSTANCES = [
+  "lite",
+  "basic",
+  "standard-1",
+  "standard-2",
+  "standard-3",
+  "standard-4",
+] as const;
+export type SandboxInstance = (typeof INSTANCES)[number];
+
+/** The instance type `SANDBOX_INSTANCE` names; the live Worker's when it names none. */
+export function sandboxInstance(value: string | undefined): SandboxInstance {
+  return INSTANCES.find((one) => one === value) ?? INSTANCE;
+}
 const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 // agent-default (not a user rule): 2026-12-26 — how often an idle agent proves it still waits for its setup.
 const KEEP_ALIVE_MS = 30_000;
@@ -248,6 +264,7 @@ export class Sandbox {
   readonly #profile: SandboxProfile;
   readonly #id: string;
   readonly #agentId: string;
+  readonly #instance: SandboxInstance;
   readonly #usesSettings: () => boolean;
   readonly #loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
   readonly #loadOwner: () => Promise<string>;
@@ -298,6 +315,7 @@ export class Sandbox {
     profile: ProfileAccess;
     id: string;
     agentId: string;
+    instance: SandboxInstance;
     usesSettings: () => boolean;
     loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
     loadOwner: () => Promise<string>;
@@ -336,6 +354,7 @@ export class Sandbox {
     this.#files = options.files;
     this.#id = options.id;
     this.#agentId = options.agentId;
+    this.#instance = options.instance;
     this.#usesSettings = options.usesSettings;
     this.#loadSettings = options.loadSettings;
     this.#loadOwner = options.loadOwner;
@@ -796,9 +815,22 @@ export class Sandbox {
     if (!this.#container.running) {
       return undefined;
     }
+    const changes = parseWorkspaceChanges(await this.#askPython(script, "changes"), Date.now());
+    try {
+      changes.branches = parseBranchHeads(await this.#askPython(branchesScript, "branches"));
+    } catch (error: unknown) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "branches_failed", error: formatError(error) }));
+    }
+    await this.#saveChanges(changes);
+    return changes;
+  }
+
+  /** What a script of ours prints about the workspace of the running container. */
+  async #askPython(code: string, about: string): Promise<string> {
     const proc = await this.#container.exec(
       ["timeout", String(CHANGES_TIMEOUT_S), "python3", "-I", "-", SANDBOX_CWD],
-      { stdin: new Blob([script]).stream() },
+      { stdin: new Blob([code]).stream() },
     );
     if (proc.stdout === null || proc.stderr === null) {
       throw new Error("Container exec did not expose stdio streams");
@@ -810,11 +842,9 @@ export class Sandbox {
     ]);
     if (exitCode !== 0) {
       const reason = exitCode === 124 ? "it took too long" : errors.trim().split("\n").at(-1);
-      throw new Error(`Could not read the sandbox's changes: ${reason}`);
+      throw new Error(`Could not read the sandbox's ${about}: ${reason}`);
     }
-    const changes = parseWorkspaceChanges(text, Date.now());
-    await this.#saveChanges(changes);
-    return changes;
+    return text;
   }
 
   async stop(): Promise<string | undefined> {
@@ -1030,7 +1060,7 @@ export class Sandbox {
           try {
             this.#container.start({
               containerSnapshot: { id },
-              instance: INSTANCE,
+              instance: this.#instance,
               enableInternet,
               entrypoint,
             });
@@ -1085,7 +1115,7 @@ export class Sandbox {
           if (snapshot === undefined) {
             this.#container.start({
               image,
-              instance: INSTANCE,
+              instance: this.#instance,
               enableInternet,
               entrypoint,
             });

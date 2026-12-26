@@ -1,13 +1,24 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentChanges } from "../src/changes.ts";
-import type { AgentRecord, ModelOption, RepositoryOption } from "../src/protocol.ts";
-import type { SecretSummary } from "../src/secrets.ts";
+import type { ConnectResult, ConnectorStatusRow } from "../src/connector-policy.ts";
+import type { LoginStep } from "../src/logins.ts";
+import type { SignInRow } from "../src/models.ts";
+import type {
+  AgentRecord,
+  CredentialSummary,
+  ModelOption,
+  RepositoryOption,
+} from "../src/protocol.ts";
+import type { SecretSummary, SecretUse } from "../src/secrets.ts";
+import type { Sharing } from "../src/sharing.ts";
+import type { AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { ClaudeLimits } from "../src/claude-limits.ts";
 import type { Found } from "../src/said.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
 import type { TimelineEntry, TimelineFile, TimelinePage } from "../src/timeline.ts";
 
+import type { Message } from "./draft.ts";
 /** Cloudflare Access wants the person to sign in again. */
 export class SignedOut extends Error {
   override name = "SignedOut";
@@ -20,6 +31,8 @@ export class SignedOut extends Error {
 const TIMEOUT_MS = 30_000;
 // agent-default (not a user rule): 2026-12-23 — a sandbox may have to wake first.
 const DESKTOP_TIMEOUT_MS = 90_000;
+// agent-default (not a user rule): 2026-12-26 — a sign-in or a connector may wait for its provider to answer.
+const PROVIDER_TIMEOUT_MS = 60_000;
 
 async function call(path: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(`/api${path}`, { redirect: "manual", ...init });
@@ -46,9 +59,14 @@ async function read<T>(path: string): Promise<T> {
   return answerOf<T>(response);
 }
 
-async function write<T>(path: string, body: unknown = {}, timeout = TIMEOUT_MS): Promise<T> {
+async function write<T>(
+  path: string,
+  body: unknown = {},
+  timeout = TIMEOUT_MS,
+  method = "POST",
+): Promise<T> {
   const response = await call(path, {
-    method: "POST",
+    method,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeout),
@@ -72,11 +90,43 @@ export type Models = {
 };
 
 /** A call whose answer says nothing more than that it worked. */
-const change = async (path: string, body: unknown = {}): Promise<void> => {
-  await write<object>(path, body);
+const change = async (path: string, body: unknown = {}, method = "POST"): Promise<void> => {
+  await write<object>(path, body, TIMEOUT_MS, method);
 };
 
-export const fileUrl = (id: string) => `/api/files/${id}`;
+const remove = (path: string): Promise<void> => change(path, {}, "DELETE");
+
+/** Who the page's login is (`GET /whoami`). */
+export type Person = { owner: string; role: "admin" | "member"; displayName: string };
+
+export type Member = {
+  owner: string;
+  displayName: string;
+  role: "admin" | "member";
+  email: string | null;
+  disabled: boolean;
+};
+
+/** Who is signed in, the members, and how a new agent is shared (`GET /workspace`). */
+export type Workspace = {
+  me: { owner: string; role: "admin" | "member" };
+  sharing: Sharing;
+  members: Array<Member>;
+};
+
+/** A project of the reader's, with how many agents they started are in it (`GET /projects`). */
+export type ProjectRow = AgentProject & { agents: number };
+
+/** A secret as the list shows it; `how` says in words what `use` does. */
+export type SecretRow = SecretSummary & { how: string };
+
+/** `?repo=` of a call about one secret: its repository, or none for every agent's. */
+const ofRepo = (repo: string | undefined) =>
+  repo === undefined ? "" : `?repo=${encodeURIComponent(repo)}`;
+
+/** Where a file is read; `agent` is the agent whose conversation has it, when that is another member's. */
+export const fileUrl = (id: string, agent?: string) =>
+  `/api/files/${id}${agent === undefined ? "" : `?agent=${agent}`}`;
 
 /** Signs the browser in to a portal, for a tab of its own. */
 export const portalUrl = (agent: string, port: number) => `/portal/${agent}/${port}`;
@@ -88,7 +138,7 @@ export const api = {
   startDesktop: async (id: string): Promise<void> => {
     await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
   },
-  agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1"),
+  agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
   stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
     const { body } = await call(`/agents/${id}/stream`, { signal });
     if (body === null) {
@@ -104,6 +154,30 @@ export const api = {
     return answerOf<Array<string>>(await call(`/agents/${id}/files`));
   },
   approvals: () => read<Array<Approval>>("/approvals"),
+  /** The key to subscribe a browser with, and whether the one at `endpoint` is notified. */
+  push: (endpoint?: string) =>
+    read<{ key: string; on: boolean }>(
+      `/push${endpoint === undefined ? "" : `?endpoint=${encodeURIComponent(endpoint)}`}`,
+    ),
+  /** Notifies this browser from now on. Fails when the first notification can't be sent. */
+  pushOn: (device: { endpoint: string; p256dh: string; auth: string; isQuiet: boolean }) =>
+    change("/push", device),
+  pushOff: (endpoint: string) => change("/push/remove", { endpoint }),
+  /** What was written for `key`, an agent's id or `new`, and not sent; empty and at 0 when there is nothing. */
+  draft: (key: string) => read<{ message: Message; at: number }>(`/drafts/${key}`),
+  /** `outlivesPage` lets the request finish after the page is closed; browsers allow that for small ones only. */
+  keepDraft: async (
+    key: string,
+    draft: { message: Message; at: number },
+    outlivesPage: boolean,
+  ): Promise<void> => {
+    await call(`/drafts/${key}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(draft),
+      keepalive: outlivesPage,
+    });
+  },
   decide: ({ key, agentId, taskId }: Approval, allow: boolean) =>
     change(`/approvals/${key}`, { allow, agentId, taskId }),
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
@@ -119,12 +193,23 @@ export const api = {
     model: string;
     thinking: string;
     requestId: string;
+    /** A project's id. Without `repo` the agent starts in the project's repository. */
+    project?: string;
     repo?: string;
+    /** The Worker forgets the draft for a new agent when it takes this. */
+    sendsDraft: boolean;
   }) => write<{ id: string }>("/agents", of),
   /** `messageId` makes a retry after a lost answer send the same message. */
   send: (
     id: string,
-    of: { text: string; files: Array<string>; steer: boolean; id: string },
+    of: {
+      text: string;
+      files: Array<string>;
+      steer: boolean;
+      id: string;
+      /** The Worker forgets the draft for this agent when it takes the message. */
+      sendsDraft?: boolean;
+    },
   ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
   models: () => read<Models>("/models"),
   repositories: () => read<Array<RepositoryOption>>("/repositories"),
@@ -135,9 +220,13 @@ export const api = {
     change(`/agents/${id}/settings`, of),
   rename: (id: string, name: string) => change(`/agents/${id}/name`, { name }),
   compact: (id: string) => change(`/agents/${id}/compact`),
-  /** Keeps `file` for a message to bring. No time limit: a phone's connection may be slow. */
-  upload: async (file: File, signal: AbortSignal): Promise<TimelineFile> => {
-    const response = await call(`/files?name=${encodeURIComponent(file.name)}`, {
+  /**
+   * Keeps `file` for a message to bring; one for another member's agent `to` is kept with that agent's owner.
+   * No time limit: a phone's connection may be slow.
+   */
+  upload: async (file: File, signal: AbortSignal, to?: string): Promise<TimelineFile> => {
+    const agent = to === undefined ? "" : `&agent=${to}`;
+    const response = await call(`/files?name=${encodeURIComponent(file.name)}${agent}`, {
       method: "POST",
       headers: { "content-type": file.type === "" ? "application/octet-stream" : file.type },
       body: file,
@@ -159,4 +248,54 @@ export const api = {
     write<{ url: string; address: string }>(`/agents/${id}/portals`, { open: port }),
   closePortal: (id: string, port: number) => change(`/agents/${id}/portals`, { close: port }),
   restore: (id: string) => change(`/agents/${id}/restore`),
+  whoami: () => read<Person>("/whoami"),
+  workspace: () => read<Workspace>("/workspace"),
+  setDefaultSharing: (sharing: Sharing) =>
+    write<Workspace>("/workspace", { sharing }, TIMEOUT_MS, "PUT"),
+  projects: async (): Promise<Array<ProjectRow>> =>
+    (await read<{ projects: Array<ProjectRow> }>("/projects")).projects,
+  addProject: (of: ProjectChange & { name: string }) => write<AgentProject>("/projects", of),
+  /** A `sharing` shares the agents in it so at once; null lets new ones follow the workspace. */
+  changeProject: (id: string, of: ProjectChange) => change(`/projects/${id}`, of, "PUT"),
+  /** Its agents stay, in no project. */
+  removeProject: (id: string) => remove(`/projects/${id}`),
+  /** Puts an agent and the agents it started in a project, or in none with null. */
+  move: (id: string, project: string | null) => change(`/agents/${id}/project`, { project }),
+  /** Shares an agent, and those it started, with the workspace. */
+  share: (id: string, sharing: Sharing) => change(`/agents/${id}/sharing`, { sharing }),
+  /** Adds a member, or changes the one with this id and lets them in again. What is left out stays. */
+  setMember: (of: { owner: string; displayName?: string; email?: string; role?: Member["role"] }) =>
+    change("/users", of),
+  disableMember: (owner: string) => remove(`/users/${encodeURIComponent(owner)}`),
+  signIns: () => read<Array<SignInRow>>("/logins"),
+  /** Starts a sign-in; `method` picks one of the provider's ways when the usual one doesn't work. */
+  startLogin: (provider: string, method?: string) =>
+    write<LoginStep>("/logins", { provider, method }, PROVIDER_TIMEOUT_MS),
+  loginStep: (id: string) => read<LoginStep>(`/logins/${id}`),
+  answerLogin: (id: string, answer: string) =>
+    write<LoginStep>(`/logins/${id}`, { answer }, PROVIDER_TIMEOUT_MS),
+  cancelLogin: (id: string) => remove(`/logins/${id}`),
+  credentials: () => read<Array<CredentialSummary>>("/credentials"),
+  setKey: (name: string, key: string) =>
+    change(`/credentials/${encodeURIComponent(name)}`, { type: "api_key", key }, "PUT"),
+  removeCredential: (name: string) => remove(`/credentials/${encodeURIComponent(name)}`),
+  connectors: () => read<Array<ConnectorStatusRow>>("/connectors"),
+  connect: (id: string, key?: string) =>
+    write<ConnectResult>(
+      `/connectors/${id}`,
+      key === undefined ? {} : { key },
+      PROVIDER_TIMEOUT_MS,
+    ),
+  disconnect: (id: string) => remove(`/connectors/${id}`),
+  /** Adds an MCP server of your own, or changes one you added. */
+  addConnector: (
+    id: string,
+    of: { url: string; description: string; auth: string; access: string },
+  ) => change(`/connectors/${encodeURIComponent(id)}`, of, "PUT"),
+  allSecrets: () => read<Array<SecretRow>>("/secrets"),
+  /** Left out, `value` and `use` stay as they are. */
+  setSecret: (name: string, repo: string | undefined, of: { value?: string; use?: SecretUse }) =>
+    change(`/secrets/${name}${ofRepo(repo)}`, of, "PUT"),
+  removeSecret: (name: string, repo: string | undefined) =>
+    remove(`/secrets/${name}${ofRepo(repo)}`),
 };

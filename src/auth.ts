@@ -13,6 +13,8 @@ export type AuthPrincipal = {
 export type UserRecord = {
   owner: string;
   displayName: string;
+  /** Lower case. Who Cloudflare Access signs in with it is this user on the page. */
+  email?: string;
   slackUserId?: string;
   role: UserRole;
   createdAt: number;
@@ -40,6 +42,17 @@ export function normalizeOwnerId(raw: string): string {
     throw new Error(`Invalid owner id: "${raw}"`);
   }
   return normalized;
+}
+
+const VALID_EMAIL = /^[^\s@,]+@[^\s@,]+$/;
+
+/** `raw` in lower case; throws when it is no email address. */
+export function normalizeEmail(raw: string): string {
+  const email = raw.trim().toLowerCase();
+  if (!VALID_EMAIL.test(email) || email.length > 254) {
+    throw new Error(`Invalid email: "${raw}"`);
+  }
+  return email;
 }
 
 /**

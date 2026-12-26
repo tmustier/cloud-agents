@@ -1,5 +1,6 @@
 import type { ComposerValue } from "@earendil-works/elanor-react";
 import type { TimelineFile } from "../src/timeline.ts";
+import { api } from "./api.ts";
 
 /**
  * A chip in a message: an attached file, on its way until it has `file`, an answer quoted whole, a file the agent has, or
@@ -48,27 +49,215 @@ export const uploading = (message: Message): boolean =>
     (part) => typeof part !== "string" && part.kind === "file" && part.file === undefined,
   );
 
-/** Kept on this device until it is sent, without files still on their way. */
-export function storeDraft(key: string, message: Message): void {
-  const kept = message.filter(
-    (part) => typeof part === "string" || part.kind !== "file" || part.file !== undefined,
-  );
-  if (kept.length === 0) {
-    localStorage.removeItem(`draft/${key}`);
-  } else {
-    localStorage.setItem(`draft/${key}`, JSON.stringify(kept));
+const flat = (messages: ReadonlyArray<Message>): Message =>
+  messages.flatMap((message, index) => (index === 0 ? message : ["\n\n", ...message]));
+
+/** `written` before what the box holds `now`. */
+export const before = (written: Message, now: Message): Message =>
+  flat([written, now].filter((message) => message.length > 0));
+
+/**
+ * A draft as this tab keeps it. The Worker has it too once `isSaved`, and it alone keeps it when the tab is gone:
+ * nothing written stays on the device. `leaving` is what is on its way as a message.
+ */
+type Kept = { message: Message; at: number; isSaved: boolean; leaving?: Message };
+
+// agent-default (not a user rule): 2026-12-26 — how long writing rests before the Worker is given the draft.
+const SAVE_MS = 700;
+/** Browsers send no more than this with a request that outlives its page. */
+const MOST_AFTER_PAGE = 60_000;
+
+const PREFIX = "draft/";
+const flying = new Map<string, ReadonlyArray<Message>>();
+const due = new Map<string, ReturnType<typeof setTimeout>>();
+const saving = new Map<string, Promise<void>>();
+const held = new Map<string, number>();
+
+function read(key: string): Kept | undefined {
+  try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(PREFIX + key) ?? "null");
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `write` puts these keys there.
+    return kept === null ? undefined : (kept as Kept);
+  } catch {
+    return undefined;
   }
 }
 
-export function storedDraft(key: string): Message {
-  const stored = localStorage.getItem(`draft/${key}`);
-  if (stored === null) {
-    return [];
+function write(key: string, kept: Kept | undefined): void {
+  if (kept === undefined) {
+    sessionStorage.removeItem(PREFIX + key);
+  } else {
+    sessionStorage.setItem(PREFIX + key, JSON.stringify(kept));
   }
-  try {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only `storeDraft` writes this key.
-    return JSON.parse(stored) as Message;
-  } catch {
-    return [stored];
+}
+
+const isFlying = (key: string) => (flying.get(key) ?? []).length > 0;
+
+/** Gives the Worker the draft for `key` if it doesn't have it. A failure leaves it for the next try. */
+function save(key: string): Promise<void> {
+  clearTimeout(due.get(key));
+  due.delete(key);
+  const kept = read(key);
+  if (kept === undefined || kept.isSaved) {
+    return Promise.resolve();
+  }
+  const body = { message: kept.message, at: kept.at };
+  const work = api.keepDraft(key, body, JSON.stringify(body).length <= MOST_AFTER_PAGE).then(
+    () => {
+      const now = read(key);
+      if (now?.at === kept.at) {
+        const isGone = now.message.length === 0 && now.leaving === undefined;
+        write(key, isGone ? undefined : { ...now, isSaved: true });
+      }
+    },
+    () => {},
+  );
+  saving.set(key, work);
+  void work.then(() => {
+    if (saving.get(key) === work) {
+      saving.delete(key);
+    }
+  });
+  return work;
+}
+
+function saveSoon(key: string): void {
+  clearTimeout(due.get(key));
+  if ((held.get(key) ?? 0) === 0) {
+    due.set(
+      key,
+      setTimeout(() => void save(key), SAVE_MS),
+    );
+  }
+}
+
+const withoutUploads = (message: Message): Message =>
+  message.filter(
+    (part) => typeof part === "string" || part.kind !== "file" || part.file !== undefined,
+  );
+
+/** Keeps what the box for `key` holds, without files still on their way: in this tab at once, on the Worker soon. */
+export function storeDraft(key: string, message: Message): void {
+  const kept = read(key);
+  const next = withoutUploads(message);
+  const leaving = isFlying(key) ? kept?.leaving : undefined;
+  if (JSON.stringify(kept?.message ?? []) === JSON.stringify(next) && kept?.leaving === leaving) {
+    return;
+  }
+  write(key, {
+    message: next,
+    at: Date.now(),
+    isSaved: false,
+    ...(leaving !== undefined && { leaving }),
+  });
+  saveSoon(key);
+}
+
+/**
+ * Keeps the Worker's draft for `key` as it is while a message from it is sent: the Worker forgets the draft when it
+ * takes the message. Resolves once no save is on its way that could bring the draft back. Call what it resolves to
+ * when the send has ended.
+ */
+export async function holdDraft(key: string): Promise<() => void> {
+  held.set(key, (held.get(key) ?? 0) + 1);
+  clearTimeout(due.get(key));
+  due.delete(key);
+  await saving.get(key);
+  return () => {
+    held.set(key, (held.get(key) ?? 1) - 1);
+    if (held.get(key) === 0) {
+      void save(key);
+    }
+  };
+}
+
+/** Forgets the draft of a message that was sent. Its box can't always: the page may have left it for where the message led. */
+export function dropDraft(key: string): void {
+  clearTimeout(due.get(key));
+  due.delete(key);
+  write(key, undefined);
+}
+
+/**
+ * Keeps `message` in this tab while it is on its way, apart from the draft, so that it is neither lost with a
+ * reload nor back in the box of one that only left the chat. Call what it returns when the send has ended.
+ */
+export function keepWhileSent(key: string, message: Message): () => void {
+  const keep = (all: ReadonlyArray<Message>) => {
+    flying.set(key, all);
+    const { leaving: _, ...kept } = read(key) ?? { message: [], at: Date.now(), isSaved: true };
+    const isGone = all.length === 0 && kept.message.length === 0 && kept.isSaved;
+    write(key, isGone ? undefined : { ...kept, ...(all.length > 0 && { leaving: flat(all) }) });
+  };
+  keep([...(flying.get(key) ?? []), message]);
+  return () => keep((flying.get(key) ?? []).filter((one) => one !== message));
+}
+
+/** The draft as this tab has it, after anything that a page which is gone was still sending. */
+export function storedDraft(key: string): Message {
+  const kept = read(key);
+  const draft = kept?.message ?? [];
+  return isFlying(key) || kept?.leaving === undefined ? draft : before(kept.leaving, draft);
+}
+
+/** The Worker's draft for `key` when it is newer than this tab's, as one written on another device is. */
+export async function newerDraft(key: string): Promise<Message | undefined> {
+  const remote = await api.draft(key);
+  const kept = read(key);
+  if (remote.at <= (kept?.at ?? 0) || isFlying(key)) {
+    return undefined;
+  }
+  write(key, { message: remote.message, at: remote.at, isSaved: true });
+  return remote.message;
+}
+
+/** Every name `storage` has something under. */
+export function namesIn(storage: Storage): Array<string> {
+  return Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "");
+}
+
+const keysHere = (): Array<string> =>
+  namesIn(sessionStorage).flatMap((name) =>
+    name.startsWith(PREFIX) ? [name.slice(PREFIX.length)] : [],
+  );
+
+/** Forgets the drafts the Worker has. What it could not be given yet stays, for as long as this tab does. */
+export function forgetSavedDrafts(): void {
+  for (const key of keysHere()) {
+    const kept = read(key);
+    if (kept?.isSaved === true && kept.leaving === undefined) {
+      write(key, undefined);
+    }
+  }
+}
+
+/** Gives the Worker every draft it lacks, at once. */
+export function saveDrafts(): void {
+  for (const key of keysHere()) {
+    if ((held.get(key) ?? 0) === 0) {
+      void save(key);
+    }
+  }
+}
+
+/** Takes in the drafts an earlier release kept on the device for good, and takes them off it. */
+export function adoptOldDrafts(): void {
+  for (const name of namesIn(localStorage)) {
+    const [kind, key] = name.split("/");
+    if ((kind === "draft" || kind === "leaving") && key !== undefined) {
+      try {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only that release's page wrote these keys.
+        const old = JSON.parse(localStorage.getItem(name) ?? "[]") as Message;
+        const kept = read(key)?.message ?? [];
+        write(key, {
+          message: kind === "leaving" ? before(old, kept) : before(kept, old),
+          at: Date.now(),
+          isSaved: false,
+        });
+      } catch {
+        // What can't be read was no draft.
+      }
+      localStorage.removeItem(name);
+    }
   }
 }

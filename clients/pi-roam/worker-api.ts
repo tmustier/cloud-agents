@@ -1,4 +1,4 @@
-import type { AgentRow, ApprovalRow } from "./contract.ts";
+import type { AgentRow, ApprovalRow, Outcome } from "./contract.ts";
 import type { ScheduleRow } from "./schedule-label.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -6,6 +6,8 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 const TIMEOUT_MS = 20_000; // agent-default (not a user rule): 2026-12-21
 /** A sandbox may have to wake first. */
 const DESKTOP_TIMEOUT_MS = 90_000; // agent-default (not a user rule): 2026-12-23
+/** How long the Worker holds one `wait` open, within `TIMEOUT_MS`. */
+const WAIT_MS = 15_000; // agent-default (not a user rule): 2026-12-26
 
 export function normalUrl(url: string): string {
 	const parsed = new URL(url.trim());
@@ -72,6 +74,18 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 			if (made === "") throw new Error("The Worker started no agent");
 			return made;
 		},
+		start: async (of: Start): Promise<Started> => {
+			const made = record(await call("POST", "/agents", of));
+			const agent = text(made?.id);
+			if (agent === "") throw new Error("The Worker started no agent");
+			return { agent, name: text(made?.name), model: text(made?.model), operation: text(made?.operationId) };
+		},
+		send: async (agent: string, of: { readonly text: string; readonly steer: boolean }): Promise<string> =>
+			text(record(await call("POST", `/agents/${id(agent)}/messages`, of))?.operationId),
+		wait: async (agent: string, operation: string): Promise<Outcome> =>
+			toOutcome(await call("GET", `/agents/${id(agent)}/wait/${encodeURIComponent(operation)}?timeout=${WAIT_MS}`)),
+		abort: (agent: string) => call("POST", `/agents/${id(agent)}/abort`),
+		seen: (agent: string, through: number) => call("POST", `/agents/${id(agent)}/seen`, { through }),
 		stop: (agent: string, tree: boolean) => call("POST", `/agents/${id(agent)}/stop`, { tree }),
 		unwatch: (agent: string, url: string) => call("POST", `/agents/${id(agent)}/watches`, { stop: url }),
 		unschedule: (agent: string, schedule: string) =>
@@ -87,6 +101,14 @@ type Decision = Pick<ApprovalRow, "key" | "agentId" | "taskId"> & {
 	readonly allow: boolean;
 	readonly reason?: string | undefined;
 };
+
+type Start = {
+	readonly task: string;
+	readonly repo?: string | undefined;
+	readonly model?: string | undefined;
+	readonly name?: string | undefined;
+};
+type Started = { readonly agent: string; readonly name: string; readonly model: string; readonly operation: string };
 
 export type WorkerApi = ReturnType<typeof workerApi>;
 
@@ -110,6 +132,7 @@ function toAgent(value: unknown): AgentRow | undefined {
 		status: text(r.status),
 		...(typeof r.activity === "string" ? { activity: r.activity } : {}),
 		...(typeof r.parentId === "string" ? { parentId: r.parentId } : {}),
+		...(typeof r.requestId === "string" ? { requestId: r.requestId } : {}),
 		...(typeof r.target === "string" ? { target: r.target } : {}),
 		...(Array.isArray(r.watches) ? { watches: r.watches.filter((url) => typeof url === "string") } : {}),
 		...(Array.isArray(r.schedules) ? { schedules: r.schedules.flatMap(toSchedule) } : {}),
@@ -118,7 +141,26 @@ function toAgent(value: unknown): AgentRow | undefined {
 		createdAt: number(r.createdAt),
 		updatedAt: number(r.updatedAt),
 		...(typeof r.archivedAt === "number" ? { archivedAt: r.archivedAt } : {}),
+		...(typeof r.repo === "string" ? { repo: r.repo } : {}),
+		...(typeof r.unread === "boolean" ? { unread: r.unread } : {}),
+		...(typeof r.saidThrough === "number" ? { saidThrough: r.saidThrough } : {}),
+		...(isNeed(r.needsYou) ? { needsYou: r.needsYou } : {}),
+		...(Array.isArray(r.replies) ? { replies: r.replies.filter((reply) => typeof reply === "string") } : {}),
+		...(typeof r.pinned === "boolean" ? { pinned: r.pinned } : {}),
+		...(typeof r.owner === "string" ? { owner: r.owner } : {}),
+		...(r.sharing === "private" || r.sharing === "view" || r.sharing === "prompt" ? { sharing: r.sharing } : {}),
+		...(r.access === "view" || r.access === "prompt" ? { access: r.access } : {}),
 	};
+}
+
+const isNeed = (v: unknown): v is NonNullable<AgentRow["needsYou"]> =>
+	v === "approval" || v === "question" || v === "failure";
+
+function toOutcome(value: unknown): Outcome {
+	const r = record(value);
+	if (r?.status === "done") return { status: "done", text: text(r.text) };
+	if (r?.status === "unanswered") return { status: "unanswered", reason: text(r.reason) || "unknown" };
+	return { status: "running" };
 }
 
 function toSchedule(value: unknown): ScheduleRow[] {

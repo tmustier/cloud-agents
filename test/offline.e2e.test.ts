@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,16 +14,27 @@ import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { openInChrome } from "./chrome.ts";
+import { offlineServers } from "./offline-servers.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 // agent-default (not a user rule): 2026-12-26
 const WAIT = { timeout: 30_000, interval: 200 };
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
+const BOX = "document.querySelector('[role=textbox]')";
+/** A picture of one pixel. */
+const DOT = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+  "base64",
+);
 
 function mail(to: string): string {
   return `/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"${to}","body":"Hello"}`;
 }
+
+/** A thing in a part of the settings, as an expression for the page. */
+const within = (part: string, item: string) =>
+  `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
 
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -33,6 +46,9 @@ function freePort(): Promise<number> {
     });
   });
 }
+
+const sorted = (ids: ReadonlyArray<unknown>) =>
+  ids.map(String).toSorted((a, b) => a.localeCompare(b));
 
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
@@ -88,7 +104,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const page = { "sec-fetch-site": "same-origin", origin: worker.url };
     expect(await ask("GET", "/", { "sec-fetch-site": "none" })).toBe(200);
     expect(await ask("GET", "/api/agents", page)).toBe(200);
-    expect(await ask("GET", "/api/credentials", page)).toBe(403);
+    expect(await ask("GET", "/api/credentials", page)).toBe(200);
+    expect(
+      await ask("PUT", "/api/credentials/github", { ...page, origin: "https://x.example" }),
+    ).toBe(403);
+    expect(await ask("GET", "/api/tokens", page)).toBe(403);
     for (const path of ["/agents", "/credentials", "/users", "/tokens", "/runners"]) {
       expect(await ask("GET", path, page)).toBe(401);
       expect(await ask("POST", path, page)).toBe(401);
@@ -137,13 +157,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const refused = await start(mail("no@example.com"));
     const yes = await approval(allowed);
     const no = await approval(refused);
+    const port = Number(new URL(worker.url).port);
     await worker.stop();
-    worker = await startOffline({ port: Number(new URL(worker.url).port), state });
+    expect(offlineServers(port)).toEqual([]);
+    worker = await startOffline({ port, state });
     await worker.api("POST", `/approvals/${String(yes)}`, { allow: true });
     await worker.api("POST", `/approvals/${String(no)}`, { allow: false, reason: "not today" });
     await says(allowed, "assistant", "It returned: Sent email 1 to yes@example.com");
     await says(refused, "assistant", "not today");
     expect(await rows("/approvals")).toEqual([]);
+  });
+
+  it("gives agents an MCP server their owner added, which asks before it changes anything", async () => {
+    const url = "https://mcp.mail.superhuman.com/mcp";
+    await expect(worker.api("PUT", "/connectors/superhuman", { url })).rejects.toThrow("built in");
+    await worker.api("PUT", "/connectors/post", { url, description: "The post" });
+    const { json: connected } = await worker.api("POST", "/connectors/post");
+    const signIn = new URL(isJsonObject(connected) ? String(connected["authUrl"]) : "");
+    const state = encodeURIComponent(signIn.searchParams.get("state") ?? "");
+    await fetch(`${worker.url}/connectors/callback?code=offline&state=${state}`);
+    await vi.waitFor(async () => {
+      expect(await rows("/connectors")).toContainEqual(
+        expect.objectContaining({ id: "post", state: "ready", added: url, access: "write" }),
+      );
+    }, WAIT);
+    const { json: tools } = await worker.api("GET", "/connectors/tools");
+    expect(tools).toEqual(
+      expect.arrayContaining(["post.list_threads", "post.send_email  (approval)"]),
+    );
+
+    const id = await start(
+      '/tool_search {"query":"post send email"}\n/post__list_threads {}\n/post__send_email {"to":"added@example.com","body":"Hello"}',
+    );
+    await worker.api("POST", `/approvals/${String(await approval(id))}`, { allow: true });
+    await says(id, "assistant", "to added@example.com");
+
+    expect((await worker.api("DELETE", "/connectors/post")).json).toEqual({ removed: true });
+    expect((await rows("/connectors")).map((row) => row["id"])).not.toContain("post");
   });
 
   it("lets a key alone, as older clients send it, decide only the one call that ever had it", async () => {
@@ -217,6 +267,70 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await listed()).toContain(id);
   });
 
+  it("archives agents for their owner, and ends what would wake them", async () => {
+    const done = await start(
+      '/schedule {"action":"add","in_minutes":600,"message":"Later"}\n/agent_start {"task":"Say cheese","wait":true}',
+    );
+    await says(done, "assistant", "It returned: Child agent");
+    await vi.waitUntil(
+      async () => (await rows("/agents")).find((row) => row["id"] === done)?.["status"] === "idle",
+      WAIT,
+    );
+    const other = await start(`/agents_list {}\n/agent_archive {"ids":["${done}","nobody"]}`);
+    await says(other, "tool result", "schedules:1");
+    await says(other, "tool error", "and 1 below it");
+    await says(other, "tool error", "No agent nobody");
+    expect(await listed()).not.toContain(done);
+    expect(await rows(`/agents/${done}/schedules`)).toEqual([]);
+  });
+
+  it("archives an agent that asks for it once its turn has ended, and a message brings it back", async () => {
+    const id = await start("/agent_archive {}");
+    await says(id, "assistant", "once this turn has ended");
+    await vi.waitUntil(async () => !(await listed()).includes(id), WAIT);
+    await worker.api("POST", `/agents/${id}/messages`, { text: "One more thing" });
+    await says(id, "assistant", "You said: One more thing");
+    await vi.waitUntil(
+      async () => (await rows("/agents")).find((row) => row["id"] === id)?.["status"] === "idle",
+      WAIT,
+    );
+    expect((await rows("/agents")).find((row) => row["id"] === id)?.["askedAt"]).toBeGreaterThan(0);
+    expect(await listed()).toContain(id);
+  });
+
+  it("keeps an agent that asked to be archived while one it started is at work", async () => {
+    const id = await start(
+      `/agent_start {"task":${JSON.stringify(mail("ada@example.com"))}}\n/agent_archive {}`,
+    );
+    await says(id, "tool error", "Still at work");
+    expect(await listed()).toContain(id);
+  });
+
+  it("answers Pi in its own session protocol, for a session of Pi's that runs here", async () => {
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const asked = request(`${worker.url}/sessions/${randomUUID()}/connect`, {
+        headers: {
+          authorization: `Bearer ${worker.token}`,
+          connection: "Upgrade",
+          upgrade: "websocket",
+          "sec-websocket-version": "13",
+          "sec-websocket-key": randomBytes(16).toString("base64"),
+        },
+      });
+      asked.on("upgrade", ({ statusCode }, socket) => {
+        socket.destroy();
+        resolve(statusCode);
+      });
+      asked.on("response", (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      asked.on("error", reject);
+      asked.end();
+    });
+    expect(status).toBe(101);
+  });
+
   it("tells an agent that it has no sandbox, and goes on", async () => {
     const id = await start('/bash {"command":"ls"}');
     await says(id, "tool error", "This Worker runs without containers");
@@ -224,43 +338,386 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/stop`);
   });
 
-  it("works on this machine through a runner", async () => {
+  it("shares an agent with another member, to read and then to prompt", async () => {
+    const admin = (method: string, path: string, body?: unknown) => worker.api(method, path, body);
+    await admin("POST", "/users", { owner: "bob", displayName: "Bob", email: "Bob@example.com" });
+    const { json: made } = await admin("POST", "/tokens", { owner: "bob" });
+    const token = isJsonObject(made) ? String(made["token"]) : "";
+    const bob = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(`${worker.url}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: body === undefined || method === "GET" ? null : JSON.stringify(body),
+      });
+      const json: unknown = await response.json().catch(() => undefined);
+      return { status: response.status, json };
+    };
+    const sees = async () => {
+      const { json } = await bob("GET", "/agents?shared=1");
+      return Array.isArray(json) ? json.filter(isJsonObject) : [];
+    };
+    const taken = await fetch(`${worker.url}/users`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ owner: "cy", email: "bob@example.com" }),
+    });
+    expect(taken.status).toBe(400);
+    expect((await bob("GET", "/workspace")).json).toMatchObject({
+      me: { owner: "bob", role: "member" },
+      sharing: "private",
+      members: [
+        { owner: "offline", role: "admin" },
+        { owner: "bob", displayName: "Bob", email: "bob@example.com", disabled: false },
+      ],
+    });
+    expect((await bob("PUT", "/workspace", { sharing: "prompt" })).status).toBe(403);
+    expect((await bob("POST", "/users", { owner: "cy" })).status).toBe(403);
+
+    const id = await start("Count the sign-ups");
+    await says(id, "assistant", "You said: Count the sign-ups");
+    expect(await sees()).toEqual([]);
+    for (const [method, path] of [
+      ["GET", ""],
+      ["GET", "/transcript"],
+      ["POST", "/messages"],
+      ["POST", "/sharing"],
+    ] as const) {
+      expect((await bob(method, `/agents/${id}${path}`, { text: "Hello" })).status).toBe(404);
+    }
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "view" });
+    expect(await sees()).toMatchObject([{ id, owner: "offline", sharing: "view", access: "view" }]);
+    expect((await sees())[0]).not.toHaveProperty("unread");
+    expect((await bob("GET", "/agents")).json).toEqual([]);
+    expect((await bob("GET", `/agents/${id}/transcript`)).json).toContainEqual({
+      role: "user",
+      text: "Count the sign-ups",
+    });
+    expect((await bob("GET", `/agents/${id}/entries?through=99`)).status).toBe(200);
+    for (const action of ["messages", "abort", "sharing", "name", "archive", "stop", "seen"]) {
+      const refused = await bob("POST", `/agents/${id}/${action}`, { text: "Hello", name: "Mine" });
+      expect(refused).toMatchObject({ status: 403 });
+    }
+    expect((await bob("POST", `/files?name=a.txt&agent=${id}`, {})).status).toBe(403);
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "prompt" });
+    const { json: file } = await bob("POST", `/files?name=note.txt&agent=${id}`, { note: 1 });
+    const fileId = isJsonObject(file) ? String(file["id"]) : "";
+    expect(
+      await bob("POST", `/agents/${id}/messages`, {
+        text: "And the sign-outs",
+        files: [fileId],
+        requester: "offline",
+        source: "webhook",
+      }),
+    ).toMatchObject({ status: 200, json: { accepted: true } });
+    await says(
+      id,
+      "assistant",
+      "You said: [source=user author=bob requester=bob]\n\nAnd the sign-outs",
+    );
+    const { json: page } = await admin("GET", `/agents/${id}/entries?through=99`);
+    const entries = isJsonObject(page) && Array.isArray(page["entries"]) ? page["entries"] : [];
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        role: "user",
+        author: "bob",
+        source: "user",
+        files: [expect.objectContaining({ id: fileId, name: "note.txt" })],
+      }),
+    );
+    expect((await bob("GET", `/files/${fileId}`)).status).toBe(404);
+    expect((await bob("GET", `/files/${fileId}?agent=${id}`)).json).toEqual({ note: 1 });
+    expect((await admin("GET", `/files/${fileId}`)).json).toEqual({ note: 1 });
+    expect((await bob("POST", `/agents/${id}/name`, { name: "Mine" })).status).toBe(403);
+    expect((await bob("GET", `/agents/${id}/terminal`)).status).toBe(403);
+    expect((await bob("GET", "/approvals")).json).toEqual([]);
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "private" });
+    expect(await sees()).toEqual([]);
+    expect((await bob("GET", `/agents/${id}/transcript`)).status).toBe(404);
+    expect((await bob("GET", `/files/${fileId}?agent=${id}`)).status).toBe(404);
+
+    await admin("PUT", "/workspace", { sharing: "view" });
+    try {
+      const parent = await start('/agent_start {"task":"Say cheese","wait":true}');
+      await says(parent, "assistant", "It returned: Child agent");
+      const family = await vi.waitUntil(async () => {
+        const shared = await sees();
+        return shared.length === 2 ? shared : undefined;
+      }, WAIT);
+      expect(family).toContainEqual(expect.objectContaining({ id: parent, access: "view" }));
+      expect(family).toContainEqual(expect.objectContaining({ parentId: parent, access: "view" }));
+      await admin("POST", `/agents/${parent}/sharing`, { sharing: "private" });
+      expect(await sees()).toEqual([]);
+    } finally {
+      await admin("PUT", "/workspace", { sharing: "private" });
+    }
+
+    const { json: trip } = await admin("POST", "/projects", { name: " Trip " });
+    const tripId = isJsonObject(trip) ? String(trip["id"]) : "";
+    expect(trip).toEqual({ id: tripId, name: "Trip" });
+    await expect(admin("POST", "/projects", { name: "trip" })).rejects.toThrow("answered 400");
+    await expect(admin("POST", "/projects", { name: "Car", sharing: "all" })).rejects.toThrow(
+      "answered 400",
+    );
+    await expect(start("Count the koalas", { project: "none" })).rejects.toThrow("answered 400");
+    const projectOf = async (id: string) => {
+      const kept = (await rows("/agents")).find((one) => one["id"] === id);
+      return kept === undefined ? "no agent" : kept["project"];
+    };
+    const seen = async () => sorted((await sees()).map((one) => one["id"]));
+
+    const first = await start('/agent_start {"task":"Say cheese","wait":true}', {
+      project: tripId,
+    });
+    await says(first, "assistant", "It returned: Child agent");
+    const below = (await rows("/agents")).find((one) => one["parentId"] === first)?.["id"];
+    expect(await projectOf(first)).toEqual({ id: tripId, name: "Trip" });
+    expect(await projectOf(String(below))).toEqual({ id: tripId, name: "Trip" });
+    expect(await seen()).toEqual([]);
+    expect((await bob("GET", "/projects")).json).toEqual({ projects: [] });
+    expect((await bob("POST", `/agents/${first}/project`, { project: null })).status).toBe(404);
+
+    const { json: shared } = await admin("PUT", `/projects/${tripId}`, { sharing: "view" });
+    expect(shared).toMatchObject({ name: "Trip", sharing: "view" });
+    expect(isJsonObject(shared) && shared["changedAgents"]).toHaveLength(2);
+    expect(await seen()).toEqual(sorted([first, below]));
+    expect((await bob("POST", `/agents/${first}/project`, { project: null })).status).toBe(403);
+    const second = await start("Book the car", { project: tripId });
+    expect(await seen()).toEqual(sorted([first, below, second]));
+
+    const loose = await start("Count the kangaroos");
+    expect(await projectOf(loose)).toBeUndefined();
+    expect((await admin("POST", `/agents/${loose}/project`, { project: tripId })).json).toEqual({
+      project: tripId,
+      sharing: "view",
+      agents: [loose],
+    });
+    expect(await seen()).toHaveLength(4);
+    const { json: out } = await admin("POST", `/agents/${below}/project`, { project: null });
+    expect(out).toMatchObject({ project: null, sharing: "private" });
+    expect(isJsonObject(out) && out["agents"]).toHaveLength(2);
+    expect(await projectOf(first)).toBeUndefined();
+    expect(await seen()).toEqual(sorted([loose, second]));
+    await expect(admin("POST", `/agents/${loose}/project`, { project: "none" })).rejects.toThrow(
+      "answered 404",
+    );
+
+    await admin("PUT", `/projects/${tripId}`, { name: "Australia", sharing: null });
+    expect(await projectOf(second)).toEqual({ id: tripId, name: "Australia" });
+    expect((await admin("GET", "/projects")).json).toEqual({
+      projects: [{ id: tripId, name: "Australia", agents: 2 }],
+    });
+    expect(await seen()).toHaveLength(2);
+    expect(await projectOf(await start("Pack the bags", { project: tripId }))).toMatchObject({
+      name: "Australia",
+    });
+    expect(await seen()).toHaveLength(2);
+
+    await admin("DELETE", `/projects/${tripId}`);
+    await expect(admin("DELETE", `/projects/${tripId}`)).rejects.toThrow("answered 404");
+    expect(await projectOf(second)).toBeUndefined();
+    expect(await seen()).toHaveLength(2);
+    expect((await admin("GET", "/projects")).json).toEqual({ projects: [] });
+
+    await admin("DELETE", "/users/bob");
+    expect((await bob("GET", "/workspace")).status).toBe(401);
+  });
+
+  /** Pairs this machine as the runner `name`, working in a folder of its own, for as long as `steps` take. */
+  const onRunner = async (name: string, steps: (cwd: string) => Promise<void>) => {
     const cwd = mkdtempSync(join(folder, "runner-"));
-    writeFileSync(join(cwd, "seed.txt"), "from the runner\n");
-    const { json } = await worker.api("POST", "/runners", { id: "here", defaultCwd: cwd });
+    const { json } = await worker.api("POST", "/runners", { id: name, defaultCwd: cwd });
     const token = isJsonObject(json) ? String(json["token"]) : "";
     const runner = spawn(
       process.execPath,
-      ["cli/cloud-agents.ts", "runner", "start", "here", "--token", token, "--cwd", cwd],
+      ["cli/cloud-agents.ts", "runner", "start", name, "--token", token, "--cwd", cwd],
       { cwd: ROOT, env: { ...process.env, CLOUD_AGENTS_URL: worker.url }, stdio: "inherit" },
     );
     try {
-      await vi.waitUntil(async () => (await rows("/runners"))[0]?.["online"] === true, WAIT);
+      await vi.waitUntil(
+        async () => (await rows("/runners")).find((row) => row["id"] === name)?.["online"] === true,
+        WAIT,
+      );
+      await steps(cwd);
+    } finally {
+      runner.kill();
+    }
+  };
+
+  it("works on this machine through a runner", async () => {
+    await onRunner("here", async (cwd) => {
+      writeFileSync(join(cwd, "seed.txt"), "from the runner\n");
       const task =
         '/read {"path":"seed.txt"}\n/bash {"command":"tr a-z A-Z < seed.txt | tee out.txt"}';
       const id = await start(task, { target: "runner:here", cwd });
       await says(id, "tool result", "from the runner");
       await says(id, "assistant", "It returned: FROM THE RUNNER");
       expect(readFileSync(join(cwd, "out.txt"), "utf8")).toBe("FROM THE RUNNER\n");
+    });
+  });
+
+  it("stops a tool call that hangs, and nudges an agent in a loop", async () => {
+    await onRunner("watched", async (cwd) => {
+      const here = { target: "runner:watched", cwd };
+      const hung = await start('/bash {"command":"echo begun; sleep 600 && touch late.txt"}', here);
+      await says(hung, "tool error", "begun");
+      await says(hung, "assistant", "wut interrupted you: you had been blocked");
+      const same = '/bash {"command":"sleep 0.4; echo again"}';
+      const loops = await start(Array.from({ length: 60 }, () => same).join("\n"), here);
+      await says(loops, "assistant", "it makes the same call again and again");
+    });
+  });
+
+  it("signs in, stores a key and sets a secret on the page", async () => {
+    const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
+    const until = (expression: string) =>
+      vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
+    const shows = (text: string) =>
+      until(`document.body?.innerText.includes(${JSON.stringify(text)})`);
+    const press = (scope: string, label: string) =>
+      until(
+        `(() => { const button = [...(${scope})?.querySelectorAll('button') ?? []].find((one) => one.textContent === ${JSON.stringify(label)} && !one.disabled); button?.click(); return button !== undefined; })()`,
+      );
+    const fill = async (field: string, text: string) => {
+      const input = `[...document.querySelectorAll('.fields label')].find((one) => one.textContent.startsWith(${JSON.stringify(field)}))?.querySelector('input')`;
+      await until(
+        `(() => { const input = ${input}; input?.focus(); return input !== undefined && document.activeElement === input; })()`,
+      );
+      await page.type(text);
+    };
+    try {
+      await shows("Uses an API key, paid by use,");
+      await page.run(
+        `(() => { window.signInsStarted = 0; const send = window.fetch; window.fetch = (...of) => { if (String(of[0]).endsWith("/api/logins") && of[1]?.method === "POST") window.signInsStarted++; return send(...of); }; })()`,
+      );
+      const claude = within("Models", "Anthropic (Claude Pro/Max)");
+      await press(claude, "Sign in");
+      await shows("Open claude.ai");
+      expect((await page.run("window.signInsStarted")).value).toBe(1);
+      const link = await page.run(`${claude}.querySelector('.fields a').href`);
+      expect(String(link.value)).toMatch(
+        /^https:\/\/claude\.ai\/oauth\/authorize\?.*code_challenge=/,
+      );
+      await fill("Paste the code", "code#another-sign-in");
+      await press(claude, "Continue");
+      await shows("OAuth state mismatch");
+      await press(claude, "Close");
+
+      await press(within("GitHub and other keys", "GitHub"), "Set a token");
+      await fill("GitHub token", "ghp_offline");
+      await press("document", "Save");
+      await shows("Token set on");
+      expect(await rows("/credentials")).toContainEqual(
+        expect.objectContaining({ provider: "github", type: "api_key" }),
+      );
+
+      await press(`document.querySelector('section[aria-label="Secrets"]')`, "Add a secret");
+      await fill("Name", "STRIPE_KEY");
+      await fill("Value", "sk_offline");
+      await fill("Hosts", "api.stripe.com/v1");
+      await press("document", "Save");
+      await shows("Added to HTTPS requests to api.stripe.com/v1/");
+      expect(await rows("/secrets")).toEqual([
+        expect.objectContaining({
+          name: "STRIPE_KEY",
+          use: {
+            kind: "proxy",
+            hosts: ["api.stripe.com/v1/"],
+            header: "Authorization: Bearer {secret}",
+          },
+        }),
+      ]);
+      const stripe = within("Secrets", "STRIPE_KEY");
+      await press(stripe, "Remove");
+      await press(stripe, "Remove?");
+      await shows("No secrets yet.");
+      expect(await rows("/secrets")).toEqual([]);
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "settings-phone.png"), await page.picture());
+      }
+    } catch (error) {
+      const { value } = await page.run("document.body?.innerText");
+      throw new Error(`The page shows:\n${String(value)}`, { cause: error });
     } finally {
-      runner.kill();
+      await page.close();
     }
   });
 
-  it("holds a conversation on the page", async () => {
-    const page = await openInChrome(`${worker.url}/`, { width: 1280, height: 800 });
+  const openPage = async (path = "/") => {
+    const page = await openInChrome(`${worker.url}${path}`, { width: 1280, height: 800 });
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
-    const send = async (text: string) => {
-      const box = "document.querySelector('[role=textbox]')";
-      await until(`${box} !== null && (${box}.focus(), document.activeElement === ${box})`);
+    const press = (selector: string) => {
+      const button = `document.querySelector(${JSON.stringify(selector)})`;
+      return until(
+        `${button} !== null && ${button}.disabled !== true && (${button}.click(), true)`,
+      );
+    };
+    const write = async (text: string) => {
+      await until(`${BOX} !== null && (${BOX}.focus(), document.activeElement === ${BOX})`);
       await page.type(text);
-      const button = `document.querySelector('button[aria-label="Send"]')`;
-      await until(`${button}?.disabled === false && (${button}.click(), true)`);
+    };
+    const send = async (text: string) => {
+      await write(text);
+      await press('button[aria-label="Send"]');
     };
     const shows = (text: string) =>
       until(`document.body?.innerText.includes(${JSON.stringify(text)})`);
-    try {
+    /** Runs `steps`, and says what the page shows if they fail. */
+    const during = async (steps: () => Promise<void>) => {
+      try {
+        await steps();
+      } catch (error) {
+        const { value } = await page.run("document.body?.innerText");
+        throw new Error(`The page shows:\n${String(value)}`, { cause: error });
+      } finally {
+        await page.close();
+      }
+    };
+    return { page, until, press, write, send, shows, during };
+  };
+
+  it("keeps what was written and not sent, the newest of it, until it is sent", async () => {
+    const id = await start("Hello");
+    const draft = async () => (await worker.api("GET", `/drafts/${id}`)).json;
+    expect(await draft()).toEqual({ message: [], at: 0 });
+    const chip = { kind: "path", id: "p1", label: "a.ts", path: "src/a.ts" };
+    await worker.api("POST", `/drafts/${id}`, { message: ["Look at ", chip], at: 10 });
+    await worker.api("POST", `/drafts/${id}`, { message: ["older"], at: 5 });
+    expect(await draft()).toEqual({ message: ["Look at ", chip], at: 10 });
+    await worker.api("POST", `/agents/${id}/messages`, { text: "A reply that is no draft" });
+    expect(await draft()).toEqual({ message: ["Look at ", chip], at: 10 });
+    await worker.api("POST", `/agents/${id}/messages`, { text: "Look at a.ts", sendsDraft: true });
+    expect(await draft()).toEqual({ message: [], at: 0 });
+    await worker.api("POST", `/drafts/${id}`, { message: ["again"], at: 20 });
+    await worker.api("POST", `/drafts/${id}`, { message: [], at: 30 });
+    expect(await draft()).toEqual({ message: [], at: 0 });
+    const answer = await fetch(`${worker.url}/agents`, {
+      headers: { authorization: `Bearer ${worker.token}` },
+    });
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    expect(
+      (
+        await fetch(`${worker.url}/drafts/${id}`, {
+          headers: { authorization: `Bearer ${worker.token}` },
+        })
+      ).headers.get("cache-control"),
+    ).toBe("no-store");
+  });
+
+  it("makes a key for browsers to subscribe with, and takes no subscription from elsewhere", async () => {
+    const { json } = await worker.api("GET", "/push");
+    expect(json).toMatchObject({ key: expect.stringMatching(/^B[\w-]{86}$/), on: false });
+    expect((await worker.api("GET", "/push")).json).toEqual(json);
+    const elsewhere = { endpoint: "https://example.com/push", p256dh: "a", auth: "b" };
+    await expect(worker.api("POST", "/push", elsewhere)).rejects.toThrow("push subscription");
+  });
+
+  it("holds a conversation on the page", async () => {
+    const { page, send, shows, during } = await openPage();
+    await during(async () => {
       await shows("Claude Opus");
       await send("Hello from the page");
       await shows("You said: Hello from the page");
@@ -273,11 +730,139 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await shows("You said: And once more");
         writeFileSync(join(PICTURES, "page-phone.png"), await page.picture());
       }
-    } catch (error) {
-      const { value } = await page.run("document.body?.innerText");
-      throw new Error(`The page shows:\n${String(value)}`, { cause: error });
-    } finally {
-      await page.close();
-    }
+    });
+  });
+
+  it("shows a change before and after on the page, and sends a part of a file that is asked for", async () => {
+    await onRunner("shows", async (cwd) => {
+      writeFileSync(join(cwd, "before.png"), DOT);
+      writeFileSync(join(cwd, "after.png"), DOT);
+      const what = "The dot, as large as life";
+      const id = await start(
+        `/send_file ${JSON.stringify({ path: "after.png", before: "before.png", note: what })}`,
+        { target: "runner:shows", cwd },
+      );
+      await says(id, "assistant", `Shown before and after: ${what}`);
+      const transcript = await rows(`/agents/${id}/transcript`);
+      const [, before = ""] =
+        /Before it: .*?fileId=([\w-]+)/.exec(JSON.stringify(transcript)) ?? [];
+      const part = await fetch(`${worker.url}/files/${before}`, {
+        headers: { authorization: `Bearer ${worker.token}`, range: "bytes=1-3" },
+      });
+      expect([part.status, part.headers.get("content-range"), await part.text()]).toEqual([
+        206,
+        `bytes 1-3/${DOT.byteLength}`,
+        "PNG",
+      ]);
+
+      const { page, until, press, during } = await openPage(`/a/${id}`);
+      await during(async () => {
+        await until(
+          `(() => {
+            const change = document.querySelector(".change");
+            const pictures = [...(change?.querySelectorAll("img") ?? [])];
+            return (
+              change?.querySelector("figcaption")?.textContent === ${JSON.stringify(what)} &&
+              change.innerText.includes("Before") &&
+              change.innerText.includes("After") &&
+              pictures.length === 2 &&
+              pictures.every((picture) => picture.naturalWidth === 1)
+            );
+          })()`,
+        );
+        await press(".change .side:last-child button");
+        await until(
+          `document.querySelector("[role=dialog]")?.innerText.includes("After") === true`,
+        );
+        expect((await page.run("document.querySelectorAll('.made .change').length")).value).toBe(1);
+      });
+    });
+  });
+
+  it("offers a new agent an empty box after one started, and what was left unsent and picked", async () => {
+    const { page, until, press, write, send, shows, during } = await openPage();
+    const repository = `document.querySelector('[aria-label="Project"]')?.textContent`;
+    const pick = async (name: string) => {
+      await press('[aria-label="Project"]');
+      await until(
+        `[...document.querySelectorAll("[role=option]")].some((one) => one.firstChild?.textContent === ${JSON.stringify(name)} && (one.click(), true))`,
+      );
+    };
+    const newAgentHas = (text: string, repo: string) =>
+      until(
+        `location.pathname === "/new" && ${BOX}?.textContent === ${JSON.stringify(text)} && ${repository} === ${JSON.stringify(repo)}`,
+      );
+    await during(async () => {
+      await shows("Claude Opus");
+      // Offline has no GitHub, so the page is given the list that the Worker would have answered with.
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input) === "/api/repositories"
+            ? Promise.resolve(Response.json([{ repo: "ada/engine", private: false }]))
+            : ask(input, init);
+      })()`);
+      await send("Start from the page");
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("", "No project");
+
+      await pick("ada/engine");
+      await write("Half written");
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("Half written", "engine");
+
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input) === "/api/repositories"
+            ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
+            : ask(input, init);
+      })()`);
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("Half written", "No project");
+
+      await worker.api("POST", "/projects", { name: "Garden" });
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await pick("Garden");
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("Half written", "Garden");
+      await send(" in the garden");
+      await shows("You said: Half written in the garden");
+      await vi.waitFor(async () => {
+        expect(await rows("/agents")).toContainEqual(
+          expect.objectContaining({ project: expect.objectContaining({ name: "Garden" }) }),
+        );
+      }, WAIT);
+
+      await press('button[aria-label="New agent"]');
+      await pick("No project");
+      await press('button[aria-label="New agent in Garden"]');
+      await newAgentHas("", "Garden");
+      await press('button[aria-label="New agent in no project"]');
+      await newAgentHas("", "No project");
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await page.run(`(() => {
+        const plus = document.querySelector('.bar button[aria-label="New agent"]');
+        const from = plus.getBoundingClientRect();
+        const to = document.querySelector('[aria-label="New agent in Garden"]').closest("[data-new]").getBoundingClientRect();
+        const at = (x, y) => ({ clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, bubbles: true });
+        plus.dispatchEvent(new PointerEvent("pointerdown", at(from.x + 4, from.y + 4)));
+        window.dispatchEvent(new PointerEvent("pointermove", at(to.x + 40, to.y + 20)));
+        window.dispatchEvent(new PointerEvent("pointerup", at(to.x + 40, to.y + 20)));
+      })()`);
+      await newAgentHas("", "Garden");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("", "No project");
+    });
   });
 });

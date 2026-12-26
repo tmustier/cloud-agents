@@ -1,0 +1,65 @@
+import { expect, it } from "vite-plus/test";
+import { quietFamilies } from "../src/quiet.ts";
+
+const DAY = 24 * 3_600_000;
+const NOW = 100 * DAY;
+type Agent = Parameters<typeof quietFamilies>[0][number];
+const agent = (id: string, daysAgo: number, more: Partial<Agent> = {}): Agent => ({
+  id,
+  status: "idle",
+  pendingApprovals: 0,
+  updatedAt: NOW - daysAgo * DAY,
+  ...more,
+});
+
+it("archives what has been at rest and unlooked at for more than seven days", () => {
+  expect(
+    quietFamilies(
+      [
+        agent("old", 8),
+        agent("recent", 6),
+        agent("looked", 30, { seenAt: NOW - DAY }),
+        agent("failed", 8, { status: "failed" }),
+      ],
+      NOW,
+    ),
+  ).toEqual(["old", "failed"]);
+});
+
+it("keeps what is unread, pinned, at work, waiting for something or not as far as it can get", () => {
+  const landing = { repo: "ada/app", branch: "fix", stage: "open", over: false } as const;
+  expect(
+    quietFamilies(
+      [
+        agent("unread", 8, { unread: true }),
+        agent("pinned", 8, { pinned: true }),
+        agent("running", 8, { status: "running" }),
+        agent("approval", 8, { pendingApprovals: 1 }),
+        agent("watching", 8, { watches: ["https://github.com/ada/app/pull/7"] }),
+        agent("scheduled", 8, {
+          schedules: [{ id: "s", message: "m", nextAt: NOW, time: { once: NOW } }],
+        }),
+        agent("shows", 8, { portals: [{ port: 5173, title: "Shop", path: "/" }] }),
+        agent("open", 8, { landings: [landing] }),
+        agent("merged", 8, { landings: [{ ...landing, stage: "merged", over: true }] }),
+      ],
+      NOW,
+    ),
+  ).toEqual(["merged"]);
+});
+
+it("goes by the whole family, and names only the agent at its top", () => {
+  expect(
+    quietFamilies(
+      [
+        agent("parent", 30),
+        agent("child", 30, { parentId: "parent" }),
+        agent("grandchild", 2, { parentId: "child" }),
+        agent("done", 30),
+        agent("helper", 20, { parentId: "done" }),
+        agent("orphan", 9, { parentId: "archived-before" }),
+      ],
+      NOW,
+    ),
+  ).toEqual(["done", "orphan"]);
+});
