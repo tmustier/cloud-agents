@@ -1,0 +1,62 @@
+import { formatError } from "./parse.ts";
+import type { SlackPostResult } from "./slack.ts";
+
+/** `failed` is worth another try; `unavailable` would fail the same way. */
+export type Delivery = { kind: "delivered" } | { kind: "unavailable" | "failed"; why: string };
+
+/** Slack's errors that pass by themselves. */
+const PASSING: ReadonlySet<string> = new Set([
+  "ratelimited",
+  "rate_limited",
+  "internal_error",
+  "fatal_error",
+  "service_unavailable",
+  "request_timeout",
+]);
+
+const isPassing = (error: string) => PASSING.has(error) || /^HTTP (?:429|5)/.test(error);
+
+// agent-default (not a user rule): 2026-12-26
+const REGISTER_TRIES = 3;
+
+/**
+ * Sends one message. `keep` stores at once what Slack answered; `register` tells others about its thread, and failing
+ * at that does not make the message unsent.
+ */
+export async function deliverToOwner({
+  post,
+  keep,
+  register,
+}: {
+  /** Undefined when Slack is not set up. */
+  post: () => Promise<SlackPostResult | undefined>;
+  keep: (sent: SlackPostResult) => void;
+  register: (sent: SlackPostResult) => Promise<void>;
+}): Promise<Delivery> {
+  let sent: SlackPostResult | undefined;
+  try {
+    sent = await post();
+  } catch (error) {
+    return { kind: "failed", why: `Slack did not answer: ${formatError(error)}` };
+  }
+  if (sent === undefined) {
+    return { kind: "unavailable", why: "Slack is not set up" };
+  }
+  if (!sent.ok) {
+    const error = sent.error ?? "unknown";
+    return { kind: isPassing(error) ? "failed" : "unavailable", why: `Slack answered: ${error}` };
+  }
+  keep(sent);
+  for (let tries = 1; tries <= REGISTER_TRIES; tries++) {
+    try {
+      await register(sent);
+      break;
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({ event: "slack_thread_not_registered", tries, error: formatError(error) }),
+      );
+    }
+  }
+  return { kind: "delivered" };
+}

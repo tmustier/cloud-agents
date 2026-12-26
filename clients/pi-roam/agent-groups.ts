@@ -45,7 +45,7 @@ function add<K>(groups: Map<K, AgentNode[]>, key: K, node: AgentNode): void {
 function kindOf(node: AgentNode, now: number): AgentGroup["kind"] {
 	const family = familyOf(node);
 	if (family.some((agent) => agent.needsYou !== undefined)) return "needsYou";
-	if (node.agent.pinned === true) return "pinned";
+	if (family.some((agent) => agent.pinned === true)) return "pinned";
 	if (family.some((agent) => agent.status === "running")) return "atWork";
 	if (family.some(({ watches = [], schedules = [] }) => watches.length + schedules.length > 0)) return "waiting";
 	const quiet = now - lastActive(node) > QUIET_MS && !family.some((agent) => agent.unread === true);

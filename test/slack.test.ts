@@ -45,6 +45,22 @@ describe("slack helpers", () => {
     expect(JSON.stringify(blocks[1])).toContain("kb-view-keeper");
   });
 
+  it("shows a name as it is, not as a link or a mention", () => {
+    const input = {
+      agentName: "<!channel> & <https://evil.example|you>",
+      agentId: "a1",
+      tool: "send",
+      argumentsJson: '{"to":"<@U1>"}',
+      key: "0123456789",
+    };
+    const shown = JSON.stringify([
+      buildApprovalBlocks(input),
+      buildApprovalResolvedBlocks({ ...input, allow: true, actor: "U1" })[0],
+    ]);
+    expect(shown).toContain("&lt;!channel&gt; &amp;");
+    expect(shown).not.toMatch(/<[!@h]/);
+  });
+
   it("signs and verifies Slack requests with replay protection", async () => {
     const secret = "test-signing-secret";
     const body = JSON.stringify({ type: "url_verification", challenge: "abc123" });

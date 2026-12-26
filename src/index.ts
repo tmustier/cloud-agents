@@ -25,6 +25,7 @@ import {
   parseSlackCommand,
   parseSlackEventPayload,
   parseSlackInteractionPayload,
+  slackEscape,
   slackRespondToInteraction,
   verifySlackSignature,
 } from "./slack";
@@ -694,8 +695,14 @@ async function answerApi(
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "seen") {
-        const { seen } = await readOptionalJsonObject(request);
-        await control.markSeen(owner, id, seen !== false);
+        const { at } = await readOptionalJsonObject(request);
+        if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0) {
+          return json(
+            { error: "at is required: the saidAt of what was seen, or 0 for unread" },
+            400,
+          );
+        }
+        await control.markSeen(owner, id, Math.min(at, Date.now()));
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "pin") {
@@ -969,7 +976,7 @@ async function dispatchSlackMessage(
       .map(({ agent: a, depth }) => {
         const indent = "  ".repeat(depth);
         const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
-        return `${indent}• \`${a.id.slice(0, 8)}\` [${a.status}${a.sandbox ? " sandbox" : ""}${cost}] *${a.name}*`;
+        return `${indent}• \`${a.id.slice(0, 8)}\` [${a.status}${a.sandbox ? " sandbox" : ""}${cost}] *${slackEscape(a.name)}*`;
       });
     await reply(lines.length > 0 ? lines.join("\n") : "No cloud agents yet.");
     return;
@@ -1003,7 +1010,7 @@ async function dispatchSlackMessage(
     }
     const status = await exports.Agent.getByName(boundAgentId).status();
     await reply(
-      `Agent \`${boundAgentId}\` (*${status.name ?? boundAgentId}*): busy=${status.busy}, sandbox=${status.sandbox}, cost=$${status.usage.cost.toFixed(4)}`,
+      `Agent \`${boundAgentId}\` (*${slackEscape(status.name ?? boundAgentId)}*): busy=${status.busy}, sandbox=${status.sandbox}, cost=$${status.usage.cost.toFixed(4)}`,
     );
     return;
   }

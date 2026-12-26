@@ -101,6 +101,8 @@ export type AgentFleetReport = {
   updatedAt: number;
   /** When its last run ended, if its owner is the one to hear about it. */
   saidAt?: number;
+  /** The newest entry of that run. */
+  saidThrough?: number;
   needsAnswer?: boolean;
   replies?: Array<string>;
 };
@@ -137,6 +139,9 @@ export type AgentRecord = {
   repo?: string;
   /** Its last run ended after its owner last looked. */
   unread?: boolean;
+  /** When that run ended, and its newest entry: who shows it says so with `POST /agents/:id/seen`. */
+  saidAt?: number;
+  saidThrough?: number;
   needsYou?: NeedsYou;
   /** Answers its owner is likely to give, the likeliest first. */
   replies?: Array<string>;

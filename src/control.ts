@@ -16,6 +16,9 @@ import { JobWatches } from "./job-watches";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
+import { writeReport, writeSeen, writeStep } from "./agent-rows";
+import { deliverToOwner } from "./owner-message";
+import type { Delivery } from "./owner-message";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
 import { failuresPath, failuresText } from "./worker-failures";
@@ -39,7 +42,13 @@ import type {
 import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import type { LendResult, TestCopy } from "./test-copy";
 import type { RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
-import { buildAlertBlocks, buildApprovalBlocks, chunkSlackText, slackPostMessage } from "./slack";
+import {
+  buildAlertBlocks,
+  buildApprovalBlocks,
+  chunkSlackText,
+  slackEscape,
+  slackPostMessage,
+} from "./slack";
 import type { SlackBlock } from "./slack";
 import { objectName } from "./object-name.ts";
 
@@ -201,6 +210,8 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "schedules", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "repo", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "said_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "said_through", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "told_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
@@ -710,43 +721,46 @@ export class Control extends DurableObject<Env> {
   }
 
   async #resolveSlackUserId(owner: string): Promise<string | undefined> {
-    const user = await exports.Directory.getByName("directory")
-      .user(owner)
-      .catch(() => undefined);
+    const user = await exports.Directory.getByName("directory").user(owner);
     return user?.slackUserId || undefined;
   }
 
   /**
    * Sends the owner a direct message, whose thread then reaches the agent. A new one each time, as Slack need not
-   * notify about a reply in a thread. Answers what went wrong, if anything did.
+   * notify about a reply in a thread.
    */
   async #messageOwner(
     agentId: string,
     text: string,
     blocks: Array<SlackBlock>,
-  ): Promise<string | undefined> {
+    onSent = () => {},
+  ): Promise<Delivery> {
     const owner = this.#owner();
-    const botToken = await this.#resolveSlackBotToken(owner);
-    const channel = await this.#resolveSlackUserId(owner);
-    if (botToken === undefined || channel === undefined) {
-      return "Slack is not set up";
-    }
-    const sent = await slackPostMessage({ botToken, channel, text, blocks });
-    if (!sent.ok) {
-      const error = sent.error ?? "unknown";
+    const delivery = await deliverToOwner({
+      post: async () => {
+        const botToken = await this.#resolveSlackBotToken(owner);
+        const channel = await this.#resolveSlackUserId(owner);
+        return botToken === undefined || channel === undefined
+          ? undefined
+          : slackPostMessage({ botToken, channel, text: slackEscape(text), blocks });
+      },
+      keep: ({ channel, ts }) => {
+        onSent();
+        if (channel !== undefined && ts !== undefined) {
+          this.bindSlackThread(channel, ts, owner, agentId);
+        }
+      },
+      register: async ({ channel, ts }) => {
+        if (channel !== undefined && ts !== undefined) {
+          await exports.Directory.getByName("directory").bindSlackThreadOwner(channel, ts, owner);
+        }
+      },
+    });
+    if (delivery.kind !== "delivered") {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify({ event: "slack_message_failed", agentId, error }));
-      return `Slack answered: ${error}`;
+      console.log(JSON.stringify({ event: "slack_message_failed", agentId, ...delivery }));
     }
-    if (sent.channel !== undefined && sent.ts !== undefined) {
-      this.bindSlackThread(sent.channel, sent.ts, owner, agentId);
-      await exports.Directory.getByName("directory").bindSlackThreadOwner(
-        sent.channel,
-        sent.ts,
-        owner,
-      );
-    }
-    return undefined;
+    return delivery;
   }
 
   async #notify(agentId: string, ask: ApprovalAsk): Promise<void> {
@@ -761,33 +775,44 @@ export class Control extends DurableObject<Env> {
     await this.#messageOwner(agentId, `${name} wants to run ${ask.tool}`, blocks);
   }
 
-  alertOwner(agentId: string, text: string): Promise<string | undefined> {
-    const agentName = this.agent(this.#owner(), agentId)?.name ?? agentId;
-    const url = this.env.DOMAIN === "" ? {} : { url: `https://${this.env.DOMAIN}/a/${agentId}` };
-    return this.#messageOwner(
-      agentId,
-      `${agentName}: ${text}`,
-      buildAlertBlocks({ agentName, text, ...url }),
-    );
+  /** Answers what went wrong, if anything did. */
+  async alertOwner(agentId: string, text: string): Promise<string | undefined> {
+    const delivery = await this.#alert(agentId, text);
+    return delivery.kind === "delivered" ? undefined : delivery.why;
   }
 
-  /** Alerts the owner about a run that ended at `endedAt`, unless they have looked at the agent since. */
+  #alert(agentId: string, text: string, onSent?: () => void): Promise<Delivery> {
+    const agentName = this.agent(this.#owner(), agentId)?.name ?? agentId;
+    const url = this.env.DOMAIN === "" ? {} : { url: `https://${this.env.DOMAIN}/a/${agentId}` };
+    const blocks = buildAlertBlocks({ agentName, text, ...url });
+    return this.#messageOwner(agentId, `${agentName}: ${text}`, blocks, onSent);
+  }
+
+  /**
+   * Alerts the owner about a run that ended at `endedAt`, unless they have seen it or this message went out before.
+   * False when it should be tried again.
+   */
   async alertUnlessSeen(
     owner: string,
     agentId: string,
     endedAt: number,
     text: string,
-  ): Promise<void> {
-    const seenAt = this.ctx.storage.sql
-      .exec<{ seen_at: number | null }>(
-        "SELECT seen_at FROM agents WHERE owner = ? AND id = ?",
+  ): Promise<boolean> {
+    const { sql } = this.ctx.storage;
+    const row = sql
+      .exec<{ seen_at: number | null; told_at: number | null }>(
+        "SELECT seen_at, told_at FROM agents WHERE owner = ? AND id = ?",
         owner,
         agentId,
       )
-      .toArray()[0]?.seen_at;
-    if ((seenAt ?? 0) < endedAt) {
-      await this.alertOwner(agentId, text);
+      .toArray()[0];
+    if (Math.max(row?.seen_at ?? 0, row?.told_at ?? 0) >= endedAt) {
+      return true;
     }
+    const delivery = await this.#alert(agentId, text, () => {
+      sql.exec("UPDATE agents SET told_at = ? WHERE owner = ? AND id = ?", endedAt, owner, agentId);
+    });
+    return delivery.kind !== "failed";
   }
 
   slackBotToken(owner: string): string | undefined {
@@ -958,51 +983,15 @@ export class Control extends DurableObject<Env> {
     const pendingApprovals = Math.max(report.pendingApprovals, pendingRow?.count ?? 0);
     const status: AgentRunState =
       pendingApprovals > 0 && report.status !== "stopped" ? "waiting_approval" : report.status;
-    this.ctx.storage.sql.exec(
-      `UPDATE agents
-       SET activity = CASE WHEN ? AND status IN ('running', 'waiting_approval') THEN activity ELSE ? END,
-           status = ?, sandbox = ?, pending_approvals = ?,
-           usage_input = ?, usage_output = ?, usage_cost = ?, updated_at = ?,
-           said_at = ?, needs_answer = ?, replies = ?,
-           archived_at = CASE WHEN ? THEN NULL ELSE archived_at END
-       WHERE owner = ? AND id = ?`,
-      isAgentBusy(status) ? 1 : 0,
-      report.activity ?? null,
-      status,
-      report.sandbox ? 1 : 0,
-      pendingApprovals,
-      report.usageInput,
-      report.usageOutput,
-      report.usageCost,
-      report.updatedAt,
-      report.saidAt ?? null,
-      report.needsAnswer === true ? 1 : 0,
-      report.replies === undefined ? null : JSON.stringify(report.replies),
-      isAgentBusy(status) ? 1 : 0,
-      owner,
-      id,
-    );
+    writeReport(this.ctx.storage.sql, owner, id, { ...report, status, pendingApprovals });
   }
 
-  /** What a running agent does now. */
   setAgentStep(owner: string, id: string, step: string): void {
-    this.ctx.storage.sql.exec(
-      `UPDATE agents SET activity = ?, updated_at = ?
-       WHERE owner = ? AND id = ? AND status IN ('running', 'waiting_approval')`,
-      step,
-      Date.now(),
-      owner,
-      id,
-    );
+    writeStep(this.ctx.storage.sql, owner, id, step, Date.now());
   }
 
-  markSeen(owner: string, id: string, seen: boolean): void {
-    this.ctx.storage.sql.exec(
-      "UPDATE agents SET seen_at = ? WHERE owner = ? AND id = ?",
-      seen ? Date.now() : 0,
-      owner,
-      id,
-    );
+  markSeen(owner: string, id: string, at: number): void {
+    writeSeen(this.ctx.storage.sql, owner, id, at);
   }
 
   pinAgent(owner: string, id: string, pinned: boolean): void {
@@ -1487,6 +1476,7 @@ type AgentSqlRow = {
   archived_at: number | null;
   schedules: string | null;
   said_at: number | null;
+  said_through: number | null;
   /** 0 after the owner marked it as unread. */
   seen_at: number | null;
   needs_answer: number | null;
@@ -1574,6 +1564,12 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
       ...(row.seen_at !== null && { seenAt: row.seen_at }),
     }),
   };
+  if (row.said_at !== null) {
+    record.saidAt = row.said_at;
+  }
+  if (row.said_through !== null) {
+    record.saidThrough = row.said_through;
+  }
   if (row.pinned === 1) {
     record.pinned = true;
   }

@@ -66,6 +66,11 @@ it("shows an agent among those that need the person when one below it does, and 
 	);
 });
 
+it("moves a family up when an agent below is pinned", () => {
+	const agents = [agent("parent", 2), agent("child", 1, { parentId: "parent", pinned: true })];
+	assert.deepEqual(shown(agents), [["pinned", ["parent"]]]);
+});
+
 it("names a repository without its owner unless two share the name", () => {
 	const agents = ["o/app", "p/app", "o/site"].map((repo) => agent(repo, 1, { repo }));
 	assert.deepEqual(

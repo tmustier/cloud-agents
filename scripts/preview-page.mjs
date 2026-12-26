@@ -277,10 +277,10 @@ const READS = {
 };
 const WRITES = {
   messages: (one, { text }) => hear(one, text),
-  seen: (one, { seen }) =>
+  seen: (one, { at }) =>
     Object.assign(one, {
-      unread: !seen,
-      ...(seen && one.needsYou !== "approval" && { needsYou: undefined }),
+      unread: at === 0,
+      ...(at > 0 && one.needsYou !== "approval" && { needsYou: undefined }),
     }),
   pin: (one, { pinned }) => Object.assign(one, { pinned }),
   name: (one, { name }) => Object.assign(one, { name }),

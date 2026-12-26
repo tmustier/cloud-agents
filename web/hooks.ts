@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
@@ -243,16 +244,50 @@ export function useTimeline(id: string) {
   return { live: timeline?.live, known, problem, earlier };
 }
 
-/** Tells the Worker that the person sees an agent: when it opens, `news` arrives or the page shows again. */
-export function useSeen(id: string, news: string, onSeen: () => Promise<void>): void {
-  const tell = useCallback(async () => {
-    if (document.visibilityState === "visible") {
-      // The list, read all the time, shows what is wrong; the next news tries again.
-      await api.seen(id).then(onSeen, () => {});
+/** Whether `element` is on the screen: a pane beside or over it can hide it while the page shows. */
+export function useOnScreen(element: RefObject<Element | null>): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const target = element.current;
+    if (target === null) {
+      return undefined;
     }
-  }, [id, onSeen]);
-  useShown(() => void tell());
-  useEffect(() => void tell(), [tell, news]);
+    let inside = false;
+    const look = () => setShown(inside && document.visibilityState === "visible");
+    const seen = new IntersectionObserver((entries) => {
+      inside = entries.at(-1)?.isIntersecting === true;
+      look();
+    });
+    seen.observe(target);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      seen.disconnect();
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [element]);
+  return shown;
+}
+
+/** Tells the Worker that the person saw what the agent said up to `at`; undefined while they don't. */
+export function useSeen(id: string, at: number | undefined, onSeen: () => Promise<void>): void {
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (at === undefined) {
+      return undefined;
+    }
+    let again: ReturnType<typeof setTimeout> | undefined;
+    let left = false;
+    api.seen(id, at).then(onSeen, () => {
+      // The list, read all the time, shows what is wrong.
+      if (!left) {
+        again = setTimeout(() => setTries((before) => before + 1), LIST_MS);
+      }
+    });
+    return () => {
+      left = true;
+      clearTimeout(again);
+    };
+  }, [id, at, onSeen, tries]);
 }
 
 /** The models agents can use; undefined until they are read. */

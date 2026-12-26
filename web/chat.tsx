@@ -10,7 +10,7 @@ import type { Models } from "./api.ts";
 import { Changes, useChanges } from "./changes.tsx";
 import { ChatRow, Said } from "./chat-rows.tsx";
 import { Desktop } from "./desktop.tsx";
-import { back, go, useAction, useSeen, useTimeline } from "./hooks.ts";
+import { back, go, useAction, useOnScreen, useSeen, useTimeline } from "./hooks.ts";
 import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
 import { Figures } from "./figures.tsx";
@@ -52,12 +52,23 @@ export function Chat({
     [known, live, names],
   );
   const changes = useChanges(id, String(busy));
-  useSeen(id, `${busy} ${agent?.unread === true}`, refresh);
 
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const [away, setAway] = useState(false);
+  const onScreen = useOnScreen(scroller);
+  const showsAnswer =
+    onScreen &&
+    !away &&
+    problem === undefined &&
+    live?.busy === false &&
+    (known?.entries.at(-1)?.id ?? -1) >= (agent?.saidThrough ?? 0);
+  useSeen(
+    id,
+    showsAnswer && agent?.unread === true ? (agent.saidAt ?? agent.updatedAt) : undefined,
+    refresh,
+  );
   const composer = useRef<ComposerActions<MessageChip>>(null);
   const [renaming, setRenaming] = useState(false);
   const [picked, setPicked] = useState<Choice>();
@@ -149,7 +160,7 @@ export function Chat({
       name: "unread",
       label: "Mark as unread",
       run: async () => {
-        await api.seen(id, false);
+        await api.seen(id, 0);
         go("/");
       },
     },
@@ -285,6 +296,10 @@ export function Chat({
             since={agent?.updatedAt}
             busy={busy || live === undefined}
             shipping={agent?.watches?.some((url) => url.includes("/pull/")) === true}
+            onEdit={(text) => {
+              composer.current?.insert(text, { space: true });
+              composer.current?.focus();
+            }}
             onChanges={() => go(showChanges ? `/a/${id}` : `/a/${id}/changes`)}
             send={async (text, key) => {
               atEnd.current = true;

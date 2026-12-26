@@ -118,7 +118,8 @@ export const api = {
   },
   abort: (id: string) => change(`/agents/${id}/abort`),
   stopTree: (id: string) => change(`/agents/${id}/stop`, { tree: true }),
-  seen: (id: string, seen = true) => change(`/agents/${id}/seen`, { seen }),
+  /** What the agent said up to `at` was seen; 0 marks it as unread. */
+  seen: (id: string, at: number) => change(`/agents/${id}/seen`, { at }),
   pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
   archive: (id: string) => change(`/agents/${id}/archive`),
   unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),

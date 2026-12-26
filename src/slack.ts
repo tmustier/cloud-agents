@@ -239,6 +239,11 @@ export function parseSlackInteractionPayload(rawFormBody: string): SlackApproval
 }
 
 /** What an agent tells its owner: its own Markdown, and how to answer it. */
+/** `text` as Slack shows it in `mrkdwn`, where `<…>` would be a link or a mention. */
+export function slackEscape(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 export function buildAlertBlocks(input: {
   agentName: string;
   text: string;
@@ -267,14 +272,14 @@ export function buildApprovalBlocks(input: {
   argumentsJson: string;
   key: string;
 }): Array<SlackBlock> {
-  const formattedArgs = formatArgsPreview(input.argumentsJson);
+  const formattedArgs = slackEscape(formatArgsPreview(input.argumentsJson));
   const short = input.key.slice(0, 8);
   return [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Cloud agent "${input.agentName}" wants to run \`${input.tool}\`*\n\`\`\`\n${formattedArgs}\n\`\`\``,
+        text: `*Cloud agent "${slackEscape(input.agentName)}" wants to run \`${input.tool}\`*\n\`\`\`\n${formattedArgs}\n\`\`\``,
       },
     },
     {
@@ -317,7 +322,7 @@ export function buildApprovalResolvedBlocks(input: {
   actor: string;
   reason?: string;
 }): Array<SlackBlock> {
-  const formattedArgs = formatArgsPreview(input.argumentsJson);
+  const formattedArgs = slackEscape(formatArgsPreview(input.argumentsJson));
   const verdict = input.allow ? "Approved" : "Refused";
   const reasonSuffix = input.reason ? ` (${input.reason})` : "";
   return [
@@ -325,7 +330,7 @@ export function buildApprovalResolvedBlocks(input: {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Cloud agent "${input.agentName}" — \`${input.tool}\`*\n\`\`\`\n${formattedArgs}\n\`\`\``,
+        text: `*Cloud agent "${slackEscape(input.agentName)}" — \`${input.tool}\`*\n\`\`\`\n${formattedArgs}\n\`\`\``,
       },
     },
     {

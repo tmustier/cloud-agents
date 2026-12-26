@@ -17,15 +17,56 @@ export type Outcome = {
   askedAt: number;
   owed: boolean;
   line?: string;
+  /** The newest entry it is about, which a client must show before the owner has seen it. */
+  through: number;
   needsAnswer: boolean;
+  /** No model could judge the run, so `needsAnswer` is a precaution. */
+  unsure?: boolean;
   /** What the owner is likely to answer. */
   replies: Array<string>;
+  /** When to tell the owner in Slack; absent when there is nothing to tell, or it is told. */
+  tellAt?: number;
+  tellTries?: number;
 };
 
-export type Verdict = Pick<Outcome, "line" | "needsAnswer" | "replies"> & { title?: string };
+export type Verdict = Pick<Outcome, "line" | "needsAnswer" | "unsure" | "replies"> & {
+  title?: string;
+};
 
-// agent-default (not a user rule): 2026-12-26 — the cheapest current model behind the same sign-in as the default one.
-export const JUDGE_MODEL = { provider: "anthropic", id: "claude-haiku-5-5" };
+type ModelName = { provider: string; id: string };
+
+/**
+ * The small model of the maker an agent's owner chose, at the same provider, so its conversation goes to nobody new.
+ * `of` begins the names of that maker's models.
+ */
+// agent-default (not a user rule): 2026-12-26 — which model counts as the small one.
+export const SMALL_MODELS: ReadonlyArray<ModelName & { of: string }> = [
+  { provider: "anthropic", of: "claude-", id: "claude-haiku-5-5" },
+  { provider: "openrouter", of: "anthropic/", id: "anthropic/claude-haiku-5.5" },
+  { provider: "openrouter", of: "openai/", id: "openai/gpt-5.4-nano" },
+  { provider: "openrouter", of: "google/", id: "google/gemini-3.5-flash-lite" },
+  { provider: "openrouter", of: "deepseek/", id: "deepseek/deepseek-v4.1-flash" },
+  { provider: "openrouter", of: "z-ai/", id: "z-ai/glm-5.3-flash" },
+  { provider: "openrouter", of: "qwen/", id: "qwen/qwen3.8-flash" },
+  { provider: "openrouter", of: "mistralai/", id: "mistralai/mistral-5-flash" },
+  { provider: "opencode-go", of: "claude-", id: "claude-haiku-5-5" },
+  { provider: "opencode-go", of: "gpt-", id: "gpt-6-luna" },
+  { provider: "opencode-go", of: "deepseek-", id: "deepseek-v4.1-flash" },
+  { provider: "opencode-go", of: "glm-", id: "glm-5.3-flash" },
+  { provider: "opencode-go", of: "qwen", id: "qwen3.8-flash" },
+  { provider: "opencode-go", of: "mimo-", id: "mimo-v2.6-flash" },
+  { provider: "opencode-go", of: "minimax-", id: "minimax-m3.1-flash" },
+];
+
+export function judgeModelFor({ provider, id }: ModelName): ModelName | undefined {
+  const small = SMALL_MODELS.find((one) => one.provider === provider && id.startsWith(one.of));
+  return small === undefined ? undefined : { provider, id: small.id };
+}
+
+// agent-default (not a user rule): 2026-12-26 — a verdict takes about 100 tokens; some models think first.
+export const JUDGE_MAX_TOKENS = 1000;
+// agent-default (not a user rule): 2026-12-26 — tries after a request that failed on the way, not after a bad verdict.
+export const JUDGE_RETRIES = 2;
 // agent-default (not a user rule): 2026-12-26 — how much of each text the judge reads; an answer's end says what is asked.
 export const MAX_JUDGED = 6000;
 // agent-default (not a user rule): 2026-12-26
@@ -51,11 +92,14 @@ export function automaticName(task: string): string {
   return task.slice(0, AUTOMATIC_NAME);
 }
 
+/** Keeps what a conversation says from closing the tag it stands in. */
+const quoted = (text: string) => text.replaceAll("<", "&lt;");
+
 export function judgeContext(task: string, asked: string, answer: string): Context {
   const text = [
-    `<task>\n${task.slice(0, MAX_JUDGED)}\n</task>`,
-    `<last_message>\n${asked.slice(0, MAX_JUDGED)}\n</last_message>`,
-    `<answer>\n${answer.slice(-MAX_JUDGED)}\n</answer>`,
+    `<task>\n${quoted(task.slice(0, MAX_JUDGED))}\n</task>`,
+    `<last_message>\n${quoted(asked.slice(0, MAX_JUDGED))}\n</last_message>`,
+    `<answer>\n${quoted(answer.slice(-MAX_JUDGED))}\n</answer>`,
   ].join("\n\n");
   return {
     systemPrompt: JUDGE,
@@ -63,11 +107,14 @@ export function judgeContext(task: string, asked: string, answer: string): Conte
   };
 }
 
+/** Control characters and invisible ones, some of which make text read differently from what it is. */
+const HIDDEN = /[\p{Cc}\p{Cf}]/gu;
+
 function oneLine(value: unknown, most: number): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
-  const line = value.replaceAll(/\s+/g, " ").trim();
+  const line = value.replaceAll(/\s+/g, " ").replaceAll(HIDDEN, "").trim();
   if (line === "") {
     return undefined;
   }
@@ -98,7 +145,7 @@ export function parseVerdict(text: string): Verdict | undefined {
     needsAnswer: value["needsAnswer"],
     replies: replies
       .flatMap((reply) =>
-        typeof reply === "string" && reply.length <= MAX_REPLY
+        typeof reply === "string" && reply.length <= MAX_REPLY && reply.search(HIDDEN) === -1
           ? (oneLine(reply, MAX_REPLY) ?? [])
           : [],
       )
@@ -122,15 +169,66 @@ export function unsureVerdict(answer: string): Verdict {
     .map((line) => line.replaceAll(/[*_`#>]|^\s*[-+]\s/g, "").trim())
     .find((line) => line !== "");
   const line = oneLine(first, MAX_LINE);
-  return { needsAnswer: true, replies: [], ...(line !== undefined && { line }) };
+  return { needsAnswer: true, unsure: true, replies: [], ...(line !== undefined && { line }) };
+}
+
+/** Has one run judged at a time, the newest: a run that starts to be judged ends the judging of the one before. */
+export class Judging {
+  #current: { askedAt: number; ended: AbortController } | undefined;
+
+  /** False when this run is being judged already. */
+  start(askedAt: number, work: (signal: AbortSignal) => Promise<void>, done: () => void): boolean {
+    if (this.#current?.askedAt === askedAt) {
+      return false;
+    }
+    this.#current?.ended.abort();
+    const mine = { askedAt, ended: new AbortController() };
+    this.#current = mine;
+    void work(mine.ended.signal)
+      .catch(() => {})
+      .finally(() => {
+        if (this.#current === mine) {
+          this.#current = undefined;
+          done();
+        }
+      });
+    return true;
+  }
+}
+
+// agent-default (not a user rule): 2026-12-26 — time for a page that shows the agent to say so before Slack is told.
+const TELL_AFTER_MS = 15_000;
+// agent-default (not a user rule): 2026-12-26 — waits between tries double from the first to the last.
+const TELL_AGAIN_MS = { first: 60_000, last: 60 * 60_000 };
+
+/** When to tell the owner about a run judged `now`; undefined for one that need not reach them. */
+export function tellAt(
+  run: Pick<Outcome, "owed" | "needsAnswer" | "unsure"> & { failed: boolean; isChild: boolean },
+  now: number,
+): number | undefined {
+  const asks = run.needsAnswer && run.unsure !== true;
+  return run.owed && !run.isChild && (asks || run.failed) ? now + TELL_AFTER_MS : undefined;
+}
+
+/** `outcome` after it was told, or after a try that failed. */
+export function afterTelling(outcome: Outcome, delivered: boolean, now: number): Outcome {
+  const { tellAt: _, tellTries = 0, ...rest } = outcome;
+  if (delivered) {
+    return rest;
+  }
+  const wait = Math.min(TELL_AGAIN_MS.first * 2 ** tellTries, TELL_AGAIN_MS.last);
+  return { ...rest, tellAt: now + wait, tellTries: tellTries + 1 };
 }
 
 export async function judge(
-  complete: (context: Context) => Promise<AssistantMessage>,
+  complete: ((context: Context) => Promise<AssistantMessage>) | undefined,
   { task, asked, answer }: { task: string; asked: string; answer: string },
 ): Promise<Verdict> {
   if (answer === "") {
     return { needsAnswer: false, replies: [], line: "Finished without an answer" };
+  }
+  if (complete === undefined) {
+    return unsureVerdict(answer);
   }
   try {
     const verdict = parseVerdict(textOf(await complete(judgeContext(task, asked, answer))));
@@ -200,8 +298,13 @@ const MAX_TOLD = 2500; // agent-default (not a user rule): 2026-12-26
 /** Why a run failed, without the JSON a model's provider wraps it in. */
 export function failureLine(text: string): string {
   const said = /"message"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(text)?.[1];
-  const inner: unknown = said === undefined ? text : JSON.parse(said);
-  return oneLine(inner, MAX_LINE) ?? text;
+  let inner: unknown = text;
+  try {
+    inner = said === undefined ? text : JSON.parse(said);
+  } catch {
+    // It only looked like JSON.
+  }
+  return oneLine(inner, MAX_LINE) ?? "for an unknown reason";
 }
 
 /** The message to the owner about a run that waits for them. */

@@ -44,10 +44,15 @@ import {
   automaticName,
   failureLine,
   judge,
-  JUDGE_MODEL,
+  afterTelling,
+  JUDGE_MAX_TOKENS,
+  JUDGE_RETRIES,
+  judgeModelFor,
+  Judging,
   MAX_JUDGED,
   outcomeAlert,
   stepOf,
+  tellAt,
   textOf as answerText,
 } from "./outcome";
 import type { Asked, Outcome } from "./outcome";
@@ -130,8 +135,6 @@ const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
 const REPLY_RETRY_MS = 5000;
 // agent-default (not a user rule): 2026-12-26 — how long judging a run may take before the next look starts it again.
 const JUDGE_MS = 60_000;
-// agent-default (not a user rule): 2026-12-26 — time for a page that shows the agent to say so before Slack is told.
-const TELL_AFTER_MS = 15_000;
 // agent-default (not a user rule): 2026-12-26 — a run's answer is among its last entries; tool results follow none.
 const LAST_ENTRIES = 10;
 // agent-default (not a user rule): 2026-12-22 — how often a working Pi session proves it still works; eviction takes over a minute.
@@ -160,6 +163,10 @@ export const ChildResult = defineSignal({
     reason: opt(str()),
   }),
 });
+
+type Spent = { input: number; output: number; cost: number };
+
+const NOTHING_SPENT: Spent = { input: 0, output: 0, cost: 0 };
 
 export type ModelRef = { provider: string; modelId: string };
 
@@ -295,7 +302,7 @@ export class Agent extends DurableObject<Env> {
   #piSession: SessionConnection | undefined;
   #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
-  #judging: number | undefined;
+  readonly #judging = new Judging();
   #runnerTarget: RunnerTarget | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -2048,7 +2055,7 @@ export class Agent extends DurableObject<Env> {
     const pi = await this.harness.pi();
     const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
     const usage = await pi.usage(BACKGROUND_CONTEXT);
-    const totals = sumUsage(usage.models);
+    const totals = this.#spent(usage.models);
     const result: AgentStatus = {
       id: this.#selfId(),
       target: record?.target ?? "sandbox",
@@ -2206,7 +2213,7 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** The answer to the last message, and when the conversation last grew. */
-  async #lastSaid(): Promise<{ answer: string; at: number | undefined }> {
+  async #lastSaid(): Promise<{ answer: string; at: number | undefined; through: number }> {
     const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
     const messages = items.flatMap((entry) => (entry.model ?? []).toReversed());
     const asked = messages.findIndex((message) => message.role === "user");
@@ -2216,41 +2223,46 @@ export class Agent extends DurableObject<Env> {
     return {
       answer: answers.find((text) => text !== "") ?? "",
       at: messages.find((message) => "timestamp" in message)?.timestamp,
+      through: Number(items[0]?.id ?? 0),
     };
   }
 
   /** Decides once what an ended run came to, unless the agent is at work again by then. */
-  async #judgeRun(asked: Asked): Promise<void> {
+  async #judgeRun(asked: Asked, signal: AbortSignal): Promise<void> {
     const { kv } = this.ctx.storage;
     const record = await this.ctx.storage.get<AgentRecord>("record");
-    const model = this.#models.getModel(JUDGE_MODEL.provider, JUDGE_MODEL.id);
     if (record === undefined) {
       return;
     }
     const endedAt = Date.now();
-    const { answer } = await this.#lastSaid();
+    const { answer, through } = await this.#lastSaid();
+    const chosen = parseModel(record.model);
+    const small = judgeModelFor({ provider: chosen.provider, id: chosen.modelId });
+    const model = small === undefined ? undefined : this.#models.getModel(small.provider, small.id);
     const { title, ...verdict } = await judge(
-      async (context) => {
-        if (model === undefined) {
-          throw new Error(`No model ${JUDGE_MODEL.id}`);
-        }
-        return this.#models.completeSimple(model, context, {
-          maxRetries: 2,
-          signal: AbortSignal.timeout(JUDGE_MS),
-        });
-      },
+      model === undefined
+        ? undefined
+        : async (context) => {
+            const message = await this.#models.completeSimple(model, context, {
+              maxTokens: JUDGE_MAX_TOKENS,
+              maxRetries: JUDGE_RETRIES,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(JUDGE_MS)]),
+            });
+            const { input, output, cost } = message.usage;
+            const spent = kv.get<Spent>("judgeSpent") ?? NOTHING_SPENT;
+            kv.put<Spent>("judgeSpent", {
+              input: spent.input + input,
+              output: spent.output + output,
+              cost: spent.cost + cost.total,
+            });
+            return message;
+          },
       { task: record.task, asked: asked.text, answer },
     );
     if ((await this.#state()).busy || kv.get<Asked>("asked")?.at !== asked.at) {
       return;
     }
-    kv.put<Outcome>("outcome", {
-      ...verdict,
-      at: endedAt,
-      askedAt: asked.at,
-      owed: asked.owed,
-    });
-    kv.delete("asked");
+    this.#keepOutcome({ ...verdict, at: endedAt, through }, asked, record, false);
     const named = await this.ctx.storage.get<AgentRecord>("record");
     if (title !== undefined && named !== undefined && named.name === automaticName(named.task)) {
       await this.rename(title);
@@ -2258,33 +2270,41 @@ export class Agent extends DurableObject<Env> {
     await this.#report(record);
   }
 
-  /** In how many milliseconds to look again at a run that ended, if it is not dealt with yet. */
-  #settleRun(end: "answered" | "failed" | "aborted"): number | undefined {
+  #keepOutcome(
+    outcome: Omit<Outcome, "owed" | "askedAt">,
+    asked: Asked,
+    record: AgentRecord,
+    failed: boolean,
+  ): void {
     const { kv } = this.ctx.storage;
+    const run = { ...outcome, owed: asked.owed, askedAt: asked.at };
+    const at = tellAt({ ...run, failed, isChild: record.parentId !== undefined }, Date.now());
+    kv.put<Outcome>("outcome", at === undefined ? run : { ...run, tellAt: at });
+    kv.delete("asked");
+  }
+
+  /** In how many milliseconds to look again at a run that ended, if it is not dealt with yet. */
+  async #settleRun(
+    record: AgentRecord,
+    end: "answered" | "failed" | "aborted",
+  ): Promise<number | undefined> {
+    const { kv } = this.ctx.storage;
+    const { through } = await this.#lastSaid();
     const asked = kv.get<Asked>("asked");
     if (asked === undefined) {
       return undefined;
     }
     if (end === "answered") {
-      if (this.#judging !== asked.at) {
-        this.#judging = asked.at;
-        this.ctx.waitUntil(
-          this.#judgeRun(asked).finally(() => {
-            this.#judging = undefined;
-            this.sync.trigger();
-          }),
-        );
-      }
+      this.#judging.start(
+        asked.at,
+        (signal) => this.#judgeRun(asked, signal),
+        () => this.sync.trigger(),
+      );
       return JUDGE_MS;
     }
     if (end === "failed") {
-      kv.put<Outcome>("outcome", {
-        at: Date.now(),
-        askedAt: asked.at,
-        owed: asked.owed,
-        needsAnswer: false,
-        replies: [],
-      });
+      const outcome = { at: Date.now(), through, needsAnswer: false, replies: [] };
+      this.#keepOutcome(outcome, asked, record, true);
     }
     kv.delete("asked");
     return undefined;
@@ -2294,38 +2314,28 @@ export class Agent extends DurableObject<Env> {
   async #tellOwner(record: AgentRecord, failure: string | undefined): Promise<number | undefined> {
     const { kv } = this.ctx.storage;
     const outcome = kv.get<Outcome>("outcome");
-    if (
-      outcome === undefined ||
-      !outcome.owed ||
-      record.parentId !== undefined ||
-      (failure === undefined && !outcome.needsAnswer) ||
-      kv.get<number>("toldAbout") === outcome.at
-    ) {
+    if (outcome?.tellAt === undefined) {
       return undefined;
     }
-    const wait = outcome.at + TELL_AFTER_MS - Date.now();
-    if (wait > 0) {
-      return wait;
+    if (outcome.tellAt > Date.now()) {
+      return outcome.tellAt - Date.now();
     }
     const { answer } = await this.#lastSaid();
     const text =
       failure === undefined
         ? outcomeAlert(outcome.line, answer)
         : outcomeAlert("It stopped before it was done", failure);
-    if (!this.#toldElsewhere(outcome.askedAt)) {
-      try {
-        await this.#controlFor(record.owner).alertUnlessSeen(
-          record.owner,
-          record.id,
-          outcome.at,
-          text,
-        );
-      } catch {
-        return REPLY_RETRY_MS;
-      }
+    const isDone =
+      this.#toldElsewhere(outcome.askedAt) ||
+      (await this.#controlFor(record.owner)
+        .alertUnlessSeen(record.owner, record.id, outcome.at, text)
+        .catch(() => false));
+    if (kv.get<Outcome>("outcome")?.at !== outcome.at) {
+      return undefined;
     }
-    kv.put("toldAbout", outcome.at);
-    return undefined;
+    const next = afterTelling(outcome, isDone, Date.now());
+    kv.put<Outcome>("outcome", next);
+    return next.tellAt === undefined ? undefined : next.tellAt - Date.now();
   }
 
   /** Whether a Slack thread got this run's answer, or the agent itself alerted its owner. */
@@ -2337,6 +2347,17 @@ export class Agent extends DurableObject<Env> {
       )
       .toArray();
     return answered.length > 0 || (this.ctx.storage.kv.get<number>("alertedAt") ?? 0) >= askedAt;
+  }
+
+  /** What the agent cost, with what judging its runs did. */
+  #spent(models: Parameters<typeof sumUsage>[0]): Spent {
+    const own = sumUsage(models);
+    const judged = this.ctx.storage.kv.get<Spent>("judgeSpent") ?? NOTHING_SPENT;
+    return {
+      input: own.input + judged.input,
+      output: own.output + judged.output,
+      cost: own.cost + judged.cost,
+    };
   }
 
   /** How the agent is now, for itself and for the list. */
@@ -2353,7 +2374,7 @@ export class Agent extends DurableObject<Env> {
       stopped,
       failure,
       aborted: ending?.reason === "aborted",
-      usage: sumUsage(models),
+      usage: this.#spent(models),
     };
   }
 
@@ -2382,6 +2403,7 @@ export class Agent extends DurableObject<Env> {
       }
       if (outcome.owed) {
         report.saidAt = outcome.at;
+        report.saidThrough = outcome.through;
         report.needsAnswer = outcome.needsAnswer;
       }
     }
@@ -2406,7 +2428,7 @@ export class Agent extends DurableObject<Env> {
     const pendingOps = new Set((await this.harness.pending()).map((op) => op.operationId));
     const ended = !busy && pendingOps.size === 0;
     const how = failure !== undefined ? "failed" : stopped || aborted ? "aborted" : "answered";
-    const settled = ended ? this.#settleRun(how) : undefined;
+    const settled = ended ? await this.#settleRun(record, how) : undefined;
     if (failure !== undefined) {
       this.#logOutOfMemory(failure);
     }
@@ -2520,7 +2542,7 @@ function startingAfter<Tool extends ToolRegistration>(
 
 function sumUsage(
   models: Record<string, { input: number; output: number; cost: { total: number } }>,
-): { input: number; output: number; cost: number } {
+): Spent {
   return Object.values(models).reduce(
     (sum, u) => ({
       input: sum.input + u.input,
