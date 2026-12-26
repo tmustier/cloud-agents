@@ -400,7 +400,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
       );
       await Promise.all([
         waitUntilStatus(`${workerUrl}/agents`, 404),
-        ...keys.map((key) => deleteWorkspace(key, cfToken)),
+        // A sandbox's Cloudflare login may not delete objects; the test bucket's expire after a day.
+        ...(isInSandbox ? [] : keys).map((key) => deleteWorkspace(key, cfToken)),
       ]);
     }
   }
