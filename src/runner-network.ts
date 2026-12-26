@@ -6,7 +6,7 @@ export class RunnerNetwork {
     string,
     {
       stream: NetworkStream;
-      respond: (response: Response) => void;
+      respond?: (response: Response) => void;
       stop: (status?: number) => void;
     }
   >();
@@ -80,7 +80,8 @@ export class RunnerNetwork {
       const { status, headers } = message;
       try {
         const body = [204, 205, 304].includes(status) ? null : request.stream.body;
-        request.respond(new Response(body, { status, headers, encodeBody: "manual" }));
+        request.respond?.(new Response(body, { status, headers, encodeBody: "manual" }));
+        request.respond = undefined;
       } catch {
         request.stop();
       }
@@ -92,9 +93,14 @@ export class RunnerNetwork {
     if (request === undefined) {
       return;
     }
+    if (request.respond) {
+      request.stop();
+      return;
+    }
     try {
       request.stream.receive(bytes);
       if (bytes.length === 0) {
+        request.stream.stopSending();
         this.#requests.delete(id);
       }
     } catch {

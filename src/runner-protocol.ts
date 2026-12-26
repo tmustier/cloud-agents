@@ -18,7 +18,7 @@ export type NetworkMessage =
   | NetworkResponse
   | { type: "credit" | "cancel" | "denied" | "failed"; id: string };
 
-function fields(value: unknown): value is Fields {
+function fields(value: JsonObject[string] | undefined): value is Fields {
   return (
     Array.isArray(value) &&
     value.every(
@@ -30,10 +30,7 @@ function fields(value: unknown): value is Fields {
   );
 }
 
-function networkMessage(value: unknown): NetworkMessage | undefined {
-  if (!isPlainObject(value)) {
-    return undefined;
-  }
+function networkMessage(value: JsonObject): NetworkMessage | undefined {
   const { type, id, url, method, headers, status } = value;
   if (typeof id !== "string" || !id.startsWith("net:")) {
     return undefined;

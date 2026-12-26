@@ -30,7 +30,7 @@ export class NetworkStream {
             this.send({ type: "credit", id });
           }
         },
-        cancel,
+        cancel: () => cancel(),
       },
       { highWaterMark: 1 },
     );
@@ -84,9 +84,13 @@ export class NetworkStream {
     }
   }
 
-  close(): void {
+  stopSending(): void {
     this.#closed = true;
     this.#wake?.();
+  }
+
+  close(): void {
+    this.stopSending();
     this.#incoming?.error(new Error("Network disconnected"));
   }
 }

@@ -101,6 +101,54 @@ describe("runner HTTP relay", () => {
       expect(response.status).toBe(403);
     }
   });
+  it("returns redirects to the sandbox, preserves separate cookies and propagates cancellation", async () => {
+    const relay = new RunnerNetwork();
+    let canceled = false;
+    const transport = socket((data) => {
+      if (typeof data !== "string") {
+        return;
+      }
+      const message = parseRunnerControlMessage(data);
+      if (message?.type === "cancel") {
+        canceled = true;
+      }
+      if (message?.type === "request") {
+        relay.control({
+          type: "response",
+          id: message.id,
+          status: 302,
+          headers: [
+            ["location", "http://192.168.0.1/"],
+            ["set-cookie", "a=one"],
+            ["set-cookie", "b=two"],
+          ],
+        });
+      }
+    });
+    const response = await relay.fetch(transport, new Request("https://example.com/"));
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("http://192.168.0.1/");
+    expect(response.headers.getSetCookie()).toEqual(["a=one", "b=two"]);
+    await response.body?.cancel("navigated away");
+    expect(canceled).toBe(true);
+  });
+  it("fails pending requests if a sharing runner disconnects or sends a body before headers", async () => {
+    const relay = new RunnerNetwork();
+    const request = new Request("https://example.com");
+    const pending = relay.fetch(
+      socket(() => {}),
+      request,
+    );
+    relay.disconnect();
+    expect((await pending).status).toBe(502);
+    const broken = socket((data) => {
+      const message = typeof data === "string" ? parseRunnerControlMessage(data) : undefined;
+      if (message?.type === "request") {
+        relay.data(message.id, new Uint8Array());
+      }
+    });
+    expect((await relay.fetch(broken, request)).status).toBe(502);
+  });
   it("streams beyond the credit window, including a slow reader", async () => {
     const receiving = new NetworkStream(
       socket(() => sending.credit()),
