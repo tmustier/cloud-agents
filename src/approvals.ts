@@ -29,6 +29,13 @@ export type ApprovalAsk = {
   until: number;
 };
 
+export type ApprovalRecord = ApprovalAsk & {
+  agentId: string;
+  createdAt: number;
+  decision?: ApprovalDecision;
+  deliveredAt?: number;
+};
+
 /**
  * Parks gated tool calls until the owner approves or refuses those exact arguments, or the wait expires.
  */
@@ -90,4 +97,56 @@ async function digest(name: string, argumentsJson: string): Promise<string> {
   const bytes = new TextEncoder().encode(`${name}\n${argumentsJson}`);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** The call that asked. Calls with the same tool and arguments share a key, so a key alone may not say which. */
+export type AskingCall = { agentId: string; taskId: string };
+
+/** Which call a decision is about, if it says so. `isNeeded` refuses one that does not. */
+export function readAskingCall(
+  body: JsonObject,
+  isNeeded: boolean,
+): AskingCall | Error | undefined {
+  const { agentId, taskId } = body;
+  if (agentId === undefined && taskId === undefined && !isNeeded) {
+    return undefined;
+  }
+  return typeof agentId === "string" &&
+    agentId !== "" &&
+    typeof taskId === "string" &&
+    taskId !== ""
+    ? { agentId, taskId }
+    : new Error("agentId and taskId must both say which call this is about");
+}
+
+/** The approval a decision is about: one that waits, or one decided the same way whose agent was not told yet. */
+export function approvalToDecide(
+  { pending, recent }: Record<"pending" | "recent", ReadonlyArray<ApprovalRecord>>,
+  { prefix, allow, of }: { prefix: string; allow: boolean; of: AskingCall | undefined },
+  now: number,
+): ApprovalRecord {
+  const isMeant = (one: ApprovalRecord) =>
+    one.key.startsWith(prefix) &&
+    (of === undefined || (one.agentId === of.agentId && one.taskId === of.taskId));
+  const waiting = pending.filter(isMeant);
+  if (waiting.length > 1) {
+    throw new Error(`${prefix} matches ${waiting.length} approvals`);
+  }
+  const untold = recent.filter(
+    (one) =>
+      isMeant(one) &&
+      one.decision !== undefined &&
+      one.deliveredAt === undefined &&
+      one.until > now,
+  );
+  const found = waiting[0] ?? (untold.length === 1 ? untold[0] : undefined);
+  if (found === undefined) {
+    throw new Error(`No pending approval ${prefix}`);
+  }
+  if (found.decision !== undefined && found.decision.allow !== allow) {
+    throw new Error(
+      `Approval ${prefix} was already ${found.decision.allow ? "approved" : "refused"}`,
+    );
+  }
+  return found;
 }

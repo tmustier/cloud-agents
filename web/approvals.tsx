@@ -1,6 +1,6 @@
 import { Button } from "@earendil-works/elanor-react";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { moment } from "../clients/pi-roam/schedule-label.ts";
 import { AgentLink } from "./agent-link.tsx";
@@ -23,35 +23,33 @@ export function useApprovals(agents: ReadonlyArray<AgentRow> | undefined): Appro
   const [waiting, setWaiting] = useState<ReadonlyArray<Approval>>([]);
   const [problem, setProblem] = useState<Problem>();
   const [decided, setDecided] = useState<ReadonlySet<string>>(new Set());
-  const isAsked = agents?.some((agent) => agent.pendingApprovals > 0) === true;
+  const isReading = useRef(false);
+  const asking = new Set(agents?.flatMap((one) => (one.pendingApprovals > 0 ? [one.id] : [])));
+  const isAsked = asking.size > 0;
   useEffect(() => {
-    if (!isAsked) {
-      return undefined;
+    if (!isAsked || isReading.current) {
+      return;
     }
-    let left = false;
+    isReading.current = true;
     void (async () => {
       try {
-        const found = await api.approvals();
-        if (!left) {
-          setWaiting(found);
-          setProblem(undefined);
-        }
+        setWaiting(await api.approvals());
+        setProblem(undefined);
       } catch (error) {
-        if (!left) {
-          setProblem(problemOf(error));
-        }
+        setProblem(problemOf(error));
+      } finally {
+        isReading.current = false;
       }
     })();
-    return () => {
-      left = true;
-    };
   }, [agents, isAsked]);
   const decide = useCallback(async (approval: Approval, allow: boolean) => {
     await api.decide(approval, allow);
     setDecided((before) => new Set([...before, callOf(approval)]));
   }, []);
   return {
-    waiting: isAsked ? waiting.filter((approval) => !decided.has(callOf(approval))) : [],
+    waiting: waiting.filter(
+      (approval) => asking.has(approval.agentId) && !decided.has(callOf(approval)),
+    ),
     problem: isAsked ? problem : undefined,
     decide,
   };

@@ -41,6 +41,7 @@ import type { LifecycleJobOutcome } from "agents/lifecycle";
 import { objectName } from "./object-name.ts";
 import { Approval, approvalExtension } from "./approvals";
 import { contentTypeOf } from "./content-type";
+import { pictureAnswer } from "./downloads";
 import {
   automaticName,
   failureLine,
@@ -120,7 +121,6 @@ import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-vie
 import type { TimelineEntry, TimelineEvent, TimelinePage } from "./timeline";
 import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
-import { FOREVER } from "./web";
 import { formatAgentTarget, parseAgentTarget } from "./runner-protocol";
 import type { AgentTarget } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
@@ -2166,9 +2166,11 @@ export class Agent extends DurableObject<Env> {
     const image = entry === undefined ? undefined : imagesOf(entry)[index];
     return image === undefined
       ? Response.json({ error: "no such image" }, { status: 404 })
-      : new Response(imageBytes(image, new SqlImageStore(this.ctx.storage)), {
-          headers: { "content-type": image.mimeType, "cache-control": FOREVER },
-        });
+      : pictureAnswer(
+          imageBytes(image, new SqlImageStore(this.ctx.storage)),
+          image.mimeType,
+          `${id}-${index}`,
+        );
   }
 
   async #entry(id: number): Promise<EntryRecord | undefined> {

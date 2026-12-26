@@ -277,3 +277,16 @@ it("links a message to the agent that sent it", () => {
 	assert.ok(row?.kind === "message");
 	assert.deepEqual([row.agent, row.from, row.text], ["b-1", "Boss", "help"]);
 });
+
+it("takes an address only from news on GitHub, and only a real one", () => {
+	const shown = (source: string, text: string) => {
+		const [row] = rowsOf([{ ...said(1, "user", text), source, author: source }], IDLE);
+		return row?.kind === "event" ? [row.url, row.title] : undefined;
+	};
+	for (const text of ["https://[invalid: Look again", "https://example.com/a: Look again"]) {
+		assert.deepEqual(shown("schedule", text), [undefined, text]);
+		assert.deepEqual(shown("webhook", text), [undefined, text]);
+	}
+	const broken = "https://github.com/a/b/%zz\\[: Look again";
+	assert.doesNotThrow(() => shown("webhook", broken));
+});

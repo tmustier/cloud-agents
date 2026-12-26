@@ -1,0 +1,75 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { describe, expect, it } from "vite-plus/test";
+import { approvalToDecide, readAskingCall } from "../src/approvals";
+import type { ApprovalRecord } from "../src/approvals";
+
+const KEY = "ab".repeat(32);
+
+function asked(agentId: string, more: Partial<ApprovalRecord> = {}): ApprovalRecord {
+  return {
+    owner: "ada",
+    requester: "ada",
+    agentId,
+    taskId: "1",
+    key: KEY,
+    tool: "send",
+    argumentsJson: "{}",
+    until: 100,
+    createdAt: 1,
+    ...more,
+  };
+}
+
+function decide(rows: Array<ApprovalRecord>, of?: { agentId: string; taskId: string }) {
+  const pending = rows.filter((row) => row.decision === undefined && row.until > 10);
+  return approvalToDecide({ pending, recent: rows }, { prefix: KEY, allow: true, of }, 10).agentId;
+}
+
+describe("which call a decision is about", () => {
+  it("needs both parts or neither, and both from the page", () => {
+    const whole = { agentId: "a", taskId: "1" };
+    expect(readAskingCall({ allow: true, ...whole }, true)).toEqual(whole);
+    expect(readAskingCall({ allow: true }, false)).toBeUndefined();
+    expect(readAskingCall({ allow: true }, true)).toBeInstanceOf(Error);
+    const parts: Array<JsonObject> = [
+      { agentId: "a" },
+      { taskId: "1" },
+      { agentId: "a", taskId: 1 },
+      { agentId: null, taskId: null },
+      { agentId: "", taskId: "1" },
+    ];
+    for (const part of parts) {
+      expect(readAskingCall(part, false)).toBeInstanceOf(Error);
+      expect(readAskingCall(part, true)).toBeInstanceOf(Error);
+    }
+  });
+
+  it("tells calls with the same arguments apart", () => {
+    const rows = [asked("a"), asked("b"), asked("a", { taskId: "2" })];
+    expect(decide(rows, { agentId: "b", taskId: "1" })).toBe("b");
+    expect(() => decide(rows)).toThrow("matches 3 approvals");
+  });
+
+  it("never decides another call when the one it names is gone or was never there", () => {
+    for (const gone of [
+      asked("a", { decision: { allow: true, at: 5 }, deliveredAt: 6 }),
+      asked("a", { until: 5 }),
+    ]) {
+      expect(() => decide([gone, asked("b")], { agentId: "a", taskId: "1" })).toThrow(
+        "No pending approval",
+      );
+    }
+    expect(() => decide([asked("b")], { agentId: "b", taskId: "9" })).toThrow(
+      "No pending approval",
+    );
+    expect(decide([asked("b")])).toBe("b");
+  });
+
+  it("tells an agent again of a decision that did not reach it, but does not change it", () => {
+    const of = { agentId: "a", taskId: "1" };
+    expect(decide([asked("a", { decision: { allow: true, at: 5 } })], of)).toBe("a");
+    expect(() => decide([asked("a", { decision: { allow: false, at: 5 } })], of)).toThrow(
+      "already refused",
+    );
+  });
+});

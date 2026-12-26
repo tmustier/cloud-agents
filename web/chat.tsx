@@ -12,9 +12,10 @@ import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { Changes, useChanges } from "./changes.tsx";
 import { AgentsContext, ChatRow, Said } from "./chat-rows.tsx";
-import type { LineComment } from "./diff.tsx";
+import { lineWords } from "./line-comment.ts";
+import type { LineComment } from "./line-comment.ts";
 import { Desktop } from "./desktop.tsx";
-import { back, go, useAction, useOnScreen, useSeen, useTimeline } from "./hooks.ts";
+import { back, go, useAction, useOnScreen, useSeen, useTarget, useTimeline } from "./hooks.ts";
 import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
 import { Figures } from "./figures.tsx";
@@ -67,8 +68,8 @@ export function Chat({
 
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const [target] = useState(() => /^#m(\d+(?:-\d+)?)$/.exec(location.hash)?.[1]);
-  const sought = useRef(target);
+  const target = useTarget();
+  const reached = useRef<string>(undefined);
   const atEnd = useRef(target === undefined);
   const onScreen = useOnScreen(scroller);
   const showsAnswer =
@@ -94,23 +95,28 @@ export function Chat({
   useLayoutEffect(toEnd, [toEnd, rows]);
   const { run } = action;
   useEffect(() => {
-    if (sought.current === undefined || known === undefined || live === undefined) {
+    if (target === undefined || target === reached.current) {
+      reached.current = target;
       return;
     }
+    if (known === undefined || live === undefined) {
+      return;
+    }
+    atEnd.current = false;
     const { earlier: through } = known;
-    const element = document.querySelector(`#m${CSS.escape(sought.current)}`);
-    if (element === null && through !== undefined && through >= Number.parseInt(sought.current)) {
+    const element = document.querySelector(`#m${CSS.escape(target)}`);
+    if (element === null && through !== undefined && through >= Number.parseInt(target)) {
       void run(() => earlier(through));
       return;
     }
-    sought.current = undefined;
+    reached.current = target;
     if (element === null) {
       atEnd.current = true;
       toEnd();
     } else {
       element.scrollIntoView({ block: "center" });
     }
-  }, [known, live, earlier, run, toEnd]);
+  }, [target, known, live, earlier, run, toEnd]);
   useEffect(() => {
     const resized = new ResizeObserver(toEnd);
     for (const element of [scroller.current, content.current]) {
@@ -181,15 +187,14 @@ export function Chat({
     composer.current?.focus();
   }, []);
 
-  const comment = useCallback((path: string, { row, text }: LineComment) => {
-    const isGone = row.kind === "remove";
-    const line = isGone ? row.old : row.new;
+  const comment = useCallback((path: string, { row, text, isStale }: LineComment) => {
+    const line = row.kind === "remove" ? row.old : row.new;
     composer.current?.insert(
       {
         kind: "comment",
         id: `comment:${crypto.randomUUID()}`,
         label: `${path.split("/").at(-1)}:${line} ${text}`.slice(0, 80),
-        on: `\`${path}\` line ${line}${isGone ? " before the change" : ""}`,
+        on: lineWords(path, { row, isStale }),
         code: row.text,
         text,
       },

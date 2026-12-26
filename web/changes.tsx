@@ -3,9 +3,9 @@ import type { AgentChanges, ChangedFile } from "../src/changes.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
 import { Diff } from "./diff.tsx";
-import type { LineComment } from "./diff.tsx";
 import { back, useAction } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
+import type { LineComment } from "./line-comment.ts";
 import { Notice } from "./notice.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — a longer diff starts closed.

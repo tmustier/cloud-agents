@@ -9,6 +9,8 @@ import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
+import { readAskingCall } from "./approvals";
+import { fileAnswer, ifChanged } from "./downloads";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
@@ -30,7 +32,7 @@ import {
   slackRespondToInteraction,
   verifySlackSignature,
 } from "./slack";
-import { FOREVER, webRefusal, webRequest, assetAnswer } from "./web";
+import { webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 
 export { Agent } from "./agent";
@@ -314,11 +316,11 @@ async function answerApi(
         }
         const reason =
           typeof body["reason"] === "string" && body["reason"] !== "" ? body["reason"] : undefined;
-        const { agentId, taskId } = body;
-        const of =
-          typeof agentId === "string" && typeof taskId === "string"
-            ? { agentId, taskId }
-            : undefined;
+        const isPage = webRequest(new URL(request.url)) !== undefined;
+        const of = readAskingCall(body, isPage);
+        if (of instanceof Error) {
+          return json({ error: of.message }, 400);
+        }
         const approval = await control.decide(keyPrefix, body["allow"], reason, of);
         const delivered = await exports.Agent.getByName(approval.agentId).decide(
           approval.taskId,
@@ -358,12 +360,7 @@ async function answerApi(
         if (object === null) {
           return json({ error: "file missing from storage" }, 404);
         }
-        const headers = new Headers({
-          "content-type": meta.contentType,
-          "cache-control": FOREVER,
-          "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(meta.name).replaceAll("'", "%27")}`,
-        });
-        return new Response(object.body, { status: 200, headers });
+        return await ifChanged(request, fileAnswer(object.body, meta));
       }
       if (request.method === "DELETE" && parts.length === 2 && fileId !== undefined) {
         const removed = await control.deleteFile(owner, fileId);
@@ -622,7 +619,7 @@ async function answerApi(
           return json(await agent.timelinePage(Number(raw)));
         }
         if (parts[4] === "images" && /^\d+$/.test(parts[5] ?? "")) {
-          return await agent.entryImage(Number(raw), Number(parts[5]));
+          return await ifChanged(request, await agent.entryImage(Number(raw), Number(parts[5])));
         }
         const entry = await agent.timelineEntry(Number(raw));
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);

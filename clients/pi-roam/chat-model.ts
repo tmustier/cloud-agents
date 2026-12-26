@@ -167,7 +167,7 @@ export function rowsOf(
 				continue;
 			}
 			if (entry.source === "webhook" || entry.source === "schedule") {
-				const news = newsOf(text);
+				const news = newsOf(text, entry.source);
 				rows.push({ kind: "event", key: `${entry.id}`, from: entry.author ?? entry.source, ...news, at: entry.at });
 				continue;
 			}
@@ -386,9 +386,12 @@ function reportOf(text: string) {
 
 const isReport = (text: string): boolean => reportOf(text) !== undefined;
 
-/** News as its first line and the rest, from the Worker's `watchMessage` or a schedule's `wakeText`. */
-function newsOf(text: string) {
-	const [, url, about = text] = /^(https:\/\/\S+): ([\s\S]*)$/.exec(text) ?? [];
+/** News as its first line and the rest. Only the Worker's `watchMessage` starts with the address it is about. */
+function newsOf(text: string, source: string) {
+	const [, address = "", rest = text] = /^(https:\/\/github\.com\/\S+): ([\s\S]*)$/.exec(text) ?? [];
+	const isAbout = source === "webhook" && URL.canParse(address);
+	const url = isAbout ? address : undefined;
+	const about = isAbout ? rest : text;
 	const end = about.indexOf("\n");
 	return end === -1
 		? { url, title: about, more: "" }

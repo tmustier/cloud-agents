@@ -127,7 +127,7 @@ export const ChatRow = memo(function ChatRow({
       return <MadeRow agent={agent} made={row} />;
     case "turn":
       return (
-        <Fold title={workedFor(row)} startOpen={row.rows.some(({ key }) => key === target)}>
+        <Fold title={workedFor(row)} askedOpen={row.rows.some(({ key }) => key === target)}>
           <div className="turn">
             {row.rows.length === 1 && row.rows[0]?.kind === "steps"
               ? row.rows[0].steps.map((step) => (
@@ -407,15 +407,20 @@ function Answer({ text, writing }: { text: string; writing: boolean }) {
 function Fold({
   title,
   note,
-  startOpen = false,
+  askedOpen = false,
   children,
 }: {
   title: ReactNode;
   note?: ReactNode;
-  startOpen?: boolean;
+  askedOpen?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(startOpen);
+  const [open, setOpen] = useState(askedOpen);
+  const [wasAsked, setWasAsked] = useState(askedOpen);
+  if (wasAsked !== askedOpen) {
+    setWasAsked(askedOpen);
+    setOpen(open || askedOpen);
+  }
   return (
     <details
       className="fold"

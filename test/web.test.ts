@@ -2,7 +2,9 @@ import { parse } from "@earendil-works/elanor-markdown/core";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { describe, expect, it } from "vite-plus/test";
 import { accessEmail, accessSettings } from "../src/access.ts";
+import { parsePatch } from "../clients/pi-roam/patch-model.ts";
 import { toSend } from "../web/draft.ts";
+import { lineWords, placeOf } from "../web/line-comment.ts";
 import { assetAnswer, webRefusal, webRequest } from "../src/web.ts";
 
 const SETTINGS = {
@@ -197,6 +199,27 @@ it("sends a comment on a changed line with the line it is about", () => {
     files: [],
     text: "On `web/a.ts` line 12:\n> const a = 1;\n\nRename it.\n\nThen push.\n\nOn `b.ts` line 3:\n> const a = 1;\n\nRename it.",
   });
+});
+
+it("keeps a comment on its line when the patch changes, or says that the line moved on", () => {
+  const before = parsePatch("@@ -1,2 +1,3 @@\n a {\n+  one();\n }").rows;
+  const line = before.find((row) => row.text === "  one();");
+  if (line === undefined) {
+    throw new Error("no such line");
+  }
+  expect(placeOf(before, line)).toBe(2);
+  const after = parsePatch("@@ -1,2 +1,4 @@\n a {\n+  zero();\n+  one();\n }").rows;
+  const place = placeOf(after, line);
+  expect(place === undefined ? undefined : after[place]).toMatchObject({
+    text: "  one();",
+    new: 3,
+  });
+  for (const text of ["+  two();", "+  one();\n+  one();"]) {
+    expect(placeOf(parsePatch(`@@ -1,2 +1,4 @@\n a {\n${text}\n }`).rows, line)).toBeUndefined();
+  }
+  expect(lineWords("a.ts", { row: line, isStale: true })).toBe(
+    "`a.ts` line 2, which has changed since",
+  );
 });
 
 const page = () => new Response("<html>", { headers: { "content-type": "text/html" } });
