@@ -155,7 +155,7 @@ async function agent(
         return { output: [{ type: "text", text: answer }] };
       },
     });
-  const own = (name: string, parameters: object) =>
+  const own = (name: string, parameters: ReturnType<typeof obj>) =>
     defineTool({
       name,
       description: name,
