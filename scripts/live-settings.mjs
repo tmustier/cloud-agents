@@ -1,0 +1,36 @@
+// Prints, as shell exports, the settings the live Worker has and this shell lacks, so a build without an .env
+// releases with the settings already in use.
+const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
+const worker = process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
+const NAMES = {
+  OWNER: "CLOUD_AGENTS_OWNER",
+  TIME_ZONE: "CLOUD_AGENTS_TIME_ZONE",
+  ACCESS_TEAM_DOMAIN: "ACCESS_TEAM_DOMAIN",
+  ACCESS_AUD: "ACCESS_AUD",
+  ACCESS_EMAILS: "ACCESS_EMAILS",
+  SHARED_INSTRUCTIONS_URL: "SHARED_INSTRUCTIONS_URL",
+};
+
+async function read(path) {
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/${path}`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`Could not read ${path}: ${response.status}`);
+  }
+  return (await response.json()).result;
+}
+
+const settings = await read(`workers/scripts/${worker}/settings`);
+const found = settings.bindings.flatMap(({ type, name, text }) =>
+  type === "plain_text" && NAMES[name] !== undefined && text !== "" ? [[NAMES[name], text]] : [],
+);
+const [domain] = await read(`workers/domains?service=${worker}`);
+if (domain !== undefined) {
+  found.push(["CLOUD_AGENTS_DOMAIN", domain.hostname]);
+}
+for (const [name, value] of found) {
+  if (!process.env[name]) {
+    console.log(`export ${name}='${value.replaceAll("'", String.raw`'\''`)}'`);
+  }
+}

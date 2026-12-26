@@ -218,18 +218,26 @@ Copy `.env.example` to `.env` (untracked) and fill it in. `CLOUDFLARE_ACCOUNT_ID
 
 ## Deploy
 
-Docker must be running, because the sandbox image is built locally.
-
-With Colima on Apple silicon, start it with `--vz-rosetta`, because the image is amd64 and package installs crash under plain emulation. Also set `docker.features.containerd-snapshotter: false` in `~/.colima/default/colima.yaml`. The containerd image store does not retry a layer upload whose connection drops ([moby/moby#48214](https://github.com/moby/moby/issues/48214)), so one reset fails the whole deploy. The classic store retries each layer.
+Release by moving the `release` branch to a commit on `main`. Cloudflare Workers Builds then runs `npm run deploy` for that commit, with its own Cloudflare login and Docker, so the machine that releases needs neither:
 
 ```sh
-npm run deploy                                  # scripts/deploy.sh: copies the pi-env daemon into container/, then cf deploy
+gh api -X PATCH repos/<owner>/cloud-agents/git/refs/heads/release -f sha=<commit on main> -F force=false
+```
+
+The "Workers Builds: cloud-agents" check on that commit reports how it went, and its summary names the Worker version. To go back, move `release` to the earlier commit (`-F force=true`, on that branch only). A build has no `.env`: it releases with the settings the live Worker has (`scripts/live-settings.mjs`), and a deploy that would clear one of them refuses to run (`scripts/check-settings.mjs`). To change a setting, deploy once from a checkout whose `.env` has it.
+
+Each image is named after everything that goes into it (`scripts/images.mjs`). A release reuses an image that is already in Cloudflare's registry, which takes about a minute, and builds one only when its contents changed, which takes about six more. A sandbox is replaced only when its image changed, so a new Chrome release or pi-env daemon gives every agent a new machine at the next release.
+
+`npm run deploy` also works from a checkout, with Wrangler signed in. Docker must then be running if an image has to be built. With Colima on Apple silicon, start it with `--vz-rosetta`, because the image is amd64 and package installs crash under plain emulation. Also set `docker.features.containerd-snapshotter: false` in `~/.colima/default/colima.yaml`. The containerd image store does not retry a layer upload whose connection drops ([moby/moby#48214](https://github.com/moby/moby/issues/48214)), so one reset fails the whole deploy. The classic store retries each layer.
+
+```sh
+npm run deploy                                  # scripts/deploy.sh
 printf '%s' "$TOKEN" | npx wrangler secret put API_TOKEN --name cloud-agents
 ```
 
 To get an email when an agent runs out of memory, or when the Worker itself answers with an error or crashes, run `scripts/alerts.sh <email>...` once. It creates or updates two Cloudflare monitors on the Worker's logs, using `cf`'s sign-in. They repeat hourly while the trouble lasts, and need neither the Worker nor an agent to be working.
 
-Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and deployed with the Cloudflare CLI (`cf`). Set `CLOUD_AGENTS_WORKER` to deploy an isolated test copy without touching production. A production deploy refuses to run from a checkout that is missing commits from `origin/main`; set `ALLOW_OUTDATED_DEPLOY=1` to roll back on purpose. `cf` keeps its own sign-in; `scripts/deploy.sh` passes it Wrangler's sign-in instead, so both tools use the same account. The config pins the account ID, so a deploy elsewhere fails. Durable Objects are reached through typed `exports` from `cloudflare:workers`, not bindings.
+Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and deployed with the Cloudflare CLI (`cf`). Set `CLOUD_AGENTS_WORKER` to deploy an isolated test copy without touching production. From a checkout, a production deploy refuses to run if commits from `origin/main` are missing; set `ALLOW_OUTDATED_DEPLOY=1` to roll back on purpose. Workers Builds releases only commits that are on `main`. `cf` keeps its own sign-in; `scripts/deploy.sh` passes it Wrangler's sign-in instead, so both tools use the same account. The config pins the account ID, so a deploy elsewhere fails. Durable Objects are reached through typed `exports` from `cloudflare:workers`, not bindings.
 
 ### Releasing while agents work
 

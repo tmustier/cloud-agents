@@ -16,12 +16,16 @@ const domains =
     : [];
 const owner = process.env["CLOUD_AGENTS_OWNER"] || "owner";
 
+// scripts/deploy.sh names the images it built or found; without it the CLI builds them from the Dockerfiles.
+const sandboxImage = process.env["SANDBOX_IMAGE"];
+const jobsImage = process.env["JOBS_IMAGE"];
+
 // Durable Object-managed containers select instance size at runtime in src/sandbox.ts, not per application.
 const sandbox = defineContainer({
   name: `${workerName}-agent`,
   schedulingPolicy: "durable-object",
   images: {
-    sandbox: { dockerfile: "./container/Dockerfile" },
+    sandbox: sandboxImage ? { reference: sandboxImage } : { dockerfile: "./container/Dockerfile" },
   },
 });
 
@@ -29,7 +33,7 @@ const jobs = defineContainer({
   name: `${workerName}-jobs`,
   schedulingPolicy: "durable-object",
   images: {
-    jobs: { dockerfile: "./container-jobs/Dockerfile" },
+    jobs: jobsImage ? { reference: jobsImage } : { dockerfile: "./container-jobs/Dockerfile" },
   },
 });
 

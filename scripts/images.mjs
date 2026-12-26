@@ -1,0 +1,82 @@
+// Prints, as shell exports, the image each container runs. An image is named after everything that goes into it, so
+// a release whose images did not change reuses them: no build, and agents keep the machines they have. Test Workers
+// share them.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { join } from "node:path";
+
+const account = process.env["CLOUDFLARE_ACCOUNT_ID"];
+const IMAGES = [
+  { variable: "SANDBOX_IMAGE", name: "cloud-agents-sandbox", context: "container" },
+  { variable: "JOBS_IMAGE", name: "cloud-agents-jobs", context: "container-jobs" },
+];
+
+function fingerprint(context) {
+  const hash = createHash("sha256");
+  const add = (path) => {
+    const stat = lstatSync(join(context, path));
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(join(context, path)).toSorted()) {
+        add(join(path, name));
+      }
+      return;
+    }
+    const isRunnable = (stat.mode & 0o111) !== 0;
+    hash.update(`${path}\0${isRunnable ? "x" : "-"}\0`);
+    hash.update(
+      stat.isSymbolicLink() ? readlinkSync(join(context, path)) : readFileSync(join(context, path)),
+    );
+    hash.update("\0");
+  };
+  add("");
+  return hash.digest("hex").slice(0, 16);
+}
+
+function wrangler(args, stdio) {
+  return execFileSync("npx", ["wrangler", "containers", ...args], { encoding: "utf8", stdio });
+}
+
+const REGISTRY = "registry.cloudflare.com";
+const login = JSON.parse(
+  wrangler(
+    ["registries", "credentials", REGISTRY, "--pull", "--json"],
+    ["ignore", "pipe", "inherit"],
+  ),
+);
+
+/** The digest the registry holds for a tag, or undefined when it has none. Cloudflare runs only digest-pinned images. */
+async function digestOf(name, tag) {
+  const response = await fetch(`https://${REGISTRY}/v2/${account}/${name}/manifests/${tag}`, {
+    method: "HEAD",
+    headers: {
+      authorization: `Basic ${btoa(`${login.username}:${login.password}`)}`,
+      accept:
+        "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json",
+    },
+  });
+  if (response.status === 404) {
+    return undefined;
+  }
+  const digest = response.headers.get("docker-content-digest");
+  if (!response.ok || digest === null) {
+    throw new Error(`Could not look up ${name}:${tag}: ${response.status}`);
+  }
+  return digest;
+}
+
+for (const { variable, name, context } of IMAGES) {
+  const tag = fingerprint(context);
+  let digest = await digestOf(name, tag);
+  if (digest === undefined) {
+    console.error(`Building ${name}:${tag}`);
+    wrangler(["build", context, "--tag", `${name}:${tag}`, "--push"], ["ignore", 2, "inherit"]);
+    digest = await digestOf(name, tag);
+    if (digest === undefined) {
+      throw new Error(`${name}:${tag} was built but is not in the registry`);
+    }
+  } else {
+    console.error(`${name}:${tag} is already built`);
+  }
+  console.log(`export ${variable}='${REGISTRY}/${account}/${name}@${digest}'`);
+}

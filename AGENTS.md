@@ -33,3 +33,7 @@ npm run fmt         # formats code with oxfmt via Vite+
 ```
 
 Run `npm run check` and `npm test` after every change. Run `npm run test:e2e` before deploying changes to production.
+
+## Releasing
+
+Merge to `main`, then move the `release` branch to that commit; Cloudflare builds and deploys it. README "Deploy" has the command, how to check the result and how to go back. Agents hold no Cloudflare login and need none.
