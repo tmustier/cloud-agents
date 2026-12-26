@@ -1,5 +1,5 @@
 #!/bin/bash
-# Starts whatever of the desktop isn't running: the screen, Chrome and the gateway that shows it to a viewer.
+# Starts whatever of the desktop isn't running: the screen, Chrome, Cua Driver and the gateway that shows it to a viewer.
 # Prints the gateway's token. Usage: desktop [--route-on|--route-off]
 set -euo pipefail
 
@@ -7,7 +7,10 @@ STATE=/run/desktop
 LOGS=/var/log/desktop
 umask 077
 export HOME=${HOME:-/root} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/desktop/xdg} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 mkdir -p "$STATE" "$LOGS" "$XDG_RUNTIME_DIR"
+# Programs leave core dumps and other files in the folder they start in, which would otherwise be the agent's.
+cd "$LOGS"
 exec 9>"$STATE/lock"
 flock 9
 
@@ -58,7 +61,14 @@ if [[ ${1:-} == --route-on || ${1:-} == --route-off ]]; then
   fi
 fi
 
-if ! pgrep -x labwc >/dev/null; then
+# Programs find each other's accessibility, which Cua Driver reads, on the session bus.
+if ! pgrep -fx "dbus-daemon --session --nofork --address=$DBUS_SESSION_BUS_ADDRESS" >/dev/null; then
+  rm -f "$XDG_RUNTIME_DIR/bus"
+  run dbus dbus-daemon --session --nofork --address="$DBUS_SESSION_BUS_ADDRESS"
+  started test -S "$XDG_RUNTIME_DIR/bus"
+fi
+
+if ! pgrep -r R,S,D,T,t -x labwc >/dev/null; then
   # A restored sandbox has the sockets and locks of processes that are gone.
   pkill -x 'waymote-gateway|waymote-streamd|chrome' || true
   rm -f "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"* /tmp/.X0-lock /tmp/.X11-unix/X0
@@ -109,7 +119,16 @@ fi
 started curl -fsS http://127.0.0.1:9222/json/version
 rm -f "$STATE/restarting"
 
-if ! pgrep -x waymote-gateway >/dev/null; then
+cua_driver=/opt/cua-driver/cua-driver
+if ! pgrep -fx "$cua_driver serve --no-overlay" >/dev/null; then
+  # Without CUA_DRIVER_RS_ENABLE_WAYLAND it reaches only X11 programs, and Chrome and foot are Wayland ones.
+  # agent-default (not a user rule): 2026-12-26 — no agent cursor: Wayland screenshots would include it, and every
+  # pointer action would wait for it to glide there.
+  run cua-driver env CUA_DRIVER_RS_ENABLE_WAYLAND=1 "$cua_driver" serve --no-overlay
+  started "$cua_driver" status
+fi
+
+if ! pgrep -r R,S,D,T,t -x waymote-gateway >/dev/null; then
   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$STATE/token"
   WAYMOTE_TOKEN=$(cat "$STATE/token") run gateway waymote-gateway -listen 0.0.0.0:7420 -audio-source '' \
     -frame-rate 20 -bitrate 4000 -fixed-width 1280 -fixed-height 800
