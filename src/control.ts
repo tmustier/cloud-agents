@@ -1793,7 +1793,10 @@ export class Control extends DurableObject<Env> {
       if (this.agent(owner, id)?.schedules !== undefined) {
         await exports.Agent.getByName(id).unschedule();
       }
-      await exports.Agent.getByName(id).closePortals();
+      // Without a domain for portals no agent has one open, and its object need not wake to be asked.
+      if (this.env.PORTAL_DOMAIN !== "") {
+        await exports.Agent.getByName(id).closePortals();
+      }
     }
     return result;
   }
