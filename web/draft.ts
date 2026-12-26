@@ -49,6 +49,12 @@ export function toSend(message: Message): Written {
   return { text: voice && !text ? "Listen to the attached voice message." : text, files };
 }
 
+export const AUDIO_MODEL = "openai-codex/gpt-6.3-astra";
+
+export const needsAudioModel = (message: Message, model: string | undefined): boolean =>
+  model !== AUDIO_MODEL &&
+  message.some((part) => typeof part !== "string" && part.kind === "file" && part.voice === true);
+
 export const uploading = (message: Message): boolean =>
   message.some(
     (part) => typeof part !== "string" && part.kind === "file" && part.file === undefined,
