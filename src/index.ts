@@ -1251,6 +1251,10 @@ async function answerApi(
     }
     return json({ error: "not found" }, 404);
   } catch (error) {
+    // Cloudflare records an answer of 500 without what was thrown, and counts every one as the same failure. Logged
+    // as an error, each cause is a failure of its own there, with its stack.
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability raises a failure for each logged error.
+    console.error(error);
     return json({ error: formatError(error) }, 500);
   }
 }
