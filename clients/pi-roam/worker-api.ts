@@ -147,6 +147,9 @@ function toAgent(value: unknown): AgentRow | undefined {
 		...(isNeed(r.needsYou) ? { needsYou: r.needsYou } : {}),
 		...(Array.isArray(r.replies) ? { replies: r.replies.filter((reply) => typeof reply === "string") } : {}),
 		...(typeof r.pinned === "boolean" ? { pinned: r.pinned } : {}),
+		...(typeof r.owner === "string" ? { owner: r.owner } : {}),
+		...(r.sharing === "private" || r.sharing === "view" || r.sharing === "prompt" ? { sharing: r.sharing } : {}),
+		...(r.access === "view" || r.access === "prompt" ? { access: r.access } : {}),
 	};
 }
 

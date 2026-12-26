@@ -159,11 +159,12 @@ it("lets a Participant decide and end what an agent waits for, each followed by 
 it("says what each agent needs from its owner, in the list kept and in one asked for now", async () => {
 	const { ann, connection } = await as("viewer");
 	const asks = { needsYou: "question", replies: ["Yes", "No"], unread: true, saidThrough: 11, repo: "ann/site" };
-	worker.agents = [{ ...agent("a1", 1), ...asks, pinned: true, needsYou: "question" }, agent("a2", 2)];
+	const shared = { ...agent("a2", 2), owner: "bob", access: "view" };
+	worker.agents = [{ ...agent("a1", 1), ...asks, pinned: true, needsYou: "question" }, shared];
 	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
 		const { agents } = await ref.list!({}, ctx);
 		assert.deepEqual(agents[1], { ...agent("a1", 1), ...asks, pinned: true });
-		assert.deepEqual(agents[0], agent("a2", 2));
+		assert.deepEqual(agents[0], shared);
 		await until(ref.agents!, (kept) => kept[1]?.needsYou === "question", within("the list kept", ctx));
 		worker.failing = true;
 		await assert.rejects(ref.list!({}, ctx), /500/);

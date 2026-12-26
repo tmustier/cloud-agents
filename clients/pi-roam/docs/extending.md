@@ -52,8 +52,10 @@ A row of `agents`:
 | `usageCost` | dollars so far, at list price |
 | `createdAt`, `updatedAt`, `archivedAt` | milliseconds since 1970; `updatedAt` is when it last did something |
 | `pinned`, `target`, `requestId` | pinned on the web page; `runner:<id>` when it works on a paired machine; the call that started it |
+| `owner`, `sharing`, `access` | whose it is; who besides its owner reaches it (`private`, `view`, `prompt`); on another member's agent, what the reader may do (`view`, `prompt`) |
 
-An archived agent has `archivedAt` and usually no session. An agent on a runner has none either.
+An archived agent has `archivedAt` and usually no session. An agent on a runner has none either. The list holds the
+agents other members of the workspace shared too: they have `access`, and one with `view` takes no message.
 
 ## A plugin of your own
 
@@ -70,8 +72,9 @@ An archived agent has `archivedAt` and usually no session. An agent on a runner 
    ```
 
    `--install-links` matters: without it npm makes a link, and Pi refuses a package that "resolves outside the
-   node_modules its package.json installs to". Install again after this plugin's contract changes. Your plugin gets a
-   copy of the contract; the kind is served by this plugin, which must be on.
+   node_modules its package.json installs to". Your plugin gets a copy of the contract; the kind is served by this
+   plugin, which must be on. When this plugin's kind changes, a plugin with an older copy draws nothing and Pi's log
+   says `contract_mismatch: tmustier.cloud.connection`: remove `node_modules/tmustier-cloud`, install again and apply.
 3. Import from it, in any facet: `import { ConnectionKind } from "tmustier-cloud/contract";`
 4. Apply (`pi__control__plugins__apply({})`). The page reloads with your part in it.
 
@@ -259,3 +262,7 @@ change to `package.json`, run `npm install --ignore-scripts` there and restart P
 that folder check it. From the repository's root, `npm run dev:pi` starts a second Pi with this plugin, signed in to
 a Worker that runs on this machine with a stand-in model, to try a change without the real agents. Changes belong in
 the repository: commit them there.
+
+The kind `ConnectionKind` has so far changed in place, at version 1, which stops every plugin holding an older copy
+of it until that plugin installs the contract again. `ConnectionKind.evolve` makes a next version that older holders
+keep working with (`pi:recipes`, "I want to change a kind after it shipped").

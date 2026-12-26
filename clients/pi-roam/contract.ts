@@ -68,6 +68,11 @@ export const AgentRow = obj({
 	/** Answers its owner is likely to give, the likeliest first. */
 	replies: opt(arr(str())),
 	pinned: opt(bool()),
+	owner: opt(str()),
+	/** Who besides its owner reaches it; left out when nobody does. */
+	sharing: opt(oneOf("private", "view", "prompt")),
+	/** What the reader may do with it, on another member's agent only. */
+	access: opt(oneOf("view", "prompt")),
 });
 export type AgentRow = Static<typeof AgentRow>;
 

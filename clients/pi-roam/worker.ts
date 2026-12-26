@@ -7,6 +7,7 @@ import {
 	described,
 	num,
 	obj,
+	oneOf,
 	opt,
 	SessionId,
 	str,
@@ -47,6 +48,12 @@ const FleetRow = obj({
 	repo: opt(described(str(), "The GitHub repository it started in.")),
 	parent: opt(described(str(), "The agent that started it.")),
 	session: opt(described(SessionId, "The Pi session that shows it.")),
+	access: opt(
+		described(
+			oneOf("view", "prompt"),
+			"On another member's agent: whether you may only read it, or also message it. Absent on the owner's own.",
+		),
+	),
 	approvals: described(num(), "Tool calls of its that wait for a person's approval."),
 	cost: described(num(), "What it has cost so far, in dollars at list price."),
 	updatedAt: described(num(), "When it last did something, in milliseconds since 1970."),
@@ -83,6 +90,7 @@ function agents() {
 								...(row.repo === undefined ? {} : { repo: row.repo }),
 								...(row.parentId === undefined ? {} : { parent: row.parentId }),
 								...(session === undefined ? {} : { session }),
+								...(row.access === undefined ? {} : { access: row.access }),
 								approvals: row.pendingApprovals,
 								cost: row.usageCost,
 								updatedAt: row.updatedAt,
