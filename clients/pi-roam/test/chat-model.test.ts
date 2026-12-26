@@ -333,3 +333,22 @@ it("takes a report only from a child's result, not from an agent that words one"
 	const real = from("child_result");
 	assert.ok(real?.kind === "report" && real.agent === "b-9");
 });
+
+it("shows a failure that repeats once, and whether the agent went on after it", () => {
+	const refused = (id: number) => ({
+		id,
+		role: "assistant" as const,
+		parts: [],
+		at: id * 1000,
+		error: `429 {"type":"error","error":{"type":"rate_limit_error","message":"Try later."},"request_id":"r${id}"}`,
+	});
+	const asked = (id: number) => ({ id, role: "user" as const, parts: [{ type: "text" as const, text: "Go" }] });
+	const answered = { id: 5, role: "assistant" as const, parts: [{ type: "text" as const, text: "Done" }] };
+	const errors = (entries: Parameters<typeof rowsOf>[0]) =>
+		rowsOf(entries, IDLE).flatMap((row) => (row.kind === "error" ? [row] : []));
+	const row = { kind: "error", key: "2-error", text: "Try later.", times: 3, from: 2000, to: 4000 };
+	const tries = [asked(1), refused(2), refused(3), refused(4)];
+	assert.deepEqual(errors(tries), [{ ...row, passed: false }]);
+	assert.deepEqual(errors([...tries, asked(5)]), [{ ...row, passed: false }]);
+	assert.deepEqual(errors([...tries, answered]), [{ ...row, passed: true }]);
+});

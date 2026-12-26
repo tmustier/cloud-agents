@@ -476,6 +476,7 @@ const MARK_WORDS: Record<Exclude<Mark, "none">, string> = {
   needsYou: "needs you",
   failed: "failed",
   working: "working",
+  retrying: "held up by its model, tries again by itself",
   unread: "unread",
   done: "done",
 };
@@ -495,7 +496,7 @@ export function MarkSign({ mark }: { mark: Mark }) {
 /** The marks among `nodes` that a folded group would otherwise hide. */
 export function Marks({ nodes }: { nodes: ReadonlyArray<AgentNode> }) {
   const marks = new Set(nodes.map(signOf));
-  return (["needsYou", "failed", "working", "unread"] as const).flatMap((mark) =>
+  return (["needsYou", "failed", "working", "retrying", "unread"] as const).flatMap((mark) =>
     marks.has(mark) ? [<MarkSign key={mark} mark={mark} />] : [],
   );
 }
@@ -650,9 +651,10 @@ function Started({
         {below.some((agent) => agent.unread === true) && (
           <span className="unread" role="img" aria-label="unread" />
         )}
-        {below.some((agent) => agent.status === "running") && (
+        {below.some((agent) => agent.status === "running" && agent.retry === undefined) && (
           <span className="working" aria-hidden="true" />
         )}
+        {below.some((agent) => agent.retry !== undefined) && <MarkSign mark="retrying" />}
         {startedWords(below)}
       </button>
       {shows && <Rows nodes={node.children} selected={selected} refresh={refresh} />}
@@ -730,7 +732,7 @@ function Row({ node }: { node: AgentNode }) {
       {parts.length > 0 && (
         <span
           className="line"
-          data-kind={agent.needsYou}
+          data-kind={agent.retry === undefined ? agent.needsYou : "retry"}
           title={parts.map(({ text }) => text).join(" · ")}
         >
           {parts.map(({ name, text }, index) => (
@@ -745,9 +747,14 @@ function Row({ node }: { node: AgentNode }) {
   );
 }
 
-export function lineOf({ activity, status, needsYou }: AgentRow): string | undefined {
+const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+export function lineOf({ activity, status, needsYou, retry }: AgentRow): string | undefined {
   if (needsYou === "approval") {
     return "Waits for your approval";
+  }
+  if (retry !== undefined) {
+    return `${retry.why}, tries again at ${time.format(retry.at)}`;
   }
   if (status === "failed") {
     return activity === undefined ? "Failed" : `Failed: ${activity}`;

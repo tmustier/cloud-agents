@@ -6,7 +6,13 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import { ancestorsOf, canArchive } from "../clients/pi-roam/agent-tree.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { rowsOf, withoutEnvelope, withTurns, writtenBy } from "../clients/pi-roam/chat-model.ts";
+import {
+  errorText,
+  rowsOf,
+  withoutEnvelope,
+  withTurns,
+  writtenBy,
+} from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { ArchiveButton } from "./archive-button.tsx";
 import { api } from "./api.ts";
@@ -14,7 +20,15 @@ import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { Changes, ChangesStat, useChanges } from "./changes.tsx";
-import { AgentsContext, Below, ChatRow, NodesContext, nodesOf, Said } from "./chat-rows.tsx";
+import {
+  AgentsContext,
+  Below,
+  ChatRow,
+  NodesContext,
+  nodesOf,
+  Retrying,
+  Said,
+} from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
@@ -386,6 +400,7 @@ export function Chat({
   );
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
+  const isRetrying = busy && (live?.retry !== undefined || lastKind === "error");
   return (
     <div
       className="agent"
@@ -501,14 +516,21 @@ export function Chat({
             {onTheirWay.map((one) => (
               <Said key={`sending-${one.key}`} text={one.text} note="Sending…" isLeaving />
             ))}
-            {busy && lastKind !== "steps" && (
+            {isRetrying && (
+              <Retrying
+                retry={
+                  live?.retry && {
+                    at: live.retry.at,
+                    why: lastKind === "error" ? undefined : errorText(live.retry.error),
+                  }
+                }
+              />
+            )}
+            {busy && !isRetrying && lastKind !== "steps" && (
               <p className="quiet">
                 <span className="working" aria-hidden="true" />{" "}
                 {live?.compacting === true ? "Making room in its memory…" : "Working…"}
               </p>
-            )}
-            {live?.retry !== undefined && (
-              <p className="failed">The model failed, trying again: {live.retry.error}</p>
             )}
             {!busy &&
               lastKind !== "error" &&

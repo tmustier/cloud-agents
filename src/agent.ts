@@ -23,6 +23,7 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
+  GenerationTask,
   ToolTask,
   configure,
 } from "@earendil-works/pi-durable";
@@ -105,8 +106,9 @@ import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
 import { audioBlock, readAudio } from "./audio";
 import { imageBlock } from "./message-images";
-import { providerWithLimits } from "./claude-limits";
+import { claudeLimits, providerWithHeaders } from "./claude-limits";
 import type { ClaudeLimits } from "./claude-limits";
+import { ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
   DEFAULT_MODEL,
@@ -400,6 +402,7 @@ export class Agent extends DurableObject<Env> {
   readonly #watchdog: Watchdog<TaskId>;
   #runnerTarget: RunnerTarget | undefined;
   #limits: ClaudeLimits | undefined;
+  readonly #retries: ModelRetries;
   #networkChange = Promise.resolve();
 
   constructor(
@@ -412,6 +415,7 @@ export class Agent extends DurableObject<Env> {
     if (container === undefined) {
       throw new Error("Agent Durable Object requires a bound container");
     }
+    this.#retries = new ModelRetries(ctx.storage.kv);
     this.sandbox = new Sandbox({
       container,
       profile: {
@@ -600,6 +604,11 @@ export class Agent extends DurableObject<Env> {
               ),
             ],
             hooks: [
+              hook(GenerationTask, {
+                afterResponse: (message, { taskId }) => {
+                  this.#retries.answered(String(taskId), message, Date.now());
+                },
+              }),
               hook(ToolTask, {
                 beforeTool: async (call) => {
                   const args = isJsonObject(call.arguments) ? call.arguments : {};
@@ -632,10 +641,12 @@ export class Agent extends DurableObject<Env> {
         };
         for (const provider of modelProviders()) {
           this.#models.setProvider(
-            providerWithLimits(
+            providerWithHeaders(
               providerWithImages(providerWithModes(provider, selected), images),
-              (limits) => {
-                this.#limits = limits;
+              (response) => {
+                const now = Date.now();
+                this.#retries.heard(response, now);
+                this.#limits = claudeLimits(response.headers, now) ?? this.#limits;
               },
             ),
           );
@@ -644,10 +655,10 @@ export class Agent extends DurableObject<Env> {
           models: this.#models,
           registry: this.registry,
           env: () => this.#executionEnv(),
-          settings: {
-            // agent-default (not a user rule): 2026-12-08 — retries before a run gives up on the model.
-            retry: { enabled: true, maxRetries: 5, baseDelayMs: 2000 },
-          },
+          settings: () => ({
+            retry: this.#retries.policy(Date.now()),
+            afterFailedRun: "continue",
+          }),
         });
         const baseOnWake = instrumented.onWake;
         const pi = await Harness.open(
@@ -3193,12 +3204,13 @@ export class Agent extends DurableObject<Env> {
       stopped,
       failure,
       aborted: ending?.reason === "aborted",
+      retry: live?.generation?.retry,
       models,
     };
   }
 
   async #report(record: AgentRecord): Promise<void> {
-    const { busy, stopped, failure, models } = await this.#state();
+    const { busy, stopped, failure, retry, models } = await this.#state();
     const usage = sumUsage(models);
     const said = await this.#lastSaid();
     const { kv } = this.ctx.storage;
@@ -3233,6 +3245,9 @@ export class Agent extends DurableObject<Env> {
     }
     if (failure !== undefined) {
       report.activity = whyFailed(failure);
+    }
+    if (retry !== undefined) {
+      report.retry = { at: retry.at, why: whyRetrying(retry.error) };
     }
     if (this.#limits !== undefined) {
       report.limits = this.#limits;

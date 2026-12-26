@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { groupsOf, hold, matching } from "../agent-groups.ts";
+import { groupsOf, hold, matching, signOf } from "../agent-groups.ts";
 import { landedOf, landingsOf } from "../agent-landing.ts";
 import type { AgentLanding, AgentRow } from "../agent-row.ts";
 import type { AgentNode } from "../agent-tree.ts";
@@ -62,6 +62,17 @@ it("keeps every agent under its project whatever it does, the one written to las
 			["archived", ["gone"]],
 		],
 	);
+});
+
+it("marks an agent whose model turns it away as such, also when it is one below", () => {
+	const retry = { at: NOON, why: "Rate limited" };
+	const mark = (more: Partial<AgentRow>, below: Partial<AgentRow> = {}) =>
+		groupsOf([agent("a", 1, more), agent("b", 1, { parentId: "a", ...below })], NOON).flatMap(({ nodes }) =>
+			nodes.map(signOf),
+		);
+	assert.deepEqual(mark({ status: "running" }), ["working"]);
+	assert.deepEqual(mark({ status: "running", retry }), ["retrying"]);
+	assert.deepEqual(mark({ status: "running" }, { status: "running", retry }), ["retrying"]);
 });
 
 it("places a family by what one below needs, and pins it with one below", () => {

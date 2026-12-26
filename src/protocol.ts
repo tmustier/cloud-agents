@@ -122,7 +122,11 @@ export type AgentFleetReport = {
   owed?: boolean;
   needsAnswer?: boolean;
   replies?: Array<string>;
+  retry?: ModelRetry;
 };
+
+/** The model failed to answer, and the run goes on by asking it again. */
+export type ModelRetry = { at: number; why: string };
 
 /** Why an agent waits for its owner. */
 export type NeedsYou = "approval" | "question" | "failure";
@@ -164,6 +168,7 @@ export type AgentRecord = {
   needsYou?: NeedsYou;
   /** Answers its owner is likely to give, the likeliest first. */
   replies?: Array<string>;
+  retry?: ModelRetry;
   pinned?: boolean;
   /** When its owner last had its newest answer on screen. */
   seenAt?: number;

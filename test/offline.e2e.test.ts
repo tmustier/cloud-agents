@@ -718,6 +718,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
   });
 
+  const listing = async (id: string) => (await rows("/agents")).find((row) => row["id"] === id);
+
+  it("says in the list that a rate limit holds an agent up, and goes on once the model takes it", async () => {
+    const id = await start('Hold on\n/refuse {"times":2,"status":429}');
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({
+        status: "running",
+        retry: { at: expect.any(Number), why: "Rate limited" },
+      });
+    }, WAIT);
+    await says(id, "assistant", "You said: Hold on");
+    await vi.waitFor(async () => {
+      const row = await listing(id);
+      expect(row).toMatchObject({ status: "idle" });
+      expect(row).not.toHaveProperty("retry");
+    }, WAIT);
+  });
+
+  it("goes on with a queued message after a run that failed, and asks for its owner after the last one", async () => {
+    const id = await start('First\n/bash {"command":"sleep 3"}');
+    const send = (text: string) => worker.api("POST", `/agents/${id}/messages`, { text });
+    await send('Second\n/refuse {"times":1,"status":400}');
+    await send("Third");
+    await says(id, "assistant", "You said: Third");
+    await send('Fourth\n/refuse {"times":1,"status":400}');
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({
+        status: "failed",
+        needsYou: "failure",
+        activity: "This request is not allowed.",
+      });
+    }, WAIT);
+  });
+
   const openPage = async (path = "/") => {
     const page = await openInChrome(`${worker.url}${path}`, { width: 1280, height: 800 });
     const until = (expression: string) =>

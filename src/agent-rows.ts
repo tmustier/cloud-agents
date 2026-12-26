@@ -29,7 +29,7 @@ export function writeReport(
          status = ?, sandbox = ?, pending_approvals = ?,
          usage_input = ?, usage_output = ?, usage_cost = ?,
          updated_at = MAX(COALESCE(updated_at, 0), ?),
-         said_through = ?, owed = ?, needs_answer = ?, replies = ?,
+         said_through = ?, owed = ?, needs_answer = ?, replies = ?, retry = ?,
          archived_at = CASE WHEN ? THEN NULL ELSE archived_at END
      WHERE owner = ? AND id = ?`,
     busy,
@@ -45,6 +45,7 @@ export function writeReport(
     report.owed === true ? 1 : 0,
     report.needsAnswer === true ? 1 : 0,
     report.replies === undefined ? null : JSON.stringify(report.replies),
+    report.retry === undefined ? null : JSON.stringify(report.retry),
     busy,
     owner,
     id,

@@ -76,7 +76,7 @@ export function ChatRow({
 		case "image":
 			return <p className={styles.muted}>{t("image")}</p>;
 		case "error":
-			return <ErrorLine text={row.text} />;
+			return <ErrorLine text={row.times === 1 ? row.text : `${row.text} (${row.times}×)`} />;
 		case "marker":
 			return (
 				<details className={styles.marker}>
