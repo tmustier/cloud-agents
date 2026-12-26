@@ -8,6 +8,8 @@ import { createModels } from "@earendil-works/pi-ai";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
+import { parseSharing } from "./sharing";
+import type { Sharing } from "./sharing";
 import { approvalToDecide, onlyCall, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
@@ -99,6 +101,8 @@ export type SpawnAgentInput = {
   network?: NetworkRoute;
   /** Default: running, as a new agent starts on its task. */
   status?: AgentRunState;
+  /** For an agent no other started, which is shared as that one is. Default: private. */
+  sharing?: Sharing;
 };
 
 export type RegisteredRunnerResult = {
@@ -236,6 +240,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -1099,6 +1104,12 @@ export class Control extends DurableObject<Env> {
     if (input.repo !== undefined) {
       record.repo = input.repo;
     }
+    const parent =
+      input.parentId === undefined ? undefined : this.agent(input.owner, input.parentId);
+    const sharing = parent === undefined ? input.sharing : parent.sharing;
+    if (sharing !== undefined && sharing !== "private") {
+      record.sharing = sharing;
+    }
     this.ctx.storage.transactionSync(() => {
       if (input.profile) {
         this.selectProfile(record.id, input.profile);
@@ -1109,8 +1120,8 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
-				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -1132,6 +1143,7 @@ export class Control extends DurableObject<Env> {
         0,
         record.updatedAt,
         record.repo ?? null,
+        record.sharing ?? null,
       );
     });
     return this.#registration(record, true);
@@ -1230,6 +1242,31 @@ export class Control extends DurableObject<Env> {
       });
   }
 
+  /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */
+  sharedAgents(owner: string): Array<AgentRecord> {
+    return this.ctx.storage.sql
+      .exec<AgentSqlRow>(
+        "SELECT * FROM agents WHERE owner = ? AND sharing IN ('view', 'prompt') AND archived_at IS NULL ORDER BY created_at DESC",
+        owner,
+      )
+      .toArray()
+      .map(toAgentRecord);
+  }
+
+  /** Shares `rootId` and every agent below it as `sharing` says. */
+  shareAgentTree(owner: string, rootId: string, sharing: Sharing): Array<string> {
+    const tree = this.agentTree(owner, rootId);
+    for (const id of tree) {
+      this.ctx.storage.sql.exec(
+        "UPDATE agents SET sharing = ? WHERE owner = ? AND id = ?",
+        sharing === "private" ? null : sharing,
+        owner,
+        id,
+      );
+    }
+    return tree;
+  }
+
   /** Archives `rootId` and every agent below it, or none of them while one is busy. */
   archiveAgentTree(owner: string, rootId: string): ArchiveResult {
     const tree = new Set(this.agentTree(owner, rootId));
@@ -1310,6 +1347,36 @@ export class Control extends DurableObject<Env> {
         : [{ id: file.id, name: file.name, contentType: file.contentType, size: file.size }];
     });
     return refs.length === ids.length ? refs : undefined;
+  }
+
+  /** Says that a person's uploads `ids` came with a message to `agentId`, for those who may read that agent. */
+  bindFiles(owner: string, ids: ReadonlyArray<string>, agentId: string): void {
+    for (const id of ids) {
+      this.ctx.storage.sql.exec(
+        "UPDATE files SET target_agent_id = ? WHERE owner = ? AND id = ? AND agent_id = '' AND target_agent_id IS NULL",
+        agentId,
+        owner,
+        id,
+      );
+    }
+  }
+
+  /**
+   * A file of `agentId`'s conversation, for a member who may read it: one the agent made or was sent. An upload that
+   * no message has brought yet, or brought before uploads were tied to an agent, is one too.
+   */
+  agentFile(owner: string, agentId: string, id: string): FileRecord | undefined {
+    const row = this.ctx.storage.sql
+      .exec<FileSqlRow>(
+        `SELECT * FROM files WHERE owner = ? AND id = ?
+         AND (agent_id = ? OR target_agent_id = ? OR (agent_id = '' AND target_agent_id IS NULL))`,
+        owner,
+        id,
+        agentId,
+        agentId,
+      )
+      .toArray()[0];
+    return row === undefined ? undefined : toFileRecord(row);
   }
 
   registerFile(record: FileRecord): void {
@@ -1851,6 +1918,7 @@ type AgentSqlRow = {
   needs_answer: number | null;
   replies: string | null;
   pinned: number | null;
+  sharing: string | null;
 };
 
 type FileSqlRow = {
@@ -1940,6 +2008,10 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.pinned === 1) {
     record.pinned = true;
+  }
+  const sharing = parseSharing(row.sharing);
+  if (sharing !== undefined && sharing !== "private") {
+    record.sharing = sharing;
   }
   if (row.replies !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.

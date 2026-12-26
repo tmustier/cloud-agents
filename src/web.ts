@@ -10,17 +10,17 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:models|limits|usage-report|search|repositories|secrets|approvals|whoami|credentials|connectors|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+      String.raw`^\/(?:models|limits|usage-report|search|repositories|secrets|approvals|whoami|workspace|credentials|connectors|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
     ),
   ],
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:files|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules))$`,
+      String.raw`^\/(?:files|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|sharing))$`,
     ),
   ],
-  ["PUT", new RegExp(String.raw`^\/(?:credentials|secrets|connectors)\/${NAMED}$`)],
-  ["DELETE", new RegExp(String.raw`^\/(?:credentials|secrets|connectors|logins)\/${NAMED}$`)],
+  ["PUT", new RegExp(String.raw`^\/(?:workspace|(?:credentials|secrets|connectors)\/${NAMED})$`)],
+  ["DELETE", new RegExp(String.raw`^\/(?:credentials|secrets|connectors|logins|users)\/${NAMED}$`)],
 ]);
 const SOCKETS = /^\/agents\/[\w-]{1,100}\/desktop\/(?:stream|control)$/;
 
@@ -64,8 +64,8 @@ export function webRequest(url: URL): WebRequest | undefined {
 
 /**
  * Why the page's login may not make this call. It reaches agents, what they ask approval for, and its person's own
- * sign-ins, connections and secrets, whose values it can set and never read. It reaches no tokens, runners, jobs,
- * terminals or logs.
+ * sign-ins, connections and secrets, whose values it can set and never read. An admin's also reaches the workspace's
+ * members and its default for sharing. It reaches no tokens, runners, jobs, terminals or logs.
  * The browser sends the login by itself, so a change or a socket must also come from the page's own origin.
  */
 export function webRefusal(request: Request, inner: URL): string | undefined {

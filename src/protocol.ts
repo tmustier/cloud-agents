@@ -3,6 +3,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ClaudeLimits } from "./claude-limits";
 import type { Schedule } from "./schedule";
 import type { UsageByModel } from "./usage";
+import type { SharedAccess, Sharing } from "./sharing";
 /**
  * Pure runtime-free protocol types and formatting helpers for unified message delivery,
  * parent/child orchestration, R2 file hand-offs, and fleet status.
@@ -151,6 +152,10 @@ export type AgentRecord = {
   /** Answers its owner is likely to give, the likeliest first. */
   replies?: Array<string>;
   pinned?: boolean;
+  /** Left out when it is private. */
+  sharing?: Sharing;
+  /** What the reader may do with it, on another member's agent only. */
+  access?: SharedAccess;
 };
 
 export type RepositoryOption = { repo: string; private: boolean };
@@ -224,7 +229,7 @@ export function withoutFileList(text: string): string {
 
 export function formatDeliveredMessage(envelope: MessageEnvelope): string {
   const parts: Array<string> = [];
-  if (envelope.source !== "user") {
+  if (envelope.source !== "user" || envelope.requester !== envelope.owner) {
     parts.push(
       `[source=${envelope.source} author=${envelope.author} requester=${envelope.requester}]`,
     );

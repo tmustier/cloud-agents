@@ -37,21 +37,20 @@ async function requestWith(
 }
 
 describe("the page's login", () => {
-  it("lets in an allowed person whom Access signed in", async () => {
+  it("reads the email of whom Access signed in", async () => {
     expect(await accessEmail(await requestWith({}), SETTINGS, keys)).toBe("ada@example.com");
     expect(await accessEmail(await requestWith({ email: "Ada@Example.com" }), SETTINGS, keys)).toBe(
       "ada@example.com",
     );
   });
 
-  it("refuses anyone else, and tokens for other apps, teams, times or keys", async () => {
+  it("refuses tokens for other apps, teams, times or keys", async () => {
     const refused = [
       new Request("https://agents.example/"),
       new Request("https://agents.example/", {
         headers: { "cf-access-authenticated-user-email": "ada@example.com" },
       }),
       new Request("https://agents.example/", { headers: { "cf-access-jwt-assertion": "a.b.c" } }),
-      await requestWith({ email: "eve@example.com" }),
       await requestWith({ audience: "another-app" }),
       await requestWith({ issuer: "https://other.cloudflareaccess.com" }),
       await requestWith({ expires: "-1m" }),
@@ -188,6 +187,29 @@ describe("what the page may ask for", () => {
     expect(ask("PUT", "/api/connectors/sentry", own)).toBeUndefined();
     expect(ask("PUT", "/api/connectors/sentry")).toBe("sent from another site");
     expect(ask("POST", "/api/connectors", own)).toBe("not available here");
+  });
+
+  it("shares agents and manages the workspace's members", () => {
+    expect(ask("GET", "/api/workspace")).toBeUndefined();
+    expect(ask("GET", "/api/agents?all=1&shared=1")).toBeUndefined();
+    expect(ask("GET", "/api/files/f1?agent=a1")).toBeUndefined();
+    expect(ask("PUT", "/api/workspace", own)).toBeUndefined();
+    expect(ask("POST", "/api/agents/a1/sharing", own)).toBeUndefined();
+    expect(ask("POST", "/api/files?name=a.png&agent=a1", own)).toBeUndefined();
+    expect(ask("POST", "/api/users", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/users/bob", own)).toBeUndefined();
+    for (const [method, path] of [
+      ["PUT", "/api/workspace"],
+      ["POST", "/api/agents/a1/sharing"],
+      ["POST", "/api/users"],
+      ["DELETE", "/api/users/bob"],
+    ] as const) {
+      expect(ask(method, path)).toBe("sent from another site");
+    }
+    expect(ask("GET", "/api/users")).toBe("not available here");
+    expect(ask("GET", "/api/agents/a1/sharing")).toBe("not available here");
+    expect(ask("DELETE", "/api/workspace", own)).toBe("not available here");
+    expect(ask("PUT", "/api/users/bob", own)).toBe("not available here");
   });
 
   it("reads what waits for approval, and decides one call at a time", () => {
