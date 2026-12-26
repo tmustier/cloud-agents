@@ -15,6 +15,7 @@
   },
   "include": [
     "src/**/*.ts",
+    "offline/**/*.ts",
     "cli/**/*.ts",
     "test/**/*.ts",
     "cloudflare.config.ts",

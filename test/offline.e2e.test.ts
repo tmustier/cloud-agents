@@ -1,0 +1,204 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { startOffline } from "../offline/start.ts";
+import type { OfflineWorker } from "../offline/start.ts";
+import { isJsonObject } from "../src/parse.ts";
+import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
+import type { Timeline, TimelineEvent } from "../src/timeline.ts";
+import { openInChrome } from "./chrome.ts";
+
+const ROOT = join(import.meta.dirname, "..");
+const WAIT = { timeout: 30_000, interval: 200 };
+/** A folder for pictures of the page. */
+const PICTURES = process.env["PICTURES"];
+
+function mail(to: string): string {
+  return `/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"${to}","body":"Hello"}`;
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const server = createServer().listen(0, () => {
+      const address = server.address();
+      server.close(() =>
+        resolve(typeof address === "object" && address !== null ? address.port : 0),
+      );
+    });
+  });
+}
+
+describe("the Worker and its page, without containers and with a stand-in model", () => {
+  const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
+  const state = join(folder, "state");
+  let worker: OfflineWorker;
+
+  const rows = async (path: string): Promise<Array<JsonObject>> => {
+    const { json } = await worker.api("GET", path);
+    return Array.isArray(json) ? json.filter(isJsonObject) : [];
+  };
+  const listed = async () => (await rows("/agents")).map(({ id }) => id);
+  const start = async (task: string, of: JsonObject = {}): Promise<string> => {
+    const { json } = await worker.api("POST", "/agents", { task, ...of });
+    if (!isJsonObject(json) || typeof json["id"] !== "string") {
+      throw new Error(`Unexpected answer: ${JSON.stringify(json)}`);
+    }
+    return json["id"];
+  };
+  const says = (id: string, role: string, text: string) =>
+    vi.waitFor(async () => {
+      const lines = await rows(`/agents/${id}/transcript`);
+      expect(lines).toContainEqual({ role, text: expect.stringContaining(text) });
+    }, WAIT);
+  const approval = (agentId: string) =>
+    vi.waitUntil(
+      async () => (await rows("/approvals")).find((row) => row["agentId"] === agentId)?.["key"],
+      WAIT,
+    );
+
+  beforeAll(async () => {
+    worker = await startOffline({ port: await freePort(), state });
+  });
+
+  afterAll(async () => {
+    await worker.stop();
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it("refuses a call without a token", async () => {
+    expect((await fetch(`${worker.url}/agents`)).status).toBe(401);
+  });
+
+  it("streams an answer as it is written, and serves the same entries afterwards", async () => {
+    const id = await start("A task with many words. ".repeat(30));
+    const response = await fetch(`${worker.url}/agents/${id}/stream`, {
+      headers: { authorization: `Bearer ${worker.token}` },
+    });
+    if (response.body === null) {
+      throw new Error("The stream has no body");
+    }
+    const events: Array<TimelineEvent> = [];
+    let timeline: Timeline | undefined;
+    for await (const event of readTimelineEvents(response.body)) {
+      events.push(event);
+      timeline = applyTimelineEvent(timeline, event);
+      if (timeline?.live.busy === false && timeline.entries.at(-1)?.role === "assistant") {
+        break;
+      }
+    }
+    expect(events[0]?.type).toBe("snapshot");
+    const partial = events.filter(
+      (event) => event.type === "update" && event.append?.some(({ to }) => to === "partial"),
+    );
+    expect(partial.length).toBeGreaterThan(3);
+    const newest = timeline?.entries.at(-1)?.id ?? 0;
+    const { json } = await worker.api("GET", `/agents/${id}/entries?through=${newest}`);
+    expect(json).toMatchObject({ entries: timeline?.entries });
+  });
+
+  it("asks before it sends an email, also when the Worker restarts meanwhile", async () => {
+    const allowed = await start(mail("yes@example.com"));
+    const refused = await start(mail("no@example.com"));
+    const yes = await approval(allowed);
+    const no = await approval(refused);
+    await worker.stop();
+    worker = await startOffline({ port: Number(new URL(worker.url).port), state });
+    await worker.api("POST", `/approvals/${String(yes)}`, { allow: true });
+    await worker.api("POST", `/approvals/${String(no)}`, { allow: false, reason: "not today" });
+    await says(allowed, "assistant", "It returned: Sent email 1 to yes@example.com");
+    await says(refused, "assistant", "not today");
+    expect(await rows("/approvals")).toEqual([]);
+  });
+
+  it("wakes an agent when its schedule is due", { timeout: 150_000 }, async () => {
+    const id = await start('/schedule {"action":"add","in_minutes":1,"message":"Time for tea"}');
+    await says(id, "assistant", "It returned: It is");
+    expect(await rows(`/agents/${id}/schedules`)).toHaveLength(1);
+    await vi.waitUntil(async () => (await rows(`/agents/${id}/schedules`)).length === 0, {
+      timeout: 90_000,
+      interval: 1000,
+    });
+    await says(id, "assistant", "Time for tea");
+  });
+
+  it("starts an agent and waits for its answer, and archives both", async () => {
+    const id = await start('/agent_start {"task":"Say cheese","wait":true}');
+    await says(id, "assistant", "It returned: Child agent");
+    const child = (await rows("/agents")).find((row) => row["parentId"] === id);
+    expect(child).toMatchObject({ requester: id, task: "Say cheese" });
+    await vi.waitFor(() => worker.api("POST", `/agents/${id}/archive`), WAIT);
+    expect(await listed()).not.toContain(id);
+    expect(await listed()).not.toContain(child?.["id"]);
+    await worker.api("POST", `/agents/${id}/messages`, { text: "Come back" });
+    await says(id, "assistant", "You said: Come back");
+    expect(await listed()).toContain(id);
+  });
+
+  it("tells an agent that it has no sandbox, and goes on", async () => {
+    const id = await start('/bash {"command":"ls"}');
+    await says(id, "tool error", "This Worker runs without containers");
+    await says(id, "assistant", "It returned:");
+    await worker.api("POST", `/agents/${id}/stop`);
+  });
+
+  it("works on this machine through a runner", async () => {
+    const cwd = mkdtempSync(join(folder, "runner-"));
+    writeFileSync(join(cwd, "seed.txt"), "from the runner\n");
+    const { json } = await worker.api("POST", "/runners", { id: "here", defaultCwd: cwd });
+    const token = isJsonObject(json) ? String(json["token"]) : "";
+    const runner = spawn(
+      process.execPath,
+      ["cli/cloud-agents.ts", "runner", "start", "here", "--token", token, "--cwd", cwd],
+      { cwd: ROOT, env: { ...process.env, CLOUD_AGENTS_URL: worker.url }, stdio: "inherit" },
+    );
+    try {
+      await vi.waitUntil(async () => (await rows("/runners"))[0]?.["online"] === true, WAIT);
+      const task =
+        '/read {"path":"seed.txt"}\n/bash {"command":"tr a-z A-Z < seed.txt | tee out.txt"}';
+      const id = await start(task, { target: "runner:here", cwd });
+      await says(id, "tool result", "from the runner");
+      await says(id, "assistant", "It returned: FROM THE RUNNER");
+      expect(readFileSync(join(cwd, "out.txt"), "utf8")).toBe("FROM THE RUNNER\n");
+    } finally {
+      runner.kill();
+    }
+  });
+
+  it("holds a conversation on the page", async () => {
+    const page = await openInChrome(`${worker.url}/`, { width: 1280, height: 800 });
+    const until = (expression: string) =>
+      vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
+    const send = async (text: string) => {
+      const box = "document.querySelector('[role=textbox]')";
+      await until(`${box} !== null && (${box}.focus(), document.activeElement === ${box})`);
+      await page.type(text);
+      const button = `document.querySelector('button[aria-label="Send"]')`;
+      await until(`${button}?.disabled === false && (${button}.click(), true)`);
+    };
+    const shows = (text: string) =>
+      until(`document.body.innerText.includes(${JSON.stringify(text)})`);
+    try {
+      await shows("Claude Opus");
+      await send("Hello from the page");
+      await shows("You said: Hello from the page");
+      expect((await page.run("location.pathname")).value).toMatch(/^\/a\//);
+      await send("And once more");
+      await shows("You said: And once more");
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "page-desktop.png"), await page.picture());
+        await page.resize({ width: 390, height: 844 });
+        await shows("You said: And once more");
+        writeFileSync(join(PICTURES, "page-phone.png"), await page.picture());
+      }
+    } catch (error) {
+      const { value } = await page.run("document.body.innerText");
+      throw new Error(`The page shows:\n${String(value)}`, { cause: error });
+    } finally {
+      await page.close();
+    }
+  });
+});

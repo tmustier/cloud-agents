@@ -80,7 +80,11 @@ async function shell(sandboxes: Sandboxes, argv = ["/bin/sh"]) {
 			output += new TextDecoder().decode(bytes);
 		},
 	});
-	return { remote, shows: (text: string) => eventually(() => output.includes(text)) };
+	return {
+		remote,
+		shows: (text: string | RegExp) =>
+			eventually(() => (typeof text === "string" ? output.includes(text) : text.test(output))),
+	};
 }
 
 async function eventually(check: () => boolean | Promise<boolean>): Promise<void> {
@@ -152,6 +156,7 @@ it("closes a terminal left at its prompt, but not one that runs something", asyn
 	assert.equal(live(sockets), 1);
 
 	remote.write("\x03");
+	await shows(/\^C[\s\S]*ready\$ $/);
 	await eventually(async () => (await remote.foreground()).kind === "program");
 	state.now += 29 * MINUTE;
 	await sandboxes.rest();

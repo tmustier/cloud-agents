@@ -1,0 +1,29 @@
+import type { CloudflareConfig, PluginConfig } from "@cloudflare/vite-plugin";
+
+type WorkerExports = NonNullable<NonNullable<CloudflareConfig["worker"]>["exports"]>;
+
+/** `cf dev --mode offline`: without containers, with stand-ins for what is outside the Worker, and data of its own. */
+export function offlineOptions(): PluginConfig {
+  return {
+    config: withoutContainers,
+    persistState: { path: process.env["OFFLINE_STATE"] || ".cloudflare/offline" },
+  };
+}
+
+function withoutContainers(config: CloudflareConfig): CloudflareConfig {
+  const { worker } = config;
+  const exports: WorkerExports = {};
+  for (const [name, value] of Object.entries(worker?.exports ?? {})) {
+    if ("container" in value) {
+      const { container: _, ...rest } = value;
+      exports[name] = rest;
+    } else {
+      exports[name] = value;
+    }
+  }
+  return {
+    ...config,
+    containers: [],
+    worker: { ...worker, entrypoint: "offline/worker.ts", exports },
+  };
+}
