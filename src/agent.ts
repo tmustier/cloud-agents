@@ -125,7 +125,8 @@ import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-vie
 import type { TimelineEntry, TimelineEvent, TimelinePage } from "./timeline";
 import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
-import { formatAgentTarget, parseAgentTarget, networkRoute } from "./runner-protocol";
+import { resetConnections } from "./network-reset";
+import { formatAgentTarget, parseAgentTarget, networkRoute, runnerDoName } from "./runner-protocol";
 import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, relayDaemon } from "./machine";
@@ -673,8 +674,16 @@ export class Agent extends DurableObject<Env> {
     if (route !== "off") {
       await this.sandbox.enableRouting();
     }
-    const result = await this.#controlFor(await this.#owner()).network(this.#selfId(), route);
-    await this.sandbox.resetBrowserConnections();
+    const owner = await this.#owner();
+    const control = this.#controlFor(owner);
+    const agentId = this.#selfId();
+    const { reset, ...result } = await control.setNetwork(agentId, route);
+    await resetConnections(
+      reset,
+      () => this.sandbox.resetBrowserConnections(),
+      (runner) => exports.Runner.getByName(runnerDoName(owner, runner)).closeTunnels(agentId),
+      (id) => control.confirmNetworkReset(agentId, id),
+    );
     return result;
   }
 

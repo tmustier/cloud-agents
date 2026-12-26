@@ -46,6 +46,8 @@ import type {
   FileRecord,
   RepositoryOption,
 } from "./protocol";
+import { networkReset } from "./network-reset";
+import type { NetworkReset } from "./network-reset";
 import { forwardingRunners, normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import type { LendResult, TestCopy } from "./test-copy";
 import type { NetworkRoute, RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
@@ -1576,21 +1578,31 @@ export class Control extends DurableObject<Env> {
     return this.ctx.storage.kv.get<NetworkRoute>(`network:${agentId}`) ?? "off";
   }
 
-  async network(agentId: string, set?: NetworkRoute) {
+  setNetwork(agentId: string, route: NetworkRoute) {
+    const { kv } = this.ctx.storage;
     const previous = this.#networkRoute(agentId);
-    if (set !== undefined && set !== previous) {
-      this.ctx.storage.kv.put(`network:${agentId}`, set);
-      if (previous !== "off") {
-        const owner = this.#owner();
-        await Promise.all(
-          this.listRunners(owner)
-            .filter((runner) => runner.online && runner.capabilities?.includes("connect"))
-            .map((runner) =>
-              exports.Runner.getByName(runnerDoName(owner, runner.id)).closeTunnels(agentId),
-            ),
-        );
-      }
+    const key = `networkReset:${agentId}`;
+    const reset = networkReset(
+      previous,
+      route,
+      kv.get<NetworkReset>(key),
+      this.listRunners(this.#owner()),
+    );
+    if (reset && previous !== route) {
+      kv.put(`network:${agentId}`, route);
+      kv.put(key, reset);
     }
+    return { ...this.network(agentId), reset };
+  }
+
+  confirmNetworkReset(agentId: string, id: string): void {
+    const key = `networkReset:${agentId}`;
+    if (this.ctx.storage.kv.get<NetworkReset>(key)?.id === id) {
+      this.ctx.storage.kv.delete(key);
+    }
+  }
+
+  network(agentId: string) {
     const route = this.#networkRoute(agentId);
     const runners = this.listRunners(this.#owner())
       .filter((r) => r.online && r.revokedAt === undefined && r.capabilities?.includes("network"))
@@ -1598,8 +1610,8 @@ export class Control extends DurableObject<Env> {
     return { route, runners };
   }
 
-  async forwarding(agentId: string) {
-    const { route, runners } = await this.network(agentId);
+  forwarding(agentId: string) {
+    const { route, runners } = this.network(agentId);
     return { route, runners: forwardingRunners(route, runners) };
   }
 

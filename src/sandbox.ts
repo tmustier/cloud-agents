@@ -468,12 +468,13 @@ export class Sandbox {
   async #intercept(
     owner: string,
     allowedDomains: ReadonlyArray<string> | undefined,
+    routingEnabled: boolean,
   ): Promise<void> {
     const props: EgressProps = {
       owner,
       agentId: this.#agentId,
       target: "sandbox",
-      routingOff: !this.#routingEnabled,
+      routingOff: !routingEnabled,
       ...(allowedDomains && { allowedDomains }),
     };
     const egress = this.#egress({ props });
@@ -483,16 +484,25 @@ export class Sandbox {
 
   /** Install route-aware interception before Control can publish a required route. */
   async enableRouting(): Promise<void> {
-    this.#routingEnabled = true;
-    await this.#starting;
-    if (this.running) {
-      await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains());
+    if (this.#starting) {
+      await this.#starting;
     }
+    if (this.running && !this.#routingEnabled) {
+      await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains(), true);
+    }
+    this.#routingEnabled = true;
   }
 
   async resetBrowserConnections(): Promise<void> {
     if (this.running) {
-      await this.#read("pkill -USR2 -fx 'node /usr/local/sbin/browser-proxy.ts' || test $? = 1");
+      const proc = await this.#container.exec([
+        "sh",
+        "-c",
+        "pkill -USR2 -fx 'node /usr/local/sbin/browser-proxy.ts' || test $? = 1",
+      ]);
+      if ((await proc.exitCode) !== 0) {
+        throw new Error("Could not reset browser connections");
+      }
     }
   }
 
@@ -908,7 +918,7 @@ export class Sandbox {
         this.#profile.select(settings.profile);
         const allowedDomains = await this.#loadAllowedDomains();
         this.#routingEnabled ||= settings.route !== "off";
-        await this.#intercept(owner, allowedDomains);
+        await this.#intercept(owner, allowedDomains, this.#routingEnabled);
         const enableInternet = allowedDomains === undefined;
         if (epoch !== this.#epoch) {
           return;

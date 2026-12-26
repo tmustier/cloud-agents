@@ -252,6 +252,7 @@ describe("workspace backups", () => {
     await sandbox.ready();
     expect(state.routingOff).toEqual([true]);
     await sandbox.enableRouting();
+    await sandbox.enableRouting();
     expect(state.routingOff).toEqual([true, false]);
   });
 
