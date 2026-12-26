@@ -13,6 +13,7 @@ type Resting = Pick<
   | "updatedAt"
   | "seenAt"
   | "unread"
+  | "needsYou"
   | "pinned"
   | "watches"
   | "schedules"
@@ -24,6 +25,7 @@ function keeps({
   status,
   pendingApprovals,
   unread,
+  needsYou,
   pinned,
   watches = [],
   schedules = [],
@@ -33,6 +35,7 @@ function keeps({
     isAgentBusy(status) ||
     pendingApprovals > 0 ||
     unread === true ||
+    needsYou === "question" ||
     pinned === true ||
     watches.length + schedules.length > 0 ||
     landings.some((landing) => !landing.over)
@@ -41,7 +44,7 @@ function keeps({
 
 /**
  * The agents to archive with those below them: each one that nobody among `agents` started, once it and all below it
- * are read, at rest, wait for nothing, and have neither done anything nor been looked at for seven days.
+ * are read, at rest, ask and wait for nothing, and have neither done anything nor been looked at for seven days.
  */
 export function quietFamilies(agents: ReadonlyArray<Resting>, now: number): Array<string> {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));

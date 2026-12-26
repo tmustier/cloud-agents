@@ -80,7 +80,7 @@ function isResting(node: AgentNode, now: number): boolean {
 	const isQuiet = now - lastSeen > QUIET_MS;
 	const mark = signOf(node);
 	if (mark === "none" || mark === "waiting") return isQuiet || sleepsLong(family, now);
-	return mark === "done" || (isQuiet && mark === "needsYou" && !waitsForApproval(node));
+	return mark === "done";
 }
 
 /** Whether a family will be quiet for sure: it watches nothing, and its next schedule is further off than makes one quiet. */
@@ -89,8 +89,6 @@ function sleepsLong(family: readonly AgentRow[], now: number): boolean {
 	const due = family.flatMap(({ schedules = [] }) => schedules.map(({ nextAt }) => nextAt));
 	return !isWatching && due.length > 0 && Math.min(...due) - now > QUIET_MS;
 }
-
-const waitsForApproval = (node: AgentNode) => familyOf(node).some(({ needsYou }) => needsYou === "approval");
 
 export function signOf(node: AgentNode): Mark {
 	const family = familyOf(node);

@@ -121,6 +121,8 @@ export type AgentFleetReport = {
   /** Whether its owner is the one to hear about that run. */
   owed?: boolean;
   needsAnswer?: boolean;
+  /** It said nothing after this entry, so an owner who had seen that has seen all. */
+  quietSince?: number;
   replies?: Array<string>;
   retry?: ModelRetry;
 };

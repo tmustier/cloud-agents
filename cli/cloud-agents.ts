@@ -6,6 +6,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { parseWorkspaceChanges } from "../src/changes.ts";
 import { formatError, isJsonObject, isJsonValue } from "../src/parse.ts";
 import type { JsonValue } from "../src/parse.ts";
+import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { formatFleetTree } from "../src/protocol.ts";
 import { asTable, parseQueryResult, SESSIONS_SCHEMA } from "../src/session-query.ts";
 import type { AgentRecord, AgentRunState } from "../src/protocol.ts";
@@ -706,9 +707,11 @@ async function main(argv: Array<string>): Promise<void> {
       for (const { agent: a, depth } of formatFleetTree(rows)) {
         const indent = "  ".repeat(depth);
         const created = new Date(a.createdAt).toISOString().slice(0, 16);
-        const sandbox = a.sandbox ? " sandbox" : "";
-        const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
-        const archived = a.archivedAt !== undefined ? " archived" : "";
+        const facts = [
+          a.archivedAt === undefined ? "" : " archived",
+          a.sandbox ? " sandbox" : "",
+          a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "",
+        ].join("");
         const shared =
           a.access !== undefined
             ? ` ${a.owner}'s, to ${a.access}`
@@ -716,7 +719,7 @@ async function main(argv: Array<string>): Promise<void> {
               ? ` shared to ${a.sharing}`
               : "";
         console.log(
-          `${indent}${a.id}\t[${a.status}${archived}${sandbox}${cost}${shared}]\t${created}\t${a.model}\t${a.name}`,
+          `${indent}${a.id}\t[${a.status}${facts}${shared}]\t${created}\t${a.model}\t${a.name}\n${indent}  ${moveLine(moveOf(a))}`,
         );
       }
       return;

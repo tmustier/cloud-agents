@@ -6,6 +6,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import { ancestorsOf, canArchive } from "../clients/pi-roam/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
+import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import {
   errorText,
@@ -392,6 +393,10 @@ export function Chat({
       {!narrow && <Figures {...figures} />}
     </>
   );
+  const move =
+    agent === undefined
+      ? undefined
+      : moveOf(busy && agent.status !== "running" ? { ...agent, status: "running" } : agent);
   const awaited =
     busy || agent === undefined || agent.needsYou !== undefined
       ? { watches: [], schedules: [] }
@@ -421,13 +426,19 @@ export function Chat({
             {narrow && (
               <button
                 type="button"
-                className="under"
+                className="under move"
+                data-state={move?.state}
                 aria-haspopup="dialog"
-                aria-label={`About this agent: ${facts ?? agent?.activity ?? agent?.repo ?? ""}`}
+                aria-label={`About this agent: ${[move && moveLine(move), facts].filter(Boolean).join(", ")}`}
                 onClick={() => setShowMore(true)}
               >
-                {facts ?? agent?.activity ?? agent?.repo ?? "\u00a0"}
+                {move === undefined ? "\u00a0" : moveLine(move)}
               </button>
+            )}
+            {!narrow && move !== undefined && (
+              <p className="under move" data-state={move.state}>
+                {moveLine(move)}
+              </p>
             )}
           </div>
           <ChangesStat

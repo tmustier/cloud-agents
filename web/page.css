@@ -176,6 +176,22 @@ button {
   position: relative;
 }
 
+.move[data-state="needsYou"] {
+  color: var(--semantic-color-text-warning);
+}
+
+.move[data-state="failed"] {
+  color: var(--semantic-color-text-negative);
+}
+
+.move[data-state="working"] {
+  color: var(--semantic-color-text-link);
+}
+
+p.under {
+  margin: 0;
+}
+
 .under::after {
   position: absolute;
   inset: -22px 0 -8px;
