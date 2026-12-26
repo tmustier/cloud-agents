@@ -1,5 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
+import { repoRefusal } from "./project";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings } from "./access";
@@ -453,8 +454,11 @@ async function answerApi(
         }
         let project: Project | undefined;
         if (typeof body["repo"] === "string" && body["repo"].trim() !== "") {
-          if (typeof body["target"] === "string" && body["target"].startsWith("runner")) {
-            return json({ error: "only an agent in a sandbox can start in a repository" }, 400);
+          const refusal = repoRefusal(
+            typeof body["target"] === "string" ? body["target"] : undefined,
+          );
+          if (refusal !== undefined) {
+            return json({ error: refusal }, 400);
           }
           const opened = await control.openProject(body["repo"]);
           if ("error" in opened) {

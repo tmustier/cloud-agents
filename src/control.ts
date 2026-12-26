@@ -215,6 +215,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "schedules", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "repo", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "owed", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "checkout_failed", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "said_through", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "told_through", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "seen_through", "INTEGER");
@@ -414,6 +415,15 @@ export class Control extends DurableObject<Env> {
 
   removeSecret(name: string, repo?: string): boolean {
     return this.#secrets.remove(name, repo);
+  }
+
+  /** Whether the agent's sandbox has the code of its repository, whose secrets it gets only then. */
+  setCheckedOut(agentId: string, isThere: boolean): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE agents SET checkout_failed = ? WHERE id = ?",
+      isThere ? 0 : 1,
+      agentId,
+    );
   }
 
   /** What the agent may know of its secrets. */

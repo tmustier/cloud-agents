@@ -23,6 +23,18 @@ function lastChoice({ default: usual, models }: Models): Choice {
   };
 }
 
+/** Which secrets an agent in `repo` gets. Give it `repo` as its key too, so that it starts over with another one. */
+function SecretNames({ repo }: { repo: string | null }) {
+  const [names, setNames] = useState<Array<string>>([]);
+  useEffect(() => {
+    api.secrets(repo).then(
+      (found) => setNames(found.map(({ name }) => name)),
+      () => setNames([]),
+    );
+  }, [repo]);
+  return names.length > 0 && <p className="quiet">Secrets: {names.join(", ")}</p>;
+}
+
 export function NewAgent({
   models,
   onStarted,
@@ -39,22 +51,6 @@ export function NewAgent({
       () => setRepositories([]),
     );
   }, []);
-  const [secrets, setSecrets] = useState<Array<string>>([]);
-  useEffect(() => {
-    let isLatest = true;
-    const show = (names: Array<string>) => {
-      if (isLatest) {
-        setSecrets(names);
-      }
-    };
-    api.secrets(repo).then(
-      (found) => show(found.map(({ name }) => name)),
-      () => show([]),
-    );
-    return () => {
-      isLatest = false;
-    };
-  }, [repo]);
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   return (
@@ -75,7 +71,7 @@ export function NewAgent({
         <p className="quiet">
           It gets its own Linux machine and keeps working after you close this page.
         </p>
-        {secrets.length > 0 && <p className="quiet">Secrets: {secrets.join(", ")}</p>}
+        <SecretNames key={repo} repo={repo} />
       </div>
       <MessageBox
         draft="new"

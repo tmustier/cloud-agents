@@ -1,6 +1,6 @@
 /** A project's secrets and how each reaches its agents. Pure, so tests can use it. */
 import { matchDomainPattern, normalizeAllowedDomains } from "./egress-policy";
-import { isUnderPrefix } from "./job-spec";
+import { isUnambiguous, isUnderPrefix } from "./job-spec";
 import { formatError, isJsonObject } from "./parse";
 import { parseRepo } from "./project";
 
@@ -63,10 +63,11 @@ function parseHost(text: string): string {
   if (host === undefined || host === "*") {
     throw new Error("name the hosts a proxy secret is for; any host it is sent to can read it");
   }
-  const path = new URL(`https://${host}${place.pathPrefix}`).pathname.replace(/\/*$/, "/");
-  if (!isUnderPrefix(path, path)) {
-    throw new Error(`${path} can mean different folders to different servers`);
+  // Before the URL parser resolves dots, which could widen the path that was asked for.
+  if (/[?#*]/.test(place.pathPrefix) || !isUnambiguous(place.pathPrefix)) {
+    throw new Error(`${place.pathPrefix} is no plain path, such as /v1/customers`);
   }
+  const path = new URL(`https://${host}${place.pathPrefix}`).pathname.replace(/\/*$/, "/");
   return path === "/" ? host : `${host}${path}`;
 }
 
@@ -194,10 +195,7 @@ function checkSecret(name: string, use: SecretUse, value: string): void {
 }
 
 function isAt({ host, pathPrefix }: Place, url: { host: string; path: string }): boolean {
-  return (
-    matchDomainPattern(url.host, host) &&
-    (pathPrefix === "/" || isUnderPrefix(url.path, pathPrefix))
-  );
+  return matchDomainPattern(url.host, host) && isUnderPrefix(url.path, pathPrefix);
 }
 
 /** The headers a request gets. Of two secrets in the same header, the one set for a closer address counts. */
