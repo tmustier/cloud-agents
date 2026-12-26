@@ -1000,6 +1000,7 @@ async function dispatchSlackMessage(
       const blocks = buildApprovalBlocks({
         agentName: agent?.name ?? item.agentId,
         agentId: item.agentId,
+        taskId: item.taskId,
         tool: item.tool,
         argumentsJson: item.argumentsJson,
         key: item.key,
@@ -1102,10 +1103,14 @@ async function handleSlackInteractions(
   const control = controlForOwner(owner, env.OWNER);
   const allow = action.action === "allow";
   try {
+    if (action.of === undefined) {
+      throw new Error("this message is from an older version; send !approvals for a new one");
+    }
     const approval = await control.decide(
       action.key,
       allow,
       allow ? undefined : "Refused from Slack",
+      action.of,
     );
     const delivered = await exports.Agent.getByName(approval.agentId).decide(
       approval.taskId,

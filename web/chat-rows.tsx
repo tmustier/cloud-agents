@@ -29,6 +29,7 @@ import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { Pictures, PictureStrip } from "./pictures.tsx";
 import type { Shot } from "./pictures.tsx";
+import { revealed } from "./reveal.ts";
 
 type Whole = (entries: ReadonlyArray<number>) => Promise<Array<TimelineEntry>>;
 
@@ -127,7 +128,7 @@ export const ChatRow = memo(function ChatRow({
       return <MadeRow agent={agent} made={row} />;
     case "turn":
       return (
-        <Fold title={workedFor(row)} askedOpen={row.rows.some(({ key }) => key === target)}>
+        <Fold title={workedFor(row)} target={row.rows.find(({ key }) => key === target)?.key}>
           <div className="turn">
             {row.rows.length === 1 && row.rows[0]?.kind === "steps"
               ? row.rows[0].steps.map((step) => (
@@ -407,27 +408,28 @@ function Answer({ text, writing }: { text: string; writing: boolean }) {
 function Fold({
   title,
   note,
-  askedOpen = false,
+  target,
   children,
 }: {
   title: ReactNode;
   note?: ReactNode;
-  askedOpen?: boolean;
+  /** The message in it that a link names. */
+  target?: string | undefined;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(askedOpen);
-  const [wasAsked, setWasAsked] = useState(askedOpen);
-  if (wasAsked !== askedOpen) {
-    setWasAsked(askedOpen);
-    setOpen(open || askedOpen);
+  const [kept, setKept] = useState({ open: target !== undefined, target });
+  const now = revealed(kept, target);
+  if (now !== kept) {
+    setKept(now);
   }
+  const { open } = now;
   return (
     <details
       className="fold"
       open={open}
       onToggle={(event) => {
         if (event.target === event.currentTarget) {
-          setOpen(event.currentTarget.open);
+          setKept({ open: event.currentTarget.open, target });
         }
       }}
     >

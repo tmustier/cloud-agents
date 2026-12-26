@@ -5,6 +5,7 @@ import { accessEmail, accessSettings } from "../src/access.ts";
 import { parsePatch } from "../clients/pi-roam/patch-model.ts";
 import { toSend } from "../web/draft.ts";
 import { lineWords, placeOf } from "../web/line-comment.ts";
+import { revealed } from "../web/reveal.ts";
 import { assetAnswer, webRefusal, webRequest } from "../src/web.ts";
 
 const SETTINGS = {
@@ -201,25 +202,44 @@ it("sends a comment on a changed line with the line it is about", () => {
   });
 });
 
-it("keeps a comment on its line when the patch changes, or says that the line moved on", () => {
-  const before = parsePatch("@@ -1,2 +1,3 @@\n a {\n+  one();\n }").rows;
-  const line = before.find((row) => row.text === "  one();");
-  if (line === undefined) {
+const patchRows = (...lines: Array<string>) =>
+  parsePatch(["@@ -1,2 +1,9 @@", ...lines].join("\n")).rows;
+
+function picked(lines: Array<string>, text: string) {
+  const among = patchRows(...lines);
+  const row = among.find((one) => one.text === text);
+  if (row === undefined) {
     throw new Error("no such line");
   }
-  expect(placeOf(before, line)).toBe(2);
-  const after = parsePatch("@@ -1,2 +1,4 @@\n a {\n+  zero();\n+  one();\n }").rows;
-  const place = placeOf(after, line);
-  expect(place === undefined ? undefined : after[place]).toMatchObject({
-    text: "  one();",
-    new: 3,
-  });
-  for (const text of ["+  two();", "+  one();\n+  one();"]) {
-    expect(placeOf(parsePatch(`@@ -1,2 +1,4 @@\n a {\n${text}\n }`).rows, line)).toBeUndefined();
-  }
-  expect(lineWords("a.ts", { row: line, isStale: true })).toBe(
+  return { row, among };
+}
+
+it("keeps a comment on its line when the patch changes, or says that the line moved on", () => {
+  const line = picked([" a {", "+one();", " }"], "one();");
+  expect(placeOf(line.among, line)).toBe(2);
+  expect(placeOf(patchRows(" a {", "+zero();", "+one();", " }"), line)).toBe(3);
+  expect(placeOf(patchRows(" a {", "+two();", " }"), line)).toBeUndefined();
+  expect(placeOf(patchRows(" a {", "+one();", "+one();", " }"), line)).toBeUndefined();
+  expect(lineWords("a.ts", { row: line.row, isStale: true })).toBe(
     "`a.ts` line 2, which has changed since",
   );
+});
+
+it("never moves a comment from a line that is gone to another like it", () => {
+  const twice = picked([" a {", "+return;", " }", " b {", "+return;", " }"], "return;");
+  expect(placeOf(patchRows(" a {", " }", " b {", "+return;", " }"), twice)).toBeUndefined();
+  const once = picked([" a {", "+return;", " done", " b {", " end"], "return;");
+  expect(placeOf(patchRows(" a {", " done", " b {", "+return;", " end"), once)).toBeUndefined();
+});
+
+it("opens a fold for each new link into it, and leaves it as the reader put it otherwise", () => {
+  const first = revealed({ open: false, target: undefined }, "18-1");
+  expect(first).toEqual({ open: true, target: "18-1" });
+  const closed = { ...first, open: false };
+  expect(revealed(closed, "18-1")).toBe(closed);
+  expect(revealed(closed, "24-0").open).toBe(true);
+  expect(revealed(closed, undefined).open).toBe(false);
+  expect(revealed(first, undefined).open).toBe(true);
 });
 
 const page = () => new Response("<html>", { headers: { "content-type": "text/html" } });

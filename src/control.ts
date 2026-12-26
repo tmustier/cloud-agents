@@ -787,6 +787,7 @@ export class Control extends DurableObject<Env> {
     const blocks = buildApprovalBlocks({
       agentName: name,
       agentId,
+      taskId: ask.taskId,
       tool: ask.tool,
       argumentsJson: ask.argumentsJson,
       key: ask.key,

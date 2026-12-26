@@ -49,6 +49,7 @@ describe("slack helpers", () => {
     const input = {
       agentName: "<!channel> & <https://evil.example|you>",
       agentId: "a1",
+      taskId: "1",
       tool: "send",
       argumentsJson: '{"to":"<@U1>"}',
       key: "0123456789",
@@ -205,6 +206,7 @@ describe("slack helpers", () => {
     const blocks = buildApprovalBlocks({
       agentName: "inbox-helper",
       agentId: "agent-1",
+      taskId: "12",
       tool: "superhuman__send_draft",
       argumentsJson: '{"draft_id":"d1"}',
       key: "deadbeef12345678",

@@ -76,8 +76,17 @@ beforeEach(async () => {
 	worker.calls = [];
 	worker.agents = [agent("a1", 1), agent("a2", 2)];
 	worker.approvals = [
-		{ key: "k1", agentId: "a2", tool: "slack__send", arguments: { text: "hi" }, createdAt: 5, until: 9 },
-		{ key: "k0", agentId: "a1", tool: "old", arguments: {}, createdAt: 1, until: 2, decision: { allow: true } },
+		{ key: "k1", agentId: "a2", taskId: "7", tool: "slack__send", arguments: { text: "hi" }, createdAt: 5, until: 9 },
+		{
+			key: "k0",
+			agentId: "a1",
+			taskId: "3",
+			tool: "old",
+			arguments: {},
+			createdAt: 1,
+			until: 2,
+			decision: { allow: true },
+		},
 	];
 	k = await kindServer(
 		{ name: cloudPlugin.name, root: ROOT, server: connectionServer(fakeFetch, memoryVault) },
@@ -127,13 +136,13 @@ it("lets a Participant decide and end what an agent waits for, each followed by 
 		worker.calls = [];
 		await ref.unwatch!({ agent: "a1", url: "https://github.com/o/r/pull/6" }, ctx);
 		await ref.unschedule!({ agent: "a1", id: "s1" }, ctx);
-		await ref.decide!({ key: "k1", allow: false, reason: "no" }, ctx);
+		await ref.decide!({ key: "k1", agentId: "a2", taskId: "7", allow: false, reason: "no" }, ctx);
 		await until(ref.approvals!, (approvals) => approvals.length === 0, within("the decided approval", ctx));
 		const writes = worker.calls.filter((c) => c.startsWith("POST"));
 		assert.deepEqual(writes, [
 			'POST /agents/a1/watches {"stop":"https://github.com/o/r/pull/6"}',
 			'POST /agents/a1/schedules {"stop":"s1"}',
-			'POST /approvals/k1 {"allow":false,"reason":"no"}',
+			'POST /approvals/k1 {"agentId":"a2","taskId":"7","allow":false,"reason":"no"}',
 		]);
 	});
 	assert.ok(worker.calls.filter((c) => c === "GET /agents").length >= 3, "a refresh after each change");
@@ -168,7 +177,7 @@ it("says it isn't connected before it is", async () => {
 	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
 		await ref.refresh!(ctx);
 		await until(ref.error!, (error) => error.startsWith("Not connected"), within("the error", ctx));
-		await assert.rejects(ref.decide!({ key: "k1", allow: true }, ctx), /Not connected/);
+		await assert.rejects(ref.decide!({ key: "k1", agentId: "a2", taskId: "7", allow: true }, ctx), /Not connected/);
 	});
 });
 

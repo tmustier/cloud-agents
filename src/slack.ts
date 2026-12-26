@@ -1,3 +1,4 @@
+import type { AskingCall } from "./approvals";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 
@@ -28,6 +29,8 @@ export type SlackApprovalAction = {
   userId: string;
   action: "allow" | "refuse";
   key: string;
+  /** The call that asked; a card from an older version does not say. */
+  of?: AskingCall;
   responseUrl?: string;
   channel?: string;
   messageTs?: string;
@@ -226,6 +229,11 @@ export function parseSlackInteractionPayload(rawFormBody: string): SlackApproval
     action: actionId === "approval_allow" ? "allow" : "refuse",
     key: value,
   };
+  const [key, agentId, taskId] = value.split("/");
+  if (key && agentId && taskId) {
+    result.key = key;
+    result.of = { agentId, taskId };
+  }
   if (typeof parsed["response_url"] === "string" && parsed["response_url"] !== "") {
     result.responseUrl = parsed["response_url"];
   }
@@ -268,10 +276,12 @@ export function buildAlertBlocks(input: {
 export function buildApprovalBlocks(input: {
   agentName: string;
   agentId: string;
+  taskId: string;
   tool: string;
   argumentsJson: string;
   key: string;
 }): Array<SlackBlock> {
+  const value = `${input.key}/${input.agentId}/${input.taskId}`;
   const formattedArgs = slackEscape(formatArgsPreview(input.argumentsJson));
   const short = input.key.slice(0, 8);
   return [
@@ -300,14 +310,14 @@ export function buildApprovalBlocks(input: {
           text: { type: "plain_text", text: "Approve" },
           style: "primary",
           action_id: "approval_allow",
-          value: input.key,
+          value,
         },
         {
           type: "button",
           text: { type: "plain_text", text: "Refuse" },
           style: "danger",
           action_id: "approval_refuse",
-          value: input.key,
+          value,
         },
       ],
     },

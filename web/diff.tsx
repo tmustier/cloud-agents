@@ -3,7 +3,7 @@ import { Fragment, memo, useMemo, useState } from "react";
 import { parsePatch } from "../clients/pi-roam/patch-model.ts";
 import type { PatchRow } from "../clients/pi-roam/patch-model.ts";
 import { placeOf } from "./line-comment.ts";
-import type { LineComment } from "./line-comment.ts";
+import type { LineComment, Picked } from "./line-comment.ts";
 
 const SIGNS = { add: "+", remove: "−", same: "", hunk: "", note: "" };
 
@@ -16,8 +16,8 @@ export const Diff = memo(function Diff({
   onComment?: (comment: LineComment) => void;
 }) {
   const { rows } = useMemo(() => parsePatch(patch), [patch]);
-  const [asked, setAsked] = useState<PatchRow>();
-  const [made, setMade] = useState<ReadonlyArray<{ row: PatchRow; text: string }>>([]);
+  const [asked, setAsked] = useState<Picked>();
+  const [made, setMade] = useState<ReadonlyArray<{ picked: Picked; text: string }>>([]);
   // The field moves with its line when the patch changes, which makes it anew.
   const [draft, setDraft] = useState("");
   const place = asked === undefined ? undefined : placeOf(rows, asked);
@@ -27,14 +27,14 @@ export const Diff = memo(function Diff({
   };
   const form = asked !== undefined && (
     <CommentForm
-      on={place === undefined ? asked.text : undefined}
+      on={place === undefined ? asked.row.text : undefined}
       text={draft}
       onText={setDraft}
       onCancel={close}
       onAdd={(text) => {
-        const row = (place === undefined ? undefined : rows[place]) ?? asked;
+        const row = (place === undefined ? undefined : rows[place]) ?? asked.row;
         onComment?.({ row, text, isStale: place === undefined });
-        setMade([...made, { row, text }]);
+        setMade([...made, { picked: place === undefined ? asked : { row, among: rows }, text }]);
         close();
       }}
     />
@@ -49,11 +49,11 @@ export const Diff = memo(function Diff({
             onAsk={
               onComment === undefined
                 ? undefined
-                : () => (place === index ? close() : setAsked(row))
+                : () => (place === index ? close() : setAsked({ row, among: rows }))
             }
           />
           {made
-            .filter((one) => placeOf(rows, one.row) === index)
+            .filter((one) => placeOf(rows, one.picked) === index)
             .map(({ text }) => (
               <p key={text} className="comment">
                 <span className="quiet">Added to your message:</span> {text}

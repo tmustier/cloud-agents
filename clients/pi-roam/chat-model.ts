@@ -161,7 +161,7 @@ export function rowsOf(
 		if (entry.role === "user") {
 			const own = isOwn(entry);
 			const text = own ? textOf(entry.parts) : withoutEnvelope(textOf(entry.parts));
-			const report = own ? undefined : reportOf(text);
+			const report = entry.source === "child_result" ? reportOf(text) : undefined;
 			if (report !== undefined) {
 				rows.push({ kind: "report", key: `${entry.id}`, ...report, at: entry.at });
 				continue;

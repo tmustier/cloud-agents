@@ -2,6 +2,8 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import { approvalToDecide, readAskingCall } from "../src/approvals";
 import type { ApprovalRecord } from "../src/approvals";
+import { isJsonObject } from "../src/parse";
+import { buildApprovalBlocks, parseSlackInteractionPayload } from "../src/slack";
 
 const KEY = "ab".repeat(32);
 
@@ -23,6 +25,16 @@ function asked(agentId: string, more: Partial<ApprovalRecord> = {}): ApprovalRec
 function decide(rows: Array<ApprovalRecord>, of?: { agentId: string; taskId: string }) {
   const pending = rows.filter((row) => row.decision === undefined && row.until > 10);
   return approvalToDecide({ pending, recent: rows }, { prefix: KEY, allow: true, of }, 10).agentId;
+}
+
+/** What Slack sends when Approve is pressed on the card for `row`. */
+function pressed(row: ApprovalRecord) {
+  const buttons = buildApprovalBlocks({ agentName: "A", ...row }).flatMap(({ elements }) =>
+    Array.isArray(elements) ? elements : [],
+  );
+  const button = buttons.find((one) => isJsonObject(one) && one["action_id"] === "approval_allow");
+  const payload = JSON.stringify({ type: "block_actions", user: { id: "U1" }, actions: [button] });
+  return parseSlackInteractionPayload(`payload=${encodeURIComponent(payload)}`);
 }
 
 describe("which call a decision is about", () => {
@@ -71,5 +83,13 @@ describe("which call a decision is about", () => {
     expect(() => decide([asked("a", { decision: { allow: false, at: 5 } })], of)).toThrow(
       "already refused",
     );
+  });
+
+  it("refuses a Slack card whose call was decided on the page, though another waits for the same", () => {
+    const refused = asked("a", { decision: { allow: false, at: 5 }, deliveredAt: 6 });
+    const action = pressed(refused);
+    expect(action?.of).toEqual({ agentId: "a", taskId: "1" });
+    expect(() => decide([refused, asked("b")], action?.of)).toThrow("No pending approval");
+    expect(decide([asked("a"), asked("b")], action?.of)).toBe("a");
   });
 });

@@ -29,12 +29,13 @@ import { type FetchLike, normalUrl, type WorkerApi } from "./worker-api.ts";
 type Context = Ctx<PiRoamPrincipal>;
 
 const Snapshot = cloudPlugin.thingValue(ConnectionKind, "snapshot", {
-	version: 6,
+	version: 7,
 	schema: obj({ agents: arr(AgentRow), approvals: arr(ApprovalRow), refreshedAt: num(), error: str() }),
 	empty: { agents: [], approvals: [], refreshedAt: 0, error: "" },
+	/** Approvals are read again at once; older ones do not say which call asked. */
 	migrate: (old: JsonValue) => ({
+		...(old as { agents: AgentRow[]; refreshedAt: number; error: string }),
 		approvals: [],
-		...(old as { agents: AgentRow[]; approvals?: ApprovalRow[]; refreshedAt: number; error: string }),
 	}),
 });
 
@@ -123,7 +124,7 @@ export function connectionServer(fetchImpl: FetchLike = fetch, vault: TokenVault
 					},
 					unwatch: ({ agent, url }, ctx) => change(ctx, (api) => api.unwatch(agent, url)),
 					unschedule: ({ agent, id }, ctx) => change(ctx, (api) => api.unschedule(agent, id)),
-					decide: ({ key, allow, reason }, ctx) => change(ctx, (api) => api.decide(key, allow, reason)),
+					decide: (decision, ctx) => change(ctx, (api) => api.decide(decision)),
 					agentOf: async ({ session }, ctx) => {
 						const { placement } = await ctx.get(SessionPlacement, { session });
 						// Settled as the session first starts, which showing it does.
