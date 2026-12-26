@@ -370,11 +370,9 @@ export class Sandbox {
     return !this.#container.running && this.#starting === undefined;
   }
 
-  async checkpoint(): Promise<WorkspaceSnapshotRecord | undefined> {
-    if (!this.#restoring.get()) {
-      await this.#profile.save();
-    }
-    return this.saveWorkspace();
+  async checkpoint() {
+    const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(false);
+    return { workspace: (await this.saveWorkspace()) ?? null, warning };
   }
 
   get dirty(): boolean {
@@ -591,7 +589,7 @@ export class Sandbox {
     if (!this.#onlyScripts || this.#starting !== undefined) {
       return;
     }
-    await this.#profile.saveBeforeStop();
+    await this.#profile.saveWithWarning(true);
     if (!this.#onlyScripts || this.#starting !== undefined) {
       return;
     }
@@ -736,7 +734,7 @@ export class Sandbox {
   }
 
   async stop(): Promise<string | undefined> {
-    const warning = this.#restoring.get() ? undefined : await this.#profile.saveBeforeStop();
+    const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
     const saved = await this.saveWorkspace().catch(() => {});
     this.#epoch++;
     this.terminal.end();

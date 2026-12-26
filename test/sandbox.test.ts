@@ -260,6 +260,23 @@ describe("workspace backups", () => {
     expect(state.routingOff).toEqual([true, false]);
   });
 
+  it("returns a profile warning alongside a successful workspace checkpoint and keeps running", async () => {
+    const { sandbox, state, r2 } = setUp({ withProfile: true });
+    await sandbox.ready();
+    state.files = "keep this";
+    state.uploadFails = true;
+    const { workspace, warning } = await sandbox.checkpoint();
+    expect(warning).toContain("Upload rejected");
+    expect(state.notices).toContain(warning);
+    expect(workspace?.r2Key).toBe(FIRST);
+    expect(r2.get(FIRST)).toBe("keep this");
+    expect(state.running).toBe(true);
+    expect(state.snapshots).toBe(0);
+    state.uploadFails = false;
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(state.profileSaves).toBe(1);
+  });
+
   it("reports profile upload errors but still backs up the workspace and stops", async () => {
     const { sandbox, state, r2 } = setUp({ withProfile: true });
     await sandbox.ready();

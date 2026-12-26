@@ -854,7 +854,7 @@ async function answerApi(
         return json({ restored: ids });
       }
       if (request.method === "POST" && action === "checkpoint-sandbox") {
-        return json({ workspace: (await agent.checkpointSandbox()) ?? null });
+        return json(await agent.checkpointSandbox());
       }
       if (request.method === "POST" && action === "use-previous-backup") {
         try {

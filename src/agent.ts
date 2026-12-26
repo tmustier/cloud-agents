@@ -2158,7 +2158,7 @@ export class Agent extends DurableObject<Env> {
     });
   }
 
-  async checkpointSandbox(): Promise<WorkspaceSnapshotRecord | undefined> {
+  checkpointSandbox() {
     return this.sandbox.checkpoint();
   }
 
