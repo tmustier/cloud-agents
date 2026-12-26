@@ -55,6 +55,9 @@ with sqlite3.connect(sys.argv[1]) as db:
       const restored = join(dir, "second");
       execFileSync("python3", ["-I", script, "restore", restored], { input: bytes });
       expect(readFileSync(join(restored, "Default", "Cookies")).includes("test-only")).toBe(true);
+      expect(readFileSync(join(restored, "Default", "Preferences"), "utf8")).toContain(
+        '"restore_on_startup":1',
+      );
       expect(
         readFileSync(join(restored, "Default", "Local Storage", "leveldb", "123.ldb"), "utf8"),
       ).toBe("site-data");

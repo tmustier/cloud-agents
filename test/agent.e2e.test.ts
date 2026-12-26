@@ -925,9 +925,72 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(listing).not.toMatch(/^late$/m);
   });
 
-  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async ({
-    expect,
-  }) => {
+  function terminal(agentId: string) {
+    const socket = openAuthenticatedWebSocket(
+      `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/terminal?cols=100&rows=30`,
+      apiToken,
+    );
+    socket.binaryType = "arraybuffer";
+    let seen = "";
+    let closed: number | undefined;
+    socket.addEventListener("message", (event) => {
+      seen +=
+        typeof event.data === "string"
+          ? event.data
+          : // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
+            new TextDecoder().decode(event.data as ArrayBuffer);
+    });
+    socket.addEventListener("close", (event) => {
+      closed = event.code;
+    });
+    return {
+      type: (text: string) => socket.send(new TextEncoder().encode(text)),
+      see: (text: string) =>
+        expect.poll(() => seen, { timeout: 120_000, interval: 200 }).toContain(text),
+      close: () => socket.close(),
+      closed: () => expect.poll(() => closed, { timeout: 60_000 }),
+    };
+  }
+
+  it("restores a named profile in a second sandbox without bringing Access cookies along", async () => {
+    const profile = "profile-e2e";
+    expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
+    const visit = async (script: string, proof: string) => {
+      const started = await api("POST", "/agents", {
+        profile,
+        model: "anthropic/claude-sonnet-5-5",
+        task: "Reply ok, no tools.",
+      });
+      if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+        throw new Error(`Could not start sandbox: ${started.status}`);
+      }
+      const id = started.json["id"];
+      createdWorkspaces.push(`workspaces/${OWNER}/${id}`);
+      const shell = terminal(id);
+      try {
+        await shell.see('{"type":"live"}');
+        shell.type(
+          `agent-browser open https://example.com && agent-browser eval '${script}'; exit\r`,
+        );
+        await shell.see(proof);
+        await shell.closed().toBe(4000);
+      } finally {
+        shell.close();
+        expect((await api("POST", `/agents/${id}/stop-sandbox`)).status).toBe(200);
+      }
+    };
+    try {
+      await visit(
+        'document.cookie="sample=session"; document.cookie="CF_Authorization=dummy"; localStorage.setItem("marker","kept"); document.cookie.includes("dummy") && "saved-"+localStorage.getItem("marker")',
+        '"saved-kept"',
+      );
+      await visit('document.cookie+"/"+localStorage.getItem("marker")', '"sample=session/kept"');
+    } finally {
+      expect((await api("DELETE", `/profiles/${profile}`)).status).toBe(200);
+    }
+  });
+
+  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async () => {
     const started = await api("POST", "/agents", {
       name: "terminal-e2e",
       ...QUICK,
@@ -939,34 +1002,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const agentId = started.json["id"];
     expect((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
 
-    const connect = () => {
-      const socket = openAuthenticatedWebSocket(
-        `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/terminal?cols=100&rows=30`,
-        apiToken,
-      );
-      socket.binaryType = "arraybuffer";
-      let seen = "";
-      let closed: number | undefined;
-      socket.addEventListener("message", (event) => {
-        seen +=
-          typeof event.data === "string"
-            ? event.data
-            : // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
-              new TextDecoder().decode(event.data as ArrayBuffer);
-      });
-      socket.addEventListener("close", (event) => {
-        closed = event.code;
-      });
-      return {
-        type: (text: string) => socket.send(new TextEncoder().encode(text)),
-        see: (text: string) =>
-          expect.poll(() => seen, { timeout: 120_000, interval: 200 }).toContain(text),
-        close: () => socket.close(),
-        closed: () => expect.poll(() => closed, { timeout: 60_000 }),
-      };
-    };
-
-    const first = connect();
+    const first = terminal(agentId);
     await first.see('{"type":"live"}');
     first.type("stty size; tty; X=kept$((40+2)); echo typed > /workspace/typed.txt; pwd\r");
     await first.see("30 100");
@@ -977,7 +1013,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     await new Promise<void>((resolve) => {
       setTimeout(resolve, 150_000);
     });
-    const second = connect();
+    const second = terminal(agentId);
     await second.see("30 100");
     await second.see('{"type":"live"}');
     second.type("echo again-$X; exit 3\r");

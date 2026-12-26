@@ -1497,6 +1497,7 @@ export class Control extends DurableObject<Env> {
     if (set !== undefined) {
       this.ctx.storage.kv.put(key, set);
     }
+    // agent-default (not a user rule): 2026-12-26 — routes are opt-in per sandbox, as in Amp.
     const route = set ?? this.ctx.storage.kv.get<NetworkRoute>(key) ?? "off";
     const runners =
       route === "off"

@@ -1,3 +1,4 @@
+import contextlib
 import os
 import pathlib
 import shutil
@@ -12,11 +13,14 @@ STORES = {"IndexedDB", "Local Storage", "WebStorage", "File System"}
 
 
 def database(source, target):
-    with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as live, sqlite3.connect(target) as copy:
+    with contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as live, \
+            contextlib.closing(sqlite3.connect(target)) as copy:
         live.backup(copy)
         if source.name == "Cookies":
             copy.execute("PRAGMA secure_delete = ON")
-            copy.execute("DELETE FROM cookies WHERE lower(name) LIKE 'cf_authorization%' OR lower(name) LIKE 'cf_appsession%' OR lower(host_key) LIKE '%.cloudflareaccess.com'")
+            copy.execute("""DELETE FROM cookies WHERE lower(name) GLOB 'cf_authorization*'
+                         OR lower(name) GLOB 'cf_appsession*'
+                         OR lower(host_key) LIKE '%.cloudflareaccess.com'""")
             copy.commit()
             copy.execute("VACUUM")
 
@@ -44,6 +48,10 @@ def save(folder, output):
 
 def restore(folder, source):
     folder.mkdir(parents=True, exist_ok=True)
+    # Chrome discards session cookies on startup without this preference, even with --restore-last-session.
+    (folder / "Preferences").write_text('{"session":{"restore_on_startup":1}}')
+    if source is None:
+        return
     with tarfile.open(fileobj=source, mode="r|gz") as archive:
         for member in archive:
             path = pathlib.PurePosixPath(member.name)
@@ -62,4 +70,4 @@ if __name__ == "__main__":
     if sys.argv[1] == "save":
         print(save(profile, pathlib.Path(sys.argv[3])))
     else:
-        restore(profile, sys.stdin.buffer)
+        restore(profile, sys.stdin.buffer if sys.argv[1] == "restore" else None)

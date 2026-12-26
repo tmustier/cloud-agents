@@ -350,7 +350,9 @@ export class Sandbox {
   async keepAfterRestart(): Promise<void> {
     if (this.#container.running) {
       await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
-      this.#profile.active(INACTIVITY_TIMEOUT_MS);
+      if (!this.#restoring.get()) {
+        this.#profile.active(INACTIVITY_TIMEOUT_MS);
+      }
     }
   }
 
@@ -932,7 +934,12 @@ export class Sandbox {
             await this.#restoreWorkspace({ r2Key: saved.r2Key, savedAt: saved.savedAt });
           }
         }
-        await this.#profile.restore(this.#files, owner);
+        try {
+          await this.#profile.restore(this.#files, owner);
+        } catch (error) {
+          await this.#container.destroy("its Chrome profile could not be restored");
+          throw error;
+        }
         this.#restoring.set(false);
         await this.#restored(undefined);
         if (this.#project.get() !== undefined) {

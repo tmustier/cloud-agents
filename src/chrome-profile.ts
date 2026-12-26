@@ -45,12 +45,10 @@ export class SandboxProfile {
       return;
     }
     const object = await files.get(profileKey(owner, profile));
-    if (object === null) {
-      return;
-    }
-    const proc = await this.#container.exec(["python3", "-I", "-c", script, "restore", DIRECTORY], {
-      stdin: object.body,
-    });
+    const proc = await this.#container.exec(
+      ["python3", "-I", "-c", script, object ? "restore" : "create", DIRECTORY],
+      object ? { stdin: object.body } : {},
+    );
     if ((await proc.exitCode) !== 0) {
       throw new Error(`Could not restore Chrome profile ${profile.name}`);
     }
