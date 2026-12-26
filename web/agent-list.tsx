@@ -11,9 +11,10 @@ import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { go } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { ChevronIcon, NewIcon } from "./icons.tsx";
+import { ChevronIcon, NewIcon, SearchIcon } from "./icons.tsx";
+import { fetchAhead } from "./kept.ts";
 import { Notice } from "./notice.tsx";
-import { SearchTrigger } from "./palette.tsx";
+import { openSearch, SearchTrigger } from "./palette.tsx";
 
 const HEADINGS: Record<AgentGroup["kind"], string> = {
   needsYou: "Needs you",
@@ -27,6 +28,9 @@ const HEADINGS: Record<AgentGroup["kind"], string> = {
 
 // agent-default (not a user rule): 2026-12-26 — what is over starts folded.
 const FOLDED: ReadonlySet<string> = new Set(["older", "archived"]);
+
+// agent-default (not a user rule): 2026-12-26 — how many chats with news are read before they are opened.
+const MOST_AHEAD = 4;
 
 export function ago(at: number, now = Date.now()): string {
   const minutes = Math.floor((now - at) / 60_000);
@@ -53,6 +57,17 @@ export function AgentList({
 }) {
   const groups = useGroups(agents);
   const names = useMemo(() => repositoryNames(agents ?? []), [agents]);
+  const news = (agents ?? [])
+    .filter((agent) => agent.unread === true && agent.archivedAt === undefined)
+    .toSorted((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MOST_AHEAD)
+    .map((agent) => agent.id)
+    .join(" ");
+  useEffect(() => {
+    for (const id of news === "" ? [] : news.split(" ")) {
+      fetchAhead(id);
+    }
+  }, [news]);
   const elsewhere = {
     ...approvals,
     waiting: approvals.waiting.filter((approval) => approval.agentId !== selected),
@@ -62,10 +77,23 @@ export function AgentList({
       <header className="bar">
         <h1>Agents</h1>
         <div className="buttons">
+          <button
+            type="button"
+            className="icon only-narrow"
+            aria-label="Search"
+            onClick={openSearch}
+          >
+            <SearchIcon />
+          </button>
           <button type="button" className="icon" aria-label="Usage" onClick={() => go("/usage")}>
             <BarChartIcon />
           </button>
-          <button type="button" className="icon" aria-label="New agent" onClick={() => go("/new")}>
+          <button
+            type="button"
+            className="icon only-wide"
+            aria-label="New agent"
+            onClick={() => go("/new")}
+          >
             <NewIcon />
           </button>
         </div>
@@ -87,6 +115,14 @@ export function AgentList({
           />
         ))}
       </div>
+      <button
+        type="button"
+        className="new only-narrow"
+        aria-label="New agent"
+        onClick={() => go("/new")}
+      >
+        <NewIcon />
+      </button>
     </section>
   );
 }

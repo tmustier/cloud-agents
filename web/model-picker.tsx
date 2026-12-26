@@ -1,9 +1,10 @@
-import { Dropdown, SearchableDropdown } from "@earendil-works/elanor-react";
+import { Dropdown, SearchableDropdown, SegmentedControl } from "@earendil-works/elanor-react";
 import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-list.ts";
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useRef, useState } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { ClaudeLimit } from "./claude-limit.tsx";
+import { ChevronIcon } from "./icons.tsx";
 import type { ModelOption } from "../src/protocol.ts";
 
 export type Choice = { model: string; thinking: string };
@@ -28,10 +29,13 @@ export function ModelPicker({
   models,
   value,
   onChange,
+  levelsInRow = false,
 }: {
   models: ReadonlyArray<ModelOption>;
   value: Choice;
   onChange: (choice: Choice) => void;
+  /** Shows every thinking level, one press away, where there is room for them. */
+  levelsInRow?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const popup = useRef<HTMLDivElement>(null);
@@ -63,6 +67,7 @@ export function ModelPicker({
           className="pick"
         >
           <span className="gist">{chosen?.name ?? modelName(value.model)}</span>
+          <ChevronIcon />
         </SearchableDropdown.Trigger>
         <SearchableDropdown.Portal>
           <SearchableDropdown.Positioner>
@@ -95,7 +100,25 @@ export function ModelPicker({
           </SearchableDropdown.Positioner>
         </SearchableDropdown.Portal>
       </SearchableDropdown.Root>
-      {levels.length > 1 && (
+      {levels.length > 1 && levelsInRow && (
+        <SegmentedControl.Root
+          aria-label="Thinking level"
+          className="levels"
+          value={[value.thinking]}
+          onValueChange={([next]) => {
+            if (next !== undefined && next !== value.thinking) {
+              onChange({ ...value, thinking: next });
+            }
+          }}
+        >
+          {levels.map((level) => (
+            <SegmentedControl.Item key={level} value={level}>
+              {SHORT.get(level) ?? level}
+            </SegmentedControl.Item>
+          ))}
+        </SegmentedControl.Root>
+      )}
+      {levels.length > 1 && !levelsInRow && (
         <Dropdown.Root
           value={value.thinking}
           onValueChange={(next) => {
@@ -111,6 +134,7 @@ export function ModelPicker({
             className="pick level"
           >
             {SHORT.get(value.thinking) ?? value.thinking}
+            <ChevronIcon />
           </Dropdown.Trigger>
           <Dropdown.Portal>
             <Dropdown.Positioner>

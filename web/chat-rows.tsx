@@ -30,6 +30,7 @@ import { Notice } from "./notice.tsx";
 import { Pictures, PictureStrip } from "./pictures.tsx";
 import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
+import { withoutPictureMarks } from "./sending.ts";
 
 type Whole = (entries: ReadonlyArray<number>) => Promise<Array<TimelineEntry>>;
 
@@ -272,6 +273,7 @@ export function Said({
   id,
   agent,
   linked = false,
+  isLeaving = false,
   text,
   note,
   at,
@@ -280,16 +282,22 @@ export function Said({
   id?: string;
   agent?: string;
   linked?: boolean;
+  /** On its way to the agent. */
+  isLeaving?: boolean;
   text: string;
   note?: ReactNode;
   at?: number | undefined;
   children?: ReactNode;
 }) {
+  const [showsActs, setShowsActs] = useState(false);
   return (
     <div
       className="said"
       id={id === undefined ? undefined : `m${id}`}
       data-linked={linked ? "" : undefined}
+      data-leaving={isLeaving ? "" : undefined}
+      data-acts={showsActs || linked ? "" : undefined}
+      onClick={() => setShowsActs(!showsActs)}
     >
       {note !== undefined && <span className="quiet">{note}</span>}
       {children}
@@ -336,7 +344,7 @@ export function quotesOf(text: string): Array<{ quoted: boolean; words: string }
   });
 }
 
-const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 
 function Clock({ at }: { at: number }) {
@@ -349,13 +357,6 @@ function Clock({ at }: { at: number }) {
     </time>
   );
 }
-
-/** `text` without the sign the chat model leaves for each picture, which show themselves here. */
-const withoutPictureMarks = (text: string) =>
-  text
-    .split("\n\n")
-    .filter((part) => part !== "\u{1F5BC}")
-    .join("\n\n");
 
 /** The files and pictures a message came with. */
 function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "message" }> }) {

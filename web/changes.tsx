@@ -50,6 +50,33 @@ export function changedCount(changes: AgentChanges | undefined): number {
   return filesOf(changes).length + (changes !== undefined && "more" in changes ? changes.more : 0);
 }
 
+/** How much the agent changed, and the way to see it. */
+export function ChangesStat({
+  changes,
+  onOpen,
+}: {
+  changes: AgentChanges | undefined;
+  onOpen: () => void;
+}) {
+  const count = changedCount(changes);
+  if (count === 0) {
+    return null;
+  }
+  const files = count === 1 ? "1 file" : `${count} files`;
+  const { additions, deletions } = changedLines(changes);
+  return (
+    <button type="button" className="stat" aria-label={`Changes: ${files}`} onClick={onOpen}>
+      {additions + deletions === 0 ? (
+        files
+      ) : (
+        <>
+          <span className="added">+{additions}</span> <span className="removed">−{deletions}</span>
+        </>
+      )}
+    </button>
+  );
+}
+
 export function Changes({
   id,
   read,

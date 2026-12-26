@@ -1,33 +1,47 @@
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
-import { Button, IconButton, Input } from "@earendil-works/elanor-react";
+import { Button, Drawer, Input } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { canArchive } from "../clients/pi-roam/agent-tree.ts";
+import { modelName } from "../clients/pi-roam/model-name.ts";
 import { rowsOf, withoutEnvelope, withTurns } from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
-import { Changes, useChanges } from "./changes.tsx";
+import { Changes, ChangesStat, useChanges } from "./changes.tsx";
 import { AgentsContext, ChatRow, Said } from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
 import type { LineComment } from "./line-comment.ts";
 import { Desktop } from "./desktop.tsx";
-import { back, go, useAction, useEndSeen, useSeen, useTarget, useTimeline } from "./hooks.ts";
-import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
+import {
+  back,
+  go,
+  useAction,
+  useEndSeen,
+  useNarrow,
+  useSeen,
+  useTarget,
+  useTimeline,
+} from "./hooks.ts";
+import { BackIcon, ChangesIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
-import { Figures } from "./figures.tsx";
+import { figureLine } from "./figure-text.ts";
+import { FigureCard, Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
 import { AgentUsageDialog } from "./agent-usage.tsx";
 import { MessageBox } from "./message-box.tsx";
+import type { Sent } from "./message-box.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
 import { NextSteps } from "./next-steps.tsx";
+import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
 import { PictureViewer } from "./pictures.tsx";
+import { hasArrived, useSending } from "./sending.ts";
 import { WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
@@ -51,22 +65,26 @@ export function Chat({
   refresh: () => Promise<void>;
 }) {
   const agent = agents.find((one) => one.id === id);
-  const { live, known, problem, earlier, fresh } = useTimeline(id);
+  const { live, known, problem, earlier, fresh, isFromBefore } = useTimeline(id);
   const action = useAction();
-  const busy = live?.busy ?? agent?.status === "running";
+  const narrow = useNarrow();
+  const busy =
+    live === undefined || (isFromBefore && agent !== undefined)
+      ? agent?.status === "running"
+      : live.busy;
   const names = useMemo(() => new Map(agents.map((one) => [one.id, one.name])), [agents]);
   const [away, setAway] = useState(false);
   const [isOpen, setOpen] = useState(busy);
   if (isOpen !== busy && (busy || !away)) {
     setOpen(busy);
   }
-  const rows = useMemo(
-    () =>
-      known === undefined || live === undefined
-        ? []
-        : withTurns(rowsOf(known.entries, live, names), isOpen),
-    [known, live, names, isOpen],
+  const said = useMemo(
+    () => (known === undefined || live === undefined ? [] : rowsOf(known.entries, live, names)),
+    [known, live, names],
   );
+  const rows = useMemo(() => withTurns(said, isOpen), [said, isOpen]);
+  const { sending, send } = useSending(known?.entries.at(-1)?.id ?? 0);
+  const onTheirWay = sending.filter((one) => !hasArrived(one, said, live?.queued ?? []));
   const changes = useChanges(id, String(busy));
 
   const scroller = useRef<HTMLDivElement>(null);
@@ -83,6 +101,7 @@ export function Chat({
   const composer = useRef<ComposerActions<MessageChip>>(null);
   const [renaming, setRenaming] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [picked, setPicked] = useState<Choice>();
   const toEnd = useCallback(() => {
     const element = scroller.current;
@@ -90,7 +109,7 @@ export function Chat({
       element.scrollTop = element.scrollHeight;
     }
   }, []);
-  useLayoutEffect(toEnd, [toEnd, rows]);
+  useLayoutEffect(toEnd, [toEnd, rows, onTheirWay.length]);
   const { run } = action;
   useEffect(() => {
     if (target === undefined || target === reached.current) {
@@ -240,6 +259,42 @@ export function Chat({
       : []),
   ]);
   const parent = agents.find((one) => one.id === agent?.parentId);
+  const news = useMemo(() => withNews(agents, id), [agents, id]);
+  const post = ({ text, files, key }: Sent, steer: boolean) => {
+    atEnd.current = true;
+    return send(key, text, async () => {
+      await api.send(id, { text, files, steer, id: key });
+    });
+  };
+  const figures = {
+    context: measured?.context,
+    cached: measured?.cached,
+    size: models?.models.find((one) => one.id === choice.model)?.contextWindow,
+    spent: agent?.usageCost ?? 0,
+    onUsage: () => {
+      setShowMore(false);
+      setShowUsage(true);
+    },
+  };
+  const facts =
+    models === undefined || live === undefined
+      ? undefined
+      : figureLine(
+          models.models.find((one) => one.id === choice.model)?.name ?? modelName(choice.model),
+          choice.thinking,
+          figures,
+        );
+  const pickers = models !== undefined && (
+    <>
+      <ModelPicker
+        models={models.models}
+        value={choice}
+        onChange={configure}
+        levelsInRow={narrow}
+      />
+      {!narrow && <Figures {...figures} />}
+    </>
+  );
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
   return (
@@ -249,16 +304,32 @@ export function Chat({
           <button
             type="button"
             className="icon only-narrow"
-            aria-label="All agents"
+            aria-label={news.length === 0 ? "All agents" : `All agents, ${news.length} with news`}
             onClick={() => back("/")}
           >
             <BackIcon />
+            {news.length > 0 && <span className="count">{news.length}</span>}
           </button>
           <div className="title">
             {parent !== undefined && <AgentLink agent={parent.id}>{parent.name}</AgentLink>}
             <h1>{agent?.name ?? "Agent"}</h1>
+            {narrow && (
+              <button
+                type="button"
+                className="under"
+                aria-haspopup="dialog"
+                aria-label={`About this agent: ${facts ?? agent?.activity ?? agent?.repo ?? ""}`}
+                onClick={() => setShowMore(true)}
+              >
+                {facts ?? agent?.activity ?? agent?.repo ?? "\u00a0"}
+              </button>
+            )}
           </div>
-          {hasDesktop && (
+          <ChangesStat
+            changes={changes.changes}
+            onOpen={() => go(showChanges ? `/a/${id}` : `/a/${id}/changes`)}
+          />
+          {hasDesktop && !narrow && (
             <button
               type="button"
               className="icon"
@@ -269,7 +340,20 @@ export function Chat({
               <DesktopIcon />
             </button>
           )}
-          <Menu items={items} act={act} />
+          {narrow ? (
+            <button
+              type="button"
+              className="icon"
+              aria-label="More"
+              aria-haspopup="dialog"
+              aria-expanded={showMore}
+              onClick={() => setShowMore(true)}
+            >
+              <MoreIcon />
+            </button>
+          ) : (
+            <Menu items={items} act={act} />
+          )}
         </header>
         <div
           ref={scroller}
@@ -315,6 +399,9 @@ export function Chat({
                 note={message.steer ? "Sending to the running agent" : "Queued"}
               />
             ))}
+            {onTheirWay.map((one) => (
+              <Said key={`sending-${one.key}`} text={one.text} note="Sending…" isLeaving />
+            ))}
             {busy && lastKind !== "steps" && (
               <p className="quiet">
                 <span className="working" aria-hidden="true" />{" "}
@@ -333,15 +420,22 @@ export function Chat({
                 </p>
               )}
             <Notice problem={action.problem} />
+            <WatchChips
+              watches={agent?.watches ?? []}
+              schedules={agent?.schedules ?? []}
+              disabled={action.pending}
+              onStop={(url) => act(() => api.unwatch(id, url))}
+              onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
+            />
             <div ref={end} className="end" />
           </div>
         </div>
         <Notice problem={problem} />
         <div className="dock">
           {away && (
-            <IconButton
+            <button
+              type="button"
               className="to-end"
-              hierarchy="secondary"
               aria-label="Scroll to the end"
               onClick={() => {
                 atEnd.current = true;
@@ -349,30 +443,21 @@ export function Chat({
               }}
             >
               <ArrowDownwardIcon />
-            </IconButton>
+            </button>
           )}
-          <WatchChips
-            watches={agent?.watches ?? []}
-            schedules={agent?.schedules ?? []}
-            disabled={action.pending}
-            onStop={(url) => act(() => api.unwatch(id, url))}
-            onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
-          />
           <NextSteps
             changes={changes.changes}
             replies={repliesAt(read, agent)}
             about={newest}
-            busy={busy || live === undefined}
+            busy={busy || live === undefined || onTheirWay.length > 0}
             shipping={agent?.watches?.some((url) => url.includes("/pull/")) === true}
+            next={narrow && agent?.needsYou === undefined ? news[0] : undefined}
+            onNext={(next) => go(`/a/${next}`, true)}
             onEdit={(text) => {
               composer.current?.insert(text, { space: true });
               composer.current?.focus();
             }}
-            onChanges={() => go(showChanges ? `/a/${id}` : `/a/${id}/changes`)}
-            send={async (text, key) => {
-              atEnd.current = true;
-              await api.send(id, { text, files: [], steer: false, id: key });
-            }}
+            send={(text, key) => post({ text, files: [], key }, false)}
           />
           <MessageBox
             key={id}
@@ -381,28 +466,61 @@ export function Chat({
             files={files}
             commands={commands}
             actionsRef={composer}
-            send={async ({ text, files, key }) => {
-              atEnd.current = true;
-              await api.send(id, { text, files, steer: busy, id: key });
-            }}
+            send={(message) => post(message, busy)}
+            sendsAtOnce
             onStop={busy ? stop : undefined}
-            footer={
-              models !== undefined &&
-              live !== undefined && (
-                <>
-                  <ModelPicker models={models.models} value={choice} onChange={configure} />
-                  <Figures
-                    context={measured?.context}
-                    cached={measured?.cached}
-                    size={models.models.find((one) => one.id === choice.model)?.contextWindow}
-                    spent={agent?.usageCost ?? 0}
-                    onUsage={() => setShowUsage(true)}
-                  />
-                </>
-              )
-            }
+            footer={!narrow && models !== undefined && live !== undefined && pickers}
           />
         </div>
+        {narrow && (
+          <Drawer.Root open={showMore} onOpenChange={setShowMore}>
+            <Drawer.Portal>
+              <Drawer.Backdrop className="scrim" />
+              <Drawer.Viewport>
+                <Drawer.Popup className="sheet">
+                  <Drawer.Content>
+                    <div className="grab" aria-hidden="true" />
+                    <Drawer.Title className="name">{agent?.name ?? "Agent"}</Drawer.Title>
+                    {agent?.repo !== undefined && <p className="quiet">{agent.repo}</p>}
+                    {models !== undefined && live !== undefined && (
+                      <>
+                        <div className="picks">{pickers}</div>
+                        <FigureCard {...figures} />
+                      </>
+                    )}
+                    <div className="doors">
+                      {hasDesktop && (
+                        <Drawer.Close className="door" onClick={() => go(`/a/${id}/desktop`)}>
+                          <DesktopIcon />
+                          Desktop
+                        </Drawer.Close>
+                      )}
+                      <Drawer.Close className="door" onClick={() => go(`/a/${id}/changes`)}>
+                        <ChangesIcon />
+                        Changes
+                      </Drawer.Close>
+                    </div>
+                    <div className="acts-list">
+                      {items.map(
+                        (item) =>
+                          (item.name !== "usage" || models === undefined || live === undefined) && (
+                            <Drawer.Close
+                              key={item.name}
+                              className="act"
+                              data-kind={item.name}
+                              onClick={() => act(item.run)}
+                            >
+                              {item.label}
+                            </Drawer.Close>
+                          ),
+                      )}
+                    </div>
+                  </Drawer.Content>
+                </Drawer.Popup>
+              </Drawer.Viewport>
+            </Drawer.Portal>
+          </Drawer.Root>
+        )}
         {showUsage && (
           <AgentUsageDialog id={id} agents={agents} onClose={() => setShowUsage(false)} />
         )}

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
-import type { Known } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
-import type { Timeline } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
+import { keep, kept, storeAgents, storedAgents } from "./kept.ts";
 
 // agent-default (not a user rule): 2026-12-22 — how often the list is read while the page shows.
 const LIST_MS = 5000;
@@ -30,33 +30,82 @@ export type Route = {
 
 const moved = new EventTarget();
 
+const NARROW = window.matchMedia("(width < 860px)");
+const STILL = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+/** Whether one screen shows at a time, as on a phone. */
+export function useNarrow(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      NARROW.addEventListener("change", listener);
+      return () => NARROW.removeEventListener("change", listener);
+    },
+    () => NARROW.matches,
+  );
+}
+
+const told = () => moved.dispatchEvent(new Event("move"));
+
+let slides = 0;
+
+/** Tells the page that the address changed; on a phone the next screen slides in `towards` it, unless it `isShown`. */
+function tell(towards: "forward" | "back", isShown = false): void {
+  if (isShown || !NARROW.matches || STILL.matches || !("startViewTransition" in document)) {
+    told();
+    return;
+  }
+  const root = document.documentElement;
+  const slide = ++slides;
+  root.dataset["nav"] = towards;
+  const sliding = document.startViewTransition(() => flushSync(told));
+  const settle = () => {
+    if (slide === slides) {
+      delete root.dataset["nav"];
+    }
+  };
+  sliding.finished.then(settle, settle);
+}
+
 export function go(path: string, replace = false): void {
+  const before = location.pathname;
   if (replace) {
-    history.replaceState(null, "", path);
+    history.replaceState(history.state, "", path);
   } else {
     history.pushState({ inside: true }, "", path);
   }
-  moved.dispatchEvent(new Event("move"));
+  const next = new URL(path, location.href).pathname;
+  tell(next === "/" ? "back" : "forward", before === next);
 }
+
+let isGoingBack = false;
 
 /** Back to where the page came from, or to `path` when it was opened here. */
 export function back(path: string): void {
   const state: unknown = history.state;
   if (state !== null && typeof state === "object" && "inside" in state) {
+    isGoingBack = true;
     history.back();
   } else {
-    go(path, true);
+    history.replaceState(null, "", path);
+    tell("back");
   }
 }
 
+// A phone's browser slides the page itself when a swipe goes back, so only the page's own way back slides here.
+window.addEventListener("popstate", () => {
+  tell("back", !isGoingBack);
+  isGoingBack = false;
+});
+window.addEventListener("pageshow", () => {
+  isGoingBack = false;
+});
+
 function onMove(listener: () => void) {
   moved.addEventListener("move", listener);
-  window.addEventListener("popstate", listener);
   window.addEventListener("hashchange", listener);
   return () => {
     moved.removeEventListener("move", listener);
     window.removeEventListener("hashchange", listener);
-    window.removeEventListener("popstate", listener);
   };
 }
 
@@ -143,11 +192,13 @@ export function useRead<T>(read: () => Promise<T>) {
 
 /** Every agent, read again while the page shows. */
 export function useAgents() {
-  const [agents, setAgents] = useState<ReadonlyArray<AgentRow>>();
+  const [agents, setAgents] = useState<ReadonlyArray<AgentRow> | undefined>(storedAgents);
   const [problem, setProblem] = useState<Problem>();
   const refresh = useCallback(async () => {
     try {
-      setAgents(await api.agents());
+      const found = await api.agents();
+      setAgents(found);
+      storeAgents(found);
       setProblem(undefined);
     } catch (error) {
       setProblem(problemOf(error));
@@ -169,18 +220,27 @@ export function useAgents() {
   return { agents, problem, refresh };
 }
 
-/** An agent's chat as it happens; opened again whenever the link is lost, and `fresh` while it is not. */
+/**
+ * An agent's chat as it happens; opened again whenever the link is lost, and `fresh` while it is not. A chat seen
+ * before shows at once as it was then, and `isFromBefore` until it is read again.
+ */
 export function useTimeline(id: string) {
-  const [timeline, setTimeline] = useState<Timeline>();
-  const [known, setKnown] = useState<Known>();
+  const [timeline, setTimeline] = useState(() => kept(id)?.timeline);
+  const [known, setKnown] = useState(() => kept(id)?.known);
   const [problem, setProblem] = useState<Problem>();
   const [fresh, setFresh] = useState(false);
+  const [isFromBefore, setFromBefore] = useState(() => kept(id) !== undefined);
   const link = useRef<{ heard: number; reopen: () => void }>(undefined);
+  useEffect(() => {
+    if (timeline !== undefined && known !== undefined) {
+      keep(id, { timeline, known });
+    }
+  }, [id, timeline, known]);
 
   useEffect(() => {
     const ended = new AbortController();
     let attempt = new AbortController();
-    let current: Timeline | undefined;
+    let current = kept(id)?.timeline;
     let due: ReturnType<typeof setTimeout> | undefined;
     let wake = () => {};
     const draw = () => {
@@ -227,6 +287,7 @@ export function useTimeline(id: string) {
           if (event.type === "snapshot") {
             draw();
             setFresh(!ended.signal.aborted);
+            setFromBefore(false);
           } else {
             due ??= setTimeout(draw, DRAW_MS);
           }
@@ -285,7 +346,7 @@ export function useTimeline(id: string) {
     },
     [id],
   );
-  return { live: timeline?.live, known, problem, earlier, fresh };
+  return { live: timeline?.live, known, problem, earlier, fresh, isFromBefore };
 }
 
 /**

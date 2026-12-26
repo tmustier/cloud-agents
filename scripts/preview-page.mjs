@@ -1,4 +1,5 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
+// PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -10,6 +11,7 @@ import process from "node:process";
 const root = join(import.meta.dirname, "..");
 const folder = join(tmpdir(), "cloud-agents-page");
 const port = Number(process.argv[2] ?? 4173);
+const slowMs = Number(process.env.PREVIEW_SLOW_MS ?? 0);
 execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir"], {
   cwd: root,
   env: { ...process.env, VITEST: "1" },
@@ -52,6 +54,15 @@ function agent(id, name, ago, more = {}) {
 }
 
 const agents = [
+  agent("devloop", "overnight-devloop", 2 * MINUTE, {
+    repo: APP,
+    unread: true,
+    needsYou: "question",
+    activity: "Asks whether to merge pull request 12",
+    replies: ["Merge PR #12", "Show me the skipped tests", "Hold, not yet"],
+    usageInput: 477_300,
+    usageCost: 12.23,
+  }),
   agent("asks", "Rain alerts", 4 * MINUTE, {
     repo: APP,
     unread: true,
@@ -158,8 +169,50 @@ const answered = (id, text, at) => ({
   cached: 0.93,
 });
 
-function chatOf({ task, updatedAt, activity, needsYou }) {
+const REPORT = `All lanes are merged and the checks pass. Here is where things stand.
+
+**What changed**
+
+- **Sandbox WebSockets:** \`Egress\` now removes the doubled \`Upgrade\` header, so Node accepts the answer.
+- \`flock\` **errors:** they no longer appear above command output.
+
+**Still open**
+
+- **After the release:** run the commands in \`e2e.md\` from a new agent. My end-to-end runs used a small local workaround for WebSockets, because my sandbox was on the release before that fix.
+- **For Ada:** the four skipped tests need a GitHub token that can only read this repository. Store it with \`cloud-agents secrets set E2E_GITHUB_TOKEN --env --repo ada/weather-app\`.
+
+\`\`\`sh
+npm run test:e2e > /tmp/e2e.log 2>&1 &
+\`\`\`
+
+| Suite | Passed | Time |
+| --- | --- | --- |
+| full | 22 of 26 | 8:45 |
+| smoke | 4 of 4 | 1:10 |
+
+Shall I merge [pull request 12](https://github.com/ada/weather-app/pull/12)?`;
+
+function chatOf({ id, task, updatedAt, activity, needsYou }) {
   const start = updatedAt - 6 * MINUTE;
+  if (id === "devloop") {
+    return [
+      said(
+        1,
+        "Make the end-to-end tests run from a cloud agent's own sandbox, and tell me what is left.",
+        start - 3 * HOUR,
+      ),
+      answered(
+        2,
+        "I'll start with the WebSocket failures, then the lock errors.",
+        start - 3 * HOUR + MINUTE,
+      ),
+      said(3, "Good. Keep the Mac out of it.", start - 2 * HOUR),
+      ...chatOf({ task, updatedAt, activity })
+        .slice(1, 3)
+        .map((entry, index) => ({ ...entry, id: 4 + index })),
+      { ...answered(6, REPORT, updatedAt), context: 477_300 },
+    ];
+  }
   const asks =
     needsYou === "question" ? "\n\nShall I open a pull request for it?" : `\n\n${activity ?? ""}.`;
   return [
@@ -295,7 +348,7 @@ const MODELS = {
     name: `Claude ${name[0].toUpperCase()}${name.slice(1)} 5.5`,
     provider: "Anthropic",
     thinking: ["off", "low", "medium", "high"],
-    contextWindow: 200_000,
+    contextWindow: 1_000_000,
   })),
 };
 
@@ -431,7 +484,11 @@ function answer(method, path, body, query) {
   }
   const one = agents.find((known) => known.id === id);
   const does = (method === "GET" ? READS : WRITES)[action];
-  if (one === undefined || does === undefined) {
+  if (
+    one === undefined ||
+    does === undefined ||
+    (action === "messages" && body.text.includes("fail"))
+  ) {
     return undefined;
   }
   return does(one, body) ?? { ok: true };
@@ -456,6 +513,13 @@ async function bodyOf(request) {
 createServer(async (request, response) => {
   const { pathname, searchParams } = new URL(request.url ?? "/", "http://preview");
   if (pathname.startsWith("/api/")) {
+    const body = await bodyOf(request).catch(() => undefined);
+    if (body === undefined) {
+      return;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, slowMs);
+    });
     const path = pathname.slice("/api".length);
     const followed = /^\/agents\/([\w-]+)\/stream$/.exec(path)?.[1];
     const one = agents.find(({ id }) => id === followed);
@@ -463,7 +527,7 @@ createServer(async (request, response) => {
       stream(one, response);
       return;
     }
-    const found = answer(request.method, path, await bodyOf(request), searchParams);
+    const found = answer(request.method, path, body, searchParams);
     response.writeHead(found === undefined ? 404 : 200, { "content-type": "application/json" });
     const missing = { error: `The preview has no answer to ${request.method} ${path}` };
     response.end(JSON.stringify(found ?? missing));

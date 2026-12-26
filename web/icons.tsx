@@ -22,6 +22,12 @@ function icon(paths: ReactNode) {
 
 export const BackIcon = icon(<path d="M15 5l-7 7 7 7" />);
 export const NewIcon = icon(<path d="M12 5v14M5 12h14" />);
+export const SearchIcon = icon(
+  <>
+    <circle cx="11" cy="11" r="6.25" />
+    <path d="M16 16l4 4" />
+  </>,
+);
 export const SendIcon = icon(<path d="M12 19V5M6 11l6-6 6 6" />);
 export const StopIcon = icon(
   <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />,
@@ -33,6 +39,12 @@ export const DesktopIcon = icon(
   <>
     <rect x="3.5" y="5" width="17" height="11" rx="1.5" />
     <path d="M9 19.5h6M12 16v3.5" />
+  </>,
+);
+export const ChangesIcon = icon(
+  <>
+    <path d="M12 4v7M8.5 7.5h7M8.5 17h7" />
+    <rect x="4" y="2.5" width="16" height="19" rx="2.5" />
   </>,
 );
 export const KeyboardIcon = icon(

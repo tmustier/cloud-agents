@@ -1,5 +1,6 @@
 import { SearchableDropdown } from "@earendil-works/elanor-react";
 import { useRef } from "react";
+import { ChevronIcon } from "./icons.tsx";
 
 const NONE = "No repository";
 
@@ -28,6 +29,7 @@ export function RepositoryPicker({
         className="pick"
       >
         <span className="gist">{value?.split("/").at(-1) ?? NONE}</span>
+        <ChevronIcon />
       </SearchableDropdown.Trigger>
       <SearchableDropdown.Portal>
         <SearchableDropdown.Positioner>

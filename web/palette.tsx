@@ -6,7 +6,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Found } from "../src/said.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
-import { go, problemOf } from "./hooks.ts";
+import { go, problemOf, useNarrow } from "./hooks.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { focusOf, isPressed, keyNames, mayAct, maySearch } from "./shortcuts.ts";
 import type { Keys } from "./shortcuts.ts";
@@ -87,11 +87,17 @@ function onKey(event: KeyboardEvent): void {
 
 export function SearchTrigger() {
   return (
-    <SearchDialog.Trigger handle={palette} className="search" shortcut={<KeysView keys={OPEN} />}>
+    <SearchDialog.Trigger
+      handle={palette}
+      className="search only-wide"
+      shortcut={<KeysView keys={OPEN} />}
+    >
       Search
     </SearchDialog.Trigger>
   );
 }
+
+export const openSearch = (): void => palette.open(null);
 
 /** Finds any agent, action or thing said, from a press of ⌘K or the list's search. */
 export function Palette({
@@ -102,6 +108,7 @@ export function Palette({
   selected: string | undefined;
 }) {
   const [text, setText] = useState("");
+  const narrow = useNarrow();
   useEffect(() => {
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
@@ -117,7 +124,9 @@ export function Palette({
     >
       <SearchDialog.Popup aria-label="Search" value={text} onValueChange={setText}>
         <SearchDialog.Form onSubmit={(event) => event.preventDefault()}>
-          <SearchDialog.Input placeholder="Search agents, actions and what was said" />
+          <SearchDialog.Input
+            placeholder={narrow ? "Search" : "Search agents, actions and what was said"}
+          />
           <SearchDialog.Close aria-label="Close search" />
         </SearchDialog.Form>
         <Results agents={agents} selected={selected} query={text.trim()} />
@@ -138,8 +147,11 @@ function Results({
   const offers = useOffers();
   const { found, problem, isSearching } = useSaid(query);
   const words = query.toLowerCase().split(/\s+/);
-  const actions = [...offers, ...ALWAYS].filter(({ label, name }) =>
-    words.every((word) => `${label} ${name}`.toLowerCase().includes(word)),
+  const narrow = useNarrow();
+  const actions = [...offers, ...ALWAYS].filter(
+    ({ label, name }) =>
+      !(narrow && REPEATED.has(name)) &&
+      words.every((word) => `${label} ${name}`.toLowerCase().includes(word)),
   );
   const named = useMemo(
     () =>
