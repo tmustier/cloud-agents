@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Project } from "../src/project";
+import type { ChromeProfile } from "../src/chrome-profile";
+import type { NetworkRoute } from "../src/runner-protocol";
 import { Sandbox } from "../src/sandbox";
 import type { WorkspaceSnapshotRecord } from "../src/sandbox";
 
@@ -32,13 +34,16 @@ class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
 }
 
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
-function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
+function setUp({ withProfile = false, route = "off", loadOwner = async () => "ada" }: {withProfile?: boolean; route?: NetworkRoute; loadOwner?: () => Promise<string>} = {}) {
+  const chosen = withProfile ? { name: "Work", id: "profile-id" } : undefined;
+  let active: ChromeProfile | undefined;
   const r2 = new Map<string, string>();
   const state = {
     files: "",
     running: false,
     profileSaves: 0,
     profileDeleted: false,
+    unavailableSettings: false,
     routingOff: new Array<boolean | undefined>(),
     uploadFails: false,
     snapshots: 0,
@@ -143,10 +148,10 @@ function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
   const sandbox = new Sandbox({
     container: fake<Container>(container),
     profile: {
-      selected: () => (withProfile ? { name: "Work", id: "profile-id" } : undefined),
+      selected: () => active,
       load: async () => (state.profileDeleted ? undefined : null),
       select: (profile) => {
-        withProfile = profile !== undefined;
+        active = profile;
       },
       save: async (_profile, body) => {
         await body.cancel();
@@ -159,10 +164,12 @@ function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
     },
     id: "id",
     agentId: "agent",
-    loadSettings: async () => ({
-      route: "off",
-      profile: withProfile ? { name: "Work", id: "profile-id" } : undefined,
-    }),
+    loadSettings: async () => {
+      if (state.unavailableSettings) {
+        throw new Error("Cannot read settings");
+      }
+      return { route, profile: chosen };
+    },
     loadOwner,
     egress: ({ props }) => {
       state.routingOff.push(props.routingOff);
@@ -210,7 +217,7 @@ describe("workspace backups", () => {
   });
 
   it("saves a selected profile periodically, on checkpoint and on stop, never in a container snapshot", async () => {
-    const { sandbox, state } = setUp(true);
+    const { sandbox, state } = setUp({withProfile: true});
     expect(sandbox.canChooseProfile).toBe(true);
     await sandbox.ready();
     expect(sandbox.canChooseProfile).toBe(false);
@@ -226,6 +233,20 @@ describe("workspace backups", () => {
     expect(sandbox.canChooseProfile).toBe(true);
   });
 
+  it("does not start without registered settings and applies both on retry", async () => {
+    const { sandbox, state } = setUp({withProfile: true, route: "runner:home"});
+    state.unavailableSettings = true;
+    await expect(sandbox.ready()).rejects.toThrow("Cannot read settings");
+    expect(state.running).toBe(false);
+    expect(state.routingOff).toEqual([]);
+    state.unavailableSettings = false;
+    await sandbox.ready();
+    expect(state.routingOff).toEqual([false]);
+    await sandbox.stop();
+    expect(state.profileSaves).toBe(1);
+    expect(state.snapshots).toBe(0);
+  });
+
   it("leaves off-started sandboxes independent of route lookups until both handlers are rebound", async () => {
     const { sandbox, state } = setUp();
     await sandbox.ready();
@@ -235,7 +256,7 @@ describe("workspace backups", () => {
   });
 
   it("reports profile upload errors but still backs up the workspace and stops", async () => {
-    const { sandbox, state, r2 } = setUp(true);
+    const { sandbox, state, r2 } = setUp({withProfile: true});
     await sandbox.ready();
     state.files = "keep this";
     state.uploadFails = true;
@@ -248,7 +269,7 @@ describe("workspace backups", () => {
   });
 
   it("renews the profile timer on prepared sandbox activity but not on backups alone", async () => {
-    const { sandbox, state } = setUp(true);
+    const { sandbox, state } = setUp({withProfile: true});
     await sandbox.ready();
     await vi.advanceTimersByTimeAsync(28 * 60_000);
     await sandbox.ready();
@@ -259,7 +280,7 @@ describe("workspace backups", () => {
   });
 
   it("drops a deleted selection rather than saving an empty replacement or suppressing future snapshots", async () => {
-    const { sandbox, state } = setUp(true);
+    const { sandbox, state } = setUp({withProfile: true});
     state.profileDeleted = true;
     await sandbox.ready();
     await sandbox.stop();
