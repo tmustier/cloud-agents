@@ -913,7 +913,9 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(listing).not.toMatch(/^late$/m);
   });
 
-  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async () => {
+  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async ({
+    expect,
+  }) => {
     const started = await api("POST", "/agents", {
       name: "terminal-e2e",
       ...QUICK,
@@ -1075,7 +1077,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(interactionRes.status).toBe(409);
   });
 
-  it("starts a desktop and shows it to a viewer", smoke, async () => {
+  it("starts a desktop and shows it to a viewer", smoke, async ({ expect }) => {
     const started = await api("POST", "/agents", {
       name: "desktop-e2e",
       ...QUICK,
