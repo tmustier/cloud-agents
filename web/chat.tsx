@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import { ancestorsOf, canArchive } from "../clients/pi-roam/agent-tree.ts";
+import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { rowsOf, withoutEnvelope, withTurns, writtenBy } from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
@@ -14,7 +15,7 @@ import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { Changes, ChangesStat, useChanges } from "./changes.tsx";
-import { AgentsContext, ChatRow, Said } from "./chat-rows.tsx";
+import { AgentsContext, Below, ChatRow, NodesContext, nodesOf, Said } from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
 import type { LineComment } from "./line-comment.ts";
 import { Desktop } from "./desktop.tsx";
@@ -50,7 +51,7 @@ import { hasArrived, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
-import { WatchChips } from "./watch-chips.tsx";
+import { Awaited, WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
@@ -207,7 +208,7 @@ export function Chat({
   const usual = models?.default;
   const model = live?.model ?? agent?.model ?? usual?.model ?? "";
   const thinking = live?.thinking ?? usual?.thinking ?? "";
-  const choice = picked ?? { model, thinking };
+  const choice: Choice = picked ?? { model, thinking, speed: live?.speed ?? "standard" };
   const configure = (next: Choice) => {
     setPicked(next);
     void action.run(async () => {
@@ -318,6 +319,7 @@ export function Chat({
       : []),
   ]);
   const parent = agents.find((one) => one.id === agent?.parentId);
+  const nodes = useMemo(() => nodesOf(agents), [agents]);
   const news = useMemo(() => withNews(agents, id), [agents, id]);
   const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
@@ -344,6 +346,7 @@ export function Chat({
           models.models.find((one) => one.id === choice.model)?.name ?? modelName(choice.model),
           choice.thinking,
           figures,
+          choice.speed,
         );
   const pickers = models !== undefined && (
     <>
@@ -358,6 +361,10 @@ export function Chat({
       {!narrow && <Figures {...figures} />}
     </>
   );
+  const awaited =
+    busy || agent === undefined || agent.needsYou !== undefined
+      ? { watches: [], schedules: [] }
+      : awaitedBy(agent);
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
   return (
@@ -447,18 +454,20 @@ export function Chat({
             )}
             {live === undefined && problem === undefined && <p className="quiet">Loading…</p>}
             <AgentsContext value={agents}>
-              {rows.map((row, index) => (
-                <ChatRow
-                  key={row.key}
-                  row={row}
-                  agent={id}
-                  reader={reader}
-                  onQuote={quote}
-                  going={busy && index === newestRow}
-                  whole={whole}
-                  target={target}
-                />
-              ))}
+              <NodesContext value={nodes}>
+                {rows.map((row, index) => (
+                  <ChatRow
+                    key={row.key}
+                    row={row}
+                    agent={id}
+                    reader={reader}
+                    onQuote={quote}
+                    going={busy && index === newestRow}
+                    whole={whole}
+                    target={target}
+                  />
+                ))}
+              </NodesContext>
             </AgentsContext>
             <ApprovalCards approvals={asked} />
             {live?.queued.map((message) => (
@@ -488,11 +497,22 @@ export function Chat({
                   The run ended: {live.failure.detail ?? live.failure.reason}
                 </p>
               )}
+            {isMine && (
+              <Awaited
+                {...awaited}
+                disabled={action.pending}
+                onStop={(url) => act(() => api.unwatch(id, url))}
+                onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
+              />
+            )}
             <Notice problem={action.problem} />
+            <Below started={nodes.get(id)?.children ?? []} />
             {isMine && (
               <WatchChips
-                watches={agent?.watches ?? []}
-                schedules={agent?.schedules ?? []}
+                watches={(agent?.watches ?? []).filter((url) => !awaited.watches.includes(url))}
+                schedules={(agent?.schedules ?? []).filter(
+                  (row) => !awaited.schedules.includes(row),
+                )}
                 portals={agent?.portals ?? []}
                 disabled={action.pending}
                 onStop={(url) => act(() => api.unwatch(id, url))}

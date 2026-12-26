@@ -7,6 +7,7 @@ import { parseWorkspaceChanges } from "../src/changes.ts";
 import { formatError, isJsonObject, isJsonValue } from "../src/parse.ts";
 import type { JsonValue } from "../src/parse.ts";
 import { formatFleetTree } from "../src/protocol.ts";
+import { asTable, parseQueryResult, SESSIONS_SCHEMA } from "../src/session-query.ts";
 import type { AgentRecord, AgentRunState } from "../src/protocol.ts";
 import { parseSharing } from "../src/sharing.ts";
 import type { Sharing } from "../src/sharing.ts";
@@ -26,6 +27,8 @@ type StartAgentPayload = {
   profile?: string;
   name?: string;
   model?: string;
+  speed?: string;
+  thinking?: string;
   target?: string;
   cwd?: string;
   repo?: string;
@@ -110,7 +113,7 @@ const USAGE = `cloud-agents <command>
                                 Connect a connector. OAuth ones print a sign-in link;
                                 bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
   disconnect <id>               Remove a connector's sign-in tokens and stored key, and one you added altogether
-  start [--name N] [--model provider/model] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
+  start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id. In a project it starts in the project's repository
   profiles [create|delete <name>] List, create or delete saved Chrome profiles
   profile <agent> [name|--none] Show or choose a profile while the sandbox is stopped
@@ -141,6 +144,7 @@ const USAGE = `cloud-agents <command>
   status <id>                   Busy state, sandbox, failures and spend
   log <id>                      The transcript
   diff <id>                     What the agent changed in its workspace; never wakes its sandbox
+  sql "<query>"                 Query every transcript of your agents with SQLite SQL; without a query, the tables
   shell <id>                    Open a terminal in the agent's sandbox, waking it
   send [--steer] [--wait] <id> <text...>
                                 Message an agent (steer joins the current run)
@@ -493,6 +497,8 @@ async function main(argv: Array<string>): Promise<void> {
     case "start": {
       const name = option(rest, "--name");
       const model = option(rest, "--model");
+      const speed = option(rest, "--speed");
+      const thinking = option(rest, "--thinking");
       const target = option(rest, "--target");
       const cwd = option(rest, "--cwd");
       const repo = option(rest, "--repo");
@@ -505,10 +511,10 @@ async function main(argv: Array<string>): Promise<void> {
       const task = positional(rest).join(" ");
       if (task === "") {
         throw new Error(
-          "usage: cloud-agents start [--name N] [--model M] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
+          "usage: cloud-agents start [--name N] [--model M] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
         );
       }
-      const payload: StartAgentPayload = { task, network, profile };
+      const payload: StartAgentPayload = { task, network, profile, speed, thinking };
       if (name) {
         payload.name = name;
       }
@@ -720,13 +726,28 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     case "log": {
       for (const line of await apiArray("GET", `/agents/${need(rest[0])}/transcript`)) {
-        console.log(`\n[${String(line["role"])}]\n${String(line["text"])}`);
+        const at = typeof line["at"] === "number" ? ` ${new Date(line["at"]).toISOString()}` : "";
+        console.log(`\n[${String(line["role"])}${at}]\n${String(line["text"])}`);
       }
       return;
     }
     case "shell": {
       const { url, token } = loadConfig();
       process.exitCode = await runShell(url, token, need(rest[0]));
+      return;
+    }
+    case "sql": {
+      const query = rest.join(" ");
+      if (query.trim() === "") {
+        console.log(SESSIONS_SCHEMA);
+        return;
+      }
+      const result = await apiObject("POST", "/sessions/sql", { query });
+      console.log(asTable(parseQueryResult(result)));
+      const notCopied = result["notCopied"];
+      if (Array.isArray(notCopied) && notCopied.length > 0) {
+        console.error(`Could not copy the newest entries of: ${notCopied.join(", ")}`);
+      }
       return;
     }
     case "diff": {

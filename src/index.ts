@@ -6,7 +6,7 @@ import type { ProjectChange } from "./agent-projects";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings, pagePrincipal, signedInUntil } from "./access";
-import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "./models";
+import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseModes } from "./models";
 import {
   controlNameForOwner,
   extractBearerToken,
@@ -63,6 +63,7 @@ export { Egress } from "./egress";
 export { Job } from "./job";
 export { JobEgress } from "./job-egress";
 export { Runner } from "./runner";
+export { Sessions } from "./sessions-db";
 
 const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -625,6 +626,23 @@ async function answerApi(
         ),
       );
     }
+    if (
+      parts[0] === "sessions" &&
+      parts[1] === "sql" &&
+      parts.length === 2 &&
+      request.method === "POST"
+    ) {
+      const body: unknown = await request.json().catch(() => undefined);
+      const query = isJsonObject(body) && typeof body["query"] === "string" ? body["query"] : "";
+      if (query.trim() === "" || query.length > MAX_QUERY_CHARS) {
+        return json({ error: `query must be SQL of at most ${MAX_QUERY_CHARS} characters` }, 400);
+      }
+      try {
+        return json(await exports.Sessions.getByName(owner).query(owner, query));
+      } catch (error) {
+        return json({ error: formatError(error) }, 400);
+      }
+    }
     if (parts[0] === "repositories" && request.method === "GET" && parts.length === 1) {
       return json(await control.repositories());
     }
@@ -915,13 +933,11 @@ async function answerApi(
         if (files.length > 0) {
           first.files = files;
         }
-        if (body["thinking"] !== undefined) {
-          const thinking = parseThinking(body["thinking"]);
-          if (thinking === undefined) {
-            return json({ error: "unknown thinking level" }, 400);
-          }
-          first.thinking = thinking;
+        const modes = parseModes(spawnInput.model, body["thinking"], body["speed"]);
+        if ("error" in modes) {
+          return json(modes, 400);
         }
+        Object.assign(first, modes);
         const { record, created, usesSandboxSettings } = await keepNew(env.OWNER, spawnInput);
         await control.bindFiles(
           owner,
@@ -1166,13 +1182,15 @@ async function answerApi(
           }
           change.model = model.id;
         }
-        if (body["thinking"] !== undefined) {
-          const thinking = parseThinking(body["thinking"]);
-          if (thinking === undefined) {
-            return json({ error: "unknown thinking level" }, 400);
-          }
-          change.thinking = thinking;
+        const modes = parseModes(
+          change.model ?? agentRecord.model,
+          body["thinking"],
+          body["speed"],
+        );
+        if ("error" in modes) {
+          return json(modes, 400);
         }
+        Object.assign(change, modes);
         await agent.configure(change);
         return json({ ok: true });
       }
@@ -1304,6 +1322,8 @@ async function answerApi(
   }
 }
 
+// agent-default (not a user rule): 2026-12-26 — the longest query the sessions database takes.
+const MAX_QUERY_CHARS = 20_000;
 // agent-default (not a user rule): 2026-12-22 — largest file a message may bring; it is held in memory once.
 const MAX_UPLOAD_BYTES = 25_000_000;
 

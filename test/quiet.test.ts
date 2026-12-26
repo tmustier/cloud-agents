@@ -39,7 +39,6 @@ it("keeps what is unread, pinned, at work, waiting for something or not as far a
         agent("scheduled", 8, {
           schedules: [{ id: "s", message: "m", nextAt: NOW, time: { once: NOW } }],
         }),
-        agent("shows", 8, { portals: [{ port: 5173, title: "Shop", path: "/" }] }),
         agent("open", 8, { landings: [landing] }),
         agent("merged", 8, { landings: [{ ...landing, stage: "merged", over: true }] }),
       ],

@@ -1,18 +1,19 @@
 import { landedOf, landingsOf } from "./agent-landing.ts";
 import type { AgentRow } from "./agent-row.ts";
 import { type AgentNode, familyOf, lastActive, treeOf } from "./agent-tree.ts";
+import { awaitedBy } from "./awaited.ts";
 
 export type AgentGroup = {
 	readonly kind: "pinned" | "project" | "shared" | "archived";
 	/** Of a `project` group; undefined for agents in none. */
 	readonly project?: AgentRow["project"];
 	readonly nodes: readonly AgentNode[];
-	/** Those that are done or have been quiet, which stand apart at the end. */
+	/** Those that are done, have been quiet, or will be until a schedule that is far off, which stand apart at the end. */
 	readonly resting: readonly AgentNode[];
 };
 
 /** What a family's row says of it before anything else; the first that holds. */
-export type Mark = "needsYou" | "failed" | "working" | "unread" | "done" | "none";
+export type Mark = "needsYou" | "failed" | "working" | "unread" | "waiting" | "done" | "none";
 
 // The owner's number: "maybe try 3 days".
 const QUIET_MS = 3 * 24 * 3_600_000;
@@ -20,8 +21,8 @@ const QUIET_MS = 3 * 24 * 3_600_000;
 /**
  * Agents with the ones below them, each in a group its state doesn't change: pinned ones, then one for each project,
  * then those other members shared and archived ones. In a group those that need the person come first, then unread ones,
- * those at work and the rest; among equals, as among the projects, the one the person wrote to last. The `held`
- * one goes no further down than it was.
+ * those at work or waiting to go on, and the rest; among equals, as among the projects, the one the person wrote to
+ * last. The `held` one goes no further down than it was.
  */
 export function groupsOf(agents: readonly AgentRow[], now: number, held?: Held): AgentGroup[] {
 	const byAsked = treeOf(agents.filter((agent) => agent.archivedAt === undefined)).toSorted(
@@ -54,7 +55,7 @@ export function groupsOf(agents: readonly AgentRow[], now: number, held?: Held):
 	];
 }
 
-const PLACES: readonly (readonly Mark[])[] = [["needsYou", "failed"], ["unread"], ["working"]];
+const PLACES: readonly (readonly Mark[])[] = [["needsYou", "failed"], ["unread"], ["working", "waiting"]];
 
 /** An agent on screen and the place it had when it was opened, so that reading it doesn't move it away. */
 export type Held = { readonly id: string; readonly place: number };
@@ -78,7 +79,15 @@ function isResting(node: AgentNode, now: number): boolean {
 	const lastSeen = Math.max(lastActive(node), ...family.map((agent) => agent.seenAt ?? 0));
 	const isQuiet = now - lastSeen > QUIET_MS;
 	const mark = signOf(node);
-	return mark === "done" || (isQuiet && (mark === "none" || (mark === "needsYou" && !waitsForApproval(node))));
+	if (mark === "none" || mark === "waiting") return isQuiet || sleepsLong(family, now);
+	return mark === "done" || (isQuiet && mark === "needsYou" && !waitsForApproval(node));
+}
+
+/** Whether a family will be quiet for sure: it watches nothing, and its next schedule is further off than makes one quiet. */
+function sleepsLong(family: readonly AgentRow[], now: number): boolean {
+	const isWatching = family.some(({ watches = [] }) => watches.length > 0);
+	const due = family.flatMap(({ schedules = [] }) => schedules.map(({ nextAt }) => nextAt));
+	return !isWatching && due.length > 0 && Math.min(...due) - now > QUIET_MS;
 }
 
 const waitsForApproval = (node: AgentNode) => familyOf(node).some(({ needsYou }) => needsYou === "approval");
@@ -89,8 +98,17 @@ export function signOf(node: AgentNode): Mark {
 	if (family.some(({ needsYou }) => needsYou === "failure")) return "failed";
 	if (family.some(({ status }) => status === "running")) return "working";
 	if (family.some(({ unread }) => unread === true)) return "unread";
-	const waits = family.some(({ watches = [], schedules = [] }) => watches.length + schedules.length > 0);
-	return !waits && landedOf(landingsOf(family))?.over === true ? "done" : "none";
+	if (isAwaiting(node)) return "waiting";
+	const wakes = family.some(({ watches = [], schedules = [] }) => watches.length + schedules.length > 0);
+	return !wakes && landedOf(landingsOf(family))?.over === true ? "done" : "none";
+}
+
+/** Whether something a family waits for will make it go on by itself. */
+export function isAwaiting(node: AgentNode): boolean {
+	return familyOf(node).some((agent) => {
+		const { watches, schedules } = awaitedBy(agent);
+		return watches.length + schedules.length > 0;
+	});
 }
 
 /** The agents whose name, task, status line, project or repository holds every word of `search`. */

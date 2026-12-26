@@ -1,4 +1,4 @@
-import { createModels } from "@earendil-works/pi-ai";
+import { createModels, normalizeContext } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { imageBlock } from "../src/message-images";
 import {
@@ -6,7 +6,10 @@ import {
   DEFAULT_THINKING,
   modelOptions,
   modelProviders,
+  parseModes,
   parseThinking,
+  providerWithModes,
+  persistentInstructions,
   signIns,
 } from "../src/models";
 import { chatGptSignIn } from "./chatgpt";
@@ -77,6 +80,78 @@ describe("models", () => {
     expect(asked).toEqual([
       { url: "https://chatgpt.com/backend-api/codex/responses", accept: "text/event-stream" },
     ]);
+  });
+
+  it("offers acceleration and persistent effort only on the models that take them", () => {
+    const models = modelOptions(
+      new Set(["openai-codex", "anthropic", "openrouter", "opencode-go"]),
+    );
+    const ids = (matching: typeof models) => matching.map(({ id }) => id).toSorted();
+    const astra = "openai-codex/gpt-6.3-astra";
+    expect(ids(models.filter(({ thinking }) => thinking.includes("persistent")))).toEqual([astra]);
+    expect(ids(models.filter(({ speeds }) => speeds.includes("ultrafast")))).toEqual([
+      "openai-codex/gpt-6-astra",
+      "openai-codex/gpt-6.1-sol",
+      "openai-codex/gpt-6.2-astra",
+      "openai-codex/gpt-6.2-sol",
+    ]);
+    expect(parseModes(astra, "persistent", "fast")).toEqual({
+      thinking: "persistent",
+      speed: "fast",
+    });
+    for (const bad of [
+      parseModes(astra, undefined, "ultrafast"),
+      parseModes(astra, "medium", true),
+      parseModes(DEFAULT_MODEL, undefined, "fast"),
+      parseModes("openai-codex/gpt-6.2-astra", "persistent", "fast"),
+    ]) {
+      expect(bad).toHaveProperty("error");
+    }
+  });
+
+  it("renews the 24-hour Persistent working window every twelve hours", () => {
+    const halfDay = 12 * 60 * 60 * 1000;
+    expect(persistentInstructions(0, halfDay - 1)).toContain("1970-01-02T00:00:00");
+    expect(persistentInstructions(0, halfDay)).toContain("1970-01-02T12:00:00");
+  });
+
+  it("appends the Opus 4.6 Fast beta without losing the other betas or speeding up unrelated requests", async () => {
+    const provider = modelProviders().find(({ id }) => id === "anthropic");
+    const model = provider?.getModels().find(({ id }) => id === "claude-opus-4-6");
+    if (!provider || !model) {
+      throw new Error("missing Opus 4.6");
+    }
+    const wrapped = providerWithModes(provider, async (session) =>
+      session === "root" ? { provider: provider.id, modelId: model.id, speed: "fast" } : undefined,
+    );
+    const sent: Array<{ beta: string | null; body: unknown }> = [];
+    for (const sessionId of ["root", "other"]) {
+      await wrapped
+        .streamSimple(
+          model,
+          normalizeContext({ messages: [{ role: "user", content: "Hello", timestamp: 0 }] }),
+          {
+            apiKey: "offline",
+            sessionId,
+            headers: { "anthropic-beta": "existing-beta" },
+            maxRetries: 0,
+            fetch: async (input, init) => {
+              const request = new Request(input, init);
+              sent.push({
+                beta: request.headers.get("anthropic-beta"),
+                body: await request.json(),
+              });
+              return new Response("{}", { status: 400 });
+            },
+          },
+        )
+        .result();
+    }
+    expect(sent[0]?.body).toMatchObject({ speed: "fast" });
+    expect(sent[0]?.beta).toContain("fast-mode-2026-02-01");
+    expect(sent[0]?.beta).toContain("existing-beta");
+    expect(sent[1]?.body).not.toHaveProperty("speed");
+    expect(sent[1]?.beta).not.toContain("fast-mode");
   });
 
   it("knows a thinking level from anything else", () => {

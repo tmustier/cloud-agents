@@ -33,7 +33,8 @@ import type { BranchHead } from "./landing";
 import { Landings } from "./landings";
 import { quietFamilies } from "./quiet";
 import { writeReport, writeSeen, writeStep } from "./agent-rows";
-import { agentPage, deliverToOwner, eitherWay, slackPerson } from "./owner-message";
+import { agentPage, deliverToOwner, slackPerson, tellOwner } from "./owner-message";
+import type { Notified } from "./owner-message";
 import type { Delivery } from "./owner-message";
 import { ProjectSnapshots } from "./project-snapshots";
 import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
@@ -45,7 +46,7 @@ import { limitsLeft } from "./claude-limits";
 import type { ClaudeLimits } from "./claude-limits";
 import { UsageLedger } from "./usage";
 import type { UsageReport } from "./usage";
-import { CloudflareLedger } from "./cloudflare-costs";
+import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
 import type { AnalyticsQuery } from "./cloudflare-costs";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { failuresPath, failuresText } from "./worker-failures";
@@ -66,7 +67,7 @@ import {
 import { CA, ENVIRONMENT_HOST } from "./sandbox";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
-import { modelProviders, signIns } from "./models";
+import { DEFAULT_MODEL, modelProviders, signIns } from "./models";
 import type { SignInRow } from "./models";
 import type {
   CredentialSummary,
@@ -147,6 +148,12 @@ const CLOUDFLARE_STALE_MS = {
   // agent-default (not a user rule): 2026-12-26 — how often they are read while agents work, so no day is missed.
   quiet: 6 * 3_600_000,
 };
+// agent-default (not a user rule): 2026-12-26 — a day's costs are judged once Cloudflare has had this long after it to count them.
+const CLOUDFLARE_COUNTED_MS = 30 * 3_600_000;
+// agent-default (not a user rule): 2026-12-26 — costs that stay high without jumping are told again after this long.
+const CLOUDFLARE_DEAR_AGAIN_MS = 7 * 86_400_000;
+// agent-default (not a user rule): 2026-12-26 — agents and jobs named to the agent that looks into a jump.
+const CLOUDFLARE_DEAREST = 5;
 // agent-default (not a user rule): 2026-12-26 — how long one question to Cloudflare's analytics may take.
 const CLOUDFLARE_TIMEOUT_MS = 20_000;
 
@@ -1032,22 +1039,23 @@ export class Control extends DurableObject<Env> {
   }
 
   /**
-   * Sends the owner a direct message in Slack, whose thread then reaches the agent, and a notification with `words`
-   * to the devices that asked for them. A new message each time, as Slack need not notify about a reply in a thread.
+   * Sends a notification with `words` to the devices that asked for them, and the owner a direct message in Slack,
+   * whose thread then reaches the agent, unless a signed-in device took the notification. A new message each time,
+   * as Slack need not notify about a reply in a thread.
    */
   async #messageOwner(
     agentId: string,
     { text, blocks, words }: { text: string; blocks: Array<SlackBlock>; words: string },
     onSent = () => {},
   ): Promise<Delivery> {
-    const [inSlack, pushed] = await Promise.all([
-      this.#messageInSlack(agentId, text, blocks, onSent),
-      this.#push(agentId, words),
-    ]);
-    if (inSlack.kind !== "delivered" && pushed.kind === "delivered") {
+    const { delivery, inSlack } = await tellOwner({
+      notify: () => this.#push(agentId, words),
+      slack: () => this.#messageInSlack(agentId, text, blocks, onSent),
+    });
+    if (delivery.kind === "delivered" && !inSlack) {
       onSent();
     }
-    return eitherWay(inSlack, pushed);
+    return delivery;
   }
 
   async #messageInSlack(
@@ -1197,11 +1205,11 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Notifies every device of the owner's about `agentId`, under its name; none of someone who may no longer sign in. */
-  async #push(agentId: string, words: string): Promise<Delivery> {
+  async #push(agentId: string, words: string): Promise<Notified> {
     const owner = this.#owner();
     const user = await exports.Directory.getByName("directory").user(owner);
     if (user?.disabledAt !== undefined) {
-      return { kind: "unavailable", why: "This user is disabled" };
+      return { kind: "unavailable", why: "This user is disabled", inFull: false };
     }
     const devices = this.ctx.storage.sql
       .exec<PushDevice & { until: number | null }>(
@@ -1221,18 +1229,18 @@ export class Control extends DurableObject<Env> {
   async #pushTo(
     devices: ReadonlyArray<PushDevice & { until: number | null }>,
     message: { title: string; body: string; url: string; tag?: string },
-  ): Promise<Delivery> {
+  ): Promise<Notified> {
     if (devices.length === 0) {
-      return { kind: "unavailable", why: "No device asked for notifications" };
+      return { kind: "unavailable", why: "No device asked for notifications", inFull: false };
     }
     const keys = await this.#pushKeys();
     const said = JSON.stringify(message);
     const hinted = JSON.stringify(SIGNED_OUT_PUSH);
     const sender = this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
     const results = await Promise.all(
-      devices.map(async (device): Promise<Pushed> => {
+      devices.map(async (device): Promise<{ pushed: Pushed; isSignedIn: boolean }> => {
+        const isSignedIn = device.until === null || device.until > Date.now();
         try {
-          const isSignedIn = device.until === null || device.until > Date.now();
           const text = isSignedIn ? said : hinted;
           const request = await pushRequest(device, text, keys, sender, Date.now());
           const response = await fetch(request, { signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) });
@@ -1251,20 +1259,21 @@ export class Control extends DurableObject<Env> {
           if (pushed === "gone") {
             this.removePushDevice(device.endpoint);
           }
-          return pushed;
+          return { pushed, isSignedIn };
         } catch (error) {
           // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
           console.log(JSON.stringify({ event: "push_failed", error: formatError(error) }));
-          return "failed";
+          return { pushed: "failed", isSignedIn };
         }
       }),
     );
-    if (results.includes("delivered")) {
-      return { kind: "delivered" };
+    const took = results.filter(({ pushed }) => pushed === "delivered");
+    if (took.length > 0) {
+      return { kind: "delivered", inFull: took.some(({ isSignedIn }) => isSignedIn) };
     }
-    return results.includes("failed")
-      ? { kind: "failed", why: "A push service did not answer" }
-      : { kind: "unavailable", why: "No device took the notification" };
+    return results.some(({ pushed }) => pushed === "failed")
+      ? { kind: "failed", why: "A push service did not answer", inFull: false }
+      : { kind: "unavailable", why: "No device took the notification", inFull: false };
   }
 
   async #notify(agentId: string, ask: ApprovalAsk): Promise<void> {
@@ -1619,10 +1628,84 @@ export class Control extends DurableObject<Env> {
         ),
         Date.now(),
       )
+      .then(() => this.#tellCloudflareJump(Date.now()))
       .finally(() => {
         this.#readingCloudflare = undefined;
       });
     return this.#readingCloudflare;
+  }
+
+  /**
+   * Once a day, when yesterday's Cloudflare costs jumped, starts an agent to find out why and fix what is safe to, and
+   * tells the owner in Slack.
+   */
+  async #tellCloudflareJump(now: number): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const day = new Date(now - CLOUDFLARE_COUNTED_MS).toISOString().slice(0, 10);
+    const yesterday = new Date(now - 86_400_000).toISOString().slice(0, 10);
+    if (day !== yesterday || kv.get<string>("cloudflareToldDay") === day) {
+      return;
+    }
+    kv.put("cloudflareToldDay", day);
+    const jump = this.#cloudflare.jump(day);
+    const toldDear = kv.get<string>("cloudflareToldDear");
+    const isRepeat =
+      jump?.jumped === false &&
+      toldDear !== undefined &&
+      Date.parse(day) - Date.parse(toldDear) < CLOUDFLARE_DEAR_AGAIN_MS;
+    if (jump === undefined || isRepeat) {
+      return;
+    }
+    if (!jump.jumped) {
+      kv.put("cloudflareToldDear", day);
+    }
+    const owner = this.#owner();
+    const origin = this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
+    const names = new Map(
+      this.ctx.storage.sql
+        .exec<{ id: string; name: string }>("SELECT id, name FROM agents WHERE owner = ?", owner)
+        .toArray()
+        .map(({ id, name }) => [`agent:${id}`, `${name} (agent ${id})`]),
+    );
+    const task = investigationTask({
+      jump,
+      day,
+      account: this.env.ACCOUNT_ID,
+      usage: `${origin}/usage`,
+      dearest: this.#cloudflare.dearest(day, CLOUDFLARE_DEAREST).map(({ subject, cost }) => ({
+        name: names.get(subject) ?? subject.replace(/^job:/, "job "),
+        cost,
+      })),
+    });
+    const { record, created } = this.spawnAgent({
+      owner,
+      requester: owner,
+      requestId: `cloudflare-jump:${day}`,
+      name: `Cloudflare costs on ${day}`,
+      task,
+      model: DEFAULT_MODEL,
+    });
+    if (created) {
+      await exports.Agent.getByName(record.id).start(record);
+    }
+    const user = slackPerson(await exports.Directory.getByName("directory").user(owner));
+    const botToken = await this.#resolveSlackBotToken(owner);
+    const text = `${jump.text} An agent is finding out why: ${origin}/a/${record.id}`;
+    const sent =
+      user === undefined || botToken === undefined
+        ? undefined
+        : await slackPostMessage({ botToken, user, text: slackEscape(text) });
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(
+      JSON.stringify({
+        event: "cloudflare_jump",
+        owner,
+        day,
+        agentId: record.id,
+        told: sent?.ok === true,
+        text,
+      }),
+    );
   }
 
   claudeLimits(owner: string): ClaudeLimits | undefined {
@@ -1701,11 +1784,17 @@ export class Control extends DurableObject<Env> {
     await this.#landings.report(agentId, heads);
   }
 
-  /** Archives the agents that have been quiet for long enough, each with those below it. */
-  archiveQuiet(owner: string): Array<string> {
-    return quietFamilies(this.listAgents(owner), Date.now()).flatMap(
+  /** Archives the agents that have been quiet for long enough, each with those below it, and closes their portals. */
+  async archiveQuiet(owner: string): Promise<Array<string>> {
+    const archived = quietFamilies(this.listAgents(owner), Date.now()).flatMap(
       (root) => this.archiveAgentTree(owner, root).archived,
     );
+    for (const id of archived) {
+      if (this.agent(owner, id)?.portals !== undefined) {
+        await exports.Agent.getByName(id).closePortals();
+      }
+    }
+    return archived;
   }
 
   /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */
@@ -1850,6 +1939,28 @@ export class Control extends DurableObject<Env> {
       }
     }
     return result;
+  }
+
+  /**
+   * As `archive`, when an agent rather than its owner asks: none of them either while one waits for a watch or a
+   * schedule, which archiving would end.
+   */
+  async archiveAtRest(owner: string, rootId: string): Promise<ArchiveResult & Waiting> {
+    const waiting = this.waitingIn(owner, rootId);
+    return waiting.length > 0
+      ? { archived: [], busy: [], waiting }
+      : { ...(await this.archive(owner, rootId)), waiting };
+  }
+
+  /** The names of `rootId` and the agents below it that a watch or a schedule will wake. */
+  waitingIn(owner: string, rootId: string): Array<string> {
+    const tree = new Set(this.agentTree(owner, rootId));
+    return this.listAgents(owner, true)
+      .filter(
+        ({ id, watches = [], schedules = [] }) =>
+          tree.has(id) && watches.length + schedules.length > 0,
+      )
+      .map(({ name }) => name);
   }
 
   restoreAgents(owner: string, ids: ReadonlyArray<string>): void {
@@ -2190,8 +2301,10 @@ export class Control extends DurableObject<Env> {
     return this.#projectSnapshots.forget(repo);
   }
 
-  repositories(): Promise<Array<RepositoryOption>> {
-    return listRepositories(this.#gitHub());
+  /** None for an owner without a GitHub login, such as a member who has stored none: that is no failure of ours. */
+  async repositories(): Promise<Array<RepositoryOption>> {
+    const token = this.secret(this.#owner(), "github");
+    return token === undefined ? [] : listRepositories(askGitHub(token));
   }
 
   /** The sites are those of the owner of this deployment. */
@@ -2494,6 +2607,7 @@ export class Control extends DurableObject<Env> {
 }
 
 export type ArchiveResult = { archived: Array<string>; busy: Array<string> };
+type Waiting = { waiting: Array<string> };
 
 type AgentSqlRow = {
   id: string;

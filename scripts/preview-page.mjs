@@ -110,6 +110,7 @@ const agents = [
   agent("child", "Check the old browsers", MINUTE, {
     repo: APP,
     parentId: "works",
+    requestId: "start:works:s0",
     status: "running",
     activity: "Reading src/offline.ts",
   }),
@@ -117,8 +118,10 @@ const agents = [
     agent(`reader-${at}`, `Try ${browser}`, (at + 2) * 20 * MINUTE, {
       repo: APP,
       parentId: "works",
+      requestId: `start:works:s${at + 1}`,
       activity:
         at === 2 ? "Asks whether to go on without a device" : `Offline mode works in ${browser}`,
+      ...(at === 2 && { needsYou: "question" }),
     }),
   ),
   agent("merged", "Dark mode for the charts", 2 * HOUR, {
@@ -151,6 +154,42 @@ const agents = [
     portals: [{ port: 5173, title: "Weather app", path: "/" }],
     activity: "Opened a pull request, waits for its checks",
     landings: [{ repo: APP, branch: "faster-start", stage: "open", pull: 41, over: false }],
+  }),
+  agent("pushed", "Smaller map tiles", 6 * MINUTE, {
+    repo: APP,
+    unread: true,
+    watches: [`https://github.com/${APP}/commit/4416b93a1c0de5f2b7a9d3e8c6f1a0b4d2e7c9f1`],
+    activity: "Pushed to main, releases once the checks pass",
+    landings: [{ repo: APP, branch: "main", stage: "merged", over: false }],
+  }),
+  agent("later", "Is the certificate renewed", 12 * MINUTE, {
+    repo: SITE,
+    schedules: [
+      {
+        id: "s2",
+        time: { once: now + 48 * MINUTE },
+        message: "Look whether the certificate was renewed, and say so.",
+        nextAt: now + 48 * MINUTE,
+      },
+    ],
+    activity: "Asked for a new certificate, looks again in an hour",
+  }),
+  agent("month", "Has the refund arrived", 20 * MINUTE, {
+    schedules: [
+      {
+        id: "s3",
+        time: { once: now + 30 * DAY },
+        message: "Look whether the refund has arrived, and say so.",
+        nextAt: now + 30 * DAY,
+      },
+    ],
+    activity: "No refund yet, looks again in a month",
+  }),
+  agent("keeper", "weather-api-keeper", DAY, {
+    watches: [
+      "https://dash.cloudflare.com/?to=/:account/workers/services/view/weather-api/production/issues",
+    ],
+    activity: "No failures since the fix",
   }),
   agent("trip", "Two weeks from Sydney to Cairns", 6 * HOUR, {
     project: inProject("p-trip"),
@@ -351,6 +390,46 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
         .slice(1, 3)
         .map((entry, index) => ({ ...entry, id: 4 + index })),
       { ...answered(6, REPORT, updatedAt), context: 477_300 },
+    ];
+  }
+  if (id === "works") {
+    const started = agents.filter((one) => one.parentId === id);
+    return [
+      said(1, task, start),
+      {
+        id: 2,
+        role: "assistant",
+        parts: started.map((one, at) => ({
+          type: "tool_call",
+          callId: `s${at}`,
+          name: "agent_start",
+          arguments: { name: one.name, task: one.task },
+        })),
+        at: start + MINUTE,
+      },
+      {
+        id: 3,
+        role: "tool",
+        parts: started.map((one, at) => ({
+          type: "tool_result",
+          callId: `s${at}`,
+          name: "agent_start",
+          text: `Started child agent ${one.id}`,
+          isError: false,
+        })),
+        at: start + MINUTE,
+      },
+      answered(
+        4,
+        "I started an agent for each old browser, and one to read how the page is cached. I go on with the tests meanwhile.",
+        start + 2 * MINUTE,
+      ),
+      said(
+        5,
+        'Child agent "Try Safari 15" (reader-0) finished operation start:works:s1:\n\nOffline mode works in Safari 15: the page opens without a connection and sends what was written once it is back.',
+        updatedAt - MINUTE,
+        { source: "child_result" },
+      ),
     ];
   }
   const asks =

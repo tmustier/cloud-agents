@@ -25,12 +25,13 @@ export const kept = (id: string): KeptChat | undefined => chats.get(id);
 
 /** Without what was happening at that moment, which is over when the chat shows again. */
 export function keep(id: string, { timeline, known }: KeptChat): void {
-  const { model, thinking, busy } = timeline.live;
+  const { model, thinking, speed, busy } = timeline.live;
   const live = {
     ...IDLE,
     busy,
     ...(model !== undefined && { model }),
     ...(thinking !== undefined && { thinking }),
+    ...(speed !== undefined && { speed }),
   };
   chats.delete(id);
   chats.set(id, { timeline: { ...timeline, live }, known });

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Cua Driver on the desktop, whose daemon it starts if need be.
+desktop >/dev/null || exit
+exec /opt/cua-driver/cua-driver "$@"

@@ -13,6 +13,7 @@ import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
+import { chatGptSignIn } from "./chatgpt.ts";
 import { openInChrome } from "./chrome.ts";
 import { offlineServers } from "./offline-servers.ts";
 
@@ -60,6 +61,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return Array.isArray(json) ? json.filter(isJsonObject) : [];
   };
   const listed = async () => (await rows("/agents")).map(({ id }) => id);
+  const sql = async (query: string) => (await worker.api("POST", "/sessions/sql", { query })).json;
   const start = async (task: string, of: JsonObject = {}): Promise<string> => {
     const { json } = await worker.api("POST", "/agents", { task, ...of });
     if (!isJsonObject(json) || typeof json["id"] !== "string") {
@@ -70,7 +72,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
   const says = (id: string, role: string, text: string) =>
     vi.waitFor(async () => {
       const lines = await rows(`/agents/${id}/transcript`);
-      expect(lines).toContainEqual({ role, text: expect.stringContaining(text) });
+      expect(lines).toContainEqual({
+        role,
+        text: expect.stringContaining(text),
+        at: expect.any(Number),
+      });
     }, WAIT);
   const approval = (agentId: string) =>
     vi.waitUntil(
@@ -267,7 +273,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await listed()).toContain(id);
   });
 
-  it("archives agents for their owner, and ends what would wake them", async () => {
+  it("queries every transcript as a database, archived ones too, and changes nothing", async () => {
+    const id = await start('/sessions_sql {"query":"SELECT COUNT(*) AS n FROM turns"}');
+    await says(id, "tool result", "n\n");
+    await vi.waitFor(() => worker.api("POST", `/agents/${id}/archive`), WAIT);
+    const mine = `SELECT role, source, at > 0 AS timed FROM messages WHERE agent_id = '${id}' ORDER BY entry, seq`;
+    expect(await sql(mine)).toMatchObject({
+      columns: ["role", "source", "timed"],
+      rows: expect.arrayContaining([
+        ["user", "user", 1],
+        ["assistant", null, 1],
+        ["tool_result", null, 1],
+      ]),
+      notCopied: [],
+    });
+    expect(await sql(`DELETE FROM messages WHERE agent_id = '${id}'`)).toMatchObject({ rows: [] });
+    expect(await sql(mine)).toMatchObject({ rows: expect.arrayContaining([["user", "user", 1]]) });
+    expect(
+      await sql(`SELECT archived_at > 0 AS archived FROM agents WHERE agent_id = '${id}'`),
+    ).toMatchObject({
+      rows: [[1]],
+    });
+    await expect(sql("SELECT nonsense FROM nowhere")).rejects.toThrow("no such table");
+  });
+
+  it("archives agents for another agent, but none that a schedule will wake", async () => {
     const done = await start(
       '/schedule {"action":"add","in_minutes":600,"message":"Later"}\n/agent_start {"task":"Say cheese","wait":true}',
     );
@@ -278,10 +308,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     const other = await start(`/agents_list {}\n/agent_archive {"ids":["${done}","nobody"]}`);
     await says(other, "tool result", "schedules:1");
-    await says(other, "tool error", "and 1 below it");
+    await says(other, "tool error", "a watch or a schedule will wake");
     await says(other, "tool error", "No agent nobody");
+    expect(await listed()).toContain(done);
+    const [schedule] = await rows(`/agents/${done}/schedules`);
+    await worker.api("POST", `/agents/${done}/schedules`, { stop: schedule?.["id"] });
+    const next = await start(`/agent_archive {"ids":["${done}"]}`);
+    await says(next, "tool result", "and 1 below it");
     expect(await listed()).not.toContain(done);
-    expect(await rows(`/agents/${done}/schedules`)).toEqual([]);
+  });
+
+  it("keeps an agent that asked to be archived and waits for a schedule, until its owner archives it", async () => {
+    const later = '/schedule {"action":"add","in_minutes":600,"message":"Later"}';
+    const before = await start(`${later}\n/agent_archive {}`);
+    await says(before, "tool error", "a watch or a schedule will wake");
+    const after = await start(`/agent_archive {}\n${later}`);
+    await says(after, "tool result", "once this turn has ended");
+    await vi.waitUntil(
+      async () => (await rows("/agents")).find((row) => row["id"] === after)?.["status"] === "idle",
+      WAIT,
+    );
+    expect(await listed()).toEqual(expect.arrayContaining([before, after]));
+    expect(await rows(`/agents/${after}/schedules`)).toHaveLength(1);
+    await worker.api("POST", `/agents/${after}/archive`);
+    expect(await listed()).not.toContain(after);
+    expect(await rows(`/agents/${after}/schedules`)).toEqual([]);
   });
 
   it("archives an agent that asks for it once its turn has ended, and a message brings it back", async () => {
@@ -389,9 +440,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await sees()).toMatchObject([{ id, owner: "offline", sharing: "view", access: "view" }]);
     expect((await sees())[0]).not.toHaveProperty("unread");
     expect((await bob("GET", "/agents")).json).toEqual([]);
+    // A member who has stored no GitHub login has no repositories to start in, which is not the Worker failing.
+    expect(await bob("GET", "/repositories")).toMatchObject({ status: 200, json: [] });
     expect((await bob("GET", `/agents/${id}/transcript`)).json).toContainEqual({
       role: "user",
       text: "Count the sign-ups",
+      at: expect.any(Number),
     });
     expect((await bob("GET", `/agents/${id}/entries?through=99`)).status).toBe(200);
     for (const action of ["messages", "abort", "sharing", "name", "archive", "stop", "seen"]) {
@@ -864,5 +918,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
     });
+  });
+
+  it("sends the selected tier and switches Persistent on and off in a Codex conversation", async () => {
+    await worker.api(
+      "PUT",
+      "/credentials/openai-codex",
+      await chatGptSignIn().read("openai-codex"),
+    );
+    const model = "openai-codex/gpt-6.3-astra";
+    await expect(start("Unsupported", { model, speed: "ultrafast" })).rejects.toThrow("400");
+    const id = await start("First", { model, speed: "fast", thinking: "persistent" });
+    const path = `/agents/${id}`;
+    await says(id, "assistant", "Tier: priority; efforts: disabled");
+    const response = await fetch(`${worker.url}${path}/stream`, {
+      headers: { authorization: `Bearer ${worker.token}` },
+    });
+    if (!response.body) {
+      throw new Error("The stream has no body");
+    }
+    const events = readTimelineEvents(response.body);
+    expect((await events.next()).value).toMatchObject({
+      live: { model, thinking: "persistent", speed: "fast" },
+    });
+    await events.return(undefined);
+    await worker.api("POST", `${path}/settings`, { thinking: "high" });
+    await worker.api("POST", `${path}/messages`, { text: "Second" });
+    await says(id, "assistant", "Tier: priority; efforts: disabled → high");
+    await worker.api("POST", `${path}/settings`, { thinking: "persistent", speed: "standard" });
+    await worker.api("POST", `${path}/messages`, { text: "Third" });
+    await says(id, "assistant", "Tier: standard; efforts: disabled → high → disabled");
+    const sol = "openai-codex/gpt-6.2-sol";
+    await expect(
+      worker.api("POST", `${path}/settings`, { model: sol, thinking: "persistent" }),
+    ).rejects.toThrow("400");
+    await worker.api("POST", `${path}/settings`, { model: sol, speed: "ultrafast" });
+    await worker.api("POST", `${path}/messages`, { text: "Fourth" });
+    await says(id, "assistant", "Tier: ultrafast; efforts: high");
   });
 });

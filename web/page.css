@@ -940,6 +940,57 @@ button {
   gap: 8px;
 }
 
+.subs {
+  list-style: none;
+}
+
+.fold .subs {
+  margin-inline-start: 7px;
+  padding-inline-start: 6px;
+  border-inline-start: var(--line);
+}
+
+.sub {
+  display: grid;
+  grid-template-columns: auto fit-content(60%) minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  min-block-size: 40px;
+  border-radius: 8px;
+  color: inherit;
+  font-size: 15px;
+  text-decoration: none;
+}
+
+a.sub:active {
+  background: var(--pressed);
+}
+
+.sub .name[data-unread="true"] {
+  font-weight: 600;
+}
+
+.sub .line,
+.sub time {
+  color: var(--quiet);
+  font-size: 14px;
+}
+
+.sub .line {
+  grid-column: auto;
+}
+
+.sub time {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.below {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .recording {
   display: block;
   max-inline-size: min(100%, 640px);
@@ -1252,6 +1303,46 @@ button {
   border-radius: 999px;
 }
 
+.awaited {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  color: var(--quiet);
+  list-style: none;
+}
+
+.awaited li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.awaited .sign {
+  flex: none;
+  align-self: start;
+  margin-block-start: 3px;
+}
+
+.awaited a,
+.awaited .when {
+  color: var(--semantic-color-text-primary);
+  white-space: nowrap;
+}
+
+.awaited .icon {
+  display: inline-grid;
+  inline-size: 24px;
+  block-size: 24px;
+  margin-inline-start: 4px;
+  vertical-align: middle;
+}
+
+.awaited .icon svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
 .next {
   inline-size: 100%;
   max-inline-size: 760px;
@@ -1412,6 +1503,18 @@ button {
   .watches button::after {
     position: absolute;
     inset: -8px -10px;
+    content: "";
+  }
+}
+
+@media (pointer: coarse) {
+  .awaited .icon {
+    position: relative;
+  }
+
+  .awaited .icon::after {
+    position: absolute;
+    inset: -8px;
     content: "";
   }
 }
@@ -1841,6 +1944,16 @@ button.number {
 }
 
 @media (width < 480px) {
+  .footer:has([aria-label="Speed"]) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .footer:has([aria-label="Speed"]) [aria-label="Project"] {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+
   .used .cached {
     display: none;
   }
@@ -2494,6 +2607,18 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   border-block-start-color: transparent;
   animation: turning 1s linear infinite;
   content: "";
+}
+
+.sign[data-mark="waiting"]::before {
+  border: 2px solid var(--semantic-color-text-positive);
+  content: "";
+}
+
+.sign[data-goes-on]::before {
+  inline-size: 6px;
+  block-size: 6px;
+  outline: 2px solid var(--semantic-color-text-positive);
+  outline-offset: 2px;
 }
 
 .sign[data-mark="needsYou"] {
