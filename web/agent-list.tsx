@@ -3,8 +3,8 @@ import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-m
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { groupsOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
-import type { AgentGroup } from "../clients/pi-roam/agent-groups.ts";
+import { groupsOf, markOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
+import type { AgentGroup, Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
@@ -25,19 +25,14 @@ import { followSwipes } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
 
 const HEADINGS: Record<AgentGroup["kind"], string> = {
-  needsYou: "Needs you",
   pinned: "Pinned",
-  atWork: "Working",
   repository: "No repository",
   shared: "Shared with you",
-  waiting: "Waiting",
-  done: "Done",
-  older: "Older",
   archived: "Archived",
 };
 
 // agent-default (not a user rule): 2026-12-26 — what is over starts folded.
-const FOLDED: ReadonlySet<string> = new Set(["older", "archived"]);
+const FOLDED: ReadonlySet<string> = new Set(["archived"]);
 
 // agent-default (not a user rule): 2026-12-26 — how many chats with news are read before they are opened.
 const MOST_AHEAD = 4;
@@ -93,6 +88,20 @@ export function AgentList({
   refresh: () => Promise<void>;
 }) {
   const groups = useGroups(agents);
+  const current = groups.flatMap(({ kind, nodes, resting }) =>
+    kind === "archived" ? [] : [...nodes, ...resting],
+  );
+  const [filter, setFilter] = useState<Filter>();
+  const shown =
+    filter === undefined
+      ? groups
+      : groups.flatMap((group) => {
+          const nodes =
+            group.kind === "archived"
+              ? []
+              : [...group.nodes, ...group.resting].filter((node) => passes(node, filter));
+          return nodes.length === 0 ? [] : [{ ...group, nodes, resting: [] }];
+        });
   const names = useMemo(() => repositoryNames(agents ?? []), [agents]);
   const news = (agents ?? [])
     .filter((agent) => agent.unread === true && agent.archivedAt === undefined)
@@ -148,17 +157,19 @@ export function AgentList({
       <div className="scroll" ref={swipes.scroller}>
         <ApprovalCards approvals={elsewhere} agents={agents ?? []} />
         <SearchTrigger />
+        <Filters nodes={current} filter={filter} onFilter={setFilter} />
         <Notice problem={problem ?? swipes.problem} />
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
         <SwipedContext value={swipes.context}>
-          {groups.map(({ kind, repo, nodes }) => (
+          {shown.map(({ kind, repo, nodes, resting }) => (
             <Group
               key={repo ?? kind}
               id={repo ?? kind}
               heading={(repo === undefined ? undefined : names.get(repo)) ?? HEADINGS[kind]}
               title={repo}
               nodes={nodes}
+              resting={resting}
               selected={selected}
               refresh={refresh}
             />
@@ -347,6 +358,7 @@ function Group({
   heading,
   title,
   nodes,
+  resting,
   selected,
   refresh,
 }: {
@@ -354,22 +366,11 @@ function Group({
   heading: string;
   title: string | undefined;
   nodes: ReadonlyArray<AgentNode>;
+  resting: ReadonlyArray<AgentNode>;
   selected: string | undefined;
   refresh: () => Promise<void>;
 }) {
   const [folded, setFolded] = useFold(id);
-  const hidesNews = folded && nodes.flatMap(familyOf).some((agent) => agent.unread === true);
-  const { pending, problem, run } = useAction();
-  const read =
-    id === "done"
-      ? nodes.filter((node) => !familyOf(node).some((agent) => agent.unread === true))
-      : [];
-  const archiveRead = async () => {
-    for (const { agent } of read) {
-      await api.archive(agent.id);
-    }
-    await refresh();
-  };
   return (
     <div className="group">
       <h2>
@@ -379,24 +380,153 @@ function Group({
           aria-expanded={!folded}
           onClick={() => setFolded(!folded)}
         >
-          {hidesNews && <span className="unread" role="img" aria-label="unread" />}
+          {folded && <Marks nodes={nodes} />}
           {heading}
-          {folded && <span className="count">{nodes.length}</span>}
+          {folded && <span className="count">{nodes.length + resting.length}</span>}
           <ChevronIcon />
         </button>
-        {read.length > 0 && (
+      </h2>
+      {!folded && <Rows nodes={nodes} selected={selected} refresh={refresh} />}
+      {!folded && resting.length > 0 && (
+        <Resting id={id} nodes={resting} selected={selected} refresh={refresh} />
+      )}
+    </div>
+  );
+}
+
+/** What is done or quiet in a group, behind one line. */
+function Resting({
+  id,
+  nodes,
+  selected,
+  refresh,
+}: {
+  id: string;
+  nodes: ReadonlyArray<AgentNode>;
+  selected: string | undefined;
+  refresh: () => Promise<void>;
+}) {
+  const key = `resting:${id}`;
+  const [isOpen, setOpen] = useState(() => localStorage.getItem(key) === "open");
+  const shows = isOpen || nodes.flatMap(familyOf).some((agent) => agent.id === selected);
+  const { pending, problem, run } = useAction();
+  const done = nodes.filter((node) => markOf(node) === "done");
+  const archiveDone = async () => {
+    for (const { agent } of done) {
+      await api.archive(agent.id);
+    }
+    await refresh();
+  };
+  const quiet = nodes.length - done.length;
+  const words = [
+    ...(done.length > 0 ? [`${done.length} done`] : []),
+    ...(quiet > 0 ? [`${quiet} quiet`] : []),
+  ].join(" · ");
+  return (
+    <>
+      <div className="resting">
+        <button
+          type="button"
+          aria-expanded={shows}
+          onClick={() => {
+            setOpen(!shows);
+            localStorage.setItem(key, shows ? "closed" : "open");
+          }}
+        >
+          <ChevronIcon />
+          {words}
+        </button>
+        {done.length > 0 && (
           <button
             type="button"
             className="sweep"
             disabled={pending}
-            onClick={() => void run(archiveRead)}
+            onClick={() => void run(archiveDone)}
           >
-            {read.length === nodes.length ? "Archive all" : `Archive ${read.length} read`}
+            Archive done
           </button>
         )}
-      </h2>
+      </div>
       <Notice problem={problem} />
-      {!folded && <Rows nodes={nodes} selected={selected} refresh={refresh} />}
+      {shows && <Rows nodes={nodes} selected={selected} refresh={refresh} />}
+    </>
+  );
+}
+
+const MARK_WORDS: Record<Exclude<Mark, "none">, string> = {
+  needsYou: "needs you",
+  failed: "failed",
+  working: "working",
+  unread: "unread",
+  done: "done",
+};
+
+function MarkSign({ mark }: { mark: Mark }) {
+  return mark === "none" ? (
+    <span className="sign" />
+  ) : (
+    <span className="sign" data-mark={mark} role="img" aria-label={MARK_WORDS[mark]}>
+      {mark === "done" && <DoneIcon />}
+      {mark === "needsYou" && "?"}
+      {mark === "failed" && "!"}
+    </span>
+  );
+}
+
+/** The marks among `nodes` that a folded group would otherwise hide. */
+function Marks({ nodes }: { nodes: ReadonlyArray<AgentNode> }) {
+  const marks = new Set(nodes.map(markOf));
+  return (["needsYou", "failed", "working", "unread"] as const).flatMap((mark) =>
+    marks.has(mark) ? [<MarkSign key={mark} mark={mark} />] : [],
+  );
+}
+
+const FILTERS = [
+  { name: "needsYou", label: "Needs you" },
+  { name: "unread", label: "Unread" },
+  { name: "working", label: "Working" },
+] as const;
+
+type Filter = (typeof FILTERS)[number]["name"];
+
+function passes(node: AgentNode, filter: Filter): boolean {
+  const family = familyOf(node);
+  switch (filter) {
+    case "needsYou":
+      return family.some((agent) => agent.needsYou !== undefined);
+    case "unread":
+      return family.some((agent) => agent.unread === true);
+    case "working":
+      return family.some((agent) => agent.status === "running");
+  }
+}
+
+function Filters({
+  nodes,
+  filter,
+  onFilter,
+}: {
+  nodes: ReadonlyArray<AgentNode>;
+  filter: Filter | undefined;
+  onFilter: (filter: Filter | undefined) => void;
+}) {
+  return (
+    <div className="filters">
+      {FILTERS.flatMap(({ name, label }) => {
+        const count = nodes.filter((node) => passes(node, name)).length;
+        return count === 0 && filter !== name
+          ? []
+          : [
+              <button
+                key={name}
+                type="button"
+                aria-pressed={filter === name}
+                onClick={() => onFilter(filter === name ? undefined : name)}
+              >
+                {label} <span className="count">{count}</span>
+              </button>,
+            ];
+      })}
     </div>
   );
 }
@@ -557,14 +687,11 @@ function Row({ node }: { node: AgentNode }) {
   ].filter((part) => part !== undefined);
   return (
     <>
-      {agent.unread === true && <span className="unread" role="img" aria-label="unread" />}
-      <span className="name">{agent.name}</span>
+      <MarkSign mark={markOf(node)} />
+      <span className="name" data-unread={agent.unread}>
+        {agent.name}
+      </span>
       <span className="state">
-        {landed?.over === true && agent.status !== "running" && (
-          <span className="landed" role="img" aria-label="done">
-            <DoneIcon />
-          </span>
-        )}
         <State agent={agent} />
       </span>
       {parts.length > 0 && (
@@ -598,7 +725,7 @@ function lineOf({ activity, status, needsYou }: AgentRow): string | undefined {
 function State({ agent }: { agent: AgentRow }) {
   const { status, schedules = [], watches = [], updatedAt } = agent;
   if (status === "running") {
-    return <span className="working" role="img" aria-label="working" />;
+    return null;
   }
   return (
     <>
