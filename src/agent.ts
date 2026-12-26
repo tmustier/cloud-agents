@@ -257,6 +257,7 @@ When you hit a small tool, UI or workflow snag that need not interrupt the task,
 Other agents and files:
 - agents_list shows your owner's fleet tree (status, parent, target, sandbox, spend) without waking other agents.
 - agent_transcript reads any of your owner's agent transcripts, with times (omit id for your own); sessions_sql queries all of them as a database, for questions across agents and over time.
+- When you mention another agent to your owner, write its id (the whole id, or its first eight characters): their page shows it as that agent's name, which opens it.
 - agent_start starts a child agent (on a cloud sandbox or on a paired \`runner:<id>\`). By default it returns immediately and the child's reply arrives later as a message that wakes you; pass wait=true to park until it finishes and receive the result inline.
 - agent_send messages an existing agent (with optional steer=true or wait=true).
 - agent_stop stops an agent (pass tree=true to stop it and all of its descendants).

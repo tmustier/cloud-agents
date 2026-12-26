@@ -11,6 +11,7 @@ import {
   holdDraft,
   keepWhileSent,
   newerDraft,
+  needsAudioModel,
   storeDraft,
   storedDraft,
   toSend,
@@ -137,6 +138,9 @@ export function MessageBox({
       );
     } catch (error) {
       if (!way.signal.aborted) {
+        if (chip.kind === "file" && chip.voice) {
+          voice.recover(file);
+        }
         setFailed({ ...problemOf(error), text: `${file.name}: ${problemOf(error).text}` });
         setMessage((now) => now.filter((part) => typeof part === "string" || part.id !== chip.id));
       }
@@ -148,7 +152,7 @@ export function MessageBox({
   const { text, files } = toSend(message);
   const voice = useVoice({
     model,
-    pending,
+    pending: pending || uploading(message),
     task: onTask,
     report: setFailed,
     insert: (result) => {
@@ -165,7 +169,8 @@ export function MessageBox({
       actionsRef.current?.focus();
     },
   });
-  const waiting = uploading(message) || voice.recording;
+  const mismatch = needsAudioModel(message, model);
+  const waiting = uploading(message) || voice.recording || mismatch;
   const submit = async () => {
     if (text === "" || waiting) {
       return;
@@ -244,6 +249,14 @@ export function MessageBox({
       <Composer.Panel className="box">
         <Composer.Header>
           <Notice problem={problem ?? failed} />
+          {mismatch && (
+            <Notice
+              problem={{
+                text: "Switch to GPT-6.3 Astra to send this recording, or remove it to send just the text.",
+                signedOut: false,
+              }}
+            />
+          )}
           {voice.header}
         </Composer.Header>
         <Composer.InputGroup className="field">

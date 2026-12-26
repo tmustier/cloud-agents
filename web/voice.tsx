@@ -6,6 +6,7 @@ import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { dictation, record, voiceSamples, wav } from "./record.ts";
 import { startCall } from "./voice-call.ts";
+import { AUDIO_MODEL } from "./draft.ts";
 import { api } from "./api.ts";
 
 type Voice = {
@@ -17,7 +18,6 @@ type Voice = {
 };
 
 type Active = { calling: boolean; status: string; finish?: () => void };
-const ASTRA = "openai-codex/gpt-6.3-astra";
 
 export function useVoice(options: Voice) {
   const latest = useRef(options);
@@ -52,7 +52,7 @@ export function useVoice(options: Voice) {
       }
     };
     let samples: Float32Array | undefined;
-    setSaved(undefined);
+
     options.report(undefined);
     try {
       if (calling) {
@@ -88,7 +88,7 @@ export function useVoice(options: Voice) {
         setActive({ calling, status: "Recording", finish }),
       );
       signal.throwIfAborted();
-      const attach = latest.current.model === ASTRA;
+      const attach = options.model === AUDIO_MODEL;
       update(attach ? "Preparing audio…" : "Transcribing…");
       samples = await voiceSamples(audio);
       signal.throwIfAborted();
@@ -125,10 +125,11 @@ export function useVoice(options: Voice) {
       }
     }
   };
-  const label = options.model === ASTRA ? "Record voice message" : "Dictate message";
+  const label = options.model === AUDIO_MODEL ? "Record voice message" : "Dictate message";
   return {
+    recover: (file: File) => setSaved(file),
     recording: active !== undefined && !active.calling,
-    buttons: active === undefined && (
+    buttons: !saved && active === undefined && (
       <>
         <IconButton
           hierarchy="tertiary"
@@ -165,7 +166,14 @@ export function useVoice(options: Voice) {
         >
           Save recording
         </Button>
-        <Button density="compact" hierarchy="tertiary" onClick={() => setSaved(undefined)}>
+        <Button
+          density="compact"
+          hierarchy="tertiary"
+          onClick={() => {
+            setSaved(undefined);
+            options.report(undefined);
+          }}
+        >
           Discard
         </Button>
       </div>

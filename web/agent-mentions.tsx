@@ -1,0 +1,57 @@
+import { imageLinks, markdownComponents } from "@earendil-works/elanor-markdown/react";
+import type {
+  MarkdownComponents,
+  MarkdownInlineCodeProps,
+  MarkdownLinkProps,
+} from "@earendil-works/elanor-markdown/react";
+import { createContext, useContext } from "react";
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { AgentLink } from "./agent-link.tsx";
+import { AGENT_PATH, agentIdOf } from "./agent-ids.ts";
+
+export { linkAgents } from "./agent-ids.ts";
+
+/** Every agent, for rows that show another agent's name and state. */
+export const AgentsContext = createContext<ReadonlyArray<AgentRow>>([]);
+
+function agentOfLink({ target }: Pick<MarkdownLinkProps, "target">): string | undefined {
+  if (target.kind === "local") {
+    return AGENT_PATH.exec(target.raw)?.[1];
+  }
+  const url = URL.parse(target.href);
+  return url !== null && url.origin === location.origin
+    ? AGENT_PATH.exec(url.pathname)?.[1]
+    : undefined;
+}
+
+function AgentChip({ id, written }: { id: string; written: string }) {
+  const agent = useContext(AgentsContext).find((one) => one.id === id);
+  return (
+    <AgentLink agent={id} className="agent-chip" title={id} data-status={agent?.status}>
+      {agent?.name ?? written}
+    </AgentLink>
+  );
+}
+
+function Link(props: MarkdownLinkProps) {
+  const id = agentOfLink(props);
+  const DefaultLink = markdownComponents.link;
+  return id === undefined ? (
+    <DefaultLink {...props} />
+  ) : (
+    <AgentChip id={id} written={id.slice(0, 8)} />
+  );
+}
+
+function InlineCode(props: MarkdownInlineCodeProps) {
+  const id = agentIdOf(props.code, useContext(AgentsContext));
+  const DefaultCode = markdownComponents.inlineCode;
+  return id === undefined ? <DefaultCode {...props} /> : <AgentChip id={id} written={props.code} />;
+}
+
+/** What an answer's Markdown draws differently: pictures as links, and agents by name, which open them. */
+export const answerComponents: Partial<MarkdownComponents> = {
+  ...imageLinks,
+  link: Link,
+  inlineCode: InlineCode,
+};

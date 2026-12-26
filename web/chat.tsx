@@ -15,7 +15,8 @@ import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { Changes, ChangesStat, useChanges } from "./changes.tsx";
-import { AgentsContext, Below, ChatRow, NodesContext, nodesOf, Said } from "./chat-rows.tsx";
+import { AgentsContext } from "./agent-mentions.tsx";
+import { Below, ChatRow, NodesContext, nodesOf, Said } from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
@@ -596,7 +597,7 @@ export function Chat({
             <MessageBox
               key={id}
               draft={id}
-              model={choice.model}
+              model={picked === undefined ? model : undefined}
               onTask={(text, reply) => {
                 delegated.current = { text, reply, since: known?.entries.at(-1)?.id ?? 0 };
                 return post({ text, files: [], key: crypto.randomUUID() }, false, false);
