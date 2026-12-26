@@ -174,6 +174,17 @@ const agents = [
     ],
     activity: "Asked for a new certificate, looks again in an hour",
   }),
+  agent("month", "Has the refund arrived", 20 * MINUTE, {
+    schedules: [
+      {
+        id: "s3",
+        time: { once: now + 30 * DAY },
+        message: "Look whether the refund has arrived, and say so.",
+        nextAt: now + 30 * DAY,
+      },
+    ],
+    activity: "No refund yet, looks again in a month",
+  }),
   agent("keeper", "weather-api-keeper", DAY, {
     watches: [
       "https://dash.cloudflare.com/?to=/:account/workers/services/view/weather-api/production/issues",

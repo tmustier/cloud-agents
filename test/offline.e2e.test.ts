@@ -296,7 +296,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(sql("SELECT nonsense FROM nowhere")).rejects.toThrow("no such table");
   });
 
-  it("archives agents for their owner, and ends what would wake them", async () => {
+  it("archives agents for another agent, but none that a schedule will wake", async () => {
     const done = await start(
       '/schedule {"action":"add","in_minutes":600,"message":"Later"}\n/agent_start {"task":"Say cheese","wait":true}',
     );
@@ -307,10 +307,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     const other = await start(`/agents_list {}\n/agent_archive {"ids":["${done}","nobody"]}`);
     await says(other, "tool result", "schedules:1");
-    await says(other, "tool error", "and 1 below it");
+    await says(other, "tool error", "a watch or a schedule will wake");
     await says(other, "tool error", "No agent nobody");
+    expect(await listed()).toContain(done);
+    const [schedule] = await rows(`/agents/${done}/schedules`);
+    await worker.api("POST", `/agents/${done}/schedules`, { stop: schedule?.["id"] });
+    const next = await start(`/agent_archive {"ids":["${done}"]}`);
+    await says(next, "tool result", "and 1 below it");
     expect(await listed()).not.toContain(done);
-    expect(await rows(`/agents/${done}/schedules`)).toEqual([]);
+  });
+
+  it("keeps an agent that asked to be archived and waits for a schedule, until its owner archives it", async () => {
+    const later = '/schedule {"action":"add","in_minutes":600,"message":"Later"}';
+    const before = await start(`${later}\n/agent_archive {}`);
+    await says(before, "tool error", "a watch or a schedule will wake");
+    const after = await start(`/agent_archive {}\n${later}`);
+    await says(after, "tool result", "once this turn has ended");
+    await vi.waitUntil(
+      async () => (await rows("/agents")).find((row) => row["id"] === after)?.["status"] === "idle",
+      WAIT,
+    );
+    expect(await listed()).toEqual(expect.arrayContaining([before, after]));
+    expect(await rows(`/agents/${after}/schedules`)).toHaveLength(1);
+    await worker.api("POST", `/agents/${after}/archive`);
+    expect(await listed()).not.toContain(after);
+    expect(await rows(`/agents/${after}/schedules`)).toEqual([]);
   });
 
   it("archives an agent that asks for it once its turn has ended, and a message brings it back", async () => {

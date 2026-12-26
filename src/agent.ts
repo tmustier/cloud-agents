@@ -1577,7 +1577,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agent_archive",
         description:
-          "Put finished cloud agents away: they and the agents they started leave your owner's list. Nothing is deleted, and a message brings one back, but their schedules and watches end for good. Leave out `ids` to archive yourself once this turn has ended, unless it fails, asks your owner something or gets another message. Use it when your owner or your task asks for it, not merely because you are done: an archived agent's last message counts as read. An agent that is still at work, or has one below it at work, is not archived.",
+          "Put finished cloud agents away: they and the agents they started leave your owner's list. Nothing is deleted, and a message brings one back. Leave out `ids` to archive yourself once this turn has ended, unless it fails, asks your owner something or gets another message. Use it when your owner or your task asks for it, not merely because you are done: an archived agent's last message counts as read. An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.",
         parameters: {
           type: "object",
           properties: {
@@ -1609,13 +1609,18 @@ export class Agent extends DurableObject<Env> {
               lines.push(`No agent ${id}. Use agents_list.`);
               continue;
             }
-            const { archived, busy } =
+            const { archived, busy, waiting } =
               id === self
-                ? { archived: [], busy: await this.#archiveOnceDone(owner) }
-                : await ctrl.archive(owner, id);
+                ? { archived: [], ...(await this.#archiveOnceDone(owner)) }
+                : await ctrl.archiveAtRest(owner, id);
             if (busy.length > 0) {
               isError = true;
               lines.push(`Not archived: ${agent.name} (${id}). Still at work: ${busy.join(", ")}.`);
+            } else if (waiting.length > 0) {
+              isError = true;
+              lines.push(
+                `Not archived: ${agent.name} (${id}). Not finished, a watch or a schedule will wake: ${waiting.join(", ")}. If that is to end, the agent that has it stops it first.`,
+              );
             } else if (id === self) {
               lines.push("You will be archived once this turn has ended.");
             } else {
@@ -2757,16 +2762,18 @@ export class Agent extends DurableObject<Env> {
     kv.delete("archiveOnceDone");
   }
 
-  /** The agents below this one that are still at work, which keep it from being archived. */
-  async #archiveOnceDone(owner: string): Promise<Array<string>> {
-    const rows = await this.#controlFor(owner).listAgents(owner, true);
+  /** The agents below this one that are still at work, and those with it that wait, which keep it from being archived. */
+  async #archiveOnceDone(owner: string): Promise<{ busy: Array<string>; waiting: Array<string> }> {
+    const ctrl = this.#controlFor(owner);
+    const rows = await ctrl.listAgents(owner, true);
     const below = new Set(collectDescendants(rows, this.#selfId()));
     below.delete(this.#selfId());
     const busy = rows.filter(({ id, status }) => below.has(id) && isAgentBusy(status));
-    if (busy.length === 0) {
+    const waiting = await ctrl.waitingIn(owner, this.#selfId());
+    if (busy.length + waiting.length === 0) {
       this.ctx.storage.kv.put("archiveOnceDone", true);
     }
-    return busy.map(({ name }) => name);
+    return { busy: busy.map(({ name }) => name), waiting };
   }
 
   /** Archives this agent if it asked for that and its run left nothing for its owner to answer. */
@@ -2784,7 +2791,7 @@ export class Agent extends DurableObject<Env> {
     }
     const asksOwner = outcome?.needsAnswer === true && outcome.unsure !== true;
     if (end === "answered" && !asksOwner) {
-      await this.#controlFor(record.owner).archive(record.owner, record.id);
+      await this.#controlFor(record.owner).archiveAtRest(record.owner, record.id);
     }
     kv.delete("archiveOnceDone");
   }

@@ -436,9 +436,11 @@ function Resting({
     }
     await refresh();
   };
-  const quiet = nodes.length - done.length;
+  const waiting = nodes.filter((node) => signOf(node) === "waiting").length;
+  const quiet = nodes.length - done.length - waiting;
   const words = [
     ...(done.length > 0 ? [`${done.length} done`] : []),
+    ...(waiting > 0 ? [`${waiting} waiting`] : []),
     ...(quiet > 0 ? [`${quiet} quiet`] : []),
   ].join(" · ");
   return (

@@ -86,6 +86,26 @@ it("marks an agent at rest as waiting when what wakes it comes once, not when it
 	assert.deepEqual(mark({ schedules: [daily] }), ["none", false]);
 });
 
+it("puts an agent whose next schedule is days off with the quiet ones at once, until it has news", () => {
+	const DAY = 24 * HOUR;
+	const inAMonth = { id: "s1", time: { once: NOON + 30 * DAY }, message: "Look again", nextAt: NOON + 30 * DAY };
+	const tomorrow = { id: "s2", time: { once: NOON + DAY }, message: "Look again", nextAt: NOON + DAY };
+	const weekly = { id: "s3", time: { everyMinutes: 7 * 24 * 60 }, message: "Sum up", nextAt: NOON + 6 * DAY };
+	const watches = ["https://github.com/o/r/pull/6"];
+	assert.deepEqual(
+		shown([
+			agent("month", 1, { ...APP, schedules: [inAMonth] }),
+			agent("weekly", 1, { ...APP, schedules: [weekly] }),
+			agent("tomorrow", 1, { ...APP, schedules: [tomorrow] }),
+			agent("both", 1, { ...APP, schedules: [inAMonth, tomorrow] }),
+			agent("watches-too", 1, { ...APP, schedules: [inAMonth], watches }),
+			agent("woke", 1, { ...APP, schedules: [inAMonth], unread: true }),
+			agent("asks", 1, { ...APP, schedules: [inAMonth], needsYou: "question" }),
+		]),
+		[["App", ["asks", "woke", "tomorrow", "both", "watches-too"], ["month", "weekly"]]],
+	);
+});
+
 it("places a family by what one below needs, and pins it with one below", () => {
 	assert.deepEqual(
 		shown([

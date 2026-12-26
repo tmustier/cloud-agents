@@ -1890,6 +1890,28 @@ export class Control extends DurableObject<Env> {
     return result;
   }
 
+  /**
+   * As `archive`, when an agent rather than its owner asks: none of them either while one waits for a watch or a
+   * schedule, which archiving would end.
+   */
+  async archiveAtRest(owner: string, rootId: string): Promise<ArchiveResult & Waiting> {
+    const waiting = this.waitingIn(owner, rootId);
+    return waiting.length > 0
+      ? { archived: [], busy: [], waiting }
+      : { ...(await this.archive(owner, rootId)), waiting };
+  }
+
+  /** The names of `rootId` and the agents below it that a watch or a schedule will wake. */
+  waitingIn(owner: string, rootId: string): Array<string> {
+    const tree = new Set(this.agentTree(owner, rootId));
+    return this.listAgents(owner, true)
+      .filter(
+        ({ id, watches = [], schedules = [] }) =>
+          tree.has(id) && watches.length + schedules.length > 0,
+      )
+      .map(({ name }) => name);
+  }
+
   restoreAgents(owner: string, ids: ReadonlyArray<string>): void {
     for (const id of ids) {
       this.ctx.storage.sql.exec(
@@ -2534,6 +2556,7 @@ export class Control extends DurableObject<Env> {
 }
 
 export type ArchiveResult = { archived: Array<string>; busy: Array<string> };
+type Waiting = { waiting: Array<string> };
 
 type AgentSqlRow = {
   id: string;

@@ -8,7 +8,7 @@ export type AgentGroup = {
 	/** Of a `project` group; undefined for agents in none. */
 	readonly project?: AgentRow["project"];
 	readonly nodes: readonly AgentNode[];
-	/** Those that are done or have been quiet, which stand apart at the end. */
+	/** Those that are done, have been quiet, or will be until a schedule that is far off, which stand apart at the end. */
 	readonly resting: readonly AgentNode[];
 };
 
@@ -79,8 +79,15 @@ function isResting(node: AgentNode, now: number): boolean {
 	const lastSeen = Math.max(lastActive(node), ...family.map((agent) => agent.seenAt ?? 0));
 	const isQuiet = now - lastSeen > QUIET_MS;
 	const mark = signOf(node);
-	const mayRest = mark === "none" || mark === "waiting" || (mark === "needsYou" && !waitsForApproval(node));
-	return mark === "done" || (isQuiet && mayRest);
+	if (mark === "none" || mark === "waiting") return isQuiet || sleepsLong(family, now);
+	return mark === "done" || (isQuiet && mark === "needsYou" && !waitsForApproval(node));
+}
+
+/** Whether a family will be quiet for sure: it watches nothing, and its next schedule is further off than makes one quiet. */
+function sleepsLong(family: readonly AgentRow[], now: number): boolean {
+	const isWatching = family.some(({ watches = [] }) => watches.length > 0);
+	const due = family.flatMap(({ schedules = [] }) => schedules.map(({ nextAt }) => nextAt));
+	return !isWatching && due.length > 0 && Math.min(...due) - now > QUIET_MS;
 }
 
 const waitsForApproval = (node: AgentNode) => familyOf(node).some(({ needsYou }) => needsYou === "approval");
