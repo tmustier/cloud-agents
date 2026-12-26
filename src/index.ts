@@ -253,6 +253,38 @@ async function answerApi(
         return json({ ok: true });
       }
     }
+    if (parts[0] === "logins") {
+      const loginId = parts[1];
+      if (parts.length === 1 && request.method === "GET") {
+        return json(await control.signIns(owner));
+      }
+      if (parts.length === 1 && request.method === "POST") {
+        const body = await readOptionalJsonObject(request);
+        if (typeof body["provider"] !== "string") {
+          return json({ error: "provider is required" }, 400);
+        }
+        const method = typeof body["method"] === "string" ? body["method"] : undefined;
+        return json(await control.startLogin(owner, body["provider"], method), 201);
+      }
+      if (parts.length === 2 && loginId !== undefined) {
+        if (request.method === "DELETE") {
+          return json({ cancelled: await control.cancelLogin(owner, loginId) });
+        }
+        const { answer } = request.method === "POST" ? await readOptionalJsonObject(request) : {};
+        if (request.method === "POST" && typeof answer !== "string") {
+          return json({ error: "answer is required" }, 400);
+        }
+        const step =
+          typeof answer === "string"
+            ? await control.answerLogin(owner, loginId, answer)
+            : request.method === "GET"
+              ? await control.loginStep(owner, loginId)
+              : undefined;
+        return step === undefined
+          ? json({ error: "This sign-in is over. Start it again." }, 404)
+          : json(step);
+      }
+    }
     const copyName = parts[1];
     if (
       parts[0] === "test-copies" &&

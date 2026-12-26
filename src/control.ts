@@ -40,9 +40,12 @@ import type { Watch } from "./github-watches";
 import type { Schedule } from "./schedule";
 import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
-import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
-import { modelProviders } from "./models";
+import { Logins } from "./logins";
+import type { LoginStep } from "./logins";
+import { modelProviders, signIns } from "./models";
+import type { SignInRow } from "./models";
 import type {
+  CredentialSummary,
   FileRef,
   AgentFleetReport,
   AgentRecord,
@@ -77,14 +80,7 @@ export type DecidedApproval = {
   argumentsJson: string;
 };
 
-export type CredentialSummary = {
-  provider: string;
-  type: Credential["type"];
-  expires?: number;
-  updatedAt: number;
-};
-
-export type { AgentFleetReport, AgentRecord, AgentRunState, FileRecord };
+export type { AgentFleetReport, AgentRecord, AgentRunState, CredentialSummary, FileRecord };
 
 export type SpawnAgentInput = {
   id?: string;
@@ -132,6 +128,7 @@ export class Control extends DurableObject<Env> {
   readonly #jobWatches: JobWatches;
   readonly #secrets: SecretStore;
   readonly #usage: UsageLedger;
+  readonly #logins = new Map<string, Logins>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -347,11 +344,64 @@ export class Control extends DurableObject<Env> {
       });
   }
 
+  /** The providers `owner` can sign in to, and which they are signed in to. */
+  signIns(owner: string): Array<SignInRow> {
+    const stored = new Map(
+      this.credentialInfo(owner).map((summary) => [summary.provider, summary]),
+    );
+    return signIns().map((signIn) => {
+      const signedIn = stored.get(signIn.provider);
+      return signedIn === undefined ? signIn : { ...signIn, signedIn };
+    });
+  }
+
+  #loginsOf(owner: string): Logins {
+    let logins = this.#logins.get(owner);
+    if (logins === undefined) {
+      logins = new Logins(async (provider, interaction) => {
+        const known = modelProviders().find(({ id }) => id === provider);
+        if (known?.auth.oauth === undefined) {
+          throw new Error(`${provider} has no sign-in`);
+        }
+        const models = createModels({ credentials: this.#store(owner) });
+        models.setProvider(known);
+        await models.login(provider, "oauth", interaction, { getDeviceId: () => this.#deviceId() });
+        this.#forgetLimits(owner, provider);
+      });
+      this.#logins.set(owner, logins);
+    }
+    return logins;
+  }
+
+  /** What a provider's sign-in knows this installation by, the same at every sign-in. */
+  #deviceId(): string {
+    const { kv } = this.ctx.storage;
+    const id = kv.get<string>("deviceId") ?? crypto.randomUUID();
+    kv.put("deviceId", id);
+    return id;
+  }
+
+  /** Starts signing `owner` in to a model provider; the answer says what to do next. */
+  startLogin(owner: string, provider: string, method?: string): Promise<LoginStep> {
+    return this.#loginsOf(owner).start(provider, method);
+  }
+
+  loginStep(owner: string, id: string): LoginStep | undefined {
+    return this.#loginsOf(owner).step(id);
+  }
+
+  answerLogin(owner: string, id: string, text: string): Promise<LoginStep | undefined> {
+    return this.#loginsOf(owner).answer(id, text);
+  }
+
+  cancelLogin(owner: string, id: string): boolean {
+    return this.#loginsOf(owner).cancel(id);
+  }
+
   /** Returns the provider's credential, serialising OAuth refresh per (owner, provider). */
   async credential(owner: string, provider: string): Promise<Credential | undefined> {
     const models = createModels({ credentials: this.#store(owner) });
-    // Scheduled jobs can use a ChatGPT sign-in; agents are not offered its models.
-    const known = [...modelProviders(), openaiCodexProvider()].find(({ id }) => id === provider);
+    const known = modelProviders().find(({ id }) => id === provider);
     if (known !== undefined) {
       models.setProvider(known);
       await models.getAuth(provider);

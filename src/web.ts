@@ -1,11 +1,27 @@
-const PAGE = /^\/(?:$|new$|usage$|a\/[\w-]{1,100}(?:\/(?:changes|desktop))?$)/;
+const PAGE = /^\/(?:$|new$|usage$|settings$|a\/[\w-]{1,100}(?:\/(?:changes|desktop))?$)/;
 const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest)$/;
 const API = "/api";
 
-const READS =
-  /^\/(?:models|limits|usage-report|search|repositories|secrets|approvals|files\/[\w-]{1,100}|agents(?:\/[\w-]{1,100}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)?)$/;
-const WRITES =
-  /^\/(?:files|approvals\/[\da-f]{64}|agents(?:\/[\w-]{1,100}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules))?)$/;
+const AGENT = String.raw`agents\/[\w-]{1,100}`;
+const NAMED = String.raw`[\w.-]{1,100}`;
+
+/** What the page may ask for with each method, by the path after `/api`. */
+const CALLS: ReadonlyMap<string, RegExp> = new Map([
+  [
+    "GET",
+    new RegExp(
+      String.raw`^\/(?:models|limits|usage-report|search|repositories|secrets|approvals|whoami|credentials|connectors|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+    ),
+  ],
+  [
+    "POST",
+    new RegExp(
+      String.raw`^\/(?:files|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules))$`,
+    ),
+  ],
+  ["PUT", new RegExp(String.raw`^\/(?:credentials|secrets)\/${NAMED}$`)],
+  ["DELETE", new RegExp(String.raw`^\/(?:credentials|secrets|connectors|logins)\/${NAMED}$`)],
+]);
 const SOCKETS = /^\/agents\/[\w-]{1,100}\/desktop\/(?:stream|control)$/;
 
 // agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.
@@ -47,7 +63,9 @@ export function webRequest(url: URL): WebRequest | undefined {
 }
 
 /**
- * Why the page's login may not make this call. It reaches agents and what they ask approval for, never users, tokens, credentials or connectors; of secrets it sees the names.
+ * Why the page's login may not make this call. It reaches agents, what they ask approval for, and its person's own
+ * sign-ins, connections and secrets, whose values it can set and never read. It reaches no tokens, runners, jobs,
+ * terminals or logs.
  * The browser sends the login by itself, so a change or a socket must also come from the page's own origin.
  */
 export function webRefusal(request: Request, inner: URL): string | undefined {
@@ -55,10 +73,10 @@ export function webRefusal(request: Request, inner: URL): string | undefined {
     if (request.method !== "GET" || !SOCKETS.test(inner.pathname)) {
       return "not available here";
     }
-  } else if (request.method === "GET") {
-    return READS.test(inner.pathname) ? undefined : "not available here";
-  } else if (request.method !== "POST" || !WRITES.test(inner.pathname)) {
+  } else if (CALLS.get(request.method)?.test(inner.pathname) !== true) {
     return "not available here";
+  } else if (request.method === "GET") {
+    return undefined;
   }
   return request.headers.get("origin") === inner.origin ? undefined : "sent from another site";
 }

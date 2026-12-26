@@ -46,6 +46,7 @@ type ModelName = { provider: string; id: string };
 // agent-default (not a user rule): 2026-12-26 — which model counts as the small one.
 export const SMALL_MODELS: ReadonlyArray<ModelName & { of: string }> = [
   { provider: "anthropic", of: "claude-", id: "claude-haiku-5-5" },
+  { provider: "openai-codex", of: "gpt-", id: "gpt-6-luna" },
   { provider: "openrouter", of: "anthropic/", id: "anthropic/claude-haiku-5.5" },
   { provider: "openrouter", of: "openai/", id: "openai/gpt-5.4-nano" },
   { provider: "openrouter", of: "google/", id: "google/gemini-3.5-flash-lite" },

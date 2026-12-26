@@ -26,6 +26,7 @@ export type Route = {
   desktop: boolean;
   fresh: boolean;
   usage: boolean;
+  settings: boolean;
 };
 
 const moved = new EventTarget();
@@ -118,6 +119,7 @@ export function useRoute(): Route {
     desktop: found?.[2] === "desktop",
     fresh: path === "/new",
     usage: path === "/usage",
+    settings: path === "/settings",
   };
   return found?.[1] === undefined ? route : { ...route, id: found[1] };
 }
@@ -187,7 +189,7 @@ export function useRead<T>(read: () => Promise<T>) {
     const first = setTimeout(() => void refresh());
     return () => clearTimeout(first);
   }, [read, refresh]);
-  return { value: found?.value, problem };
+  return { value: found?.value, problem, refresh };
 }
 
 /** Every agent, read again while the page shows. */

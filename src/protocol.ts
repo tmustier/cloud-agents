@@ -155,6 +155,14 @@ export type AgentRecord = {
 
 export type RepositoryOption = { repo: string; private: boolean };
 
+/** A stored credential without its value (`GET /credentials`). */
+export type CredentialSummary = {
+  provider: string;
+  type: "api_key" | "oauth";
+  expires?: number;
+  updatedAt: number;
+};
+
 export type ChildResultPayload = {
   childId: string;
   childName: string;

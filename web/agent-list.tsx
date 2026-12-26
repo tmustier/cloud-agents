@@ -1,5 +1,6 @@
 import { BarChartIcon } from "@earendil-works/elanor-icons-react/bar-chart";
 import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
+import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { groupsOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
@@ -119,6 +120,14 @@ export function AgentList({
           </button>
           <button type="button" className="icon" aria-label="Usage" onClick={() => go("/usage")}>
             <BarChartIcon />
+          </button>
+          <button
+            type="button"
+            className="icon"
+            aria-label="Settings"
+            onClick={() => go("/settings")}
+          >
+            <SettingsIcon />
           </button>
           <button
             type="button"

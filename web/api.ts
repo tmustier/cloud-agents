@@ -1,8 +1,16 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentChanges } from "../src/changes.ts";
-import type { AgentRecord, ModelOption, RepositoryOption } from "../src/protocol.ts";
-import type { SecretSummary } from "../src/secrets.ts";
+import type { ConnectResult, ConnectorStatusRow } from "../src/connector-policy.ts";
+import type { LoginStep } from "../src/logins.ts";
+import type { SignInRow } from "../src/models.ts";
+import type {
+  AgentRecord,
+  CredentialSummary,
+  ModelOption,
+  RepositoryOption,
+} from "../src/protocol.ts";
+import type { SecretSummary, SecretUse } from "../src/secrets.ts";
 import type { ClaudeLimits } from "../src/claude-limits.ts";
 import type { Found } from "../src/said.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
@@ -20,6 +28,8 @@ export class SignedOut extends Error {
 const TIMEOUT_MS = 30_000;
 // agent-default (not a user rule): 2026-12-23 — a sandbox may have to wake first.
 const DESKTOP_TIMEOUT_MS = 90_000;
+// agent-default (not a user rule): 2026-12-26 — a sign-in or a connector may wait for its provider to answer.
+const PROVIDER_TIMEOUT_MS = 60_000;
 
 async function call(path: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(`/api${path}`, { redirect: "manual", ...init });
@@ -46,9 +56,14 @@ async function read<T>(path: string): Promise<T> {
   return answerOf<T>(response);
 }
 
-async function write<T>(path: string, body: unknown = {}, timeout = TIMEOUT_MS): Promise<T> {
+async function write<T>(
+  path: string,
+  body: unknown = {},
+  timeout = TIMEOUT_MS,
+  method = "POST",
+): Promise<T> {
   const response = await call(path, {
-    method: "POST",
+    method,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeout),
@@ -72,9 +87,21 @@ export type Models = {
 };
 
 /** A call whose answer says nothing more than that it worked. */
-const change = async (path: string, body: unknown = {}): Promise<void> => {
-  await write<object>(path, body);
+const change = async (path: string, body: unknown = {}, method = "POST"): Promise<void> => {
+  await write<object>(path, body, TIMEOUT_MS, method);
 };
+
+const remove = (path: string): Promise<void> => change(path, {}, "DELETE");
+
+/** Who the page's login is (`GET /whoami`). */
+export type Person = { owner: string; role: "admin" | "member"; displayName: string };
+
+/** A secret as the list shows it; `how` says in words what `use` does. */
+export type SecretRow = SecretSummary & { how: string };
+
+/** `?repo=` of a call about one secret: its repository, or none for every agent's. */
+const ofRepo = (repo: string | undefined) =>
+  repo === undefined ? "" : `?repo=${encodeURIComponent(repo)}`;
 
 export const fileUrl = (id: string) => `/api/files/${id}`;
 
@@ -152,4 +179,31 @@ export const api = {
   unschedule: (id: string, schedule: string) =>
     change(`/agents/${id}/schedules`, { stop: schedule }),
   restore: (id: string) => change(`/agents/${id}/restore`),
+  whoami: () => read<Person>("/whoami"),
+  signIns: () => read<Array<SignInRow>>("/logins"),
+  /** Starts a sign-in; `method` picks one of the provider's ways when the usual one doesn't work. */
+  startLogin: (provider: string, method?: string) =>
+    write<LoginStep>("/logins", { provider, method }, PROVIDER_TIMEOUT_MS),
+  loginStep: (id: string) => read<LoginStep>(`/logins/${id}`),
+  answerLogin: (id: string, answer: string) =>
+    write<LoginStep>(`/logins/${id}`, { answer }, PROVIDER_TIMEOUT_MS),
+  cancelLogin: (id: string) => remove(`/logins/${id}`),
+  credentials: () => read<Array<CredentialSummary>>("/credentials"),
+  setKey: (name: string, key: string) =>
+    change(`/credentials/${encodeURIComponent(name)}`, { type: "api_key", key }, "PUT"),
+  removeCredential: (name: string) => remove(`/credentials/${encodeURIComponent(name)}`),
+  connectors: () => read<Array<ConnectorStatusRow>>("/connectors"),
+  connect: (id: string, key?: string) =>
+    write<ConnectResult>(
+      `/connectors/${id}`,
+      key === undefined ? {} : { key },
+      PROVIDER_TIMEOUT_MS,
+    ),
+  disconnect: (id: string) => remove(`/connectors/${id}`),
+  allSecrets: () => read<Array<SecretRow>>("/secrets"),
+  /** Left out, `value` and `use` stay as they are. */
+  setSecret: (name: string, repo: string | undefined, of: { value?: string; use?: SecretUse }) =>
+    change(`/secrets/${name}${ofRepo(repo)}`, of, "PUT"),
+  removeSecret: (name: string, repo: string | undefined) =>
+    remove(`/secrets/${name}${ofRepo(repo)}`),
 };

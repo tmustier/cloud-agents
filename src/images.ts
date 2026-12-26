@@ -347,11 +347,29 @@ export function expandBody(body: string, store: ImageStore): ExpandedBody {
   return { length, chunks: chunks() };
 }
 
+/**
+ * `init` with its body as text again. pi-ai's client for a ChatGPT subscription compresses its requests where the
+ * runtime can, and image references have to be found in what it wrote.
+ */
+export function uncompressed(init: RequestInit | undefined): RequestInit | undefined {
+  const headers = new Headers(init?.headers);
+  const body = init?.body;
+  if (!ArrayBuffer.isView(body) || headers.get("content-encoding") !== "zstd") {
+    return init;
+  }
+  // As pi-ai reaches the module, so that a runtime in which it compressed is one in which this reads it.
+  const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+  const text = process.getBuiltinModule("node:zlib").zstdDecompressSync(bytes).toString("utf8");
+  headers.delete("content-encoding");
+  return { ...init, headers, body: text };
+}
+
 /** `fetch` for model requests, which streams stored images into the body instead of holding them in memory. */
 function fetchWithImages(store: ImageStore, send: typeof fetch): typeof fetch {
-  return async (input, init) => {
+  return async (input, sent) => {
+    const init = uncompressed(sent);
     if (typeof init?.body !== "string" || init.body.search(BODY_REF) === -1) {
-      return send(input, init);
+      return send(input, sent);
     }
     const { length, chunks } = expandBody(init.body, store);
     const { readable, writable } = new FixedLengthStream(length);

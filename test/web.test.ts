@@ -84,6 +84,7 @@ const kindOf = (path: string) => webRequest(new URL(`https://agents.example${pat
 
 it("keeps the page's addresses apart from those of the token API", () => {
   expect(kindOf("/usage")).toBe("page");
+  expect(kindOf("/settings")).toBe("page");
   expect(kindOf("/api/usage-report?days=1")).toBe("api");
   for (const path of ["/usage-report?days=1", "/search?q=x", "/limits", "/agents/a1/usage"]) {
     expect(kindOf(path)).toBeUndefined();
@@ -152,11 +153,39 @@ describe("what the page may ask for", () => {
     expect(ask("DELETE", "/api/files/f1", own)).toBe("not available here");
   });
 
-  it("sees which secrets there are, without changing them", () => {
+  it("sets and removes secrets, whose names it sees", () => {
     expect(ask("GET", "/api/secrets?repo=me%2Fshop")).toBeUndefined();
-    expect(ask("PUT", "/api/secrets/KEY", own)).toBe("not available here");
+    expect(ask("PUT", "/api/secrets/KEY?repo=me%2Fshop", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/secrets/KEY", own)).toBeUndefined();
+    expect(ask("PUT", "/api/secrets/KEY")).toBe("sent from another site");
+    expect(ask("DELETE", "/api/secrets/KEY", { origin: "https://evil.example" })).toBe(
+      "sent from another site",
+    );
     expect(ask("POST", "/api/secrets/KEY", own)).toBe("not available here");
-    expect(ask("DELETE", "/api/secrets/KEY", own)).toBe("not available here");
+    expect(ask("PUT", "/api/secrets", own)).toBe("not available here");
+  });
+
+  it("signs in to models and stores keys", () => {
+    for (const path of ["/whoami", "/credentials", "/logins", "/logins/l1"]) {
+      expect(ask("GET", `/api${path}`)).toBeUndefined();
+    }
+    expect(ask("POST", "/api/logins", own)).toBeUndefined();
+    expect(ask("POST", "/api/logins/l1", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/logins/l1", own)).toBeUndefined();
+    expect(ask("PUT", "/api/credentials/github", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/credentials/openai-codex", own)).toBeUndefined();
+    expect(ask("POST", "/api/logins")).toBe("sent from another site");
+    expect(ask("PUT", "/api/credentials/github")).toBe("sent from another site");
+    expect(ask("GET", "/api/credentials/github")).toBe("not available here");
+    expect(ask("PUT", "/api/credentials/a/b", own)).toBe("not available here");
+  });
+
+  it("connects and disconnects connectors", () => {
+    expect(ask("GET", "/api/connectors")).toBeUndefined();
+    expect(ask("POST", "/api/connectors/notion", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/connectors/notion", own)).toBeUndefined();
+    expect(ask("POST", "/api/connectors/notion")).toBe("sent from another site");
+    expect(ask("POST", "/api/connectors", own)).toBe("not available here");
   });
 
   it("reads what waits for approval, and decides one call at a time", () => {
@@ -174,12 +203,14 @@ describe("what the page may ask for", () => {
   });
 
   it("reaches nothing else", () => {
-    const paths = ["users", "tokens", "credentials", "connectors", "runners", "egress"];
+    const paths = ["tokens", "runners", "egress", "jobs", "profiles", "instructions"];
     for (const path of [...paths, "agents/a1/terminal", "agents/a1/machine", "agents/a1/../../x"]) {
       expect(ask("GET", `/api/${path}`)).toBe("not available here");
       expect(ask("POST", `/api/${path}`, own)).toBe("not available here");
     }
     expect(ask("DELETE", "/api/agents/a1", own)).toBe("not available here");
+    expect(ask("PATCH", "/api/secrets/KEY", own)).toBe("not available here");
+    expect(ask("CONSTRUCTOR", "/api/secrets/KEY", own)).toBe("not available here");
     expect(ask("GET", "/api/agents/a1/stream", { upgrade: "websocket" })).toBe(
       "not available here",
     );

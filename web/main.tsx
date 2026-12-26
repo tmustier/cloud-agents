@@ -12,6 +12,7 @@ import { Chat } from "./chat.tsx";
 import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
 import { Palette } from "./palette.tsx";
+import { Settings } from "./settings.tsx";
 import { useSwipeBack } from "./swipe-back.ts";
 import { Usage } from "./usage.tsx";
 
@@ -23,9 +24,9 @@ function Page() {
   useSignInAgain(problem?.signedOut === true);
   const name = agents?.find((agent) => agent.id === route.id)?.name;
   useEffect(() => {
-    document.title = name ?? (route.usage ? "Usage" : "Agents");
-  }, [name, route.usage]);
-  const isInside = route.id !== undefined || route.fresh || route.usage;
+    document.title = name ?? (route.usage ? "Usage" : route.settings ? "Settings" : "Agents");
+  }, [name, route.usage, route.settings]);
+  const isInside = route.id !== undefined || route.fresh || route.usage || route.settings;
   const main = useRef<HTMLElement>(null);
   useSwipeBack(
     main,
@@ -58,6 +59,8 @@ function Page() {
         />
       ) : route.usage ? (
         <Usage agents={agents ?? []} />
+      ) : route.settings ? (
+        <Settings />
       ) : (
         <NewAgent key={String(route.fresh)} models={models} onStarted={refresh} />
       )}

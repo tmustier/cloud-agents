@@ -16,7 +16,14 @@ import {
   normalizeCallResult,
   toolName,
 } from "./connector-policy";
-import type { CallResult, CatalogTool, Connector, McpTool } from "./connector-policy";
+import type {
+  CallResult,
+  CatalogTool,
+  ConnectResult,
+  Connector,
+  ConnectorStatusRow,
+  McpTool,
+} from "./connector-policy";
 import { isJsonObject, parseJsonObject } from "./parse";
 
 export {
@@ -27,7 +34,15 @@ export {
   normalizeCallResult,
   toolName,
 } from "./connector-policy";
-export type { CallResult, CatalogTool, Connector, Gate, McpTool } from "./connector-policy";
+export type {
+  CallResult,
+  CatalogTool,
+  ConnectResult,
+  Connector,
+  ConnectorStatusRow,
+  Gate,
+  McpTool,
+} from "./connector-policy";
 
 type StaticClient = { client_id: string; client_secret: string; scope: string };
 
@@ -113,17 +128,6 @@ function toMcpTools(rawTools: ReadonlyArray<unknown>): Array<McpTool> {
   return tools;
 }
 
-export type ConnectResult = { state: string; authUrl?: string; error?: string };
-
-export type ConnectorStatusRow = {
-  id: string;
-  state: string;
-  tools: number;
-  offered: number;
-  approval: number;
-  authUrl?: string;
-};
-
 /**
  * Control-side connector registry: owns OAuth sign-in callbacks, token storage, refresh, and tool catalog discovery.
  */
@@ -199,6 +203,8 @@ export class Connectors {
       const gates = own.map((tool) => gate(connector, tool));
       const statusRow: ConnectorStatusRow = {
         id: connector.id,
+        description: connector.description,
+        auth: connector.auth,
         state:
           this.mcp.mcpConnections[connector.id]?.connectionState ??
           (row ? "registered" : "not connected"),

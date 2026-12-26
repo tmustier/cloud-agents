@@ -19,6 +19,20 @@ export type Connector = {
   readonly client?: { readonly id: string; readonly scope: string };
 };
 
+export type ConnectResult = { state: string; authUrl?: string; error?: string };
+
+/** A connector as `GET /connectors` lists it. */
+export type ConnectorStatusRow = {
+  id: string;
+  description: string;
+  auth: Connector["auth"];
+  state: string;
+  tools: number;
+  offered: number;
+  approval: number;
+  authUrl?: string;
+};
+
 // agent-default (not a user rule): 2026-12-09 — connectors, access levels and the free/blocked lists below.
 export const CONNECTORS: ReadonlyArray<Connector> = [
   {

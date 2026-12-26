@@ -2051,3 +2051,122 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
     display: none;
   }
 }
+
+.settings {
+  gap: 28px;
+}
+
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.part > h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.part > .quiet,
+.item .what .quiet,
+.fields .quiet {
+  font-size: 14px;
+}
+
+.part .group > h3 {
+  margin: 14px 0 0;
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 12px 4px;
+  border-block-end: var(--line);
+}
+
+.item .what {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: -10px;
+}
+
+.acts .plain {
+  color: inherit;
+  font-weight: 600;
+}
+
+.acts .notice {
+  flex-basis: 100%;
+  margin: 0 0 8px 10px;
+}
+
+.fields .acts,
+.fields .fields {
+  margin-inline-start: 0;
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-block: 6px 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+
+.fields .fields {
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+}
+
+.fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  inline-size: 100%;
+  font-size: 14px;
+}
+
+/* A smaller text makes a phone zoom in on the field. */
+.fields input {
+  font-size: 16px;
+}
+
+.fields .code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fields .code code {
+  font-family: "Niphra Mono", ui-monospace, monospace;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.part > .add {
+  align-self: flex-start;
+  margin-inline-start: -10px;
+  color: inherit;
+  font-weight: 600;
+}
