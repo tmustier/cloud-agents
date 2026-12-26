@@ -138,7 +138,7 @@ cloud-agents egress                               # inspect allowed/blocked sand
 
 ### A sandbox browsing from home
 
-`--share-network` is an opt-in on the existing paired runner. Unlike `--target runner:mac`, this keeps commands and Chrome in Linux. The runner can see the routed HTTP requests, including site cookies. Only share a computer you trust.
+`--share-network` is an opt-in on the existing paired runner. Unlike `--target runner:mac`, this keeps commands and Chrome in Linux. Only share a computer you trust. The runner can see ordinary routed HTTP requests, including cookies. For Desktop Chrome HTTPS it sees the destination and encrypted bytes, not the page or cookies.
 
 ```sh
 cloud-agents runner start mac --share-network
@@ -148,7 +148,11 @@ cloud-agents network <agent> mac      # require this runner; fail if unavailable
 cloud-agents network <agent> off
 ```
 
-Routing starts off. `on` uses an available sharing runner, otherwise the cloud. `GET /agents/:id/network` reads it; `PUT` takes `{"route":"on"}` with `on`, `off` or a runner ID. The agent can change it with `network_route`, so this is not an owner-enforced firewall. The sandbox allowlist still applies. The runner checks DNS, connects only to a checked public IP and returns redirects to the sandbox for a fresh check. HTTP(S) bodies stream in both directions. WebSocket upgrades and requests with platform-injected credentials go directly in best-effort mode and fail in required mode. This isn't a VPN for other protocols or sandbox loopback. See the [manual check](docs/overnight/homenet/README.md).
+Routing starts off. `on` uses an available sharing runner, otherwise the cloud. `GET /agents/:id/network` reads it; `PUT` takes `{"route":"on"}` with `on`, `off` or a runner ID. The agent can change it with `network_route`, so this is not an owner-enforced firewall. The sandbox allowlist still applies. The runner checks DNS and connects only to a checked public IP.
+
+Desktop Chrome speaks HTTPS directly to sites through a CONNECT tunnel. Restart an old runner with the updated CLI and `--share-network` (look for `network,connect` in `cloud-agents runners`) and start a fresh sandbox. Changing routes closes existing browser connections. `cloud-agents egress <agent>` reports CONNECT hosts, ports and total encrypted bytes when connections close. A CONNECT 200 means the socket opened, not that the site returned 200. The allowlist checks the CONNECT destination, not paths or other requests inside the encrypted connection.
+
+Plain HTTP and tools such as curl and git keep the request-by-request relay. It streams both ways and sends redirects back for a fresh check. Outside the tunnel, WebSocket upgrades and requests with platform-injected credentials go directly in best-effort mode and fail in required mode. This isn't a VPN for other protocols or sandbox loopback. See the [manual check and trial results](docs/overnight/homenet/README.md).
 
 ### Saved Chrome sign-ins
 
