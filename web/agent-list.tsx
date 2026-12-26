@@ -3,7 +3,7 @@ import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-m
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { groupsOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
+import { groupsOf } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentGroup } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
@@ -28,7 +28,7 @@ const HEADINGS: Record<AgentGroup["kind"], string> = {
   needsYou: "Needs you",
   pinned: "Pinned",
   atWork: "Working",
-  repository: "No repository",
+  project: "No project",
   shared: "Shared with you",
   waiting: "Waiting",
   older: "Older",
@@ -92,7 +92,6 @@ export function AgentList({
   refresh: () => Promise<void>;
 }) {
   const groups = useGroups(agents);
-  const names = useMemo(() => repositoryNames(agents ?? []), [agents]);
   const news = (agents ?? [])
     .filter((agent) => agent.unread === true && agent.archivedAt === undefined)
     .toSorted((a, b) => b.updatedAt - a.updatedAt)
@@ -151,12 +150,11 @@ export function AgentList({
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
         <SwipedContext value={swipes.context}>
-          {groups.map(({ kind, repo, nodes }) => (
+          {groups.map(({ kind, project, nodes }) => (
             <Group
-              key={repo ?? kind}
-              id={repo ?? kind}
-              heading={(repo === undefined ? undefined : names.get(repo)) ?? HEADINGS[kind]}
-              title={repo}
+              key={project?.id ?? kind}
+              id={project?.id ?? kind}
+              heading={project?.name ?? HEADINGS[kind]}
               nodes={nodes}
               selected={selected}
               refresh={refresh}
@@ -344,14 +342,12 @@ function useFold(id: string): [boolean, (folded: boolean) => void] {
 function Group({
   id,
   heading,
-  title,
   nodes,
   selected,
   refresh,
 }: {
   id: string;
   heading: string;
-  title: string | undefined;
   nodes: ReadonlyArray<AgentNode>;
   selected: string | undefined;
   refresh: () => Promise<void>;
@@ -361,12 +357,7 @@ function Group({
   return (
     <div className="group">
       <h2>
-        <button
-          type="button"
-          title={title}
-          aria-expanded={!folded}
-          onClick={() => setFolded(!folded)}
-        >
+        <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
           {hidesNews && <span className="unread" role="img" aria-label="unread" />}
           {heading}
           {folded && <span className="count">{nodes.length}</span>}

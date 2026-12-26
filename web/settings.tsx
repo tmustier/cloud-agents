@@ -4,6 +4,7 @@ import { BackIcon } from "./icons.tsx";
 import { Connections } from "./settings-connections.tsx";
 import { Keys } from "./settings-keys.tsx";
 import { ModelSignIns } from "./settings-models.tsx";
+import { Projects } from "./settings-projects.tsx";
 import { Secrets } from "./settings-secrets.tsx";
 import { WorkspacePart } from "./settings-workspace.tsx";
 
@@ -29,6 +30,7 @@ export function Settings() {
           <Keys />
           <Connections />
           <Secrets />
+          <Projects />
           <WorkspacePart />
           {person !== undefined && (
             <p className="quiet">

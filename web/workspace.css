@@ -110,6 +110,19 @@ dialog.share .quiet {
   font-size: 14px;
 }
 
+.fields .starts-in {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  inline-size: 100%;
+  font-size: 14px;
+}
+
+.place .quiet {
+  margin-inline-start: 8px;
+  font-size: 14px;
+}
+
 .fields .pick {
   align-self: stretch;
   justify-content: space-between;

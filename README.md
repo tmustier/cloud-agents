@@ -9,7 +9,7 @@ Durable Pi agents on Cloudflare. Start as many as you like from the command line
 - **Images are kept outside the transcript** (`src/images.ts`). A Durable Object has 128 MB of memory, so each image an agent reads is stored unchanged in its SQLite and streamed into model requests. When a request has no room for them all, the oldest are replaced by a note, and the agent can reopen one with `view_image`. See the [root cause analysis](docs/image-memory-rca.md) for why.
 - **Credentials live in one place.** `Control` (`src/control.ts`) is a single Durable Object holding the owner's provider credentials and the list of agents. Agents ask it for a credential when they call a model. A subscription's sign-in is made there too (`src/logins.ts`), from the page or the API, and its tokens are refreshed there, one at a time, so concurrent agents never spend the same refresh token twice.
 - **GitHub, egress logging and domain allowlists without tokens in the sandbox.** Every outbound HTTP and HTTPS request from a sandbox is intercepted by the stateless `Egress` entrypoint (`src/egress.ts`), logged to Workers Observability and Control SQLite (`egress_logs`, queryable via `cloud-agents egress`), and checked against an optional per-agent `allowedDomains` policy (`--allow-domain` / `--no-internet`, enforced with `enableInternet: false` so raw sockets are also blocked). For `github.com` and `api.github.com` over HTTPS, `Egress` adds the owner's GitHub token so `git` and `gh` work without the token ever entering the sandbox.
-- **A project's secrets** (`src/secrets.ts`, `src/secret-store.ts`). `Control` keeps them, per repository or for every agent. `Egress` adds a proxy secret to an agent's requests for the hosts it is named for, and hands a sandbox its environment secrets. See [Secrets](#secrets).
+- **A repository's secrets** (`src/secrets.ts`, `src/secret-store.ts`). `Control` keeps them, per repository or for every agent. `Egress` adds a proxy secret to an agent's requests for the hosts it is named for, and hands a sandbox its environment secrets. See [Secrets](#secrets).
 - **Swappable outbound Mac/Rex runner backend** (`src/runner.ts`, `src/runner-env.ts`, `cli/runner.ts`). Each user can pair local machines (`cloud-agents runners add mac --save && cloud-agents runner start mac`). The runner daemon opens a single outbound WebSocket to an isolated `Runner` Durable Object (`<owner>:<runnerId>`) using WebSocket Hibernation and epoch fencing, and multiplexes `pi-env serve` sessions over it. Starting an agent with `--target runner:mac` swaps its `ExecutionEnv` from a Linux container to the paired Mac (including local files and `rex`), with zero inbound ports.
 - **Multi-user auth and per-owner Control isolation** (`src/directory.ts`, `src/auth.ts`, `src/control.ts`). A lightweight `Directory` DO stores users, SHA-256 hashed bearer tokens, runner tokens, Slack user/thread routing, and short-lived OAuth callback state routing. Every user gets their own isolated `Control` DO (the primary owner stays on `"control"` for zero-downtime compatibility; additional users get `"owner:<id>"`), isolating credentials, OAuth grants, agents, approvals, files, runners and egress logs. The users are one workspace: a member has an email that signs them in to the page (`src/members.ts`, `pagePrincipal` in `src/access.ts`), and an agent's owner may share it with the others to read or to prompt. `src/sharing.ts` is the one place that says what a member may do with another's agent; everything else stays with its owner. See [A workspace](#a-workspace).
 - **Connectors over MCP** (`src/connectors.ts`, `src/connector-policy.ts`, `src/egress.ts`). Control owns OAuth sign-in callbacks, token storage, explicit OAuth 2.1 refresh (rediscovering AS metadata and deduplicating concurrent refreshes against rotating refresh tokens), and tool catalog discovery for Linear, Notion, Granola, Monaco and Superhuman, and for any MCP server the owner adds. Each agent connects lazily to MCP servers through the stateless `Egress` entrypoint, which injects the bearer or OAuth token only for the connector's exact origin so credentials never enter the agent and tool calls do not bottleneck on Control. Tools are deferred, so an agent loads only the ones it needs with `tool_search`. Agents can read and make changes in Linear, Notion and Granola without asking. Monaco is read-only. Superhuman can read and draft freely; sending and anything else that reaches other people waits for approval; account administration is not offered.
@@ -120,9 +120,9 @@ A ChatGPT subscription's models are asked over server-sent events, as a Worker c
 
 ## Secrets
 
-A repository is a project: an agent that runs in one, started with `--repo owner/name`, gets that repository's secrets. A secret set without `--repo` is for every agent. When both have the same name, the project's counts.
+An agent that runs in a repository, started with `--repo owner/name` or in a project that has one, gets that repository's secrets. A secret set without `--repo` is for every agent. When both have the same name, the repository's counts. Secrets go by the repository an agent works in, not by its project: a secret belongs to the code it is for.
 
-Projects keep secrets tidy; they are not a wall between agents. Every agent acts for you in all your repositories, and any agent can start a child in any of them, which then gets that repository's secrets. A child started without a repository gets only the ones for every agent.
+Repositories keep secrets tidy; they are not a wall between agents. Every agent acts for you in all your repositories, and any agent can start a child in any of them, which then gets that repository's secrets. A child started without a repository gets only the ones for every agent.
 
 ```sh
 cloud-agents secrets set STRIPE_KEY --repo me/shop --host api.stripe.com            # asks for the value
@@ -157,6 +157,28 @@ cloud-agents start --allow-domain github.com --allow-domain api.github.com --wai
 cloud-agents egress                               # inspect allowed/blocked sandbox egress
 ```
 
+### Projects
+
+A project is a named group of your agents: a heading in your list. It may have a repository, and then an agent started in it starts in that repository; it need not have one. Starting an agent in a repository that no project has makes a project for it, named after the repository, so nothing has to be set up first.
+
+```sh
+cloud-agents projects                                   # name, repository, sharing, agents
+cloud-agents projects add "Australia 2026"              # one without a repository
+cloud-agents projects add Site --repo me/website --sharing view
+cloud-agents projects set Site --name Website --repo none
+cloud-agents projects rm Website                        # its agents stay as they are, in no project
+cloud-agents start --project "Australia 2026" "Find flights to Sydney"
+cloud-agents mv <agent> "Australia 2026"                # or none
+```
+
+On the page: the picker under the message box of New agent lists your projects, then the repositories that no project has, and "New project…". An agent's menu has "Put in a project". Settings → Projects names a project anew, gives it a repository, shares it and removes it.
+
+- An agent that another agent started is in that agent's project, whatever repository it works in, and moving one moves the agent that started it and everything below.
+- A moved agent is then shared as a new agent there would be: as the project says, or else as the workspace does. Moving one out of a shared project to none makes it private where the workspace's default is.
+- Projects are each member's own. Another member sees a shared agent's project by name, and nothing else of the project.
+- `POST /agents` takes `project` (an id from `GET /projects`); without `repo` the agent starts in the project's repository. `POST /agents/:id/project` with `{"project":"<id>"}` or `null` moves one. `POST /projects`, `PUT /projects/:id` and `DELETE /projects/:id` take and change `name`, `repo` and `sharing`.
+- Up to 26 December 2026 a project was the repository an agent started in. Each of those became a project of that name the first time its owner's `Control` ran the new code, with the sharing set for it.
+
 ### A workspace
 
 The users of a deployment are one workspace. Each has their own `Control`, so sign-ins, keys, connections, secrets, approvals and cost stay personal. What they can share is an agent.
@@ -165,8 +187,8 @@ The users of a deployment are one workspace. Each has their own `Control`, so si
 cloud-agents workspace                            # the members, and how new agents are shared
 cloud-agents workspace sharing view               # admins: private (the default), view or prompt
 cloud-agents share <id> prompt                    # your agent, and those it started: private, view or prompt
-cloud-agents workspace project me/trip view       # your agents of one repository, those there and each new one
-cloud-agents workspace project me/trip default    # that repository follows the workspace again
+cloud-agents projects set Trip --sharing view     # your agents in one project, those there and each new one
+cloud-agents projects set Trip --sharing default  # new ones in it follow the workspace again
 cloud-agents ls --shared                          # yours and those other members shared
 ```
 
@@ -184,7 +206,7 @@ An agent shared to `prompt` works for a member as it does for its owner: with th
 
 A change of sharing applies to the agents that agent started, and agents it starts later are shared as it is. An agent nobody's agent started gets the workspace's default, `private` until an admin changes it; agents that exist when the default changes stay as they are. Sharing has no time limit (agent default, not requested).
 
-**A project's agents.** A member can say how their agents of one repository are shared (Settings → Workspace → "Share a project", `cloud-agents workspace project`, or `PUT /workspace/project?repo=owner/name` with `{"sharing":"view"}`). That applies at once to their agents that started in it, with the agents those started, and to each one that starts there later, in place of the workspace's default. `{"sharing":null}` makes the repository follow the workspace again and changes no agent. It is each member's own setting: one member sharing a repository shares only their own agents in it. An agent can still be shared differently from its menu afterwards.
+**A project's agents.** A member can say how the agents in one of their projects are shared (Settings → Projects → Change, `cloud-agents projects set <name> --sharing view`, or `PUT /projects/<id>` with `{"sharing":"view"}`). That applies at once to the agents in it and to each one that starts there or is moved there later, in place of the workspace's default. `{"sharing":null}` lets new ones follow the workspace again and changes no agent. It is each member's own setting, as projects are. An agent can still be shared differently from its menu afterwards.
 
 `GET /agents?shared=1` adds the agents other members shared, each with its `owner` and with `access` saying `view` or `prompt`; without `shared=1` the list is your own, so that older clients see what they did. `GET /workspace` gives any member the members and the default; `PUT /workspace` and `/users` are for admins. `Directory` only remembers which members share anything, and each agent's sharing is on its row in its owner's `Control`.
 

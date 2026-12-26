@@ -5,9 +5,6 @@ export const SHARINGS = ["private", "view", "prompt"] as const;
 /** Who besides its owner reaches an agent: nobody, or the workspace's members to read it or to prompt it too. */
 export type Sharing = (typeof SHARINGS)[number];
 
-/** How one member shares the agents of one repository, `owner/name`. */
-export type ProjectSharing = { repo: string; sharing: Sharing };
-
 /** What a member may do with another member's agent. */
 export type SharedAccess = Exclude<Sharing, "private">;
 

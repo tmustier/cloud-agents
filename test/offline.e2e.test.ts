@@ -47,6 +47,9 @@ function freePort(): Promise<number> {
   });
 }
 
+const sorted = (ids: ReadonlyArray<unknown>) =>
+  ids.map(String).toSorted((a, b) => a.localeCompare(b));
+
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
   const state = join(folder, "state");
@@ -412,22 +415,72 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await admin("PUT", "/workspace", { sharing: "private" });
     }
 
-    const project = "/workspace/project?repo=ada%2Ftrip";
-    expect((await admin("PUT", project, { sharing: "view" })).json).toEqual({
-      repo: "ada/trip",
-      sharing: "view",
-      agents: [],
-    });
-    expect((await admin("GET", "/workspace")).json).toMatchObject({
-      projects: [{ repo: "ada/trip", sharing: "view" }],
-    });
-    expect((await bob("GET", "/workspace")).json).toMatchObject({ projects: [] });
-    await expect(admin("PUT", project, { sharing: "all" })).rejects.toThrow("answered 400");
-    await expect(admin("PUT", "/workspace/project?repo=trip", { sharing: "view" })).rejects.toThrow(
+    const { json: trip } = await admin("POST", "/projects", { name: " Trip " });
+    const tripId = isJsonObject(trip) ? String(trip["id"]) : "";
+    expect(trip).toEqual({ id: tripId, name: "Trip" });
+    await expect(admin("POST", "/projects", { name: "trip" })).rejects.toThrow("answered 400");
+    await expect(admin("POST", "/projects", { name: "Car", sharing: "all" })).rejects.toThrow(
       "answered 400",
     );
-    await admin("PUT", project, { sharing: null });
-    expect((await admin("GET", "/workspace")).json).toMatchObject({ projects: [] });
+    await expect(start("Count the koalas", { project: "none" })).rejects.toThrow("answered 400");
+    const projectOf = async (id: string) => {
+      const kept = (await rows("/agents")).find((one) => one["id"] === id);
+      return kept === undefined ? "no agent" : kept["project"];
+    };
+    const seen = async () => sorted((await sees()).map((one) => one["id"]));
+
+    const first = await start('/agent_start {"task":"Say cheese","wait":true}', {
+      project: tripId,
+    });
+    await says(first, "assistant", "It returned: Child agent");
+    const below = (await rows("/agents")).find((one) => one["parentId"] === first)?.["id"];
+    expect(await projectOf(first)).toEqual({ id: tripId, name: "Trip" });
+    expect(await projectOf(String(below))).toEqual({ id: tripId, name: "Trip" });
+    expect(await seen()).toEqual([]);
+    expect((await bob("GET", "/projects")).json).toEqual({ projects: [] });
+    expect((await bob("POST", `/agents/${first}/project`, { project: null })).status).toBe(404);
+
+    const { json: shared } = await admin("PUT", `/projects/${tripId}`, { sharing: "view" });
+    expect(shared).toMatchObject({ name: "Trip", sharing: "view" });
+    expect(isJsonObject(shared) && shared["changedAgents"]).toHaveLength(2);
+    expect(await seen()).toEqual(sorted([first, below]));
+    expect((await bob("POST", `/agents/${first}/project`, { project: null })).status).toBe(403);
+    const second = await start("Book the car", { project: tripId });
+    expect(await seen()).toEqual(sorted([first, below, second]));
+
+    const loose = await start("Count the kangaroos");
+    expect(await projectOf(loose)).toBeUndefined();
+    expect((await admin("POST", `/agents/${loose}/project`, { project: tripId })).json).toEqual({
+      project: tripId,
+      sharing: "view",
+      agents: [loose],
+    });
+    expect(await seen()).toHaveLength(4);
+    const { json: out } = await admin("POST", `/agents/${below}/project`, { project: null });
+    expect(out).toMatchObject({ project: null, sharing: "private" });
+    expect(isJsonObject(out) && out["agents"]).toHaveLength(2);
+    expect(await projectOf(first)).toBeUndefined();
+    expect(await seen()).toEqual(sorted([loose, second]));
+    await expect(admin("POST", `/agents/${loose}/project`, { project: "none" })).rejects.toThrow(
+      "answered 404",
+    );
+
+    await admin("PUT", `/projects/${tripId}`, { name: "Australia", sharing: null });
+    expect(await projectOf(second)).toEqual({ id: tripId, name: "Australia" });
+    expect((await admin("GET", "/projects")).json).toEqual({
+      projects: [{ id: tripId, name: "Australia", agents: 2 }],
+    });
+    expect(await seen()).toHaveLength(2);
+    expect(await projectOf(await start("Pack the bags", { project: tripId }))).toMatchObject({
+      name: "Australia",
+    });
+    expect(await seen()).toHaveLength(2);
+
+    await admin("DELETE", `/projects/${tripId}`);
+    await expect(admin("DELETE", `/projects/${tripId}`)).rejects.toThrow("answered 404");
+    expect(await projectOf(second)).toBeUndefined();
+    expect(await seen()).toHaveLength(2);
+    expect((await admin("GET", "/projects")).json).toEqual({ projects: [] });
 
     await admin("DELETE", "/users/bob");
     expect((await bob("GET", "/workspace")).status).toBe(401);
@@ -673,7 +726,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("offers a new agent an empty box after one started, and what was left unsent and picked", async () => {
     const { page, until, press, write, send, shows, during } = await openPage();
-    const repository = `document.querySelector('[aria-label="Repository"]')?.textContent`;
+    const repository = `document.querySelector('[aria-label="Project"]')?.textContent`;
+    const pick = async (name: string) => {
+      await press('[aria-label="Project"]');
+      await until(
+        `[...document.querySelectorAll("[role=option]")].some((one) => one.firstChild?.textContent === ${JSON.stringify(name)} && (one.click(), true))`,
+      );
+    };
     const newAgentHas = (text: string, repo: string) =>
       until(
         `location.pathname === "/new" && ${BOX}?.textContent === ${JSON.stringify(text)} && ${repository} === ${JSON.stringify(repo)}`,
@@ -691,12 +750,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await send("Start from the page");
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
-      await newAgentHas("", "No repository");
+      await newAgentHas("", "No project");
 
-      await press('[aria-label="Repository"]');
-      await until(
-        `[...document.querySelectorAll("[role=option]")].some((one) => one.textContent === "ada/engine" && (one.click(), true))`,
-      );
+      await pick("ada/engine");
       await write("Half written");
       await press('a[href^="/a/"]');
       await shows("You said: Start from the page");
@@ -713,7 +769,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('a[href^="/a/"]');
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
-      await newAgentHas("Half written", "No repository");
+      await newAgentHas("Half written", "No project");
+
+      await worker.api("POST", "/projects", { name: "Garden" });
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await pick("Garden");
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("Half written", "Garden");
+      await send(" in the garden");
+      await shows("You said: Half written in the garden");
+      await vi.waitFor(async () => {
+        expect(await rows("/agents")).toContainEqual(
+          expect.objectContaining({ project: expect.objectContaining({ name: "Garden" }) }),
+        );
+      }, WAIT);
     });
   });
 });

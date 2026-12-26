@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { groupsOf, matching, repositoryNames } from "../agent-groups.ts";
+import { groupsOf, matching } from "../agent-groups.ts";
 import type { AgentRow } from "../agent-row.ts";
 import { modelName } from "../model-name.ts";
 
@@ -21,18 +21,24 @@ const agent = (id: string, hoursAgo: number, more: Partial<AgentRow> = {}): Agen
 });
 
 const shown = (agents: readonly AgentRow[]) =>
-	groupsOf(agents, NOON).map(({ kind, repo, nodes }) => [repo ?? kind, nodes.map((node) => node.agent.id)]);
+	groupsOf(agents, NOON).map(({ kind, project, nodes }) => [
+		project?.name ?? kind,
+		nodes.map((node) => node.agent.id),
+	]);
 
-it("puts what waits for the person first, repositories in the middle and what is over last", () => {
+const app = { id: "1", name: "App" };
+const site = { id: "2", name: "Site" };
+
+it("puts what waits for the person first, projects in the middle and what is over last", () => {
 	const watches = ["https://github.com/o/r/pull/6"];
 	assert.deepEqual(
 		shown([
-			agent("quiet", 24 * 30, { repo: "o/app" }),
-			agent("read", 24 * 3, { repo: "o/app" }),
-			agent("loose", 5),
-			agent("fresh", 2, { repo: "o/site" }),
+			agent("quiet", 24 * 30, { project: app }),
+			agent("read", 24 * 3, { project: app, repo: "o/app" }),
+			agent("loose", 5, { repo: "o/other" }),
+			agent("fresh", 2, { project: site }),
 			agent("fixed", 24 * 30, { pinned: true, status: "running" }),
-			agent("parent", 24 * 30, { repo: "o/app" }),
+			agent("parent", 24 * 30, { project: app }),
 			agent("child", 1, { parentId: "parent", status: "running" }),
 			agent("asks", 24 * 30, { needsYou: "question", pinned: true, watches }),
 			agent("waits", 1, { watches, unread: true }),
@@ -42,9 +48,9 @@ it("puts what waits for the person first, repositories in the middle and what is
 			["needsYou", ["asks"]],
 			["pinned", ["fixed"]],
 			["atWork", ["parent"]],
-			["o/site", ["fresh"]],
-			["repository", ["loose"]],
-			["o/app", ["read"]],
+			["Site", ["fresh"]],
+			["project", ["loose"]],
+			["App", ["read"]],
 			["waiting", ["waits"]],
 			["older", ["quiet"]],
 			["archived", ["gone"]],
@@ -57,11 +63,11 @@ it("shows an agent among those that need the person when one below it does, and 
 		shown([
 			agent("parent", 24 * 30),
 			agent("child", 24 * 30, { parentId: "parent", needsYou: "approval" }),
-			agent("unread", 24 * 30, { unread: true, repo: "o/app" }),
+			agent("unread", 24 * 30, { unread: true, project: app }),
 		]),
 		[
 			["needsYou", ["parent"]],
-			["o/app", ["unread"]],
+			["App", ["unread"]],
 		],
 	);
 });
@@ -71,15 +77,11 @@ it("moves a family up when an agent below is pinned", () => {
 	assert.deepEqual(shown(agents), [["pinned", ["parent"]]]);
 });
 
-it("names a repository without its owner unless two share the name", () => {
-	const agents = ["o/app", "p/app", "o/site"].map((repo) => agent(repo, 1, { repo }));
+it("finds agents by their project", () => {
+	const agents = [agent("one", 1, { project: app }), agent("two", 2, { project: site })];
 	assert.deepEqual(
-		[...repositoryNames(agents)],
-		[
-			["o/app", "o/app"],
-			["p/app", "p/app"],
-			["o/site", "site"],
-		],
+		matching(agents, "site").map((one) => one.id),
+		["two"],
 	);
 });
 
@@ -106,13 +108,13 @@ it("names models in words", () => {
 it("keeps what other members shared in a group of its own, whatever its state", () => {
 	assert.deepEqual(
 		shown([
-			agent("mine", 1, { repo: "o/app" }),
-			agent("theirs", 2, { repo: "o/app", owner: "bob", access: "view" }),
+			agent("mine", 1, { project: app }),
+			agent("theirs", 2, { project: app, owner: "bob", access: "view" }),
 			agent("busy", 3, { owner: "bob", access: "prompt", status: "running" }),
 			agent("below", 1, { owner: "bob", access: "prompt", parentId: "busy" }),
 		]),
 		[
-			["o/app", ["mine"]],
+			["App", ["mine"]],
 			["shared", ["busy", "theirs"]],
 		],
 	);

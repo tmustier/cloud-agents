@@ -145,6 +145,8 @@ export type AgentRecord = {
   schedules?: Array<Schedule>;
   /** The GitHub repository it started in, `owner/name`. */
   repo?: string;
+  /** The project its owner keeps it in. */
+  project?: { id: string; name: string };
   /** Its last run ended after its owner last looked. */
   unread?: boolean;
   /** The newest entry of its last run, which `needsYou` and `replies` are about. */

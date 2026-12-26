@@ -25,6 +25,17 @@ const now = Date.now();
 const APP = "ada/weather-app";
 const SITE = "ada/website";
 
+let projects = [
+  { id: "p-app", name: "weather-app", repo: APP },
+  { id: "p-site", name: "website", repo: SITE, sharing: "view" },
+  { id: "p-trip", name: "Australia 2026" },
+];
+const inProject = (id) => {
+  const found = projects.find((project) => project.id === id);
+  return found === undefined ? undefined : { id: found.id, name: found.name };
+};
+const projectOfRepo = (repo) => inProject(projects.find((project) => project.repo === repo)?.id);
+
 const PULL = `https://github.com/${APP}/pull/41`;
 const MORNING = {
   id: "s1",
@@ -49,6 +60,8 @@ function agent(id, name, ago, more = {}) {
     usageInput: 210_000,
     usageOutput: 9000,
     usageCost: 1.27,
+    ...(more.owner === undefined &&
+      more.repo !== undefined && { project: projectOfRepo(more.repo) }),
     ...more,
   };
 }
@@ -126,6 +139,10 @@ const agents = [
     watches: [PULL],
     activity: "Opened a pull request, waits for its checks",
   }),
+  agent("trip", "Two weeks from Sydney to Cairns", 6 * HOUR, {
+    project: inProject("p-trip"),
+    activity: "Drafted a route with five stops",
+  }),
   agent("daily", "Morning sign-ups", 15 * HOUR, {
     schedules: [MORNING],
     activity: "12 new sign-ups since yesterday",
@@ -160,7 +177,6 @@ const agents = [
 const workspace = {
   me: { owner: "ada", role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin" },
   sharing: "private",
-  projects: [{ repo: SITE, sharing: "view" }],
   members: [
     { owner: "ada", displayName: "Ada Lovelace", role: "admin", email: "ada@example.com" },
     { owner: "grace", displayName: "Grace Hopper", role: "member", email: "grace@example.com" },
@@ -170,13 +186,44 @@ const workspace = {
 };
 
 function workspaceAnswer(method, kind, id, body, query) {
-  if (kind === "workspace" && id === "project") {
-    const repo = query.get("repo");
-    workspace.projects = workspace.projects.filter((project) => project.repo !== repo);
-    if (body.sharing !== null) {
-      workspace.projects.push({ repo, sharing: body.sharing });
+  if (kind === "projects" && method === "GET") {
+    return {
+      projects: projects.map((project) => ({
+        ...project,
+        agents: agents.filter((one) => one.project?.id === project.id && one.parentId === undefined)
+          .length,
+      })),
+    };
+  }
+  if (kind === "projects" && method === "DELETE") {
+    projects = projects.filter((project) => project.id !== id);
+    for (const one of agents.filter((known) => known.project?.id === id)) {
+      delete one.project;
     }
-    return { repo, sharing: body.sharing, agents: [] };
+    return { removed: id };
+  }
+  if (kind === "projects") {
+    const taken = projects.some(
+      (project) => project.id !== id && project.name.toLowerCase() === body.name?.toLowerCase(),
+    );
+    if (taken) {
+      return undefined;
+    }
+    const project = projects.find((known) => known.id === id) ?? { id: randomUUID() };
+    Object.assign(project, body);
+    for (const key of ["repo", "sharing"]) {
+      if (project[key] === null) {
+        delete project[key];
+      }
+    }
+    projects = [...projects.filter((known) => known.id !== project.id), project].toSorted((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const one of agents.filter((known) => known.project?.id === project.id)) {
+      one.project = inProject(project.id);
+      Object.assign(one, body.sharing && { sharing: body.sharing });
+    }
+    return project;
   }
   if (kind === "workspace") {
     Object.assign(workspace, method === "PUT" && { sharing: body.sharing });
@@ -501,6 +548,12 @@ const READS = {
 };
 const WRITES = {
   messages: (one, { text }) => hear(one, text),
+  project: (one, { project }) => {
+    const family = agents.filter((known) => known.id === one.id || known.parentId === one.id);
+    for (const member of family) {
+      Object.assign(member, { project: inProject(project) });
+    }
+  },
   seen: (one, { through }) =>
     Object.assign(one, {
       unread: through === 0,
@@ -800,7 +853,18 @@ function answer(method, path, body, query) {
   }
   if (id === undefined) {
     const made = agent(randomUUID(), body.task.slice(0, 60), 0, { task: body.task });
-    agents.unshift(Object.assign(made, body.repo && { repo: body.repo }));
+    const into = projects.find((project) => project.id === body.project);
+    const repo = body.repo ?? into?.repo;
+    if (repo !== undefined && into === undefined && projectOfRepo(repo) === undefined) {
+      projects.push({ id: randomUUID(), name: repo.split("/").at(-1), repo });
+    }
+    agents.unshift(
+      Object.assign(
+        made,
+        repo && { repo },
+        (into ?? repo) && { project: inProject(into?.id) ?? projectOfRepo(repo) },
+      ),
+    );
     chats.set(made.id, []);
     hear(made, body.task);
     return made;

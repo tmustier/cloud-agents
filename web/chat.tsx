@@ -42,6 +42,7 @@ import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
 import { PictureViewer } from "./pictures.tsx";
 import { hasArrived, useSending } from "./sending.ts";
+import { MoveDialog } from "./project-move.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
 import { WatchChips } from "./watch-chips.tsx";
@@ -116,6 +117,7 @@ export function Chat({
   const composer = useRef<ComposerActions<MessageChip>>(null);
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [picked, setPicked] = useState<Choice>();
@@ -254,6 +256,11 @@ export function Chat({
     ...(hasOthers(workspace) || agent?.sharing !== undefined
       ? [{ name: "share", label: sharingLabel(agent?.sharing), run: async () => setSharing(true) }]
       : []),
+    {
+      name: "move",
+      label: agent?.project === undefined ? "Put in a project" : "Move to another project",
+      run: async () => setMoving(true),
+    },
     agent?.pinned === true
       ? { name: "unpin", label: "Unpin", run: () => api.pin(id, false) }
       : { name: "pin", label: "Pin", run: () => api.pin(id, true) },
@@ -523,7 +530,11 @@ export function Chat({
                   <Drawer.Content>
                     <div className="grab" aria-hidden="true" />
                     <Drawer.Title className="name">{agent?.name ?? "Agent"}</Drawer.Title>
-                    {agent?.repo !== undefined && <p className="quiet">{agent.repo}</p>}
+                    {(agent?.project ?? agent?.repo) !== undefined && (
+                      <p className="quiet">
+                        {[agent?.project?.name, agent?.repo].filter(Boolean).join(" · ")}
+                      </p>
+                    )}
                     {!isMine && (
                       <p className="quiet">
                         {ownerName}’s agent, shared with the workspace to{" "}
@@ -579,6 +590,15 @@ export function Chat({
             sharing={agent.sharing ?? "private"}
             onClose={() => setSharing(false)}
             onShare={(next) => act(() => api.share(id, next))}
+          />
+        )}
+        {moving && agent !== undefined && (
+          <MoveDialog
+            agent={id}
+            current={agent.project?.id}
+            workspace={workspace}
+            onMoved={refresh}
+            onClose={() => setMoving(false)}
           />
         )}
         {renaming && agent !== undefined && (

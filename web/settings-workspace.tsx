@@ -1,12 +1,10 @@
 import "./workspace.css";
 import { Button, Input } from "@earendil-works/elanor-react";
 import { useEffect, useState } from "react";
-import type { Sharing } from "../src/sharing.ts";
 import { api } from "./api.ts";
 import type { Member } from "./api.ts";
 import { useAction, useRead } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
-import { RepositoryPicker } from "./repository-picker.tsx";
 import { Act, Item, Part } from "./settings-part.tsx";
 import { SharingChoice } from "./sharing.tsx";
 import { keepWorkspace, PROMPT_WARNING, SHARING_CHOICES } from "./workspace.ts";
@@ -14,8 +12,6 @@ import { keepWorkspace, PROMPT_WARNING, SHARING_CHOICES } from "./workspace.ts";
 const ID = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const ONLY_OWNER = "Only the member who started it.";
 const EMAIL = /^[^\s@,]+@[^\s@,]+$/;
-/** What `open` holds while the form for a project shows; no member has this id. */
-const PROJECT = "/project";
 
 /** The people of this deployment and how their new agents are shared. Admins change both. */
 export function WorkspacePart() {
@@ -116,125 +112,20 @@ export function WorkspacePart() {
               />
               {workspace.sharing === "prompt" && <p className="warning">{PROMPT_WARNING}</p>}
               <p className="quiet">
-                Each member can share an agent differently from its menu. Agents that already exist
-                stay as they are.
+                Each member can share an agent differently from its menu, and a project’s agents
+                under Projects. Agents that already exist stay as they are.
               </p>
               <Notice problem={sharing.problem} />
             </>
           ) : (
             <p className="quiet">
               {usual?.label}: {workspace.sharing === "private" ? ONLY_OWNER : usual?.about} You can
-              share an agent differently from its menu.
+              share an agent differently from its menu, and a project’s agents under Projects.
             </p>
           )}
         </div>
       )}
-      {workspace !== undefined && (
-        <div className="sharing-default">
-          <h3>A project’s agents</h3>
-          <p className="quiet">
-            Share every agent of yours in one project: those already there, and each new one as it
-            starts. For that project this takes the place of the choice above.
-          </p>
-          {workspace.projects.map((project) => (
-            <Item
-              key={project.repo}
-              name={project.repo}
-              state={SHARING_CHOICES.find(({ sharing }) => sharing === project.sharing)?.label}
-              acts={
-                <Act
-                  label="Follow the workspace again"
-                  run={async () => {
-                    await api.shareProject(project.repo, null);
-                    await refresh();
-                  }}
-                />
-              }
-            />
-          ))}
-          {open === PROJECT ? (
-            <ProjectForm
-              me={workspace.me.owner}
-              onSaved={refresh}
-              onClose={() => setOpen(undefined)}
-            />
-          ) : (
-            <button type="button" className="plain add" onClick={() => setOpen(PROJECT)}>
-              Share a project
-            </button>
-          )}
-        </div>
-      )}
     </Part>
-  );
-}
-
-/** Picks a repository and how its agents are shared. */
-function ProjectForm({
-  me,
-  onSaved,
-  onClose,
-}: {
-  /** Whose projects these are. */
-  me: string;
-  onSaved: () => Promise<void>;
-  onClose: () => void;
-}) {
-  const action = useAction();
-  const [repo, setRepo] = useState<string | null>(null);
-  const [sharing, setSharing] = useState<Sharing>("view");
-  const [projects, setProjects] = useState<Array<string>>();
-  useEffect(() => {
-    // Those with agents first, the newest agent's first: they are the likely ones.
-    Promise.all([api.agents(), api.repositories().catch(() => [])]).then(
-      ([agents, repositories]) => {
-        const used = agents
-          .toSorted((a, b) => b.updatedAt - a.updatedAt)
-          .flatMap(({ repo: used, owner }) => (used === undefined || owner !== me ? [] : [used]));
-        setProjects([...new Set([...used, ...repositories.map((one) => one.repo)])]);
-      },
-      () => setProjects([]),
-    );
-  }, [me]);
-  return (
-    <form
-      className="fields"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (repo === null) {
-          return;
-        }
-        void action
-          .run(async () => {
-            await api.shareProject(repo, sharing);
-            await onSaved();
-          })
-          .then((saved) => saved && onClose());
-      }}
-    >
-      <RepositoryPicker
-        repositories={projects}
-        value={repo}
-        onChange={setRepo}
-        ask="Choose a project"
-      />
-      <SharingChoice
-        name="How this project's agents are shared"
-        value={sharing}
-        onChange={setSharing}
-        aboutPrivate="Only you, whatever the workspace’s choice is."
-      />
-      {sharing === "prompt" && <p className="warning">{PROMPT_WARNING}</p>}
-      <Notice problem={action.problem} />
-      <div className="does">
-        <Button type="submit" disabled={action.pending || repo === null}>
-          Share the project
-        </Button>
-        <button type="button" className="plain" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </form>
   );
 }
 

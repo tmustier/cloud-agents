@@ -1,7 +1,7 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.ts";
-import type { Models } from "./api.ts";
+import type { Models, ProjectRow } from "./api.ts";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { namesIn } from "./draft.ts";
@@ -10,11 +10,35 @@ import { BackIcon } from "./icons.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { fittingLevel, ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
-import { RepositoryPicker } from "./repository-picker.tsx";
+import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
+import type { Place } from "./project-picker.tsx";
 
 const LAST = "last-choice";
-/** Where the device keeps which repository was picked last, without its name. */
-const lastMark = (repo: string) => `last-repository/${markOf(repo)}`;
+/** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
+const LAST_PLACE = /^last-(?:project|repository)\//;
+const lastMark = (key: string) => `last-project/${markOf(key)}`;
+
+/** Whether `place` was picked last: itself, or as a repository before it became this project. */
+function wasLast(place: Place): boolean {
+  const repo = place.kind === "none" ? undefined : place.repo;
+  return (
+    localStorage.getItem(lastMark(placeKey(place))) !== null ||
+    (repo !== undefined &&
+      (localStorage.getItem(lastMark(repo)) ??
+        localStorage.getItem(`last-repository/${markOf(repo)}`)) !== null)
+  );
+}
+
+function rememberPlace(place: Place): void {
+  for (const name of namesIn(localStorage)) {
+    if (LAST_PLACE.test(name)) {
+      localStorage.removeItem(name);
+    }
+  }
+  if (place.kind !== "none") {
+    localStorage.setItem(lastMark(placeKey(place)), "");
+  }
+}
 
 /** What was picked here last, while it is still offered. */
 function lastChoice({ default: usual, models }: Models): Choice {
@@ -48,23 +72,28 @@ export function NewAgent({
 }) {
   const [picked, setPicked] = useState<Choice>();
   const [repositories, setRepositories] = useState<Array<string>>();
-  const [picksRepo, setPicksRepo] = useState<string | null>();
+  const [projects, setProjects] = useState<Array<ProjectRow>>();
+  const [picks, setPicks] = useState<Place>();
   useEffect(() => {
     api.repositories().then(
       (found) => setRepositories(found.map((one) => one.repo)),
       () => setRepositories([]),
     );
+    api.projects().then(setProjects, () => setProjects([]));
   }, []);
   const actions = useRef<ComposerActions<MessageChip>>(null);
-  // The device knows the repository picked last only by its mark, so its name waits for the list.
-  const [hasLast] = useState(() =>
-    namesIn(localStorage).some((name) => name.startsWith("last-repository/")),
+  const places = useMemo(
+    () =>
+      projects === undefined || repositories === undefined
+        ? undefined
+        : placesOf(projects, repositories),
+    [projects, repositories],
   );
-  const isFinding = picksRepo === undefined && repositories === undefined && hasLast;
-  const repo =
-    picksRepo === undefined
-      ? (repositories?.find((one) => localStorage.getItem(lastMark(one)) !== null) ?? null)
-      : picksRepo;
+  // The device knows the place picked last only by its mark, so its name waits for the lists.
+  const [hasLast] = useState(() => namesIn(localStorage).some((name) => LAST_PLACE.test(name)));
+  const isFinding = picks === undefined && places === undefined && hasLast;
+  const place = picks ?? places?.find((one) => one.kind !== "none" && wasLast(one)) ?? NOWHERE;
+  const repo = place.kind === "none" ? null : (place.repo ?? null);
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   return (
     <section className="chat" aria-label="New agent">
@@ -102,7 +131,7 @@ export function NewAgent({
         send={async ({ text, files, key }) => {
           if (choice === undefined || isFinding) {
             throw new Error(
-              `The ${choice === undefined ? "models" : "repositories"} are still loading. Try again in a moment.`,
+              `The ${choice === undefined ? "models" : "projects"} are still loading. Try again in a moment.`,
             );
           }
           const { id } = await api.start({
@@ -111,25 +140,27 @@ export function NewAgent({
             requestId: key,
             sendsDraft: true,
             ...choice,
-            ...(repo !== null && { repo }),
+            ...(place.kind === "project" && { project: place.id }),
+            ...(place.kind === "repository" && { repo: place.repo }),
           });
           await onStarted();
           go(`/a/${id}`, true);
         }}
         footer={
           <>
-            <RepositoryPicker
-              repositories={repositories}
-              value={repo}
+            <ProjectPicker
+              places={places}
+              value={place}
               isFinding={isFinding}
               onChange={(next) => {
-                setPicksRepo(next);
-                for (const one of repositories ?? []) {
-                  localStorage.removeItem(lastMark(one));
-                }
-                if (next !== null) {
-                  localStorage.setItem(lastMark(next), "");
-                }
+                setPicks(next);
+                rememberPlace(next);
+              }}
+              onAdded={(project) => {
+                const next: Place = { kind: "project", id: project.id, name: project.name };
+                setProjects([...(projects ?? []), project]);
+                setPicks(next);
+                rememberPlace(next);
               }}
             />
             {choice !== undefined && models !== undefined && (
