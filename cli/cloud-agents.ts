@@ -8,7 +8,10 @@ import { formatError, isJsonObject, isJsonValue } from "../src/parse.ts";
 import type { JsonValue } from "../src/parse.ts";
 import { formatFleetTree } from "../src/protocol.ts";
 import type { AgentRecord, AgentRunState } from "../src/protocol.ts";
+import { parseSharing } from "../src/sharing.ts";
+import type { Sharing } from "../src/sharing.ts";
 import { runOutboundRunner } from "./runner.ts";
+import { login } from "./login.ts";
 import { readSecretValue } from "./secrets.ts";
 import { runShell } from "./shell.ts";
 
@@ -36,6 +39,7 @@ type RegisterRunnerPayload = {
 type CreateUserPayload = {
   owner: string;
   displayName?: string;
+  email?: string;
   slackUserId?: string;
   role?: "admin" | "member";
 };
@@ -47,15 +51,21 @@ type CreateTokenPayload = {
 const USAGE = `cloud-agents <command>
 
   config <url> <token>          Save the Worker URL and API token
-  whoami                        Show the authenticated owner, role, and linked Slack ID
+  whoami                        Show the authenticated owner, role, email and linked Slack ID
   users                         List users (admin only)
-  users add <owner> [--name N] [--slack U...|""] [--admin]
-                                Create or update a user (admin only); --slack "" clears the Slack ID
+  users add <owner> [--name N] [--email E|""] [--slack U...|""] [--admin]
+                                Create or update a user (admin only). Who signs in to the page with --email is
+                                this user; Cloudflare Access must admit it too. "" clears the email or Slack ID
+  workspace                     Show the members and how new agents are shared
+  workspace sharing private|view|prompt
+                                Choose how new agents are shared (admin only)
   users disable <owner>         Disable a user and revoke their tokens (admin only)
   tokens [--owner O]            List API tokens (hashes only, never raw secrets)
   tokens create [--owner O] [--label L]
                                 Create a bearer token (raw token printed once)
   tokens revoke <id>            Revoke a bearer token
+  login <provider> [--link]     Sign in to a subscription: anthropic (Claude) or openai-codex (ChatGPT).
+                                --link signs in to ChatGPT with a link when its codes are switched off
   creds                         List stored provider credentials (no secrets)
   creds push <provider> [--from <auth.json>]
                                 Upload one provider's credential from a pi-ai auth.json
@@ -77,6 +87,9 @@ const USAGE = `cloud-agents <command>
   instructions                  Show what new agents are told besides their task
   instructions push <file>      Store your own part, such as an AGENTS.md (an empty file removes it)
   connectors                    List connectors, their state and tool counts
+  connectors add <id> <https://server/mcp> [--auth oauth|bearer] [--access read|write|open] [--description "…"]
+                                Add an MCP server of your own. By default it signs in with OAuth, and agents
+                                read it freely and ask before they change anything (write)
   approvals [--all]             Tool calls waiting for your approval
   approve <key>                 Let a waiting call run (key prefix is enough)
   refuse <key> [reason...]      Refuse it; the agent sees the reason
@@ -84,7 +97,7 @@ const USAGE = `cloud-agents <command>
   connect <id> [--key-cmd "<command>"]
                                 Connect a connector. OAuth ones print a sign-in link;
                                 bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
-  disconnect <id>               Remove a connector, its sign-in tokens and its stored key
+  disconnect <id>               Remove a connector's sign-in tokens and stored key, and one you added altogether
   start [--name N] [--model provider/model] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id
   profiles [create|delete <name>] List, create or delete saved Chrome profiles
@@ -106,7 +119,11 @@ const USAGE = `cloud-agents <command>
   jobs unwatch <name>           Retire a watch, leaving the job alone
   jobs watches                  Show the last check and any outstanding alerts
   egress [agentId] [--limit N]  Show sandbox HTTP/HTTPS and CONNECT egress log
-  ls [--all]                    List agents as a fleet tree (--all includes archived ones)
+  ls [--all] [--shared]         List agents as a fleet tree (--all includes archived ones, --shared those other
+                                members shared with the workspace)
+  share <id> private|view|prompt
+                                Share an agent and those it started with the workspace: to read it, or to send
+                                it messages too, which it then works on as you and at your cost
   status <id>                   Busy state, sandbox, failures and spend
   log <id>                      The transcript
   diff <id>                     What the agent changed in its workspace; never wakes its sandbox
@@ -148,19 +165,48 @@ async function main(argv: Array<string>): Promise<void> {
     case "whoami": {
       const me = await apiObject("GET", "/whoami");
       console.log(
-        `${String(me["owner"])}\trole=${String(me["role"])}\tname=${String(me["displayName"])}\tslack=${String(me["slackUserId"] ?? "-")}`,
+        `${String(me["owner"])}\trole=${String(me["role"])}\tname=${String(me["displayName"])}\temail=${String(me["email"] ?? "-")}\tslack=${String(me["slackUserId"] ?? "-")}`,
       );
+      return;
+    }
+    case "workspace": {
+      if (rest[0] === "sharing") {
+        await api("PUT", "/workspace", { sharing: sharingOf(rest[1]) });
+      } else if (rest[0] !== undefined) {
+        throw new Error(USAGE);
+      }
+      const workspace = await apiObject("GET", "/workspace");
+      console.log(`New agents: ${String(workspace["sharing"])}`);
+      const members = Array.isArray(workspace["members"]) ? workspace["members"] : [];
+      for (const member of members.filter(isJsonObject)) {
+        console.log(
+          `${String(member["owner"])}\t[${member["disabled"] === true ? "disabled" : "active"} ${String(member["role"])}]\t${String(member["displayName"])}\temail=${String(member["email"] ?? "-")}`,
+        );
+      }
+      return;
+    }
+    case "share": {
+      const id = need(rest[0]);
+      const shared = await apiObject("POST", `/agents/${id}/sharing`, {
+        sharing: sharingOf(rest[1]),
+      });
+      const count = Array.isArray(shared["agents"]) ? shared["agents"].length : 1;
+      console.log(`${String(shared["sharing"])}: ${count} agent${count === 1 ? "" : "s"}`);
       return;
     }
     case "users": {
       if (rest[0] === "add") {
         const name = option(rest, "--name");
+        const email = option(rest, "--email");
         const slackUserId = option(rest, "--slack");
         const admin = flag(rest, "--admin");
         const owner = need(positional(rest)[1]);
         const payload: CreateUserPayload = { owner };
         if (name) {
           payload.displayName = name;
+        }
+        if (email !== undefined) {
+          payload.email = email;
         }
         if (slackUserId !== undefined) {
           payload.slackUserId = slackUserId;
@@ -170,7 +216,7 @@ async function main(argv: Array<string>): Promise<void> {
         }
         const created = await apiObject("POST", "/users", payload);
         console.log(
-          `${String(created["owner"])}\t${String(created["role"])}\t${String(created["displayName"])}\tslack=${String(created["slackUserId"] ?? "-")}`,
+          `${String(created["owner"])}\t${String(created["role"])}\t${String(created["displayName"])}\temail=${String(created["email"] ?? "-")}\tslack=${String(created["slackUserId"] ?? "-")}`,
         );
         return;
       }
@@ -183,7 +229,7 @@ async function main(argv: Array<string>): Promise<void> {
       for (const u of await apiArray("GET", "/users")) {
         const state = typeof u["disabledAt"] === "number" ? "disabled" : "active";
         console.log(
-          `${String(u["owner"])}\t[${state} ${String(u["role"])}]\t${String(u["displayName"])}\tslack=${String(u["slackUserId"] ?? "-")}`,
+          `${String(u["owner"])}\t[${state} ${String(u["role"])}]\t${String(u["displayName"])}\temail=${String(u["email"] ?? "-")}\tslack=${String(u["slackUserId"] ?? "-")}`,
         );
       }
       return;
@@ -228,6 +274,9 @@ async function main(argv: Array<string>): Promise<void> {
       }
       return;
     }
+    case "login":
+      await login(apiObject, need(rest[0]), rest.includes("--link") ? "browser" : undefined);
+      return;
     case "creds": {
       if (rest[0] === "push") {
         const provider = rest[1];
@@ -286,6 +335,18 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "connectors": {
+      if (rest[0] === "add") {
+        const added = await apiObject("PUT", `/connectors/${need(rest[1])}`, {
+          url: need(rest[2]),
+          ...optional("auth", option(rest, "--auth")),
+          ...optional("access", option(rest, "--access")),
+          ...optional("description", option(rest, "--description")),
+        });
+        console.log(
+          `Added ${String(added["id"])} (${String(added["access"])}). Connect it: cloud-agents connect ${String(added["id"])}`,
+        );
+        return;
+      }
       for (const c of await apiArray("GET", "/connectors")) {
         const authSuffix = typeof c["authUrl"] === "string" ? `\tsign in: ${c["authUrl"]}` : "";
         console.log(
@@ -354,7 +415,7 @@ async function main(argv: Array<string>): Promise<void> {
     case "disconnect": {
       const id = need(rest[0]);
       const result = await apiObject("DELETE", `/connectors/${id}`);
-      console.log(`${id}: ${result["removed"] === true ? "disconnected" : "was not connected"}`);
+      console.log(`${id}: ${result["removed"] === true ? "removed" : "was not connected"}`);
       return;
     }
     case "start": {
@@ -553,17 +614,27 @@ async function main(argv: Array<string>): Promise<void> {
       await jobsCommand(rest);
       return;
     case "ls": {
-      const rows = (await apiArray("GET", flag(rest, "--all") ? "/agents?all=1" : "/agents")).map(
-        toCliAgentRecord,
-      );
+      const asked = [
+        ...(flag(rest, "--all") ? ["all=1"] : []),
+        ...(flag(rest, "--shared") ? ["shared=1"] : []),
+      ];
+      const rows = (
+        await apiArray("GET", `/agents${asked.length > 0 ? "?" : ""}${asked.join("&")}`)
+      ).map(toCliAgentRecord);
       for (const { agent: a, depth } of formatFleetTree(rows)) {
         const indent = "  ".repeat(depth);
         const created = new Date(a.createdAt).toISOString().slice(0, 16);
         const sandbox = a.sandbox ? " sandbox" : "";
         const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
         const archived = a.archivedAt !== undefined ? " archived" : "";
+        const shared =
+          a.access !== undefined
+            ? ` ${a.owner}'s, to ${a.access}`
+            : a.sharing !== undefined
+              ? ` shared to ${a.sharing}`
+              : "";
         console.log(
-          `${indent}${a.id}\t[${a.status}${archived}${sandbox}${cost}]\t${created}\t${a.model}\t${a.name}`,
+          `${indent}${a.id}\t[${a.status}${archived}${sandbox}${cost}${shared}]\t${created}\t${a.model}\t${a.name}`,
         );
       }
       return;
@@ -1086,7 +1157,27 @@ function toCliAgentRecord(row: JsonObject): AgentRecord {
   if (typeof row["archivedAt"] === "number") {
     record.archivedAt = row["archivedAt"];
   }
+  const sharing = parseSharing(row["sharing"]);
+  if (sharing !== undefined && sharing !== "private") {
+    record.sharing = sharing;
+  }
+  if (row["access"] === "view" || row["access"] === "prompt") {
+    record.access = row["access"];
+  }
   return record;
+}
+
+/** `{ [name]: value }` when there is a value, to spread into a request. */
+function optional(name: string, value: string | undefined): Record<string, string> {
+  return value === undefined ? {} : { [name]: value };
+}
+
+function sharingOf(value: string | undefined): Sharing {
+  const sharing = parseSharing(value);
+  if (sharing === undefined) {
+    throw new Error("Say how to share: private, view or prompt");
+  }
+  return sharing;
 }
 
 function need(value: string | undefined): string {

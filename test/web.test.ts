@@ -37,21 +37,20 @@ async function requestWith(
 }
 
 describe("the page's login", () => {
-  it("lets in an allowed person whom Access signed in", async () => {
+  it("reads the email of whom Access signed in", async () => {
     expect(await accessEmail(await requestWith({}), SETTINGS, keys)).toBe("ada@example.com");
     expect(await accessEmail(await requestWith({ email: "Ada@Example.com" }), SETTINGS, keys)).toBe(
       "ada@example.com",
     );
   });
 
-  it("refuses anyone else, and tokens for other apps, teams, times or keys", async () => {
+  it("refuses tokens for other apps, teams, times or keys", async () => {
     const refused = [
       new Request("https://agents.example/"),
       new Request("https://agents.example/", {
         headers: { "cf-access-authenticated-user-email": "ada@example.com" },
       }),
       new Request("https://agents.example/", { headers: { "cf-access-jwt-assertion": "a.b.c" } }),
-      await requestWith({ email: "eve@example.com" }),
       await requestWith({ audience: "another-app" }),
       await requestWith({ issuer: "https://other.cloudflareaccess.com" }),
       await requestWith({ expires: "-1m" }),
@@ -84,6 +83,7 @@ const kindOf = (path: string) => webRequest(new URL(`https://agents.example${pat
 
 it("keeps the page's addresses apart from those of the token API", () => {
   expect(kindOf("/usage")).toBe("page");
+  expect(kindOf("/settings")).toBe("page");
   expect(kindOf("/api/usage-report?days=1")).toBe("api");
   for (const path of ["/usage-report?days=1", "/search?q=x", "/limits", "/agents/a1/usage"]) {
     expect(kindOf(path)).toBeUndefined();
@@ -152,11 +152,64 @@ describe("what the page may ask for", () => {
     expect(ask("DELETE", "/api/files/f1", own)).toBe("not available here");
   });
 
-  it("sees which secrets there are, without changing them", () => {
+  it("sets and removes secrets, whose names it sees", () => {
     expect(ask("GET", "/api/secrets?repo=me%2Fshop")).toBeUndefined();
-    expect(ask("PUT", "/api/secrets/KEY", own)).toBe("not available here");
+    expect(ask("PUT", "/api/secrets/KEY?repo=me%2Fshop", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/secrets/KEY", own)).toBeUndefined();
+    expect(ask("PUT", "/api/secrets/KEY")).toBe("sent from another site");
+    expect(ask("DELETE", "/api/secrets/KEY", { origin: "https://evil.example" })).toBe(
+      "sent from another site",
+    );
     expect(ask("POST", "/api/secrets/KEY", own)).toBe("not available here");
-    expect(ask("DELETE", "/api/secrets/KEY", own)).toBe("not available here");
+    expect(ask("PUT", "/api/secrets", own)).toBe("not available here");
+  });
+
+  it("signs in to models and stores keys", () => {
+    for (const path of ["/whoami", "/credentials", "/logins", "/logins/l1"]) {
+      expect(ask("GET", `/api${path}`)).toBeUndefined();
+    }
+    expect(ask("POST", "/api/logins", own)).toBeUndefined();
+    expect(ask("POST", "/api/logins/l1", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/logins/l1", own)).toBeUndefined();
+    expect(ask("PUT", "/api/credentials/github", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/credentials/openai-codex", own)).toBeUndefined();
+    expect(ask("POST", "/api/logins")).toBe("sent from another site");
+    expect(ask("PUT", "/api/credentials/github")).toBe("sent from another site");
+    expect(ask("GET", "/api/credentials/github")).toBe("not available here");
+    expect(ask("PUT", "/api/credentials/a/b", own)).toBe("not available here");
+  });
+
+  it("connects and disconnects connectors, and adds its person's own", () => {
+    expect(ask("GET", "/api/connectors")).toBeUndefined();
+    expect(ask("POST", "/api/connectors/notion", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/connectors/notion", own)).toBeUndefined();
+    expect(ask("POST", "/api/connectors/notion")).toBe("sent from another site");
+    expect(ask("PUT", "/api/connectors/sentry", own)).toBeUndefined();
+    expect(ask("PUT", "/api/connectors/sentry")).toBe("sent from another site");
+    expect(ask("POST", "/api/connectors", own)).toBe("not available here");
+  });
+
+  it("shares agents and manages the workspace's members", () => {
+    expect(ask("GET", "/api/workspace")).toBeUndefined();
+    expect(ask("GET", "/api/agents?all=1&shared=1")).toBeUndefined();
+    expect(ask("GET", "/api/files/f1?agent=a1")).toBeUndefined();
+    expect(ask("PUT", "/api/workspace", own)).toBeUndefined();
+    expect(ask("POST", "/api/agents/a1/sharing", own)).toBeUndefined();
+    expect(ask("POST", "/api/files?name=a.png&agent=a1", own)).toBeUndefined();
+    expect(ask("POST", "/api/users", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/users/bob", own)).toBeUndefined();
+    for (const [method, path] of [
+      ["PUT", "/api/workspace"],
+      ["POST", "/api/agents/a1/sharing"],
+      ["POST", "/api/users"],
+      ["DELETE", "/api/users/bob"],
+    ] as const) {
+      expect(ask(method, path)).toBe("sent from another site");
+    }
+    expect(ask("GET", "/api/users")).toBe("not available here");
+    expect(ask("GET", "/api/agents/a1/sharing")).toBe("not available here");
+    expect(ask("DELETE", "/api/workspace", own)).toBe("not available here");
+    expect(ask("PUT", "/api/users/bob", own)).toBe("not available here");
   });
 
   it("reads what waits for approval, and decides one call at a time", () => {
@@ -174,12 +227,14 @@ describe("what the page may ask for", () => {
   });
 
   it("reaches nothing else", () => {
-    const paths = ["users", "tokens", "credentials", "connectors", "runners", "egress"];
+    const paths = ["tokens", "runners", "egress", "jobs", "profiles", "instructions"];
     for (const path of [...paths, "agents/a1/terminal", "agents/a1/machine", "agents/a1/../../x"]) {
       expect(ask("GET", `/api/${path}`)).toBe("not available here");
       expect(ask("POST", `/api/${path}`, own)).toBe("not available here");
     }
     expect(ask("DELETE", "/api/agents/a1", own)).toBe("not available here");
+    expect(ask("PATCH", "/api/secrets/KEY", own)).toBe("not available here");
+    expect(ask("CONSTRUCTOR", "/api/secrets/KEY", own)).toBe("not available here");
     expect(ask("GET", "/api/agents/a1/stream", { upgrade: "websocket" })).toBe(
       "not available here",
     );

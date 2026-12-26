@@ -26,6 +26,7 @@ export type Route = {
   desktop: boolean;
   fresh: boolean;
   usage: boolean;
+  settings: boolean;
 };
 
 const moved = new EventTarget();
@@ -118,6 +119,7 @@ export function useRoute(): Route {
     desktop: found?.[2] === "desktop",
     fresh: path === "/new",
     usage: path === "/usage",
+    settings: path === "/settings",
   };
   return found?.[1] === undefined ? route : { ...route, id: found[1] };
 }
@@ -187,7 +189,7 @@ export function useRead<T>(read: () => Promise<T>) {
     const first = setTimeout(() => void refresh());
     return () => clearTimeout(first);
   }, [read, refresh]);
-  return { value: found?.value, problem };
+  return { value: found?.value, problem, refresh };
 }
 
 /** Every agent, read again while the page shows. */
@@ -413,6 +415,13 @@ export function useSeen(
 }
 
 /** The models agents can use; undefined until they are read. */
+const signIns = new EventTarget();
+
+/** Tells the page that its person signed in to a model provider or out of one, so other models are on offer. */
+export const signInsChanged = (): void => {
+  signIns.dispatchEvent(new Event("change"));
+};
+
 export function useModels(): Models | undefined {
   const [models, setModels] = useState<Models>();
   useEffect(() => {
@@ -431,10 +440,13 @@ export function useModels(): Models | undefined {
         }
       }
     };
-    void ask();
+    const again = () => void ask();
+    again();
+    signIns.addEventListener("change", again);
     return () => {
       left = true;
       clearTimeout(timer);
+      signIns.removeEventListener("change", again);
     };
   }, []);
   return models;

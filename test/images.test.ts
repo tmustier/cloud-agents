@@ -37,6 +37,8 @@ import {
   withStoredImages,
 } from "../src/images.ts";
 import type { ImageStore } from "../src/images.ts";
+import { modelProviders } from "../src/models.ts";
+import { chatGptSignIn } from "./chatgpt.ts";
 
 const IMAGE_SIZE = 1_200_000;
 const COUNT = 40;
@@ -238,6 +240,64 @@ describe("providerWithImages", () => {
     vi.unstubAllGlobals();
     expect(bodies[0]).toContain(image(1));
     expect(bodies[0]).not.toContain("stored:");
+  });
+});
+
+describe("a ChatGPT subscription's requests, which its client compresses", () => {
+  it("carry stored images too", async () => {
+    vi.stubGlobal(
+      "FixedLengthStream",
+      class extends TransformStream {
+        constructor(_length: number) {
+          super();
+        }
+      },
+    );
+    const store = new MapStore();
+    const id = "0123456789abcdef";
+    store.save(id, image(1));
+    const codex = modelProviders().find((provider) => provider.id === "openai-codex");
+    const model = codex?.getModels().find((each) => each.input.includes("image"));
+    if (codex === undefined || model === undefined) {
+      throw new Error("no ChatGPT model takes images");
+    }
+    const sent: Array<{ body: string; encoding: string | null }> = [];
+    const models = createModels({ credentials: chatGptSignIn() });
+    models.setProvider(providerWithImages(codex, store));
+    const call = fauxToolCall("read", { n: 1 }, { id: "call1" });
+    const context = (data: string) => ({
+      messages: [
+        { role: "user" as const, content: "Look.", timestamp: 0 },
+        fauxAssistantMessage(call, { stopReason: "toolUse" }),
+        {
+          role: "toolResult" as const,
+          toolCallId: "call1",
+          toolName: "read",
+          content: [{ type: "image" as const, mimeType: "image/png", data }],
+          isError: false,
+          timestamp: 0,
+        },
+      ],
+    });
+    const options = {
+      maxRetries: 0,
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, { ...init, duplex: "half" } as RequestInit);
+        sent.push({
+          body: Buffer.from(await request.arrayBuffer()).toString("latin1"),
+          encoding: request.headers.get("content-encoding"),
+        });
+        return new Response("{}", { status: 400 });
+      },
+    };
+    await models.completeSimple(model, context(`stored:${id}:${IMAGE_SIZE}`), options);
+    await models.completeSimple(model, { messages: context("").messages.slice(0, 1) }, options);
+    vi.unstubAllGlobals();
+    expect(sent[0]?.encoding).toBeNull();
+    expect(sent[0]?.body).toContain(image(1));
+    expect(sent[0]?.body).not.toContain("stored:");
+    expect(sent[1]?.encoding).toBe("zstd");
+    expect(sent[1]?.body).not.toContain("Look.");
   });
 });
 

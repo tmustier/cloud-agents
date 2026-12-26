@@ -57,13 +57,13 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     if (url.protocol !== "https:") {
       return new Response("Forbidden", { status: 403 });
     }
-    const connector = connectorById(target);
-    if (connector === undefined || url.origin !== new URL(connector.url).origin) {
-      return new Response("Forbidden", { status: 403 });
-    }
     const control = exports.Control.getByName(
       controlNameForOwner(this.ctx.props.owner, this.env.OWNER),
     );
+    const connector = connectorById(target) ?? (await control.connector(target));
+    if (connector === undefined || url.origin !== new URL(connector.url).origin) {
+      return new Response("Forbidden", { status: 403 });
+    }
     const token = await control.connectorBearer(this.ctx.props.owner, connector.id);
     if (token === undefined) {
       return new Response(`Connector ${connector.id} is not authenticated`, { status: 401 });

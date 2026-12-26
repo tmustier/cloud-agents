@@ -223,7 +223,7 @@ function MadeRow({ agent, made }: { agent: string; made: Made }) {
   return (
     <div className="made">
       <PictureStrip shots={made.pictures.map((picture) => shotOf(agent, picture))} />
-      <Files files={made.files} />
+      <Files agent={agent} files={made.files} />
       {made.agents.map((started) => (
         <StartedCard key={started.callId} parent={agent} started={started} />
       ))}
@@ -366,23 +366,25 @@ function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "mes
   return (
     <>
       <Pictures shots={pictures} />
-      <Files files={row.files} />
+      <Files agent={agent} files={row.files} />
     </>
   );
 }
 
-function Files({ files }: { files: ReadonlyArray<TimelineFile> }) {
+function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {
+  const isShared = useContext(AgentsContext).find((one) => one.id === agent)?.access !== undefined;
+  const urlOf = (file: TimelineFile) => fileUrl(file.id, isShared ? agent : undefined);
   const pictures = files.filter((file) => file.contentType.startsWith("image/"));
   const others = files.filter((file) => !pictures.includes(file));
   return (
     <>
-      <Pictures shots={pictures.map((file) => ({ src: fileUrl(file.id), alt: file.name }))} />
+      <Pictures shots={pictures.map((file) => ({ src: urlOf(file), alt: file.name }))} />
       {others.map((file) => (
         <FileCard.Root key={file.id}>
           <FileCard.Icon>
             <DraftIcon />
           </FileCard.Icon>
-          <FileCard.Title render={<a href={fileUrl(file.id)} download={file.name} />}>
+          <FileCard.Title render={<a href={urlOf(file)} download={file.name} />}>
             {file.name}
           </FileCard.Title>
           <FileCard.Description>{size(file.size)}</FileCard.Description>

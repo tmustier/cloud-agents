@@ -1,5 +1,5 @@
 // Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
-// PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused.
+// PREVIEW_SLOW_MS=800 makes every answer take that long, as on a bad connection. A message with "fail" in it is refused. PREVIEW_ROLE=member shows the settings as someone who is no admin.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -132,7 +132,59 @@ const agents = [
   }),
   agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
+  agent("theirs-read", "Why sign-ups dipped in March", 40 * MINUTE, {
+    owner: "grace",
+    requester: "grace",
+    repo: APP,
+    sharing: "view",
+    access: "view",
+    activity: "Found the cause: the form timed out on slow phones",
+  }),
+  agent("theirs-prompt", "Plan the offsite", 3 * HOUR, {
+    owner: "grace",
+    requester: "grace",
+    sharing: "prompt",
+    access: "prompt",
+    activity: "Compared three venues near Lisbon",
+  }),
+  agent("theirs-child", "Ask the venues for prices", 4 * HOUR, {
+    owner: "grace",
+    requester: "grace",
+    parentId: "theirs-prompt",
+    sharing: "prompt",
+    access: "prompt",
+    activity: "Two of three venues answered",
+  }),
 ];
+
+const workspace = {
+  me: { owner: "ada", role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin" },
+  sharing: "private",
+  members: [
+    { owner: "ada", displayName: "Ada Lovelace", role: "admin", email: "ada@example.com" },
+    { owner: "grace", displayName: "Grace Hopper", role: "member", email: "grace@example.com" },
+    { owner: "alan", displayName: "Alan", role: "member", email: null },
+    { owner: "old-laptop", displayName: "Charles", role: "member", email: "charles@example.com" },
+  ].map((member) => ({ ...member, disabled: member.owner === "old-laptop" })),
+};
+
+function workspaceAnswer(method, kind, id, body) {
+  if (kind === "workspace") {
+    Object.assign(workspace, method === "PUT" && { sharing: body.sharing });
+    return workspace;
+  }
+  if (kind !== "users") {
+    return undefined;
+  }
+  const member = workspace.members.find(({ owner }) => owner === (id ?? body.owner));
+  if (method === "DELETE") {
+    return Object.assign(member, { disabled: true });
+  }
+  if (member === undefined) {
+    workspace.members.push({ displayName: body.owner, role: "member", email: null, ...body });
+  }
+  return Object.assign(member ?? {}, body, { disabled: false, email: body.email || null });
+}
 
 let approvals = [
   {
@@ -200,8 +252,19 @@ npm run test:e2e > /tmp/e2e.log 2>&1 &
 
 Shall I merge [pull request 12](https://github.com/ada/weather-app/pull/12)?`;
 
-function chatOf({ id, task, updatedAt, activity, needsYou }) {
+function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
   const start = updatedAt - 6 * MINUTE;
+  if (id === "theirs-prompt") {
+    const envelope = "[source=user author=ada requester=ada]\n\n";
+    return [
+      said(1, "Find a place for the offsite in May, 12 people, near Lisbon.", start - HOUR, {
+        author: "grace",
+      }),
+      answered(2, "Three venues fit. Ericeira is the cheapest, Sintra the closest.", start),
+      said(3, `${envelope}Sintra, please: half of us fly in that morning.`, start + MINUTE),
+      answered(4, "Sintra it is. I asked them for a price for 12 people.", updatedAt),
+    ];
+  }
   if (id === "devloop") {
     return [
       said(
@@ -224,7 +287,7 @@ function chatOf({ id, task, updatedAt, activity, needsYou }) {
   const asks =
     needsYou === "question" ? "\n\nShall I open a pull request for it?" : `\n\n${activity ?? ""}.`;
   return [
-    said(1, task, start),
+    said(1, task, start, { author: owner ?? "ada" }),
     {
       id: 2,
       role: "assistant",
@@ -308,14 +371,17 @@ function hear(one, text) {
     replies: undefined,
     archivedAt: undefined,
   });
-  add(one, (id) => said(id, text, Date.now()));
+  const envelope = one.access === undefined ? "" : "[source=user author=ada requester=ada]\n\n";
+  add(one, (id) => said(id, `${envelope}${text}`, Date.now()));
   setTimeout(() => {
     Object.assign(one, {
       status: "idle",
       activity: "Asks whether to go on",
-      unread: true,
-      needsYou: "question",
-      replies: ["Yes", "No"],
+      ...(one.access === undefined && {
+        unread: true,
+        needsYou: "question",
+        replies: ["Yes", "No"],
+      }),
     });
     add(one, (id) => answered(id, "I looked into it. Shall I go on?", Date.now()));
   }, 3000);
@@ -443,6 +509,8 @@ const WRITES = {
     Object.assign(one, { schedules: one.schedules?.filter(({ id }) => id !== stop) }),
   settings: () => {},
   compact: () => {},
+  sharing: (one, { sharing }) =>
+    Object.assign(one, { sharing: sharing === "private" ? undefined : sharing }),
 };
 
 function stream(one, response) {
@@ -452,6 +520,223 @@ function stream(one, response) {
   response.on("close", () => open.delete(response));
   const event = { type: "snapshot", entries: entriesOf(one), live: live(one.id) };
   response.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+const BEARER = 'added to HTTPS requests to registry.npmjs.org as "Authorization: Bearer {secret}"';
+const stored = (provider, type, daysAgo) => ({ provider, type, updatedAt: now - daysAgo * DAY });
+const settings = {
+  signIns: [
+    {
+      provider: "anthropic",
+      name: "Anthropic",
+      subscription: "Anthropic (Claude Pro/Max)",
+      takesKey: true,
+      signedIn: stored("anthropic", "oauth", 12),
+    },
+    {
+      provider: "openai-codex",
+      name: "OpenAI Codex",
+      subscription: "OpenAI (ChatGPT Plus/Pro)",
+      takesKey: false,
+    },
+    { provider: "openrouter", name: "OpenRouter", takesKey: true },
+    { provider: "opencode-go", name: "OpenCode Go", takesKey: true },
+  ],
+  keys: [stored("github", "api_key", 40), stored("slack-bot", "api_key", 40)],
+  connectors: [
+    {
+      id: "linear",
+      access: "open",
+      description: "Linear issues and projects",
+      auth: "oauth",
+      state: "ready",
+      tools: 23,
+      offered: 23,
+      approval: 0,
+    },
+    {
+      id: "notion",
+      access: "open",
+      description: "Notion pages and databases",
+      auth: "oauth",
+      state: "not connected",
+      tools: 0,
+      offered: 0,
+      approval: 0,
+    },
+    {
+      id: "monaco",
+      access: "read",
+      description: "Monaco CRM: accounts, deals, contacts",
+      auth: "bearer",
+      state: "not connected",
+      tools: 0,
+      offered: 0,
+      approval: 0,
+    },
+    {
+      id: "superhuman",
+      access: "write",
+      description:
+        "Superhuman email and calendar as the owner: read and draft; sending needs their approval",
+      auth: "oauth",
+      state: "ready",
+      tools: 41,
+      offered: 33,
+      approval: 9,
+    },
+  ],
+  secrets: [
+    {
+      name: "NPM_TOKEN",
+      use: { kind: "proxy", hosts: ["registry.npmjs.org"] },
+      how: BEARER,
+      updatedAt: now - 3 * DAY,
+    },
+    {
+      name: "SENTRY_TOKEN",
+      repo: APP,
+      use: { kind: "env" },
+      how: "environment variable, readable by agents",
+      updatedAt: now - DAY,
+    },
+  ],
+  logins: new Map(),
+};
+
+/** A sign-in as the Worker steps through it: Claude asks for a code to paste, ChatGPT shows one to type. */
+function loginStep(id, provider, method) {
+  const step = { id, provider, state: "waiting" };
+  if (provider === "anthropic" || method === "browser") {
+    step.open = { url: "https://claude.ai/oauth/authorize?client_id=preview" };
+    step.ask = {
+      message: "Paste the code Anthropic shows after you sign in:",
+      placeholder: "code#state",
+      secret: false,
+    };
+  } else {
+    step.code = { url: "https://auth.openai.com/codex/device", text: "ND75-5SR1P" };
+  }
+  return step;
+}
+
+function signIn(provider, type) {
+  const row = settings.signIns.find((one) => one.provider === provider);
+  if (row !== undefined) {
+    row.signedIn = stored(provider, type, 0);
+  }
+}
+
+function settingsAnswer(method, kind, id, body, query) {
+  if (kind === "whoami") {
+    return { owner: "ada", role: "admin", displayName: "Ada Lovelace" };
+  }
+  if (kind === "logins" && id === undefined) {
+    if (method === "GET") {
+      return settings.signIns;
+    }
+    const step = loginStep(randomUUID(), body.provider, body.method);
+    settings.logins.set(step.id, { step, polls: 0 });
+    return step;
+  }
+  if (kind === "logins") {
+    const login = settings.logins.get(id);
+    if (login === undefined || method === "DELETE") {
+      settings.logins.delete(id);
+      return method === "DELETE" ? { cancelled: true } : undefined;
+    }
+    login.polls++;
+    if (method === "POST" && body.answer.includes("fail")) {
+      login.step = {
+        ...login.step,
+        state: "failed",
+        error: "The provider refused that code.",
+        ask: undefined,
+      };
+    } else if (method === "POST" || login.polls > 3) {
+      login.step = { id, provider: login.step.provider, state: "done" };
+      signIn(login.step.provider, "oauth");
+    }
+    return login.step;
+  }
+  if (kind === "credentials") {
+    const row = settings.signIns.find((one) => one.provider === id);
+    if (method === "GET") {
+      return [...settings.keys, ...settings.signIns.flatMap((one) => one.signedIn ?? [])];
+    }
+    settings.keys = settings.keys.filter((key) => key.provider !== id);
+    if (row !== undefined) {
+      delete row.signedIn;
+    }
+    if (method === "PUT" && row !== undefined) {
+      signIn(id, "api_key");
+    } else if (method === "PUT") {
+      settings.keys.push(stored(id, "api_key", 0));
+    }
+    return { ok: true };
+  }
+  if (kind === "connectors") {
+    if (method === "PUT") {
+      const { url, description, auth, access } = body;
+      const added = {
+        id,
+        description: description || `MCP server at ${new URL(url).host}`,
+        auth,
+        access,
+        added: url,
+      };
+      settings.connectors.push({
+        ...added,
+        state: "not connected",
+        tools: 0,
+        offered: 0,
+        approval: 0,
+      });
+      return added;
+    }
+    const row = settings.connectors.find((one) => one.id === id);
+    if (method === "GET" || row === undefined) {
+      return method === "GET" ? settings.connectors : undefined;
+    }
+    if (method === "DELETE") {
+      Object.assign(row, { state: "not connected", tools: 0, offered: 0, approval: 0 });
+      delete row.authUrl;
+      settings.connectors = settings.connectors.filter(
+        (one) => one.added === undefined || one !== row,
+      );
+      return { removed: true };
+    }
+    if (row.auth === "bearer") {
+      Object.assign(row, { state: "ready", tools: 12, offered: 9 });
+      return { state: "ready" };
+    }
+    Object.assign(row, { state: "authenticating", authUrl: `https://${id}.example/sign-in` });
+    return { state: row.state, authUrl: row.authUrl };
+  }
+  if (kind === "secrets") {
+    const asked = query.get("repo");
+    const repo = asked === null || asked === "none" ? undefined : asked;
+    if (method === "GET") {
+      return asked === null
+        ? settings.secrets
+        : settings.secrets.filter((secret) => secret.repo === undefined || secret.repo === repo);
+    }
+    const others = settings.secrets.filter((secret) => secret.name !== id || secret.repo !== repo);
+    const was = settings.secrets.find((secret) => secret.name === id && secret.repo === repo);
+    if (method === "DELETE") {
+      settings.secrets = others;
+      return { deleted: id };
+    }
+    const use = body.use ?? was?.use ?? { kind: "env" };
+    const how =
+      use.kind === "env"
+        ? "environment variable, readable by agents"
+        : `added to HTTPS requests to ${use.hosts.join(", ")} as "${use.header ?? "Authorization: Bearer {secret}"}"`;
+    const kept = { name: id, ...(repo && { repo }), use, how, updatedAt: now };
+    settings.secrets = [...others, kept];
+    return kept;
+  }
+  return undefined;
 }
 
 /** A key browsers can subscribe with; nothing is ever sent to them from here. */
@@ -476,8 +761,13 @@ function answer(method, path, body, query) {
   if (kind === "repositories") {
     return [APP, SITE].map((repo) => ({ repo, private: false }));
   }
-  if (kind === "secrets") {
-    return [{ name: "NPM_TOKEN" }, { name: "SENTRY_TOKEN" }];
+  const ofWorkspace = workspaceAnswer(method, kind, id, body);
+  if (ofWorkspace !== undefined) {
+    return ofWorkspace;
+  }
+  const ofSettings = settingsAnswer(method, kind, id, body, query);
+  if (ofSettings !== undefined) {
+    return ofSettings;
   }
   if (kind === "approvals") {
     return method === "GET" ? approvals : decide(id, body);
@@ -554,7 +844,10 @@ createServer(async (request, response) => {
   const file = extname(path) === "" ? "/index.html" : path;
   try {
     const bytes = readFileSync(join(folder, file));
-    response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
+    response.writeHead(200, {
+      "content-type": TYPES[extname(file)] ?? "application/octet-stream",
+      "cache-control": "no-store",
+    });
     response.end(bytes);
   } catch {
     response.writeHead(404).end();

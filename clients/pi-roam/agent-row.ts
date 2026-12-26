@@ -33,4 +33,8 @@ export type AgentRow = {
 	/** Answers its owner is likely to give. */
 	readonly replies?: readonly string[] | undefined;
 	readonly pinned?: boolean | undefined;
+	/** Who besides its owner reaches it; left out when nobody does. */
+	readonly sharing?: "private" | "view" | "prompt" | undefined;
+	/** What the reader may do with it, on another member's agent only. */
+	readonly access?: "view" | "prompt" | undefined;
 };

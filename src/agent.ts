@@ -71,7 +71,8 @@ import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
-import { ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
+import { addedConnectorsText } from "./connector-policy";
+import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
 import { resolveChildAllowedDomains } from "./egress-policy";
@@ -406,10 +407,12 @@ export class Agent extends DurableObject<Env> {
         },
       },
     });
-    this.connectors = new ConnectorProxyPool(async (connectorId) =>
-      ctx.exports.Egress({
-        props: { owner: await this.#owner(), agentId: this.#selfId(), target: connectorId },
-      }),
+    this.connectors = new ConnectorProxyPool(
+      async (connectorId) =>
+        ctx.exports.Egress({
+          props: { owner: await this.#owner(), agentId: this.#selfId(), target: connectorId },
+        }),
+      async (connectorId) => (await this.#control()).connector(connectorId),
     );
     void ctx.blockConcurrencyWhile(() => this.sandbox.keepAfterRestart());
     this.sync = new AgentSyncCapability(async () => {
@@ -438,7 +441,8 @@ export class Agent extends DurableObject<Env> {
         );
         const control = this.#controlFor(owner);
         const catalog = await control.connectorCatalog().catch(() => []);
-        for (const extension of connectorExtensions(catalog, (tool, args) =>
+        const connectors = await control.connectorList().catch(() => [...CONNECTORS]);
+        for (const extension of connectorExtensions(connectors, catalog, (tool, args) =>
           this.connectors.call(tool.connector, tool.name, args, { retryable: tool.read }),
         )) {
           this.registry.install(extension);
@@ -469,6 +473,7 @@ export class Agent extends DurableObject<Env> {
               section("preamble", () => buildPreamble(owner, target, this.#folder(), record?.cwd), {
                 tag: false,
               }),
+              section("added-connectors", () => addedConnectorsText(connectors)),
               section("skills", () => (target.kind === "sandbox" ? skillsText(skills) : undefined)),
               section("project", () => {
                 const project = this.ctx.storage.kv.get<Project>("project");

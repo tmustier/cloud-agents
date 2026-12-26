@@ -25,6 +25,10 @@ function mail(to: string): string {
   return `/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"${to}","body":"Hello"}`;
 }
 
+/** A thing in a part of the settings, as an expression for the page. */
+const within = (part: string, item: string) =>
+  `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
+
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
     const server = createServer().listen(0, () => {
@@ -90,7 +94,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const page = { "sec-fetch-site": "same-origin", origin: worker.url };
     expect(await ask("GET", "/", { "sec-fetch-site": "none" })).toBe(200);
     expect(await ask("GET", "/api/agents", page)).toBe(200);
-    expect(await ask("GET", "/api/credentials", page)).toBe(403);
+    expect(await ask("GET", "/api/credentials", page)).toBe(200);
+    expect(
+      await ask("PUT", "/api/credentials/github", { ...page, origin: "https://x.example" }),
+    ).toBe(403);
+    expect(await ask("GET", "/api/tokens", page)).toBe(403);
     for (const path of ["/agents", "/credentials", "/users", "/tokens", "/runners"]) {
       expect(await ask("GET", path, page)).toBe(401);
       expect(await ask("POST", path, page)).toBe(401);
@@ -148,6 +156,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(allowed, "assistant", "It returned: Sent email 1 to yes@example.com");
     await says(refused, "assistant", "not today");
     expect(await rows("/approvals")).toEqual([]);
+  });
+
+  it("gives agents an MCP server their owner added, which asks before it changes anything", async () => {
+    const url = "https://mcp.mail.superhuman.com/mcp";
+    await expect(worker.api("PUT", "/connectors/superhuman", { url })).rejects.toThrow("built in");
+    await worker.api("PUT", "/connectors/post", { url, description: "The post" });
+    const { json: connected } = await worker.api("POST", "/connectors/post");
+    const signIn = new URL(isJsonObject(connected) ? String(connected["authUrl"]) : "");
+    const state = encodeURIComponent(signIn.searchParams.get("state") ?? "");
+    await fetch(`${worker.url}/connectors/callback?code=offline&state=${state}`);
+    await vi.waitFor(async () => {
+      expect(await rows("/connectors")).toContainEqual(
+        expect.objectContaining({ id: "post", state: "ready", added: url, access: "write" }),
+      );
+    }, WAIT);
+    const { json: tools } = await worker.api("GET", "/connectors/tools");
+    expect(tools).toEqual(
+      expect.arrayContaining(["post.list_threads", "post.send_email  (approval)"]),
+    );
+
+    const id = await start(
+      '/tool_search {"query":"post send email"}\n/post__list_threads {}\n/post__send_email {"to":"added@example.com","body":"Hello"}',
+    );
+    await worker.api("POST", `/approvals/${String(await approval(id))}`, { allow: true });
+    await says(id, "assistant", "to added@example.com");
+
+    expect((await worker.api("DELETE", "/connectors/post")).json).toEqual({ removed: true });
+    expect((await rows("/connectors")).map((row) => row["id"])).not.toContain("post");
   });
 
   it("lets a key alone, as older clients send it, decide only the one call that ever had it", async () => {
@@ -228,6 +264,125 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/stop`);
   });
 
+  it("shares an agent with another member, to read and then to prompt", async () => {
+    const admin = (method: string, path: string, body?: unknown) => worker.api(method, path, body);
+    await admin("POST", "/users", { owner: "bob", displayName: "Bob", email: "Bob@example.com" });
+    const { json: made } = await admin("POST", "/tokens", { owner: "bob" });
+    const token = isJsonObject(made) ? String(made["token"]) : "";
+    const bob = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(`${worker.url}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: body === undefined || method === "GET" ? null : JSON.stringify(body),
+      });
+      const json: unknown = await response.json().catch(() => undefined);
+      return { status: response.status, json };
+    };
+    const sees = async () => {
+      const { json } = await bob("GET", "/agents?shared=1");
+      return Array.isArray(json) ? json.filter(isJsonObject) : [];
+    };
+    const taken = await fetch(`${worker.url}/users`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ owner: "cy", email: "bob@example.com" }),
+    });
+    expect(taken.status).toBe(400);
+    expect((await bob("GET", "/workspace")).json).toMatchObject({
+      me: { owner: "bob", role: "member" },
+      sharing: "private",
+      members: [
+        { owner: "offline", role: "admin" },
+        { owner: "bob", displayName: "Bob", email: "bob@example.com", disabled: false },
+      ],
+    });
+    expect((await bob("PUT", "/workspace", { sharing: "prompt" })).status).toBe(403);
+    expect((await bob("POST", "/users", { owner: "cy" })).status).toBe(403);
+
+    const id = await start("Count the sign-ups");
+    await says(id, "assistant", "You said: Count the sign-ups");
+    expect(await sees()).toEqual([]);
+    for (const [method, path] of [
+      ["GET", ""],
+      ["GET", "/transcript"],
+      ["POST", "/messages"],
+      ["POST", "/sharing"],
+    ] as const) {
+      expect((await bob(method, `/agents/${id}${path}`, { text: "Hello" })).status).toBe(404);
+    }
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "view" });
+    expect(await sees()).toMatchObject([{ id, owner: "offline", sharing: "view", access: "view" }]);
+    expect((await sees())[0]).not.toHaveProperty("unread");
+    expect((await bob("GET", "/agents")).json).toEqual([]);
+    expect((await bob("GET", `/agents/${id}/transcript`)).json).toContainEqual({
+      role: "user",
+      text: "Count the sign-ups",
+    });
+    expect((await bob("GET", `/agents/${id}/entries?through=99`)).status).toBe(200);
+    for (const action of ["messages", "abort", "sharing", "name", "archive", "stop", "seen"]) {
+      const refused = await bob("POST", `/agents/${id}/${action}`, { text: "Hello", name: "Mine" });
+      expect(refused).toMatchObject({ status: 403 });
+    }
+    expect((await bob("POST", `/files?name=a.txt&agent=${id}`, {})).status).toBe(403);
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "prompt" });
+    const { json: file } = await bob("POST", `/files?name=note.txt&agent=${id}`, { note: 1 });
+    const fileId = isJsonObject(file) ? String(file["id"]) : "";
+    expect(
+      await bob("POST", `/agents/${id}/messages`, {
+        text: "And the sign-outs",
+        files: [fileId],
+        requester: "offline",
+        source: "webhook",
+      }),
+    ).toMatchObject({ status: 200, json: { accepted: true } });
+    await says(
+      id,
+      "assistant",
+      "You said: [source=user author=bob requester=bob]\n\nAnd the sign-outs",
+    );
+    const { json: page } = await admin("GET", `/agents/${id}/entries?through=99`);
+    const entries = isJsonObject(page) && Array.isArray(page["entries"]) ? page["entries"] : [];
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        role: "user",
+        author: "bob",
+        source: "user",
+        files: [expect.objectContaining({ id: fileId, name: "note.txt" })],
+      }),
+    );
+    expect((await bob("GET", `/files/${fileId}`)).status).toBe(404);
+    expect((await bob("GET", `/files/${fileId}?agent=${id}`)).json).toEqual({ note: 1 });
+    expect((await admin("GET", `/files/${fileId}`)).json).toEqual({ note: 1 });
+    expect((await bob("POST", `/agents/${id}/name`, { name: "Mine" })).status).toBe(403);
+    expect((await bob("GET", `/agents/${id}/terminal`)).status).toBe(403);
+    expect((await bob("GET", "/approvals")).json).toEqual([]);
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "private" });
+    expect(await sees()).toEqual([]);
+    expect((await bob("GET", `/agents/${id}/transcript`)).status).toBe(404);
+    expect((await bob("GET", `/files/${fileId}?agent=${id}`)).status).toBe(404);
+
+    await admin("PUT", "/workspace", { sharing: "view" });
+    try {
+      const parent = await start('/agent_start {"task":"Say cheese","wait":true}');
+      await says(parent, "assistant", "It returned: Child agent");
+      const family = await vi.waitUntil(async () => {
+        const shared = await sees();
+        return shared.length === 2 ? shared : undefined;
+      }, WAIT);
+      expect(family).toContainEqual(expect.objectContaining({ id: parent, access: "view" }));
+      expect(family).toContainEqual(expect.objectContaining({ parentId: parent, access: "view" }));
+      await admin("POST", `/agents/${parent}/sharing`, { sharing: "private" });
+      expect(await sees()).toEqual([]);
+    } finally {
+      await admin("PUT", "/workspace", { sharing: "private" });
+    }
+    await admin("DELETE", "/users/bob");
+    expect((await bob("GET", "/workspace")).status).toBe(401);
+  });
+
   it("works on this machine through a runner", async () => {
     const cwd = mkdtempSync(join(folder, "runner-"));
     writeFileSync(join(cwd, "seed.txt"), "from the runner\n");
@@ -248,6 +403,77 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(readFileSync(join(cwd, "out.txt"), "utf8")).toBe("FROM THE RUNNER\n");
     } finally {
       runner.kill();
+    }
+  });
+
+  it("signs in, stores a key and sets a secret on the page", async () => {
+    const page = await openInChrome(`${worker.url}/settings`, { width: 390, height: 844 });
+    const until = (expression: string) =>
+      vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
+    const shows = (text: string) =>
+      until(`document.body?.innerText.includes(${JSON.stringify(text)})`);
+    const press = (scope: string, label: string) =>
+      until(
+        `(() => { const button = [...(${scope})?.querySelectorAll('button') ?? []].find((one) => one.textContent === ${JSON.stringify(label)} && !one.disabled); button?.click(); return button !== undefined; })()`,
+      );
+    const fill = async (field: string, text: string) => {
+      const input = `[...document.querySelectorAll('.fields label')].find((one) => one.textContent.startsWith(${JSON.stringify(field)}))?.querySelector('input')`;
+      await until(
+        `(() => { const input = ${input}; input?.focus(); return input !== undefined && document.activeElement === input; })()`,
+      );
+      await page.type(text);
+    };
+    try {
+      await shows("Uses an API key, paid by use,");
+      const claude = within("Models", "Anthropic (Claude Pro/Max)");
+      await press(claude, "Sign in");
+      await shows("Open claude.ai");
+      const link = await page.run(`${claude}.querySelector('.fields a').href`);
+      expect(String(link.value)).toMatch(
+        /^https:\/\/claude\.ai\/oauth\/authorize\?.*code_challenge=/,
+      );
+      await fill("Paste the code", "code#another-sign-in");
+      await press(claude, "Continue");
+      await shows("OAuth state mismatch");
+      await press(claude, "Close");
+
+      await press(within("GitHub and other keys", "GitHub"), "Set a token");
+      await fill("GitHub token", "ghp_offline");
+      await press("document", "Save");
+      await shows("Token set on");
+      expect(await rows("/credentials")).toContainEqual(
+        expect.objectContaining({ provider: "github", type: "api_key" }),
+      );
+
+      await press(`document.querySelector('section[aria-label="Secrets"]')`, "Add a secret");
+      await fill("Name", "STRIPE_KEY");
+      await fill("Value", "sk_offline");
+      await fill("Hosts", "api.stripe.com/v1");
+      await press("document", "Save");
+      await shows("Added to HTTPS requests to api.stripe.com/v1/");
+      expect(await rows("/secrets")).toEqual([
+        expect.objectContaining({
+          name: "STRIPE_KEY",
+          use: {
+            kind: "proxy",
+            hosts: ["api.stripe.com/v1/"],
+            header: "Authorization: Bearer {secret}",
+          },
+        }),
+      ]);
+      const stripe = within("Secrets", "STRIPE_KEY");
+      await press(stripe, "Remove");
+      await press(stripe, "Remove?");
+      await shows("No secrets yet.");
+      expect(await rows("/secrets")).toEqual([]);
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "settings-phone.png"), await page.picture());
+      }
+    } catch (error) {
+      const { value } = await page.run("document.body?.innerText");
+      throw new Error(`The page shows:\n${String(value)}`, { cause: error });
+    } finally {
+      await page.close();
     }
   });
 

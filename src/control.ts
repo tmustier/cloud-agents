@@ -8,11 +8,13 @@ import { createModels } from "@earendil-works/pi-ai";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
+import { parseSharing } from "./sharing";
+import type { Sharing } from "./sharing";
 import { approvalToDecide, onlyCall, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
-import type { CatalogTool } from "./connectors";
+import type { CatalogTool, Connector } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
 import { GitHubWatches } from "./github-watches";
@@ -42,9 +44,12 @@ import type { Watch } from "./github-watches";
 import type { Schedule } from "./schedule";
 import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
-import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
-import { modelProviders } from "./models";
+import { Logins } from "./logins";
+import type { LoginStep } from "./logins";
+import { modelProviders, signIns } from "./models";
+import type { SignInRow } from "./models";
 import type {
+  CredentialSummary,
   FileRef,
   AgentFleetReport,
   AgentRecord,
@@ -79,14 +84,7 @@ export type DecidedApproval = {
   argumentsJson: string;
 };
 
-export type CredentialSummary = {
-  provider: string;
-  type: Credential["type"];
-  expires?: number;
-  updatedAt: number;
-};
-
-export type { AgentFleetReport, AgentRecord, AgentRunState, FileRecord };
+export type { AgentFleetReport, AgentRecord, AgentRunState, CredentialSummary, FileRecord };
 
 export type SpawnAgentInput = {
   id?: string;
@@ -105,6 +103,8 @@ export type SpawnAgentInput = {
   network?: NetworkRoute;
   /** Default: running, as a new agent starts on its task. */
   status?: AgentRunState;
+  /** For an agent no other started, which is shared as that one is. Default: private. */
+  sharing?: Sharing;
 };
 
 export type RegisteredRunnerResult = {
@@ -137,6 +137,7 @@ export class Control extends DurableObject<Env> {
   readonly #jobWatches: JobWatches;
   readonly #secrets: SecretStore;
   readonly #usage: UsageLedger;
+  readonly #logins = new Map<string, Logins>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -146,6 +147,7 @@ export class Control extends DurableObject<Env> {
       ctx.storage,
       () => this.#origin(),
       (id) => this.secret(this.#owner(), `connector:${id}`),
+      () => this.connectorList(),
     );
     const since = ctx.storage.kv.get<number>("usageSince") ?? Date.now();
     ctx.storage.kv.put("usageSince", since);
@@ -162,10 +164,16 @@ export class Control extends DurableObject<Env> {
     this.connectors.mcp.configureOAuthCallback({
       customHandler: (result) =>
         new Response(
-          result.authSuccess
-            ? `<p>${result.serverId} connected. You can close this tab.</p>`
-            : `<p>${result.serverId} failed: ${result.authError ?? "unknown error"}</p>`,
-          { status: result.authSuccess ? 200 : 400, headers: { "content-type": "text/html" } },
+          connectedPage(
+            result.authSuccess
+              ? `${result.serverId} is connected.`
+              : `${result.serverId} could not be connected: ${result.authError ?? "unknown error"}`,
+            env.DOMAIN,
+          ),
+          {
+            status: result.authSuccess ? 200 : 400,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          },
         ),
     });
     this.#jobWatches = new JobWatches({
@@ -237,6 +245,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -270,6 +279,9 @@ export class Control extends DurableObject<Env> {
       );
       this.ctx.storage.sql.exec(
         "CREATE TABLE IF NOT EXISTS jobs (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)",
+      );
+      this.ctx.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS added_connectors (id TEXT PRIMARY KEY, connector TEXT NOT NULL, created_at INTEGER NOT NULL)",
       );
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS runners (
 				id TEXT PRIMARY KEY,
@@ -355,11 +367,64 @@ export class Control extends DurableObject<Env> {
       });
   }
 
+  /** The providers `owner` can sign in to, and which they are signed in to. */
+  signIns(owner: string): Array<SignInRow> {
+    const stored = new Map(
+      this.credentialInfo(owner).map((summary) => [summary.provider, summary]),
+    );
+    return signIns().map((signIn) => {
+      const signedIn = stored.get(signIn.provider);
+      return signedIn === undefined ? signIn : { ...signIn, signedIn };
+    });
+  }
+
+  #loginsOf(owner: string): Logins {
+    let logins = this.#logins.get(owner);
+    if (logins === undefined) {
+      logins = new Logins(async (provider, interaction) => {
+        const known = modelProviders().find(({ id }) => id === provider);
+        if (known?.auth.oauth === undefined) {
+          throw new Error(`${provider} has no sign-in`);
+        }
+        const models = createModels({ credentials: this.#store(owner) });
+        models.setProvider(known);
+        await models.login(provider, "oauth", interaction, { getDeviceId: () => this.#deviceId() });
+        this.#forgetLimits(owner, provider);
+      });
+      this.#logins.set(owner, logins);
+    }
+    return logins;
+  }
+
+  /** What a provider's sign-in knows this installation by, the same at every sign-in. */
+  #deviceId(): string {
+    const { kv } = this.ctx.storage;
+    const id = kv.get<string>("deviceId") ?? crypto.randomUUID();
+    kv.put("deviceId", id);
+    return id;
+  }
+
+  /** Starts signing `owner` in to a model provider; the answer says what to do next. */
+  startLogin(owner: string, provider: string, method?: string): Promise<LoginStep> {
+    return this.#loginsOf(owner).start(provider, method);
+  }
+
+  loginStep(owner: string, id: string): LoginStep | undefined {
+    return this.#loginsOf(owner).step(id);
+  }
+
+  answerLogin(owner: string, id: string, text: string): Promise<LoginStep | undefined> {
+    return this.#loginsOf(owner).answer(id, text);
+  }
+
+  cancelLogin(owner: string, id: string): boolean {
+    return this.#loginsOf(owner).cancel(id);
+  }
+
   /** Returns the provider's credential, serialising OAuth refresh per (owner, provider). */
   async credential(owner: string, provider: string): Promise<Credential | undefined> {
     const models = createModels({ credentials: this.#store(owner) });
-    // Scheduled jobs can use a ChatGPT sign-in; agents are not offered its models.
-    const known = [...modelProviders(), openaiCodexProvider()].find(({ id }) => id === provider);
+    const known = modelProviders().find(({ id }) => id === provider);
     if (known !== undefined) {
       models.setProvider(known);
       await models.getAuth(provider);
@@ -468,7 +533,7 @@ export class Control extends DurableObject<Env> {
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */
   async connectorBearer(owner: string, id: string): Promise<string | undefined> {
-    const connector = connectorById(id);
+    const connector = this.connector(id);
     if (connector === undefined) {
       return undefined;
     }
@@ -492,7 +557,7 @@ export class Control extends DurableObject<Env> {
     id: string,
     staleToken?: string,
   ): Promise<string | undefined> {
-    const connector = connectorById(id);
+    const connector = this.connector(id);
     if (connector === undefined || connector.auth === "bearer") {
       return this.connectorBearer(owner, id);
     }
@@ -584,9 +649,10 @@ export class Control extends DurableObject<Env> {
     this.ctx.storage.kv.put("origin", origin);
     await this.lifecycle.start();
     const owner = this.#owner();
-    const connector = connectorById(id);
+    const connector = this.connector(id);
     if (connector === undefined) {
-      throw new Error(`Unknown connector ${id}; known: ${CONNECTORS.map((c) => c.id).join(", ")}`);
+      const known = this.connectorList().map((one) => one.id);
+      throw new Error(`Unknown connector ${id}; known: ${known.join(", ")}`);
     }
     let resolvedKey = key;
     if (
@@ -619,6 +685,7 @@ export class Control extends DurableObject<Env> {
     return this.connectors.connect(connector, bearer);
   }
 
+  /** Ends a connector's sign-in. One the owner added goes altogether. */
   async disconnectConnector(id: string): Promise<{ removed: boolean }> {
     await this.lifecycle.start();
     const owner = this.#owner();
@@ -628,7 +695,36 @@ export class Control extends DurableObject<Env> {
     }
     const stored = this.secret(owner, `connector:${id}`) !== undefined;
     this.deleteCredential(owner, `connector:${id}`);
-    return { removed: registered || stored };
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      "DELETE FROM added_connectors WHERE id = ?",
+      id,
+    );
+    return { removed: registered || stored || rowsWritten > 0 };
+  }
+
+  /** The built-in connectors, then those this owner added. */
+  connectorList(): Array<Connector> {
+    const added = this.ctx.storage.sql
+      .exec<{ connector: string }>("SELECT connector FROM added_connectors ORDER BY created_at")
+      .toArray()
+      // oxlint-disable-next-line typescript/no-unsafe-return -- Written by `addConnector` alone.
+      .map(({ connector }): Connector => JSON.parse(connector));
+    return [...CONNECTORS, ...added];
+  }
+
+  connector(id: string): Connector | undefined {
+    return connectorById(id) ?? this.connectorList().find((one) => one.id === id);
+  }
+
+  /** Adds an MCP server of the owner's, or changes one they added. Connecting it is a step of its own. */
+  addConnector(connector: Connector): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO added_connectors (id, connector, created_at) VALUES (?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET connector = excluded.connector`,
+      connector.id,
+      JSON.stringify(connector),
+      Date.now(),
+    );
   }
 
   deleteCredential(owner: string, provider: string): void {
@@ -1162,6 +1258,12 @@ export class Control extends DurableObject<Env> {
     if (input.repo !== undefined) {
       record.repo = input.repo;
     }
+    const parent =
+      input.parentId === undefined ? undefined : this.agent(input.owner, input.parentId);
+    const sharing = parent === undefined ? input.sharing : parent.sharing;
+    if (sharing !== undefined && sharing !== "private") {
+      record.sharing = sharing;
+    }
     this.ctx.storage.transactionSync(() => {
       if (input.profile) {
         this.selectProfile(record.id, input.profile);
@@ -1172,8 +1274,8 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
-				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -1195,6 +1297,7 @@ export class Control extends DurableObject<Env> {
         0,
         record.updatedAt,
         record.repo ?? null,
+        record.sharing ?? null,
       );
     });
     return this.#registration(record, true);
@@ -1293,6 +1396,31 @@ export class Control extends DurableObject<Env> {
       });
   }
 
+  /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */
+  sharedAgents(owner: string): Array<AgentRecord> {
+    return this.ctx.storage.sql
+      .exec<AgentSqlRow>(
+        "SELECT * FROM agents WHERE owner = ? AND sharing IN ('view', 'prompt') AND archived_at IS NULL ORDER BY created_at DESC",
+        owner,
+      )
+      .toArray()
+      .map(toAgentRecord);
+  }
+
+  /** Shares `rootId` and every agent below it as `sharing` says. */
+  shareAgentTree(owner: string, rootId: string, sharing: Sharing): Array<string> {
+    const tree = this.agentTree(owner, rootId);
+    for (const id of tree) {
+      this.ctx.storage.sql.exec(
+        "UPDATE agents SET sharing = ? WHERE owner = ? AND id = ?",
+        sharing === "private" ? null : sharing,
+        owner,
+        id,
+      );
+    }
+    return tree;
+  }
+
   /** Archives `rootId` and every agent below it, or none of them while one is busy. */
   archiveAgentTree(owner: string, rootId: string): ArchiveResult {
     const tree = new Set(this.agentTree(owner, rootId));
@@ -1373,6 +1501,36 @@ export class Control extends DurableObject<Env> {
         : [{ id: file.id, name: file.name, contentType: file.contentType, size: file.size }];
     });
     return refs.length === ids.length ? refs : undefined;
+  }
+
+  /** Says that a person's uploads `ids` came with a message to `agentId`, for those who may read that agent. */
+  bindFiles(owner: string, ids: ReadonlyArray<string>, agentId: string): void {
+    for (const id of ids) {
+      this.ctx.storage.sql.exec(
+        "UPDATE files SET target_agent_id = ? WHERE owner = ? AND id = ? AND agent_id = '' AND target_agent_id IS NULL",
+        agentId,
+        owner,
+        id,
+      );
+    }
+  }
+
+  /**
+   * A file of `agentId`'s conversation, for a member who may read it: one the agent made or was sent. An upload that
+   * no message has brought yet, or brought before uploads were tied to an agent, is one too.
+   */
+  agentFile(owner: string, agentId: string, id: string): FileRecord | undefined {
+    const row = this.ctx.storage.sql
+      .exec<FileSqlRow>(
+        `SELECT * FROM files WHERE owner = ? AND id = ?
+         AND (agent_id = ? OR target_agent_id = ? OR (agent_id = '' AND target_agent_id IS NULL))`,
+        owner,
+        id,
+        agentId,
+        agentId,
+      )
+      .toArray()[0];
+    return row === undefined ? undefined : toFileRecord(row);
   }
 
   registerFile(record: FileRecord): void {
@@ -1914,6 +2072,7 @@ type AgentSqlRow = {
   needs_answer: number | null;
   replies: string | null;
   pinned: number | null;
+  sharing: string | null;
 };
 
 type FileSqlRow = {
@@ -2003,6 +2162,10 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.pinned === 1) {
     record.pinned = true;
+  }
+  const sharing = parseSharing(row.sharing);
+  if (sharing !== undefined && sharing !== "private") {
+    record.sharing = sharing;
   }
   if (row.replies !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
@@ -2116,6 +2279,18 @@ function toFileRecord(row: FileSqlRow): FileRecord {
     record.note = row.note;
   }
   return record;
+}
+
+const escapeHtml = (text: string): string =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+/** What a connector's sign-in ends on, legible on a phone, with the way back to the page when there is one. */
+function connectedPage(said: string, domain: string): string {
+  const back =
+    domain === ""
+      ? "You can close this tab."
+      : `<a href="https://${escapeHtml(domain)}/settings">Back to Settings</a>`;
+  return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connection</title><body style="font: 16px/1.45 system-ui, sans-serif; margin: 24px"><p>${escapeHtml(said)}</p><p>${back}</p>`;
 }
 
 function ensureColumn(sql: SqlStorage, table: string, column: string, definition: string): void {

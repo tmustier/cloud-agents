@@ -278,7 +278,7 @@ export function secretsText(
           `Secrets in your environment. These are the real values: what you print, commit or send shows them.`,
           ...list(plain),
         ]),
-    `When the task needs a credential you don't have, say which. Your owner sets it on their computer, with no need to paste it here: \`cloud-agents secrets set NAME --host api.example.com${where}\`, or with \`--env\` instead of \`--host\` for a tool that must hold the value. You have it from your next step on.`,
+    `When the task needs a credential you don't have, say which. Your owner sets it with no need to paste it here: under Secrets in the page's Settings, or on their computer with \`cloud-agents secrets set NAME --host api.example.com${where}\`, or with \`--env\` instead of \`--host\` for a tool that must hold the value. You have it from your next step on.`,
   ].join("\n");
 }
 

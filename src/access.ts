@@ -1,11 +1,12 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { JWTVerifyGetKey } from "jose";
+import type { AuthPrincipal, UserRecord } from "./auth";
 import { formatError } from "./parse";
 
 export type AccessSettings = {
   teamDomain: string;
   audience: string;
-  /** Lower case. */
+  /** Lower case. Who signs in with one of these and is no member is the deployment's owner. */
   emails: ReadonlySet<string>;
 };
 
@@ -37,7 +38,7 @@ export function accessSettings(of: {
     : { teamDomain: of.teamDomain, audience: of.audience, emails };
 }
 
-/** The allowed person Cloudflare Access signed in for `request`, by the token it signed. */
+/** The email, in lower case, of whom Cloudflare Access signed in for `request`, by the token it signed. */
 export async function accessEmail(
   request: Request,
   settings: AccessSettings,
@@ -54,11 +55,26 @@ export async function accessEmail(
       audience: settings.audience,
       requiredClaims: ["exp"],
     });
-    const email = typeof payload["email"] === "string" ? payload["email"].toLowerCase() : undefined;
-    return email !== undefined && settings.emails.has(email) ? email : undefined;
+    return typeof payload["email"] === "string" ? payload["email"].toLowerCase() : undefined;
   } catch (error) {
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(JSON.stringify({ event: "access_refused", error: formatError(error) }));
     return undefined;
   }
+}
+
+/**
+ * Who the person signed in as `email` is on the page: the member with that email, or the deployment's owner for an
+ * allowed email no member has. Nobody for a disabled member and for any other email.
+ */
+export function pagePrincipal(
+  email: string,
+  member: Pick<UserRecord, "owner" | "role" | "disabledAt"> | undefined,
+  settings: Pick<AccessSettings, "emails">,
+  deploymentOwner: string,
+): AuthPrincipal | undefined {
+  if (member !== undefined) {
+    return member.disabledAt === undefined ? { owner: member.owner, role: member.role } : undefined;
+  }
+  return settings.emails.has(email) ? { owner: deploymentOwner, role: "admin" } : undefined;
 }

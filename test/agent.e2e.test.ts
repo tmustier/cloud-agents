@@ -456,7 +456,9 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(bundle.headers.get("content-type")).toContain("javascript");
     expect((await bundle.arrayBuffer()).byteLength).toBeGreaterThan(0);
     expect((await api("GET", "/api/agents")).status).toBe(200);
-    expect((await api("GET", "/api/credentials")).status).toBe(403);
+    expect((await api("GET", "/api/credentials")).status).toBe(200);
+    expect((await api("GET", "/api/logins")).status).toBe(200);
+    expect((await api("GET", "/api/tokens")).status).toBe(403);
   });
 
   it("rejects unauthenticated requests", smoke, async () => {

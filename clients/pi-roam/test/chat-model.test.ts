@@ -95,6 +95,28 @@ it("names the agent a message came from, without the routing line above it", () 
 	assert.deepEqual(from({ source: "user", author: "tmustier" }), [undefined, text]);
 });
 
+it("shows another member's message as they wrote it, under their name", () => {
+	const rows = rowsOf(
+		[
+			{ ...said(1, "user", "fix the login"), source: "user", author: "ada" },
+			{
+				...said(2, "user", "[source=user author=bob requester=bob]\n\nalso the logout"),
+				source: "user",
+				author: "bob",
+			},
+		],
+		IDLE,
+		new Map([["bob", "Bob"]]),
+	);
+	assert.deepEqual(
+		rows.map((row) => row.kind === "message" && [row.from, row.text]),
+		[
+			["ada", "fix the login"],
+			["Bob", "also the logout"],
+		],
+	);
+});
+
 it("joins the steps between two answers, under a key that lasts as steps join", () => {
 	const more: TimelineEntry = {
 		id: 3,

@@ -125,6 +125,15 @@ describe("protocol helpers", () => {
     });
     expect(plainUser).toBe("Check the logs");
 
+    const fromMember = formatDeliveredMessage({
+      owner: "ada",
+      requester: "bob",
+      author: "bob",
+      source: "user",
+      text: "Also the logout",
+    });
+    expect(fromMember).toBe("[source=user author=bob requester=bob]\n\nAlso the logout");
+
     const fromChild = formatDeliveredMessage({
       owner: "ada",
       requester: "child-1",

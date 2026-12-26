@@ -1,18 +1,17 @@
 import { DurableObject } from "cloudflare:workers";
-import { generateBearerToken, hashToken, normalizeOwnerId } from "./auth";
-import type { AuthPrincipal, TokenRecord, UserRecord, UserRole } from "./auth";
+import { generateBearerToken, hashToken } from "./auth";
+import type { AuthPrincipal, TokenRecord, UserRecord } from "./auth";
+import { Members } from "./members";
+import type { UpsertUserInput } from "./members";
 import { SaidIndex } from "./said";
 import type { Found, Said } from "./said";
+import { parseSharing } from "./sharing";
+import type { Sharing } from "./sharing";
 
 // agent-default (not a user rule): 2026-12-09 — OAuth callback state routing TTL.
 const OAUTH_STATE_TTL_MS = 30 * 60 * 1000;
 
-export type UpsertUserInput = {
-  owner: string;
-  displayName?: string;
-  slackUserId?: string;
-  role?: UserRole;
-};
+export type { UpsertUserInput };
 
 export type CreatedTokenResult = {
   record: TokenRecord;
@@ -31,17 +30,12 @@ export type RunnerAuthPrincipal = {
  */
 export class Directory extends DurableObject<Env> {
   #said: SaidIndex | undefined;
+  readonly #members: Members;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.#members = new Members(ctx.storage.sql, env.OWNER);
     void ctx.blockConcurrencyWhile(async () => {
-      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS users (
-				owner TEXT PRIMARY KEY,
-				display_name TEXT NOT NULL,
-				slack_user_id TEXT UNIQUE,
-				role TEXT NOT NULL,
-				created_at INTEGER NOT NULL,
-				disabled_at INTEGER)`);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS tokens (
 				id TEXT PRIMARY KEY,
 				owner TEXT NOT NULL,
@@ -66,91 +60,52 @@ export class Directory extends DurableObject<Env> {
 				runner_id TEXT NOT NULL,
 				created_at INTEGER NOT NULL,
 				revoked_at INTEGER)`);
-      this.#ensureDefaultOwner();
     });
   }
 
-  #ensureDefaultOwner(): void {
-    const defaultOwner = this.env.OWNER;
-    this.ctx.storage.sql.exec(
-      `INSERT OR IGNORE INTO users (owner, display_name, slack_user_id, role, created_at)
-       VALUES (?, ?, ?, 'admin', ?)`,
-      defaultOwner,
-      defaultOwner,
-      null,
-      Date.now(),
-    );
+  user(owner: string): UserRecord | undefined {
+    return this.#members.user(owner);
   }
 
-  user(owner: string): UserRecord | undefined {
-    const row = this.ctx.storage.sql
-      .exec<UserSqlRow>("SELECT * FROM users WHERE owner = ?", owner)
-      .toArray()[0];
-    return row === undefined ? undefined : toUserRecord(row);
+  userByEmail(email: string): UserRecord | undefined {
+    return this.#members.byEmail(email);
   }
 
   listUsers(): Array<UserRecord> {
-    return this.ctx.storage.sql
-      .exec<UserSqlRow>("SELECT * FROM users ORDER BY created_at ASC")
-      .toArray()
-      .map(toUserRecord);
+    return this.#members.list();
   }
 
   upsertUser(input: UpsertUserInput): UserRecord {
-    const owner = normalizeOwnerId(input.owner);
-    const existing = this.user(owner);
-    const displayName =
-      input.displayName !== undefined && input.displayName.trim() !== ""
-        ? input.displayName.trim()
-        : (existing?.displayName ?? owner);
-    const role: UserRole =
-      owner === this.env.OWNER ? "admin" : (input.role ?? existing?.role ?? "member");
-    const slackUserId =
-      input.slackUserId !== undefined
-        ? input.slackUserId.trim() || null
-        : (existing?.slackUserId ?? null);
-    const now = Date.now();
-    this.ctx.storage.sql.exec(
-      `INSERT INTO users (owner, display_name, slack_user_id, role, created_at, disabled_at)
-       VALUES (?, ?, ?, ?, ?, NULL)
-       ON CONFLICT (owner) DO UPDATE SET
-         display_name = excluded.display_name,
-         slack_user_id = excluded.slack_user_id,
-         role = excluded.role,
-         disabled_at = NULL`,
-      owner,
-      displayName,
-      slackUserId,
-      role,
-      existing?.createdAt ?? now,
-    );
-    const saved = this.user(owner);
-    if (saved === undefined) {
-      throw new Error(`Failed to persist user ${owner}`);
-    }
-    return saved;
+    return this.#members.upsert(input);
   }
 
   disableUser(owner: string): UserRecord {
-    if (owner === this.env.OWNER) {
-      throw new Error("Cannot disable the primary deployment owner");
-    }
-    const existing = this.user(owner);
-    if (existing === undefined) {
-      throw new Error(`Unknown user ${owner}`);
-    }
     const now = Date.now();
-    this.ctx.storage.sql.exec("UPDATE users SET disabled_at = ? WHERE owner = ?", now, owner);
+    const disabled = this.#members.disable(owner, now);
     this.ctx.storage.sql.exec(
       "UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE owner = ?",
       now,
       owner,
     );
-    const updated = this.user(owner);
-    if (updated === undefined) {
-      throw new Error(`Unknown user ${owner}`);
-    }
-    return updated;
+    return disabled;
+  }
+
+  /** How a new agent is shared when nobody says. */
+  defaultSharing(): Sharing {
+    // agent-default (not a user rule): 2026-12-26 — nothing is shared until an admin chooses so.
+    return parseSharing(this.ctx.storage.kv.get("defaultSharing")) ?? "private";
+  }
+
+  setDefaultSharing(sharing: Sharing): void {
+    this.ctx.storage.kv.put("defaultSharing", sharing);
+  }
+
+  addSharer(owner: string): void {
+    this.#members.addSharer(owner);
+  }
+
+  sharers(except: string): Array<string> {
+    return this.#members.sharers(except);
   }
 
   async createToken(owner: string, label: string): Promise<CreatedTokenResult> {
@@ -371,15 +326,6 @@ export class Directory extends DurableObject<Env> {
   }
 }
 
-type UserSqlRow = {
-  owner: string;
-  display_name: string;
-  slack_user_id: string | null;
-  role: string;
-  created_at: number;
-  disabled_at: number | null;
-};
-
 type TokenSqlRow = {
   id: string;
   owner: string;
@@ -388,22 +334,6 @@ type TokenSqlRow = {
   revoked_at: number | null;
   last_used_at: number | null;
 };
-
-function toUserRecord(row: UserSqlRow): UserRecord {
-  const record: UserRecord = {
-    owner: row.owner,
-    displayName: row.display_name,
-    role: row.role === "admin" ? "admin" : "member",
-    createdAt: row.created_at,
-  };
-  if (row.slack_user_id !== null) {
-    record.slackUserId = row.slack_user_id;
-  }
-  if (row.disabled_at !== null) {
-    record.disabledAt = row.disabled_at;
-  }
-  return record;
-}
 
 function toTokenRecord(row: TokenSqlRow): TokenRecord {
   const record: TokenRecord = {

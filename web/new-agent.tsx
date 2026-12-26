@@ -74,6 +74,14 @@ export function NewAgent({
           It gets its own Linux machine and keeps working after you close this page.
         </p>
         <SecretNames key={repo} repo={repo} />
+        {models?.models.length === 0 && (
+          <p>
+            You aren’t signed in to a model provider yet.{" "}
+            <button type="button" className="link" onClick={() => go("/settings")}>
+              Sign in to one in Settings.
+            </button>
+          </p>
+        )}
       </div>
       <MessageBox
         draft="new"

@@ -1,9 +1,10 @@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import type { ModelThinkingLevel, Provider } from "@earendil-works/pi-ai";
+import type { Api, ModelThinkingLevel, Provider } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
-import type { ModelOption } from "./protocol";
+import type { CredentialSummary, ModelOption } from "./protocol";
 
 export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
 export const DEFAULT_THINKING = "medium";
@@ -18,8 +19,45 @@ const LEVELS: ReadonlyArray<ModelThinkingLevel> = [
   "max",
 ];
 
+/**
+ * `provider`, asking over server-sent events. Its other transport is a WebSocket opened with request headers, which a
+ * Worker's `WebSocket` does not take.
+ */
+function overEvents<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
+  return {
+    ...provider,
+    streamSimple: (model, context, options) =>
+      provider.streamSimple(model, context, { ...options, transport: "sse" }),
+  };
+}
+
 export function modelProviders(): Array<Provider> {
-  return [anthropicProvider(), openrouterProvider(), opencodeGoProvider()];
+  return [
+    anthropicProvider(),
+    overEvents(openaiCodexProvider()),
+    openrouterProvider(),
+    opencodeGoProvider(),
+  ];
+}
+
+/** A provider a person can sign in to, and how (`GET /logins`). */
+export type SignIn = {
+  provider: string;
+  name: string;
+  /** The subscription its sign-in uses, when it has one. */
+  subscription?: string;
+  takesKey: boolean;
+};
+
+export type SignInRow = SignIn & { signedIn?: CredentialSummary };
+
+export function signIns(): Array<SignIn> {
+  return modelProviders().map(({ id, name, auth }) => ({
+    provider: id,
+    name,
+    ...(auth.oauth?.isSubscription === true && { subscription: auth.oauth.name }),
+    takesKey: auth.apiKey?.login !== undefined,
+  }));
 }
 
 /** The models of the providers in `signedIn`. */

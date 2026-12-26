@@ -42,6 +42,7 @@ export function MessageBox({
   sendsAtOnce = false,
   files: listFiles,
   commands = NO_COMMANDS,
+  uploadTo,
 }: {
   draft: string;
   placeholder: string;
@@ -57,6 +58,8 @@ export function MessageBox({
   files?: () => Promise<Array<string>>;
   /** What `/` offers at the start of a message. */
   commands?: ReadonlyArray<Command>;
+  /** Another member's agent, whose owner keeps what is attached. */
+  uploadTo?: string | undefined;
 }) {
   const [message, setMessage] = useState<Message>(() => storedDraft(draft));
   const { pending, problem, run } = useAction();
@@ -88,7 +91,7 @@ export function MessageBox({
     const way = new AbortController();
     ways.current.set(chip.id, way);
     try {
-      const kept = await upload(file, way.signal);
+      const kept = await upload(file, way.signal, uploadTo);
       setMessage((now) =>
         now.map((part) =>
           typeof part !== "string" && part.kind === "file" && part.id === chip.id
