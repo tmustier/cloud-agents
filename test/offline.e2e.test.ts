@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { startOffline } from "../offline/start.ts";
 import type { OfflineWorker } from "../offline/start.ts";
 import { isJsonObject } from "../src/parse.ts";
+import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { openInChrome } from "./chrome.ts";
@@ -61,6 +62,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
 
   beforeAll(async () => {
+    vi.stubEnv("CLOUD_AGENTS_OWNER", "offline");
     worker = await startOffline({ port: await freePort(), state });
   });
 
@@ -112,6 +114,52 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(allowed, "assistant", "It returned: Sent email 1 to yes@example.com");
     await says(refused, "assistant", "not today");
     expect(await rows("/approvals")).toEqual([]);
+  });
+
+  it("lets a key alone, as older clients send it, decide only the one call that ever had it", async () => {
+    const secret = "offline-slack";
+    await worker.api("PUT", "/credentials/slack-signing-secret", { type: "api_key", key: secret });
+    const { json: me } = await worker.api("GET", "/whoami");
+    const owner = isJsonObject(me) ? String(me["owner"]) : "";
+    await worker.api("POST", "/users", { owner, slackUserId: "U0FFL1NE" });
+    const press = async (key: unknown, action = "approval_allow") => {
+      const payload = JSON.stringify({
+        type: "block_actions",
+        user: { id: "U0FFL1NE" },
+        actions: [{ action_id: action, value: key }],
+      });
+      const body = `payload=${encodeURIComponent(payload)}`;
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const { status } = await fetch(`${worker.url}/slack/interactions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "x-slack-request-timestamp": timestamp,
+          "x-slack-signature": await signSlackRequest(secret, timestamp, body),
+        },
+        body,
+      });
+      return status;
+    };
+
+    const alone = await start(mail("alone@example.com"));
+    expect(await press(await approval(alone))).toBe(200);
+    await says(alone, "assistant", "to alone@example.com");
+
+    const over = await start(mail("twice@example.com"));
+    const key = String(await approval(over));
+    expect(await press(key, "approval_refuse")).toBe(200);
+    await says(over, "assistant", "Refused from Slack");
+    const waits = await start(mail("twice@example.com"));
+    expect(await approval(waits)).toBe(key);
+    expect(await press(key)).toBe(409);
+    await expect(worker.api("POST", `/approvals/${key}`, { allow: true })).rejects.toThrow(
+      "more than once",
+    );
+    expect(await rows("/approvals")).toMatchObject([{ agentId: waits, key }]);
+
+    await worker.api("POST", `/approvals/${key.slice(0, 12)}`, { allow: true });
+    await says(waits, "assistant", "to twice@example.com");
   });
 
   it("wakes an agent when its schedule is due", { timeout: 150_000 }, async () => {
