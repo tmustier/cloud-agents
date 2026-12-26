@@ -295,11 +295,12 @@ type Attention = Pick<AgentRecord, "status" | "pendingApprovals"> & {
   seenThrough?: number;
   owed: boolean;
   needsAnswer: boolean;
+  archived: boolean;
 };
 
 /**
  * Whether an agent said something its owner hasn't seen, and whether it waits for them. A question or a failure waits
- * until the agent runs again, seen or not.
+ * until the agent runs again, seen or not, or until it is archived.
  */
 export function attentionOf({
   status,
@@ -308,6 +309,7 @@ export function attentionOf({
   seenThrough,
   owed,
   needsAnswer,
+  archived,
 }: Attention): Pick<AgentRecord, "unread" | "needsYou"> {
   if (pendingApprovals > 0) {
     return { needsYou: "approval" };
@@ -320,7 +322,7 @@ export function attentionOf({
   const needsYou = status === "failed" ? "failure" : needsAnswer ? "question" : undefined;
   return {
     ...(unread && { unread }),
-    ...(waits && status !== "stopped" && needsYou !== undefined && { needsYou }),
+    ...(waits && !archived && status !== "stopped" && needsYou !== undefined && { needsYou }),
   };
 }
 

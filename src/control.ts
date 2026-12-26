@@ -2417,6 +2417,7 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
       pendingApprovals: row.pending_approvals ?? 0,
       needsAnswer: row.needs_answer === 1,
       owed: row.owed === 1,
+      archived: row.archived_at !== null,
       ...(row.said_through !== null && { saidThrough: row.said_through }),
       ...(row.seen_through !== null && { seenThrough: row.seen_through }),
     }),

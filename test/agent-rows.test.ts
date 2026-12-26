@@ -58,6 +58,7 @@ const attention = () => {
     status: "idle",
     pendingApprovals: 0,
     owed: true,
+    archived: false,
     needsAnswer: asks === 1,
     saidThrough: Number(saidThrough),
     seenThrough: Number(seenThrough),

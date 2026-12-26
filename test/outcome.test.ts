@@ -226,7 +226,13 @@ describe("telling the owner", () => {
 });
 
 describe("what waits for the owner", () => {
-  const idle = { status: "idle", pendingApprovals: 0, needsAnswer: false, owed: true } as const;
+  const idle = {
+    status: "idle",
+    pendingApprovals: 0,
+    needsAnswer: false,
+    owed: true,
+    archived: false,
+  } as const;
 
   it("is unread until they look, and again after a later run", () => {
     expect(attentionOf(idle)).toEqual({});
@@ -262,6 +268,13 @@ describe("what waits for the owner", () => {
       needsYou: "question",
     });
     expect(attentionOf({ ...asks, status: "stopped" })).toEqual({});
+  });
+
+  it("puts away the question and the failure of an archived agent", () => {
+    const asks = { ...idle, needsAnswer: true, saidThrough: 5, seenThrough: 5, archived: true };
+    expect(attentionOf(asks)).toEqual({});
+    expect(attentionOf({ ...asks, status: "failed" })).toEqual({});
+    expect(attentionOf({ ...asks, seenThrough: 0 })).toEqual({ unread: true });
   });
 
   it("leaves a running agent alone", () => {
