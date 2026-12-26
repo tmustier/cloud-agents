@@ -60,6 +60,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return Array.isArray(json) ? json.filter(isJsonObject) : [];
   };
   const listed = async () => (await rows("/agents")).map(({ id }) => id);
+  const sql = async (query: string) => (await worker.api("POST", "/sessions/sql", { query })).json;
   const start = async (task: string, of: JsonObject = {}): Promise<string> => {
     const { json } = await worker.api("POST", "/agents", { task, ...of });
     if (!isJsonObject(json) || typeof json["id"] !== "string") {
@@ -70,7 +71,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
   const says = (id: string, role: string, text: string) =>
     vi.waitFor(async () => {
       const lines = await rows(`/agents/${id}/transcript`);
-      expect(lines).toContainEqual({ role, text: expect.stringContaining(text) });
+      expect(lines).toContainEqual({
+        role,
+        text: expect.stringContaining(text),
+        at: expect.any(Number),
+      });
     }, WAIT);
   const approval = (agentId: string) =>
     vi.waitUntil(
@@ -267,6 +272,30 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await listed()).toContain(id);
   });
 
+  it("queries every transcript as a database, archived ones too, and changes nothing", async () => {
+    const id = await start('/sessions_sql {"query":"SELECT COUNT(*) AS n FROM turns"}');
+    await says(id, "tool result", "n\n");
+    await vi.waitFor(() => worker.api("POST", `/agents/${id}/archive`), WAIT);
+    const mine = `SELECT role, source, at > 0 AS timed FROM messages WHERE agent_id = '${id}' ORDER BY entry, seq`;
+    expect(await sql(mine)).toMatchObject({
+      columns: ["role", "source", "timed"],
+      rows: expect.arrayContaining([
+        ["user", "user", 1],
+        ["assistant", null, 1],
+        ["tool_result", null, 1],
+      ]),
+      notCopied: [],
+    });
+    expect(await sql(`DELETE FROM messages WHERE agent_id = '${id}'`)).toMatchObject({ rows: [] });
+    expect(await sql(mine)).toMatchObject({ rows: expect.arrayContaining([["user", "user", 1]]) });
+    expect(
+      await sql(`SELECT archived_at > 0 AS archived FROM agents WHERE agent_id = '${id}'`),
+    ).toMatchObject({
+      rows: [[1]],
+    });
+    await expect(sql("SELECT nonsense FROM nowhere")).rejects.toThrow("no such table");
+  });
+
   it("archives agents for their owner, and ends what would wake them", async () => {
     const done = await start(
       '/schedule {"action":"add","in_minutes":600,"message":"Later"}\n/agent_start {"task":"Say cheese","wait":true}',
@@ -392,6 +421,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await bob("GET", `/agents/${id}/transcript`)).json).toContainEqual({
       role: "user",
       text: "Count the sign-ups",
+      at: expect.any(Number),
     });
     expect((await bob("GET", `/agents/${id}/entries?through=99`)).status).toBe(200);
     for (const action of ["messages", "abort", "sharing", "name", "archive", "stop", "seen"]) {

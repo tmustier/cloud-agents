@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vite-plus/test";
+import type { AgentRecord } from "../src/protocol.ts";
+import { asTable, parseQueryResult } from "../src/session-query.ts";
+import { rowsOf, SessionStore } from "../src/sessions.ts";
+import { nodeSql } from "./node-sql.ts";
+
+const usage = (cost: number) => ({
+  input: 100,
+  output: 20,
+  cacheRead: 50,
+  cacheWrite: 0,
+  totalTokens: 170,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+});
+
+const said = (id: number, at: number, text: string, source = "user") => ({
+  id,
+  kind: "cloud.message",
+  data: { source, author: "ada" },
+  model: [{ role: "user" as const, content: text, timestamp: at }],
+});
+
+const answer = (id: number, at: number, text: string, call?: string) => ({
+  id,
+  kind: "pi.assistant",
+  model: [
+    {
+      role: "assistant" as const,
+      content: [
+        { type: "text" as const, text },
+        ...(call === undefined
+          ? []
+          : [{ type: "toolCall" as const, id: call, name: "bash", arguments: { command: "ls" } }]),
+      ],
+      api: "anthropic-messages" as const,
+      provider: "anthropic",
+      model: "claude",
+      usage: usage(0.5),
+      stopReason: call === undefined ? ("stop" as const) : ("toolUse" as const),
+      timestamp: at,
+      durationMs: 1500,
+    },
+  ],
+});
+
+const result = (id: number, at: number, call: string) => ({
+  id,
+  kind: "pi.tool",
+  model: [
+    {
+      role: "toolResult" as const,
+      toolCallId: call,
+      toolName: "bash",
+      content: [{ type: "text" as const, text: "a b" }],
+      isError: false,
+      timestamp: at,
+      durationMs: 300,
+    },
+  ],
+});
+
+const agent = (
+  id: string,
+  updatedAt: number,
+  status: AgentRecord["status"] = "idle",
+): AgentRecord => ({
+  id,
+  owner: "ada",
+  requester: "ada",
+  name: `Agent ${id}`,
+  task: "Count files",
+  model: "anthropic/claude",
+  createdAt: 0,
+  status,
+  sandbox: true,
+  pendingApprovals: 0,
+  usageInput: 0,
+  usageOutput: 0,
+  usageCost: 1.5,
+  updatedAt,
+});
+
+describe("the sessions database", () => {
+  it("has a row for each message, with when it happened, its model, tokens, cost and how long it took", () => {
+    const { messages, toolCalls } = rowsOf([
+      said(1, 1000, "Count the files"),
+      answer(2, 2000, "Counting", "c1"),
+      result(3, 4000, "c1"),
+    ]);
+    expect(messages.map(({ role, at, text, source }) => ({ role, at, text, source }))).toEqual([
+      { role: "user", at: 1000, text: "Count the files", source: "user" },
+      { role: "assistant", at: 2000, text: "Counting", source: null },
+      { role: "tool_result", at: 4000, text: "a b", source: null },
+    ]);
+    expect(messages[1]).toMatchObject({
+      model: "anthropic/claude",
+      cost: 0.5,
+      durationMs: 1500,
+      inputTokens: 100,
+    });
+    expect(messages[2]).toMatchObject({
+      toolCallId: "c1",
+      toolName: "bash",
+      isError: 0,
+      durationMs: 300,
+    });
+    expect(toolCalls).toEqual([
+      { entry: 2, callId: "c1", name: "bash", arguments: '{"command":"ls"}', at: 2000 },
+    ]);
+  });
+
+  it("copies each entry once, and says which agents may have more", () => {
+    const sql = nodeSql();
+    const store = new SessionStore(sql);
+    const agents = [agent("a", 5000), agent("b", 5000, "running")];
+    store.setAgents(agents);
+    expect(store.behind(agents)).toEqual([
+      { id: "a", through: -1 },
+      { id: "b", through: -1 },
+    ]);
+    const page = { ...rowsOf([said(1, 1000, "Count"), answer(2, 2000, "Done")]), through: 2 };
+    store.add("a", page, 6000);
+    store.add("a", page, 6000);
+    store.add("b", { messages: [], toolCalls: [], through: -1 }, 6000);
+    expect(sql.exec("SELECT COUNT(*) AS n FROM messages").toArray()).toEqual([{ n: 2 }]);
+    expect(store.behind(agents)).toEqual([{ id: "b", through: -1 }]);
+    expect(store.behind([agent("a", 7000)])).toEqual([{ id: "a", through: 2 }]);
+  });
+
+  it("makes a turn of each message an agent got, until the next", () => {
+    const sql = nodeSql();
+    const store = new SessionStore(sql);
+    store.add(
+      "a",
+      {
+        ...rowsOf([
+          said(1, 1000, "Count"),
+          answer(2, 2000, "Counting", "c1"),
+          result(3, 4000, "c1"),
+          answer(4, 9000, "12 files"),
+          said(5, 60_000, "news", "webhook"),
+          answer(6, 61_000, "Noted"),
+        ]),
+        through: 6,
+      },
+      70_000,
+    );
+    expect(
+      sql
+        .exec(
+          "SELECT first_entry, source, seconds, model_calls, tool_results, cost FROM turns ORDER BY first_entry",
+        )
+        .toArray(),
+    ).toEqual([
+      { first_entry: 1, source: "user", seconds: 8, model_calls: 2, tool_results: 1, cost: 1 },
+      { first_entry: 5, source: "webhook", seconds: 1, model_calls: 1, tool_results: 0, cost: 0.5 },
+    ]);
+  });
+
+  it("prints a result as a table and reads one back from JSON", () => {
+    const table = parseQueryResult(
+      JSON.parse(
+        String.raw`{"columns":["a","b"],"rows":[[1,"x\ty\nz"],[null,"long text"]],"truncated":true}`,
+      ),
+    );
+    expect(asTable(table, 4)).toBe(
+      "a\tb\n1\tx y\\…\nNULL\tlong…\n(more rows; add LIMIT or narrow the query)",
+    );
+    expect(() => parseQueryResult({ columns: ["a"], rows: [[{}]] })).toThrow("not a query result");
+  });
+});

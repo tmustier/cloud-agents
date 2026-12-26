@@ -1,0 +1,60 @@
+import { isJsonObject } from "./parse.ts";
+
+// agent-default (not a user rule): 2026-12-26 — rows one query answers with.
+export const MAX_ROWS = 1000;
+
+/** What a query answered: its columns, and its rows up to the limit. */
+export type QueryResult = {
+  columns: Array<string>;
+  rows: Array<Array<string | number | null>>;
+  truncated: boolean;
+};
+
+function cellOf(cell: unknown): string | number | null {
+  if (cell === null || typeof cell === "string" || typeof cell === "number") {
+    return cell;
+  }
+  throw new Error("The answer is not a query result");
+}
+
+/** A `QueryResult` read back from JSON, or an error saying what is wrong with it. */
+export function parseQueryResult(value: unknown): QueryResult {
+  const columns = isJsonObject(value) ? value["columns"] : undefined;
+  const rows = isJsonObject(value) ? value["rows"] : undefined;
+  if (!isJsonObject(value) || !Array.isArray(columns) || !Array.isArray(rows)) {
+    throw new Error("The answer is not a query result");
+  }
+  return {
+    columns: columns.map(String),
+    rows: rows.map((row) => {
+      if (!Array.isArray(row)) {
+        throw new Error("The answer is not a query result");
+      }
+      return row.map(cellOf);
+    }),
+    truncated: value["truncated"] === true,
+  };
+}
+
+/** `rows` as tab-separated lines under a header, each cell on one line and cut to `maxCell` characters. */
+export function asTable({ columns, rows, truncated }: QueryResult, maxCell = Infinity): string {
+  const cell = (value: string | number | null) => {
+    const text =
+      value === null
+        ? "NULL"
+        : String(value)
+            .replaceAll("\t", " ")
+            .replaceAll("\n", String.raw`\n`);
+    return text.length > maxCell ? `${text.slice(0, maxCell)}…` : text;
+  };
+  const lines = [columns.join("\t"), ...rows.map((row) => row.map(cell).join("\t"))];
+  return `${lines.join("\n")}${truncated ? "\n(more rows; add LIMIT or narrow the query)" : ""}`;
+}
+
+/** How the tables read, for the tool and the CLI. */
+export const SESSIONS_SCHEMA = `Tables (times are Unix milliseconds; datetime(at / 1000, 'unixepoch') reads one):
+- agents(agent_id, name, task, model, status, parent_id, project, repo, created_at, updated_at, archived_at, cost)
+- messages(agent_id, entry, seq, kind, at, role 'user'|'assistant'|'tool_result', source, author, model, text, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, stop_reason, error, tool_call_id, tool_name, is_error, duration_ms). A user message's source says who sent it: user, agent, child_result, schedule, webhook and others. An assistant row's duration_ms is how long the model took, a tool_result's how long the tool ran.
+- tool_calls(agent_id, entry, call_id, name, arguments JSON, at); join messages on tool_call_id = call_id for the result.
+- turns (a view): one row per message an agent received, until the next one: agent_id, first_entry, next_entry, source, author, started_at, ended_at, seconds, model_calls, tool_results, cost.
+Texts longer than 100,000 characters are cut.`;

@@ -52,6 +52,10 @@ cloud-agents secrets
 - **`--host`**: `Egress` adds it to HTTPS requests to those hosts, outside the sandbox. The agent sees only a placeholder. Prefer this. A host that echoes request headers would show it to the agent.
 - **`--env`**: the value itself is in the sandbox, so the agent and everything it runs can read and send it. Only for tools that must hold the value.
 
+### Querying transcripts
+
+`cloud-agents sql "SELECT …"` runs read-only SQLite SQL over a copy of all your agents' transcripts, archived ones included. It covers when each message came, the model, tokens, cost, tool calls and how long they took, and a `turns` view. `cloud-agents sql` alone prints the tables. Agents have the same as `sessions_sql`, and `POST /sessions/sql` takes `{"query": "…"}`. Each owner's copy is a `Sessions` Durable Object (`src/sessions.ts`). A query first copies whatever agents said since the last one, so the first query wakes every agent once and can take a while.
+
 ### Connectors
 
 `cloud-agents connectors`, `connect <id>`, `disconnect <id>`, or Settings → Connections. Linear, Notion, Granola, Monaco and Superhuman are built in, with rules in `src/connector-policy.ts`. You can add any MCP server (`cloud-agents connectors add`). Whether one of its tools only reads is what that server says, so add only servers you trust.
