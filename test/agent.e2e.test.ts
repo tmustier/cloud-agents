@@ -314,7 +314,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
 
   let interrupted: { command: string; script: string } | undefined;
 
-  // Cloudflare lets busy objects run the old version for up to five minutes after a deploy.
+  // A busy object may keep the old version for up to an hour after a deploy (`code_update_strategy`), or restart sooner.
   async function interruptWork() {
     const [command, script] = await Promise.all([
       startNamed(
@@ -437,9 +437,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
       { timeout: 720_000, interval: 5000 },
     );
     expect(results.entries.filter((entry) => entry["role"] === "tool error")).toEqual([]);
-    const followed = /^followed for +(\d+) seconds$/m.exec(results.texts.join("\n"))?.[1];
-    // Shorter than the command itself, so the agent did restart and follow it again.
-    expect(Number(followed)).toBeLessThan(400);
+    // Whether the agent kept its old version or restarted and followed the command again, it saw it to the end.
+    expect(results.texts.join("\n")).toMatch(/^followed for +\d+ seconds$/m);
   });
 
   it("serves the built page and its script behind the page login", smoke, async () => {
