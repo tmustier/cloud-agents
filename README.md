@@ -136,6 +136,36 @@ cloud-agents start --allow-domain github.com --allow-domain api.github.com --wai
 cloud-agents egress                               # inspect allowed/blocked sandbox egress
 ```
 
+### A sandbox browsing from home
+
+`--share-network` is an opt-in on the existing paired runner. Unlike `--target runner:mac`, this keeps commands and Chrome in Linux. The runner can see the routed HTTP requests, including site cookies. Only share a computer you trust.
+
+```sh
+cloud-agents runner start mac --share-network
+cloud-agents start --network on "Look up train times"
+cloud-agents network <agent>          # current setting and available sharing runners
+cloud-agents network <agent> mac      # require this runner; fail if unavailable
+cloud-agents network <agent> off
+```
+
+Routing starts off. `on` uses an available sharing runner, otherwise the cloud. `GET /agents/:id/network` reads it; `PUT` takes `{"route":"on"}` with `on`, `off` or a runner ID. The agent can change it with `network_route`, so this is not an owner-enforced firewall. The sandbox allowlist still applies. The runner checks DNS, connects only to a checked public IP and returns redirects to the sandbox for a fresh check. HTTP(S) bodies stream in both directions. WebSocket upgrades and requests with platform-injected credentials go directly in best-effort mode and fail in required mode. This isn't a VPN for other protocols or sandbox loopback. See the [manual check](docs/overnight/homenet/README.md).
+
+### Saved Chrome sign-ins
+
+```sh
+cloud-agents profiles create Travel
+cloud-agents profiles
+cloud-agents start --profile Travel "Open the site and let me sign in on Desktop"
+cloud-agents stop-sandbox <agent>    # close Chrome and save before another sandbox uses it
+cloud-agents profile <agent> Travel  # choose for an existing stopped sandbox
+cloud-agents profile <agent> --none
+cloud-agents profiles delete Travel
+```
+
+Only the owner chooses a profile. **Anything running in that sandbox can use those accounts.** Names use 3–32 letters, digits or hyphens and match without regard to case. Profiles save cookies (excluding Cloudflare Access sign-in), saved logins, local storage and IndexedDB, not open tabs. R2 encrypts them at rest, separately from workspace backups. With a profile selected the sandbox uses the workspace archive instead of a whole-machine snapshot, so installations outside the workspace don't survive a restart.
+
+A sandbox loads the profile on startup, before Chrome can open. Saves run every two minutes while active, at `checkpoint-sandbox` and on explicit stop. Chrome can buffer writes and abrupt termination may lose recent changes. No live synchronization: last save wins. Deleting a profile erases its saved data and prevents further saves, but cannot revoke sessions already loaded in running sandboxes. Stop those first. The token API exposes `GET`/`POST /profiles` (`{"name":"Travel"}`), `DELETE /profiles/Travel`, `GET`/`PUT /agents/:id/profile` (`{"profile":"Travel"}` or `{"profile":null}` for no profile), and `profile` and `network` on `POST /agents`.
+
 ## Scheduled jobs
 
 A job runs a command on a schedule in a container of its own (`src/job.ts`, image in `container-jobs/`). No agent is involved, though a script may call a model through Pi, which the image has. Use one for work that is a script, and an agent for work that needs judgement.
