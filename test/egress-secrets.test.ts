@@ -58,7 +58,6 @@ async function send(
       owner: "ada",
       agentId: `agent-${agents++}`,
       target: "sandbox",
-      routingOff: true,
       ...props,
     },
     waitUntil: () => {},
@@ -88,6 +87,15 @@ afterEach(() => {
 });
 
 describe("a sandbox's requests", () => {
+  it("skips forwarding lookups on legacy interception bindings and explicit off bindings", async () => {
+    control.forwarding.mockClear();
+    for (const props of [{}, { routingOff: true }]) {
+      const { request } = await send("https://example.org/", {}, props);
+      expect(request?.url).toBe("https://example.org/");
+    }
+    expect(control.forwarding).not.toHaveBeenCalled();
+  });
+
   it("get a proxy secret in place of what the tool sent, and the log names it", async () => {
     const { request } = await send("https://api.pay.example/v1/charges", {
       authorization: "Bearer added-by-egress",

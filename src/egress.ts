@@ -85,7 +85,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   }
 
   async #forwarding(agentId: string): Promise<{ route: NetworkRoute; runners: Array<string> }> {
-    if (this.ctx.props.routingOff) {
+    if (this.ctx.props.routingOff !== false) {
       return { route: "off", runners: [] };
     }
     return exports.Control.getByName(

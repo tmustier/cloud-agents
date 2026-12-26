@@ -112,6 +112,7 @@ const MAX_EGRESS_LOG_ROWS = 2000;
 export type SpawnAgentResult = {
   record: AgentRecord;
   created: boolean;
+  usesSandboxSettings: boolean;
 };
 
 /**
@@ -959,7 +960,7 @@ export class Control extends DurableObject<Env> {
         )
         .toArray()[0];
       if (existing !== undefined) {
-        return { record: toAgentRecord(existing), created: false };
+        return this.#registration(toAgentRecord(existing), false);
       }
     }
     const now = Date.now();
@@ -1032,7 +1033,14 @@ export class Control extends DurableObject<Env> {
         record.repo ?? null,
       );
     });
-    return { record, created: true };
+    return this.#registration(record, true);
+  }
+
+  #registration(record: AgentRecord, created: boolean): SpawnAgentResult {
+    const usesSandboxSettings =
+      this.#networkRoute(record.id) !== "off" ||
+      this.ctx.storage.kv.get(`selectedProfile:${record.id}`) !== undefined;
+    return { record, created, usesSandboxSettings };
   }
 
   reportAgentState(owner: string, id: string, report: AgentFleetReport): void {

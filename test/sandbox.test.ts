@@ -168,6 +168,7 @@ function setUp({
     },
     id: "id",
     agentId: "agent",
+    usesSettings: () => withProfile || route !== "off",
     loadSettings: async () => {
       if (state.unavailableSettings) {
         throw new Error("Cannot read settings");
@@ -235,6 +236,14 @@ describe("workspace backups", () => {
     expect(state.profileSaves).toBe(3);
     expect(state.snapshots).toBe(0);
     expect(sandbox.canChooseProfile).toBe(true);
+  });
+
+  it("starts without consulting Control for settings a sandbox never selected", async () => {
+    const { sandbox, state } = setUp();
+    state.unavailableSettings = true;
+    await sandbox.ready();
+    expect(state.running).toBe(true);
+    expect(state.routingOff).toEqual([true]);
   });
 
   it("does not start without registered settings and applies both on retry", async () => {

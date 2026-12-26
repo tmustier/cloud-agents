@@ -563,8 +563,11 @@ async function answerApi(
             return json({ error: "task is required" }, 400);
           }
           // A Pi session gives it its first message, which also names it.
-          const { record, created } = await control.spawnAgent({ ...spawnInput, status: "idle" });
-          await exports.Agent.getByName(record.id).startIdle(record, project);
+          const { record, created, usesSandboxSettings } = await control.spawnAgent({
+            ...spawnInput,
+            status: "idle",
+          });
+          await exports.Agent.getByName(record.id).startIdle(record, project, usesSandboxSettings);
           return json(record, created ? 201 : 200);
         }
         const files = await filesOf(body, control, owner);
@@ -585,7 +588,8 @@ async function answerApi(
           }
           first.thinking = thinking;
         }
-        const { record, created } = await control.spawnAgent(spawnInput);
+        const { record, created, usesSandboxSettings } = await control.spawnAgent(spawnInput);
+        first.usesSandboxSettings = usesSandboxSettings;
         const { operationId } = await exports.Agent.getByName(record.id).start(
           record,
           undefined,

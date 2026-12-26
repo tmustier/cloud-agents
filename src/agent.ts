@@ -340,6 +340,7 @@ export class Agent extends DurableObject<Env> {
       id: ctx.id.toString(),
       agentId: objectName(ctx) ?? ctx.id.toString(),
       loadOwner: () => this.#owner(),
+      usesSettings: () => ctx.storage.kv.get<boolean>("usesSandboxSettings") === true,
       loadSettings: async () => {
         const record = ctx.storage.kv.get<AgentRecord>("record");
         if (!record) {
@@ -672,6 +673,7 @@ export class Agent extends DurableObject<Env> {
 
   async setNetwork(route: NetworkRoute): Promise<{ route: NetworkRoute; runners: Array<string> }> {
     if (route !== "off") {
+      this.ctx.storage.kv.put("usesSandboxSettings", true);
       await this.sandbox.enableRouting();
     }
     const owner = await this.#owner();
@@ -1608,6 +1610,9 @@ export class Agent extends DurableObject<Env> {
     const existing = await this.ctx.storage.get<AgentRecord>("record");
     const activeRecord = existing ?? record;
     if (existing === undefined) {
+      if (first.usesSandboxSettings) {
+        this.ctx.storage.kv.put("usesSandboxSettings", true);
+      }
       await this.ctx.storage.put("record", record);
       this.#takeProject(first.project);
     }
@@ -1652,10 +1657,17 @@ export class Agent extends DurableObject<Env> {
   }
 
   /** Makes a new agent that waits for a Pi session to give it its task. */
-  async startIdle(record: AgentRecord, project: Project): Promise<void> {
+  async startIdle(
+    record: AgentRecord,
+    project: Project,
+    usesSandboxSettings: boolean,
+  ): Promise<void> {
     await this.#takeInstructions(record.owner, "sandbox");
     const { kv } = this.ctx.storage;
     if (!kv.get("record")) {
+      if (usesSandboxSettings) {
+        kv.put("usesSandboxSettings", true);
+      }
       kv.put("folder", `${PI_AGENTS}/${record.id}`);
       kv.put("piSession", true);
       kv.put("record", record);
@@ -2152,6 +2164,9 @@ export class Agent extends DurableObject<Env> {
       const record = this.ctx.storage.kv.get<AgentRecord>("record");
       if (!record || !this.sandbox.canChooseProfile) {
         return false;
+      }
+      if (profile) {
+        this.ctx.storage.kv.put("usesSandboxSettings", true);
       }
       await this.#controlFor(record.owner).selectProfile(record.id, profile);
       return true;

@@ -83,6 +83,7 @@ export type AgentSettings = { model?: string; thinking?: ModelThinkingLevel };
 
 /** What the first message of a new agent brings besides its task. */
 export type FirstMessage = {
+  usesSandboxSettings?: boolean;
   files?: Array<FileRef>;
   thinking?: ModelThinkingLevel;
   /** Where the agent starts. */

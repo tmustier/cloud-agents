@@ -234,6 +234,7 @@ export class Sandbox {
   readonly #profile: SandboxProfile;
   readonly #id: string;
   readonly #agentId: string;
+  readonly #usesSettings: () => boolean;
   readonly #loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
   readonly #loadOwner: () => Promise<string>;
   readonly #egress: EgressBinding;
@@ -280,6 +281,7 @@ export class Sandbox {
     profile: ProfileAccess;
     id: string;
     agentId: string;
+    usesSettings: () => boolean;
     loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
     loadOwner: () => Promise<string>;
     egress: EgressBinding;
@@ -316,6 +318,7 @@ export class Sandbox {
     this.#files = options.files;
     this.#id = options.id;
     this.#agentId = options.agentId;
+    this.#usesSettings = options.usesSettings;
     this.#loadSettings = options.loadSettings;
     this.#loadOwner = options.loadOwner;
     this.#egress = options.egress;
@@ -911,11 +914,14 @@ export class Sandbox {
         if (this.#container.running) {
           await this.#container.destroy("its files were not restored");
         }
-        const settings = await this.#loadSettings();
+        const settings =
+          this.#usesSettings() || this.#profile.selected ? await this.#loadSettings() : undefined;
         const owner = await this.#loadOwner();
-        this.#profile.select(settings.profile);
+        if (settings) {
+          this.#profile.select(settings.profile);
+        }
         const allowedDomains = await this.#loadAllowedDomains();
-        this.#routingEnabled ||= settings.route !== "off";
+        this.#routingEnabled ||= settings !== undefined && settings.route !== "off";
         await this.#intercept(owner, allowedDomains, this.#routingEnabled);
         const enableInternet = allowedDomains === undefined;
         if (epoch !== this.#epoch) {
