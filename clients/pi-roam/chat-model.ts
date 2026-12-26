@@ -166,7 +166,7 @@ export function rowsOf(
 				rows.push({ kind: "report", key: `${entry.id}`, ...report, at: entry.at });
 				continue;
 			}
-			if (entry.source === "webhook" || entry.source === "schedule") {
+			if (entry.source === "webhook" || entry.source === "schedule" || entry.source === "watchdog") {
 				const news = newsOf(text, entry.source);
 				rows.push({ kind: "event", key: `${entry.id}`, from: entry.author ?? entry.source, ...news, at: entry.at });
 				continue;

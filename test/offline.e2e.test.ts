@@ -383,7 +383,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await bob("GET", "/workspace")).status).toBe(401);
   });
 
-  it("works on this machine through a runner", async () => {
+  it("works on this machine through a runner, where the watchdog helps an agent that is stuck", async () => {
     const cwd = mkdtempSync(join(folder, "runner-"));
     writeFileSync(join(cwd, "seed.txt"), "from the runner\n");
     const { json } = await worker.api("POST", "/runners", { id: "here", defaultCwd: cwd });
@@ -401,6 +401,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await says(id, "tool result", "from the runner");
       await says(id, "assistant", "It returned: FROM THE RUNNER");
       expect(readFileSync(join(cwd, "out.txt"), "utf8")).toBe("FROM THE RUNNER\n");
+
+      const here = { target: "runner:here", cwd };
+      const hung = await start('/bash {"command":"echo begun; sleep 600 && touch late.txt"}', here);
+      await says(hung, "tool error", "begun");
+      await says(hung, "assistant", "Stopped a tool call that had blocked you");
+      const same = '/bash {"command":"sleep 0.4; echo again"}';
+      const loops = await start(Array.from({ length: 60 }, () => same).join("\n"), here);
+      await says(loops, "assistant", "it makes the same call again and again");
     } finally {
       runner.kill();
     }

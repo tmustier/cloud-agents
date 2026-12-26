@@ -293,6 +293,13 @@ it("shows news as one line with its address, which starts a turn of its own", ()
 	);
 });
 
+it("shows a note from the watchdog as an event, not as a message", () => {
+	const text = "[source=watchdog author=Watchdog requester=watchdog]\n\nYou may be going in circles.\n\nPause.";
+	const [row] = rowsOf([{ ...said(1, "user", text), source: "watchdog", author: "Watchdog" }], IDLE);
+	assert.ok(row?.kind === "event");
+	assert.deepEqual([row.from, row.title, row.more], ["Watchdog", "You may be going in circles.", "Pause."]);
+});
+
 it("links a message to the agent that sent it", () => {
 	const text = "[source=agent author=Boss requester=b-1]\n\nhelp";
 	const [row] = rowsOf([{ ...said(1, "user", text), source: "agent", author: "Boss" }], IDLE);

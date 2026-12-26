@@ -72,6 +72,17 @@ export function judgeModelFor({
   return small === undefined ? undefined : { provider, id: small.id };
 }
 
+/** The user's choice for the watchdog. */
+const LUNA: ModelName = { provider: "openai-codex", id: "gpt-6-luna" };
+
+/** The models that may watch an agent which works with `chosen`, in order. */
+export function observersFor(
+  chosen: Pick<AssistantMessage, "provider" | "model">,
+): Array<ModelName> {
+  const own = judgeModelFor(chosen) ?? { provider: chosen.provider, id: chosen.model };
+  return own.provider === LUNA.provider && own.id === LUNA.id ? [LUNA] : [LUNA, own];
+}
+
 // agent-default (not a user rule): 2026-12-26 — a verdict takes about 100 tokens; some models think first.
 export const JUDGE_MAX_TOKENS = 1000;
 // agent-default (not a user rule): 2026-12-26 — tries after a request that failed on the way, not after a bad verdict.

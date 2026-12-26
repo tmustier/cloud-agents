@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import type {
   AssistantMessage,
+  Context as PiContext,
   CredentialStore,
   ImageContent,
   Usage,
@@ -56,6 +57,7 @@ import {
   JUDGE_MAX_TOKENS,
   JUDGE_RETRIES,
   judgeModelFor,
+  observersFor,
   Judging,
   MAX_JUDGED,
   outcomeAlert,
@@ -69,6 +71,8 @@ import { projectText, repoRefusal } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
+import { Watchdog } from "./watchdog";
+import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
 import { addedConnectorsText } from "./connector-policy";
@@ -153,6 +157,8 @@ const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
 const REPLY_RETRY_MS = 5000;
 // agent-default (not a user rule): 2026-12-26 — how long judging a run may take before the next look starts it again.
 const JUDGE_MS = 60_000;
+// agent-default (not a user rule): 2026-12-26 — how long the watchdog's model may take before the next look asks again.
+const OBSERVE_MS = 120_000;
 // agent-default (not a user rule): 2026-12-26 — a run's answer is among its last entries; tool results follow none.
 const LAST_ENTRIES = 10;
 // agent-default (not a user rule): 2026-12-26 — only the inputs of the last run matter.
@@ -322,11 +328,17 @@ export class Agent extends DurableObject<Env> {
   #ownerCache: string | undefined;
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
   readonly #judging = new Judging();
+  readonly #watchdog: Watchdog<TaskId>;
   #runnerTarget: RunnerTarget | undefined;
   #limits: ClaudeLimits | undefined;
   #networkChange = Promise.resolve();
 
-  constructor(ctx: DurableObjectState, env: Env, container = ctx.container) {
+  constructor(
+    ctx: DurableObjectState,
+    env: Env,
+    container = ctx.container,
+    watchdogTiming?: WatchdogTiming,
+  ) {
     super(ctx, env);
     if (container === undefined) {
       throw new Error("Agent Durable Object requires a bound container");
@@ -532,6 +544,7 @@ export class Agent extends DurableObject<Env> {
             ...instrumented,
             onWake: (wake: Wake) => {
               baseOnWake?.(wake);
+              this.#watchdog.watch(wake.active);
               for (const listener of this.#wakeListeners) {
                 listener(wake);
               }
@@ -549,6 +562,35 @@ export class Agent extends DurableObject<Env> {
         thinkingLevel: DEFAULT_THINKING,
       },
     });
+    this.#watchdog = new Watchdog(
+      {
+        kept: {
+          get: () => ctx.storage.kv.get("watched"),
+          put: (watched) => ctx.storage.kv.put("watched", watched),
+        },
+        work: () => this.#work(),
+        entriesFrom: (min) => this.#entriesFrom(min),
+        entriesBack: () => this.#entriesBack(),
+        task: async () => (await this.ctx.storage.get<AgentRecord>("record"))?.task ?? "",
+        ask: (context, signal) => this.#askObserver(context, signal),
+        note: (text) => this.#noteFromWatchdog(text),
+        stop: async (calls) => {
+          const pi = await this.harness.pi();
+          await Promise.all(calls.map((id) => pi.abortTask(id, BACKGROUND_CONTEXT)));
+        },
+        tellOwner: async (text) => {
+          const failed = await (await this.#control()).alertOwner(this.#selfId(), text);
+          if (failed !== undefined) {
+            throw new Error(failed);
+          }
+        },
+        onError: (error) => {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(JSON.stringify({ event: "watchdog_failed", error: formatError(error) }));
+        },
+      },
+      watchdogTiming,
+    );
     this.schedules = new Schedules({
       sql: ctx.storage.sql,
       machine: {
@@ -2276,6 +2318,28 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
+  async *#entriesFrom(min: number): AsyncGenerator<EntryRecord> {
+    for await (const entries of this.#history(min - 1)) {
+      yield* entries;
+    }
+  }
+
+  async *#entriesBack(): AsyncGenerator<EntryRecord> {
+    let max: EntryId | undefined;
+    for (;;) {
+      const { items } = await this.harness
+        .session()
+        .entries(max === undefined ? {} : { maxEntryId: max }, TIMELINE_PAGE);
+      yield* items;
+      const oldest = items.at(-1);
+      if (oldest === undefined) {
+        return;
+      }
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
+      max = (Number(oldest.id) - 1) as EntryId;
+    }
+  }
+
   /** Transcript entries after entry `after`, or all, oldest first in pages. */
   async *#history(after = -1): AsyncGenerator<ReadonlyArray<EntryRecord>> {
     let last = after;
@@ -2473,6 +2537,82 @@ export class Agent extends DurableObject<Env> {
       (tx) => recordUsage(tx, ROOT_CONVERSATION_ID, "models", `${provider}/${id}`, usage),
       BACKGROUND_CONTEXT,
     );
+  }
+
+  /** What the agent does right now, for the watchdog. */
+  async #work(): Promise<Work<TaskId> | undefined> {
+    const { pi, live } = await this.#live();
+    if (live?.run?.first === undefined) {
+      return undefined;
+    }
+    const running: Array<RunningCall<TaskId>> = [];
+    for (const { taskId, callId, name, status, output = "", droppedBytes = 0 } of live.tools ??
+      []) {
+      if (taskId === undefined || status !== "running") {
+        continue;
+      }
+      const task = await pi.getTask(taskId, BACKGROUND_CONTEXT);
+      if (task?.startedAt !== undefined) {
+        const outputSize = droppedBytes + output.length;
+        running.push({ id: taskId, callId, name, startedAt: task.startedAt, output, outputSize });
+      }
+    }
+    return { first: Number(live.run.first), running };
+  }
+
+  /** The cheapest models that may see the conversation, until one answers: GPT-6 Luna, then its own maker's small one. */
+  async #askObserver(context: PiContext, signal: AbortSignal): Promise<string> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record === undefined) {
+      throw new Error("The agent has no record");
+    }
+    const control = this.#controlFor(record.owner);
+    const { provider, modelId } = parseModel(record.model);
+    const failures: Array<string> = [];
+    for (const { provider: from, id } of observersFor({ provider, model: modelId })) {
+      const model = this.#models.getModel(from, id);
+      if (model === undefined || (await control.credential(record.owner, from)) === undefined) {
+        continue;
+      }
+      signal.throwIfAborted();
+      try {
+        const message = await this.#models.completeSimple(model, context, {
+          reasoning: "low",
+          cacheRetention: "none",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(OBSERVE_MS)]),
+        });
+        await this.#bookUsage(model, message.usage);
+        if (message.stopReason === "error" || message.stopReason === "aborted") {
+          throw new Error(message.errorMessage ?? message.stopReason);
+        }
+        return answerText(message);
+      } catch (error) {
+        failures.push(`${id}: ${formatError(error)}`);
+      }
+    }
+    throw new Error(`No model could watch: ${failures.join("; ") || "none is signed in"}`);
+  }
+
+  async #noteFromWatchdog(text: string): Promise<void> {
+    const envelope: MessageEnvelope = {
+      owner: await this.#owner(),
+      requester: "watchdog",
+      author: "Watchdog",
+      source: "watchdog",
+      text,
+    };
+    const { owner, requester, author, source } = envelope;
+    try {
+      await this.harness.submit(formatDeliveredMessage(envelope), {
+        whenBusy: "steer",
+        whenIdle: "reject",
+        entry: { kind: "cloud.message", data: { owner, requester, author, source } },
+      });
+    } catch (error) {
+      if (!isJsonObject(error) || error["name"] !== "ConversationIdle") {
+        throw error;
+      }
+    }
   }
 
   /** Decides once what an ended run came to, unless the agent is at work again by then. */
