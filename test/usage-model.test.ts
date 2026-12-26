@@ -71,10 +71,12 @@ it("adds up what the agents below one cost, once each", () => {
 });
 
 it("puts each agent with the one its owner started, and in its project or its starter's", () => {
+  const app = { id: "p-app", name: "App" };
+  const site = { id: "p-site", name: "Site" };
   const places = placesOf([
-    { id: "top", repo: "ada/app" },
+    { id: "top", project: app },
     { id: "child", parentId: "top" },
-    { id: "grandchild", parentId: "child", repo: "ada/site" },
+    { id: "grandchild", parentId: "child", project: site },
     { id: "loop", parentId: "loop" },
     { id: "alone" },
   ]);
@@ -85,9 +87,11 @@ it("puts each agent with the one its owner started, and in its project or its st
     "loop",
     "gone",
   ]);
-  expect(places.projectOf({ agentId: "child" })).toBe("ada/app");
-  expect(places.projectOf({ agentId: "grandchild" })).toBe("ada/site");
+  expect(places.projectOf({ agentId: "child" })).toBe("p-app");
+  expect(places.projectOf({ agentId: "grandchild" })).toBe("p-site");
   expect(places.projectOf({ agentId: "alone" })).toBe(NO_PROJECT);
+  expect(places.nameOf("p-site")).toBe("Site");
+  expect(places.nameOf(NO_PROJECT)).toBeUndefined();
   expect(places.projectOf({})).toBe(ACCOUNT);
 });
 

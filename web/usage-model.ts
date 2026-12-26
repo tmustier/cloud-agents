@@ -76,18 +76,21 @@ export function spendsOf(report: UsageReport): Array<Spend> {
 
 /** The key of the project of a Cloudflare cost no agent had, such as the Worker's requests. */
 export const ACCOUNT = "";
-/** The key of agents started in no repository. */
+/** The key of agents kept in no project. */
 export const NO_PROJECT = "-";
 
 type Placed = {
   readonly id: string;
   readonly parentId?: string | undefined;
-  readonly repo?: string;
+  readonly project?: { readonly id: string; readonly name: string } | undefined;
 };
 
 /** Who each agent belongs to: the agent its owner started, at the top of those that started it, and its project. */
 export function placesOf(agents: ReadonlyArray<Placed>) {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
+  const names = new Map(
+    agents.flatMap(({ project }) => (project ? [[project.id, project.name]] : [])),
+  );
   const topOf = (id: string): string => {
     const seen = new Set<string>();
     let at = id;
@@ -100,10 +103,13 @@ export function placesOf(agents: ReadonlyArray<Placed>) {
   };
   return {
     topOf,
+    /** The id of its project, or of its starter's when it is in none; `ACCOUNT` for a cost no agent had. */
     projectOf: (spend: Pick<Spend, "agentId">): string =>
       spend.agentId === undefined
         ? ACCOUNT
-        : (byId.get(spend.agentId)?.repo ?? byId.get(topOf(spend.agentId))?.repo ?? NO_PROJECT),
+        : ((byId.get(spend.agentId)?.project ?? byId.get(topOf(spend.agentId))?.project)?.id ??
+          NO_PROJECT),
+    nameOf: (project: string): string | undefined => names.get(project),
   };
 }
 
