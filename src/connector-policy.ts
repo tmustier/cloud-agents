@@ -1,5 +1,5 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { isJsonObject } from "./parse";
+import { isJsonObject, parseJsonObject } from "./parse";
 
 /**
  * Remote MCP server configuration and tool access policy.
@@ -17,9 +17,20 @@ export type Connector = {
   readonly free?: ReadonlyArray<string>;
   readonly blocked?: ReadonlyArray<string>;
   readonly client?: { readonly id: string; readonly scope: string };
+  /** The server's own tools for signing in to more accounts over one connection. Only its owner runs `add`. */
+  readonly accountTools?: { readonly list: string; readonly add: string };
 };
 
-export type ConnectResult = { state: string; authUrl?: string; error?: string };
+/** `signInUrl` opens `authUrl` in the browser even where an app claims it. */
+export type ConnectResult = {
+  state: string;
+  authUrl?: string;
+  signInUrl?: string;
+  error?: string;
+};
+
+/** An account that a connection reaches. */
+export type ConnectorAccount = { email: string; isDefault: boolean };
 
 /** A connector as `GET /connectors` lists it. */
 export type ConnectorStatusRow = {
@@ -33,7 +44,10 @@ export type ConnectorStatusRow = {
   tools: number;
   offered: number;
   approval: number;
+  /** Whether more accounts can be added to the connection. */
+  takesAccounts?: boolean;
   authUrl?: string;
+  signInUrl?: string;
 };
 
 // agent-default (not a user rule): 2026-12-09 — connectors, access levels and the free/blocked lists below.
@@ -70,9 +84,10 @@ export const CONNECTORS: ReadonlyArray<Connector> = [
     id: "superhuman",
     url: "https://mcp.mail.superhuman.com/mcp",
     description:
-      "Superhuman email and calendar as the owner: read and draft; sending needs their approval",
+      "Superhuman email and calendar as the owner, for each of their accounts: read and draft; sending needs their approval",
     auth: "oauth",
     access: "write",
+    accountTools: { list: "list_accounts", add: "add_account" },
     free: [
       "create_or_update_draft",
       "discard_draft",
@@ -101,7 +116,7 @@ export function connectorById(id: string): Connector | undefined {
 
 const ADDED_ID = /^[a-z][a-z0-9-]{1,30}$/;
 /** What follows `/connectors/` in the API besides a connector's name. */
-const API_WORDS: ReadonlySet<string> = new Set(["tools", "callback"]);
+const API_WORDS: ReadonlySet<string> = new Set(["tools", "callback", "sign-in"]);
 const AUTHS: ReadonlyArray<Connector["auth"]> = ["oauth", "bearer"];
 const ACCESSES: ReadonlyArray<Connector["access"]> = ["read", "write", "open"];
 // agent-default (not a user rule): 2026-12-26 — a server its owner added asks before it changes anything, unless they say otherwise.
@@ -267,4 +282,35 @@ export function normalizeCallResult(raw: unknown): CallResult {
     content.push({ type: "text", text: JSON.stringify(raw["structuredContent"]) });
   }
   return { isError: raw["isError"] === true, content };
+}
+
+const textOf = ({ content }: CallResult): string =>
+  content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+
+/** The accounts in the answer of a connector's `accountTools.list`. Throws what the server said when it refused. */
+export function accountsIn(result: CallResult): Array<ConnectorAccount> {
+  const text = textOf(result);
+  if (result.isError) {
+    throw new Error(text);
+  }
+  const { accounts } = parseJsonObject(text);
+  if (!Array.isArray(accounts)) {
+    throw new Error(`No accounts in: ${text}`);
+  }
+  return accounts.flatMap((account) =>
+    isJsonObject(account) && typeof account["accountEmail"] === "string"
+      ? [{ email: account["accountEmail"], isDefault: account["isPrimary"] === true }]
+      : [],
+  );
+}
+
+/** The link in the answer of a connector's `accountTools.add`. Throws what the server said when there is none. */
+export function accountLinkIn(result: CallResult): string {
+  const text = textOf(result).replaceAll(String.raw`\u0026`, "&");
+  const links = [...text.matchAll(/https:\/\/[^\s"'<>\\)\]]+/g)].map(([link]) => link);
+  const link = links.find((one) => new URL(one).pathname.includes("/link")) ?? links[0];
+  if (result.isError || link === undefined) {
+    throw new Error(text === "" ? "The server gave no link" : text);
+  }
+  return link;
 }

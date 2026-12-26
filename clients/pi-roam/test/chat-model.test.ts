@@ -351,4 +351,8 @@ it("shows a failure that repeats once, and whether the agent went on after it", 
 	assert.deepEqual(errors(tries), [{ ...row, passed: false }]);
 	assert.deepEqual(errors([...tries, asked(5)]), [{ ...row, passed: false }]);
 	assert.deepEqual(errors([...tries, answered]), [{ ...row, passed: true }]);
+	const used = (id: number, left: string) => ({ ...refused(id), error: `Rate limited. It resets in about ${left}.` });
+	assert.deepEqual(errors([asked(1), used(2, "2 hours"), used(3, "89 minutes")]), [
+		{ ...row, text: "Rate limited. It resets in about 89 minutes.", times: 2, to: 3000, passed: false },
+	]);
 });

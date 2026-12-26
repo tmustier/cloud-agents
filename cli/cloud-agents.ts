@@ -118,6 +118,8 @@ const USAGE = `cloud-agents <command>
   connect <id> [--key-cmd "<command>"]
                                 Connect a connector. OAuth ones print a sign-in link;
                                 bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
+  accounts <id> [add]           The accounts a connector reaches, such as each Gmail account in superhuman;
+                                add prints the link to sign in to one more
   disconnect <id>               Remove a connector's sign-in tokens and stored key, and one you added altogether
   start [--name N] [--model provider/model] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id. In a project it starts in the project's repository
@@ -491,6 +493,19 @@ async function main(argv: Array<string>): Promise<void> {
       console.log(`${id}: ${String(result["state"])}${errorSuffix}`);
       if (typeof result["authUrl"] === "string") {
         console.log(`Sign in: ${result["authUrl"]}`);
+      }
+      return;
+    }
+    case "accounts": {
+      const path = `/connectors/${need(rest[0])}/accounts`;
+      if (rest[1] === "add") {
+        console.log(`Sign in: ${String((await apiObject("POST", path))["authUrl"])}`);
+        return;
+      }
+      for (const account of await apiArray("GET", path)) {
+        console.log(
+          `${String(account["email"])}${account["isDefault"] === true ? "\t(default)" : ""}`,
+        );
       }
       return;
     }

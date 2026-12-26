@@ -1,7 +1,11 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentChanges } from "../src/changes.ts";
-import type { ConnectResult, ConnectorStatusRow } from "../src/connector-policy.ts";
+import type {
+  ConnectResult,
+  ConnectorAccount,
+  ConnectorStatusRow,
+} from "../src/connector-policy.ts";
 import type { LoginStep } from "../src/logins.ts";
 import type { SignInRow } from "../src/models.ts";
 import type {
@@ -306,6 +310,13 @@ export const api = {
       PROVIDER_TIMEOUT_MS,
     ),
   disconnect: (id: string) => remove(`/connectors/${id}`),
+  accounts: (id: string) => read<Array<ConnectorAccount>>(`/connectors/${id}/accounts`),
+  addAccount: (id: string) =>
+    write<Pick<ConnectResult, "authUrl" | "signInUrl">>(
+      `/connectors/${id}/accounts`,
+      {},
+      PROVIDER_TIMEOUT_MS,
+    ),
   /** Adds an MCP server of your own, or changes one you added. */
   addConnector: (
     id: string,

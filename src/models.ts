@@ -7,6 +7,7 @@ import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { planModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { ANTIGRAVITY_SIGN_IN } from "./antigravity/sign-in";
+import { providerWithLimitReasons } from "./chatgpt-limits.ts";
 import type { AgentSettings, CredentialSummary, ModelOption, Speed } from "./protocol";
 
 export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
@@ -37,7 +38,7 @@ function overEvents<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> 
 export function modelProviders(): Array<Provider> {
   return [
     anthropicProvider(),
-    overEvents(openaiCodexProvider()),
+    providerWithLimitReasons(overEvents(openaiCodexProvider())),
     openrouterProvider(),
     opencodeGoProvider(),
   ];

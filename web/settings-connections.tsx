@@ -1,5 +1,5 @@
 import { Button, ButtonLink, Input, SegmentedControl } from "@earendil-works/elanor-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { ConnectorStatusRow } from "../src/connector-policy.ts";
 import { api } from "./api.ts";
 import { useAction, useRead } from "./hooks.ts";
@@ -49,11 +49,13 @@ export function Connections() {
   const [links, setLinks] = useState<Readonly<Record<string, string>>>({});
   const [keyed, setKeyed] = useState<string>();
   const connect = async (id: string, key?: string) => {
-    const { authUrl, error } = await api.connect(id, key);
+    const { authUrl, signInUrl = authUrl, error } = await api.connect(id, key);
     if (error !== undefined) {
       throw new Error(error);
     }
-    setLinks(({ [id]: _, ...rest }) => (authUrl === undefined ? rest : { ...rest, [id]: authUrl }));
+    setLinks(({ [id]: _, ...rest }) =>
+      signInUrl === undefined ? rest : { ...rest, [id]: signInUrl },
+    );
     await refresh();
   };
   return (
@@ -64,7 +66,7 @@ export function Connections() {
       <Notice problem={problem} />
       {rows === undefined && problem === undefined && <p className="quiet">Loading…</p>}
       {rows?.map((row) => {
-        const link = isConnected(row) ? undefined : (links[row.id] ?? row.authUrl);
+        const link = isConnected(row) ? undefined : (links[row.id] ?? row.signInUrl ?? row.authUrl);
         return (
           <Item
             key={row.id}
@@ -118,6 +120,9 @@ export function Connections() {
                 <p className="quiet">Come back here afterwards.</p>
               </div>
             )}
+            {row.takesAccounts === true && isConnected(row) && (
+              <Accounts id={row.id} title={titleOf(row.id)} />
+            )}
             {keyed === row.id && (
               <ValueForm
                 label={`${titleOf(row.id)} API key`}
@@ -148,6 +153,49 @@ export function Connections() {
           </button>
         ))}
     </Part>
+  );
+}
+
+/** The accounts one connection reaches, and signing in to one more. */
+function Accounts({ id, title }: { id: string; title: string }) {
+  const { value: accounts, problem, refresh } = useRead(useCallback(() => api.accounts(id), [id]));
+  const [added, setAdded] = useState<{ link: string; beside: number }>();
+  const link = added !== undefined && accounts?.length === added.beside ? added.link : undefined;
+  return (
+    <div className="fields">
+      <Notice problem={problem} />
+      {accounts?.map(({ email, isDefault }) => (
+        <p key={email}>
+          {email}
+          {isDefault && accounts.length > 1 && <span className="quiet"> · used by default</span>}
+        </p>
+      ))}
+      {link !== undefined && (
+        <>
+          <ButtonLink href={link} target="_blank" rel="noreferrer">
+            Sign in to the other account
+          </ButtonLink>
+          <p className="quiet">
+            Pick the other address there; it must be on {title} too. Then come back here.
+          </p>
+        </>
+      )}
+      {accounts !== undefined && link === undefined && (
+        <div className="does">
+          <Act
+            label="Add another account"
+            run={async () => {
+              const { authUrl, signInUrl = authUrl } = await api.addAccount(id);
+              if (signInUrl === undefined) {
+                throw new Error(`${title} gave no link to sign in with`);
+              }
+              await refresh();
+              setAdded({ link: signInUrl, beside: accounts.length });
+            }}
+          />
+        </div>
+      )}
+    </div>
   );
 }
 

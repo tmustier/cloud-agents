@@ -56,7 +56,7 @@ describe("when a model is asked again", () => {
     retries.answered("1", LIMITED, 0, 1);
     expect(retries.policy(0).baseDelayMs).toBe(48_000);
     retries.heard({ headers: { "retry-after": "9000" } }, 0);
-    expect(refuse(1).baseDelayMs).toBe(5 * MINUTE);
+    expect(refuse(1)).toMatchObject({ enabled: true, baseDelayMs: 5 * MINUTE });
     retries.heard({ headers: {} }, 0);
     retries.answered("2", LIMITED, 0, 0);
     expect(retries.policy(0).baseDelayMs).toBe(2000);
@@ -68,6 +68,11 @@ describe("when a model is asked again", () => {
     expect(refuse(1, HOLD_OUT_MS).enabled).toBe(false);
     retries.answered("2", LIMITED, HOLD_OUT_MS, 0);
     expect(retries.policy(HOLD_OUT_MS).enabled).toBe(true);
+  });
+
+  it("tells the owner at once when the provider takes no request for longer than that", () => {
+    retries.heard({ headers: { "retry-after": String(3 * 24 * 3600) } }, 0);
+    expect(refuse(1).enabled).toBe(false);
   });
 
   it("doesn't count refusals against another failure, and forgets them after an answer", () => {

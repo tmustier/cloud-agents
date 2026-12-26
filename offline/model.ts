@@ -181,9 +181,30 @@ function events(model: string, { text, call }: Turn): ReadableStream<Uint8Array>
   return readable;
 }
 
+/** `/limit 3` has it refuse that many requests first, as ChatGPT does once a plan is used up. */
+function codexRefusalOf(input: string): Response | undefined {
+  const times = Number(/\/limit (\d+)/.exec(input)?.[1] ?? 0);
+  const before = refused.get(input) ?? 0;
+  if (before >= times) {
+    return undefined;
+  }
+  refused.set(input, before + 1);
+  const error = {
+    type: "usage_limit_reached",
+    message: "The usage limit has been reached",
+    plan_type: "pro",
+    resets_at: Math.round(Date.now() / 1000) + 3,
+  };
+  return Response.json({ error }, { status: 429 });
+}
+
 /** A Codex SSE answer that reports the tier and sequence of efforts the request actually sent. */
 export async function answerCodex(request: Request): Promise<Response> {
   const body = parseJsonObject(await request.text());
+  const refusal = codexRefusalOf(JSON.stringify(body["input"]));
+  if (refusal !== undefined) {
+    return refusal;
+  }
   const input = Array.isArray(body["input"]) ? body["input"].filter(isJsonObject) : [];
   const updates = input.filter((item) => item["type"] === "configuration_update");
   const efforts = [body, ...updates].flatMap((item) => {

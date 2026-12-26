@@ -12,6 +12,17 @@ const TOOLS: Array<JsonObject> = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: "list_accounts",
+    description: "List the accounts linked to this session",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "add_account",
+    description: "Link another account to this session",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
     name: "send_email",
     description: "Send an email",
     inputSchema: {
@@ -22,6 +33,7 @@ const TOOLS: Array<JsonObject> = [
   },
 ];
 
+const accounts: Array<JsonObject> = [{ accountEmail: "ada@example.com", isPrimary: true }];
 let sent = 0;
 
 /** Stands in for Superhuman's MCP server and its OAuth sign-in, which takes any code. */
@@ -88,11 +100,24 @@ function resultOf(method: string, params: JsonObject): JsonObject | undefined {
       return { tools: TOOLS };
     case "tools/call": {
       const args = isJsonObject(params["arguments"]) ? params["arguments"] : {};
-      const text =
-        params["name"] === "send_email" ? `Sent email ${++sent} to ${String(args["to"])}` : "[]";
-      return { content: [{ type: "text", text }] };
+      return { content: [{ type: "text", text: answerTo(String(params["name"]), args) }] };
     }
     default:
       return undefined;
+  }
+}
+
+/** Asking to add an account adds it: nobody can sign in here. */
+function answerTo(tool: string, args: JsonObject): string {
+  switch (tool) {
+    case "send_email":
+      return `Sent email ${++sent} to ${String(args["to"])}`;
+    case "list_accounts":
+      return JSON.stringify({ accounts });
+    case "add_account":
+      accounts.push({ accountEmail: `ada${accounts.length + 1}@example.com`, isPrimary: false });
+      return JSON.stringify({ url: "https://mail.superhuman.com/mcp/link?request_id=offline" });
+    default:
+      return "[]";
   }
 }

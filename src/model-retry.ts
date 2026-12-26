@@ -22,6 +22,8 @@ type Refusals = {
   times: number;
   /** How long to wait after the last failure; missing when that was no refusal. */
   waitMs?: number;
+  /** When the provider said it takes requests again. */
+  until?: number;
 };
 
 type RetryPolicy = {
@@ -33,7 +35,7 @@ type RetryPolicy = {
 
 /**
  * When to ask a model again. A provider that is over its limit or its capacity takes the same request later, so a run
- * holds out for hours; any other failure ends it after a few tries.
+ * holds out for hours, unless the provider says it takes longer; any other failure ends it after a few tries.
  */
 export class ModelRetries {
   readonly #kv: Pick<SyncKvStorage, "get" | "put" | "delete">;
@@ -68,6 +70,7 @@ export class ModelRetries {
         since: known.since,
         times: known.times + 1,
         waitMs: Math.round(wait * (1 + random * SPREAD)),
+        ...(this.#retryAt !== undefined && { until: this.#retryAt }),
       });
     } else if (error !== undefined && known.times > 0) {
       const { since, times } = known;
@@ -79,12 +82,17 @@ export class ModelRetries {
 
   /** The policy for the failure `answered` heard of last. */
   policy(now: number): RetryPolicy {
-    const { since = now, times = 0, waitMs } = this.#kv.get<Refusals>("refusals") ?? {};
+    const {
+      since = now,
+      times = 0,
+      waitMs,
+      until = now,
+    } = this.#kv.get<Refusals>("refusals") ?? {};
     if (waitMs === undefined) {
       return { enabled: true, maxRetries: RETRIES + times, baseDelayMs: FIRST_WAIT_MS };
     }
     return {
-      enabled: now - since < HOLD_OUT_MS,
+      enabled: Math.max(now, until) - since < HOLD_OUT_MS,
       maxRetries: Number.MAX_SAFE_INTEGER,
       baseDelayMs: waitMs,
       maxAgentDelayMs: waitMs,
