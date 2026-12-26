@@ -1166,7 +1166,8 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   }) => {
     const spec = {
       command: [
-        "git ls-remote https://github.com/tmustier/cloud-agents.git HEAD | grep -q HEAD && echo own-repo-ok",
+        "sync-repo https://github.com/tmustier/cloud-agents.git /root/repo | grep -q '^cloned:'",
+        "git -C /root/repo rev-parse --verify HEAD >/dev/null && echo own-repo-ok",
         "! git ls-remote https://github.com/tmustier/how-i-ai.git HEAD 2>/dev/null && echo other-repo-refused",
         "! curl -fsS https://example.com >/dev/null 2>&1 && echo other-host-refused",
         "! env -u JOB_COMMAND env | grep -qE 'gh[opsu]_|github_pat_' && echo no-token",
@@ -1253,7 +1254,13 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
   }) => {
     const spec = {
       command: [
-        "sync-repo https://github.com/tmustier/cloud-agents.git /root/repo | cut -d: -f1",
+        "if [ ! -d /root/origin ]; then",
+        "  git init -q -b main /root/origin",
+        "  echo fixture > /root/origin/README.md",
+        "  git -C /root/origin add README.md",
+        "  git -C /root/origin -c user.name=E2E -c user.email=e2e@example.invalid commit -qm fixture",
+        "fi",
+        "sync-repo file:///root/origin /root/repo | cut -d: -f1",
         "cd /root/repo",
         "stat -c %y README.md > .git/now",
         "! cmp -s .git/now .git/before || echo files-untouched",
@@ -1267,15 +1274,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       maxMinutes: 5,
       maxHoursPerMonth: 1,
       keepDisk: true,
-      allowedDomains: ["github.com"],
-      credentials: [
-        {
-          host: "github.com",
-          pathPrefix: "/tmustier/cloud-agents.git/",
-          auth: "basic-token",
-          credential: "github",
-        },
-      ],
+      allowedDomains: [],
     };
     expect((await api("PUT", "/jobs/disk", spec)).status).toBe(200);
     onTestFinished(async () => {
