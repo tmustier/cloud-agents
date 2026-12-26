@@ -941,7 +941,7 @@ export class Sandbox {
           }
         }
         try {
-          await this.#profile.restore(this.#files, owner);
+          await this.#profile.restore();
         } catch (error) {
           await this.#container.destroy("its Chrome profile could not be restored");
           throw error;

@@ -166,7 +166,7 @@ cloud-agents profile <agent> --none
 cloud-agents profiles delete Travel
 ```
 
-Only the owner chooses a profile. **Anything running in that sandbox can use those accounts.** Names use 3–32 letters, digits or hyphens and match without regard to case. Profiles save cookies (excluding Cloudflare Access sign-in), saved logins, local storage and IndexedDB, not open tabs. R2 encrypts them at rest, separately from workspace backups. With a profile selected the sandbox uses the workspace archive instead of a whole-machine snapshot, so installations outside the workspace don't survive a restart.
+Only the owner chooses a profile. **Anything running in that sandbox can use those accounts.** Names use 3–32 letters, digits or hyphens and match without regard to case. Profiles save cookies (excluding Cloudflare Access sign-in), saved logins, local storage and IndexedDB, not open tabs. Control encrypts them with AES-GCM before writing to R2, separately from workspace backups. Each save authenticates the owner and profile ID. The sandbox receives only the selected profile, never the encryption key. With a profile selected the sandbox uses the workspace archive instead of a whole-machine snapshot, so installations outside the workspace don't survive a restart.
 
 A sandbox loads the profile on startup, before Chrome can open. Saves run every two minutes while active, at `checkpoint-sandbox` and on explicit stop. Chrome can buffer writes and abrupt termination may lose recent changes. No live synchronization: last save wins. Deleting a profile erases its saved data and prevents further saves, but cannot revoke sessions already loaded in running sandboxes. Stop those first. The token API exposes `GET`/`POST /profiles` (`{"name":"Travel"}`), `DELETE /profiles/Travel`, `GET`/`PUT /agents/:id/profile` (`{"profile":"Travel"}` or `{"profile":null}` for no profile), and `profile` and `network` on `POST /agents`.
 
@@ -299,6 +299,12 @@ Each image is named after everything that goes into it (`scripts/images.mjs`). A
 ```sh
 npm run deploy                                  # scripts/deploy.sh
 printf '%s' "$TOKEN" | npx wrangler secret put API_TOKEN --name cloud-agents
+```
+
+To enable saved Chrome profiles, set a unique secret **once** for the live Worker. Without it profiles are disabled. Replacing or losing the key makes saved profiles unreadable. Never give it to a test copy; `scripts/test-copy.sh` generates a separate key for each copy.
+
+```sh
+openssl rand -hex 32 | npx wrangler secret put PROFILE_KEY --name cloud-agents
 ```
 
 To get an email when an agent runs out of memory, or when the Worker itself answers with an error or crashes, run `scripts/alerts.sh <email>...` once. It creates or updates two Cloudflare monitors on the Worker's logs, using `cf`'s sign-in. They repeat hourly while the trouble lasts, and need neither the Worker nor an agent to be working.

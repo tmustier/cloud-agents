@@ -301,7 +301,11 @@ describe.concurrent("ephemeral deployment e2e", () => {
   beforeAll(async ({}, suite) => {
     const cfToken = resolveCloudflareToken();
     workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
-    writeFileSync(secretsFile, `API_TOKEN=${apiToken}\n`, { mode: 0o600 });
+    writeFileSync(
+      secretsFile,
+      `API_TOKEN=${apiToken}\nPROFILE_KEY=${randomBytes(32).toString("hex")}\n`,
+      { mode: 0o600 },
+    );
     deploy(cfToken);
     deployed = true;
     await waitUntilStatus(`${workerUrl}/agents`, 401);

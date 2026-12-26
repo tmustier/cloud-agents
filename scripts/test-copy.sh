@@ -35,6 +35,9 @@ fi
 if [ ! -f "$secrets" ]; then
   (umask 077 && printf 'API_TOKEN=%s\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(24).toString("hex"))')" >"$secrets")
 fi
+if ! grep -q '^PROFILE_KEY=' "$secrets"; then
+  printf 'PROFILE_KEY=%s\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')" >>"$secrets"
+fi
 scripts/deploy.sh --secrets-file "$secrets"
 subdomain="$(curl -fsS -H "authorization: Bearer ${CLOUDFLARE_API_TOKEN:-$(npx wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')}" \
   "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
@@ -43,7 +46,7 @@ cat <<EOF
 
 $CLOUD_AGENTS_WORKER is deployed. To use it:
   export CLOUD_AGENTS_URL=https://$CLOUD_AGENTS_WORKER.$subdomain.workers.dev
-  export CLOUD_AGENTS_TOKEN=\$(cut -d= -f2 $secrets)
+  export CLOUD_AGENTS_TOKEN=\$(sed -n 's/^API_TOKEN=//p' $secrets)
 ${in_sandbox:+$in_sandbox$CLOUDFLARE_ACCOUNT_ID
 }  node cli/cloud-agents.ts whoami
 It has no model sign-in yet. A cloud agent gives it one with the test_copy_login tool (worker $CLOUD_AGENTS_WORKER and

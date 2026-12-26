@@ -13,6 +13,8 @@ export function profileKey(owner: string, profile: ChromeProfile): string {
 
 export type ProfileAccess = {
   selected: () => ChromeProfile | undefined;
+  load: (profile: ChromeProfile) => Promise<ReadableStream<Uint8Array> | null | undefined>;
+  clear: () => void;
   save: (profile: ChromeProfile, body: ReadableStream, size: number) => Promise<boolean>;
 };
 
@@ -39,15 +41,19 @@ export class SandboxProfile {
     return this.#access.selected();
   }
 
-  async restore(files: R2Bucket, owner: string): Promise<void> {
+  async restore(): Promise<void> {
     const profile = this.selected;
     if (!profile) {
       return;
     }
-    const object = await files.get(profileKey(owner, profile));
+    const body = await this.#access.load(profile);
+    if (body === undefined) {
+      this.#access.clear();
+      return;
+    }
     const proc = await this.#container.exec(
-      ["python3", "-I", "-c", script, object ? "restore" : "create", DIRECTORY],
-      object ? { stdin: object.body } : {},
+      ["python3", "-I", "-c", script, body ? "restore" : "create", DIRECTORY],
+      body ? { stdin: body } : {},
     );
     if ((await proc.exitCode) !== 0) {
       throw new Error(`Could not restore Chrome profile ${profile.name}`);

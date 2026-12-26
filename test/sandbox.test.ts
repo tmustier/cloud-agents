@@ -38,6 +38,7 @@ function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
     files: "",
     running: false,
     profileSaves: 0,
+    profileDeleted: false,
     snapshots: 0,
     unsaved: false,
     restoring: false,
@@ -141,6 +142,10 @@ function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
     container: fake<Container>(container),
     profile: {
       selected: () => (withProfile ? { name: "Work", id: "profile-id" } : undefined),
+      load: async () => (state.profileDeleted ? undefined : null),
+      clear: () => {
+        withProfile = false;
+      },
       save: async (_profile, body) => {
         await body.cancel();
         state.profileSaves++;
@@ -207,6 +212,15 @@ describe("workspace backups", () => {
     expect(state.profileSaves).toBe(3);
     expect(state.snapshots).toBe(0);
     expect(sandbox.canChooseProfile).toBe(true);
+  });
+
+  it("drops a deleted selection rather than saving an empty replacement or suppressing future snapshots", async () => {
+    const { sandbox, state } = setUp(true);
+    state.profileDeleted = true;
+    await sandbox.ready();
+    await sandbox.stop();
+    expect(state.profileSaves).toBe(0);
+    expect(state.snapshots).toBe(1);
   });
 
   it("keeps the backup before the latest, and can go back to it", async () => {

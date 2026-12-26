@@ -325,6 +325,8 @@ export class Agent extends DurableObject<Env> {
       container: ctx.container ?? new NoContainer(),
       profile: {
         selected: () => this.profile(),
+        load: async (profile) => this.#controlFor(await this.#owner()).loadProfile(profile),
+        clear: () => ctx.storage.kv.delete("chromeProfile"),
         save: async (profile, body, size) =>
           this.#controlFor(await this.#owner()).saveProfile(profile, body, size),
       },

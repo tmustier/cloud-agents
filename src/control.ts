@@ -1,5 +1,6 @@
 import type { ChromeProfile } from "./chrome-profile";
 import { profileKey } from "./chrome-profile";
+import { archiveSize, profileArchive, profilesEnabled, PROFILES_DISABLED } from "./profile-archive";
 import { fetchInstructions } from "./instructions";
 import type { Instructions } from "./instructions";
 import { DurableObject, exports } from "cloudflare:workers";
@@ -1443,7 +1444,15 @@ export class Control extends DurableObject<Env> {
       .map(({ name }) => name);
   }
 
+  #profileSecret(): string {
+    if (!profilesEnabled(this.env.PROFILE_KEY)) {
+      throw new Error(PROFILES_DISABLED);
+    }
+    return this.env.PROFILE_KEY;
+  }
+
   profiles() {
+    this.#profileSecret();
     return Array.from(
       this.ctx.storage.kv.list<ChromeProfile>({ prefix: "profile:" }),
       ([, profile]) => ({ name: profile.name }),
@@ -1451,6 +1460,7 @@ export class Control extends DurableObject<Env> {
   }
 
   profile(name: string): ChromeProfile | undefined {
+    this.#profileSecret();
     return this.ctx.storage.kv.get<ChromeProfile>(`profile:${name.toLowerCase()}`);
   }
 
@@ -1480,15 +1490,51 @@ export class Control extends DurableObject<Env> {
     });
   }
 
+  async loadProfile(
+    profile: ChromeProfile,
+  ): Promise<ReadableStream<Uint8Array> | null | undefined> {
+    const owner = this.#owner();
+    if (this.profile(profile.name)?.id !== profile.id) {
+      return undefined;
+    }
+    const object = await this.env.FILES.get(profileKey(owner, profile));
+    return object === null
+      ? null
+      : profileArchive(
+          "decrypt",
+          this.#profileSecret(),
+          owner,
+          profile.id,
+          object.customMetadata?.["salt"],
+          object.size,
+          object.body,
+        );
+  }
+
   async saveProfile(profile: ChromeProfile, body: ReadableStream, size: number): Promise<boolean> {
     return this.#locked(profile.id, async () => {
       if (this.profile(profile.name)?.id !== profile.id) {
         await body.cancel();
         return false;
       }
+      const owner = this.#owner();
+      const salt = crypto.randomUUID();
+      const length = archiveSize(size);
+      const encrypted = await profileArchive(
+        "encrypt",
+        this.#profileSecret(),
+        owner,
+        profile.id,
+        salt,
+        length,
+        body,
+      );
       await this.env.FILES.put(
-        profileKey(this.#owner(), profile),
-        body.pipeThrough(new FixedLengthStream(size)),
+        profileKey(owner, profile),
+        encrypted.pipeThrough(new FixedLengthStream(length)),
+        {
+          customMetadata: { salt },
+        },
       );
       return true;
     });
