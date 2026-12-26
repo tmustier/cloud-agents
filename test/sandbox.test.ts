@@ -1,5 +1,9 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { Sandbox } from "../src/sandbox";
+import { ENVIRONMENT_HOST, Sandbox } from "../src/sandbox";
 import type { WorkspaceSnapshotRecord } from "../src/sandbox";
 
 const FOLDER = "workspaces/ada/agent";
@@ -34,6 +38,8 @@ function setUp() {
     whileUploading: () => {},
     notices: new Array<string>(),
     problems: new Array<string | undefined>(),
+    environments: new Array<string>(),
+    environmentFails: false,
   };
   const run = async (command: string, stdin: ReadableStream | undefined) => {
     if (command.includes("codes=")) {
@@ -71,8 +77,12 @@ function setUp() {
     },
     exec: async (args: Array<string>, options?: { stdin?: ReadableStream }) => {
       const command = args.at(-1) ?? "";
+      if (command.includes(ENVIRONMENT_HOST)) {
+        state.environments.push(command);
+      }
       const isFailing =
         (state.packFails && command.includes("codes=")) ||
+        (state.environmentFails && command.includes(ENVIRONMENT_HOST)) ||
         (state.unpackFails && command.includes("tar -x -C /workspace"));
       const text =
         args[0] === "cat" ? state.files : await run(command, options?.stdin ?? undefined);
@@ -240,5 +250,70 @@ describe("workspace backups", () => {
     await sandbox.ready();
     expect(state.files).toBe("one");
     expect(state.notices).toEqual([expect.stringContaining("was replaced")]);
+  });
+});
+
+describe("the sandbox's environment", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("is loaded with each machine, and again only when the secrets changed", async () => {
+    const { sandbox, state } = setUp();
+    sandbox.useSecrets("");
+    await sandbox.ready();
+    await sandbox.ready();
+    expect(state.environments).toHaveLength(1);
+    sandbox.useSecrets("one");
+    await sandbox.ready();
+    await sandbox.ready();
+    expect(state.environments).toHaveLength(2);
+    state.running = false;
+    await sandbox.ready();
+    expect(state.environments).toHaveLength(3);
+    expect(state.notices.join()).not.toContain("secrets");
+  });
+
+  it("is loaded into a machine from before the object restarted", async () => {
+    const { sandbox, state } = setUp();
+    state.running = true;
+    await sandbox.prepare();
+    expect(state.environments).toHaveLength(1);
+  });
+
+  it("tells an agent that has secrets when they are missing", async () => {
+    const { sandbox, state } = setUp();
+    state.environmentFails = true;
+    await sandbox.ready();
+    expect(state.notices).toEqual([]);
+    sandbox.useSecrets("one");
+    await sandbox.ready();
+    await sandbox.ready();
+    expect(state.notices).toEqual([expect.stringContaining("it broke")]);
+  });
+
+  it("reaches bash and what it starts, which can set their own value", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    const folder = mkdtempSync(join(tmpdir(), "environment-"));
+    const curl = join(folder, "curl");
+    writeFileSync(
+      curl,
+      `#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho "export KEY='real'" > "$2"\n`,
+    );
+    chmodSync(curl, 0o755);
+    const load = state.environments[0]?.replaceAll("/run/", `${folder}/`) ?? "";
+    const PATH = `${folder}:${process.env["PATH"]}`;
+    execFileSync("sh", ["-c", load], { env: { PATH } });
+    const run = (command: string) =>
+      execFileSync("bash", ["-uc", command], {
+        encoding: "utf8",
+        // Bash takes a socket, which Node's pipes are, for a remote login and then ignores BASH_ENV.
+        stdio: ["ignore", "pipe", "inherit"],
+        env: { PATH, BASH_ENV: `${folder}/agent-environment` },
+      }).trim();
+    expect(run("echo $KEY")).toBe("real");
+    expect(run("sh -c 'echo $KEY'; KEY=mine bash -c 'echo $KEY'")).toBe("real\nmine");
+    expect(readFileSync(`${folder}/agent-environment`, "utf8")).not.toContain("real");
+    rmSync(folder, { recursive: true });
   });
 });

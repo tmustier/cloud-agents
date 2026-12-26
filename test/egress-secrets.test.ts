@@ -1,0 +1,157 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { Egress } from "../src/egress.ts";
+import type { EgressProps } from "../src/egress.ts";
+import { parseSecretUse, secretExports, secretHeaders, secretHosts } from "../src/secrets.ts";
+
+const secrets = [
+  {
+    name: "PAY",
+    value: "pay-value",
+    updatedAt: 1,
+    use: parseSecretUse({ kind: "proxy", hosts: ["api.pay.example/v1"] }),
+  },
+  { name: "PLAIN", value: "plain-value", updatedAt: 1, use: parseSecretUse({ kind: "env" }) },
+];
+
+const control = vi.hoisted(() => ({
+  recordEgress: vi.fn<(entry: { credential?: string }) => Promise<void>>(async () => {}),
+  agentSecretHosts: vi.fn<(agentId: string) => Promise<Array<string>>>(),
+  agentSecretHeaders: vi.fn<(...of: [string, string, string]) => Promise<Array<object>>>(),
+  agentSecretExports: vi.fn<(agentId: string) => Promise<string>>(),
+  secret: vi.fn<() => Promise<string>>(async () => "github-value"),
+}));
+
+vi.mock("cloudflare:workers", () => ({
+  WorkerEntrypoint: class {
+    constructor(
+      readonly ctx: unknown,
+      readonly env: unknown,
+    ) {}
+  },
+  DurableObject: class {},
+  exports: { Control: { getByName: () => control } },
+}));
+
+vi.mock("../src/connectors", () => ({ connectorById: () => undefined }));
+
+/** Stands in for a platform object with only the parts used here. */
+function fake<T>(parts: unknown): T {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the point of a fake.
+  return parts as T;
+}
+
+let agents = 0;
+
+/** What reaches the internet when a sandbox sends `request`. */
+async function send(url: string, headers: HeadersInit = {}, props: Partial<EgressProps> = {}) {
+  const sent = vi.fn<(request: Request) => Promise<Response>>(async () => new Response("answer"));
+  vi.stubGlobal("fetch", sent);
+  const context = {
+    props: { owner: "ada", agentId: `agent-${agents++}`, target: "sandbox", ...props },
+    waitUntil: () => {},
+  };
+  const egress = new Egress(
+    fake<ExecutionContext<EgressProps>>(context),
+    fake<Env>({ OWNER: "ada" }),
+  );
+  const response = await egress.fetch(new Request(url, { headers }));
+  return { request: sent.mock.calls[0]?.[0], response };
+}
+
+beforeEach(() => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  control.recordEgress.mockClear();
+  control.agentSecretHosts.mockImplementation(async () => secretHosts(secrets));
+  control.agentSecretHeaders.mockImplementation(async (_, host, path) =>
+    secretHeaders(secrets, { host, path }),
+  );
+  control.agentSecretExports.mockImplementation(async () => secretExports(secrets));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("a sandbox's requests", () => {
+  it("get a proxy secret in place of what the tool sent, and the log names it", async () => {
+    const { request } = await send("https://api.pay.example/v1/charges", {
+      authorization: "Bearer added-by-egress",
+    });
+    expect(request?.headers.get("authorization")).toBe("Bearer pay-value");
+    expect(control.recordEgress.mock.calls[0]?.[0]).toMatchObject({ credential: "PAY" });
+    expect(JSON.stringify(control.recordEgress.mock.calls)).not.toContain("pay-value");
+  });
+
+  it("don't get it over HTTP, elsewhere, or when a page in Chrome made them", async () => {
+    const pay = "https://api.pay.example/v1/charges";
+    const bare: Array<[string, Record<string, string>?]> = [
+      ["http://api.pay.example/v1/charges"],
+      ["https://api.pay.example/v2/charges"],
+      ["https://other.example/v1/charges"],
+      [pay, { "sec-fetch-site": "cross-site" }],
+      [pay, { "sec-fetch-site": "none" }],
+      [pay, { origin: "https://evil.example" }],
+    ];
+    for (const [url, headers] of bare) {
+      const { request } = await send(url, headers);
+      expect(request?.url).toBe(url);
+      expect(request?.headers.get("authorization")).toBeNull();
+    }
+  });
+
+  it("don't widen the agent's allowlist", async () => {
+    const { request, response } = await send(
+      "https://api.pay.example/v1/",
+      {},
+      { allowedDomains: ["example.com"] },
+    );
+    expect(request).toBeUndefined();
+    expect(response.status).toBe(403);
+  });
+
+  it("get the GitHub login, unless a secret for GitHub takes its place", async () => {
+    const usual = await send("https://api.github.com/user");
+    expect(usual.request?.headers.get("authorization")).toBe("Bearer github-value");
+    const use = parseSecretUse({ kind: "proxy", hosts: ["api.github.com"] });
+    const ownSecrets = [{ name: "OWN", value: "own-value", updatedAt: 1, use }];
+    control.agentSecretHosts.mockImplementation(async () => secretHosts(ownSecrets));
+    control.agentSecretHeaders.mockImplementation(async (_, host, path) =>
+      secretHeaders(ownSecrets, { host, path }),
+    );
+    const { request } = await send("https://api.github.com/user");
+    expect(request?.headers.get("authorization")).toBe("Bearer own-value");
+  });
+
+  it("fail when Control can't say which secrets there are", async () => {
+    control.agentSecretHosts.mockRejectedValue(new Error("reset"));
+    const { request, response } = await send("https://api.pay.example/v1/");
+    expect(request).toBeUndefined();
+    expect(response.status).toBe(502);
+  });
+});
+
+describe("a sandbox's environment", () => {
+  const url = "https://environment.cloud-agents.internal/";
+
+  it("comes from Egress, also without internet access, and never leaves for the internet", async () => {
+    const { request, response } = await send(url, {}, { allowedDomains: [] });
+    expect(request).toBeUndefined();
+    expect(await response.text()).toBe(
+      "export PAY='added-by-egress'\nexport PLAIN='plain-value'\n",
+    );
+  });
+
+  it("is refused to pages in Chrome and over HTTP", async () => {
+    const refused: Array<[string, Record<string, string>?]> = [
+      [url, { "sec-fetch-site": "none" }],
+      [url, { origin: "https://evil.example" }],
+      [url.replace("https", "http")],
+    ];
+    for (const [address, headers] of refused) {
+      const { request, response } = await send(address, headers);
+      expect(request).toBeUndefined();
+      expect(response.status).toBe(403);
+      expect(await response.text()).not.toContain("plain-value");
+    }
+  });
+});

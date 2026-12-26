@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vite-plus/test";
-import { openProject, parseRepo, projectText, startProject } from "../src/project.ts";
+import { childRepo, openProject, parseRepo, projectText, startProject } from "../src/project.ts";
 import type { AskGitHub } from "../src/project.ts";
 
 const answers = new Map<string, unknown>([
@@ -48,6 +48,15 @@ describe("opening a project", () => {
       "no branch old",
     );
   });
+});
+
+it("starts a child in its parent's project unless told otherwise", () => {
+  const parent = { repo: "me/shop", branch: "fix/tea" };
+  expect(childRepo("", parent, "sandbox")).toBe("me/shop@fix/tea");
+  expect(childRepo("me/other", parent, "sandbox")).toBe("me/other");
+  expect(childRepo("none", parent, "sandbox")).toBeUndefined();
+  expect(childRepo("", parent, "runner")).toBeUndefined();
+  expect(childRepo("", undefined, "sandbox")).toBeUndefined();
 });
 
 it("writes a script that shells accept", () => {

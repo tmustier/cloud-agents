@@ -4,11 +4,12 @@ import { connectorById } from "./connectors";
 import {
   isDomainAllowed,
   isFromBrowser,
+  matchDomainPattern,
   sanitizeEgressPath,
   wantsCloudflareLogin,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
-import { CREDENTIAL_HOSTS } from "./sandbox";
+import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 
 export type EgressProps = {
   readonly owner: string;
@@ -18,6 +19,10 @@ export type EgressProps = {
 };
 
 const CREDENTIAL_HOST_SET = new Set<string>(CREDENTIAL_HOSTS);
+
+// agent-default (not a user rule): 2026-12-26 — how long an agent's requests may miss a host that was just given a secret.
+const SECRET_HOSTS_MS = 5000;
+const secretHostsOf = new Map<string, { until: number; hosts: ReadonlyArray<string> }>();
 
 /**
  * Stateless credential-injecting and logging egress proxy for sandboxes (`target: "sandbox"` / `"github"`)
@@ -85,6 +90,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       return new Response("Forbidden protocol", { status: 403 });
     }
 
+    if (host === ENVIRONMENT_HOST) {
+      return this.#environment(url, request, agentId);
+    }
+
     if (!isDomainAllowed(host, this.ctx.props.allowedDomains)) {
       this.#logEgress({
         owner,
@@ -103,35 +112,10 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
 
     const forwarded = new Request(url, request);
     let credential: string | undefined;
-    // Only inject GitHub credentials over HTTPS to the exact allowed GitHub hosts.
-    if (
-      url.protocol === "https:" &&
-      CREDENTIAL_HOST_SET.has(host) &&
-      !isFromBrowser(request.headers)
-    ) {
-      const token = await exports.Control.getByName(
-        controlNameForOwner(owner, this.env.OWNER),
-      ).secret(owner, "github");
-      if (token !== undefined) {
-        credential = "github";
-        forwarded.headers.set(
-          "authorization",
-          host === "github.com" ? `Basic ${btoa(`x-access-token:${token}`)}` : `Bearer ${token}`,
-        );
-      }
-    }
-
-    if (wantsCloudflareLogin(request)) {
-      const token = await exports.Control.getByName(
-        controlNameForOwner(owner, this.env.OWNER),
-      ).secret(owner, "cloudflare-deploy");
-      if (token !== undefined) {
-        credential = "cloudflare-deploy";
-        forwarded.headers.set("authorization", `Bearer ${token}`);
-      }
-    }
-
     try {
+      if (url.protocol === "https:" && !isFromBrowser(request.headers)) {
+        credential = await this.#addCredentials(request, forwarded.headers, agentId);
+      }
       // Redirects return to the sandbox so credentials never leak and every redirect hop is re-checked and logged.
       const response = await fetch(forwarded, { redirect: "manual" });
       const entry: EgressLogEntry = {
@@ -170,6 +154,68 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       this.#logEgress(entry);
       return new Response(`Upstream request failed: ${host}`, { status: 502 });
     }
+  }
+
+  #control() {
+    return exports.Control.getByName(controlNameForOwner(this.ctx.props.owner, this.env.OWNER));
+  }
+
+  /** What the sandbox puts in its environment. Pages in its Chrome must not read this. */
+  async #environment(url: URL, request: Request, agentId: string): Promise<Response> {
+    if (url.protocol !== "https:" || isFromBrowser(request.headers)) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    return new Response(await this.#control().agentSecretExports(agentId), {
+      headers: { "cache-control": "no-store" },
+    });
+  }
+
+  async #secretHosts(agentId: string): Promise<ReadonlyArray<string>> {
+    const known = secretHostsOf.get(agentId);
+    if (known !== undefined && known.until > Date.now()) {
+      return known.hosts;
+    }
+    const hosts = await this.#control().agentSecretHosts(agentId);
+    secretHostsOf.set(agentId, { until: Date.now() + SECRET_HOSTS_MS, hosts });
+    return hosts;
+  }
+
+  /**
+   * Adds the owner's secrets for this address, their GitHub token unless a secret takes its place, and the login for
+   * test copies when the request asks for it by its placeholder.
+   */
+  async #addCredentials(
+    request: Request,
+    headers: Headers,
+    agentId: string,
+  ): Promise<string | undefined> {
+    const { hostname: host, pathname: path } = new URL(request.url);
+    const hosts = await this.#secretHosts(agentId);
+    const secrets = hosts.some((pattern) => matchDomainPattern(host, pattern))
+      ? await this.#control().agentSecretHeaders(agentId, host, path)
+      : [];
+    for (const { name, value } of secrets) {
+      headers.set(name, value);
+    }
+    const added = secrets.map(({ secret }) => secret);
+    if (CREDENTIAL_HOST_SET.has(host) && !secrets.some(({ name }) => name === "authorization")) {
+      const token = await this.#control().secret(this.ctx.props.owner, "github");
+      if (token !== undefined) {
+        added.push("github");
+        headers.set(
+          "authorization",
+          host === "github.com" ? `Basic ${btoa(`x-access-token:${token}`)}` : `Bearer ${token}`,
+        );
+      }
+    }
+    if (wantsCloudflareLogin(request)) {
+      const token = await this.#control().secret(this.ctx.props.owner, "cloudflare-deploy");
+      if (token !== undefined) {
+        added.push("cloudflare-deploy");
+        headers.set("authorization", `Bearer ${token}`);
+      }
+    }
+    return added.length === 0 ? undefined : added.join(", ");
   }
 
   #logEgress(entry: EgressLogEntry): void {

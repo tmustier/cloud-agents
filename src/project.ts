@@ -1,6 +1,7 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse";
 import type { RepositoryOption } from "./protocol";
+import type { AgentTarget } from "./runner-protocol";
 
 /** The GitHub repository an agent starts in, as it was then. */
 export type Project = {
@@ -25,6 +26,21 @@ export function parseRepo(text: string): RepoRef | undefined {
     return undefined;
   }
   return branch === undefined ? { repo } : { repo, branch };
+}
+
+/** Where a child agent starts: where it was asked to, or else in its parent's project. */
+export function childRepo(
+  asked: string,
+  parent: Pick<Project, "repo" | "branch"> | undefined,
+  target: AgentTarget["kind"],
+): string | undefined {
+  const repo = asked.trim();
+  if (repo !== "") {
+    return repo === "none" ? undefined : repo;
+  }
+  return parent === undefined || target === "runner"
+    ? undefined
+    : `${parent.repo}@${parent.branch}`;
 }
 
 const API = "https://api.github.com";

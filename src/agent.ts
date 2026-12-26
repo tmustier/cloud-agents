@@ -39,7 +39,7 @@ import type { LifecycleJobOutcome } from "agents/lifecycle";
 import { objectName } from "./object-name.ts";
 import { Approval, approvalExtension } from "./approvals";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
-import { projectText } from "./project";
+import { childRepo, projectText } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
@@ -60,6 +60,7 @@ import {
   withStoredImages,
 } from "./images";
 import { instructionsText } from "./instructions";
+import { secretsText } from "./secrets";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
@@ -400,6 +401,14 @@ export class Agent extends DurableObject<Env> {
                   ? undefined
                   : projectText(project, this.ctx.storage.kv.get<string>("projectProblem"));
               }),
+              section("secrets", async () => {
+                if (target.kind === "runner") {
+                  return undefined;
+                }
+                const secrets = await control.agentSecrets(agentId);
+                this.sandbox.useSecrets(secrets.length === 0 ? "" : JSON.stringify(secrets));
+                return secretsText(secrets, this.ctx.storage.kv.get<Project>("project")?.repo);
+              }),
               section("owner-instructions", () => this.ctx.storage.kv.get<string>("instructions")),
               section("senders", () =>
                 this.ctx.storage.kv.get<boolean>("piSession") === true ? PI_SENDERS : undefined,
@@ -679,7 +688,7 @@ export class Agent extends DurableObject<Env> {
             repo: {
               type: "string",
               description:
-                "A GitHub repository to start in, owner/name or owner/name@branch: cloned and set up before the child begins. Sandbox only.",
+                'A GitHub repository to start in, owner/name or owner/name@branch: cloned and set up before the child begins, which gets its secrets. Sandbox only. Left out, a child in a sandbox starts in the repository and branch you were started in, if any; "none" gives it an empty folder.',
             },
             cwd: {
               type: "string",
@@ -764,8 +773,13 @@ export class Agent extends DurableObject<Env> {
             spawnInput.allowedDomains = childAllowedDomains;
           }
           const first: FirstMessage = {};
-          if (typeof args["repo"] === "string" && args["repo"].trim() !== "") {
-            const opened = await ctrl.openProject(args["repo"]);
+          const repo = childRepo(
+            typeof args["repo"] === "string" ? args["repo"] : "",
+            this.ctx.storage.kv.get<Project>("project"),
+            parseAgentTarget(resolvedTarget).kind,
+          );
+          if (repo !== undefined) {
+            const opened = await ctrl.openProject(repo);
             if ("error" in opened) {
               return { output: [{ type: "text", text: opened.error }], isError: true };
             }

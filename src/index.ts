@@ -14,6 +14,8 @@ import { answerJobs } from "./jobs-api";
 import { JOB_NAME } from "./job-spec";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
+import { describeUse, parseSecretChange } from "./secrets";
+import type { SecretChange } from "./secrets";
 import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import { formatAgentTarget, parseAgentTarget, runnerDoName } from "./runner-protocol";
 import { parseTestCopy } from "./test-copy";
@@ -255,6 +257,31 @@ async function answerApi(
       }
       const lent = await control.lendModelLogin(owner, copy);
       return json(lent, lent.ok ? 200 : 502);
+    }
+    if (parts[0] === "secrets") {
+      const repo = url.searchParams.get("repo") ?? undefined;
+      if (request.method === "GET" && parts.length === 1) {
+        const found = await control.secrets(repo);
+        return json(found.map((secret) => ({ ...secret, how: describeUse(secret.use) })));
+      }
+      const name = parts[1];
+      if (request.method === "PUT" && parts.length === 2 && name !== undefined) {
+        let change: SecretChange;
+        try {
+          change = parseSecretChange(name, await request.json());
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
+        const kept = await control.setSecret(change);
+        return "error" in kept
+          ? json(kept, 400)
+          : json({ ...kept.secret, how: describeUse(kept.secret.use) });
+      }
+      if (request.method === "DELETE" && parts.length === 2 && name !== undefined) {
+        return (await control.removeSecret(name, repo))
+          ? json({ deleted: name })
+          : json({ error: "no such secret" }, 404);
+      }
     }
     if (parts[0] === "connectors") {
       if (request.method === "GET" && parts.length === 1) {
