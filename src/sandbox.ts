@@ -1,5 +1,6 @@
 import { SandboxProfile } from "./chrome-profile";
-import type { ProfileAccess } from "./chrome-profile";
+import type { NetworkRoute } from "./runner-protocol";
+import type { ChromeProfile, ProfileAccess } from "./chrome-profile";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type {
@@ -233,6 +234,7 @@ export class Sandbox {
   readonly #profile: SandboxProfile;
   readonly #id: string;
   readonly #agentId: string;
+  readonly #loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
   readonly #loadOwner: () => Promise<string>;
   readonly #egress: EgressBinding;
   readonly #kb: R2Bucket;
@@ -277,6 +279,7 @@ export class Sandbox {
     profile: ProfileAccess;
     id: string;
     agentId: string;
+    loadSettings: () => Promise<{ profile?: ChromeProfile; route: NetworkRoute }>;
     loadOwner: () => Promise<string>;
     egress: EgressBinding;
     kb: R2Bucket;
@@ -312,6 +315,7 @@ export class Sandbox {
     this.#files = options.files;
     this.#id = options.id;
     this.#agentId = options.agentId;
+    this.#loadSettings = options.loadSettings;
     this.#loadOwner = options.loadOwner;
     this.#egress = options.egress;
     this.#loadWorkspace = options.loadWorkspace;
@@ -873,7 +877,9 @@ export class Sandbox {
         if (this.#container.running) {
           await this.#container.destroy("its files were not restored");
         }
+        const settings = await this.#loadSettings();
         const owner = await this.#loadOwner();
+        this.#profile.select(settings.profile);
         const allowedDomains = await this.#loadAllowedDomains();
         const egressProps: EgressProps =
           allowedDomains !== undefined

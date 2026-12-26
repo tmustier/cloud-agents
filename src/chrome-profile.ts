@@ -14,7 +14,7 @@ export function profileKey(owner: string, profile: ChromeProfile): string {
 export type ProfileAccess = {
   selected: () => ChromeProfile | undefined;
   load: (profile: ChromeProfile) => Promise<ReadableStream<Uint8Array> | null | undefined>;
-  clear: () => void;
+  select: (profile: ChromeProfile | undefined) => void;
   save: (profile: ChromeProfile, body: ReadableStream, size: number) => Promise<boolean>;
 };
 
@@ -41,6 +41,10 @@ export class SandboxProfile {
     return this.#access.selected();
   }
 
+  select(profile: ChromeProfile | undefined): void {
+    this.#access.select(profile);
+  }
+
   async restore(): Promise<void> {
     const profile = this.selected;
     if (!profile) {
@@ -48,7 +52,7 @@ export class SandboxProfile {
     }
     const body = await this.#access.load(profile);
     if (body === undefined) {
-      this.#access.clear();
+      this.#access.select(undefined);
       return;
     }
     const proc = await this.#container.exec(

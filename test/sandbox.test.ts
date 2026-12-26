@@ -144,8 +144,8 @@ function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
     profile: {
       selected: () => (withProfile ? { name: "Work", id: "profile-id" } : undefined),
       load: async () => (state.profileDeleted ? undefined : null),
-      clear: () => {
-        withProfile = false;
+      select: (profile) => {
+        withProfile = profile !== undefined;
       },
       save: async (_profile, body) => {
         await body.cancel();
@@ -158,6 +158,10 @@ function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
     },
     id: "id",
     agentId: "agent",
+    loadSettings: async () => ({
+      route: "off",
+      profile: withProfile ? { name: "Work", id: "profile-id" } : undefined,
+    }),
     loadOwner,
     egress: () => fake<Fetcher>({}),
     kb: fake<R2Bucket>({ get: async () => null }),

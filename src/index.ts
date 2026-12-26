@@ -476,49 +476,19 @@ async function answerApi(
         if (body === undefined) {
           return json({ error: "task is required" }, 400);
         }
-        let project: Project | undefined;
-        if (typeof body["repo"] === "string" && body["repo"].trim() !== "") {
-          const refusal = repoRefusal(
-            typeof body["target"] === "string" ? body["target"] : undefined,
-          );
-          if (refusal !== undefined) {
-            return json({ error: refusal }, 400);
-          }
-          const opened = await control.openProject(body["repo"]);
-          if ("error" in opened) {
-            return json({ error: opened.error }, 400);
-          }
-          project = opened.project;
-        }
-        if (typeof body["task"] !== "string" || body["task"].trim() === "") {
-          if (project === undefined) {
-            return json({ error: "task is required" }, 400);
-          }
-          // A Pi session gives it its first message, which also names it.
-          const { record } = await control.spawnAgent({
-            owner,
-            requester: owner,
-            name: PI_SESSION_NAME,
-            task: PI_SESSION_NAME,
-            model: DEFAULT_MODEL,
-            repo: project.repo,
-            status: "idle",
-          });
-          await exports.Agent.getByName(record.id).startIdle(record, project);
-          return json(record, 201);
-        }
-        const requester =
-          typeof body["requester"] === "string" && body["requester"] !== ""
-            ? body["requester"]
-            : owner;
+        const task =
+          typeof body["task"] === "string" && body["task"].trim() ? body["task"] : undefined;
         const spawnInput: Parameters<typeof control.spawnAgent>[0] = {
           owner,
-          requester,
+          requester:
+            typeof body["requester"] === "string" && body["requester"] !== ""
+              ? body["requester"]
+              : owner,
           name:
             typeof body["name"] === "string" && body["name"] !== ""
               ? body["name"]
-              : automaticName(body["task"]),
-          task: body["task"],
+              : task === undefined ? PI_SESSION_NAME : automaticName(task),
+          task: task ?? PI_SESSION_NAME,
           model: typeof body["model"] === "string" ? body["model"] : DEFAULT_MODEL,
         };
         if (typeof body["parentId"] === "string" && body["parentId"] !== "") {
@@ -557,6 +527,44 @@ async function answerApi(
             return json({ error: formatError(error) }, 400);
           }
         }
+        const runner = spawnInput.target?.startsWith("runner:");
+        if (body["network"] !== undefined) {
+          const route = networkRoute(body["network"]);
+          if (!route || runner) {
+            return json({ error: "network must be on, off or a runner id for a sandbox" }, 400);
+          }
+          spawnInput.network = route;
+        }
+        if (body["profile"] !== undefined) {
+          const name = profileName(body["profile"]);
+          const selected = name && !runner ? await control.profile(name) : undefined;
+          if (!selected) {
+            return json({ error: "Choose an existing profile for a sandbox" }, 400);
+          }
+          spawnInput.profile = selected;
+        }
+        let project: Project | undefined;
+        if (typeof body["repo"] === "string" && body["repo"].trim() !== "") {
+          const refusal = repoRefusal(spawnInput.target);
+          if (refusal !== undefined) {
+            return json({ error: refusal }, 400);
+          }
+          const opened = await control.openProject(body["repo"]);
+          if ("error" in opened) {
+            return json({ error: opened.error }, 400);
+          }
+          project = opened.project;
+          spawnInput.repo = project.repo;
+        }
+        if (task === undefined) {
+          if (project === undefined) {
+            return json({ error: "task is required" }, 400);
+          }
+          // A Pi session gives it its first message, which also names it.
+          const { record, created } = await control.spawnAgent({ ...spawnInput, status: "idle" });
+          await exports.Agent.getByName(record.id).startIdle(record, project);
+          return json(record, created ? 201 : 200);
+        }
         const files = await filesOf(body, control, owner);
         if (files === undefined) {
           return json({ error: "no such file" }, 400);
@@ -564,7 +572,6 @@ async function answerApi(
         const first: FirstMessage = {};
         if (project !== undefined) {
           first.project = project;
-          spawnInput.repo = project.repo;
         }
         if (files.length > 0) {
           first.files = files;
@@ -576,25 +583,7 @@ async function answerApi(
           }
           first.thinking = thinking;
         }
-        const route = networkRoute(body["network"]);
-        if (body["network"] !== undefined && (!route || spawnInput.target?.startsWith("runner:"))) {
-          return json({ error: "network must be on, off or a runner id for a sandbox" }, 400);
-        }
-        const profile = profileName(body["profile"]);
-        const selected = profile ? await control.profile(profile) : undefined;
-        if (
-          body["profile"] !== undefined &&
-          (!selected || spawnInput.target?.startsWith("runner:"))
-        ) {
-          return json({ error: "Choose an existing profile for a sandbox" }, 400);
-        }
         const { record, created } = await control.spawnAgent(spawnInput);
-        if (created && selected) {
-          await exports.Agent.getByName(record.id).chooseProfile(selected);
-        }
-        if (created && route) {
-          await control.network(record.id, route);
-        }
         const { operationId } = await exports.Agent.getByName(record.id).start(
           record,
           undefined,
@@ -614,9 +603,8 @@ async function answerApi(
           return json({ error: "not a sandbox" }, 409);
         }
         if (request.method === "GET") {
-          const selected = await agent.profile();
-          const current = selected && (await control.profile(selected.name));
-          return json({ profile: current && current.id === selected?.id ? current.name : null });
+          const { profile } = await control.sandboxSettings(id);
+          return json({ profile: profile?.name ?? null });
         }
         if (request.method === "PUT") {
           const raw = (await readJsonObject(request))?.["profile"];

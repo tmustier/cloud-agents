@@ -93,6 +93,8 @@ export type SpawnAgentInput = {
   cwd?: string;
   allowedDomains?: Array<string>;
   repo?: string;
+  profile?: ChromeProfile;
+  network?: NetworkRoute;
   /** Default: running, as a new agent starts on its task. */
   status?: AgentRunState;
 };
@@ -993,33 +995,41 @@ export class Control extends DurableObject<Env> {
     if (input.repo !== undefined) {
       record.repo = input.repo;
     }
-    this.ctx.storage.sql.exec(
-      `INSERT OR IGNORE INTO agents (
+    this.ctx.storage.transactionSync(() => {
+      if (input.profile) {
+        this.selectProfile(record.id, input.profile);
+      }
+      if (input.network) {
+        this.ctx.storage.kv.put(`network:${record.id}`, input.network);
+      }
+      this.ctx.storage.sql.exec(
+        `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
 				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      record.id,
-      record.owner,
-      record.requester,
-      record.parentId ?? null,
-      record.requestId ?? null,
-      record.name,
-      record.task,
-      record.model,
-      record.target ?? null,
-      record.cwd ?? null,
-      record.allowedDomains !== undefined ? JSON.stringify(record.allowedDomains) : null,
-      record.createdAt,
-      record.status,
-      null,
-      0,
-      0,
-      0,
-      0,
-      0,
-      record.updatedAt,
-      record.repo ?? null,
-    );
+        record.id,
+        record.owner,
+        record.requester,
+        record.parentId ?? null,
+        record.requestId ?? null,
+        record.name,
+        record.task,
+        record.model,
+        record.target ?? null,
+        record.cwd ?? null,
+        record.allowedDomains !== undefined ? JSON.stringify(record.allowedDomains) : null,
+        record.createdAt,
+        record.status,
+        null,
+        0,
+        0,
+        0,
+        0,
+        0,
+        record.updatedAt,
+        record.repo ?? null,
+      );
+    });
     return { record, created: true };
   }
 
@@ -1490,6 +1500,27 @@ export class Control extends DurableObject<Env> {
     });
   }
 
+  selectProfile(agentId: string, profile: ChromeProfile | null): void {
+    const key = `selectedProfile:${agentId}`;
+    if (profile === null) {
+      this.ctx.storage.kv.delete(key);
+    } else if (this.profile(profile.name)?.id === profile.id) {
+      this.ctx.storage.kv.put(key, profile);
+    } else {
+      throw new Error("Profile was deleted");
+    }
+  }
+
+  sandboxSettings(agentId: string) {
+    const key = `selectedProfile:${agentId}`;
+    let profile = this.ctx.storage.kv.get<ChromeProfile>(key);
+    if (profile && this.profile(profile.name)?.id !== profile.id) {
+      this.ctx.storage.kv.delete(key);
+      profile = undefined;
+    }
+    return { profile, route: this.#networkRoute(agentId) };
+  }
+
   async loadProfile(
     profile: ChromeProfile,
   ): Promise<ReadableStream<Uint8Array> | null | undefined> {
@@ -1540,12 +1571,15 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  async network(agentId: string, set?: NetworkRoute) {
-    const key = `network:${agentId}`;
+  #networkRoute(agentId: string): NetworkRoute {
     // agent-default (not a user rule): 2026-12-26 — routes are opt-in per sandbox, as in Amp.
-    const previous = this.ctx.storage.kv.get<NetworkRoute>(key) ?? "off";
+    return this.ctx.storage.kv.get<NetworkRoute>(`network:${agentId}`) ?? "off";
+  }
+
+  async network(agentId: string, set?: NetworkRoute) {
+    const previous = this.#networkRoute(agentId);
     if (set !== undefined && set !== previous) {
-      this.ctx.storage.kv.put(key, set);
+      this.ctx.storage.kv.put(`network:${agentId}`, set);
       if (previous !== "off") {
         const owner = this.#owner();
         await Promise.all(

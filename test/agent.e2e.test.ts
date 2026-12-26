@@ -956,6 +956,31 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     };
   }
 
+  it("validates and registers the profile and route of a repository-only agent once", async () => {
+    const profile = "profile-idle";
+    const input = { repo: "octocat/Hello-World", requestId: randomUUID(), profile, network: "on" };
+    expect((await api("POST", "/agents", input)).status).toBe(400);
+    expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
+    try {
+      expect((await api("POST", "/agents", { ...input, network: "bad/id" })).status).toBe(400);
+      const started = await api("POST", "/agents", input);
+      if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+        throw new Error(`Could not start idle sandbox: ${started.status}`);
+      }
+      const id = started.json["id"];
+      createdWorkspaces.push(`workspaces/${OWNER}/${id}`);
+      try {
+        expect(await api("POST", "/agents", input)).toMatchObject({ status: 200, json: { id } });
+        expect((await api("GET", `/agents/${id}/profile`)).json).toEqual({ profile });
+        expect((await api("GET", `/agents/${id}/network`)).json).toMatchObject({ route: "on" });
+      } finally {
+        await api("POST", `/agents/${id}/stop-sandbox`);
+      }
+    } finally {
+      await api("DELETE", `/profiles/${profile}`);
+    }
+  });
+
   it("restores a named profile in a second sandbox without bringing Access cookies along", async () => {
     const profile = "profile-e2e";
     expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);

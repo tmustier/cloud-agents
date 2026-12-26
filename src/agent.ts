@@ -324,15 +324,28 @@ export class Agent extends DurableObject<Env> {
     this.sandbox = new Sandbox({
       container: ctx.container ?? new NoContainer(),
       profile: {
-        selected: () => this.profile(),
+        selected: () => ctx.storage.kv.get<ChromeProfile>("chromeProfile"),
         load: async (profile) => this.#controlFor(await this.#owner()).loadProfile(profile),
-        clear: () => ctx.storage.kv.delete("chromeProfile"),
+        select: (profile) => {
+          if (profile) {
+            ctx.storage.kv.put("chromeProfile", profile);
+          } else {
+            ctx.storage.kv.delete("chromeProfile");
+          }
+        },
         save: async (profile, body, size) =>
           this.#controlFor(await this.#owner()).saveProfile(profile, body, size),
       },
       id: ctx.id.toString(),
       agentId: objectName(ctx) ?? ctx.id.toString(),
       loadOwner: () => this.#owner(),
+      loadSettings: async () => {
+        const record = ctx.storage.kv.get<AgentRecord>("record");
+        if (!record) {
+          throw new Error("Agent has not finished starting");
+        }
+        return this.#controlFor(record.owner).sandboxSettings(record.id);
+      },
       egress: ctx.exports.Egress,
       kb: env.KB,
       files: env.FILES,
@@ -1628,13 +1641,15 @@ export class Agent extends DurableObject<Env> {
 
   /** Makes a new agent that waits for a Pi session to give it its task. */
   async startIdle(record: AgentRecord, project: Project): Promise<void> {
-    if ((await this.ctx.storage.get("record")) !== undefined) {
+    await this.#takeInstructions(record.owner, "sandbox");
+    const { kv } = this.ctx.storage;
+    if (!kv.get("record")) {
+      kv.put("folder", `${PI_AGENTS}/${record.id}`);
+      kv.put("piSession", true);
+      kv.put("record", record);
+    } else if (!kv.get("piSession") || kv.get("project")) {
       return;
     }
-    await this.#takeInstructions(record.owner, "sandbox");
-    this.ctx.storage.kv.put("folder", `${PI_AGENTS}/${record.id}`);
-    this.ctx.storage.kv.put("piSession", true);
-    await this.ctx.storage.put("record", record);
     this.#ownerCache = record.owner;
     await this.harness.root({ agent: { cwd: this.#folder() } });
     this.#takeProject(project);
@@ -2120,20 +2135,15 @@ export class Agent extends DurableObject<Env> {
     return Promise.resolve();
   }
 
-  profile(): ChromeProfile | undefined {
-    return this.ctx.storage.kv.get<ChromeProfile>("chromeProfile");
-  }
-
-  chooseProfile(profile: ChromeProfile | null): boolean {
-    if (!this.sandbox.canChooseProfile) {
-      return false;
-    }
-    if (profile === null) {
-      this.ctx.storage.kv.delete("chromeProfile");
-    } else {
-      this.ctx.storage.kv.put("chromeProfile", profile);
-    }
-    return true;
+  chooseProfile(profile: ChromeProfile | null): Promise<boolean> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const record = this.ctx.storage.kv.get<AgentRecord>("record");
+      if (!record || !this.sandbox.canChooseProfile) {
+        return false;
+      }
+      await this.#controlFor(record.owner).selectProfile(record.id, profile);
+      return true;
+    });
   }
 
   async checkpointSandbox(): Promise<WorkspaceSnapshotRecord | undefined> {
