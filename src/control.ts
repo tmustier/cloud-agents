@@ -1,3 +1,5 @@
+import type { ChromeProfile } from "./chrome-profile";
+import { profileKey } from "./chrome-profile";
 import { fetchInstructions } from "./instructions";
 import type { Instructions } from "./instructions";
 import { DurableObject, exports } from "cloudflare:workers";
@@ -1437,6 +1439,57 @@ export class Control extends DurableObject<Env> {
       .exec<{ name: string }>("SELECT name FROM jobs ORDER BY name")
       .toArray()
       .map(({ name }) => name);
+  }
+
+  profiles() {
+    return Array.from(
+      this.ctx.storage.kv.list<ChromeProfile>({ prefix: "profile:" }),
+      ([, profile]) => ({ name: profile.name }),
+    );
+  }
+
+  profile(name: string): ChromeProfile | undefined {
+    return this.ctx.storage.kv.get<ChromeProfile>(`profile:${name.toLowerCase()}`);
+  }
+
+  createProfile(name: string): boolean {
+    if (this.profile(name)) {
+      return false;
+    }
+    this.ctx.storage.kv.put(`profile:${name.toLowerCase()}`, {
+      name,
+      id: crypto.randomUUID(),
+    } satisfies ChromeProfile);
+    return true;
+  }
+
+  async deleteProfile(name: string): Promise<boolean> {
+    const profile = this.profile(name);
+    if (!profile) {
+      return false;
+    }
+    return this.#locked(profile.id, async () => {
+      if (this.profile(name)?.id !== profile.id) {
+        return false;
+      }
+      await this.env.FILES.delete(profileKey(this.#owner(), profile));
+      this.ctx.storage.kv.delete(`profile:${name.toLowerCase()}`);
+      return true;
+    });
+  }
+
+  async saveProfile(profile: ChromeProfile, body: ReadableStream, size: number): Promise<boolean> {
+    return this.#locked(profile.id, async () => {
+      if (this.profile(profile.name)?.id !== profile.id) {
+        await body.cancel();
+        return false;
+      }
+      await this.env.FILES.put(
+        profileKey(this.#owner(), profile),
+        body.pipeThrough(new FixedLengthStream(size)),
+      );
+      return true;
+    });
   }
 
   network(agentId: string, set?: NetworkRoute) {

@@ -1,3 +1,5 @@
+import { SandboxProfile } from "./chrome-profile";
+import type { ProfileAccess } from "./chrome-profile";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type {
@@ -228,6 +230,7 @@ type NextFolder = { get: () => string | undefined; take: (folder: string) => voi
  */
 export class Sandbox {
   readonly #container: Container;
+  readonly #profile: SandboxProfile;
   readonly #id: string;
   readonly #agentId: string;
   readonly #loadOwner: () => Promise<string>;
@@ -271,6 +274,7 @@ export class Sandbox {
 
   constructor(options: {
     container: Container;
+    profile: ProfileAccess;
     id: string;
     agentId: string;
     loadOwner: () => Promise<string>;
@@ -303,6 +307,7 @@ export class Sandbox {
     this.#folder = options.folder;
     this.#nextFolder = options.nextFolder;
     this.#container = options.container;
+    this.#profile = new SandboxProfile(options.container, options.profile, options.tellAgent);
     this.#kb = options.kb;
     this.#files = options.files;
     this.#id = options.id;
@@ -345,11 +350,23 @@ export class Sandbox {
   async keepAfterRestart(): Promise<void> {
     if (this.#container.running) {
       await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+      this.#profile.active(INACTIVITY_TIMEOUT_MS);
     }
   }
 
   get running(): boolean {
     return this.#container.running;
+  }
+
+  get canChooseProfile(): boolean {
+    return !this.#container.running && this.#starting === undefined;
+  }
+
+  async checkpoint(): Promise<WorkspaceSnapshotRecord | undefined> {
+    if (!this.#restoring.get()) {
+      await this.#profile.save();
+    }
+    return this.saveWorkspace();
   }
 
   get dirty(): boolean {
@@ -522,6 +539,10 @@ export class Sandbox {
     if (!this.#onlyScripts || this.#starting !== undefined) {
       return;
     }
+    await this.#profile.save(true);
+    if (!this.#onlyScripts || this.#starting !== undefined) {
+      return;
+    }
     const going = this.#container.destroy("its scripts have finished");
     this.#starting = going;
     try {
@@ -662,6 +683,9 @@ export class Sandbox {
   }
 
   async stop(): Promise<void> {
+    if (!this.#restoring.get()) {
+      await this.#profile.save(true);
+    }
     const saved = await this.saveWorkspace().catch(() => {});
     this.#epoch++;
     this.terminal.end();
@@ -741,7 +765,7 @@ export class Sandbox {
       record.previous = { r2Key: existing.r2Key, savedAt: existing.savedAt };
     }
     // Routine backups go without: each snapshot is kept for 30 days.
-    if (!isRoutine) {
+    if (!isRoutine && !this.#profile.selected) {
       try {
         const snapshot = await this.#container.snapshotContainer({ name: `ws-${Date.now()}` });
         record.containerSnapshotId = snapshot.id;
@@ -866,7 +890,12 @@ export class Sandbox {
         // A snapshot has the workspace where it was.
         const moves = nextFolder !== undefined && saved?.r2Key !== undefined;
         let restoredFromSnapshot = false;
-        if (saved?.containerSnapshotId !== undefined && saved.image === image && !moves) {
+        if (
+          saved?.containerSnapshotId !== undefined &&
+          saved.image === image &&
+          !moves &&
+          !this.#profile.selected
+        ) {
           try {
             this.#container.start({
               containerSnapshot: { id: saved.containerSnapshotId },
@@ -903,6 +932,7 @@ export class Sandbox {
             await this.#restoreWorkspace({ r2Key: saved.r2Key, savedAt: saved.savedAt });
           }
         }
+        await this.#profile.restore(this.#files, owner);
         this.#restoring.set(false);
         await this.#restored(undefined);
         if (this.#project.get() !== undefined) {
@@ -935,6 +965,7 @@ export class Sandbox {
       await this.#launch();
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+    this.#profile.active(INACTIVITY_TIMEOUT_MS);
   }
 
   /** Starts the machine ahead of the agent's first command, as its project may take a while to set up. */

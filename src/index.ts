@@ -1,3 +1,4 @@
+import { profileName } from "./chrome-profile";
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
 import { repoRefusal } from "./project";
@@ -393,6 +394,26 @@ async function answerApi(
     if (parts[0] === "jobs") {
       return await answerJobs(request, url, owner, control);
     }
+    if (parts[0] === "profiles") {
+      if (request.method === "GET" && parts.length === 1) {
+        return json(await control.profiles());
+      }
+      if (request.method === "POST" && parts.length === 1) {
+        const name = profileName((await readJsonObject(request))?.["name"]);
+        if (!name) {
+          return json({ error: "Use 3 to 32 letters, digits or hyphens" }, 400);
+        }
+        return (await control.createProfile(name))
+          ? json({ name }, 201)
+          : json({ error: "Profile already exists" }, 409);
+      }
+      if (request.method === "DELETE" && parts.length === 2) {
+        const name = profileName(parts[1]);
+        return name && (await control.deleteProfile(name))
+          ? json({ deleted: name })
+          : json({ error: "No such profile" }, 404);
+      }
+    }
     if (parts[0] === "runners") {
       if (request.method === "GET" && parts.length === 1) {
         return json(await control.listRunners(owner));
@@ -559,7 +580,18 @@ async function answerApi(
         if (body["network"] !== undefined && (!route || spawnInput.target?.startsWith("runner:"))) {
           return json({ error: "network must be on, off or a runner id for a sandbox" }, 400);
         }
+        const profile = profileName(body["profile"]);
+        const selected = profile ? await control.profile(profile) : undefined;
+        if (
+          body["profile"] !== undefined &&
+          (!selected || spawnInput.target?.startsWith("runner:"))
+        ) {
+          return json({ error: "Choose an existing profile for a sandbox" }, 400);
+        }
         const { record, created } = await control.spawnAgent(spawnInput);
+        if (created && selected) {
+          await exports.Agent.getByName(record.id).chooseProfile(selected);
+        }
         if (created && route) {
           await control.network(record.id, route);
         }
@@ -577,6 +609,31 @@ async function answerApi(
       }
       const agent = exports.Agent.getByName(id);
       const action = parts[2];
+      if (action === "profile" && parts.length === 3) {
+        if (agentRecord.target?.startsWith("runner:")) {
+          return json({ error: "not a sandbox" }, 409);
+        }
+        if (request.method === "GET") {
+          const selected = await agent.profile();
+          const current = selected && (await control.profile(selected.name));
+          return json({ profile: current && current.id === selected?.id ? current.name : null });
+        }
+        if (request.method === "PUT") {
+          const raw = (await readJsonObject(request))?.["profile"];
+          const name = profileName(raw);
+          const selected = name ? await control.profile(name) : null;
+          if (raw !== null && !selected) {
+            return json({ error: "Choose an existing profile or null" }, 400);
+          }
+          if (!(await agent.chooseProfile(selected ?? null))) {
+            return json(
+              { error: `Stop the sandbox before switching: cloud-agents stop-sandbox ${id}` },
+              409,
+            );
+          }
+          return json({ profile: selected?.name ?? null });
+        }
+      }
       if (action === "network" && parts.length === 3) {
         if (agentRecord.target?.startsWith("runner:")) {
           return json({ error: "not a sandbox" }, 409);

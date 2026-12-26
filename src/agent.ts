@@ -1,3 +1,4 @@
+import type { ChromeProfile } from "./chrome-profile";
 import { DurableObject, exports } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
@@ -322,6 +323,11 @@ export class Agent extends DurableObject<Env> {
     super(ctx, env);
     this.sandbox = new Sandbox({
       container: ctx.container ?? new NoContainer(),
+      profile: {
+        selected: () => this.profile(),
+        save: async (profile, body, size) =>
+          this.#controlFor(await this.#owner()).saveProfile(profile, body, size),
+      },
       id: ctx.id.toString(),
       agentId: objectName(ctx) ?? ctx.id.toString(),
       loadOwner: () => this.#owner(),
@@ -2101,8 +2107,24 @@ export class Agent extends DurableObject<Env> {
     return Promise.resolve();
   }
 
+  profile(): ChromeProfile | undefined {
+    return this.ctx.storage.kv.get<ChromeProfile>("chromeProfile");
+  }
+
+  chooseProfile(profile: ChromeProfile | null): boolean {
+    if (!this.sandbox.canChooseProfile) {
+      return false;
+    }
+    if (profile === null) {
+      this.ctx.storage.kv.delete("chromeProfile");
+    } else {
+      this.ctx.storage.kv.put("chromeProfile", profile);
+    }
+    return true;
+  }
+
   async checkpointSandbox(): Promise<WorkspaceSnapshotRecord | undefined> {
-    return this.sandbox.saveWorkspace();
+    return this.sandbox.checkpoint();
   }
 
   usePreviousBackup(): Promise<WorkspaceSnapshotRecord> {

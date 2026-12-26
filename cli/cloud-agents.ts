@@ -20,6 +20,7 @@ type Config = { url: string; token: string };
 type StartAgentPayload = {
   task: string;
   network?: string;
+  profile?: string;
   name?: string;
   model?: string;
   target?: string;
@@ -84,8 +85,10 @@ const USAGE = `cloud-agents <command>
                                 Connect a connector. OAuth ones print a sign-in link;
                                 bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
   disconnect <id>               Remove a connector, its sign-in tokens and its stored key
-  start [--name N] [--model provider/model] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--wait] <task...>
+  start [--name N] [--model provider/model] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id
+  profiles [create|delete <name>] List, create or delete saved Chrome profiles
+  profile <agent> [name|--none] Show or choose a profile while the sandbox is stopped
   network <agent> [on|off|runner-id] Show or change web routing for a sandbox
   runners                       List your paired outbound runners (online/offline)
   runners add <id> [--name N] [--cwd dir] [--save]
@@ -361,16 +364,17 @@ async function main(argv: Array<string>): Promise<void> {
       const cwd = option(rest, "--cwd");
       const repo = option(rest, "--repo");
       const allowDomains = repeatedOption(rest, "--allow-domain");
+      const profile = option(rest, "--profile");
       const network = option(rest, "--network");
       const noInternet = flag(rest, "--no-internet");
       const wait = flag(rest, "--wait");
       const task = positional(rest).join(" ");
       if (task === "") {
         throw new Error(
-          "usage: cloud-agents start [--name N] [--model M] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--wait] <task...>",
+          "usage: cloud-agents start [--name N] [--model M] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
         );
       }
-      const payload: StartAgentPayload = { task, network };
+      const payload: StartAgentPayload = { task, network, profile };
       if (name) {
         payload.name = name;
       }
@@ -397,6 +401,31 @@ async function main(argv: Array<string>): Promise<void> {
       if (wait) {
         await waitFor(id, String(agent["operationId"]));
       }
+      return;
+    }
+    case "profiles": {
+      if (rest[0] === "create") {
+        console.log((await apiObject("POST", "/profiles", { name: need(rest[1]) }))["name"]);
+      } else if (rest[0] === "delete") {
+        console.log(
+          (await apiObject("DELETE", `/profiles/${encodeURIComponent(need(rest[1]))}`))["deleted"],
+        );
+      } else if (!rest.length || rest[0] === "list") {
+        for (const row of await apiArray("GET", "/profiles")) {
+          console.log(row["name"]);
+        }
+      } else {
+        throw new Error("usage: cloud-agents profiles [create|delete <name>]");
+      }
+      return;
+    }
+    case "profile": {
+      const path = `/agents/${encodeURIComponent(need(rest[0]))}/profile`;
+      const profile = rest[1] === "--none" ? null : rest[1];
+      const current = await (profile === undefined
+        ? apiObject("GET", path)
+        : apiObject("PUT", path, { profile }));
+      console.log(current["profile"] ?? "No profile");
       return;
     }
     case "network": {

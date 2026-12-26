@@ -1,0 +1,66 @@
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { describe, it, expect } from "vite-plus/test";
+import { profileName, profileKey } from "../src/chrome-profile";
+
+const script = join(import.meta.dirname, "..", "src", "chrome-profile.py");
+
+describe("saved Chrome profiles", () => {
+  it("uses per-owner, per-creation keys and Amp's names", () => {
+    expect(["ab", "-", "work", "Trips-1", "bad/name", "a".repeat(33)].map(profileName)).toEqual([
+      undefined,
+      undefined,
+      "work",
+      "Trips-1",
+      undefined,
+      undefined,
+    ]);
+    const profile = { name: "work", id: "first" };
+    expect(profileKey("ada", profile)).not.toBe(profileKey("grace", profile));
+    expect(profileKey("ada", profile)).not.toBe(profileKey("ada", { ...profile, id: "second" }));
+  });
+  it("preserves site stores but excludes tabs, symlinks, journals and Cloudflare Access cookies even in free pages", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chrome-profile-"));
+    try {
+      const data = join(dir, "Default");
+      mkdirSync(join(data, "Local Storage", "leveldb"), { recursive: true });
+      writeFileSync(join(data, "Local Storage", "leveldb", "123.ldb"), "site-data");
+      writeFileSync(join(data, "Sessions"), "private-tab");
+      symlinkSync(join(data, "Sessions"), join(data, "Local Storage", "bad"));
+      execFileSync("python3", [
+        "-I",
+        "-c",
+        `import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute('CREATE TABLE cookies(host_key TEXT,name TEXT,value TEXT)')
+    db.executemany('INSERT INTO cookies VALUES(?,?,?)', [('example.org','login','test-only'),('example.org','CF_Authorization','private-app'),('team.cloudflareaccess.com','other','private-auth')])`,
+        join(data, "Cookies"),
+      ]);
+      writeFileSync(join(data, "Cookies-journal.bak"), "private-journal");
+      const archive = join(dir, "saved");
+      execFileSync("python3", ["-I", script, "save", dir, archive]);
+      const bytes = readFileSync(archive);
+      expect(gunzipSync(bytes).includes("private-")).toBe(false);
+      const restored = join(dir, "second");
+      execFileSync("python3", ["-I", script, "restore", restored], { input: bytes });
+      expect(readFileSync(join(restored, "Default", "Cookies")).includes("test-only")).toBe(true);
+      expect(
+        readFileSync(join(restored, "Default", "Local Storage", "leveldb", "123.ldb"), "utf8"),
+      ).toBe("site-data");
+      expect(existsSync(join(restored, "Default", "Local Storage", "bad"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

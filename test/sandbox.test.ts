@@ -133,6 +133,7 @@ function setUp({ loadOwner = async () => "ada" } = {}) {
   };
   const sandbox = new Sandbox({
     container: fake<Container>(container),
+    profile: { selected: () => undefined, save: async () => true },
     id: "id",
     agentId: "agent",
     loadOwner,
