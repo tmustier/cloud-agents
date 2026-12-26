@@ -1,3 +1,4 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import { rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
 import { contentTypeOf } from "../src/content-type";
@@ -11,9 +12,11 @@ import {
   formatDeliveredMessage,
   formatFleetTree,
   formatSentFile,
+  formatShownChange,
   isMessageSource,
   explainReason,
   explainRunFailure,
+  parseShownChange,
 } from "../src/protocol";
 import type { AgentRecord } from "../src/protocol";
 import { IDLE } from "../src/timeline";
@@ -70,6 +73,46 @@ describe("what clients read from an agent's own words", () => {
         { kind: "steps" },
         { kind: "made", files: [file] },
       ]);
+    }
+  });
+
+  it("finds what a finished show_change showed, before and after", () => {
+    const before = { id: "f-1", name: 'old "list".png', contentType: "image/png", size: 40 };
+    const after = { id: "f-2", name: "new (2).png", contentType: "image/png", size: 42 };
+    const what = "The list: on a phone";
+    expect(answered("show_change", formatShownChange(what, before, after))).toMatchObject([
+      { kind: "steps" },
+      { kind: "made", changes: [{ what, before, after }], files: [] },
+    ]);
+    expect(answered("show_change", formatSentFile(after))).toMatchObject([{ kind: "steps" }]);
+    expect(answered("send_file", formatShownChange(what, before, after))).toMatchObject([
+      { kind: "steps" },
+    ]);
+  });
+
+  it("shows two pictures or two recordings, under one line", () => {
+    expect(
+      parseShownChange({ what: " The list,\n on a phone ", before: "/tmp/a.png", after: "b.JPG" }),
+    ).toEqual({
+      what: "The list, on a phone",
+      before: { path: "/tmp/a.png", contentType: "image/png" },
+      after: { path: "b.JPG", contentType: "image/jpeg" },
+    });
+    expect(parseShownChange({ what: "Opening", before: "a.mp4", after: "b.webm" })).toMatchObject({
+      before: { contentType: "video/mp4" },
+      after: { contentType: "video/webm" },
+    });
+    const refused: Array<JsonObject> = [
+      { before: "a.png", after: "b.png" },
+      { what: " ", before: "a.png", after: "b.png" },
+      { what: "The list", after: "b.png" },
+      { what: "The list", before: "a.png", after: "b.html" },
+      { what: "The list", before: "a.png", after: "notes" },
+      { what: "The list", before: "a.png", after: "b.mp4" },
+      { what: "The list", before: 1, after: ["b.png"] },
+    ];
+    for (const args of refused) {
+      expect(parseShownChange(args)).toEqual({ error: expect.any(String) });
     }
   });
 
