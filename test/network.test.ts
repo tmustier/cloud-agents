@@ -1,7 +1,9 @@
+import { once } from "node:events";
+import { createServer, request } from "node:http";
 import { describe, expect, it } from "vite-plus/test";
 import { isDomainAllowed, connectEntry } from "../src/egress-policy.ts";
-import { publicAddress, SharedNetwork } from "../cli/network.ts";
-import { NetworkStream } from "../src/network.ts";
+import { publicAddress, SharedNetwork, upstreamHeaders } from "../cli/network.ts";
+import { NetworkStream, WINDOW, FRAME_BYTES } from "../src/network.ts";
 import { RunnerNetwork } from "../src/runner-network.ts";
 import {
   connectDestination,
@@ -133,6 +135,45 @@ describe("runner CONNECT", () => {
 });
 
 describe("runner HTTP relay", () => {
+  it("frames every supported upload method independently of incoming length or transfer headers", async () => {
+    const fixture = createServer((req, res) => req.pipe(res));
+    fixture.listen(0, "127.0.0.1");
+    await once(fixture, "listening");
+    try {
+      const address = fixture.address();
+      if (!address || typeof address === "string") {
+        throw new Error("No fixture port");
+      }
+      const bytes = Buffer.from([0, 1, 42, 255]);
+      for (const method of ["DELETE", "OPTIONS", "PATCH", "POST", "PUT"]) {
+        const headers = upstreamHeaders(method, "example.org", [
+          ["Content-Length", "1"],
+          ["Transfer-Encoding", "invalid"],
+        ]);
+        const sent = request({
+          host: "127.0.0.1",
+          port: address.port,
+          method,
+          headers,
+          agent: false,
+        });
+        const echoed = new Promise<Buffer>((resolve, reject) => {
+          sent.once("error", reject);
+          sent.once("response", (res) => {
+            const chunks: Array<Buffer> = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.once("error", reject);
+            res.once("end", () => resolve(Buffer.concat(chunks)));
+          });
+        });
+        sent.write(bytes.subarray(0, 2));
+        sent.end(bytes.subarray(2));
+        expect(await echoed, method).toEqual(bytes);
+      }
+    } finally {
+      fixture.close();
+    }
+  });
   it("separates a required runner from best effort and off", () => {
     expect(["on", "off", "mac", "runner:On", "bad/id", undefined].map(networkRoute)).toEqual([
       "on",
@@ -269,8 +310,12 @@ describe("runner HTTP relay", () => {
     expect((await relay.fetch(broken, request)).status).toBe(502);
   });
   it("streams beyond the credit window, including a slow reader", async () => {
+    let credits = 0;
     const receiving = new NetworkStream(
-      socket(() => sending.credit()),
+      socket(() => {
+        credits++;
+        sending.credit();
+      }),
       "net:test",
       () => {},
     );
@@ -290,8 +335,21 @@ describe("runner HTTP relay", () => {
     const payload = new Uint8Array(3_000_000).fill(42);
     const writing = sending.write(payload).then(() => sending.end());
     await Promise.resolve();
-    const bytes = await new Response(receiving.body).arrayBuffer();
+    const reader = receiving.body.getReader();
+    const chunks: Array<Uint8Array> = [];
+    expect(credits).toBe(0);
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      chunks.push(value);
+      if (chunks.length === WINDOW) {
+        expect(value.length).toBe(FRAME_BYTES);
+        expect(credits).toBe(WINDOW);
+      }
+    }
     await writing;
-    expect(Buffer.from(bytes).equals(payload)).toBe(true);
+    expect(Buffer.concat(chunks).equals(payload)).toBe(true);
   });
 });

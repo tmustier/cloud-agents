@@ -25,8 +25,10 @@ export class NetworkStream {
           this.#incoming = controller;
         },
         pull: () => {
-          if (this.#received > 0 && !this.#closed) {
-            this.#received--;
+          // With highWaterMark 1, pull runs when the queue empties, not once per frame.
+          const drained = this.#received;
+          this.#received = 0;
+          for (let i = 0; i < drained && !this.#closed; i++) {
             this.send({ type: "credit", id });
           }
         },

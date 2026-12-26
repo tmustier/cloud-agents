@@ -71,6 +71,22 @@ function hopByHop(name: string): boolean {
   );
 }
 
+export function upstreamHeaders(method: string, host: string, fields: NetworkRequest["headers"]) {
+  const headers = Object.fromEntries(
+    fields.filter(
+      ([name]) =>
+        !hopByHop(name) &&
+        !/^(host|content-length|cf-.*|x-forwarded-.*|forwarded|x-real-ip)$/i.test(name),
+    ),
+  );
+  headers["host"] = host;
+  // Node does not default to chunked uploads for DELETE or OPTIONS.
+  if (method !== "GET" && method !== "HEAD") {
+    headers["transfer-encoding"] = "chunked";
+  }
+  return headers;
+}
+
 async function publicDestination(host: string): Promise<string | undefined> {
   const addresses = await lookup(host, { all: true, order: "ipv4first" });
   return addresses.every(({ address }) => publicAddress(address))
@@ -192,14 +208,7 @@ export class SharedNetwork {
       return;
     }
     signal.throwIfAborted();
-    const headers = Object.fromEntries(
-      message.headers.filter(
-        ([name]) =>
-          !hopByHop(name) &&
-          !/^(host|content-length|cf-.*|x-forwarded-.*|forwarded|x-real-ip)$/i.test(name),
-      ),
-    );
-    headers["host"] = url.host;
+    const headers = upstreamHeaders(method, url.host, message.headers);
     const open = url.protocol === "https:" ? https : http;
     const request = open({
       hostname: address,
