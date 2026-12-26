@@ -120,6 +120,7 @@ export function AgentList({
   }, [news]);
   const swipes = useRowSwipes(agents ?? [], refresh);
   const start = project === undefined ? "/new" : newIn(project.id);
+  const startLabel = project?.id === undefined ? "New agent" : `New agent in ${project.name}`;
   const dragNew = useDragNew(swipes.scroller, () => go(start));
   return (
     <section className="list" aria-label="Agents">
@@ -149,8 +150,8 @@ export function AgentList({
           <button
             type="button"
             className="icon only-wide drags"
-            aria-label="New agent"
-            title="New agent. Drag it onto a project to start one there."
+            aria-label={startLabel}
+            title={`${startLabel}. Drag it onto a project to start one there.`}
             {...dragNew}
           >
             <NewIcon />
@@ -186,7 +187,7 @@ export function AgentList({
           ))}
         </SwipedContext>
       </div>
-      <button type="button" className="new only-narrow drags" aria-label="New agent" {...dragNew}>
+      <button type="button" className="new only-narrow drags" aria-label={startLabel} {...dragNew}>
         <NewIcon />
       </button>
     </section>

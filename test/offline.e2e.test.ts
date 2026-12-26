@@ -1040,16 +1040,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       await press('button[aria-label="New agent"]');
       await pick("No project");
+      const garden = `[...document.querySelectorAll(".filters button")].find((one) => one.innerText.startsWith("Garden"))`;
+      await page.run(`${garden}.click()`);
       await press('button[aria-label="New agent in Garden"]');
       await newAgentHas("", "Garden");
-      await press('button[aria-label="New agent in no project"]');
+      await page.run(`${garden}.click()`);
+      await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
       await press('a[href^="/a/"]');
       await shows("You said: Start from the page");
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');
         const from = plus.getBoundingClientRect();
-        const to = document.querySelector('[aria-label="New agent in Garden"]').closest("[data-new]").getBoundingClientRect();
+        const to = ${garden}.getBoundingClientRect();
         const at = (x, y) => ({ clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, bubbles: true });
         plus.dispatchEvent(new PointerEvent("pointerdown", at(from.x + 4, from.y + 4)));
         window.dispatchEvent(new PointerEvent("pointermove", at(to.x + 40, to.y + 20)));
