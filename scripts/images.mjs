@@ -38,6 +38,8 @@ function wrangler(args, stdio) {
 }
 
 const REGISTRY = "registry.cloudflare.com";
+// agent-default (not a user rule): 2026-12-26
+const PUSH_ATTEMPTS = 4;
 const login = JSON.parse(
   wrangler(
     ["registries", "credentials", REGISTRY, "--pull", "--json"],
@@ -76,8 +78,19 @@ for (const { variable, name, context } of IMAGES) {
         `${name}:${tag} is not built yet and there is no Docker here to build it. Push the branch and let Cloudflare build it: see README "Deploy".`,
       );
     }
-    console.error(`Building ${name}:${tag}`);
-    wrangler(["build", context, "--tag", `${name}:${tag}`, "--push"], ["ignore", 2, "inherit"]);
+    for (let attempt = 1; ; attempt++) {
+      console.error(`Building ${name}:${tag}${attempt > 1 ? `, attempt ${attempt}` : ""}`);
+      try {
+        wrangler(["build", context, "--tag", `${name}:${tag}`, "--push"], ["ignore", 2, "inherit"]);
+        break;
+      } catch (error) {
+        // The registry sometimes times out on a layer's upload, and Docker gives up on the whole push. Built layers are
+        // cached, and pushed ones skipped, so trying again costs little.
+        if (attempt >= PUSH_ATTEMPTS) {
+          throw error;
+        }
+      }
+    }
     digest = await digestOf(name, tag);
     if (digest === undefined) {
       throw new Error(`${name}:${tag} was built but is not in the registry`);
