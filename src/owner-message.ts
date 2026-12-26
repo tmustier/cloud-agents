@@ -1,8 +1,16 @@
+import type { UserRecord } from "./auth.ts";
 import { formatError } from "./parse.ts";
 import type { SlackPostResult } from "./slack.ts";
 
 /** `failed` is worth another try; `unavailable` would fail the same way. */
 export type Delivery = { kind: "delivered" } | { kind: "unavailable" | "failed"; why: string };
+
+/** Where a user gets private messages; undefined for one who gets none. `slackPostMessage` checks that it is a person. */
+export function slackPerson(
+  user: Pick<UserRecord, "slackUserId" | "disabledAt"> | undefined,
+): string | undefined {
+  return user?.disabledAt === undefined ? user?.slackUserId || undefined : undefined;
+}
 
 /** Slack's errors that pass by themselves. */
 const PASSING: ReadonlySet<string> = new Set([

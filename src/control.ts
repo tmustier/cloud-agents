@@ -20,7 +20,7 @@ import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
 import { writeReport, writeSeen, writeStep } from "./agent-rows";
-import { deliverToOwner } from "./owner-message";
+import { deliverToOwner, slackPerson } from "./owner-message";
 import type { Delivery } from "./owner-message";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
@@ -161,16 +161,16 @@ export class Control extends DurableObject<Env> {
           : undefined,
       send: async (text, signal, active) => {
         const owner = this.#owner();
-        const user = await exports.Directory.getByName("directory").user(owner);
+        const user = slackPerson(await exports.Directory.getByName("directory").user(owner));
         const botToken = await this.#resolveSlackBotToken(owner);
-        if (!user?.slackUserId || user.disabledAt !== undefined || !botToken) {
+        if (user === undefined || !botToken) {
           throw new Error("Slack is not set up");
         }
         signal.throwIfAborted();
         if (!active()) {
           return;
         }
-        const sent = await slackPostMessage({ botToken, user: user.slackUserId, text, signal });
+        const sent = await slackPostMessage({ botToken, user, text, signal });
         if (!sent.ok) {
           throw new Error("Slack did not accept the job alert");
         }
@@ -214,10 +214,10 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "archived_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "schedules", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "repo", "TEXT");
-      ensureColumn(this.ctx.storage.sql, "agents", "said_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "owed", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "said_through", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "told_at", "INTEGER");
-      ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "told_through", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "seen_through", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
@@ -774,11 +774,6 @@ export class Control extends DurableObject<Env> {
     return undefined;
   }
 
-  async #resolveSlackUserId(owner: string): Promise<string | undefined> {
-    const user = await exports.Directory.getByName("directory").user(owner);
-    return user?.slackUserId || undefined;
-  }
-
   /**
    * Sends the owner a direct message, whose thread then reaches the agent. A new one each time, as Slack need not
    * notify about a reply in a thread.
@@ -793,10 +788,10 @@ export class Control extends DurableObject<Env> {
     const delivery = await deliverToOwner({
       post: async () => {
         const botToken = await this.#resolveSlackBotToken(owner);
-        const channel = await this.#resolveSlackUserId(owner);
-        return botToken === undefined || channel === undefined
+        const user = slackPerson(await exports.Directory.getByName("directory").user(owner));
+        return botToken === undefined || user === undefined
           ? undefined
-          : slackPostMessage({ botToken, channel, text: slackEscape(text), blocks });
+          : slackPostMessage({ botToken, user, text: slackEscape(text), blocks });
       },
       keep: ({ channel, ts }) => {
         onSent();
@@ -837,34 +832,41 @@ export class Control extends DurableObject<Env> {
 
   #alert(agentId: string, text: string, onSent?: () => void): Promise<Delivery> {
     const agentName = this.agent(this.#owner(), agentId)?.name ?? agentId;
-    const url = this.env.DOMAIN === "" ? {} : { url: `https://${this.env.DOMAIN}/a/${agentId}` };
+    // The page's login is the primary owner's.
+    const isOnPage = this.env.DOMAIN !== "" && this.#owner() === this.env.OWNER;
+    const url = !isOnPage ? {} : { url: `https://${this.env.DOMAIN}/a/${agentId}` };
     const blocks = buildAlertBlocks({ agentName, text, ...url });
     return this.#messageOwner(agentId, `${agentName}: ${text}`, blocks, onSent);
   }
 
   /**
-   * Alerts the owner about a run that ended at `endedAt`, unless they have seen it or this message went out before.
+   * Alerts the owner about a run that ended with entry `through`, unless they saw it or this message went out before.
    * False when it should be tried again.
    */
   async alertUnlessSeen(
     owner: string,
     agentId: string,
-    endedAt: number,
+    through: number,
     text: string,
   ): Promise<boolean> {
     const { sql } = this.ctx.storage;
     const row = sql
-      .exec<{ seen_at: number | null; told_at: number | null }>(
-        "SELECT seen_at, told_at FROM agents WHERE owner = ? AND id = ?",
+      .exec<{ seen_through: number | null; told_through: number | null }>(
+        "SELECT seen_through, told_through FROM agents WHERE owner = ? AND id = ?",
         owner,
         agentId,
       )
       .toArray()[0];
-    if (Math.max(row?.seen_at ?? 0, row?.told_at ?? 0) >= endedAt) {
+    if (Math.max(row?.seen_through ?? 0, row?.told_through ?? 0) >= through) {
       return true;
     }
     const delivery = await this.#alert(agentId, text, () => {
-      sql.exec("UPDATE agents SET told_at = ? WHERE owner = ? AND id = ?", endedAt, owner, agentId);
+      sql.exec(
+        "UPDATE agents SET told_through = ? WHERE owner = ? AND id = ?",
+        through,
+        owner,
+        agentId,
+      );
     });
     return delivery.kind !== "failed";
   }
@@ -1044,8 +1046,8 @@ export class Control extends DurableObject<Env> {
     writeStep(this.ctx.storage.sql, owner, id, step, Date.now());
   }
 
-  markSeen(owner: string, id: string, at: number): void {
-    writeSeen(this.ctx.storage.sql, owner, id, at);
+  markSeen(owner: string, id: string, through: number): void {
+    writeSeen(this.ctx.storage.sql, owner, id, through);
   }
 
   pinAgent(owner: string, id: string, pinned: boolean): void {
@@ -1089,8 +1091,7 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     for (const id of tree) {
       this.ctx.storage.sql.exec(
-        "UPDATE agents SET archived_at = COALESCE(archived_at, ?), seen_at = ? WHERE owner = ? AND id = ?",
-        now,
+        "UPDATE agents SET archived_at = COALESCE(archived_at, ?), seen_through = COALESCE(said_through, seen_through) WHERE owner = ? AND id = ?",
         now,
         owner,
         id,
@@ -1529,10 +1530,10 @@ type AgentSqlRow = {
   updated_at: number | null;
   archived_at: number | null;
   schedules: string | null;
-  said_at: number | null;
   said_through: number | null;
   /** 0 after the owner marked it as unread. */
-  seen_at: number | null;
+  seen_through: number | null;
+  owed: number | null;
   needs_answer: number | null;
   replies: string | null;
   pinned: number | null;
@@ -1614,13 +1615,11 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
       status: parseRunState(row.status),
       pendingApprovals: row.pending_approvals ?? 0,
       needsAnswer: row.needs_answer === 1,
-      ...(row.said_at !== null && { saidAt: row.said_at }),
-      ...(row.seen_at !== null && { seenAt: row.seen_at }),
+      owed: row.owed === 1,
+      ...(row.said_through !== null && { saidThrough: row.said_through }),
+      ...(row.seen_through !== null && { seenThrough: row.seen_through }),
     }),
   };
-  if (row.said_at !== null) {
-    record.saidAt = row.said_at;
-  }
   if (row.said_through !== null) {
     record.saidThrough = row.said_through;
   }

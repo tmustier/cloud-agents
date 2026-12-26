@@ -21,7 +21,7 @@ const SURE_MS = 5000;
 export function NextSteps({
   changes,
   replies,
-  since,
+  about,
   busy,
   shipping,
   onChanges,
@@ -30,8 +30,8 @@ export function NextSteps({
 }: {
   changes: AgentChanges | undefined;
   replies: ReadonlyArray<string>;
-  /** When the agent last did something, which tells an answered question from the next one. */
-  since: number | undefined;
+  /** The entry they answer, which tells one question from the next. */
+  about: number | undefined;
   busy: boolean;
   /** Its pull request is open already. */
   shipping: boolean;
@@ -42,7 +42,7 @@ export function NextSteps({
   send: (text: string, key: string) => Promise<void>;
 }) {
   const { pending, problem, run } = useAction();
-  const tried = useRef<{ text: string; key: string }>(undefined);
+  const tried = useRef<{ text: string; about: number | undefined; key: string }>(undefined);
   const [answered, setAnswered] = useState<number>();
   const [sure, setSure] = useState(false);
   useEffect(() => {
@@ -54,18 +54,18 @@ export function NextSteps({
   }, [sure]);
 
   const said = async (text: string) => {
-    if (tried.current?.text !== text) {
-      tried.current = { text, key: crypto.randomUUID() };
+    if (tried.current?.text !== text || tried.current.about !== about) {
+      tried.current = { text, about, key: crypto.randomUUID() };
     }
     const { key } = tried.current;
     if (await run(() => send(text, key))) {
       tried.current = undefined;
-      setAnswered(since);
+      setAnswered(about);
     }
   };
   const count = changedCount(changes);
   const { additions, deletions, inRepository } = changedLines(changes);
-  const offered = busy || (since !== undefined && answered === since) ? [] : replies;
+  const offered = busy || (about !== undefined && answered === about) ? [] : replies;
   const lands = inRepository && !busy;
   if (count === 0 && offered.length === 0 && problem === undefined) {
     return null;

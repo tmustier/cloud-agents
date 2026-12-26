@@ -17,6 +17,7 @@ import { Figures } from "./figures.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
+import { repliesAt, settledEntry } from "./settled.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
 import { WatchChips } from "./watch-chips.tsx";
@@ -58,17 +59,8 @@ export function Chat({
   const atEnd = useRef(true);
   const [away, setAway] = useState(false);
   const onScreen = useOnScreen(scroller);
-  const showsAnswer =
-    onScreen &&
-    !away &&
-    problem === undefined &&
-    live?.busy === false &&
-    (known?.entries.at(-1)?.id ?? -1) >= (agent?.saidThrough ?? 0);
-  useSeen(
-    id,
-    showsAnswer && agent?.unread === true ? (agent.saidAt ?? agent.updatedAt) : undefined,
-    refresh,
-  );
+  const newest = settledEntry(known, live, problem !== undefined);
+  useSeen(id, onScreen && !away ? newest : undefined, agent?.unread === true, refresh);
   const composer = useRef<ComposerActions<MessageChip>>(null);
   const [renaming, setRenaming] = useState(false);
   const [picked, setPicked] = useState<Choice>();
@@ -292,8 +284,8 @@ export function Chat({
           />
           <NextSteps
             changes={changes.changes}
-            replies={agent?.replies ?? []}
-            since={agent?.updatedAt}
+            replies={repliesAt(newest, agent)}
+            about={newest}
             busy={busy || live === undefined}
             shipping={agent?.watches?.some((url) => url.includes("/pull/")) === true}
             onEdit={(text) => {

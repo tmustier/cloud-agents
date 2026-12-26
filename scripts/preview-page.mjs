@@ -180,6 +180,11 @@ function chatOf({ task, updatedAt, activity, needsYou }) {
 
 const chats = new Map();
 const readers = new Map();
+/** Entries are numbered from 1. */
+const withEnd = (one) => ({
+  ...one,
+  ...(one.status !== "running" && { saidThrough: entriesOf(one).length }),
+});
 const live = (id) => ({
   busy: agents.find((one) => one.id === id)?.status === "running",
   partial: [],
@@ -277,10 +282,10 @@ const READS = {
 };
 const WRITES = {
   messages: (one, { text }) => hear(one, text),
-  seen: (one, { at }) =>
+  seen: (one, { through }) =>
     Object.assign(one, {
-      unread: at === 0,
-      ...(at > 0 && one.needsYou !== "approval" && { needsYou: undefined }),
+      unread: through === 0,
+      ...(through > 0 && one.needsYou !== "approval" && { needsYou: undefined }),
     }),
   pin: (one, { pinned }) => Object.assign(one, { pinned }),
   name: (one, { name }) => Object.assign(one, { name }),
@@ -317,7 +322,7 @@ function answer(method, path, body) {
     return undefined;
   }
   if (id === undefined && method === "GET") {
-    return agents;
+    return agents.map(withEnd);
   }
   if (id === undefined) {
     const made = agent(randomUUID(), body.task.slice(0, 60), 0, { task: body.task });

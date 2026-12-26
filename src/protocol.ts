@@ -99,10 +99,10 @@ export type AgentFleetReport = {
   usageCost: number;
   /** When it last did something, whoever looked at it since. */
   updatedAt: number;
-  /** When its last run ended, if its owner is the one to hear about it. */
-  saidAt?: number;
-  /** The newest entry of that run. */
+  /** The newest entry of its last run, once that ended. */
   saidThrough?: number;
+  /** Whether its owner is the one to hear about that run. */
+  owed?: boolean;
   needsAnswer?: boolean;
   replies?: Array<string>;
 };
@@ -139,8 +139,7 @@ export type AgentRecord = {
   repo?: string;
   /** Its last run ended after its owner last looked. */
   unread?: boolean;
-  /** When that run ended, and its newest entry: who shows it says so with `POST /agents/:id/seen`. */
-  saidAt?: number;
+  /** The newest entry of its last run, which `needsYou` and `replies` are about. */
   saidThrough?: number;
   needsYou?: NeedsYou;
   /** Answers its owner is likely to give, the likeliest first. */

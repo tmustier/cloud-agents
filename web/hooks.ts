@@ -268,16 +268,21 @@ export function useOnScreen(element: RefObject<Element | null>): boolean {
   return shown;
 }
 
-/** Tells the Worker that the person saw what the agent said up to `at`; undefined while they don't. */
-export function useSeen(id: string, at: number | undefined, onSeen: () => Promise<void>): void {
+/** Tells the Worker that the person saw the chat up to entry `through`, also when it is `unread` all the same. */
+export function useSeen(
+  id: string,
+  through: number | undefined,
+  unread: boolean,
+  onSeen: () => Promise<void>,
+): void {
   const [tries, setTries] = useState(0);
   useEffect(() => {
-    if (at === undefined) {
+    if (through === undefined) {
       return undefined;
     }
     let again: ReturnType<typeof setTimeout> | undefined;
     let left = false;
-    api.seen(id, at).then(onSeen, () => {
+    api.seen(id, through).then(onSeen, () => {
       // The list, read all the time, shows what is wrong.
       if (!left) {
         again = setTimeout(() => setTries((before) => before + 1), LIST_MS);
@@ -287,7 +292,7 @@ export function useSeen(id: string, at: number | undefined, onSeen: () => Promis
       left = true;
       clearTimeout(again);
     };
-  }, [id, at, onSeen, tries]);
+  }, [id, through, unread, onSeen, tries]);
 }
 
 /** The models agents can use; undefined until they are read. */

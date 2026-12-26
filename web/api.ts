@@ -122,8 +122,8 @@ export const api = {
   },
   abort: (id: string) => change(`/agents/${id}/abort`),
   stopTree: (id: string) => change(`/agents/${id}/stop`, { tree: true }),
-  /** What the agent said up to `at` was seen; 0 marks it as unread. */
-  seen: (id: string, at: number) => change(`/agents/${id}/seen`, { at }),
+  /** The conversation was seen up to entry `through`; 0 marks it as unread. */
+  seen: (id: string, through: number) => change(`/agents/${id}/seen`, { through }),
   pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
   archive: (id: string) => change(`/agents/${id}/archive`),
   unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),

@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, expect, it } from "vite-plus/test";
+import { attentionOf } from "../src/outcome.ts";
 import { writeReport, writeSeen, writeStep } from "../src/agent-rows.ts";
 
 let database = new DatabaseSync(":memory:");
@@ -24,7 +25,7 @@ beforeEach(() => {
   database = new DatabaseSync(":memory:");
   database.exec(`CREATE TABLE agents (id TEXT, owner TEXT, status TEXT, activity TEXT, sandbox INTEGER,
     pending_approvals INTEGER, usage_input INTEGER, usage_output INTEGER, usage_cost REAL, updated_at INTEGER,
-    archived_at INTEGER, said_at INTEGER, said_through INTEGER, seen_at INTEGER, needs_answer INTEGER, replies TEXT)`);
+    archived_at INTEGER, said_through INTEGER, owed INTEGER, seen_through INTEGER, needs_answer INTEGER, replies TEXT)`);
   database.exec("INSERT INTO agents (id, owner, status) VALUES ('a1', 'ada', 'idle')");
 });
 
@@ -33,7 +34,7 @@ it("keeps a step and its time when a report without a newer entry follows", () =
   writeStep(sql, "ada", "a1", "npm test", 500);
   report();
   expect(row()).toMatchObject({ activity: "npm test", updated_at: 500 });
-  report({ status: "idle", activity: "Merged", updatedAt: 900, saidAt: 900, saidThrough: 7 });
+  report({ status: "idle", activity: "Merged", updatedAt: 900, saidThrough: 7, owed: true });
   expect(row()).toMatchObject({ activity: "Merged", updated_at: 900, said_through: 7 });
   writeStep(sql, "ada", "a1", "too late", 950);
   expect(row()).toMatchObject({ activity: "Merged", updated_at: 900 });
@@ -42,11 +43,35 @@ it("keeps a step and its time when a report without a newer entry follows", () =
 it("marks as seen only what was seen, in whatever order the news arrives", () => {
   writeSeen(sql, "ada", "a1", 900);
   writeSeen(sql, "ada", "a1", 500);
-  expect(row()).toMatchObject({ seen_at: 900 });
+  expect(row()).toMatchObject({ seen_through: 900 });
   writeSeen(sql, "ada", "a1", 0);
-  expect(row()).toMatchObject({ seen_at: 0 });
+  expect(row()).toMatchObject({ seen_through: 0 });
   writeSeen(sql, "ada", "a1", 900);
-  expect(row()).toMatchObject({ seen_at: 900 });
+  expect(row()).toMatchObject({ seen_through: 900 });
   writeSeen(sql, "eve", "a1", 2000);
-  expect(row()).toMatchObject({ seen_at: 900 });
+  expect(row()).toMatchObject({ seen_through: 900 });
+});
+
+const attention = () => {
+  const { said_through: saidThrough, seen_through: seenThrough, needs_answer: asks } = row();
+  return attentionOf({
+    status: "idle",
+    pendingApprovals: 0,
+    owed: true,
+    needsAnswer: asks === 1,
+    saidThrough: Number(saidThrough),
+    seenThrough: Number(seenThrough),
+  });
+};
+
+it("stays seen when the run read in the chat is judged afterwards", () => {
+  report();
+  writeSeen(sql, "ada", "a1", 7);
+  const ended = { status: "idle", updatedAt: 900, saidThrough: 7, owed: true } as const;
+  report(ended);
+  expect(attention()).toEqual({});
+  report({ ...ended, needsAnswer: true, activity: "Asks" });
+  expect(attention()).toEqual({});
+  report({ ...ended, needsAnswer: true, saidThrough: 11 });
+  expect(attention()).toEqual({ unread: true, needsYou: "question" });
 });

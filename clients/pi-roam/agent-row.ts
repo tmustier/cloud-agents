@@ -25,8 +25,7 @@ export type AgentRow = {
 	readonly repo?: string | undefined;
 	/** Its last run ended after its owner last looked. */
 	readonly unread?: boolean | undefined;
-	/** When that run ended, and its newest entry. */
-	readonly saidAt?: number | undefined;
+	/** The newest entry of its last run, which `needsYou` and `replies` are about. */
 	readonly saidThrough?: number | undefined;
 	readonly needsYou?: "approval" | "question" | "failure" | undefined;
 	/** Answers its owner is likely to give. */

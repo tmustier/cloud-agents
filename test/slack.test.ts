@@ -12,8 +12,15 @@ import {
   stripBotMention,
   verifySlackSignature,
 } from "../src/slack";
+import type { SlackBlock } from "../src/slack";
+import { isJsonObject } from "../src/parse";
 
 const OWNER_SLACK_ID = "U0OWNER01";
+
+function sectionText(block: SlackBlock | undefined): string {
+  const text = block?.["text"];
+  return isJsonObject(text) && typeof text["text"] === "string" ? text["text"] : "";
+}
 
 describe("slack helpers", () => {
   it("never sends private alerts to a channel or an existing conversation ID", async () => {
@@ -59,6 +66,23 @@ describe("slack helpers", () => {
     ]);
     expect(shown).toContain("&lt;!channel&gt; &amp;");
     expect(shown).not.toMatch(/<[!@h]/);
+  });
+
+  it("keeps an approval within Slack's limit, however much escaping adds", () => {
+    const html = JSON.stringify({ html: "<p>&nbsp;</p>".repeat(1000) });
+    const input = { agentName: "<b>".repeat(200), agentId: "a1", tool: "send", key: "0123456789" };
+    for (const argumentsJson of [html, `{"a":"${"x".repeat(9000)}"}`, '{"to":"ada"}']) {
+      const blocks = [
+        buildApprovalBlocks({ ...input, argumentsJson })[0],
+        buildApprovalResolvedBlocks({ ...input, argumentsJson, allow: true, actor: "U1" })[0],
+      ];
+      for (const block of blocks) {
+        const text = sectionText(block);
+        expect(text.length).toBeLessThanOrEqual(3000);
+        expect(text.endsWith("\n```")).toBe(true);
+        expect(text.replaceAll(/&(?:amp|lt|gt);/g, "")).not.toMatch(/[&<>]/);
+      }
+    }
   });
 
   it("signs and verifies Slack requests with replay protection", async () => {

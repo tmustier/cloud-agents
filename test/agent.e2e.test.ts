@@ -469,7 +469,8 @@ describe("ephemeral deployment e2e", () => {
     expect(asked?.["activity"]).toBeTypeOf("string");
 
     expect(
-      (await api("POST", `/agents/${agentId}/seen`, { at: asked?.["saidAt"] ?? 0 })).status,
+      (await api("POST", `/agents/${agentId}/seen`, { through: asked?.["saidThrough"] ?? 0 }))
+        .status,
     ).toBe(200);
     expect((await api("GET", `/agents/${agentId}`)).status).toBe(200);
     expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);

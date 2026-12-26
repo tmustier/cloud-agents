@@ -699,14 +699,14 @@ async function answerApi(
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "seen") {
-        const { at } = await readOptionalJsonObject(request);
-        if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0) {
+        const { through } = await readOptionalJsonObject(request);
+        if (typeof through !== "number" || !Number.isSafeInteger(through) || through < 0) {
           return json(
-            { error: "at is required: the saidAt of what was seen, or 0 for unread" },
+            { error: "through is required: the newest entry seen, or 0 for unread" },
             400,
           );
         }
-        await control.markSeen(owner, id, Math.min(at, Date.now()));
+        await control.markSeen(owner, id, through);
         return json({ ok: true });
       }
       if (request.method === "POST" && action === "pin") {
