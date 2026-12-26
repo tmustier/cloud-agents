@@ -319,6 +319,7 @@ export class Agent extends DurableObject<Env> {
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
   readonly #judging = new Judging();
   #runnerTarget: RunnerTarget | undefined;
+  #networkChange = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -671,7 +672,16 @@ export class Agent extends DurableObject<Env> {
     return this.#runnerTarget !== undefined ? this.#runnerTarget.env() : this.sandbox.env();
   }
 
-  async setNetwork(route: NetworkRoute): Promise<{ route: NetworkRoute; runners: Array<string> }> {
+  setNetwork(route: NetworkRoute): Promise<{ route: NetworkRoute; runners: Array<string> }> {
+    const next = this.#networkChange.then(() => this.#setNetwork(route));
+    this.#networkChange = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+
+  async #setNetwork(route: NetworkRoute) {
     if (route !== "off") {
       this.ctx.storage.kv.put("usesSandboxSettings", true);
       await this.sandbox.enableRouting();
@@ -682,7 +692,7 @@ export class Agent extends DurableObject<Env> {
     const { reset, ...result } = await control.setNetwork(agentId, route);
     await resetConnections(
       reset,
-      () => this.sandbox.resetBrowserConnections(),
+      () => this.sandbox.resetBrowserConnections(route),
       (runner) => exports.Runner.getByName(runnerDoName(owner, runner)).closeTunnels(agentId),
       (id) => control.confirmNetworkReset(agentId, id),
     );

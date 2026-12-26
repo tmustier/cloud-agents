@@ -494,15 +494,27 @@ export class Sandbox {
     this.#routingEnabled = true;
   }
 
-  async resetBrowserConnections(): Promise<void> {
+  async resetBrowserConnections(route: NetworkRoute): Promise<void> {
+    if (this.#starting) {
+      await this.#starting;
+    }
+    if (route === "off") {
+      if (this.running) {
+        await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains(), false);
+      }
+      this.#routingEnabled = false;
+    }
     if (this.running) {
-      const proc = await this.#container.exec([
-        "sh",
-        "-c",
-        "pkill -USR2 -fx 'node /usr/local/sbin/browser-proxy.ts' || test $? = 1",
-      ]);
-      if ((await proc.exitCode) !== 0) {
-        throw new Error("Could not reset browser connections");
+      const mode = route === "off" ? "--route-off" : "--route-on";
+      const proc = await this.#container.exec(
+        ["sh", "-c", `${AWAIT_READY}; exec desktop ${mode}`],
+        { env: SHELL_ENV },
+      );
+      const { exitCode, stderr } = await proc.output();
+      if (exitCode !== 0) {
+        throw new Error(
+          new TextDecoder().decode(stderr).trim() || "Could not reset browser connections",
+        );
       }
     }
   }
@@ -931,10 +943,11 @@ export class Sandbox {
         if (image === undefined) {
           throw new Error("Sandbox container image is not bound");
         }
+        const route = this.#routingEnabled ? "desktop --route-on && " : "";
         const entrypoint = [
           "sh",
           "-c",
-          `cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; exec sleep infinity`,
+          `${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; exec sleep infinity`,
         ];
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();

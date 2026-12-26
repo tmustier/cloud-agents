@@ -69,6 +69,7 @@ function setUp({
     cloneProblem: "",
     checkedOut: new Array<boolean>(),
     commands: new Array<string>(),
+    entrypoint: "",
   };
   const run = async (command: string, stdin: ReadableStream | undefined) => {
     if (command.includes("codes=")) {
@@ -94,7 +95,8 @@ function setUp({
     get running() {
       return state.running;
     },
-    start: () => {
+    start: ({ entrypoint }: { entrypoint: Array<string> }) => {
+      state.entrypoint = entrypoint.join(" ");
       state.running = true;
       state.files = "";
     },
@@ -255,6 +257,7 @@ describe("workspace backups", () => {
     state.unavailableSettings = false;
     await sandbox.ready();
     expect(state.routingOff).toEqual([false]);
+    expect(state.entrypoint).toContain("desktop --route-on &&");
     await sandbox.stop();
     expect(state.profileSaves).toBe(1);
     expect(state.snapshots).toBe(0);
@@ -264,9 +267,18 @@ describe("workspace backups", () => {
     const { sandbox, state } = setUp();
     await sandbox.ready();
     expect(state.routingOff).toEqual([true]);
+    expect(state.entrypoint).not.toContain("desktop");
     await sandbox.enableRouting();
+    await sandbox.resetBrowserConnections("on");
     await sandbox.enableRouting();
-    expect(state.routingOff).toEqual([true, false]);
+    await sandbox.resetBrowserConnections("runner:home");
+    await sandbox.resetBrowserConnections("off");
+    expect(state.routingOff).toEqual([true, false, true]);
+    expect(state.commands.filter((command) => command.includes("exec desktop"))).toEqual([
+      expect.stringContaining("desktop --route-on"),
+      expect.stringContaining("desktop --route-on"),
+      expect.stringContaining("desktop --route-off"),
+    ]);
   });
 
   it("returns a profile warning alongside a successful workspace checkpoint and keeps running", async () => {

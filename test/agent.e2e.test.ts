@@ -986,7 +986,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     }
   });
 
-  it("refuses to start Chrome when another HTTP server occupies the proxy port", async ({
+  it("browses directly with routing off while another HTTP server occupies the proxy port", async ({
     expect,
   }) => {
     const started = await api("POST", "/agents", {
@@ -1005,9 +1005,10 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       );
       await shell.see("Serving HTTP on 127.0.0.1 port 7421");
       shell.type(
-        "if ! desktop >/dev/null && ! pgrep -x chrome; then echo proxy-''refused; fi; kill $other; exit\r",
+        "desktop >/dev/null && agent-browser open https://example.com && agent-browser eval 'document.title' && kill -0 $other && echo direct-''ok; kill $other; exit\r",
       );
-      await shell.see("proxy-refused");
+      await shell.see('"Example Domain"');
+      await shell.see("direct-ok");
       await shell.closed().toBe(4000);
     } finally {
       shell.close();
