@@ -434,6 +434,15 @@ async function checkedRequest(request: Request, account: string, token: string):
     onlyFields(body, ["permissions", "expiration_minutes"], "Registry credentials");
     return json(body);
   }
+  // Workers Builds: start a build again, cancel one or clear its cache, which change no Worker's settings.
+  if (
+    /^POST builds\/triggers\/[\w-]+\/(builds|purge_build_cache)$/.test(operation) ||
+    /^POST builds\/workers\/[\w-]+\/builds$/.test(operation) ||
+    /^PUT builds\/builds\/[\w-]+\/cancel$/.test(operation)
+  ) {
+    const body = await request.text();
+    return body === "" ? empty() : json(parseJsonObject(body));
+  }
   throw new Refused("Not a change agents may make");
 }
 

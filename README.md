@@ -175,7 +175,7 @@ So new code must read what the previous release stored, and work with the previo
 
 ### Test copies
 
-`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout, and `--delete` removes it. Copies share test-only buckets and can read and change each other's data, so put nothing private there. A cloud agent's sandbox can deploy, change or delete any test copy, and your other Workers too (Thomas chose this on 26 December 2026, so agents can remove waste themselves), but not cloud-agents itself: not the live Worker, its copies other than test copies, its container applications, or another Worker's binding to its objects, services or buckets (`src/cloudflare-deploy.ts`). The login can't change Workers Builds settings; deleting a Worker ends its builds.
+`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout, and `--delete` removes it. Copies share test-only buckets and can read and change each other's data, so put nothing private there. A cloud agent's sandbox can deploy, change or delete any test copy, and your other Workers too (Thomas chose this on 26 December 2026, so agents can remove waste themselves), but not cloud-agents itself: not the live Worker, its copies other than test copies, its container applications, or another Worker's binding to its objects, services or buckets (`src/cloudflare-deploy.ts`). Agents can read every build and its logs, and start, cancel or clear a build again, but not change a build's settings; deleting a Worker ends its builds. The login needs "Workers CI Write" (Workers Builds) among its permissions for that.
 
 ## Notes for maintainers
 
