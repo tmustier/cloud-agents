@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { generateBearerToken, hashToken, normalizeOwnerId } from "./auth";
 import type { AuthPrincipal, TokenRecord, UserRecord, UserRole } from "./auth";
+import { SaidIndex } from "./said";
+import type { Found, Said } from "./said";
 
 // agent-default (not a user rule): 2026-12-09 — OAuth callback state routing TTL.
 const OAUTH_STATE_TTL_MS = 30 * 60 * 1000;
@@ -28,6 +30,8 @@ export type RunnerAuthPrincipal = {
  * Actual user credentials, OAuth grants, agents, and approvals remain isolated inside per-owner Control DOs.
  */
 export class Directory extends DurableObject<Env> {
+  #said: SaidIndex | undefined;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     void ctx.blockConcurrencyWhile(async () => {
@@ -308,6 +312,19 @@ export class Directory extends DurableObject<Env> {
       )
       .toArray()[0];
     return row?.owner;
+  }
+
+  addSaid(agentId: string, messages: ReadonlyArray<Said>): void {
+    this.#index().add(agentId, messages);
+  }
+
+  searchSaid(text: string): Array<Found> {
+    return this.#index().search(text);
+  }
+
+  #index(): SaidIndex {
+    this.#said ??= new SaidIndex(this.ctx.storage.sql);
+    return this.#said;
   }
 
   registerRunnerToken(owner: string, runnerId: string, tokenHash: string): void {

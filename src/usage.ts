@@ -1,0 +1,237 @@
+import type { EntryRecord, UsageState } from "@earendil-works/pi-durable";
+import type { Usage } from "@earendil-works/pi-ai";
+import type { Sql } from "./sql";
+
+export type ModelUsage = {
+  /** Tokens sent that no cache held. */
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** In dollars, at the provider's list price. */
+  cost: number;
+};
+
+export type UsageByModel = { [model: string]: ModelUsage };
+
+export type UsageRow = ModelUsage & { day: string; model: string; agentId: string };
+
+/** `GET /usage-report?days=`: what the agents used, per day, model and agent. Days are the owner's, `YYYY-MM-DD`. */
+export type UsageReport = {
+  /** When recording began; what came before is in no row. */
+  since: number;
+  /** Every day asked for, oldest first, with today last. */
+  days: Array<string>;
+  rows: Array<UsageRow>;
+};
+
+/** `GET /agents/:id/usage`: all an agent has used. */
+export type AgentUsage = {
+  models: Array<ModelUsage & { model: string; requests: number }>;
+  tools: Array<{
+    name: string;
+    calls: number;
+    /** Characters it answered with, which the model then read. */
+    characters: number;
+  }>;
+};
+
+export const NO_USAGE: ModelUsage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  cost: 0,
+};
+
+const COUNTERS = ["input", "output", "cacheRead", "cacheWrite", "cost"] as const;
+
+export function sumOf(usages: Iterable<ModelUsage>): ModelUsage {
+  const sum = { ...NO_USAGE };
+  for (const usage of usages) {
+    for (const counter of COUNTERS) {
+      sum[counter] += usage[counter];
+    }
+  }
+  return sum;
+}
+
+export function usageByModel(models: UsageState["models"]): UsageByModel {
+  return Object.fromEntries(
+    Object.entries(models).map(([model, { input, output, cacheRead, cacheWrite, cost }]) => [
+      model,
+      { input, output, cacheRead, cacheWrite, cost: cost.total },
+    ]),
+  );
+}
+
+type UsedRow = {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  cost: number;
+};
+
+const USED = `input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL,
+  cache_write INTEGER NOT NULL, cost REAL NOT NULL`;
+
+/** Control's record of what agents use, by day, agent and model. */
+export class UsageLedger {
+  readonly #sql: Sql;
+  readonly #since: number;
+  readonly #date: Intl.DateTimeFormat;
+
+  constructor(sql: Sql, since: number, timeZone: string) {
+    this.#sql = sql;
+    this.#since = since;
+    this.#date = new Intl.DateTimeFormat("en-CA", { timeZone, dateStyle: "short" });
+    sql.exec(`CREATE TABLE IF NOT EXISTS usage_totals (
+      agent_id TEXT NOT NULL, model TEXT NOT NULL, ${USED}, PRIMARY KEY (agent_id, model)) WITHOUT ROWID`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS usage_days (
+      day TEXT NOT NULL, agent_id TEXT NOT NULL, model TEXT NOT NULL, ${USED},
+      PRIMARY KEY (day, agent_id, model)) WITHOUT ROWID`);
+  }
+
+  /** Books what `totals`, all the agent has used so far, adds to its last report; nothing when the report has none. */
+  record(
+    agent: { id: string; createdAt: number },
+    totals: UsageByModel | undefined,
+    now: number,
+  ): void {
+    if (totals === undefined) {
+      return;
+    }
+    const last = new Map(
+      this.#sql
+        .exec<UsedRow & { model: string }>(
+          "SELECT * FROM usage_totals WHERE agent_id = ?",
+          agent.id,
+        )
+        .toArray()
+        .map((row) => [row.model, usageOf(row)]),
+    );
+    const isFromBefore = last.size === 0 && agent.createdAt < this.#since;
+    if (isFromBefore) {
+      this.#keepTotal(agent.id, "", NO_USAGE);
+    }
+    for (const [model, total] of Object.entries(totals)) {
+      const before = last.get(model) ?? NO_USAGE;
+      if (COUNTERS.some((counter) => total[counter] > before[counter])) {
+        this.#keepTotal(agent.id, model, total);
+        if (!isFromBefore) {
+          const added = { ...total };
+          for (const counter of COUNTERS) {
+            added[counter] = Math.max(0, total[counter] - before[counter]);
+          }
+          this.#book(this.#date.format(now), agent.id, model, added);
+        }
+      }
+    }
+  }
+
+  /** What `owner`'s agents used in the last `count` days. One Control may hold the agents of an earlier owner too. */
+  report(owner: string, count: number, now: number): UsageReport {
+    const today = Date.parse(this.#date.format(now));
+    const days = Array.from({ length: count }, (_, index) =>
+      new Date(today - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10),
+    );
+    const rows = this.#sql
+      .exec<UsedRow & { day: string; agent_id: string; model: string }>(
+        `SELECT usage_days.* FROM usage_days JOIN agents ON agents.id = usage_days.agent_id
+         WHERE day >= ? AND agents.owner = ? ORDER BY day`,
+        days[0] ?? "",
+        owner,
+      )
+      .toArray()
+      .map((row) => ({ day: row.day, model: row.model, agentId: row.agent_id, ...usageOf(row) }));
+    return { since: this.#since, days, rows };
+  }
+
+  #keepTotal(agentId: string, model: string, total: ModelUsage): void {
+    this.#sql.exec(
+      `INSERT OR REPLACE INTO usage_totals (agent_id, model, input, output, cache_read, cache_write, cost)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      agentId,
+      model,
+      ...valuesOf(total),
+    );
+  }
+
+  #book(day: string, agentId: string, model: string, added: ModelUsage): void {
+    this.#sql.exec(
+      `INSERT INTO usage_days (day, agent_id, model, input, output, cache_read, cache_write, cost)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (day, agent_id, model) DO UPDATE SET
+         input = input + excluded.input, output = output + excluded.output,
+         cache_read = cache_read + excluded.cache_read, cache_write = cache_write + excluded.cache_write,
+         cost = cost + excluded.cost`,
+      day,
+      agentId,
+      model,
+      ...valuesOf(added),
+    );
+  }
+}
+
+const valuesOf = ({ input, output, cacheRead, cacheWrite, cost }: ModelUsage) => [
+  input,
+  output,
+  cacheRead,
+  cacheWrite,
+  cost,
+];
+
+function usageOf(row: UsedRow): ModelUsage {
+  const { input, output, cache_read: cacheRead, cache_write: cacheWrite, cost } = row;
+  return { input, output, cacheRead, cacheWrite, cost };
+}
+
+type ModelName = { provider: string; id: string };
+
+/**
+ * Books, once, what judging an agent's runs cost: the release of 26 December 2026 kept its sum apart, without the model,
+ * for which `model` stands in. It joins the agent's totals before they are first reported, so no day gets it.
+ */
+export async function bookJudgeSpent(
+  kv: Pick<SyncKvStorage, "get" | "delete">,
+  model: ModelName,
+  book: (model: ModelName, usage: Usage) => Promise<void>,
+): Promise<void> {
+  const spent = kv.get<{ input: number; output: number; cost: number }>("judgeSpent");
+  if (spent === undefined) {
+    return;
+  }
+  const { input, output, cost } = spent;
+  await book(model, {
+    input,
+    output,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: input + output,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+  });
+  kv.delete("judgeSpent");
+}
+
+/** Adds to `requests` and `tools` what `entries` hold. */
+export function countHistory(
+  entries: ReadonlyArray<Pick<EntryRecord, "model">>,
+  requests: Map<string, number>,
+  tools: Map<string, AgentUsage["tools"][number]>,
+): void {
+  for (const message of entries.flatMap((entry) => entry.model ?? [])) {
+    if (message.role === "assistant") {
+      const model = `${message.provider}/${message.model}`;
+      requests.set(model, (requests.get(model) ?? 0) + 1);
+    } else if (message.role === "toolResult") {
+      const { toolName: name, content } = message;
+      const tool = tools.get(name) ?? { name, calls: 0, characters: 0 };
+      tool.calls += 1;
+      for (const part of content) {
+        tool.characters += part.type === "text" ? part.text.length : 0;
+      }
+      tools.set(name, tool);
+    }
+  }
+}
