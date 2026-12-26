@@ -5,7 +5,8 @@ import { createModels } from "@earendil-works/pi-ai";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
-import type { ApprovalAsk, ApprovalDecision } from "./approvals";
+import { approvalToDecide } from "./approvals";
+import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
 import type { CatalogTool } from "./connectors";
@@ -58,13 +59,6 @@ import { objectName } from "./object-name.ts";
 registerLazyOAuthFlows();
 
 export type { ApprovalDecision };
-
-export type ApprovalRecord = ApprovalAsk & {
-  agentId: string;
-  createdAt: number;
-  decision?: ApprovalDecision;
-  deliveredAt?: number;
-};
 
 export type DecidedApproval = {
   agentId: string;
@@ -710,57 +704,28 @@ export class Control extends DurableObject<Env> {
       });
   }
 
-  decide(prefix: string, allow: boolean, reason?: string): DecidedApproval {
+  decide(prefix: string, allow: boolean, reason?: string, of?: AskingCall): DecidedApproval {
     const now = Date.now();
-    const pending = this.approvals(true).filter((a) => a.key.startsWith(prefix));
-    if (pending.length === 1 && pending[0] !== undefined) {
-      const approval = pending[0];
-      const decision: ApprovalDecision = { allow, at: now };
+    const { agentId, taskId, key, tool, argumentsJson, decision } = approvalToDecide(
+      { pending: this.approvals(true), recent: this.approvals(false) },
+      { prefix, allow, of },
+      now,
+    );
+    if (decision === undefined) {
+      const made: ApprovalDecision = { allow, at: now };
       if (reason) {
-        decision.reason = reason;
+        made.reason = reason;
       }
       this.ctx.storage.sql.exec(
         "UPDATE approvals SET decision = ? WHERE agent_id = ? AND task_id = ? AND key = ?",
-        JSON.stringify(decision),
-        approval.agentId,
-        approval.taskId,
-        approval.key,
+        JSON.stringify(made),
+        agentId,
+        taskId,
+        key,
       );
-      this.#syncAgentApprovalCount(approval.agentId);
-      return {
-        agentId: approval.agentId,
-        taskId: approval.taskId,
-        key: approval.key,
-        tool: approval.tool,
-        argumentsJson: approval.argumentsJson,
-      };
+      this.#syncAgentApprovalCount(agentId);
     }
-    if (pending.length > 1) {
-      throw new Error(`${prefix} matches ${pending.length} approvals`);
-    }
-    const undelivered = this.approvals(false).filter(
-      (a) =>
-        a.key.startsWith(prefix) &&
-        a.decision !== undefined &&
-        a.deliveredAt === undefined &&
-        a.until > now,
-    );
-    const firstUndelivered = undelivered[0];
-    if (undelivered.length === 1 && firstUndelivered?.decision !== undefined) {
-      if (firstUndelivered.decision.allow !== allow) {
-        throw new Error(
-          `Approval ${prefix} was already ${firstUndelivered.decision.allow ? "approved" : "refused"}`,
-        );
-      }
-      return {
-        agentId: firstUndelivered.agentId,
-        taskId: firstUndelivered.taskId,
-        key: firstUndelivered.key,
-        tool: firstUndelivered.tool,
-        argumentsJson: firstUndelivered.argumentsJson,
-      };
-    }
-    throw new Error(`No pending approval ${prefix}`);
+    return { agentId, taskId, key, tool, argumentsJson };
   }
 
   markApprovalDelivered(agentId: string, taskId: string, key: string): void {
@@ -827,6 +792,7 @@ export class Control extends DurableObject<Env> {
     const blocks = buildApprovalBlocks({
       agentName: name,
       agentId,
+      taskId: ask.taskId,
       tool: ask.tool,
       argumentsJson: ask.argumentsJson,
       key: ask.key,

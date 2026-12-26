@@ -2,6 +2,10 @@ import { parse } from "@earendil-works/elanor-markdown/core";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { describe, expect, it } from "vite-plus/test";
 import { accessEmail, accessSettings } from "../src/access.ts";
+import { parsePatch } from "../clients/pi-roam/patch-model.ts";
+import { toSend } from "../web/draft.ts";
+import { lineWords, placeOf } from "../web/line-comment.ts";
+import { revealed } from "../web/reveal.ts";
 import { assetAnswer, webRefusal, webRequest } from "../src/web.ts";
 
 const SETTINGS = {
@@ -137,16 +141,22 @@ describe("what the page may ask for", () => {
     expect(ask("DELETE", "/api/secrets/KEY", own)).toBe("not available here");
   });
 
+  it("reads what waits for approval, and decides one call at a time", () => {
+    const key = "0f".repeat(32);
+    expect(ask("GET", "/api/approvals")).toBeUndefined();
+    expect(ask("POST", `/api/approvals/${key}`, own)).toBeUndefined();
+    expect(ask("POST", `/api/approvals/${key}`)).toBe("sent from another site");
+    expect(ask("POST", `/api/approvals/${key}`, { origin: "https://evil.example" })).toBe(
+      "sent from another site",
+    );
+    for (const path of ["", "/0f0f", `/${key}/x`]) {
+      expect(ask("POST", `/api/approvals${path}`, own)).toBe("not available here");
+    }
+    expect(ask("GET", `/api/approvals/${key}`)).toBe("not available here");
+  });
+
   it("reaches nothing else", () => {
-    const paths = [
-      "users",
-      "tokens",
-      "credentials",
-      "connectors",
-      "runners",
-      "egress",
-      "approvals",
-    ];
+    const paths = ["users", "tokens", "credentials", "connectors", "runners", "egress"];
     for (const path of [...paths, "agents/a1/terminal", "agents/a1/machine", "agents/a1/../../x"]) {
       expect(ask("GET", `/api/${path}`)).toBe("not available here");
       expect(ask("POST", `/api/${path}`, own)).toBe("not available here");
@@ -175,6 +185,61 @@ it("reads bold and italics, which marked-cjk-friendly 0.1.4 breaks", () => {
   expect(parse("**b** *i*")).toMatchObject([
     { children: [{ type: "strong" }, { type: "text" }, { type: "emphasis" }] },
   ]);
+});
+
+it("sends a comment on a changed line with the line it is about", () => {
+  const chip = {
+    kind: "comment" as const,
+    id: "c",
+    label: "a.ts:12 rename it",
+    on: "`web/a.ts` line 12",
+    code: "const a = 1;",
+    text: "Rename it.",
+  };
+  expect(toSend([chip, "Then push.", { ...chip, on: "`b.ts` line 3" }])).toEqual({
+    files: [],
+    text: "On `web/a.ts` line 12:\n> const a = 1;\n\nRename it.\n\nThen push.\n\nOn `b.ts` line 3:\n> const a = 1;\n\nRename it.",
+  });
+});
+
+const patchRows = (...lines: Array<string>) =>
+  parsePatch(["@@ -1,2 +1,9 @@", ...lines].join("\n")).rows;
+
+function picked(lines: Array<string>, text: string) {
+  const among = patchRows(...lines);
+  const row = among.find((one) => one.text === text);
+  if (row === undefined) {
+    throw new Error("no such line");
+  }
+  return { row, among };
+}
+
+it("keeps a comment on its line when the patch changes, or says that the line moved on", () => {
+  const line = picked([" a {", "+one();", " }"], "one();");
+  expect(placeOf(line.among, line)).toBe(2);
+  expect(placeOf(patchRows(" a {", "+zero();", "+one();", " }"), line)).toBe(3);
+  expect(placeOf(patchRows(" a {", "+two();", " }"), line)).toBeUndefined();
+  expect(placeOf(patchRows(" a {", "+one();", "+one();", " }"), line)).toBeUndefined();
+  expect(lineWords("a.ts", { row: line.row, isStale: true })).toBe(
+    "`a.ts` line 2, which has changed since",
+  );
+});
+
+it("never moves a comment from a line that is gone to another like it", () => {
+  const twice = picked([" a {", "+return;", " }", " b {", "+return;", " }"], "return;");
+  expect(placeOf(patchRows(" a {", " }", " b {", "+return;", " }"), twice)).toBeUndefined();
+  const once = picked([" a {", "+return;", " done", " b {", " end"], "return;");
+  expect(placeOf(patchRows(" a {", " done", " b {", "+return;", " end"), once)).toBeUndefined();
+});
+
+it("opens a fold for each new link into it, and leaves it as the reader put it otherwise", () => {
+  const first = revealed({ open: false, target: undefined }, "18-1");
+  expect(first).toEqual({ open: true, target: "18-1" });
+  const closed = { ...first, open: false };
+  expect(revealed(closed, "18-1")).toBe(closed);
+  expect(revealed(closed, "24-0").open).toBe(true);
+  expect(revealed(closed, undefined).open).toBe(false);
+  expect(revealed(first, undefined).open).toBe(true);
 });
 
 const page = () => new Response("<html>", { headers: { "content-type": "text/html" } });

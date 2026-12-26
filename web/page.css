@@ -141,8 +141,9 @@ button {
   flex: 1;
 }
 
-.title > .quiet {
+.title > .agent-link {
   display: block;
+  color: var(--quiet);
   overflow: hidden;
   font-size: 13px;
   text-decoration: none;
@@ -397,6 +398,151 @@ button {
   border-radius: 8px;
   background: var(--fill);
   overflow-wrap: anywhere;
+}
+
+.agent-link {
+  color: inherit;
+}
+
+.event a:not(:hover),
+.fold > summary a:not(:hover),
+.said .agent-link:not(:hover) {
+  text-decoration-color: var(--semantic-color-border-primary);
+}
+
+.event a,
+.fold > summary a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.event {
+  display: flex;
+  gap: 8px;
+  color: var(--quiet);
+  font-size: 15px;
+}
+
+.event .gist {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.event time,
+.fold > summary time {
+  flex: none;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 22px;
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0 4px 14px;
+  border-inline-start: 2px solid var(--semantic-color-border-secondary);
+}
+
+.turn > * {
+  min-inline-size: 0;
+}
+
+.inside .turn > .fold {
+  padding-inline-start: 0;
+}
+
+.made {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.strip button {
+  flex: none;
+  padding: 0;
+}
+
+.strip img {
+  display: block;
+  block-size: 96px;
+  max-inline-size: 180px;
+  border: var(--line);
+  border-radius: 6px;
+  object-fit: cover;
+  object-position: top;
+}
+
+[data-linked] {
+  outline: 2px solid var(--semantic-color-focus-ring);
+  outline-offset: 6px;
+  border-radius: 8px;
+}
+
+.approval {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--semantic-color-border-primary);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.list .approval {
+  margin: 12px 16px 4px;
+}
+
+.list .approval a {
+  display: inline;
+  min-block-size: 0;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.approval dl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-block-size: 50vh;
+  margin: 0;
+  padding-block: 8px;
+  overflow: auto;
+  border-block: var(--line);
+}
+
+.approval dt {
+  font-size: 13px;
+}
+
+.approval dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+@media (pointer: coarse) {
+  .approval button {
+    min-block-size: 44px;
+    padding-inline: 18px;
+  }
+}
+
+.approval .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.approval .buttons .quiet {
+  font-size: 13px;
 }
 
 .said p {
@@ -695,17 +841,8 @@ dialog form {
   font-variant-numeric: tabular-nums;
 }
 
-.said time {
-  display: block;
-  text-align: end;
-}
-
-.said img {
-  display: block;
-  max-inline-size: 100%;
-  max-block-size: 260px;
-  margin-block-end: 8px;
-  border-radius: 6px;
+.said .acts {
+  justify-content: flex-end;
 }
 
 .start {
@@ -834,6 +971,43 @@ dialog form {
   color: var(--quiet);
   text-align: end;
   user-select: none;
+}
+
+button.number {
+  padding-block: 0;
+}
+
+.diff > [data-asks] {
+  cursor: pointer;
+}
+
+.diff > [data-asks]:hover {
+  box-shadow: inset 2px 0 var(--semantic-color-focus-ring);
+}
+
+.diff > .comment {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 12px 8px 54px;
+  padding: 8px 12px;
+  border: var(--line);
+  border-radius: 8px;
+  font-family: "Niphra Sans", system-ui, sans-serif;
+  font-size: 15px;
+}
+
+.diff > p.comment {
+  display: block;
+}
+
+.comment textarea {
+  font-size: 16px;
+}
+
+.comment .buttons {
+  display: flex;
+  gap: 8px;
 }
 
 .sign {

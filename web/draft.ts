@@ -1,11 +1,15 @@
 import type { ComposerValue } from "@earendil-works/elanor-react";
 import type { TimelineFile } from "../src/timeline.ts";
 
-/** A chip in a message: an attached file, on its way until it has `file`, an answer quoted whole, or a file the agent has. */
+/**
+ * A chip in a message: an attached file, on its way until it has `file`, an answer quoted whole, a file the agent has, or
+ * a comment on a line it changed.
+ */
 export type MessageChip =
   | { kind: "file"; id: string; label: string; file?: TimelineFile }
   | { kind: "quote"; id: string; label: string; text: string }
-  | { kind: "path"; id: string; label: string; path: string };
+  | { kind: "path"; id: string; label: string; path: string }
+  | { kind: "comment"; id: string; label: string; on: string; code: string; text: string };
 
 export type Message = ComposerValue<MessageChip>;
 
@@ -24,6 +28,9 @@ export function toSend(message: Message): Written {
       }
       if (part.kind === "path") {
         return `\`${part.path}\``;
+      }
+      if (part.kind === "comment") {
+        return `\n\nOn ${part.on}:\n> ${part.code}\n\n${part.text}\n\n`;
       }
       if (part.file !== undefined) {
         files.push(part.file.id);

@@ -1,21 +1,37 @@
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
+import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
-import { Markdown } from "@earendil-works/elanor-markdown/react";
+import { SmartToyIcon } from "@earendil-works/elanor-icons-react/smart-toy";
+import { imageLinks, Markdown } from "@earendil-works/elanor-markdown/react";
 import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
-import { memo, useState } from "react";
+import { createContext, memo, useContext, useState } from "react";
 import type { ReactNode } from "react";
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { didOf, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
-import type { Call, Row, Step, Steps } from "../clients/pi-roam/chat-model.ts";
-import type { TimelineEntry } from "../src/timeline.ts";
+import type {
+  Call,
+  Made,
+  Picture,
+  Row,
+  Shown,
+  StartedAgent,
+  Step,
+  Turn,
+} from "../clients/pi-roam/chat-model.ts";
+import { watchLabel } from "../clients/pi-roam/watch-label.ts";
+import { deriveChildRequestId } from "../src/protocol.ts";
+import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
+import { AgentLink } from "./agent-link.tsx";
 import { fileUrl, imageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { useAction } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
+import { Pictures, PictureStrip } from "./pictures.tsx";
+import type { Shot } from "./pictures.tsx";
+import { revealed } from "./reveal.ts";
 
 type Whole = (entries: ReadonlyArray<number>) => Promise<Array<TimelineEntry>>;
-
-export type Shown = Exclude<Row, Step> | Steps;
 
 export const ChatRow = memo(function ChatRow({
   row,
@@ -24,21 +40,35 @@ export const ChatRow = memo(function ChatRow({
   onQuote,
   going,
   whole,
+  target,
 }: {
-  row: Shown;
+  row: Shown | Turn;
   agent: string;
   /** Whose messages need no name. */
   reader: string | undefined;
   onQuote: (text: string) => void;
   going: boolean;
   whole: Whole;
+  /** The row a link to this chat names. */
+  target: string | undefined;
 }) {
   switch (row.kind) {
     case "message":
       return (
         <Said
+          id={row.key}
+          agent={agent}
+          linked={row.key === target}
           text={row.images > 0 ? withoutPictureMarks(row.text) : row.text}
-          note={row.from === reader ? undefined : row.from}
+          note={
+            row.agent === undefined ? (
+              row.from === reader ? undefined : (
+                row.from
+              )
+            ) : (
+              <AgentLink agent={row.agent}>{row.from}</AgentLink>
+            )
+          }
           at={row.at}
         >
           <Brought agent={agent} row={row} />
@@ -46,7 +76,11 @@ export const ChatRow = memo(function ChatRow({
       );
     case "answer":
       return (
-        <div className="spoken">
+        <div
+          className="spoken"
+          id={`m${row.key}`}
+          data-linked={row.key === target ? "" : undefined}
+        >
           <Answer text={row.text} writing={row.writing} />
           {row.at !== undefined && (
             <div className="acts">
@@ -59,6 +93,7 @@ export const ChatRow = memo(function ChatRow({
               >
                 <ReplyIcon />
               </IconButton>
+              <LinkButton agent={agent} id={row.key} />
               <Clock at={row.at} />
             </div>
           )}
@@ -68,7 +103,14 @@ export const ChatRow = memo(function ChatRow({
       return <StepsRow steps={row.steps} going={going} whole={whole} />;
     case "report":
       return (
-        <Fold title={row.failed ? `${row.name} ended without an answer` : `${row.name} finished`}>
+        <Fold
+          title={
+            <>
+              <AgentLink agent={row.agent}>{row.name}</AgentLink>{" "}
+              {row.failed ? "ended without an answer" : "finished"}
+            </>
+          }
+        >
           <Answer text={row.text} writing={false} />
         </Fold>
       );
@@ -78,8 +120,35 @@ export const ChatRow = memo(function ChatRow({
           <Answer text={row.text} writing={false} />
         </Fold>
       );
+    case "event":
+      return <Event row={row} />;
     case "image":
-      return <p className="quiet">Picture</p>;
+      return <Pictures shots={[shotOf(agent, row)]} />;
+    case "made":
+      return <MadeRow agent={agent} made={row} />;
+    case "turn":
+      return (
+        <Fold title={workedFor(row)} target={row.rows.find(({ key }) => key === target)?.key}>
+          <div className="turn">
+            {row.rows.length === 1 && row.rows[0]?.kind === "steps"
+              ? row.rows[0].steps.map((step) => (
+                  <StepRow key={step.key} step={step} whole={whole} />
+                ))
+              : row.rows.map((inner) => (
+                  <ChatRow
+                    key={inner.key}
+                    row={inner}
+                    agent={agent}
+                    reader={reader}
+                    onQuote={onQuote}
+                    going={false}
+                    whole={whole}
+                    target={target}
+                  />
+                ))}
+          </div>
+        </Fold>
+      );
     default:
       return <p className="failed">{errorText(row.text)}</p>;
   }
@@ -98,26 +167,153 @@ function errorText(text: string): string {
   }
 }
 
+function workedFor(turn: Turn): string {
+  return turn.ms === undefined || turn.ms < 1000
+    ? didWords(turn.rows.flatMap((row) => (row.kind === "steps" ? row.steps : [])))
+    : `Worked for ${spanWords(turn.ms)}`;
+}
+
+export function spanWords(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) {
+    return seconds === 1 ? "1 second" : `${seconds} seconds`;
+  }
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) {
+    return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return `${hours === 1 ? "1 hour" : `${hours} hours`}${rest === 0 ? "" : ` ${rest} min`}`;
+}
+
+function Event({ row }: { row: Extract<Row, { kind: "event" }> }) {
+  const line = (
+    <>
+      {row.url === undefined ? (
+        row.from
+      ) : (
+        <a href={row.url} target="_blank" rel="noreferrer">
+          {watchLabel(row.url)}
+        </a>
+      )}
+      : {row.title}
+    </>
+  );
+  const time = row.at !== undefined && <Clock at={row.at} />;
+  return row.more === "" ? (
+    <p className="event">
+      <span className="gist">{line}</span>
+      {time}
+    </p>
+  ) : (
+    <Fold title={line} note={time}>
+      <Answer text={row.more} writing={false} />
+    </Fold>
+  );
+}
+
+const shotOf = (agent: string, { entry, index }: Picture): Shot => ({
+  src: imageUrl(agent, entry, index),
+  alt: "Picture",
+});
+
+function MadeRow({ agent, made }: { agent: string; made: Made }) {
+  return (
+    <div className="made">
+      <PictureStrip shots={made.pictures.map((picture) => shotOf(agent, picture))} />
+      <Files files={made.files} />
+      {made.agents.map((started) => (
+        <StartedCard key={started.callId} parent={agent} started={started} />
+      ))}
+    </div>
+  );
+}
+
+/** Every agent, for rows that show another agent's name and state. */
+export const AgentsContext = createContext<ReadonlyArray<AgentRow>>([]);
+
+const STATES = new Map([
+  ["running", "Working"],
+  ["waiting_approval", "Waiting for approval"],
+  ["failed", "Failed"],
+  ["stopped", "Stopped"],
+  ["idle", "Finished"],
+]);
+
+function StartedCard({ parent, started }: { parent: string; started: StartedAgent }) {
+  const requestId = deriveChildRequestId(parent, started.callId);
+  const agent = useContext(AgentsContext).find((one) => one.requestId === requestId);
+  return (
+    <FileCard.Root>
+      <FileCard.Icon>
+        <SmartToyIcon />
+      </FileCard.Icon>
+      {agent === undefined ? (
+        <FileCard.Title>{started.name}</FileCard.Title>
+      ) : (
+        <>
+          <FileCard.Title render={<AgentLink agent={agent.id} />}>{agent.name}</FileCard.Title>
+          <FileCard.Description>
+            {agent.status === "running" && (
+              <>
+                <span className="working" aria-hidden="true" />{" "}
+              </>
+            )}
+            {STATES.get(agent.status) ?? agent.status}
+          </FileCard.Description>
+        </>
+      )}
+    </FileCard.Root>
+  );
+}
+
 export function Said({
+  id,
+  agent,
+  linked = false,
   text,
   note,
   at,
   children,
 }: {
+  id?: string;
+  agent?: string;
+  linked?: boolean;
   text: string;
-  note?: string | undefined;
+  note?: ReactNode;
   at?: number | undefined;
   children?: ReactNode;
 }) {
   return (
-    <div className="said">
+    <div
+      className="said"
+      id={id === undefined ? undefined : `m${id}`}
+      data-linked={linked ? "" : undefined}
+    >
       {note !== undefined && <span className="quiet">{note}</span>}
       {children}
       {quotesOf(text).map(({ quoted, words }, index) =>
         quoted ? <blockquote key={index}>{words}</blockquote> : <p key={index}>{words}</p>,
       )}
-      {at !== undefined && <Clock at={at} />}
+      {at !== undefined && (
+        <div className="acts">
+          {agent !== undefined && id !== undefined && <LinkButton agent={agent} id={id} />}
+          <Clock at={at} />
+        </div>
+      )}
     </div>
+  );
+}
+
+function LinkButton({ agent, id }: { agent: string; id: string }) {
+  return (
+    <CopyButton
+      value={() => `${location.origin}/a/${agent}#m${id}`}
+      icon={<LinkIcon />}
+      aria-label="Copy a link to this message"
+      hierarchy="tertiary"
+    />
   );
 }
 
@@ -162,24 +358,24 @@ const withoutPictureMarks = (text: string) =>
     .join("\n\n");
 
 /** The files and pictures a message came with. */
-function Brought({ agent, row }: { agent: string; row: Extract<Shown, { kind: "message" }> }) {
-  const pictures = row.files.filter((file) => file.contentType.startsWith("image/"));
-  const shown = [
-    ...pictures.map((file) => ({ key: file.id, url: fileUrl(file.id), name: file.name })),
-    ...Array.from({ length: row.images }, (_, index) => ({
-      key: String(index),
-      url: imageUrl(agent, row.entry, index),
-      name: "Picture",
-    })),
-  ];
-  const others = row.files.filter((file) => !pictures.includes(file));
+function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "message" }> }) {
+  const pictures = Array.from({ length: row.images }, (_, index) =>
+    shotOf(agent, { entry: row.entry, index }),
+  );
   return (
     <>
-      {shown.map(({ key, url, name }) => (
-        <a key={key} href={url} target="_blank" rel="noreferrer">
-          <img src={url} alt={name} loading="lazy" />
-        </a>
-      ))}
+      <Pictures shots={pictures} />
+      <Files files={row.files} />
+    </>
+  );
+}
+
+function Files({ files }: { files: ReadonlyArray<TimelineFile> }) {
+  const pictures = files.filter((file) => file.contentType.startsWith("image/"));
+  const others = files.filter((file) => !pictures.includes(file));
+  return (
+    <>
+      <Pictures shots={pictures.map((file) => ({ src: fileUrl(file.id), alt: file.name }))} />
       {others.map((file) => (
         <FileCard.Root key={file.id}>
           <FileCard.Icon>
@@ -204,7 +400,7 @@ function size(bytes: number): string {
 function Answer({ text, writing }: { text: string; writing: boolean }) {
   return (
     <div className="answer" data-text-context="prose">
-      <Markdown breaks text={text} writing={writing} />
+      <Markdown breaks text={text} writing={writing} components={imageLinks} />
     </div>
   );
 }
@@ -212,19 +408,28 @@ function Answer({ text, writing }: { text: string; writing: boolean }) {
 function Fold({
   title,
   note,
+  target,
   children,
 }: {
   title: ReactNode;
   note?: ReactNode;
+  /** The message in it that a link names. */
+  target?: string | undefined;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [kept, setKept] = useState({ open: target !== undefined, target });
+  const now = revealed(kept, target);
+  if (now !== kept) {
+    setKept(now);
+  }
+  const { open } = now;
   return (
     <details
       className="fold"
+      open={open}
       onToggle={(event) => {
         if (event.target === event.currentTarget) {
-          setOpen(event.currentTarget.open);
+          setKept({ open: event.currentTarget.open, target });
         }
       }}
     >

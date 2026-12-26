@@ -6,6 +6,8 @@ import type { AgentGroup } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
+import { ApprovalCards } from "./approvals.tsx";
+import type { Approvals } from "./approvals.tsx";
 import { go } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, NewIcon } from "./icons.tsx";
@@ -38,16 +40,22 @@ export function ago(at: number, now = Date.now()): string {
 
 export function AgentList({
   agents,
+  approvals,
   problem,
   selected,
 }: {
   agents: ReadonlyArray<AgentRow> | undefined;
+  approvals: Approvals;
   problem: Problem | undefined;
   selected: string | undefined;
 }) {
   const [search, setSearch] = useState("");
   const groups = useGroups(agents);
   const names = useMemo(() => repositoryNames(agents ?? []), [agents]);
+  const elsewhere = {
+    ...approvals,
+    waiting: approvals.waiting.filter((approval) => approval.agentId !== selected),
+  };
   const query = search.trim();
   return (
     <section className="list" aria-label="Agents">
@@ -58,6 +66,7 @@ export function AgentList({
         </button>
       </header>
       <div className="scroll">
+        <ApprovalCards approvals={elsewhere} agents={agents ?? []} />
         <input
           className="search"
           type="search"

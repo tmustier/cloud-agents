@@ -51,8 +51,10 @@ export function back(path: string): void {
 function onMove(listener: () => void) {
   moved.addEventListener("move", listener);
   window.addEventListener("popstate", listener);
+  window.addEventListener("hashchange", listener);
   return () => {
     moved.removeEventListener("move", listener);
+    window.removeEventListener("hashchange", listener);
     window.removeEventListener("popstate", listener);
   };
 }
@@ -67,6 +69,12 @@ export function useRoute(): Route {
     fresh: path === "/new",
   };
   return found?.[1] === undefined ? route : { ...route, id: found[1] };
+}
+
+/** The message the address names. */
+export function useTarget(): string | undefined {
+  const hash = useSyncExternalStore(onMove, () => location.hash);
+  return /^#m(\d+(?:-\d+)?)$/.exec(hash)?.[1];
 }
 
 function useShown(onShown: () => void): void {

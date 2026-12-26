@@ -1,3 +1,10 @@
+## [Unreleased]
+
+### Changed
+
+- Approving or refusing decides the very call shown, also when another agent asks for the same.
+- News from GitHub or Cloudflare and a schedule's wake-up are a line of their own in a cloud session, not a message.
+
 ## [0.19.0]
 
 ### Added

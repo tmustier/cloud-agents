@@ -4,13 +4,18 @@ import type { ComposerActions } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { canArchive } from "../clients/pi-roam/agent-tree.ts";
-import { rowsOf, withoutEnvelope, withSteps } from "../clients/pi-roam/chat-model.ts";
+import { rowsOf, withoutEnvelope, withTurns } from "../clients/pi-roam/chat-model.ts";
+import { AgentLink } from "./agent-link.tsx";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
+import { ApprovalCards } from "./approvals.tsx";
+import type { Approvals } from "./approvals.tsx";
 import { Changes, useChanges } from "./changes.tsx";
-import { ChatRow, Said } from "./chat-rows.tsx";
+import { AgentsContext, ChatRow, Said } from "./chat-rows.tsx";
+import { lineWords } from "./line-comment.ts";
+import type { LineComment } from "./line-comment.ts";
 import { Desktop } from "./desktop.tsx";
-import { back, go, useAction, useOnScreen, useSeen, useTimeline } from "./hooks.ts";
+import { back, go, useAction, useOnScreen, useSeen, useTarget, useTimeline } from "./hooks.ts";
 import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
 import { Figures } from "./figures.tsx";
@@ -20,6 +25,7 @@ import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
+import { PictureViewer } from "./pictures.tsx";
 import { WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
@@ -28,6 +34,7 @@ const AT_END = 60;
 export function Chat({
   id,
   agents,
+  approvals,
   models,
   showChanges,
   showDesktop,
@@ -35,6 +42,7 @@ export function Chat({
 }: {
   id: string;
   agents: ReadonlyArray<AgentRow>;
+  approvals: Approvals;
   models: Models | undefined;
   showChanges: boolean;
   showDesktop: boolean;
@@ -45,19 +53,25 @@ export function Chat({
   const action = useAction();
   const busy = live?.busy ?? agent?.status === "running";
   const names = useMemo(() => new Map(agents.map((one) => [one.id, one.name])), [agents]);
+  const [away, setAway] = useState(false);
+  const [isOpen, setOpen] = useState(busy);
+  if (isOpen !== busy && (busy || !away)) {
+    setOpen(busy);
+  }
   const rows = useMemo(
     () =>
       known === undefined || live === undefined
         ? []
-        : withSteps(rowsOf(known.entries, live, names)),
-    [known, live, names],
+        : withTurns(rowsOf(known.entries, live, names), isOpen),
+    [known, live, names, isOpen],
   );
   const changes = useChanges(id, String(busy));
 
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const atEnd = useRef(true);
-  const [away, setAway] = useState(false);
+  const target = useTarget();
+  const reached = useRef<string>(undefined);
+  const atEnd = useRef(target === undefined);
   const onScreen = useOnScreen(scroller);
   const newest = settledEntry(known, live, problem !== undefined);
   useSeen(id, onScreen && !away ? newest : undefined, agent?.unread === true, refresh);
@@ -71,6 +85,30 @@ export function Chat({
     }
   }, []);
   useLayoutEffect(toEnd, [toEnd, rows]);
+  const { run } = action;
+  useEffect(() => {
+    if (target === undefined || target === reached.current) {
+      reached.current = target;
+      return;
+    }
+    if (known === undefined || live === undefined) {
+      return;
+    }
+    atEnd.current = false;
+    const { earlier: through } = known;
+    const element = document.querySelector(`#m${CSS.escape(target)}`);
+    if (element === null && through !== undefined && through >= Number.parseInt(target)) {
+      void run(() => earlier(through));
+      return;
+    }
+    reached.current = target;
+    if (element === null) {
+      atEnd.current = true;
+      toEnd();
+    } else {
+      element.scrollIntoView({ block: "center" });
+    }
+  }, [target, known, live, earlier, run, toEnd]);
   useEffect(() => {
     const resized = new ResizeObserver(toEnd);
     for (const element of [scroller.current, content.current]) {
@@ -141,6 +179,21 @@ export function Chat({
     composer.current?.focus();
   }, []);
 
+  const comment = useCallback((path: string, { row, text, isStale }: LineComment) => {
+    const line = row.kind === "remove" ? row.old : row.new;
+    composer.current?.insert(
+      {
+        kind: "comment",
+        id: `comment:${crypto.randomUUID()}`,
+        label: `${path.split("/").at(-1)}:${line} ${text}`.slice(0, 80),
+        on: lineWords(path, { row, isStale }),
+        code: row.text,
+        text,
+      },
+      { space: true },
+    );
+  }, []);
+
   const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
   const items = [
@@ -165,8 +218,13 @@ export function Chat({
       : []),
   ];
   const commands = items.map((item) => ({ ...item, run: () => act(item.run) }));
+  const asked = {
+    ...approvals,
+    waiting: approvals.waiting.filter((approval) => approval.agentId === id),
+  };
   const parent = agents.find((one) => one.id === agent?.parentId);
-  const lastKind = rows.at(-1)?.kind;
+  const newestRow = rows.findLastIndex((row) => row.kind !== "made");
+  const lastKind = rows[newestRow]?.kind;
   return (
     <div className="agent" data-beside={showChanges || showDesktop ? "" : undefined}>
       <section className="chat" aria-label={agent?.name ?? "Agent"}>
@@ -180,11 +238,7 @@ export function Chat({
             <BackIcon />
           </button>
           <div className="title">
-            {parent !== undefined && (
-              <a href={`/a/${parent.id}`} className="quiet">
-                {parent.name}
-              </a>
-            )}
+            {parent !== undefined && <AgentLink agent={parent.id}>{parent.name}</AgentLink>}
             <h1>{agent?.name ?? "Agent"}</h1>
           </div>
           {agent !== undefined && !archived && agent.target?.startsWith("runner:") !== true && (
@@ -222,17 +276,21 @@ export function Chat({
               </button>
             )}
             {live === undefined && problem === undefined && <p className="quiet">Loading…</p>}
-            {rows.map((row, index) => (
-              <ChatRow
-                key={row.key}
-                row={row}
-                agent={id}
-                reader={agent?.owner}
-                onQuote={quote}
-                going={busy && index === rows.length - 1}
-                whole={whole}
-              />
-            ))}
+            <AgentsContext value={agents}>
+              {rows.map((row, index) => (
+                <ChatRow
+                  key={row.key}
+                  row={row}
+                  agent={id}
+                  reader={agent?.owner}
+                  onQuote={quote}
+                  going={busy && index === newestRow}
+                  whole={whole}
+                  target={target}
+                />
+              ))}
+            </AgentsContext>
+            <ApprovalCards approvals={asked} />
             {live?.queued.map((message) => (
               <Said
                 key={`queued-${message.id}`}
@@ -334,7 +392,8 @@ export function Chat({
           />
         )}
       </section>
-      {showChanges && <Changes id={id} read={changes} />}
+      <PictureViewer />
+      {showChanges && <Changes id={id} read={changes} onComment={comment} />}
       {showDesktop && <Desktop key={id} id={id} />}
     </div>
   );

@@ -11,6 +11,8 @@ export type AgentRow = {
 	/** What it does now, or how its last run ended. */
 	readonly activity?: string | undefined;
 	readonly parentId?: string | undefined;
+	/** `start:<parent>:<callId>` when an `agent_start` call made it. */
+	readonly requestId?: string | undefined;
 	/** Where it works when that is no sandbox: `runner:<id>`. */
 	readonly target?: string | undefined;
 	/** The addresses on GitHub whose news wakes it. */

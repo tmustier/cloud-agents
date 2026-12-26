@@ -56,6 +56,7 @@ describe("slack helpers", () => {
     const input = {
       agentName: "<!channel> & <https://evil.example|you>",
       agentId: "a1",
+      taskId: "1",
       tool: "send",
       argumentsJson: '{"to":"<@U1>"}',
       key: "0123456789",
@@ -70,7 +71,13 @@ describe("slack helpers", () => {
 
   it("keeps an approval within Slack's limit, however much escaping adds", () => {
     const html = JSON.stringify({ html: "<p>&nbsp;</p>".repeat(1000) });
-    const input = { agentName: "<b>".repeat(200), agentId: "a1", tool: "send", key: "0123456789" };
+    const input = {
+      agentName: "<b>".repeat(200),
+      agentId: "a1",
+      taskId: "t1",
+      tool: "send",
+      key: "0123456789",
+    };
     for (const argumentsJson of [html, `{"a":"${"x".repeat(9000)}"}`, '{"to":"ada"}']) {
       const blocks = [
         buildApprovalBlocks({ ...input, argumentsJson })[0],
@@ -229,6 +236,7 @@ describe("slack helpers", () => {
     const blocks = buildApprovalBlocks({
       agentName: "inbox-helper",
       agentId: "agent-1",
+      taskId: "12",
       tool: "superhuman__send_draft",
       argumentsJson: '{"draft_id":"d1"}',
       key: "deadbeef12345678",

@@ -1,3 +1,4 @@
+import type { ImageContent, Message } from "@earendil-works/pi-ai";
 import { isJsonObject } from "../parse";
 
 /** The entry kind Pi stores a session's messages as: who sent it, then what they wrote. */
@@ -27,4 +28,10 @@ export function withoutSender<Part>(
     0,
   );
   return content.slice(isJsonObject(data["chat"]) ? 2 : 1, content.length - read);
+}
+
+/** The images of one of the entry's messages, without those Pi read of a person's mentions. */
+export function picturesOf(entry: Entry, message: Message): Array<ImageContent> {
+  const content = message.role === "user" ? withoutSender(entry, message.content) : message.content;
+  return typeof content === "string" ? [] : content.filter((block) => block.type === "image");
 }

@@ -79,10 +79,14 @@ export function workerApi(fetchImpl: FetchLike, base: string, token: string) {
 		archive: (agent: string) => call("POST", `/agents/${id(agent)}/archive`),
 		startDesktop: (agent: string) => call("POST", `/agents/${id(agent)}/desktop`, {}, DESKTOP_TIMEOUT_MS),
 		restore: (agent: string) => call("POST", `/agents/${id(agent)}/restore`),
-		decide: (key: string, allow: boolean, reason?: string) =>
-			call("POST", `/approvals/${encodeURIComponent(key)}`, reason ? { allow, reason } : { allow }),
+		decide: ({ key, ...decision }: Decision) => call("POST", `/approvals/${encodeURIComponent(key)}`, decision),
 	};
 }
+
+type Decision = Pick<ApprovalRow, "key" | "agentId" | "taskId"> & {
+	readonly allow: boolean;
+	readonly reason?: string | undefined;
+};
 
 export type WorkerApi = ReturnType<typeof workerApi>;
 
@@ -144,10 +148,12 @@ function toTime(r: Record<string, unknown> | undefined): ScheduleRow["time"] | u
 
 function toApproval(value: unknown): ApprovalRow | undefined {
 	const r = record(value);
-	if (r === undefined || typeof r.key !== "string" || r.decision !== undefined) return undefined;
+	if (r === undefined || typeof r.key !== "string" || typeof r.taskId !== "string" || r.decision !== undefined)
+		return undefined;
 	return {
 		key: r.key,
 		agentId: text(r.agentId),
+		taskId: r.taskId,
 		tool: text(r.tool),
 		arguments: JSON.stringify(r.arguments ?? {}, null, 2),
 		createdAt: number(r.createdAt),

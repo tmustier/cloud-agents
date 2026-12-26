@@ -57,6 +57,8 @@ export type AgentRow = Static<typeof AgentRow>;
 export const ApprovalRow = obj({
 	key: str(),
 	agentId: str(),
+	/** With `agentId`, the call that asked: calls with the same arguments share a key. */
+	taskId: str(),
 	tool: str(),
 	arguments: str(),
 	createdAt: num(),
@@ -91,7 +93,15 @@ export const ConnectionKind = cloudPlugin.thing("connection", {
 			obj({ workspace: WorkspaceId, agent: str({ max: 100 }), channel: oneOf("stream", "control") }),
 			obj({ url: str() }),
 		),
-		decide: method(obj({ key: str({ max: 200 }), allow: bool(), reason: opt(str({ max: 2000 })) })),
+		decide: method(
+			obj({
+				key: str({ max: 200 }),
+				agentId: str({ max: 100 }),
+				taskId: str({ max: 100 }),
+				allow: bool(),
+				reason: opt(str({ max: 2000 })),
+			}),
+		),
 		configure: method(obj({ url: str({ max: 500 }), token: str({ max: 4000 }) })),
 		importFromCli: method(),
 	},

@@ -60,7 +60,7 @@ const oldServer = defineFacet((host) => {
 				hasToken: () => self.derive([snapshot.value], () => false),
 				error: () => self.derive([snapshot.value], ([s]) => s.error),
 				agents: () => self.derive([snapshot.value], ([s]) => s.agents),
-				approvals: () => self.derive([snapshot.value], ([s]) => s.approvals),
+				approvals: () => self.derive([snapshot.value], () => []),
 				refreshedAt: () => self.derive([snapshot.value], ([s]) => s.refreshedAt),
 				sessions: () => self.derive([snapshot.value], () => []),
 				refresh: async (ctx) => {
@@ -96,7 +96,7 @@ it("opens the agent list an older version stored", async () => {
 		await k.world.reload(cloudPlugin.name, context, connectionServer(fetch, piVault));
 		await k.holding(ann, k.pi, connection, async (ref) => {
 			assert.deepEqual(ref.agents!.value, [agent]);
-			assert.deepEqual(ref.approvals!.value, [approval]);
+			assert.deepEqual(ref.approvals!.value, []);
 		});
 	} finally {
 		await k.close();
