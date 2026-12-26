@@ -1897,14 +1897,15 @@ export class Agent extends DurableObject<Env> {
     this.sync.trigger();
   }
 
-  async stop(_reason?: string): Promise<void> {
+  async stop(_reason?: string): Promise<string | undefined> {
     await this.ctx.storage.put("stopped", true);
     await this.harness.abort();
     await this.#runnerTarget?.stop();
     await this.schedules.remove();
-    await this.sandbox.stop();
+    const warning = await this.sandbox.stop();
     await this.#controlFor(await this.#owner()).unwatch(this.#selfId());
     await this.#reconcile();
+    return warning;
   }
 
   /** What this agent changed in its workspace. Reads a running sandbox; never wakes one. */
@@ -2105,6 +2106,7 @@ export class Agent extends DurableObject<Env> {
       return gateway;
     }
     const { 0: client, 1: server } = new WebSocketPair();
+    server.addEventListener("message", () => this.sandbox.noteActivity());
     const joined = joinSockets(server, upstream);
     this.ctx.waitUntil(joined.then(() => this.sandbox.clientLeft()));
     return new Response(null, { status: 101, webSocket: client });
@@ -2142,9 +2144,10 @@ export class Agent extends DurableObject<Env> {
     return this.sandbox.usePreviousBackup();
   }
 
-  async stopSandbox(): Promise<void> {
-    await this.sandbox.stop();
+  async stopSandbox(): Promise<string | undefined> {
+    const warning = await this.sandbox.stop();
     this.sync.trigger();
+    return warning;
   }
 
   async status(): Promise<AgentStatus> {

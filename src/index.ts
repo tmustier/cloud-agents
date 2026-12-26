@@ -837,10 +837,14 @@ async function answerApi(
       if (request.method === "POST" && action === "stop") {
         const body = await readOptionalJsonObject(request);
         const ids = body["tree"] === true ? await control.agentTree(owner, id) : [id];
+        const warnings: Array<string> = [];
         for (const targetId of ids) {
-          await exports.Agent.getByName(targetId).stop(`stopped by ${owner}`);
+          const warning = await exports.Agent.getByName(targetId).stop(`stopped by ${owner}`);
+          if (warning) {
+            warnings.push(`${targetId}: ${warning}`);
+          }
         }
-        return json({ stopped: ids });
+        return json({ stopped: ids, warnings: warnings.length ? warnings : undefined });
       }
       if (request.method === "POST" && action === "archive") {
         const result = await control.archiveAgentTree(owner, id);
@@ -870,8 +874,8 @@ async function answerApi(
         }
       }
       if (request.method === "POST" && action === "stop-sandbox") {
-        await agent.stopSandbox();
-        return json({ ok: true });
+        const warning = await agent.stopSandbox();
+        return json({ ok: true, warning });
       }
       if (request.method === "GET" && action === "egress") {
         const limit = Number(url.searchParams.get("limit") ?? 100);

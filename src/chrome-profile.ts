@@ -77,6 +77,17 @@ export class SandboxProfile {
     }, EVERY_MS);
   }
 
+  async saveBeforeStop(): Promise<string | undefined> {
+    try {
+      await this.save(true);
+      return undefined;
+    } catch (error) {
+      const warning = `Chrome profile not saved: ${formatError(error)}`;
+      this.#tell(warning);
+      return warning;
+    }
+  }
+
   async save(stopping = false): Promise<void> {
     const profile = this.selected;
     if (!profile || !this.#container.running) {

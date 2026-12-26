@@ -39,6 +39,7 @@ function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
     running: false,
     profileSaves: 0,
     profileDeleted: false,
+    uploadFails: false,
     snapshots: 0,
     unsaved: false,
     restoring: false,
@@ -148,6 +149,9 @@ function setUp(withProfile = false, { loadOwner = async () => "ada" } = {}) {
       },
       save: async (_profile, body) => {
         await body.cancel();
+        if (state.uploadFails) {
+          throw new Error("Upload rejected");
+        }
         state.profileSaves++;
         return true;
       },
@@ -212,6 +216,30 @@ describe("workspace backups", () => {
     expect(state.profileSaves).toBe(3);
     expect(state.snapshots).toBe(0);
     expect(sandbox.canChooseProfile).toBe(true);
+  });
+
+  it("reports profile upload errors but still backs up the workspace and stops", async () => {
+    const { sandbox, state, r2 } = setUp(true);
+    await sandbox.ready();
+    state.files = "keep this";
+    state.uploadFails = true;
+    const warning = await sandbox.stop();
+    expect(warning).toContain("Upload rejected");
+    expect(state.notices).toContain(warning);
+    expect(state.running).toBe(false);
+    expect(state.snapshots).toBe(0);
+    expect(r2.get(FIRST)).toBe("keep this");
+  });
+
+  it("renews the profile timer on prepared sandbox activity but not on backups alone", async () => {
+    const { sandbox, state } = setUp(true);
+    await sandbox.ready();
+    await vi.advanceTimersByTimeAsync(28 * 60_000);
+    await sandbox.ready();
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(state.profileSaves).toBe(16);
+    await vi.advanceTimersByTimeAsync(32 * 60_000);
+    expect(state.profileSaves).toBe(29);
   });
 
   it("drops a deleted selection rather than saving an empty replacement or suppressing future snapshots", async () => {

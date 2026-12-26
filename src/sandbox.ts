@@ -339,6 +339,7 @@ export class Sandbox {
         );
       },
       onInput: () => {
+        this.noteActivity();
         this.#markUnsaved();
       },
       onQuiet: () => this.#saveUnsaved(),
@@ -351,7 +352,7 @@ export class Sandbox {
     if (this.#container.running) {
       await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
       if (!this.#restoring.get()) {
-        this.#profile.active(INACTIVITY_TIMEOUT_MS);
+        this.noteActivity();
       }
     }
   }
@@ -395,6 +396,9 @@ export class Sandbox {
   /** Backs up while the agent works, as it may not pause for hours and its container can end at any time. */
   async #saveRoutinely(): Promise<void> {
     await this.#saveUnsaved(true);
+    if (this.#active > 0) {
+      this.noteActivity();
+    }
     if (this.dirty || this.#active > 0) {
       this.#markUnsaved();
     }
@@ -547,7 +551,7 @@ export class Sandbox {
     if (!this.#onlyScripts || this.#starting !== undefined) {
       return;
     }
-    await this.#profile.save(true);
+    await this.#profile.saveBeforeStop();
     if (!this.#onlyScripts || this.#starting !== undefined) {
       return;
     }
@@ -598,6 +602,7 @@ export class Sandbox {
           if (this.#current?.gen !== gen) {
             return;
           }
+          this.noteActivity();
           this.#markUnsaved();
           this.#active++;
           this.#touch();
@@ -690,10 +695,8 @@ export class Sandbox {
     return changes;
   }
 
-  async stop(): Promise<void> {
-    if (!this.#restoring.get()) {
-      await this.#profile.save(true);
-    }
+  async stop(): Promise<string | undefined> {
+    const warning = this.#restoring.get() ? undefined : await this.#profile.saveBeforeStop();
     const saved = await this.saveWorkspace().catch(() => {});
     this.#epoch++;
     this.terminal.end();
@@ -708,6 +711,7 @@ export class Sandbox {
     if (saved !== undefined) {
       this.#unsaved.set(false);
     }
+    return warning;
   }
 
   #touch(): void {
@@ -978,6 +982,10 @@ export class Sandbox {
       await this.#launch();
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+    this.noteActivity();
+  }
+
+  noteActivity(): void {
     this.#profile.active(INACTIVITY_TIMEOUT_MS);
   }
 
@@ -1039,6 +1047,7 @@ export class Sandbox {
   async ready(): Promise<void> {
     if (this.#isPrepared && this.#container.running && !this.#restoring.get()) {
       await this.#refreshSecrets();
+      this.noteActivity();
       return;
     }
     this.#waiting++;
