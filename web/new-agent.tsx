@@ -11,6 +11,7 @@ import type { Choice } from "./model-picker.tsx";
 import { RepositoryPicker } from "./repository-picker.tsx";
 
 const LAST = "last-choice";
+const LAST_REPOSITORY = "last-repository";
 
 /** What was picked here last, while it is still offered. */
 function lastChoice({ default: usual, models }: Models): Choice {
@@ -44,7 +45,7 @@ export function NewAgent({
 }) {
   const [picked, setPicked] = useState<Choice>();
   const [repositories, setRepositories] = useState<Array<string>>();
-  const [repo, setRepo] = useState<string | null>(null);
+  const [lastRepo, setLastRepo] = useState(() => localStorage.getItem(LAST_REPOSITORY));
   useEffect(() => {
     api.repositories().then(
       (found) => setRepositories(found.map((one) => one.repo)),
@@ -52,6 +53,7 @@ export function NewAgent({
     );
   }, []);
   const actions = useRef<ComposerActions<MessageChip>>(null);
+  const repo = lastRepo !== null && repositories?.includes(lastRepo) === false ? null : lastRepo;
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   return (
     <section className="chat" aria-label="New agent">
@@ -94,7 +96,18 @@ export function NewAgent({
         }}
         footer={
           <>
-            <RepositoryPicker repositories={repositories} value={repo} onChange={setRepo} />
+            <RepositoryPicker
+              repositories={repositories}
+              value={repo}
+              onChange={(next) => {
+                setLastRepo(next);
+                if (next === null) {
+                  localStorage.removeItem(LAST_REPOSITORY);
+                } else {
+                  localStorage.setItem(LAST_REPOSITORY, next);
+                }
+              }}
+            />
             {choice !== undefined && models !== undefined && (
               <ModelPicker
                 models={models.models}

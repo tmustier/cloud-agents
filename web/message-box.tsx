@@ -4,7 +4,15 @@ import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
-import { before, keepWhileSent, storeDraft, storedDraft, toSend, uploading } from "./draft.ts";
+import {
+  before,
+  dropDraft,
+  keepWhileSent,
+  storeDraft,
+  storedDraft,
+  toSend,
+  uploading,
+} from "./draft.ts";
 import type { Message, MessageChip, Written } from "./draft.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -109,6 +117,7 @@ export function MessageBox({
     tried.current = undefined;
     if (!sendsAtOnce) {
       if (await run(() => send({ text, files, key }))) {
+        dropDraft(draft);
         setMessage([]);
       } else {
         tried.current = { said, key };
