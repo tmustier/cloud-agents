@@ -4,31 +4,36 @@ import { ChevronIcon } from "./icons.tsx";
 
 const NONE = "No repository";
 
-/** Where a new agent starts: a GitHub repository, or an empty folder. */
+/** Where a new agent starts: a GitHub repository, or an empty folder. With `ask`, a repository has to be picked. */
 export function RepositoryPicker({
   repositories,
   value,
   onChange,
+  ask,
 }: {
   repositories: ReadonlyArray<string> | undefined;
   value: string | null;
   onChange: (repo: string | null) => void;
+  /** What stands there until one is picked, where none is no choice. */
+  ask?: string;
 }) {
   const popup = useRef<HTMLDivElement>(null);
   return (
     <SearchableDropdown.Root
-      items={[NONE, ...(repositories ?? [])]}
-      value={value ?? NONE}
+      items={ask === undefined ? [NONE, ...(repositories ?? [])] : (repositories ?? [])}
+      value={value ?? (ask === undefined ? NONE : null)}
       autoHighlight
       onValueChange={(next: string | null) => onChange(next === NONE ? null : next)}
     >
       <SearchableDropdown.Trigger
-        aria-label="Repository"
+        aria-label={ask ?? "Repository"}
         variant="ghost"
         density="compact"
         className="pick"
       >
-        <span className="gist">{value?.split("/").at(-1) ?? NONE}</span>
+        <span className="gist">
+          {ask === undefined ? (value?.split("/").at(-1) ?? NONE) : (value ?? ask)}
+        </span>
         <ChevronIcon />
       </SearchableDropdown.Trigger>
       <SearchableDropdown.Portal>
@@ -42,7 +47,7 @@ export function RepositoryPicker({
             <SearchableDropdown.InputGroup>
               <SearchableDropdown.Input
                 aria-label="Search repositories"
-                placeholder="Search repositories"
+                placeholder={ask === undefined ? "Search repositories" : "Search"}
               />
             </SearchableDropdown.InputGroup>
             <SearchableDropdown.Empty>

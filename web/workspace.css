@@ -109,3 +109,13 @@ dialog.share .quiet {
 .sharing-default > .quiet {
   font-size: 14px;
 }
+
+.fields .pick {
+  align-self: stretch;
+  justify-content: space-between;
+  min-block-size: 44px;
+  padding-inline: 14px;
+  border-radius: 10px;
+  background: var(--semantic-color-background-canvas);
+  font-size: 16px;
+}
