@@ -1,6 +1,7 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse";
-import { isTestCopyName, TEST_FILES, TEST_KB } from "./test-copy";
+import { isTestCopyName } from "./test-copy";
+import testStorage from "./test-storage.json";
 
 class Refused extends Error {
   readonly refusal = this.message;
@@ -35,7 +36,10 @@ function checkBinding(binding: unknown, worker: string): void {
       break;
     case "r2_bucket": {
       const bucket = binding["bucket_name"];
-      ensureAllowed(bucket === TEST_FILES || bucket === TEST_KB, `${subject}: not a test bucket`);
+      ensureAllowed(
+        bucket === testStorage.FILES || bucket === testStorage.KB,
+        `${subject}: not a test bucket`,
+      );
       fields.push("bucket_name");
       break;
     }

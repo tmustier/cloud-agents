@@ -1,6 +1,3 @@
-export const TEST_FILES = "cloud-agents-test-files";
-export const TEST_KB = "cloud-agents-test-kb";
-
 /** A throwaway copy of this Worker, deployed to try a change with real agents. */
 export type TestCopy = { worker: string; token: string };
 

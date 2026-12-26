@@ -1,6 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { bindings, defineConfig, defineContainer, exports } from "cf/config";
-import { TEST_FILES, TEST_KB } from "./src/test-copy.ts";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 // Deployment settings live in an untracked .env file; see .env.example.
@@ -37,13 +36,25 @@ const jobs = defineContainer({
   },
 });
 
+// cf dev excludes modules imported by its config from the Worker module graph.
+const testStorage: unknown = JSON.parse(readFileSync("src/test-storage.json", "utf8"));
+if (
+  typeof testStorage !== "object" ||
+  testStorage === null ||
+  !("FILES" in testStorage) ||
+  typeof testStorage.FILES !== "string" ||
+  !("KB" in testStorage) ||
+  typeof testStorage.KB !== "string"
+) {
+  throw new Error("Missing test bucket names in src/test-storage.json");
+}
 const storage = live
   ? {
       KB: bindings.r2({ name: "cloud-agents-kb" }),
       FILES: bindings.r2({ name: "cloud-agents-files" }),
       VISITS: bindings.d1({ name: "kb-telemetry", id: "00000000-0000-4000-8000-000000000006" }),
     }
-  : { KB: bindings.r2({ name: TEST_KB }), FILES: bindings.r2({ name: TEST_FILES }) };
+  : { KB: bindings.r2({ name: testStorage.KB }), FILES: bindings.r2({ name: testStorage.FILES }) };
 
 export default defineConfig({
   accountId,

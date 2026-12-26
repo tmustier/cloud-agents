@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { openAuthenticatedWebSocket } from "../cli/runner.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
-import { TEST_FILES } from "../src/test-copy.ts";
+import testStorage from "../src/test-storage.json";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { workerIssuesUrl } from "../src/worker-watch.ts";
@@ -141,7 +141,7 @@ async function waitUntilStatus(
 
 async function deleteWorkspace(key: string, cfToken: string): Promise<void> {
   const response = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/r2/buckets/${TEST_FILES}/objects/${key}`,
+    `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/r2/buckets/${testStorage.FILES}/objects/${key}`,
     { method: "DELETE", headers: { authorization: `Bearer ${cfToken}` } },
   );
   if (!response.ok && response.status !== 404) {
