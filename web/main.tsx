@@ -12,6 +12,7 @@ import { Chat } from "./chat.tsx";
 import { tidyDevice } from "./device.ts";
 import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
+import { Newer } from "./newer.tsx";
 import { useNotificationPresses, useNotificationsWhileSignedIn } from "./notifications.tsx";
 import { Palette } from "./palette.tsx";
 import { Settings } from "./settings.tsx";
@@ -107,6 +108,7 @@ const root = document.querySelector("#root");
 if (root !== null) {
   createRoot(root).render(
     <StrictMode>
+      <Newer />
       <Page />
     </StrictMode>,
   );
