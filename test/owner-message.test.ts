@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { deliverToOwner, slackPerson } from "../src/owner-message.ts";
+import { agentPage, deliverToOwner, slackPerson } from "../src/owner-message.ts";
 import { slackPostMessage } from "../src/slack.ts";
 
 const SENT = { ok: true, channel: "D1", ts: "1.2" };
@@ -69,4 +69,11 @@ it("tries again after an HTTP error, whatever its body says", async () => {
       }
     }
   }
+});
+
+it("links to the page only for the owner it can sign in", () => {
+  const primary = { domain: "agents.example", isPrimary: true, agentId: "a1" };
+  expect(agentPage(primary)).toBe("https://agents.example/a/a1");
+  expect(agentPage({ ...primary, isPrimary: false })).toBeUndefined();
+  expect(agentPage({ ...primary, domain: "" })).toBeUndefined();
 });

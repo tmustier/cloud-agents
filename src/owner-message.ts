@@ -12,6 +12,15 @@ export function slackPerson(
   return user?.disabledAt === undefined ? user?.slackUserId || undefined : undefined;
 }
 
+/** Where an agent's owner can open it. The page signs in only the primary owner. */
+export function agentPage(of: {
+  domain: string;
+  isPrimary: boolean;
+  agentId: string;
+}): string | undefined {
+  return of.domain === "" || !of.isPrimary ? undefined : `https://${of.domain}/a/${of.agentId}`;
+}
+
 /** Slack's errors that pass by themselves. */
 const PASSING: ReadonlySet<string> = new Set([
   "ratelimited",

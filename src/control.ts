@@ -20,7 +20,7 @@ import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
 import { writeReport, writeSeen, writeStep } from "./agent-rows";
-import { deliverToOwner, slackPerson } from "./owner-message";
+import { agentPage, deliverToOwner, slackPerson } from "./owner-message";
 import type { Delivery } from "./owner-message";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
@@ -832,10 +832,12 @@ export class Control extends DurableObject<Env> {
 
   #alert(agentId: string, text: string, onSent?: () => void): Promise<Delivery> {
     const agentName = this.agent(this.#owner(), agentId)?.name ?? agentId;
-    // The page's login is the primary owner's.
-    const isOnPage = this.env.DOMAIN !== "" && this.#owner() === this.env.OWNER;
-    const url = !isOnPage ? {} : { url: `https://${this.env.DOMAIN}/a/${agentId}` };
-    const blocks = buildAlertBlocks({ agentName, text, ...url });
+    const url = agentPage({
+      domain: this.env.DOMAIN,
+      isPrimary: this.#owner() === this.env.OWNER,
+      agentId,
+    });
+    const blocks = buildAlertBlocks({ agentName, text, ...(url !== undefined && { url }) });
     return this.#messageOwner(agentId, `${agentName}: ${text}`, blocks, onSent);
   }
 
