@@ -94,7 +94,7 @@ export function WorkspacePart() {
           </button>
         ))}
       {workspace !== undefined && (
-        <div className="group">
+        <div className="sharing-default">
           <h3>New agents</h3>
           {isAdmin ? (
             <>

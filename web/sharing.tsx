@@ -88,7 +88,7 @@ export function ShareDialog({
             {PROMPT_WARNING}
           </p>
         )}
-        <div className="acts">
+        <div className="share-acts">
           <Button type="submit" disabled={chosen === sharing}>
             {chosen === "prompt" && sharing !== "prompt" ? "Let the workspace prompt" : "Save"}
           </Button>
