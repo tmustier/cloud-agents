@@ -39,6 +39,8 @@ export type AgentRow = {
 	readonly repo?: string | undefined;
 	/** Its last run ended after its owner last looked. */
 	readonly unread?: boolean | undefined;
+	/** When the person last wrote to it. */
+	readonly askedAt?: number | undefined;
 	/** The newest entry of its last run, which `needsYou` and `replies` are about. */
 	readonly saidThrough?: number | undefined;
 	/** A question or failure waits until the agent runs again, read or not. */
