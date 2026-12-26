@@ -1,3 +1,4 @@
+import { RunnerNetwork } from "./runner-network";
 import { DurableObject, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
 import { isJsonObject } from "./parse";
@@ -15,6 +16,7 @@ type DaemonAttachment = {
   owner: string;
   runnerId: string;
   connectedAt: number;
+  network?: boolean;
 };
 
 type AgentAttachment = {
@@ -40,6 +42,29 @@ type RunnerMeta = {
  * multiplex concurrent Agent `pi-env` stdio sessions onto it with epoch fencing.
  */
 export class Runner extends DurableObject<Env> {
+  readonly #network = new RunnerNetwork();
+
+  #sharing(): WebSocket | undefined {
+    const daemon = this.#activeDaemon(this.#meta().epoch);
+    if (daemon?.readyState !== WebSocket.OPEN) {
+      return undefined;
+    }
+    const info = readAttachment(daemon);
+    return info?.role === "daemon" && info.network ? daemon : undefined;
+  }
+
+  sharesNetwork(): boolean {
+    return this.#sharing() !== undefined;
+  }
+
+  async route(request: Request): Promise<Response> {
+    const daemon = this.#sharing();
+    if (daemon === undefined) {
+      return new Response("Runner isn't sharing its network", { status: 503 });
+    }
+    return this.#network.fetch(daemon, request);
+  }
+
   #meta(): RunnerMeta {
     const stored = this.ctx.storage.kv.get<RunnerMeta>("meta");
     if (stored !== undefined) {
@@ -70,6 +95,7 @@ export class Runner extends DurableObject<Env> {
     const meta = this.#meta();
     const nextMeta: RunnerMeta = { ...meta, epoch: meta.epoch + 1 };
     this.#saveMeta(nextMeta);
+    this.#network.disconnect();
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.close(4001, reason);
@@ -93,6 +119,7 @@ export class Runner extends DurableObject<Env> {
       const nextEpoch = prev.epoch + 1;
       const nextMeta: RunnerMeta = { owner, runnerId, epoch: nextEpoch };
       this.#saveMeta(nextMeta);
+      this.#network.disconnect();
 
       // Fence off and close any previous daemon and orphaned agent sessions from earlier epochs.
       for (const existing of this.ctx.getWebSockets()) {
@@ -169,6 +196,10 @@ export class Runner extends DurableObject<Env> {
     if (attachment.role === "daemon") {
       if (typeof message === "string") {
         const ctrl = parseRunnerControlMessage(message);
+        if (ctrl && "id" in ctrl) {
+          this.#network.control(ctrl);
+          return;
+        }
         if (ctrl === undefined) {
           return;
         }
@@ -177,6 +208,7 @@ export class Runner extends DurableObject<Env> {
           return;
         }
         if (ctrl.type === "hello") {
+          ws.serializeAttachment({ ...attachment, network: ctrl.capabilities.includes("network") });
           await this.#reportPresence(attachment.owner, attachment.runnerId, {
             online: true,
             hostname: ctrl.hostname,
@@ -213,6 +245,10 @@ export class Runner extends DurableObject<Env> {
 
       const decoded = decodeRunnerDataFrame(new Uint8Array(message));
       if (decoded === undefined) {
+        return;
+      }
+      if (decoded.sessionId.startsWith("net:")) {
+        this.#network.data(decoded.sessionId, decoded.payload);
         return;
       }
       const agentWs = this.ctx.getWebSockets(`session:${meta.epoch}:${decoded.sessionId}`)[0];
@@ -282,6 +318,7 @@ export class Runner extends DurableObject<Env> {
       return;
     }
     if (attachment.role === "daemon") {
+      this.#network.disconnect();
       for (const agentWs of this.ctx.getWebSockets(`epoch:${meta.epoch}`)) {
         try {
           agentWs.close(1012, `runner disconnected: ${reason}`);
@@ -332,7 +369,14 @@ function readAttachment(ws: WebSocket): SocketAttachment | undefined {
       typeof runnerId === "string" &&
       typeof connectedAt === "number"
     ) {
-      return { role: "daemon", epoch, owner, runnerId, connectedAt };
+      return {
+        role: "daemon",
+        epoch,
+        owner,
+        runnerId,
+        connectedAt,
+        network: value["network"] === true,
+      };
     }
   }
   if (role === "agent") {

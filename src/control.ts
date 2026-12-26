@@ -45,7 +45,7 @@ import type {
 } from "./protocol";
 import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
 import type { LendResult, TestCopy } from "./test-copy";
-import type { RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
+import type { NetworkRoute, RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import {
   buildAlertBlocks,
   buildApprovalBlocks,
@@ -1437,6 +1437,27 @@ export class Control extends DurableObject<Env> {
       .exec<{ name: string }>("SELECT name FROM jobs ORDER BY name")
       .toArray()
       .map(({ name }) => name);
+  }
+
+  network(agentId: string, set?: NetworkRoute) {
+    const key = `network:${agentId}`;
+    if (set !== undefined) {
+      this.ctx.storage.kv.put(key, set);
+    }
+    const route = set ?? this.ctx.storage.kv.get<NetworkRoute>(key) ?? "off";
+    const runners =
+      route === "off"
+        ? []
+        : this.listRunners(this.#owner())
+            .filter(
+              (r) =>
+                r.online &&
+                r.revokedAt === undefined &&
+                r.capabilities?.includes("network") &&
+                (route === "on" || route === `runner:${r.id}`),
+            )
+            .map((r) => r.id);
+    return { route, runners };
   }
 
   getRunner(owner: string, id: string): RunnerRecord | undefined {

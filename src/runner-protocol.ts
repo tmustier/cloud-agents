@@ -4,6 +4,77 @@
  */
 import type { JsonObject } from "@earendil-works/pi-durable";
 
+type Fields = Array<[string, string]>;
+export type NetworkRequest = {
+  type: "request";
+  id: string;
+  url: string;
+  method: string;
+  headers: Fields;
+};
+export type NetworkResponse = { type: "response"; id: string; status: number; headers: Fields };
+export type NetworkMessage =
+  | NetworkRequest
+  | NetworkResponse
+  | { type: "credit" | "cancel" | "denied" | "failed"; id: string };
+
+function fields(value: unknown): value is Fields {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item: unknown) =>
+        Array.isArray(item) &&
+        item.length === 2 &&
+        item.every((v: unknown) => typeof v === "string"),
+    )
+  );
+}
+
+function networkMessage(value: unknown): NetworkMessage | undefined {
+  if (!isPlainObject(value)) {
+    return undefined;
+  }
+  const { type, id, url, method, headers, status } = value;
+  if (typeof id !== "string" || !id.startsWith("net:")) {
+    return undefined;
+  }
+  if (type === "cancel" || type === "failed" || type === "credit" || type === "denied") {
+    return { type, id };
+  }
+  if (!fields(headers)) {
+    return undefined;
+  }
+  if (type === "request" && typeof url === "string" && typeof method === "string") {
+    return { type, id, url, method, headers };
+  }
+  if (
+    type === "response" &&
+    typeof status === "number" &&
+    Number.isInteger(status) &&
+    status >= 200 &&
+    status <= 599
+  ) {
+    return { type, id, status, headers };
+  }
+  return undefined;
+}
+
+export type NetworkRoute = "off" | "on" | `runner:${string}`;
+
+export function networkRoute(raw: unknown): NetworkRoute | undefined {
+  if (raw === "off" || raw === "on") {
+    return raw;
+  }
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  try {
+    return `runner:${normalizeRunnerId(raw.replace(/^runner:/, ""))}`;
+  } catch {
+    return undefined;
+  }
+}
+
 export type AgentTarget =
   | { readonly kind: "sandbox" }
   | { readonly kind: "runner"; readonly runnerId: string };
@@ -31,6 +102,7 @@ export type RunnerPresenceUpdate = {
 };
 
 export type RunnerControlMessage =
+  | NetworkMessage
   | {
       readonly type: "hello";
       readonly hostname: string;
@@ -176,7 +248,7 @@ export function parseRunnerControlMessage(raw: string): RunnerControlMessage | u
     case "pong":
       return typeof parsed["ts"] === "number" ? { type: "pong", ts: parsed["ts"] } : undefined;
     default:
-      return undefined;
+      return networkMessage(parsed);
   }
 }
 

@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vite-plus/test";
+import { publicAddress, SharedNetwork } from "../cli/network.ts";
+import { NetworkStream } from "../src/network.ts";
+import { RunnerNetwork } from "../src/runner-network.ts";
+import {
+  networkRoute,
+  parseRunnerControlMessage,
+  decodeRunnerDataFrame,
+} from "../src/runner-protocol.ts";
+
+function socket(send: (data: string | Uint8Array) => void): WebSocket {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the sending side of the socket is exercised.
+  return { send, readyState: WebSocket.OPEN } as WebSocket;
+}
+
+describe("runner HTTP relay", () => {
+  it("separates a required runner from best effort and off", () => {
+    expect(["on", "off", "mac", "runner:On", "bad/id", undefined].map(networkRoute)).toEqual([
+      "on",
+      "off",
+      "runner:mac",
+      "runner:on",
+      undefined,
+      undefined,
+    ]);
+  });
+  it("refuses non-public, mapped, translation and local network addresses", () => {
+    for (const ip of [
+      "127.0.0.1",
+      "0.0.0.0",
+      "10.0.0.1",
+      "100.100.100.200",
+      "169.254.169.254",
+      "172.31.0.1",
+      "192.168.0.1",
+      "192.0.2.1",
+      "198.18.1.1",
+      "224.0.0.1",
+      "255.255.255.255",
+      "168.63.129.16",
+      "::1",
+      "::ffff:7f00:1",
+      "64:ff9b::a9fe:a9fe",
+      "fe80::1%en0",
+      "fc00::1",
+      "2002:7f00:1::",
+      "2001:db8::1",
+      "ff00::1",
+    ]) {
+      expect(publicAddress(ip, {}), ip).toBe(false);
+    }
+    expect(publicAddress("2606:4700:4700::1111", {})).toBe(true);
+    expect(publicAddress("1.1.1.1", {})).toBe(true);
+    expect(
+      publicAddress("1.1.1.1", {
+        en0: [
+          {
+            family: "IPv4",
+            address: "1.1.1.3",
+            netmask: "255.255.255.0",
+            cidr: "1.1.1.3/24",
+            mac: "",
+            internal: false,
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+  it("returns a denial over the real framed transport without opening a socket", async () => {
+    const runner = new SharedNetwork();
+    const relay = new RunnerNetwork();
+    const back = socket((data) => {
+      if (typeof data !== "string") {
+        throw new Error("unexpected response");
+      }
+      const msg = parseRunnerControlMessage(data);
+      if (msg && "id" in msg) {
+        relay.control(msg);
+      }
+    });
+    const out = socket((data) => {
+      if (typeof data === "string") {
+        const msg = parseRunnerControlMessage(data);
+        if (msg && "id" in msg) {
+          runner.control(back, msg);
+        }
+      } else {
+        const frame = decodeRunnerDataFrame(data);
+        if (frame) {
+          runner.data(frame.sessionId, frame.payload);
+        }
+      }
+    });
+    for (const url of [
+      "http://192.168.0.1/",
+      "http://127.0.0.1:8799/",
+      "http://0x7f000001/",
+      "http://[::ffff:127.0.0.1]/",
+    ]) {
+      const response = await relay.fetch(out, new Request(url));
+      expect(response.status).toBe(403);
+    }
+  });
+  it("streams beyond the credit window, including a slow reader", async () => {
+    const receiving = new NetworkStream(
+      socket(() => sending.credit()),
+      "net:test",
+      () => {},
+    );
+    const sending = new NetworkStream(
+      socket((data) => {
+        if (typeof data === "string") {
+          throw new Error("unexpected control");
+        }
+        const frame = decodeRunnerDataFrame(data);
+        if (frame) {
+          receiving.receive(frame.payload);
+        }
+      }),
+      "net:test",
+      () => {},
+    );
+    const payload = new Uint8Array(3_000_000).fill(42);
+    const writing = sending.write(payload).then(() => sending.end());
+    await Promise.resolve();
+    const bytes = await new Response(receiving.body).arrayBuffer();
+    await writing;
+    expect(Buffer.from(bytes).equals(payload)).toBe(true);
+  });
+});

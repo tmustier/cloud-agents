@@ -20,8 +20,8 @@ import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./p
 import { formatFleetTree, isMessageSource } from "./protocol";
 import { answerSecrets } from "./secrets-api";
 import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
-import { formatAgentTarget, parseAgentTarget, runnerDoName } from "./runner-protocol";
 import { parseTestCopy } from "./test-copy";
+import { formatAgentTarget, parseAgentTarget, runnerDoName, networkRoute } from "./runner-protocol";
 import { parseDesktopChannel } from "./sandbox";
 import {
   buildApprovalBlocks,
@@ -555,7 +555,14 @@ async function answerApi(
           }
           first.thinking = thinking;
         }
+        const route = networkRoute(body["network"]);
+        if (body["network"] !== undefined && (!route || spawnInput.target?.startsWith("runner:"))) {
+          return json({ error: "network must be on, off or a runner id for a sandbox" }, 400);
+        }
         const { record, created } = await control.spawnAgent(spawnInput);
+        if (created && route) {
+          await control.network(record.id, route);
+        }
         const { operationId } = await exports.Agent.getByName(record.id).start(
           record,
           undefined,
@@ -564,11 +571,26 @@ async function answerApi(
         return json({ ...record, operationId }, created ? 201 : 200);
       }
       const id = parts[1];
-      if (id === undefined || (await control.agent(owner, id)) === undefined) {
+      const agentRecord = id === undefined ? undefined : await control.agent(owner, id);
+      if (id === undefined || agentRecord === undefined) {
         return json({ error: "no such agent" }, 404);
       }
       const agent = exports.Agent.getByName(id);
       const action = parts[2];
+      if (action === "network" && parts.length === 3) {
+        if (agentRecord.target?.startsWith("runner:")) {
+          return json({ error: "not a sandbox" }, 409);
+        }
+        if (request.method === "GET") {
+          return json(await control.network(id));
+        }
+        if (request.method === "PUT") {
+          const route = networkRoute((await readJsonObject(request))?.["route"]);
+          return route
+            ? json(await control.network(id, route))
+            : json({ error: "expected on, off or a runner id" }, 400);
+        }
+      }
       if (request.method === "GET" && action === undefined) {
         return json(await agent.status());
       }

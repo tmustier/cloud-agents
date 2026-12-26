@@ -1,3 +1,4 @@
+import { SharedNetwork } from "./network.ts";
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -16,6 +17,7 @@ const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
 
 export type StartRunnerOptions = {
+  shareNetwork?: boolean;
   workerUrl: string;
   runnerId: string;
   token: string;
@@ -71,6 +73,9 @@ function toWebSocketUrl(httpUrl: string, runnerId: string): string {
 export async function runOutboundRunner(options: StartRunnerOptions): Promise<void> {
   const piEnvBin = resolveLocalPiEnvBinary();
   const capabilities = detectCapabilities();
+  if (options.shareNetwork) {
+    capabilities.push("network");
+  }
   const wsUrl = toWebSocketUrl(options.workerUrl, options.runnerId);
   let stopping = false;
   let activeWs: WebSocket | undefined;
@@ -117,6 +122,7 @@ async function connectOnce(input: {
   options: StartRunnerOptions;
   onSocket: (ws: WebSocket) => void;
 }): Promise<boolean> {
+  const network = input.options.shareNetwork ? new SharedNetwork() : undefined;
   const sessions = new Map<string, ChildProcess>();
   let wasOpen = false;
 
@@ -142,6 +148,7 @@ async function connectOnce(input: {
       if (pingTimer !== undefined) {
         clearInterval(pingTimer);
       }
+      network?.disconnect();
       cleanupSessions();
       resolve(wasOpen);
     };
@@ -168,6 +175,10 @@ async function connectOnce(input: {
     ws.addEventListener("message", (event) => {
       if (typeof event.data === "string") {
         const msg = parseRunnerControlMessage(event.data);
+        if (msg && "id" in msg) {
+          network?.control(ws, msg);
+          return;
+        }
         if (msg === undefined) {
           return;
         }
@@ -238,6 +249,10 @@ async function connectOnce(input: {
       if (bytes !== undefined) {
         const decoded = decodeRunnerDataFrame(bytes);
         if (decoded === undefined) {
+          return;
+        }
+        if (decoded.sessionId.startsWith("net:")) {
+          network?.data(decoded.sessionId, decoded.payload);
           return;
         }
         const child = sessions.get(decoded.sessionId);

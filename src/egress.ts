@@ -9,6 +9,8 @@ import {
   wantsCloudflareLogin,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
+import { runnerDoName } from "./runner-protocol";
+import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 
 export type EgressProps = {
@@ -118,7 +120,20 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
         credential = await this.#addCredentials(request, forwarded.headers, agentId);
       }
       // Redirects return to the sandbox so credentials never leak and every redirect hop is re-checked and logged.
-      const response = await fetch(forwarded, { redirect: "manual" });
+      const { route, runners } = await exports.Control.getByName(
+        controlNameForOwner(owner, this.env.OWNER),
+      ).network(agentId);
+      const response = await this.#forward(forwarded, route, runners, credential);
+      if (
+        route === "off" &&
+        this.ctx.props.agentId &&
+        credential === undefined &&
+        (response.status === 403 ||
+          response.status === 429 ||
+          response.headers.get("cf-mitigated") === "challenge")
+      ) {
+        this.ctx.waitUntil(exports.Agent.getByName(agentId).webBlocked());
+      }
       const entry: EgressLogEntry = {
         owner,
         agentId,
@@ -222,6 +237,34 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
     }
     return added.length === 0 ? undefined : added.join(", ");
+  }
+
+  async #forward(
+    request: Request,
+    route: NetworkRoute,
+    runners: Array<string>,
+    credential?: string,
+  ): Promise<Response> {
+    if (route !== "off") {
+      if (credential === undefined && !request.headers.has("upgrade")) {
+        for (const id of runners) {
+          const runner = exports.Runner.getByName(runnerDoName(this.ctx.props.owner, id));
+          if (await runner.sharesNetwork()) {
+            return runner.route(request);
+          }
+        }
+      }
+      if (route !== "on") {
+        const reason =
+          credential !== undefined
+            ? "Platform credentials cannot be routed"
+            : request.headers.has("upgrade")
+              ? "WebSocket upgrades cannot be routed"
+              : `Required ${route} is offline or not sharing its network`;
+        return new Response(reason, { status: 503 });
+      }
+    }
+    return fetch(request, { redirect: "manual" });
   }
 
   #logEgress(entry: EgressLogEntry): void {
