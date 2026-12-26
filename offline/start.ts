@@ -27,7 +27,13 @@ export async function startOffline(of: { port: number; state: string }): Promise
   }
   const server = spawn(
     "npx",
-    ["cf", "dev", "--mode", "offline"].concat(["--", "--port", String(of.port), "--strictPort"]),
+    ["cf", "dev", "--mode", "offline"].concat([
+      "--",
+      "--port",
+      String(of.port),
+      "--strictPort",
+      "--bypass-lock",
+    ]),
     {
       cwd: ROOT,
       env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state },
