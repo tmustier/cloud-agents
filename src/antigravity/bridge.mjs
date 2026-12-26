@@ -632,7 +632,12 @@ function onUpdate(params) {
   }
   const kind = update.sessionUpdate;
   if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
-    if (isObject(update.content) && update.content.type === "text" && update.content.text) {
+    if (
+      !run.cancelled &&
+      isObject(update.content) &&
+      update.content.type === "text" &&
+      update.content.text
+    ) {
       emit(run.turn, kind === "agent_message_chunk" ? "text" : "thought", {
         text: String(update.content.text),
       });

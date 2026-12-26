@@ -79,7 +79,7 @@ environment on to `agy`, `HTTPS_PROXY` included.
 - `POST /results` `{ id, text, isError? }` → `{ delivered }`; answers that `call`. Repeating it changes nothing and
   answers the same. `delivered` is false for a call whose turn ended before it was answered. An id no `call` event had is 404.
 - `POST /cancel` → `{}`; cancels the running turn; it ends with `stop: "cancelled"`. Without one it does nothing.
-  Calls that wait for an answer get an error at once. An `agy` that has not ended the turn after 10 seconds is
+  Calls that wait for an answer get an error at once, and what `agy` still says is dropped. An `agy` that has not ended the turn after 10 seconds is
   stopped; the next turn starts it again.
 
 In `BRIDGE_DIR`: `events.jsonl` (the events, one per line), `state.json` (the session, the turn ids, the tools),
