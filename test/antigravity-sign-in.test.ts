@@ -1,0 +1,113 @@
+import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  failureIn,
+  linkIn,
+  modelsIn,
+  signInMachine,
+  signInToAntigravity,
+} from "../src/antigravity/sign-in.ts";
+import { signIns } from "../src/models.ts";
+
+const LINK =
+  "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=1.apps.googleusercontent.com&state=abc";
+const ASKS = `Open this URL in a browser to sign in with Google:\n\n  ${LINK}\n\nPaste the authorization code (or full callback URL) and press Enter:\n`;
+
+function signIn(says: { start: string; finish: string }, code: string | Error = "4/0Acode ") {
+  const ran: Array<{ script: string; env: Record<string, string> }> = [];
+  const told: Array<AuthEvent> = [];
+  const asked: Array<AuthPrompt> = [];
+  let stops = 0;
+  const done = signInToAntigravity(
+    {
+      run: async (script, env) => {
+        ran.push({ script, env });
+        return script === "finish" ? says.finish : says.start;
+      },
+      stop: async () => {
+        stops++;
+      },
+    },
+    {
+      notify: (event) => void told.push(event),
+      prompt: async (prompt) => {
+        asked.push(prompt);
+        if (typeof code !== "string") {
+          throw code;
+        }
+        return code;
+      },
+    },
+    "finish",
+  );
+  return { done, ran, told, asked, stops: () => stops };
+}
+
+describe("signing in to Antigravity", () => {
+  it("is offered beside the model providers, as a subscription", () => {
+    expect(signIns().find(({ provider }) => provider === "antigravity")).toEqual({
+      provider: "antigravity",
+      name: "Google Antigravity",
+      subscription: "Google AI plan, in Antigravity",
+      takesKey: false,
+    });
+  });
+
+  it("shows Google's link, gives the CLI the code and ends with the plan's models", async () => {
+    const { done, ran, told, asked, stops } = signIn({
+      start: ASKS,
+      finish: "OK\nGemini Neon (High)\nGemini Helium\n",
+    });
+    expect(await done).toBe("Gemini Neon (High)\nGemini Helium");
+    expect(told.at(-1)).toEqual({ type: "auth_url", url: LINK });
+    expect(asked).toHaveLength(1);
+    expect(ran[1]).toEqual({ script: "finish", env: { AGY_CODE: "4/0Acode" } });
+    expect(stops()).toBe(1);
+  });
+
+  it("says why when the CLI gives no link, and asks for no code", async () => {
+    const { done, asked, stops } = signIn({
+      start: "FAILED The Antigravity CLI could not be installed: curl: (6) no host",
+      finish: "",
+    });
+    await expect(done).rejects.toThrow("could not be installed");
+    expect(asked).toEqual([]);
+    expect(stops()).toBe(1);
+  });
+
+  it("says what Google or the CLI said about a code, in words a person can act on", async () => {
+    const refused = signIn({
+      start: ASKS,
+      finish: 'FAILED Error: token exchange failed: oauth2: "invalid_grant" "Bad Request"',
+    });
+    await expect(refused.done).rejects.toThrow(
+      'token exchange failed: oauth2: "invalid_grant" "Bad Request"',
+    );
+    const late = signIn({
+      start: ASKS,
+      finish: "FAILED Error: login timed out after 5m0s waiting for authorization code",
+    });
+    await expect(late.done).rejects.toThrow("waits five minutes for the code");
+    const silent = signIn({ start: ASKS, finish: "" });
+    await expect(silent.done).rejects.toThrow("did not sign in");
+  });
+
+  it("stops the machine when the person gives up", async () => {
+    const { done, ran, stops } = signIn(
+      { start: ASKS, finish: "OK" },
+      new Error("Login cancelled"),
+    );
+    await expect(done).rejects.toThrow("Login cancelled");
+    expect(ran).toHaveLength(1);
+    expect(stops()).toBe(1);
+  });
+
+  it("reads a step's output", () => {
+    expect(linkIn(ASKS)).toEqual({ url: LINK });
+    expect(linkIn("something else\nError: no network\n")).toEqual({ error: "Error: no network" });
+    expect(linkIn("")).toEqual({ error: "The Antigravity CLI gave no link." });
+    expect(failureIn("OK\nGemini")).toBeUndefined();
+    expect(modelsIn("OK\n")).toBeUndefined();
+    expect(signInMachine("thomas")).toBe("antigravity-sign-in:thomas");
+  });
+});

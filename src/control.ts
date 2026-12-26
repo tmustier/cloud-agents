@@ -5,7 +5,7 @@ import { fetchInstructions } from "./instructions";
 import type { Instructions } from "./instructions";
 import { DurableObject, exports } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai";
-import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
+import type { AuthInteraction, Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
 import { parseSharing } from "./sharing";
@@ -56,6 +56,13 @@ import type { Watch } from "./github-watches";
 import type { Schedule } from "./schedule";
 import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
+import {
+  ANTIGRAVITY,
+  finishSignIn,
+  signInMachine,
+  signInToAntigravity,
+} from "./antigravity/sign-in";
+import { CA, ENVIRONMENT_HOST } from "./sandbox";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
 import { modelProviders, signIns } from "./models";
@@ -190,6 +197,7 @@ export class Control extends DurableObject<Env> {
   readonly #projectSnapshots: ProjectSnapshots;
   readonly #usage: UsageLedger;
   readonly #logins = new Map<string, Logins>();
+  readonly #awaitAntigravity = new Set<string>();
   readonly #projects: AgentProjects;
   readonly #cloudflare: CloudflareLedger;
   #readingCloudflare: Promise<void> | undefined;
@@ -465,7 +473,14 @@ export class Control extends DurableObject<Env> {
     );
     return signIns().map((signIn) => {
       const signedIn = stored.get(signIn.provider);
-      return signedIn === undefined ? signIn : { ...signIn, signedIn };
+      if (signedIn === undefined) {
+        return signIn;
+      }
+      // Kept as the CLI's files, which the page would call a key.
+      return {
+        ...signIn,
+        signedIn: signIn.provider === ANTIGRAVITY ? { ...signedIn, type: "oauth" } : signedIn,
+      };
     });
   }
 
@@ -473,6 +488,10 @@ export class Control extends DurableObject<Env> {
     let logins = this.#logins.get(owner);
     if (logins === undefined) {
       logins = new Logins(async (provider, interaction) => {
+        if (provider === ANTIGRAVITY) {
+          await this.#signInToAntigravity(owner, interaction);
+          return;
+        }
         const known = modelProviders().find(({ id }) => id === provider);
         if (known?.auth.oauth === undefined) {
           throw new Error(`${provider} has no sign-in`);
@@ -485,6 +504,39 @@ export class Control extends DurableObject<Env> {
       this.#logins.set(owner, logins);
     }
     return logins;
+  }
+
+  async #signInToAntigravity(owner: string, interaction: AuthInteraction): Promise<void> {
+    const machine = exports.Agent.getByName(signInMachine(owner));
+    this.#awaitAntigravity.add(owner);
+    try {
+      const models = await signInToAntigravity(
+        {
+          run: (script, env) => machine.runSignIn(owner, script, env),
+          stop: () => machine.endSignIn(),
+        },
+        interaction,
+        finishSignIn(CA, ENVIRONMENT_HOST),
+      );
+      if (this.secret(owner, ANTIGRAVITY) === undefined) {
+        throw new Error("The sign-in was not stored.");
+      }
+      this.ctx.storage.kv.put("antigravityModels", models ?? "");
+    } finally {
+      this.#awaitAntigravity.delete(owner);
+    }
+  }
+
+  /**
+   * Keeps the files the Antigravity CLI holds `owner`'s sign-in in, base64 of a gzipped tar of them. Only the machine
+   * a sign-in of theirs is running on may store them, or any sandbox could sign its owner in as somebody else.
+   */
+  keepAntigravitySignIn(owner: string, agentId: string, files: string): boolean {
+    if (!this.#awaitAntigravity.has(owner) || agentId !== signInMachine(owner)) {
+      return false;
+    }
+    this.putCredential(owner, ANTIGRAVITY, { type: "api_key", key: files });
+    return true;
   }
 
   /** What a provider's sign-in knows this installation by, the same at every sign-in. */
