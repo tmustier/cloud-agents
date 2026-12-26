@@ -200,6 +200,11 @@ export const api = {
       PROVIDER_TIMEOUT_MS,
     ),
   disconnect: (id: string) => remove(`/connectors/${id}`),
+  /** Adds an MCP server of your own, or changes one you added. */
+  addConnector: (
+    id: string,
+    of: { url: string; description: string; auth: string; access: string },
+  ) => change(`/connectors/${encodeURIComponent(id)}`, of, "PUT"),
   allSecrets: () => read<Array<SecretRow>>("/secrets"),
   /** Left out, `value` and `use` stay as they are. */
   setSecret: (name: string, repo: string | undefined, of: { value?: string; use?: SecretUse }) =>

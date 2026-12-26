@@ -12,7 +12,7 @@ import { approvalToDecide, onlyCall, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
-import type { CatalogTool } from "./connectors";
+import type { CatalogTool, Connector } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
 import { GitHubWatches } from "./github-watches";
@@ -138,6 +138,7 @@ export class Control extends DurableObject<Env> {
       ctx.storage,
       () => this.#origin(),
       (id) => this.secret(this.#owner(), `connector:${id}`),
+      () => this.connectorList(),
     );
     const since = ctx.storage.kv.get<number>("usageSince") ?? Date.now();
     ctx.storage.kv.put("usageSince", since);
@@ -265,6 +266,9 @@ export class Control extends DurableObject<Env> {
       );
       this.ctx.storage.sql.exec(
         "CREATE TABLE IF NOT EXISTS jobs (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)",
+      );
+      this.ctx.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS added_connectors (id TEXT PRIMARY KEY, connector TEXT NOT NULL, created_at INTEGER NOT NULL)",
       );
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS runners (
 				id TEXT PRIMARY KEY,
@@ -516,7 +520,7 @@ export class Control extends DurableObject<Env> {
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */
   async connectorBearer(owner: string, id: string): Promise<string | undefined> {
-    const connector = connectorById(id);
+    const connector = this.connector(id);
     if (connector === undefined) {
       return undefined;
     }
@@ -540,7 +544,7 @@ export class Control extends DurableObject<Env> {
     id: string,
     staleToken?: string,
   ): Promise<string | undefined> {
-    const connector = connectorById(id);
+    const connector = this.connector(id);
     if (connector === undefined || connector.auth === "bearer") {
       return this.connectorBearer(owner, id);
     }
@@ -632,9 +636,10 @@ export class Control extends DurableObject<Env> {
     this.ctx.storage.kv.put("origin", origin);
     await this.lifecycle.start();
     const owner = this.#owner();
-    const connector = connectorById(id);
+    const connector = this.connector(id);
     if (connector === undefined) {
-      throw new Error(`Unknown connector ${id}; known: ${CONNECTORS.map((c) => c.id).join(", ")}`);
+      const known = this.connectorList().map((one) => one.id);
+      throw new Error(`Unknown connector ${id}; known: ${known.join(", ")}`);
     }
     let resolvedKey = key;
     if (
@@ -667,6 +672,7 @@ export class Control extends DurableObject<Env> {
     return this.connectors.connect(connector, bearer);
   }
 
+  /** Ends a connector's sign-in. One the owner added goes altogether. */
   async disconnectConnector(id: string): Promise<{ removed: boolean }> {
     await this.lifecycle.start();
     const owner = this.#owner();
@@ -676,7 +682,36 @@ export class Control extends DurableObject<Env> {
     }
     const stored = this.secret(owner, `connector:${id}`) !== undefined;
     this.deleteCredential(owner, `connector:${id}`);
-    return { removed: registered || stored };
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      "DELETE FROM added_connectors WHERE id = ?",
+      id,
+    );
+    return { removed: registered || stored || rowsWritten > 0 };
+  }
+
+  /** The built-in connectors, then those this owner added. */
+  connectorList(): Array<Connector> {
+    const added = this.ctx.storage.sql
+      .exec<{ connector: string }>("SELECT connector FROM added_connectors ORDER BY created_at")
+      .toArray()
+      // oxlint-disable-next-line typescript/no-unsafe-return -- Written by `addConnector` alone.
+      .map(({ connector }): Connector => JSON.parse(connector));
+    return [...CONNECTORS, ...added];
+  }
+
+  connector(id: string): Connector | undefined {
+    return connectorById(id) ?? this.connectorList().find((one) => one.id === id);
+  }
+
+  /** Adds an MCP server of the owner's, or changes one they added. Connecting it is a step of its own. */
+  addConnector(connector: Connector): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO added_connectors (id, connector, created_at) VALUES (?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET connector = excluded.connector`,
+      connector.id,
+      JSON.stringify(connector),
+      Date.now(),
+    );
   }
 
   deleteCredential(owner: string, provider: string): void {

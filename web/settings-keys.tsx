@@ -179,7 +179,7 @@ function NewKey({
       </label>
       {name !== "" && why !== undefined && <p className="quiet">{why}</p>}
       <Notice problem={action.problem} />
-      <div className="acts">
+      <div className="does">
         <Button
           type="submit"
 

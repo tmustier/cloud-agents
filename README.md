@@ -12,7 +12,7 @@ Durable Pi agents on Cloudflare. Start as many as you like from the command line
 - **A project's secrets** (`src/secrets.ts`, `src/secret-store.ts`). `Control` keeps them, per repository or for every agent. `Egress` adds a proxy secret to an agent's requests for the hosts it is named for, and hands a sandbox its environment secrets. See [Secrets](#secrets).
 - **Swappable outbound Mac/Rex runner backend** (`src/runner.ts`, `src/runner-env.ts`, `cli/runner.ts`). Each user can pair local machines (`cloud-agents runners add mac --save && cloud-agents runner start mac`). The runner daemon opens a single outbound WebSocket to an isolated `Runner` Durable Object (`<owner>:<runnerId>`) using WebSocket Hibernation and epoch fencing, and multiplexes `pi-env serve` sessions over it. Starting an agent with `--target runner:mac` swaps its `ExecutionEnv` from a Linux container to the paired Mac (including local files and `rex`), with zero inbound ports.
 - **Multi-user auth and per-owner Control isolation** (`src/directory.ts`, `src/auth.ts`, `src/control.ts`). A lightweight `Directory` DO stores users, SHA-256 hashed bearer tokens, runner tokens, Slack user/thread routing, and short-lived OAuth callback state routing. Every user gets their own isolated `Control` DO (the primary owner stays on `"control"` for zero-downtime compatibility; additional users get `"owner:<id>"`), isolating credentials, OAuth grants, agents, approvals, files, runners and egress logs.
-- **Connectors over MCP** (`src/connectors.ts`, `src/connector-policy.ts`, `src/egress.ts`). Control owns OAuth sign-in callbacks, token storage, explicit OAuth 2.1 refresh (rediscovering AS metadata and deduplicating concurrent refreshes against rotating refresh tokens), and tool catalog discovery for Linear, Notion, Granola, Monaco and Superhuman. Each agent connects lazily to MCP servers through the stateless `Egress` entrypoint, which injects the bearer or OAuth token only for the connector's exact origin so credentials never enter the agent and tool calls do not bottleneck on Control. Tools are deferred, so an agent loads only the ones it needs with `tool_search`. Agents can read and make changes in Linear, Notion and Granola without asking. Monaco is read-only. Superhuman can read and draft freely; sending and anything else that reaches other people waits for approval; account administration is not offered.
+- **Connectors over MCP** (`src/connectors.ts`, `src/connector-policy.ts`, `src/egress.ts`). Control owns OAuth sign-in callbacks, token storage, explicit OAuth 2.1 refresh (rediscovering AS metadata and deduplicating concurrent refreshes against rotating refresh tokens), and tool catalog discovery for Linear, Notion, Granola, Monaco and Superhuman, and for any MCP server the owner adds. Each agent connects lazily to MCP servers through the stateless `Egress` entrypoint, which injects the bearer or OAuth token only for the connector's exact origin so credentials never enter the agent and tool calls do not bottleneck on Control. Tools are deferred, so an agent loads only the ones it needs with `tool_search`. Agents can read and make changes in Linear, Notion and Granola without asking. Monaco is read-only. Superhuman can read and draft freely; sending and anything else that reaches other people waits for approval; account administration is not offered.
 - **Approvals** (`src/approvals.ts`). A `beforeTool` hook in the harness parks a gated call until the owner approves or refuses those exact arguments, or a day passes (then it is refused). Each approval records `owner` and `requester`, tracks signal delivery so retries or wakes never strand a decision, is sent to the owner as a Slack direct message when a Slack bot is configured, and is listed by `cloud-agents approvals` and on the page.
 - **Unified delivery, multi-agent orchestration and fleet view** (`src/protocol.ts`, `src/agent.ts`, `src/control.ts`). Every message (user, peer agent, child result, schedule, webhook) enters through `Agent.deliver()` with `author`, `source`, `owner` and `requester` provenance recorded in the transcript. Agents can start child agents (`agent_start`, returning immediately with async completion wakeups or `wait: true` parked on a durable signal), message peers (`agent_send`), stop subtrees (`agent_stop` / `cloud-agents stop --tree`), and inspect the fleet tree (`agents_list` / `cloud-agents ls`) from Control without waking idle agents. Task-derived request IDs prevent duplicate spawns or sends on replay.
 - **File hand-offs through R2** (`send_file`, `read_file_ref`, `cloud-agents files`, `cloud-agents download`). Agents upload sandbox files or inline content to the `cloud-agents-files` R2 bucket, receiving durable file IDs they can pass to other agents or download from the CLI.
@@ -57,7 +57,17 @@ cloud-agents connect monaco --key-cmd "security find-generic-password -s pi-mcp-
 cloud-agents connect superhuman             # OAuth
 ```
 
-`cloud-agents disconnect <id>` removes a connector with its sign-in tokens and stored key. There is no Slack connector; approvals wait for `cloud-agents approvals` / `approve` / `refuse` unless a Slack bot and a user Slack ID are configured.
+`cloud-agents disconnect <id>` removes a connector's sign-in tokens and stored key.
+
+Add an MCP server of your own beside these, on the page (Settings, Connections, "Add an MCP server") or with:
+
+```sh
+cloud-agents connectors add sentry https://mcp.sentry.dev/mcp --description "Sentry issues, errors and traces"
+cloud-agents connectors add notes https://notes.example/mcp --auth bearer --access read
+cloud-agents connect sentry                 # then as above; disconnect removes it altogether
+```
+
+It signs in with OAuth, or with an API key (`--auth bearer`). `--access` says what agents may do there: `read` offers only its tools that read, `write` lets those run and makes every other tool wait for your approval, `open` lets all run. The default is `write` (agent default, not requested). Whether a tool reads is what the server says of it (`readOnlyHint`), or else its name (`isRead` in `src/connector-policy.ts`), so a server that mislabels a tool can get a change past `read` and `write`: add only servers you trust. A running agent has the new tools the next time it wakes. `Control` keeps your additions (`added_connectors`); `Egress` adds a connector's sign-in only to requests for that connector's own origin. There is no Slack connector; approvals wait for `cloud-agents approvals` / `approve` / `refuse` unless a Slack bot and a user Slack ID are configured.
 
 ## Approvals
 
@@ -85,7 +95,7 @@ scripts/install-kb-publisher.sh             # install hourly macOS LaunchAgent
 
 Sandboxes started after a publish get the new snapshot; `/opt/kb/REVISION` says which.
 
-The cloud has its own OAuth grants, separate from Pi's on the Mac. To add a connector, add it to `CONNECTORS` in `src/connectors.ts`, deploy and connect it.
+The cloud has its own OAuth grants, separate from Pi's on the Mac. To give a connector its own rules for single tools, as Superhuman has, add it to `CONNECTORS` in `src/connector-policy.ts`, deploy and connect it.
 
 ## Credentials
 
@@ -288,7 +298,7 @@ The gear above the list opens Settings (`/settings`, `web/settings*.tsx`), made 
 
 - **Models.** Sign in to Claude or ChatGPT with a subscription, without a terminal: the page shows the provider's link and, for Claude, a field for the code it ends on; for ChatGPT, a code to type at OpenAI, after which the page goes on by itself. If codes are switched off for a ChatGPT account, "Use a link instead" signs in with a link whose last address is pasted back. OpenRouter and OpenCode Go take an API key. A sign-in in progress lives in the Worker's memory for up to 20 minutes (agent default, not requested); if the Worker restarts meanwhile, the page says so and you start again.
 - **GitHub and other keys.** The token agents use GitHub with, and any other key `PUT /credentials/<name>` stores, such as `slack-bot` or `cloudflare-observability`.
-- **Connections.** Connect, reconnect and disconnect each connector. One that signs in with OAuth gives a link; one with an API key asks for it.
+- **Connections.** Connect, reconnect and disconnect each connector. One that signs in with OAuth gives a link; one with an API key asks for it. "Add an MCP server" adds one of your own: its address, how to sign in, and whether agents only read there, ask first or change without asking.
 - **Secrets.** For every agent or for one repository, added to requests to the hosts you name or put in the environment, as with `cloud-agents secrets`.
 
 Values go in and are never shown again: the lists have names, kinds and dates.

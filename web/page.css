@@ -2075,7 +2075,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   font-size: 14px;
 }
 
-.part .group > h3 {
+.part .place > h3 {
   margin: 14px 0 0;
   color: var(--quiet);
   font-size: 13px;
@@ -2098,23 +2098,23 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   overflow-wrap: anywhere;
 }
 
-.acts {
+.does {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
 
-.acts:has(> .plain:first-child) {
+.does:has(> .plain:first-child) {
   margin-inline-start: -10px;
 }
 
-.acts .plain {
+.does .plain {
   color: inherit;
   font-weight: 600;
 }
 
-.acts .notice {
+.does .notice {
   flex-basis: 100%;
   margin: 0 0 8px 10px;
 }
@@ -2153,13 +2153,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   font-size: 16px;
 }
 
-.fields .code {
+.fields .typed {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.fields .code code {
+.fields .typed code {
   font-family: "Niphra Mono", ui-monospace, monospace;
   font-size: 24px;
   font-weight: 600;

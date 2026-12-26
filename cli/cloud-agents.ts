@@ -80,6 +80,9 @@ const USAGE = `cloud-agents <command>
   instructions                  Show what new agents are told besides their task
   instructions push <file>      Store your own part, such as an AGENTS.md (an empty file removes it)
   connectors                    List connectors, their state and tool counts
+  connectors add <id> <https://server/mcp> [--auth oauth|bearer] [--access read|write|open] [--description "…"]
+                                Add an MCP server of your own. By default it signs in with OAuth, and agents
+                                read it freely and ask before they change anything (write)
   approvals [--all]             Tool calls waiting for your approval
   approve <key>                 Let a waiting call run (key prefix is enough)
   refuse <key> [reason...]      Refuse it; the agent sees the reason
@@ -87,7 +90,7 @@ const USAGE = `cloud-agents <command>
   connect <id> [--key-cmd "<command>"]
                                 Connect a connector. OAuth ones print a sign-in link;
                                 bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
-  disconnect <id>               Remove a connector, its sign-in tokens and its stored key
+  disconnect <id>               Remove a connector's sign-in tokens and stored key, and one you added altogether
   start [--name N] [--model provider/model] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id
   profiles [create|delete <name>] List, create or delete saved Chrome profiles
@@ -292,6 +295,18 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "connectors": {
+      if (rest[0] === "add") {
+        const added = await apiObject("PUT", `/connectors/${need(rest[1])}`, {
+          url: need(rest[2]),
+          ...optional("auth", option(rest, "--auth")),
+          ...optional("access", option(rest, "--access")),
+          ...optional("description", option(rest, "--description")),
+        });
+        console.log(
+          `Added ${String(added["id"])} (${String(added["access"])}). Connect it: cloud-agents connect ${String(added["id"])}`,
+        );
+        return;
+      }
       for (const c of await apiArray("GET", "/connectors")) {
         const authSuffix = typeof c["authUrl"] === "string" ? `\tsign in: ${c["authUrl"]}` : "";
         console.log(
@@ -360,7 +375,7 @@ async function main(argv: Array<string>): Promise<void> {
     case "disconnect": {
       const id = need(rest[0]);
       const result = await apiObject("DELETE", `/connectors/${id}`);
-      console.log(`${id}: ${result["removed"] === true ? "disconnected" : "was not connected"}`);
+      console.log(`${id}: ${result["removed"] === true ? "removed" : "was not connected"}`);
       return;
     }
     case "start": {
@@ -1093,6 +1108,11 @@ function toCliAgentRecord(row: JsonObject): AgentRecord {
     record.archivedAt = row["archivedAt"];
   }
   return record;
+}
+
+/** `{ [name]: value }` when there is a value, to spread into a request. */
+function optional(name: string, value: string | undefined): Record<string, string> {
+  return value === undefined ? {} : { [name]: value };
 }
 
 function need(value: string | undefined): string {

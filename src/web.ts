@@ -19,7 +19,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
       String.raw`^\/(?:files|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules))$`,
     ),
   ],
-  ["PUT", new RegExp(String.raw`^\/(?:credentials|secrets)\/${NAMED}$`)],
+  ["PUT", new RegExp(String.raw`^\/(?:credentials|secrets|connectors)\/${NAMED}$`)],
   ["DELETE", new RegExp(String.raw`^\/(?:credentials|secrets|connectors|logins)\/${NAMED}$`)],
 ]);
 const SOCKETS = /^\/agents\/[\w-]{1,100}\/desktop\/(?:stream|control)$/;

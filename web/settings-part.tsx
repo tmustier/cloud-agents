@@ -45,7 +45,7 @@ export function Item({
         <strong>{name}</strong>
         {state !== undefined && <span className="quiet">{state}</span>}
       </div>
-      {acts !== undefined && <div className="acts">{acts}</div>}
+      {acts !== undefined && <div className="does">{acts}</div>}
       {children}
     </div>
   );
@@ -133,7 +133,7 @@ export function ValueForm({
         />
       </label>
       <Notice problem={action.problem} />
-      <div className="acts">
+      <div className="does">
         <Button type="submit" disabled={action.pending || value.trim() === ""}>
           Save
         </Button>

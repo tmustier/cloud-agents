@@ -478,6 +478,7 @@ const settings = {
   connectors: [
     {
       id: "linear",
+      access: "open",
       description: "Linear issues and projects",
       auth: "oauth",
       state: "ready",
@@ -487,6 +488,7 @@ const settings = {
     },
     {
       id: "notion",
+      access: "open",
       description: "Notion pages and databases",
       auth: "oauth",
       state: "not connected",
@@ -496,6 +498,7 @@ const settings = {
     },
     {
       id: "monaco",
+      access: "read",
       description: "Monaco CRM: accounts, deals, contacts",
       auth: "bearer",
       state: "not connected",
@@ -505,6 +508,7 @@ const settings = {
     },
     {
       id: "superhuman",
+      access: "write",
       description:
         "Superhuman email and calendar as the owner: read and draft; sending needs their approval",
       auth: "oauth",
@@ -604,6 +608,24 @@ function settingsAnswer(method, kind, id, body, query) {
     return { ok: true };
   }
   if (kind === "connectors") {
+    if (method === "PUT") {
+      const { url, description, auth, access } = body;
+      const added = {
+        id,
+        description: description || `MCP server at ${new URL(url).host}`,
+        auth,
+        access,
+        added: url,
+      };
+      settings.connectors.push({
+        ...added,
+        state: "not connected",
+        tools: 0,
+        offered: 0,
+        approval: 0,
+      });
+      return added;
+    }
     const row = settings.connectors.find((one) => one.id === id);
     if (method === "GET" || row === undefined) {
       return method === "GET" ? settings.connectors : undefined;
@@ -611,6 +633,9 @@ function settingsAnswer(method, kind, id, body, query) {
     if (method === "DELETE") {
       Object.assign(row, { state: "not connected", tools: 0, offered: 0, approval: 0 });
       delete row.authUrl;
+      settings.connectors = settings.connectors.filter(
+        (one) => one.added === undefined || one !== row,
+      );
       return { removed: true };
     }
     if (row.auth === "bearer") {

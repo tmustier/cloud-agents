@@ -30,7 +30,7 @@ export function Secrets() {
       {secrets === undefined && problem === undefined && <p className="quiet">Loading…</p>}
       {secrets?.length === 0 && <p className="quiet">No secrets yet.</p>}
       {places.map((place) => (
-        <div key={place} className="group">
+        <div key={place} className="place">
           <h3>{place === "" ? EVERY_AGENT : place}</h3>
           {secrets
             ?.filter(({ repo }) => (repo ?? "") === place)
@@ -218,7 +218,7 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
         <p className="quiet">Name it with letters, digits and _, not starting with a digit.</p>
       )}
       <Notice problem={action.problem} />
-      <div className="acts">
+      <div className="does">
         <Button type="submit" disabled={!isReady}>
           Save
         </Button>

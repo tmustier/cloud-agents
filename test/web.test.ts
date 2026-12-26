@@ -180,11 +180,13 @@ describe("what the page may ask for", () => {
     expect(ask("PUT", "/api/credentials/a/b", own)).toBe("not available here");
   });
 
-  it("connects and disconnects connectors", () => {
+  it("connects and disconnects connectors, and adds its person's own", () => {
     expect(ask("GET", "/api/connectors")).toBeUndefined();
     expect(ask("POST", "/api/connectors/notion", own)).toBeUndefined();
     expect(ask("DELETE", "/api/connectors/notion", own)).toBeUndefined();
     expect(ask("POST", "/api/connectors/notion")).toBe("sent from another site");
+    expect(ask("PUT", "/api/connectors/sentry", own)).toBeUndefined();
+    expect(ask("PUT", "/api/connectors/sentry")).toBe("sent from another site");
     expect(ask("POST", "/api/connectors", own)).toBe("not available here");
   });
 

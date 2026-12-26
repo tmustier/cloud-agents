@@ -16,6 +16,7 @@ import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
+import { parseAddedConnector } from "./connector-policy";
 import { readAskingCall } from "./approvals";
 import { fileAnswer, ifChanged } from "./downloads";
 import { answerGitHub } from "./github-events";
@@ -319,6 +320,16 @@ async function answerApi(
       const connectorId = parts[1];
       if (request.method === "DELETE" && parts.length === 2 && connectorId !== undefined) {
         return json(await control.disconnectConnector(connectorId));
+      }
+      if (request.method === "PUT" && parts.length === 2 && connectorId !== undefined) {
+        let added;
+        try {
+          added = parseAddedConnector(connectorId, await request.json());
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
+        await control.addConnector(added);
+        return json(added);
       }
       if (request.method === "POST" && parts.length === 2 && connectorId !== undefined) {
         const body = await readOptionalJsonObject(request);

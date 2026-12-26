@@ -171,7 +171,7 @@ function SignIn({
         <Notice
           problem={problem ?? { text: step?.error ?? "The sign-in failed.", signedOut: false }}
         />
-        <div className="acts">
+        <div className="does">
           <Button onClick={() => again(method)}>Try again</Button>
           <OtherWay method={method} hasCode={step?.code !== undefined} onPick={again} />
           <button type="button" className="plain" onClick={onClose}>
@@ -188,7 +188,7 @@ function SignIn({
     return (
       <div className="fields">
         <p>Signed in.</p>
-        <div className="acts">
+        <div className="does">
           <Button onClick={onClose}>Done</Button>
         </div>
       </div>
@@ -199,7 +199,7 @@ function SignIn({
       {step.code !== undefined && (
         <>
           <p>Open the provider’s page, sign in, and type this code there:</p>
-          <p className="code">
+          <p className="typed">
             <code>{step.code.text}</code>
             <CopyButton value={step.code.text} aria-label="Copy the code" hierarchy="tertiary" />
           </p>
@@ -222,7 +222,7 @@ function SignIn({
         <Answer key={step.ask.message} id={step.id} ask={step.ask} onStep={setStep} />
       )}
       {step.ask === undefined && step.note !== undefined && <p className="quiet">{step.note}</p>}
-      <div className="acts">
+      <div className="does">
         <OtherWay method={method} hasCode={step.code !== undefined} onPick={again} />
         <button type="button" className="plain" onClick={onClose}>
           Cancel
@@ -285,7 +285,7 @@ function Answer({
     return (
       <div className="fields">
         <p>{ask.message}</p>
-        <div className="acts">
+        <div className="does">
           {ask.options.map((option) => (
             <Button
               key={option.id}
@@ -324,7 +324,7 @@ function Answer({
         />
       </label>
       <Notice problem={action.problem} />
-      <div className="acts">
+      <div className="does">
         <Button type="submit" disabled={action.pending || text.trim() === ""}>
           Continue
         </Button>

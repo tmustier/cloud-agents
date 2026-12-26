@@ -157,6 +157,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await rows("/approvals")).toEqual([]);
   });
 
+  it("gives agents an MCP server their owner added, which asks before it changes anything", async () => {
+    const url = "https://mcp.mail.superhuman.com/mcp";
+    await expect(worker.api("PUT", "/connectors/superhuman", { url })).rejects.toThrow("built in");
+    await worker.api("PUT", "/connectors/post", { url, description: "The post" });
+    const { json: connected } = await worker.api("POST", "/connectors/post");
+    const signIn = new URL(isJsonObject(connected) ? String(connected["authUrl"]) : "");
+    const state = encodeURIComponent(signIn.searchParams.get("state") ?? "");
+    await fetch(`${worker.url}/connectors/callback?code=offline&state=${state}`);
+    await vi.waitFor(async () => {
+      expect(await rows("/connectors")).toContainEqual(
+        expect.objectContaining({ id: "post", state: "ready", added: url, access: "write" }),
+      );
+    }, WAIT);
+    const { json: tools } = await worker.api("GET", "/connectors/tools");
+    expect(tools).toEqual(
+      expect.arrayContaining(["post.list_threads", "post.send_email  (approval)"]),
+    );
+
+    const id = await start(
+      '/tool_search {"query":"post send email"}\n/post__list_threads {}\n/post__send_email {"to":"added@example.com","body":"Hello"}',
+    );
+    await worker.api("POST", `/approvals/${String(await approval(id))}`, { allow: true });
+    await says(id, "assistant", "to added@example.com");
+
+    expect((await worker.api("DELETE", "/connectors/post")).json).toEqual({ removed: true });
+    expect((await rows("/connectors")).map((row) => row["id"])).not.toContain("post");
+  });
+
   it("lets a key alone, as older clients send it, decide only the one call that ever had it", async () => {
     const secret = "offline-slack";
     await worker.api("PUT", "/credentials/slack-signing-secret", { type: "api_key", key: secret });
