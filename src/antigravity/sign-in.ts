@@ -1,0 +1,178 @@
+import type { AuthInteraction } from "@earendil-works/pi-ai";
+import type { SignIn } from "../models";
+
+export const ANTIGRAVITY = "antigravity";
+
+export const ANTIGRAVITY_SIGN_IN: SignIn = {
+  provider: ANTIGRAVITY,
+  name: "Google Antigravity",
+  subscription: "Google AI plan, in Antigravity",
+  takesKey: false,
+};
+
+/**
+ * The path at the sandbox's own host (`ENVIRONMENT_HOST`) where the sign-in's files are put and fetched, as base64 of
+ * a gzipped tar of them under the home directory.
+ */
+export const SIGN_IN_PATH = "/antigravity";
+
+// agent-default (not a user rule): 2026-12-26 — far above what the CLI keeps of a sign-in, a few kilobytes.
+export const MOST_SIGN_IN_CHARS = 1024 * 1024;
+
+/** The machine `owner` signs in on. It is no agent: it has no conversation and holds no work. */
+export function signInMachine(owner: string): string {
+  return `antigravity-sign-in:${owner}`;
+}
+
+export const AGY = "/opt/agy/agy";
+const PROXY = "http://127.0.0.1:7421";
+const WAITING = "/run/antigravity-sign-in";
+
+/**
+ * Bash that leaves the CLI installed and its connections going out as it makes them (`leavesUntouched`). The CLI
+ * updates itself where it runs; here it must not, between a sign-in's two steps.
+ */
+export const WITH_AGY = `
+export HOME=/root AGY_CLI_DISABLE_AUTO_UPDATE=true HTTPS_PROXY=${PROXY}
+is_proxying() { curl -fsS -m 2 ${PROXY}/ready >/dev/null 2>&1; }
+if ! is_proxying; then
+  (setsid nohup node /usr/local/sbin/browser-proxy.ts >/tmp/agy-proxy.log 2>&1 &)
+  for _ in $(seq 50); do is_proxying && break; sleep 0.2; done
+fi
+if [ ! -x ${AGY} ]; then
+  mkdir -p /opt/agy
+  curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /opt/agy >/tmp/agy-install.log 2>&1 \\
+    || { echo "FAILED The Antigravity CLI could not be installed: $(tail -n 1 /tmp/agy-install.log)"; exit 0; }
+fi`;
+
+/** Starts the CLI's own sign-in and prints what it says, with Google's link in it. The CLI then waits for a code. */
+export const START_SIGN_IN = `${WITH_AGY}
+rm -rf ${WAITING} "$HOME/.gemini"
+mkdir -p ${WAITING} && cd ${WAITING} && mkfifo in
+(setsid nohup sleep 900 >in 2>/dev/null &)
+(setsid nohup sh -c '${AGY} login --no-browser <in >out 2>&1; echo $? >exit' >/dev/null 2>&1 &)
+for _ in $(seq 100); do
+  grep -q 'https://accounts.google.com/' out 2>/dev/null && break
+  [ -e exit ] && break
+  sleep 0.2
+done
+cat out`;
+
+// The CLI keeps conversations, logs, caches and the skills it ships with beside its sign-in; none of them is one.
+const NOT_THE_SIGN_IN = [
+  "builtin",
+  "log",
+  "crashes",
+  "media_cas",
+  "conversations",
+  "brain",
+  "implicit",
+  "conversation_summaries.db*",
+]
+  .map((name) => `--exclude=.gemini/antigravity-cli/${name}`)
+  .join(" ");
+
+/**
+ * Gives the waiting CLI the code in `AGY_CODE`, and once it is signed in puts the files it keeps that in at
+ * `SIGN_IN_PATH`, after checking that they alone sign a CLI in. Prints `OK` and the models the plan has, or `FAILED`
+ * and why.
+ */
+export function finishSignIn(ca: string, host: string): string {
+  return `${WITH_AGY}
+cd ${WAITING} 2>/dev/null || { echo "FAILED No sign-in was waiting for a code. Start again."; exit 0; }
+said() { grep -v '^$' out | tail -n 1 | cut -c1-200; }
+[ ! -e exit ] || { echo "FAILED $(said)"; exit 0; }
+printf '%s\\n' "$AGY_CODE" >in
+for _ in $(seq 300); do [ -e exit ] && break; sleep 0.2; done
+[ -e exit ] || { echo "FAILED The Antigravity CLI did not answer within a minute."; exit 0; }
+[ "$(cat exit)" = 0 ] || { echo "FAILED $(said)"; exit 0; }
+cd "$HOME"
+tar -czf ${WAITING}/kept.tgz ${NOT_THE_SIGN_IN} .gemini
+rm -rf .gemini && tar -xzf ${WAITING}/kept.tgz
+${AGY} login --status >/dev/null 2>&1 || {
+  echo "FAILED Signed in, but not by the files the CLI keeps under ~/.gemini: $(tar -tzf ${WAITING}/kept.tgz | grep -v '/$' | tr '\\n' ' ' | cut -c1-600)"
+  rm -rf ${WAITING} .gemini; exit 0
+}
+base64 -w 0 ${WAITING}/kept.tgz | curl -fsS --retry 2 --cacert ${ca} -X PUT --data-binary @- https://${host}${SIGN_IN_PATH} >/dev/null \\
+  || { echo "FAILED The sign-in could not be stored."; rm -rf ${WAITING} .gemini; exit 0; }
+echo OK
+${AGY} models 2>/dev/null | head -n 60
+rm -rf ${WAITING} .gemini`;
+}
+
+/** Bash that signs the CLI in this sandbox in with what its owner stored, or leaves it as it is when they stored none. */
+export function takeSignIn(ca: string, host: string): string {
+  return `if curl -fsS --retry 2 --cacert ${ca} -o /run/antigravity.b64 https://${host}${SIGN_IN_PATH}; then
+  base64 -d /run/antigravity.b64 | tar -xz -C /root
+fi
+rm -f /run/antigravity.b64`;
+}
+
+/** What a sign-in step printed: Google's link, or why there is none. */
+export function linkIn(said: string): { url: string } | { error: string } {
+  const url = /https:\/\/accounts\.google\.com\/\S+/.exec(said)?.[0];
+  if (url !== undefined) {
+    return { url };
+  }
+  return { error: failureIn(said) ?? lastLine(said) ?? "The Antigravity CLI gave no link." };
+}
+
+/** Why the last step failed, when it says so. */
+export function failureIn(said: string): string | undefined {
+  const failed = /^FAILED (.*)$/m.exec(said)?.[1];
+  if (failed === undefined) {
+    return undefined;
+  }
+  return failed.includes("timed out")
+    ? "The Antigravity CLI waits five minutes for the code, and they were over. Start again."
+    : failed.replace(/^Error: /, "");
+}
+
+/** The models listed after `OK`, as the CLI printed them. */
+export function modelsIn(said: string): string | undefined {
+  const [, models] = said.split(/^OK$/m);
+  return models?.trim() || undefined;
+}
+
+function lastLine(text: string): string | undefined {
+  return text.trim().split("\n").at(-1)?.slice(0, 200) || undefined;
+}
+
+export type SignInMachine = {
+  /** Runs bash on the machine and gives what it printed. */
+  run(script: string, env: Record<string, string>): Promise<string>;
+  stop(): Promise<void>;
+};
+
+/**
+ * Signs in to Antigravity with the CLI's own flow: the person opens Google's link and gives the code it ends with.
+ * The CLI exchanges it and its files reach `Control` from the machine itself. Resolves with the plan's models.
+ */
+export async function signInToAntigravity(
+  machine: SignInMachine,
+  interaction: AuthInteraction,
+  finish: string,
+): Promise<string | undefined> {
+  try {
+    interaction.notify({ type: "progress", message: "Starting the Antigravity CLI…" });
+    const link = linkIn(await machine.run(START_SIGN_IN, {}));
+    if ("error" in link) {
+      throw new Error(link.error);
+    }
+    interaction.notify({ type: "auth_url", url: link.url });
+    const code = await interaction.prompt({
+      type: "text",
+      message:
+        "Sign in there, then paste the code Google shows. The Antigravity CLI waits five minutes for it.",
+      placeholder: "4/0A…",
+    });
+    const said = await machine.run(finish, { AGY_CODE: code.trim() });
+    const failure = failureIn(said);
+    if (failure !== undefined || !/^OK$/m.test(said)) {
+      throw new Error(failure ?? lastLine(said) ?? "The Antigravity CLI did not sign in.");
+    }
+    return modelsIn(said);
+  } finally {
+    await machine.stop().catch(() => {});
+  }
+}

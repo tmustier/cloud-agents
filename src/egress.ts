@@ -19,6 +19,7 @@ import { connectDestination, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 import { relayTunnel } from "./worker-tunnel";
+import { ANTIGRAVITY, MOST_SIGN_IN_CHARS, SIGN_IN_PATH } from "./antigravity/sign-in";
 
 export type EgressProps = {
   readonly owner: string;
@@ -314,9 +315,29 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     if (url.protocol !== "https:" || isFromBrowser(request.headers)) {
       return new Response("Forbidden", { status: 403 });
     }
+    if (url.pathname === SIGN_IN_PATH) {
+      return this.#antigravitySignIn(request, agentId);
+    }
     return new Response(await this.#control().agentSecretExports(agentId), {
       headers: { "cache-control": "no-store" },
     });
+  }
+
+  /** The files the Antigravity CLI is signed in by: put by the machine of a sign-in, fetched by a sandbox that runs it. */
+  async #antigravitySignIn(request: Request, agentId: string): Promise<Response> {
+    const { owner } = this.ctx.props;
+    if (request.method === "PUT") {
+      const files = (await request.text()).trim();
+      if (files === "" || files.length > MOST_SIGN_IN_CHARS) {
+        return new Response("Not a sign-in", { status: 400 });
+      }
+      const isKept = await this.#control().keepAntigravitySignIn(owner, agentId, files);
+      return new Response(null, { status: isKept ? 204 : 403 });
+    }
+    const files = await this.#control().secret(owner, ANTIGRAVITY);
+    return files === undefined
+      ? new Response("Not signed in to Antigravity", { status: 404 })
+      : new Response(files, { headers: { "cache-control": "no-store" } });
   }
 
   async #secretHosts(agentId: string): Promise<ReadonlyArray<string>> {

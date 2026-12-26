@@ -67,7 +67,7 @@ export type SandboxInstance = (typeof INSTANCES)[number];
 export function sandboxInstance(value: string | undefined): SandboxInstance {
   return INSTANCES.find((one) => one === value) ?? INSTANCE;
 }
-const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+export const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 // agent-default (not a user rule): 2026-12-26 — how often an idle agent proves it still waits for its setup.
 const KEEP_ALIVE_MS = 30_000;
 const READY = "/run/sandbox-ready";

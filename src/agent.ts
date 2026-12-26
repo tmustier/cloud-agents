@@ -157,11 +157,13 @@ import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
+import { signInMachine } from "./antigravity/sign-in";
 import type { DesktopChannel, WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
 
 /** The name and task of an agent until its first message in Pi. */
 export const PI_SESSION_NAME = "Pi session";
+const SIGN_IN_NAME = "Antigravity sign-in";
 
 // agent-default (not a user rule): 2026-12-09 — max wait when a parent parks on wait:true for a child operation.
 const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
@@ -2034,6 +2036,48 @@ export class Agent extends DurableObject<Env> {
     this.#ownerCache = of.owner;
     await this.harness.root({ agent: { cwd: this.#folder() } });
     return input;
+  }
+
+  /**
+   * Runs bash on the machine `owner` signs in to Antigravity on, and gives what it printed. This object is then that
+   * machine and no agent: it has no conversation, and Control lists it nowhere.
+   */
+  async runSignIn(owner: string, script: string, env: Record<string, string>): Promise<string> {
+    if (this.#selfId() !== signInMachine(owner)) {
+      throw new Error("Not the machine of this owner's sign-in");
+    }
+    if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
+      const now = Date.now();
+      await this.ctx.storage.put<AgentRecord>("record", {
+        id: this.#selfId(),
+        owner,
+        requester: owner,
+        name: SIGN_IN_NAME,
+        task: SIGN_IN_NAME,
+        model: DEFAULT_MODEL,
+        createdAt: now,
+        updatedAt: now,
+        status: "idle",
+        sandbox: true,
+        pendingApprovals: 0,
+        usageInput: 0,
+        usageOutput: 0,
+        usageCost: 0,
+      });
+      this.#ownerCache = owner;
+    }
+    return this.sandbox.run(script, env);
+  }
+
+  /** Stops that machine, with nothing of a sign-in left on its disk for a snapshot to keep. */
+  async endSignIn(): Promise<void> {
+    if (this.#selfId() !== signInMachine(await this.#owner())) {
+      throw new Error("Not the machine of a sign-in");
+    }
+    if (this.sandbox.running) {
+      await this.sandbox.run("rm -rf /root/.gemini /run/antigravity-sign-in", {});
+    }
+    await this.sandbox.stop();
   }
 
   /** Prepares an agent started elsewhere for a Pi session. Undefined if there is none of this owner's in a sandbox. */
