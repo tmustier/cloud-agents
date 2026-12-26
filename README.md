@@ -63,11 +63,13 @@ An agent gets the secrets of the repository it works in, and those set for every
 ```sh
 cloud-agents secrets set STRIPE_KEY --repo me/shop --host api.stripe.com   # usable, not readable
 cloud-agents secrets set SIGNING_KEY --repo me/shop --env                  # in the sandbox's environment
+cloud-agents secrets set CARD --repo me/trip --card                        # typed into payment forms
 cloud-agents secrets
 ```
 
 - **`--host`**: `Egress` adds it to HTTPS requests to those hosts, outside the sandbox. The agent sees only a placeholder. Prefer this. A host that echoes request headers would show it to the agent.
 - **`--env`**: the value itself is in the sandbox, so the agent and everything it runs can read and send it. Only for tools that must hold the value.
+- **`--card`, `--typed`**: for web forms: a payment card, or one line of text such as a passport number. The agent calls `type_secret` with the site and what it is for, and you approve each call. The value then goes from `Control` through `Egress` to the page in the sandbox's Chrome: a card through Chrome's own autofill, text into the field with the cursor. The fields show as dots, and the value is struck out of what the agent's tools print from then on. This keeps the value out of transcripts, screenshots and the model. It does not stop an agent that a web page has talked into misbehaving: Chrome runs in its sandbox, where it could read the form. A card with a low limit bounds what that could cost. An agent on Antigravity is refused, as its own tools show Google's model a page before the value could be struck out.
 
 ### Querying transcripts
 
@@ -175,7 +177,7 @@ So new code must read what the previous release stored, and work with the previo
 
 ### Test copies
 
-`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout, and `--delete` removes it. Copies share test-only buckets and can read and change each other's data, so put nothing private there. A cloud agent's sandbox can deploy, change or delete any test copy, and your other Workers too (Thomas chose this on 26 December 2026, so agents can remove waste themselves), but not cloud-agents itself: not the live Worker, its copies other than test copies, its container applications, or another Worker's binding to its objects, services or buckets (`src/cloudflare-deploy.ts`). Agents can read every build and its logs, and start, cancel or clear a build again, but not change a build's settings; deleting a Worker ends its builds. The login needs "Workers CI Write" (Workers Builds) among its permissions for that.
+`scripts/test-copy.sh <name>` deploys `cloud-agents-test-<name>` from a checkout, and `--delete` removes it. Copies share test-only buckets and can read and change each other's data, so put nothing private there. A cloud agent's sandbox can deploy, change or delete any test copy, and your other Workers too (Thomas chose this on 26 December 2026, so agents can remove waste themselves), but not cloud-agents itself: not the live Worker, its copies other than test copies, its container applications, or another Worker's binding to its objects, services or buckets (`src/cloudflare-deploy.ts`). Cloudflare's Workers Builds API refuses account tokens such as this login, so agents read and retry builds with a token of your own user that has only "Workers Builds Configuration: Edit", stored as the secret `CLOUDFLARE_BUILDS_TOKEN` for every agent, added to requests to `api.cloudflare.com/client/v4/accounts/<account>/builds`. Deleting a Worker ends its builds.
 
 ## Notes for maintainers
 

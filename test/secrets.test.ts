@@ -44,9 +44,9 @@ function store(agents: Record<string, string | null> = {}): SecretStore {
       .run(id, repo, id.includes("not cloned") ? 1 : null);
   }
   const sql = {
-    exec: (query: string, ...bindings: Array<string | number>) => {
+    exec: (query: string, ...bindings: Array<string | number | null>) => {
       const statement = database.prepare(query);
-      const isRead = query.startsWith("SELECT");
+      const isRead = query.startsWith("SELECT") || query.includes("RETURNING");
       const rows = isRead ? statement.all(...bindings) : [];
       const rowsWritten = isRead ? 0 : Number(statement.run(...bindings).changes);
       return { toArray: () => rows, rowsWritten };
@@ -253,7 +253,7 @@ describe("the store", () => {
     const secrets = store({ shop: "me/shop" });
     const use = { kind: "proxy", hosts: ["a.example"] };
     expect(() => secrets.set(parseSecretChange("KEY", undefined, { value: "one" }))).toThrow(
-      "--host or --env",
+      "--host, --env, --card or --typed",
     );
     expect(() => secrets.set(parseSecretChange("KEY", undefined, { use }))).toThrow(
       "needs a value",

@@ -788,6 +788,12 @@ const settings = {
       updatedAt: now - 3 * DAY,
     },
     {
+      name: "CARD",
+      use: { kind: "typed", form: "card", card: "Visa ending 4242" },
+      how: "Visa ending 4242, typed into payment forms when you approve; agents cannot read it",
+      updatedAt: now - 2 * HOUR,
+    },
+    {
       name: "SENTRY_TOKEN",
       repo: APP,
       use: { kind: "env" },
@@ -925,7 +931,9 @@ function settingsAnswer(method, kind, id, body, query) {
     const how =
       use.kind === "env"
         ? "environment variable, readable by agents"
-        : `added to HTTPS requests to ${use.hosts.join(", ")} as "${use.header ?? "Authorization: Bearer {secret}"}"`;
+        : use.kind === "typed"
+          ? `${use.form === "card" ? `Visa ending ${JSON.parse(body.value).number.slice(-4)}, typed into payment forms` : "typed into web pages"} when you approve; agents cannot read it`
+          : `added to HTTPS requests to ${use.hosts.join(", ")} as "${use.header ?? "Authorization: Bearer {secret}"}"`;
     const kept = { name: id, ...(repo && { repo }), use, how, updatedAt: now };
     settings.secrets = [...others, kept];
     return kept;

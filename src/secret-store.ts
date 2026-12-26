@@ -1,5 +1,7 @@
-import { changedSecret, parseSecretUse } from "./secrets";
+import { changedSecret, parseSecretUse, typedSecrets } from "./secrets";
 import type { SecretChange, SecretSummary } from "./secrets";
+import { toType } from "./typed-secrets";
+import type { CardPart, ToType, TypedSecret } from "./typed-secrets";
 
 export type StoredSecret = SecretSummary & { value: string };
 
@@ -20,6 +22,9 @@ function byName<Row extends SummaryRow>(rows: ReadonlyArray<Row>): Array<Row> {
   return [...new Map(rows.map((row) => [row.name, row])).values()];
 }
 
+// agent-default (not a user rule): 2026-12-27 — how long an approved typing may take to start in the sandbox.
+const TICKET_MS = 2 * 60_000;
+
 /** One owner's secrets, kept in `Control` beside its `agents` table. */
 export class SecretStore {
   readonly #sql: Pick<SqlStorage, "exec">;
@@ -30,6 +35,8 @@ export class SecretStore {
     sql.exec(`CREATE TABLE IF NOT EXISTS secrets (
       repo TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL, how TEXT NOT NULL, value TEXT NOT NULL,
       updated_at INTEGER NOT NULL, PRIMARY KEY (repo, name))`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS typed_tickets (
+      ticket TEXT PRIMARY KEY, agent_id TEXT NOT NULL, name TEXT NOT NULL, part TEXT, until INTEGER NOT NULL)`);
   }
 
   all(): Array<SecretSummary> {
@@ -69,6 +76,50 @@ export class SecretStore {
       )
       .toArray();
     return byName(rows).map((row) => ({ ...summaryOf(row), value: row.value }));
+  }
+
+  /** The agent's secrets that are typed into pages, with their values. */
+  typedForAgent(agentId: string): Array<TypedSecret> {
+    return typedSecrets(this.valuesForAgent(agentId));
+  }
+
+  /**
+   * A ticket the agent's sandbox trades once, soon, for the typed secret `name`, or for one `part` of that card. The
+   * value itself never passes through the `Agent`. Throws an Error when the agent has no such secret or part.
+   */
+  typedTicket(agentId: string, name: string, part: CardPart | undefined, now: number): string {
+    this.#sql.exec("DELETE FROM typed_tickets WHERE until <= ?", now);
+    const secret = this.typedForAgent(agentId).find((one) => one.name === name);
+    if (secret === undefined) {
+      throw new Error(`no secret ${name} is typed into pages`);
+    }
+    toType(secret, part);
+    const ticket = crypto.randomUUID();
+    this.#sql.exec(
+      "INSERT INTO typed_tickets (ticket, agent_id, name, part, until) VALUES (?, ?, ?, ?, ?)",
+      ticket,
+      agentId,
+      name,
+      part ?? null,
+      now + TICKET_MS,
+    );
+    return ticket;
+  }
+
+  /** What a ticket was for, the first time it is asked for in time by the agent it was given to. */
+  redeemTyped(agentId: string, ticket: string, now: number): ToType | undefined {
+    const [row] = this.#sql
+      .exec<{ name: string; part: CardPart | null }>(
+        "DELETE FROM typed_tickets WHERE ticket = ? AND agent_id = ? AND until > ? RETURNING name, part",
+        ticket,
+        agentId,
+        now,
+      )
+      .toArray();
+    const secret = this.typedForAgent(agentId).find((one) => one.name === row?.name);
+    return row === undefined || secret === undefined
+      ? undefined
+      : toType(secret, row.part ?? undefined);
   }
 
   /** Throws an Error saying what is missing or wrong. */

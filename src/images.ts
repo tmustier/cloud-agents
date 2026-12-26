@@ -563,6 +563,12 @@ export function imageBytes(image: ImageContent, store: ImageStore): ReadableStre
   });
 }
 
+/** An image's base64 data. */
+export function imageData(image: ImageContent, store: ImageStore): string {
+  const ref = parseRef(image.data);
+  return ref === undefined ? image.data : [...store.read(ref.id)].join("");
+}
+
 /** `entry` with the data of its stored images, each read from `store` only when asked for: together they may not fit. */
 export function withImageData<E extends Pick<EntryRecord, "model">>(
   entry: E,

@@ -663,7 +663,7 @@ async function answerApi(
       const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
       return json({
         default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
-        models: modelOptions(new Set(signedIn)),
+        models: modelOptions(new Set(signedIn), await control.antigravityPlan(owner)),
       });
     }
     if (parts[0] === "limits" && request.method === "GET" && parts.length === 1) {
@@ -1237,7 +1237,7 @@ async function answerApi(
         const change: AgentSettings = {};
         if (body["model"] !== undefined) {
           const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
-          const model = modelOptions(new Set(signedIn)).find(
+          const model = modelOptions(new Set(signedIn), await control.antigravityPlan(owner)).find(
             ({ id: known }) => known === body["model"],
           );
           if (model === undefined) {

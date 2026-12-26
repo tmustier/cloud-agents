@@ -14,7 +14,7 @@ import { parseSharing } from "../src/sharing.ts";
 import type { Sharing } from "../src/sharing.ts";
 import { runOutboundRunner } from "./runner.ts";
 import { login } from "./login.ts";
-import { readSecretValue } from "./secrets.ts";
+import { readCard, readSecretValue } from "./secrets.ts";
 import { runShell } from "./shell.ts";
 
 const CONFIG_DIR = join(homedir(), ".config", "cloud-agents");
@@ -96,7 +96,12 @@ const USAGE = `cloud-agents <command>
                                 WARNING: agents get the value itself, in the sandbox's environment. They, and all
                                 they run, can read it and leak it. Prefer --host; use this only for a tool that
                                 must hold the value
-                                Both: without --repo it is for every agent. The value is asked for, piped in
+  secrets set <NAME> [--repo owner/name] (--card | --typed)
+                                For web forms. Agents can't read it: when one needs it on a page it asks you, and
+                                once you approve it is typed there, shown as dots and kept out of what the agent
+                                reads. --card asks for number, expiry, security code and name, or takes them as
+                                JSON; --typed is one line of text, such as a passport number
+                                All: without --repo it is for every agent. The value is asked for, piped in
                                 or printed by --value-cmd "<command>". Set again to change the value or the use
   secrets rm <NAME> [--repo owner/name]
                                 Delete a secret
@@ -976,6 +981,8 @@ async function secretsCommand(args: Array<string>): Promise<void> {
   const header = option(args, "--header");
   const basicUser = option(args, "--basic");
   const isEnv = flag(args, "--env");
+  const isCard = flag(args, "--card");
+  const isText = flag(args, "--typed");
   if (repo?.trim() === "") {
     throw new Error("--repo is empty. Leave it out for a secret every agent gets.");
   }
@@ -1004,20 +1011,24 @@ async function secretsCommand(args: Array<string>): Promise<void> {
     action !== "set" ||
     name === undefined ||
     args.length > 2 ||
-    (isEnv && isProxy) ||
+    [isEnv, isProxy, isCard, isText].filter(Boolean).length > 1 ||
     (!isProxy && (header !== undefined || basicUser !== undefined))
   ) {
     throw new Error(
-      'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env) [--value-cmd "<command>"]',
+      'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card | --typed) [--value-cmd "<command>"]',
     );
   }
   const secret = await apiObject("PUT", `/secrets/${encodeURIComponent(name)}${query}`, {
-    value: await readSecretValue(name, command),
+    value: isCard ? await readCard(name, command) : await readSecretValue(name, command),
     use: isEnv
       ? { kind: "env" }
-      : isProxy
-        ? { kind: "proxy", hosts, header, basicUser }
-        : undefined,
+      : isCard
+        ? { kind: "typed", form: "card" }
+        : isText
+          ? { kind: "typed", form: "text" }
+          : isProxy
+            ? { kind: "proxy", hosts, header, basicUser }
+            : undefined,
   });
   console.log(`Saved\t${describeSecret(secret)}`);
 }

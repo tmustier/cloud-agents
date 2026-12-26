@@ -317,7 +317,8 @@ function folded(rows: readonly Row[]): (Shown | Turn)[] {
 	const answer = rows.findLastIndex((row) => row.kind === "answer");
 	const end = rows.at(-1);
 	// It did its work and said nothing.
-	const isQuiet = from === 1 && first?.kind !== "message" && answer === -1 && (end?.kind === "call" || end?.kind === "thought");
+	const isQuiet =
+		from === 1 && first?.kind !== "message" && answer === -1 && (end?.kind === "call" || end?.kind === "thought");
 	const last = isQuiet ? rows.length : answer;
 	const said = rows[last];
 	let to = last;
