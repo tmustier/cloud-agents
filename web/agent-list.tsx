@@ -3,7 +3,7 @@ import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-m
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { groupsOf, hold, signOf } from "../clients/pi-roam/agent-groups.ts";
+import { groupsOf, hold, isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentGroup, Held, Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -477,14 +477,27 @@ const MARK_WORDS: Record<Exclude<Mark, "none">, string> = {
   failed: "failed",
   working: "working",
   unread: "unread",
+  waiting: "waiting, goes on by itself",
   done: "done",
 };
 
-export function MarkSign({ mark }: { mark: Mark }) {
+/** The mark of a family; an unread one that goes on by itself shows both. */
+export function NodeSign({ node }: { node: AgentNode }) {
+  const mark = signOf(node);
+  return <MarkSign mark={mark} goesOn={mark === "unread" && isAwaiting(node)} />;
+}
+
+export function MarkSign({ mark, goesOn = false }: { mark: Mark; goesOn?: boolean }) {
   return mark === "none" ? (
     <span className="sign" />
   ) : (
-    <span className="sign" data-mark={mark} role="img" aria-label={MARK_WORDS[mark]}>
+    <span
+      className="sign"
+      data-mark={mark}
+      data-goes-on={goesOn ? "" : undefined}
+      role="img"
+      aria-label={goesOn ? `${MARK_WORDS[mark]}, ${MARK_WORDS.waiting}` : MARK_WORDS[mark]}
+    >
       {mark === "done" && <DoneIcon />}
       {mark === "needsYou" && "?"}
       {mark === "failed" && "!"}
@@ -495,7 +508,7 @@ export function MarkSign({ mark }: { mark: Mark }) {
 /** The marks among `nodes` that a folded group would otherwise hide. */
 export function Marks({ nodes }: { nodes: ReadonlyArray<AgentNode> }) {
   const marks = new Set(nodes.map(signOf));
-  return (["needsYou", "failed", "working", "unread"] as const).flatMap((mark) =>
+  return (["needsYou", "failed", "working", "unread", "waiting"] as const).flatMap((mark) =>
     marks.has(mark) ? [<MarkSign key={mark} mark={mark} />] : [],
   );
 }
@@ -720,7 +733,7 @@ function Row({ node }: { node: AgentNode }) {
   ].filter((part) => part !== undefined);
   return (
     <>
-      <MarkSign mark={signOf(node)} />
+      <NodeSign node={node} />
       <span className="name" data-unread={agent.unread}>
         {agent.name}
       </span>

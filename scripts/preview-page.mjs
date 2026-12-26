@@ -155,6 +155,31 @@ const agents = [
     activity: "Opened a pull request, waits for its checks",
     landings: [{ repo: APP, branch: "faster-start", stage: "open", pull: 41, over: false }],
   }),
+  agent("pushed", "Smaller map tiles", 6 * MINUTE, {
+    repo: APP,
+    unread: true,
+    watches: [`https://github.com/${APP}/commit/4416b93a1c0de5f2b7a9d3e8c6f1a0b4d2e7c9f1`],
+    activity: "Pushed to main, releases once the checks pass",
+    landings: [{ repo: APP, branch: "main", stage: "merged", over: false }],
+  }),
+  agent("later", "Is the certificate renewed", 12 * MINUTE, {
+    repo: SITE,
+    schedules: [
+      {
+        id: "s2",
+        time: { once: now + 48 * MINUTE },
+        message: "Look whether the certificate was renewed, and say so.",
+        nextAt: now + 48 * MINUTE,
+      },
+    ],
+    activity: "Asked for a new certificate, looks again in an hour",
+  }),
+  agent("keeper", "weather-api-keeper", DAY, {
+    watches: [
+      "https://dash.cloudflare.com/?to=/:account/workers/services/view/weather-api/production/issues",
+    ],
+    activity: "No failures since the fix",
+  }),
   agent("trip", "Two weeks from Sydney to Cairns", 6 * HOUR, {
     project: inProject("p-trip"),
     activity: "Drafted a route with five stops",

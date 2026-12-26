@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import { ancestorsOf, canArchive } from "../clients/pi-roam/agent-tree.ts";
+import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { rowsOf, withoutEnvelope, withTurns, writtenBy } from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
@@ -50,7 +51,7 @@ import { hasArrived, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
-import { WatchChips } from "./watch-chips.tsx";
+import { Awaited, WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
@@ -359,6 +360,10 @@ export function Chat({
       {!narrow && <Figures {...figures} />}
     </>
   );
+  const awaited =
+    busy || agent === undefined || agent.needsYou !== undefined
+      ? { watches: [], schedules: [] }
+      : awaitedBy(agent);
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
   return (
@@ -491,12 +496,22 @@ export function Chat({
                   The run ended: {live.failure.detail ?? live.failure.reason}
                 </p>
               )}
+            {isMine && (
+              <Awaited
+                {...awaited}
+                disabled={action.pending}
+                onStop={(url) => act(() => api.unwatch(id, url))}
+                onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
+              />
+            )}
             <Notice problem={action.problem} />
             <Below started={nodes.get(id)?.children ?? []} />
             {isMine && (
               <WatchChips
-                watches={agent?.watches ?? []}
-                schedules={agent?.schedules ?? []}
+                watches={(agent?.watches ?? []).filter((url) => !awaited.watches.includes(url))}
+                schedules={(agent?.schedules ?? []).filter(
+                  (row) => !awaited.schedules.includes(row),
+                )}
                 portals={agent?.portals ?? []}
                 disabled={action.pending}
                 onStop={(url) => act(() => api.unwatch(id, url))}

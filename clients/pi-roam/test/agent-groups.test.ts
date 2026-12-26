@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { groupsOf, hold, matching } from "../agent-groups.ts";
+import { groupsOf, hold, isAwaiting, matching, signOf } from "../agent-groups.ts";
 import { landedOf, landingsOf } from "../agent-landing.ts";
 import type { AgentLanding, AgentRow } from "../agent-row.ts";
 import type { AgentNode } from "../agent-tree.ts";
@@ -55,13 +55,35 @@ it("keeps every agent under its project whatever it does, the one written to las
 			["pinned", ["fixed"]],
 			[
 				"App",
-				["failed", "asks", "unread", "works-asked", "works", "read-asked", "read", "watches"],
-				["quiet", "keeper"],
+				["failed", "asks", "unread", "works-asked", "works", "watches", "read-asked", "read"],
+				["keeper", "quiet"],
 			],
 			["project", ["loose"]],
 			["archived", ["gone"]],
 		],
 	);
+});
+
+it("marks an agent at rest as waiting when what wakes it comes once, not when it is a standing job", () => {
+	const once = { id: "s1", time: { once: NOON + HOUR }, message: "Look again", nextAt: NOON + HOUR };
+	const daily = { id: "s2", time: { at: "08:00", timeZone: "Europe/London" }, message: "Sum up", nextAt: NOON };
+	const commit = ["https://github.com/o/r/commit/4416b93a1c0de5f2b7a9d3e8c6f1a0b4d2e7c9f1"];
+	const worker = ["https://dash.cloudflare.com/?to=/:account/workers/services/view/api/production/issues"];
+	const mark = (more: Partial<AgentRow>, below: Partial<AgentRow> = {}) => {
+		const [node] = groupsOf([agent("a", 1, more), agent("b", 1, { parentId: "a", ...below })], NOON).flatMap(
+			({ nodes }) => nodes,
+		);
+		assert.ok(node);
+		return [signOf(node), isAwaiting(node)];
+	};
+	assert.deepEqual(mark({ watches: commit }), ["waiting", true]);
+	assert.deepEqual(mark({ schedules: [once] }), ["waiting", true]);
+	assert.deepEqual(mark({}, { watches: commit }), ["waiting", true]);
+	assert.deepEqual(mark({ watches: commit, unread: true }), ["unread", true]);
+	assert.deepEqual(mark({ watches: commit }, { status: "running" }), ["working", true]);
+	assert.deepEqual(mark({ watches: commit, needsYou: "question" }), ["needsYou", true]);
+	assert.deepEqual(mark({ watches: worker }), ["none", false]);
+	assert.deepEqual(mark({ schedules: [daily] }), ["none", false]);
 });
 
 it("places a family by what one below needs, and pins it with one below", () => {

@@ -25,7 +25,7 @@ import { watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
 import { AgentLink } from "./agent-link.tsx";
-import { ago, lineOf, MarkSign, Marks } from "./agent-list.tsx";
+import { ago, lineOf, MarkSign, Marks, NodeSign } from "./agent-list.tsx";
 import { BeforeAfter } from "./before-after.tsx";
 import { fileUrl, imageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
@@ -282,7 +282,15 @@ function StartedAgents({
   );
 }
 
-const FIRST: ReadonlyArray<Mark> = ["needsYou", "failed", "working", "unread", "done", "none"];
+const FIRST: ReadonlyArray<Mark> = [
+  "needsYou",
+  "failed",
+  "working",
+  "waiting",
+  "unread",
+  "done",
+  "none",
+];
 
 /** What the agents an agent `started`, and those below them, are up to: one line that opens to a line for each. */
 export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
@@ -324,7 +332,7 @@ function AgentLines({
             </span>
           ) : (
             <AgentLink agent={node.agent.id} className="sub">
-              <MarkSign mark={signOf(node)} />
+              <NodeSign node={node} />
               <span className="name" data-unread={node.agent.unread}>
                 {node.agent.name}
               </span>

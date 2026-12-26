@@ -1303,6 +1303,46 @@ a.sub:active {
   border-radius: 999px;
 }
 
+.awaited {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  color: var(--quiet);
+  list-style: none;
+}
+
+.awaited li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.awaited .sign {
+  flex: none;
+  align-self: start;
+  margin-block-start: 3px;
+}
+
+.awaited a,
+.awaited .when {
+  color: var(--semantic-color-text-primary);
+  white-space: nowrap;
+}
+
+.awaited .icon {
+  display: inline-grid;
+  inline-size: 24px;
+  block-size: 24px;
+  margin-inline-start: 4px;
+  vertical-align: middle;
+}
+
+.awaited .icon svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
 .next {
   inline-size: 100%;
   max-inline-size: 760px;
@@ -1463,6 +1503,18 @@ a.sub:active {
   .watches button::after {
     position: absolute;
     inset: -8px -10px;
+    content: "";
+  }
+}
+
+@media (pointer: coarse) {
+  .awaited .icon {
+    position: relative;
+  }
+
+  .awaited .icon::after {
+    position: absolute;
+    inset: -8px;
     content: "";
   }
 }
@@ -2545,6 +2597,18 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   border-block-start-color: transparent;
   animation: turning 1s linear infinite;
   content: "";
+}
+
+.sign[data-mark="waiting"]::before {
+  border: 2px solid var(--semantic-color-text-positive);
+  content: "";
+}
+
+.sign[data-goes-on]::before {
+  inline-size: 6px;
+  block-size: 6px;
+  outline: 2px solid var(--semantic-color-text-positive);
+  outline-offset: 2px;
 }
 
 .sign[data-mark="needsYou"] {
