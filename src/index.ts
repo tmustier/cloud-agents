@@ -1156,9 +1156,6 @@ async function handleSlackInteractions(
   const control = controlForOwner(owner, env.OWNER);
   const allow = action.action === "allow";
   try {
-    if (action.of === undefined) {
-      throw new Error("this message is from an older version; send !approvals for a new one");
-    }
     const approval = await control.decide(
       action.key,
       allow,

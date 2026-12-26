@@ -448,14 +448,21 @@ describe("the sandbox's environment", () => {
   it("does not keep the project from starting when loading it breaks off", async () => {
     const { sandbox, state } = setUp();
     state.project = PROJECT;
-    const starts = () => state.commands.filter((command) => command.includes("git clone")).length;
-    state.environmentThrows = true;
-    await expect(sandbox.ready()).rejects.toThrow("the machine is gone");
-    expect([state.running, starts()]).toEqual([true, 0]);
-    state.environmentThrows = false;
-    await sandbox.ready();
-    await sandbox.ready();
-    expect(starts()).toBe(1);
+    const count = (part: string) =>
+      state.commands.filter((command) => command.includes(part)).length;
+    const starts = () => count("git clone");
+    const waits = () => count("|| cat /run/project/result");
+    // The second time, this object has already had a machine that was ready.
+    for (const machine of [1, 2]) {
+      state.environmentThrows = true;
+      await expect(sandbox.ready()).rejects.toThrow("the machine is gone");
+      expect([state.running, starts(), waits()]).toEqual([true, machine - 1, machine - 1]);
+      state.environmentThrows = false;
+      await sandbox.ready();
+      await sandbox.ready();
+      expect([starts(), waits()]).toEqual([machine, machine]);
+      state.running = false;
+    }
   });
 
   it("is loaded once for tools that start side by side", async () => {

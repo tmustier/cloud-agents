@@ -145,11 +145,12 @@ export function useAgents() {
   return { agents, problem, refresh };
 }
 
-/** An agent's chat as it happens; opened again whenever the link is lost. */
+/** An agent's chat as it happens; opened again whenever the link is lost, and `fresh` while it is not. */
 export function useTimeline(id: string) {
   const [timeline, setTimeline] = useState<Timeline>();
   const [known, setKnown] = useState<Known>();
   const [problem, setProblem] = useState<Problem>();
+  const [fresh, setFresh] = useState(false);
   const link = useRef<{ heard: number; reopen: () => void }>(undefined);
 
   useEffect(() => {
@@ -170,6 +171,7 @@ export function useTimeline(id: string) {
     const state = {
       heard: 0,
       reopen: () => {
+        setFresh(false);
         attempt.abort(new Error("The link was stale"));
         wake();
       },
@@ -200,12 +202,16 @@ export function useTimeline(id: string) {
           setProblem(undefined);
           if (event.type === "snapshot") {
             draw();
+            setFresh(!ended.signal.aborted);
           } else {
             due ??= setTimeout(draw, DRAW_MS);
           }
         }
       } finally {
         clearInterval(silent);
+        if (!ended.signal.aborted) {
+          setFresh(false);
+        }
       }
     };
 
@@ -255,31 +261,39 @@ export function useTimeline(id: string) {
     },
     [id],
   );
-  return { live: timeline?.live, known, problem, earlier };
+  return { live: timeline?.live, known, problem, earlier, fresh };
 }
 
-/** Whether `element` is on the screen: a pane beside or over it can hide it while the page shows. */
-export function useOnScreen(element: RefObject<Element | null>): boolean {
-  const [shown, setShown] = useState(false);
+/**
+ * Whether the person saw `end`, which stands after the chat's last message, since that has been entry `newest`. Seen
+ * once is enough: the reply buttons that then appear may push it off the screen.
+ */
+export function useEndSeen(end: RefObject<Element | null>, newest: number | undefined): boolean {
+  const [seen, setSeen] = useState<number>();
   useEffect(() => {
-    const target = element.current;
-    if (target === null) {
+    const target = end.current;
+    if (target === null || newest === undefined) {
       return undefined;
     }
     let inside = false;
-    const look = () => setShown(inside && document.visibilityState === "visible");
-    const seen = new IntersectionObserver((entries) => {
+    const look = () => {
+      if (inside && document.visibilityState === "visible") {
+        setSeen(newest);
+      }
+    };
+    const observer = new IntersectionObserver((entries) => {
       inside = entries.at(-1)?.isIntersecting === true;
       look();
     });
-    seen.observe(target);
+    observer.observe(target);
     document.addEventListener("visibilitychange", look);
     return () => {
-      seen.disconnect();
+      observer.disconnect();
       document.removeEventListener("visibilitychange", look);
+      setSeen(undefined);
     };
-  }, [element]);
-  return shown;
+  }, [end, newest]);
+  return newest !== undefined && seen === newest;
 }
 
 /** Tells the Worker that the person saw the chat up to entry `through`, also when it is `unread` all the same. */

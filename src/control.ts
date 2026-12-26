@@ -5,7 +5,7 @@ import { createModels } from "@earendil-works/pi-ai";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
-import { approvalToDecide } from "./approvals";
+import { approvalToDecide, onlyCall, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
@@ -714,11 +714,24 @@ export class Control extends DurableObject<Env> {
       });
   }
 
+  #onlyCall(key: string): AskingCall | undefined {
+    if (!WHOLE_KEY.test(key)) {
+      return undefined;
+    }
+    const asked = this.ctx.storage.sql
+      .exec<AskingCall>(
+        "SELECT agent_id AS agentId, task_id AS taskId FROM approvals WHERE key = ? LIMIT 2",
+        key,
+      )
+      .toArray();
+    return onlyCall(asked, key);
+  }
+
   decide(prefix: string, allow: boolean, reason?: string, of?: AskingCall): DecidedApproval {
     const now = Date.now();
     const { agentId, taskId, key, tool, argumentsJson, decision } = approvalToDecide(
       { pending: this.approvals(true), recent: this.approvals(false) },
-      { prefix, allow, of },
+      { prefix, allow, of: of ?? this.#onlyCall(prefix) },
       now,
     );
     if (decision === undefined) {

@@ -1,6 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { approvalToDecide, readAskingCall } from "../src/approvals";
+import { approvalToDecide, onlyCall, readAskingCall, WHOLE_KEY } from "../src/approvals";
 import type { ApprovalRecord } from "../src/approvals";
 import { isJsonObject } from "../src/parse";
 import { buildApprovalBlocks, parseSlackInteractionPayload } from "../src/slack";
@@ -91,5 +91,16 @@ describe("which call a decision is about", () => {
     expect(action?.of).toEqual({ agentId: "a", taskId: "1" });
     expect(() => decide([refused, asked("b")], action?.of)).toThrow("No pending approval");
     expect(decide([asked("a"), asked("b")], action?.of)).toBe("a");
+  });
+
+  it("takes a whole key alone only if one call ever had it", () => {
+    const over = asked("a", { decision: { allow: false, at: 5 }, deliveredAt: 6 });
+    expect(onlyCall([asked("a")], KEY)).toMatchObject({ agentId: "a", taskId: "1" });
+    expect(() => onlyCall([], KEY)).toThrow("No pending approval");
+    for (const first of [over, asked("a", { until: 5 }), asked("a")]) {
+      expect(() => onlyCall([first, asked("b")], KEY)).toThrow("more than once");
+    }
+    expect(WHOLE_KEY.test(KEY)).toBe(true);
+    expect(WHOLE_KEY.test(KEY.slice(0, 8))).toBe(false);
   });
 });

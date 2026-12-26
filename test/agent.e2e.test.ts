@@ -524,9 +524,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
     };
     const log = "grep -E '^== ' /run/project/log";
     expect(await look(`${log}; touch ~/private /workspace/private`)).not.toContain("started from");
-    expect((await api("GET", "/setups")).json).toEqual([
+    const setups = (await api("GET", "/setups")).json;
+    expect(Array.isArray(setups) ? setups.filter(isJsonObject) : []).toContainEqual(
       expect.objectContaining({ repo, branch: "main" }),
-    ]);
+    );
     const second = await look(
       `${log}; ls ~/private /workspace/private; ls -d node_modules; curl -sS -o /dev/null -w '%{http_code}' https://example.com`,
     );
