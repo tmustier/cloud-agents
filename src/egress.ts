@@ -1,3 +1,4 @@
+import { connect } from "cloudflare:sockets";
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
 import { cloudflareRequest } from "./cloudflare-deploy";
@@ -9,6 +10,7 @@ import {
   matchDomainPattern,
   sanitizeEgressPath,
   hasCloudflarePlaceholder,
+  leavesUntouched,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
 import { selectTunnel } from "./runner-network";
@@ -16,6 +18,7 @@ import { logEgress } from "./egress-log";
 import { connectDestination, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
+import { relayTunnel } from "./worker-tunnel";
 
 export type EgressProps = {
   readonly owner: string;
@@ -133,6 +136,30 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const runner = await selectTunnel(route, runners, port, (id) =>
       exports.Runner.getByName(runnerDoName(owner, id)),
     );
+    if (runner === "direct" && leavesUntouched(host, port)) {
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      server.binaryType = "arraybuffer";
+      const { promise: closed, resolve } = Promise.withResolvers<void>();
+      const tunnel = relayTunnel(
+        {
+          send: (data) => server.send(data),
+          close: () => server.close(1000),
+        },
+        connect({ hostname: host, port }),
+        (status, bytes) => {
+          this.#logEgress(connectEntry(owner, agentId, host, port, ts, status, bytes));
+          resolve();
+        },
+      );
+      server.addEventListener("message", ({ data }: { data: string | ArrayBuffer }) =>
+        tunnel.received(data),
+      );
+      server.addEventListener("close", () => tunnel.stop());
+      server.addEventListener("error", () => tunnel.stop());
+      this.ctx.waitUntil(closed);
+      return new Response(null, { status: 101, webSocket: client });
+    }
     if (runner === "direct" || typeof runner === "number") {
       return answer(runner);
     }
