@@ -1,12 +1,13 @@
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
+import { cloudflareRequest } from "./cloudflare-deploy";
 import { connectorById } from "./connectors";
 import {
   isDomainAllowed,
   isFromBrowser,
   matchDomainPattern,
   sanitizeEgressPath,
-  wantsCloudflareLogin,
+  hasCloudflarePlaceholder,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
@@ -110,11 +111,40 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       return new Response(`Blocked by sandbox egress allowlist: ${host}`, { status: 403 });
     }
 
-    const forwarded = new Request(url, request);
+    let forwarded = new Request(url, request);
     let credential: string | undefined;
     try {
+      if (hasCloudflarePlaceholder(request)) {
+        const token = await this.#control().secret(owner, "cloudflare-deploy");
+        if (token !== undefined) {
+          const checked = await cloudflareRequest(forwarded, this.env.ACCOUNT_ID, token);
+          if ("status" in checked) {
+            this.#logEgress({
+              owner,
+              agentId,
+              ts: started,
+              method: request.method,
+              scheme,
+              host,
+              path,
+              status: checked.status,
+              allowed: false,
+              durationMs: Date.now() - started,
+            });
+            return checked;
+          }
+          credential = "cloudflare-deploy";
+          forwarded = checked;
+        }
+      }
+
       // Another port may be another service, so only the usual one gets credentials.
-      if (url.protocol === "https:" && url.port === "" && !isFromBrowser(request.headers)) {
+      if (
+        credential === undefined &&
+        url.protocol === "https:" &&
+        url.port === "" &&
+        !isFromBrowser(request.headers)
+      ) {
         credential = await this.#addCredentials(request, forwarded.headers, agentId);
       }
       // Redirects return to the sandbox so credentials never leak and every redirect hop is re-checked and logged.
@@ -186,10 +216,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     return hosts;
   }
 
-  /**
-   * Adds the owner's secrets for this address, their GitHub token unless a secret takes its place, and the login for
-   * test copies when the request asks for it by its placeholder.
-   */
   async #addCredentials(
     request: Request,
     headers: Headers,
@@ -212,13 +238,6 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           "authorization",
           host === "github.com" ? `Basic ${btoa(`x-access-token:${token}`)}` : `Bearer ${token}`,
         );
-      }
-    }
-    if (wantsCloudflareLogin(request)) {
-      const token = await this.#control().secret(this.ctx.props.owner, "cloudflare-deploy");
-      if (token !== undefined) {
-        added.push("cloudflare-deploy");
-        headers.set("authorization", `Bearer ${token}`);
       }
     }
     return added.length === 0 ? undefined : added.join(", ");

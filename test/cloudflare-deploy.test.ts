@@ -1,0 +1,342 @@
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { cloudflareRequest } from "../src/cloudflare-deploy";
+import { CLOUDFLARE_PLACEHOLDER } from "../src/egress-policy";
+
+const account = "ACCT";
+const root = `https://api.cloudflare.com/client/v4/accounts/${account}/`;
+const worker = "cloud-agents-test-cs26proof";
+const script = `workers/scripts/${worker}`;
+const id = "a".repeat(32);
+
+// cf 1.0 deploy metadata, with private values redacted and repetitive text bindings and dependencies omitted.
+const captured = {
+  main_module: "index.js",
+  bindings: [
+    { name: "OWNER", type: "plain_text", text: "REDACTED" },
+    { name: "API_TOKEN", type: "secret_text", text: "REDACTED" },
+    { name: "KB", type: "r2_bucket", bucket_name: "cloud-agents-test-kb" },
+    { name: "FILES", type: "r2_bucket", bucket_name: "cloud-agents-test-files" },
+    { name: "ASSETS", type: "assets" },
+  ],
+  containers: [
+    {
+      name: "cloud-agents-test-cs26proof-agent",
+      class_name: "Agent",
+      images: {
+        sandbox:
+          "registry.cloudflare.com/ACCT/cloud-agents-sandbox@sha256:a3894b266a659b55c7d28b8caec6fbc4e850a5cf3a039cb9c372064f5707cef8",
+      },
+    },
+    {
+      name: "cloud-agents-test-cs26proof-jobs",
+      class_name: "Job",
+      images: {
+        jobs: "registry.cloudflare.com/ACCT/cloud-agents-jobs@sha256:e84d258d1c5c7cad8982a9954e15ebbaf18c720e99f1d23cc7c853b416e1c51a",
+      },
+    },
+  ],
+  compatibility_date: "2026-12-01",
+  compatibility_flags: ["nodejs_compat"],
+  exports: {
+    Agent: {
+      type: "durable-object",
+      storage: "sqlite",
+      container: "cloud-agents-test-cs26proof-agent",
+    },
+    Control: {
+      type: "durable-object",
+      storage: "sqlite",
+    },
+    Job: {
+      type: "durable-object",
+      storage: "sqlite",
+      container: "cloud-agents-test-cs26proof-jobs",
+    },
+    Directory: {
+      type: "durable-object",
+      storage: "sqlite",
+    },
+    Runner: {
+      type: "durable-object",
+      storage: "sqlite",
+    },
+  },
+  keep_bindings: ["secret_text", "secret_key"],
+  annotations: {
+    "workers/message": "Test copy",
+    "workers/tag": "abc",
+  },
+  assets: {
+    jwt: "REDACTED",
+    config: {
+      not_found_handling: "single-page-application",
+      run_worker_first: true,
+    },
+  },
+  observability: {
+    enabled: true,
+    issues: {
+      enabled: true,
+    },
+  },
+  package_dependencies: [
+    {
+      name: "@earendil-works/chord",
+      packageJsonVersion: "^1.11.0",
+      installedVersion: "1.11.0",
+    },
+  ],
+};
+
+function upload(metadata: unknown, part = "metadata"): FormData {
+  const form = new FormData();
+  form.set(part, JSON.stringify(metadata));
+  if (part === "metadata") {
+    form.set(
+      "index.js",
+      new File(["export default {}"], "index.js", { type: "application/javascript+module" }),
+    );
+  }
+  return form;
+}
+
+function check(method: string, path: string, body?: FormData | string) {
+  return cloudflareRequest(
+    new Request(root + path, {
+      method,
+      body,
+      headers: { authorization: CLOUDFLARE_PLACEHOLDER },
+    }),
+    account,
+    "test-token",
+  );
+}
+
+async function allowed(method: string, path: string, body?: FormData | string): Promise<Request> {
+  const result = await check(method, path, body);
+  if ("status" in result) {
+    throw new Error(await result.text());
+  }
+  expect(result.headers.get("authorization")).toBe("Bearer test-token");
+  return result;
+}
+
+async function refused(
+  method: string,
+  path: string,
+  body?: FormData | string,
+  reason = "refused",
+): Promise<void> {
+  const result = await check(method, path, body);
+  if (!("status" in result)) {
+    throw new Error(`Allowed ${method} ${path}`);
+  }
+  expect(result.status).toBe(403);
+  expect(await result.text()).toContain(reason);
+}
+
+describe("Cloudflare test copy deployments", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("forwards the checked metadata and modules from cf deploy", async () => {
+    const request = await allowed(
+      "PUT",
+      `${script}?excludeScript=true&bindings_inherit=strict`,
+      upload(captured),
+    );
+    const form = await request.formData();
+    expect(form.get("metadata")).toBe(JSON.stringify(captured));
+    const file = form.get("index.js");
+    expect(typeof file !== "string" && (await file?.text())).toBe("export default {}");
+    await allowed("POST", `${script}/versions?bindings_inherit=strict`, upload(captured));
+    await allowed(
+      "PATCH",
+      `${script}/settings`,
+      upload({ bindings: captured.bindings }, "settings"),
+    );
+    await allowed(
+      "PATCH",
+      `${script}/script-settings`,
+      JSON.stringify({ observability: captured.observability }),
+    );
+    await allowed(
+      "PATCH",
+      `${script}/bindings`,
+      JSON.stringify({
+        bindings: [
+          {
+            name: "SELF",
+            type: "durable_object_namespace",
+            class_name: "Job",
+            script_name: worker,
+          },
+        ],
+      }),
+    );
+  });
+
+  it.each([
+    "d1",
+    "kv_namespace",
+    "queue",
+    "service",
+    "dispatch_namespace",
+    "hyperdrive",
+    "vectorize",
+    "secrets_store_secret",
+    "analytics_engine",
+    "inherit",
+    "future_binding",
+  ])("names a refused %s binding", async (type) => {
+    await refused(
+      "PUT",
+      script,
+      upload({ bindings: [...captured.bindings, { type, name: "UNSAFE" }] }),
+      "UNSAFE",
+    );
+  });
+
+  it("checks all upload and settings formats, including file parts", async () => {
+    const metadata = {
+      bindings: [{ type: "r2_bucket", name: "FILES", bucket_name: "cloud-agents-files" }],
+    };
+    const form = new FormData();
+    form.set("metadata", new File([JSON.stringify(metadata)], "metadata.json"));
+    await refused("PUT", script, form, "FILES");
+    await refused("POST", `${script}/versions`, upload(metadata), "FILES");
+    await refused("PATCH", `${script}/settings`, upload(metadata, "settings"), "FILES");
+    for (const path of ["settings", "script-settings", "bindings"]) {
+      await refused("PATCH", `${script}/${path}`, JSON.stringify(metadata), "FILES");
+    }
+    await refused(
+      "PUT",
+      script,
+      upload({
+        bindings: [
+          { type: "durable_object_namespace", name: "CONTROL", script_name: "cloud-agents" },
+        ],
+      }),
+      "CONTROL",
+    );
+    await refused(
+      "PUT",
+      script,
+      upload({ bindings: [{ type: "assets", name: "BAD", namespace_id: id }] }),
+      "BAD",
+    );
+  });
+
+  it("refuses ambiguous uploads and indirect links to other resources", async () => {
+    const duplicate = upload(captured);
+    duplicate.append("metadata", "{}");
+    await refused("PUT", script, duplicate);
+    await refused("PUT", script, new FormData());
+    await refused("PUT", script, upload({}), "Missing bindings");
+    await refused("PUT", `${script}?bindings_inherit=loose`, upload(captured));
+    await refused("PUT", script, "not multipart");
+    await refused("PATCH", `${script}/settings`, "not JSON");
+    for (const metadata of [
+      { bindings: {} },
+      { keep_bindings: ["r2_bucket"] },
+      { migrations: { transferred_classes: [] } },
+      { tail_consumers: [{ service: "other" }] },
+      { streaming_tail_consumers: [{ service: "other" }] },
+      { exports: { Agent: { type: "durable-object", container: "cloud-agents-agent" } } },
+      { containers: [{ ...captured.containers[0], name: "cloud-agents-agent" }] },
+      { containers: [{ ...captured.containers[0], images: { sandbox: "other" } }] },
+      { observability: { logs: { destinations: ["external"] } } },
+      { routes: [] },
+      { schedules: [] },
+      { unknown: [] },
+    ]) {
+      await refused("PUT", script, upload({ bindings: [], ...metadata }));
+    }
+  });
+
+  it("keeps reads and copy management but refuses unrecognized writes, live targets and routing", async () => {
+    await allowed("GET", "workers/scripts/cloud-agents/settings");
+    await allowed("HEAD", "containers/applications");
+    await allowed("POST", `${script}/subdomain`, '{"enabled":true}');
+    await allowed("POST", `${script}/assets-upload-session`, '{"manifest":{}}');
+    await allowed("POST", `${script}/tails`, "{}");
+    await allowed("DELETE", `${script}/tails/${id}`);
+    await allowed("DELETE", script);
+    const secret = JSON.stringify({ type: "secret_text", name: "API_TOKEN", text: "for-test" });
+    await allowed("PUT", `${script}/secrets`, secret);
+    await allowed("PATCH", `${script}/secrets-bulk`, `{"secrets":{"API_TOKEN":${secret}}}`);
+    for (const path of [
+      "workers/scripts/cloud-agents",
+      "workers/scripts/kb-mcp",
+      "workers/services/cloud-agents",
+      "workers/domains",
+      "workers/routes",
+      `${script}/routes`,
+      `${script}/schedules`,
+      `${script}/secrets%2Fother`,
+      `workers/dispatch/namespaces/ns/scripts/${worker}`,
+      `${script}%2Fother`,
+      "other",
+    ]) {
+      await refused("PUT", path, upload(captured));
+    }
+    await refused("PUT", "workers/scripts/cloud-agents/secrets", secret);
+    await refused("PATCH", "workers/scripts/cloud-agents/secrets-bulk", "{}");
+    await refused("DELETE", "workers/scripts/cloud-agents");
+    await refused("POST", `${script}/deployments`, "{}");
+    await refused("POST", `workers/workers/${id}/versions`, "{}");
+  });
+
+  it("checks Worker and application IDs with Cloudflare and fails closed on lookup errors", async () => {
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ result: { name: worker } }))
+      .mockResolvedValueOnce(Response.json({ result: { name: "cloud-agents" } }))
+      .mockResolvedValueOnce(Response.json({ result: { name: `${worker}-agent` } }))
+      .mockResolvedValueOnce(Response.json({ result: { name: "cloud-agents-jobs" } }))
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
+    vi.stubGlobal("fetch", read);
+    await allowed("DELETE", `workers/workers/${id}`);
+    await refused("DELETE", `workers/workers/${id}`);
+    await allowed("DELETE", `containers/applications/${id}`);
+    await refused("DELETE", `containers/applications/${id}`);
+    await refused("DELETE", `containers/applications/${id}`);
+    await refused("PATCH", `containers/applications/${id}`, "{}");
+    expect(read).toHaveBeenCalledTimes(5);
+  });
+
+  it("creates only containers for the copy that owns the namespace", async () => {
+    const body = JSON.stringify({
+      name: `${worker}-agent`,
+      scheduling_policy: "durable_object",
+      durable_objects: { namespace_id: id },
+    });
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ result: { script: worker } }))
+      .mockResolvedValueOnce(Response.json({ result: { script: "cloud-agents" } }));
+    vi.stubGlobal("fetch", read);
+    await allowed("POST", "containers/applications", body);
+    expect(read).toHaveBeenCalledWith(`${root}workers/durable_objects/namespaces/${id}`, {
+      headers: { authorization: "Bearer test-token" },
+      redirect: "manual",
+    });
+    await refused("POST", "containers/applications", body);
+    await refused("POST", "containers/applications", '{"name":"cloud-agents-agent"}');
+  });
+
+  it("allows registry pull and preparation, never push or deletion", async () => {
+    const path = "containers/registries/registry.cloudflare.com/credentials";
+    await allowed("POST", path, '{"expiration_minutes":15,"permissions":["pull"]}');
+    await refused("POST", path, '{"permissions":["pull","push"]}');
+    await refused("POST", path, "{}");
+    await refused("DELETE", "containers/images/cloud-agents-sandbox");
+    await allowed(
+      "POST",
+      "containers/image-preparations",
+      JSON.stringify({ image: captured.containers[0]?.images.sandbox }),
+    );
+    await refused("POST", "containers/image-preparations", '{"image":"unrelated"}');
+  });
+});

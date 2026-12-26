@@ -15,6 +15,8 @@ if [ -f .env ]; then
   # shellcheck source=/dev/null
   . ./.env
   set +a
+  CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-$(npx wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')}"
+  export CLOUDFLARE_API_TOKEN
 elif [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
   export CLOUDFLARE_API_TOKEN=set-by-cloud-agents
   in_sandbox="  export CLOUDFLARE_API_TOKEN=set-by-cloud-agents CLOUDFLARE_ACCOUNT_ID="
@@ -35,8 +37,8 @@ fi
 if [ ! -f "$secrets" ]; then
   (umask 077 && printf 'API_TOKEN=%s\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(24).toString("hex"))')" >"$secrets")
 fi
-scripts/deploy.sh --secrets-file "$secrets"
-subdomain="$(curl -fsS -H "authorization: Bearer ${CLOUDFLARE_API_TOKEN:-$(npx wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')}" \
+scripts/deploy.sh --no-provision --secrets-file "$secrets"
+subdomain="$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
   "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
   | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).result.subdomain)')"
 cat <<EOF
