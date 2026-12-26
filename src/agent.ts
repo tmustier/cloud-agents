@@ -598,9 +598,8 @@ export class Agent extends DurableObject<Env> {
         },
       },
       address: (port) => this.#portalAddress(port),
-      changed: async (portals) => {
-        await (await this.#control()).setPortals(await this.#owner(), this.#selfId(), portals);
-      },
+      changed: async (portals) =>
+        (await this.#control()).setPortals(await this.#owner(), this.#selfId(), portals),
     });
     this.lifecycle = Lifecycle.install(this)
       .use(this.harness)

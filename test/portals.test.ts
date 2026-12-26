@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
+import { scheduler } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterAll, describe, expect, it } from "vite-plus/test";
@@ -369,6 +370,7 @@ function setUp(isOn = true) {
     ran: new Array<string>(),
     answers: undefined as Response | undefined,
     isDown: false,
+    isArchived: false,
     later: 0,
     start: () => Promise.resolve("started\n"),
   };
@@ -396,7 +398,8 @@ function setUp(isOn = true) {
       if (state.isDown) {
         throw new Error("Control restarts");
       }
-      state.listed = rows;
+      state.listed = state.isArchived ? [] : rows;
+      return rows.length === 0 || !state.isArchived;
     },
   });
   return { portals, state };
@@ -452,6 +455,68 @@ describe("an agent's portals", () => {
     state.isDown = false;
     await portals.publish();
     expect([state.later, state.listed]).toEqual([2, []]);
+  });
+
+  it("stays closed when it was still being opened", async () => {
+    const { portals, state } = setUp();
+    const { promise: isStarting, resolve: starting } = Promise.withResolvers<void>();
+    const { promise: started, resolve: finish } = Promise.withResolvers<string>();
+    state.start = () => {
+      starting();
+      return started;
+    };
+    const opening = portals.open(APP);
+    await isStarting;
+    expect(await portals.close()).toEqual([]);
+    finish("started\n");
+    expect((await opening)?.text).toContain("closed");
+    expect([portals.list(), state.listed]).toEqual([[], []]);
+    expect(state.ran).toEqual(["stop 3000", "start 3000", "stop 3000", "stop 3000"]);
+
+    state.start = async () => "started\n";
+    expect(await portals.open(APP)).toBeUndefined();
+    expect(portals.list()).toEqual([APP]);
+  });
+
+  it("keeps the last of two openings, one after the other", async () => {
+    const { portals, state } = setUp();
+    const { promise: started, resolve: finish } = Promise.withResolvers<string>();
+    state.start = () => started;
+    const first = portals.open(APP);
+    await settled();
+    state.start = async () => "started\n";
+    const second = portals.open({ ...APP, title: "Second" });
+    await settled();
+    expect(state.ran.filter((one) => one.startsWith("start"))).toHaveLength(1);
+    finish("started\n");
+    expect((await first)?.text).toContain("opened again");
+    expect(await second).toBeUndefined();
+    expect(portals.list()).toMatchObject([{ title: "Second" }]);
+    expect(state.ran.at(-1)).toBe("start 3000");
+  });
+
+  it("ends a server a visitor started when the portal closed meanwhile", async () => {
+    const { portals, state } = setUp();
+    await portals.open(APP);
+    const { promise: started, resolve: finish } = Promise.withResolvers<string>();
+    state.start = () => started;
+    await portals.serve(visit());
+    await portals.close(3000);
+    state.ran = [];
+    finish("started\n");
+    await settled();
+    expect(state.ran).toEqual(["stop 3000"]);
+  });
+
+  it("closes what an archived agent has when it can be listed again", async () => {
+    const { portals, state } = setUp();
+    state.isDown = true;
+    await portals.open(APP);
+    expect([portals.list().length, state.later]).toEqual([1, 1]);
+    Object.assign(state, { isDown: false, isArchived: true });
+    await portals.publish();
+    expect([portals.list(), state.listed]).toEqual([[], []]);
+    expect(state.ran.at(-1)).toBe("stop 3000");
   });
 
   it("ends what is still open when it closes", async () => {
@@ -543,6 +608,13 @@ describe.runIf(process.platform === "linux")("starting a server", () => {
     ]);
     expect(await bash(START_SERVER, { COMMAND: "sleep 60", LIMIT: "1" })).toEqual(["slow"]);
     await bash(STOP_SERVER);
+  });
+
+  it("gives up at once when it is ended while it starts", async () => {
+    const starting = bash(START_SERVER, { COMMAND: "sleep 60", LIMIT: "30" });
+    await scheduler.wait(500);
+    await bash(STOP_SERVER);
+    expect(await starting).toEqual(["ended"]);
   });
 
   it("uses what listens already", async () => {

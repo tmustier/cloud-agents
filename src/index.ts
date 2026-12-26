@@ -918,9 +918,7 @@ async function answerApi(
           if (record?.schedules !== undefined) {
             await exports.Agent.getByName(archived).unschedule();
           }
-          if (await control.hasPortals(owner, archived)) {
-            await exports.Agent.getByName(archived).closePortals();
-          }
+          await exports.Agent.getByName(archived).closePortals();
         }
         return result.busy.length > 0
           ? json({ error: `still running: ${result.busy.join(", ")}` }, 409)

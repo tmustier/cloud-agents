@@ -1,5 +1,6 @@
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome } from "agents/lifecycle";
+import { formatError } from "./parse";
 
 // agent-default (not a user rule): 2026-12-26 — how soon what portals wrote is saved, and how long they count as in use.
 const QUIET_MS = 90_000;
@@ -43,8 +44,14 @@ export class PortalJobs extends LifecycleCapability {
     }
     const isQuiet = Date.now() - this.#usedAt >= QUIET_MS;
     this.#isSaveDue = !isQuiet;
-    await this.#save(isQuiet);
-    return isQuiet ? undefined : { rescheduleAt: Date.now() + QUIET_MS };
+    try {
+      await this.#save(isQuiet);
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "portal_save_failed", error: formatError(error) }));
+      this.#isSaveDue = true;
+    }
+    return this.#isSaveDue ? { rescheduleAt: Date.now() + QUIET_MS } : undefined;
   }
 
   async #push(id: string, time: number): Promise<void> {

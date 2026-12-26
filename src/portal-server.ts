@@ -22,7 +22,7 @@ listens() {
     $4 == "0A" { split($2, at, ":"); if (at[2] == port) { if (at[1] ~ /^(......7F|00000000000000000000000001000000|0000000000000000FFFF0000......7F)$/) own = 1; else all = 1 } }
     END { print all ? "all" : own ? "own" : "none" }'
 }
-runs() { ! flock -n "$folder/runs" true; }
+runs() { [ -e "$folder/runs" ] && ! flock -n "$folder/runs" true; }
 say() { echo "$1"; tail -c ${LOG_BYTES} "$folder/log" 2>/dev/null; exit 0; }
 [ "$(listens)" != all ] || say listening
 if ! runs; then
@@ -53,7 +53,7 @@ export const STOP_SERVER = String.raw`
 folder=${FOLDER}/$PORT
 [ -e "$folder/pid" ] || exit 0
 shell=$(cat "$folder/pid")
-runs() { ! flock -n "$folder/runs" true; }
+runs() { [ -e "$folder/runs" ] && ! flock -n "$folder/runs" true; }
 others() { pgrep -s "$shell" | grep -vx "$shell"; }
 ends() { until [ "$SECONDS" -ge "$1" ]; do runs || return 0; sleep 0.1; done; return 1; }
 if runs; then
@@ -97,9 +97,11 @@ export class Portals {
   readonly #machine: Machine;
   /** Where the owner opens a port. */
   readonly address: (port: number) => string;
-  readonly #changed: (portals: Array<PortalRow>) => Promise<void>;
+  readonly #changed: (portals: Array<PortalRow>) => Promise<boolean>;
   readonly #publishLater: () => Promise<void>;
   readonly #starting = new Set<number>();
+  /** Per port the latest opening, without a name once nobody wants it. */
+  readonly #opening = new Map<number, { name: symbol | undefined; ended: Promise<void> }>();
   readonly #problems = new Map<number, Problem>();
   readonly #used: () => Promise<void>;
   readonly #isOn: boolean;
@@ -110,7 +112,8 @@ export class Portals {
     kv: Pick<SyncKvStorage, "get" | "put">;
     machine: Machine;
     address: (port: number) => string;
-    changed: (portals: Array<PortalRow>) => Promise<void>;
+    /** False when the agent may have none, as it is archived. */
+    changed: (portals: Array<PortalRow>) => Promise<boolean>;
     /** Has `publish` called again soon. */
     publishLater: () => Promise<void>;
     /** Without a domain nothing is listed or opened, whatever was kept. */
@@ -135,40 +138,73 @@ export class Portals {
     return this.#kv.get<Array<Portal>>("portals") ?? [];
   }
 
-  /** Starts the server afresh and keeps the portal if that works; otherwise what went wrong. */
+  /** Starts the server afresh and keeps the portal if that works and nobody closed it meanwhile; otherwise says why. */
   async open(portal: Portal): Promise<Problem | undefined> {
-    await this.#stop(portal.port);
-    const problem = await this.#start(portal);
-    if (problem !== undefined) {
-      await this.#stop(portal.port);
+    const { port } = portal;
+    const opening = Symbol("opening");
+    const isWanted = () => this.#opening.get(port)?.name === opening;
+    const earlier = this.#opening.get(port)?.ended;
+    const ended = (async () => {
+      await this.#stop(port);
+      await earlier;
+      const problem = isWanted() ? await this.#start(portal) : undefined;
+      if (!isWanted()) {
+        await this.#stop(port);
+        return { text: "It was closed, or opened again, before it was up.", log: "" };
+      }
+      if (problem === undefined) {
+        this.#kv.put("portals", [...this.#kept().filter((one) => one.port !== port), portal]);
+      } else {
+        await this.#stop(port);
+      }
       return problem;
+    })();
+    const settled = ended.then(
+      () => {},
+      () => {},
+    );
+    this.#opening.set(port, { name: opening, ended: settled });
+    try {
+      const problem = await ended;
+      if (problem === undefined) {
+        await this.publish();
+      }
+      return problem;
+    } finally {
+      if (this.#opening.get(port)?.ended === settled) {
+        this.#opening.delete(port);
+      }
     }
-    this.#kv.put("portals", [...this.#kept().filter(({ port }) => port !== portal.port), portal]);
-    await this.publish();
-    return undefined;
   }
 
   /**
-   * Closes one portal, or all of them, and ends their servers and connections, whether or not that can be told now.
-   * Without a domain it only forgets them.
+   * Closes one portal, or all of them, also those being opened, and ends their servers and connections, whether or not
+   * that can be told now. Without a domain it only forgets them.
    */
   async close(port?: number): Promise<Array<Portal>> {
     const kept = this.#kept();
     const closed = kept.filter((portal) => port === undefined || portal.port === port);
-    if (closed.length === 0) {
+    const opening = [...this.#opening.keys()].filter((one) => port === undefined || one === port);
+    const gone = new Set([...opening, ...closed.map((portal) => portal.port)]);
+    if (gone.size === 0) {
       return [];
     }
     this.#kv.put(
       "portals",
       kept.filter((portal) => !closed.includes(portal)),
     );
-    for (const { port: gone } of closed) {
-      this.#open.get(gone)?.abort();
-      this.#open.delete(gone);
-      this.#problems.delete(gone);
+    for (const one of gone) {
+      // What waits for the last opening to end still has to, so that only its name goes.
+      const unwanted = this.#opening.get(one);
+      if (unwanted !== undefined) {
+        this.#opening.set(one, { ...unwanted, name: undefined });
+      }
+      this.#open.get(one)?.abort();
+      this.#open.delete(one);
+      this.#problems.delete(one);
     }
     if (this.#isOn) {
-      const ended = await Promise.allSettled(closed.map(({ port: gone }) => this.#stop(gone)));
+      const ended = await Promise.allSettled([...gone].map((one) => this.#stop(one)));
       for (const end of ended) {
         if (end.status === "rejected") {
           logFailure("portal_server_not_ended", end.reason);
@@ -179,14 +215,19 @@ export class Portals {
     return closed;
   }
 
-  /** Has the owner's list show what is open now; tries again later if it can't. */
+  /** Has the owner's list show what is open now; tries again later if it can't, and closes all if the agent was archived. */
   async publish(): Promise<void> {
     const rows = this.#kept().map(({ port, title, path }) => ({ port, title, path }));
+    let isListed: boolean;
     try {
-      await this.#changed(rows);
+      isListed = await this.#changed(rows);
     } catch (error) {
       logFailure("portals_not_published", error);
       await this.#publishLater();
+      return;
+    }
+    if (!isListed) {
+      await this.close();
     }
   }
 
@@ -218,11 +259,14 @@ export class Portals {
     if (!this.#starting.has(port)) {
       this.#starting.add(port);
       void this.#start(portal)
-        .then((failed) => {
-          if (failed !== undefined) {
+        .then(async (failed) => {
+          if (!this.list().some((one) => one.port === port)) {
+            await this.#stop(port);
+          } else if (failed !== undefined) {
             this.#problems.set(port, failed);
           }
         })
+        .catch((error: unknown) => logFailure("portal_server_not_ended", error))
         .finally(() => this.#starting.delete(port));
     }
     return notePage(503, `Starting ${title}…`, { again: true });

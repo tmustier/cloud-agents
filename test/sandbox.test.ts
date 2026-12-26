@@ -82,6 +82,7 @@ function setUp({
     /** The commit whose setup just ran. */
     setUp: "",
     settles: true,
+    whileRestoring: () => {},
     whileSnapshotting: async () => {},
     commands: new Array<string>(),
     problems: new Array<string | undefined>(),
@@ -104,6 +105,9 @@ function setUp({
     }
     if (command.includes("-cnewer")) {
       return state.hasChanged ? "/workspace/a\n" : "";
+    }
+    if (command.includes("readlink -f /workspace")) {
+      state.whileRestoring();
     }
     if (command.includes("PROJECT_START")) {
       await state.whileStarting();
@@ -474,6 +478,12 @@ describe("workspace backups", () => {
     await sandbox.saveVisits(false);
     expect([...r2.values()]).toContain("one");
     expect(state.record?.containerSnapshotId).toBeUndefined();
+    state.hasChanged = false;
+    await sandbox.saveVisits(true);
+    expect(state.record?.containerSnapshotId).toBe("snapshot");
+    state.hasChanged = true;
+    state.files = "between";
+    await sandbox.saveVisits(false);
     state.files = "two";
     await sandbox.saveVisits(true);
     expect([...r2.values()]).toContain("two");
@@ -821,6 +831,19 @@ describe("starting from an earlier setup", () => {
     Object.assign(state, { kept: KEPT, settles: false });
     await sandbox.prepare();
     expect(state.starts).toEqual(["earlier", "image"]);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("starts from the image when setups were forgotten while one was restored", async () => {
+    const { sandbox, state } = setUpProject();
+    Object.assign(state, { kept: KEPT, setUp: "abc\n" });
+    state.whileRestoring = () => {
+      state.generation++;
+      state.kept = undefined;
+    };
+    await sandbox.prepare();
+    expect(state.starts).toEqual(["earlier", "image"]);
+    await hasGoneOn(state);
     expect(state.kept).toBeUndefined();
   });
 

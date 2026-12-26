@@ -580,11 +580,20 @@ export class Sandbox {
       return;
     }
     const hasChanged = await this.#hasChanged();
-    if (isQuiet && (this.dirty || hasChanged)) {
-      await this.clientLeft();
-    } else if (hasChanged) {
+    if (!isQuiet) {
+      if (hasChanged) {
+        this.#markUnsaved();
+        await this.saveWorkspace(true);
+      }
+      return;
+    }
+    // A backup made while they were in use has the files alone, and may already have the last change.
+    const isWhole =
+      this.#profile.selected !== undefined ||
+      (await this.#loadWorkspace())?.containerSnapshotId !== undefined;
+    if (this.dirty || hasChanged || !isWhole) {
       this.#markUnsaved();
-      await this.saveWorkspace(true);
+      await this.saveWorkspace();
     }
   }
 
@@ -1068,6 +1077,10 @@ export class Sandbox {
           await this.#project.dropSnapshot(found);
           snapshot = undefined;
         }
+        if (snapshot !== undefined && !(await this.#isCurrent(image, setups))) {
+          await this.#container.destroy("its setup was forgotten while it was restored");
+          snapshot = undefined;
+        }
         if (!restoredFromSnapshot) {
           if (snapshot === undefined) {
             this.#container.start({
@@ -1264,6 +1277,12 @@ export class Sandbox {
       clearInterval(awake);
       await this.#read(RELEASE).catch(() => {});
     }
+  }
+
+  /** Whether no secret changed, and nobody forgot the project's setups, since `setups` was read. */
+  async #isCurrent(image: string, setups: ProjectSetups | undefined): Promise<boolean> {
+    const now = await this.#project.setups(image).catch(() => undefined);
+    return now !== undefined && now.generation === setups?.generation;
   }
 
   async #settleIn(from: ProjectSnapshot, folder: string): Promise<number> {

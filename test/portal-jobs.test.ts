@@ -44,3 +44,21 @@ it("saves on time however long a portal is in use, and once more when it is quie
   await jobs.used();
   expect(pushed).toHaveLength(2);
 });
+
+it("tries a save that failed again", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  let isFailing = true;
+  const jobs = new PortalJobs({
+    save: async () => {
+      if (isFailing) {
+        throw new Error("R2 is away");
+      }
+    },
+    publish: async () => {},
+  });
+  await jobs.used();
+  vi.advanceTimersByTime(90_000);
+  expect(await jobs.onJob(due("save"))).toEqual({ rescheduleAt: Date.now() + 90_000 });
+  isFailing = false;
+  expect(await jobs.onJob(due("save"))).toBeUndefined();
+});

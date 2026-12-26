@@ -1204,22 +1204,20 @@ export class Control extends DurableObject<Env> {
     return toAgentRecord(this.env.PORTAL_DOMAIN === "" ? { ...row, portals: null } : row);
   }
 
-  /** Also while there is no domain, when its portals are not listed. */
-  hasPortals(owner: string, id: string): boolean {
-    return (
+  /** False, and nothing listed, for an archived agent, which has no portals. */
+  setPortals(owner: string, id: string, portals: ReadonlyArray<PortalRow>): boolean {
+    const isListed =
+      portals.length === 0 ||
       this.ctx.storage.sql
-        .exec("SELECT 1 FROM agents WHERE owner = ? AND id = ? AND portals IS NOT NULL", owner, id)
-        .toArray().length > 0
-    );
-  }
-
-  setPortals(owner: string, id: string, portals: ReadonlyArray<PortalRow>): void {
+        .exec("SELECT 1 FROM agents WHERE owner = ? AND id = ? AND archived_at IS NULL", owner, id)
+        .toArray().length > 0;
     this.ctx.storage.sql.exec(
       "UPDATE agents SET portals = ? WHERE owner = ? AND id = ?",
-      portals.length === 0 ? null : JSON.stringify(portals),
+      portals.length === 0 || !isListed ? null : JSON.stringify(portals),
       owner,
       id,
     );
+    return isListed;
   }
 
   setAgentModel(owner: string, id: string, model: string): void {
