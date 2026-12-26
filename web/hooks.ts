@@ -24,6 +24,8 @@ export type Route = {
   id?: string;
   changes: boolean;
   desktop: boolean;
+  /** The port of the portal shown. */
+  portal?: number;
   fresh: boolean;
   usage: boolean;
   settings: boolean;
@@ -115,7 +117,7 @@ function onMove(listener: () => void) {
 export function useRoute(): Route {
   const address = useSyncExternalStore(onMove, () => location.pathname + location.search);
   const { pathname: path, searchParams } = new URL(address, location.origin);
-  const found = /^\/a\/([\w-]+)(?:\/(changes|desktop))?$/.exec(path);
+  const found = /^\/a\/([\w-]+)(?:\/(?:(changes|desktop)|portal\/(\d+)))?$/.exec(path);
   const fresh = path === "/new";
   const project = fresh ? searchParams.get("project") : null;
   const route: Route = {
@@ -127,7 +129,11 @@ export function useRoute(): Route {
     settings: path === "/settings",
     ...(project !== null && project !== "" && { project }),
   };
-  return found?.[1] === undefined ? route : { ...route, id: found[1] };
+  if (found?.[1] === undefined) {
+    return route;
+  }
+  const inside = { ...route, id: found[1] };
+  return found[3] === undefined ? inside : { ...inside, portal: Number(found[3]) };
 }
 
 /** Where a new agent starts in `project`, or in none. */

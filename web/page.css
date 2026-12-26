@@ -79,7 +79,8 @@ main {
 .list,
 .chat,
 .changes,
-.desktop {
+.desktop,
+.portal {
   display: flex;
   flex-direction: column;
   min-block-size: 0;
@@ -233,6 +234,7 @@ button {
   inline-size: 44px;
   block-size: 44px;
   border-radius: 50%;
+  color: inherit;
   transition: var(--press);
 }
 
@@ -2220,7 +2222,8 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   }
 
   .changes,
-  .desktop {
+  .desktop,
+  .portal {
     border-inline-start: var(--line);
   }
 }
@@ -2267,6 +2270,18 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   inset-block-start: 50%;
   inset-inline: 16px;
   text-align: center;
+}
+
+.portal h1 {
+  flex: 1;
+}
+
+.portal iframe {
+  flex: 1;
+  min-block-size: 0;
+  border: 0;
+  background: #fff;
+  color-scheme: light;
 }
 
 @media (pointer: fine) {

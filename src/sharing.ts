@@ -64,6 +64,7 @@ export function forMember(record: AgentRecord, access: SharedAccess): AgentRecor
     pinned: _pinned,
     seenAt: _seenAt,
     askedAt: _askedAt,
+    portals: _portals,
     ...rest
   } = record;
   return { ...rest, pendingApprovals: 0, access };

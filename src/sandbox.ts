@@ -23,13 +23,18 @@ import type { DaemonProcess } from "./machine";
 import { formatError } from "./parse";
 import {
   AWAIT_CODE,
+  AWAIT_HELD,
   AWAIT_PROJECT,
+  HOLD_SECONDS,
   PROJECT_ENV,
   projectEnv,
   READ_CHECKOUT,
+  RELEASE,
+  SETTLE_IN,
   startProject,
 } from "./project";
 import type { Project } from "./project";
+import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
 
@@ -63,6 +68,8 @@ export function sandboxInstance(value: string | undefined): SandboxInstance {
   return INSTANCES.find((one) => one === value) ?? INSTANCE;
 }
 const CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+// agent-default (not a user rule): 2026-12-26 — how often an idle agent proves it still waits for its setup.
+const KEEP_ALIVE_MS = 30_000;
 const READY = "/run/sandbox-ready";
 /** Names the image the container runs. A deploy changes the bound image under a running one. */
 const IMAGE = "/run/sandbox-image";
@@ -226,6 +233,13 @@ type ProjectOptions = {
   checkedOut: (isThere: boolean) => Promise<void>;
   /** Hears what went wrong while preparing the machine, or "". */
   prepared: (problem: string) => void;
+  /** Whether agents start from, and leave, the machine a setup made. */
+  reusesSetups: boolean;
+  /** The machine another agent's setup left for this project, if there is one for this image. */
+  setups: (image: string) => Promise<ProjectSetups | undefined>;
+  /** False when setups were forgotten since `generation`. */
+  keepSnapshot: (snapshot: ProjectSnapshot, generation: number) => Promise<boolean>;
+  dropSnapshot: (snapshot: ProjectSnapshot) => Promise<void>;
 };
 
 function replacedNotice(saved: WorkspaceSnapshotRecord | undefined, hasPrograms: boolean): string {
@@ -269,11 +283,14 @@ export class Sandbox {
   readonly #tellAgent: (text: string) => void;
   readonly #restored: (problem: string | undefined) => Promise<void>;
   readonly #project: ProjectOptions;
+  readonly #keepAlive: () => Promise<void>;
   #isPrepared = false;
   readonly #secrets: () => Promise<string>;
   /** Which secrets the running machine has loaded; undefined when that failed or is not known. */
   #loadedSecrets: string | undefined;
   #loading: Promise<void> | undefined;
+  /** Names the machine for as long as nobody could have left something of their own on it. */
+  #untouched: symbol | undefined;
   /** Whether the running machine is known to prepare its project by itself. */
   #isLaunched = false;
   #launching: Promise<void> | undefined;
@@ -327,6 +344,7 @@ export class Sandbox {
     secrets: () => Promise<string>;
   }) {
     this.#project = options.project;
+    this.#keepAlive = options.keepAlive;
     this.#secrets = options.secrets;
     this.#folder = options.folder;
     this.#nextFolder = options.nextFolder;
@@ -352,6 +370,7 @@ export class Sandbox {
     this.terminal = new SandboxTerminal({
       open: async (size) => {
         await this.#enter();
+        this.#untouched = undefined;
         return this.#container.exec(
           [
             "sh",
@@ -439,6 +458,7 @@ export class Sandbox {
   async openDaemon(token: string): Promise<DaemonProcess> {
     await this.#enter();
     await this.#linkNextFolder();
+    this.#untouched = undefined;
     this.#markUnsaved();
     return this.#container.exec(
       [
@@ -466,6 +486,7 @@ export class Sandbox {
   /** Starts the sandbox and its desktop, if need be; the token its gateway asks for. */
   async startDesktop(): Promise<string> {
     await this.#enter();
+    this.#untouched = undefined;
     this.#markUnsaved();
     const proc = await this.#container.exec(["sh", "-c", `${AWAIT_READY}; exec desktop`], {
       cwd: this.#folder(),
@@ -548,9 +569,57 @@ export class Sandbox {
       });
   }
 
+  /** What a server in the sandbox answers; undefined when it sleeps or nothing listens on `port`. */
+  async visit(port: number, request: Request): Promise<Response | undefined> {
+    if (!this.#container.running || this.#restoring.get()) {
+      return undefined;
+    }
+    this.#onlyScripts = false;
+    try {
+      return await this.#container.getTcpPort(port).fetch(request);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Runs bash in the workspace once the project is set up, waking the sandbox; what it printed. */
+  async run(script: string, env: Record<string, string>): Promise<string> {
+    await this.ready();
+    this.#markUnsaved();
+    const proc = await this.#container.exec(["bash", "-c", script], {
+      cwd: this.#folder(),
+      env: { ...SHELL_ENV, ...env },
+    });
+    return new TextDecoder().decode((await proc.output()).stdout);
+  }
+
+  /** Saves what servers wrote while no agent worked: all of the machine once `isQuiet`, until then its files. */
+  async saveVisits(isQuiet: boolean): Promise<void> {
+    if (!this.#container.running || this.#restoring.get() || this.#active > 0) {
+      return;
+    }
+    const hasChanged = await this.#hasChanged();
+    if (!isQuiet) {
+      if (hasChanged) {
+        this.#markUnsaved();
+        await this.saveWorkspace(true);
+      }
+      return;
+    }
+    // A backup made while they were in use has the files alone, and may already have the last change.
+    const isWhole =
+      this.#profile.selected !== undefined ||
+      (await this.#loadWorkspace())?.containerSnapshotId !== undefined;
+    if (this.dirty || hasChanged || !isWhole) {
+      this.#markUnsaved();
+      await this.saveWorkspace();
+    }
+  }
+
   /** Starts a script that goes on by itself, waking the sandbox. */
   async startScript(id: string, script: string, seconds: number): Promise<void> {
     await this.#enter(true);
+    this.#untouched = undefined;
     const folder = scriptFolder(id);
     const run = [
       `echo $$ > ${folder}/pid`,
@@ -953,6 +1022,9 @@ export class Sandbox {
         this.#isCheckoutTold = false;
         this.#loadedSecrets = undefined;
         const hasLostWork = this.#unsaved.get();
+        const machine = Symbol("machine");
+        // Before anyone waiting for this start can use the machine; each of them takes the name off just before.
+        this.#untouched = machine;
         if (this.#container.running) {
           await this.#container.destroy("its files were not restored");
         }
@@ -984,6 +1056,26 @@ export class Sandbox {
         this.#restoring.set(true);
         // A snapshot has the workspace where it was.
         const moves = nextFolder !== undefined && saved?.r2Key !== undefined;
+        const startFrom = async (id: string, check: () => Promise<number>) => {
+          try {
+            this.#container.start({
+              containerSnapshot: { id },
+              instance: this.#instance,
+              enableInternet,
+              entrypoint,
+            });
+            if ((await check()) !== 0) {
+              throw new Error("Container snapshot failed readiness probe");
+            }
+            return true;
+          } catch {
+            // Snapshot expired or unavailable: the caller drops its handle and falls back to the image.
+            if (this.#container.running) {
+              await this.#container.destroy("snapshot restore failed").catch(() => {});
+            }
+            return false;
+          }
+        };
         let restoredFromSnapshot = false;
         if (
           saved?.containerSnapshotId !== undefined &&
@@ -991,38 +1083,49 @@ export class Sandbox {
           !moves &&
           !this.#profile.selected
         ) {
-          try {
-            this.#container.start({
-              containerSnapshot: { id: saved.containerSnapshotId },
-              instance: this.#instance,
-              enableInternet,
-              entrypoint,
-            });
+          restoredFromSnapshot = await startFrom(saved.containerSnapshotId, async () => {
             const probe = await this.#container.exec(["sh", "-c", `test -d ${SANDBOX_CWD}`]);
-            if ((await probe.exitCode) !== 0) {
-              throw new Error("Container snapshot failed readiness probe");
-            }
-            restoredFromSnapshot = true;
-          } catch {
-            // Snapshot expired or unavailable: drop the snapshot handle and fall back to image + R2 restore.
-            if (this.#container.running) {
-              await this.#container.destroy("snapshot restore failed").catch(() => {});
-            }
+            return probe.exitCode;
+          });
+          if (!restoredFromSnapshot) {
             const { containerSnapshotId: _, ...cleared } = saved;
             await this.#saveWorkspaceRecord(cleared);
           }
         }
+        const isShared =
+          this.#project.reusesSetups && saved === undefined && this.#project.get() !== undefined;
+        // Before the secrets are loaded, so that a change of them meanwhile is noticed.
+        const setups = isShared ? await this.#project.setups(image) : undefined;
+        let snapshot = setups?.snapshot;
+        const found = snapshot;
+        if (
+          found !== undefined &&
+          !(await startFrom(found.snapshotId, () =>
+            this.#settleIn(found, nextFolder ?? this.#folder()),
+          ))
+        ) {
+          await this.#project.dropSnapshot(found);
+          snapshot = undefined;
+        }
+        if (snapshot !== undefined && !(await this.#isCurrent(image, setups))) {
+          await this.#container.destroy("its setup was forgotten while it was restored");
+          snapshot = undefined;
+        }
         if (!restoredFromSnapshot) {
-          this.#container.start({
-            image,
-            instance: this.#instance,
-            enableInternet,
-            entrypoint,
-          });
+          if (snapshot === undefined) {
+            this.#container.start({
+              image,
+              instance: this.#instance,
+              enableInternet,
+              entrypoint,
+            });
+          }
           if (nextFolder !== undefined) {
             this.#nextFolder.take(nextFolder);
           }
-          await this.#linkFolder();
+          if (snapshot === undefined) {
+            await this.#linkFolder();
+          }
           if (saved?.r2Key !== undefined) {
             await this.#restoreWorkspace({ r2Key: saved.r2Key, savedAt: saved.savedAt });
           }
@@ -1042,7 +1145,12 @@ export class Sandbox {
         if (hasLostWork) {
           this.#tellAgent(replacedNotice(saved, restoredFromSnapshot));
         }
-        await this.#launch();
+        // A profile's sign-ins are the owner's, so the machine that has one is for its agent alone.
+        const isKeeping = setups !== undefined && !this.#profile.selected;
+        await this.#launch(isKeeping);
+        if (isKeeping) {
+          void this.#shareSetup(machine, image, setups.generation, snapshot);
+        }
         void this.#loadKb().catch(() => {});
         if (!isForScript) {
           this.#markUnsaved();
@@ -1077,10 +1185,10 @@ export class Sandbox {
     await this.#start(this.#epoch);
   }
 
-  #launch(): Promise<void> {
+  #launch(isShared = false): Promise<void> {
     this.#launching ??= (async () => {
       await this.#refreshSecrets();
-      await this.#startProject();
+      await this.#startProject(isShared);
       this.#isLaunched = true;
     })().finally(() => {
       this.#launching = undefined;
@@ -1146,13 +1254,89 @@ export class Sandbox {
     }
   }
 
-  async #startProject(): Promise<void> {
+  /**
+   * Keeps the machine for the project's next agents, right after its setup and before anyone works on it: the
+   * project's script waits meanwhile, and with it the agent's tools.
+   */
+  async #shareSetup(
+    machine: symbol,
+    image: string,
+    generation: number,
+    from: ProjectSnapshot | undefined,
+  ): Promise<void> {
+    const project = this.#project.get();
+    const begunAt = Date.now();
+    const awake = setInterval(() => void this.#keepAlive().catch(() => {}), KEEP_ALIVE_MS);
+    try {
+      const commit = (await this.#read(AWAIT_HELD)).trim();
+      if (project === undefined || commit === "") {
+        return;
+      }
+      const heldAt = Date.now();
+      if (this.#untouched !== machine) {
+        return;
+      }
+      const { id, size } = await this.#container.snapshotContainer({ name: `setup-${begunAt}` });
+      const isUntouched = this.#untouched === machine;
+      const wasHeld = (await this.#read(RELEASE)).trim() === "held";
+      const snapshot: ProjectSnapshot = {
+        repo: project.repo,
+        branch: project.branch,
+        image,
+        commit,
+        snapshotId: id,
+        begunAt: from?.begunAt ?? begunAt,
+        savedAt: heldAt,
+      };
+      const isKept =
+        isUntouched && wasHeld && (await this.#project.keepSnapshot(snapshot, generation));
+      const event = {
+        event: "setup_snapshot",
+        repo: project.repo,
+        isKept,
+        size,
+        setupMs: heldAt - begunAt,
+        snapshotMs: Date.now() - heldAt,
+      };
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify(event));
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "setup_snapshot_failed", error: formatError(error) }));
+    } finally {
+      clearInterval(awake);
+      await this.#read(RELEASE).catch(() => {});
+    }
+  }
+
+  /** Whether no secret changed, and nobody forgot the project's setups, since `setups` was read. */
+  async #isCurrent(image: string, setups: ProjectSetups | undefined): Promise<boolean> {
+    const now = await this.#project.setups(image).catch(() => undefined);
+    return now !== undefined && now.generation === setups?.generation;
+  }
+
+  async #settleIn(from: ProjectSnapshot, folder: string): Promise<number> {
+    const proc = await this.#container.exec(["bash", "-c", SETTLE_IN], {
+      cwd: "/",
+      env: {
+        FOLDER: folder,
+        FROM: `the machine set up at ${from.commit} on ${new Date(from.savedAt).toISOString()}`,
+      },
+    });
+    return proc.exitCode;
+  }
+
+  async #startProject(isShared: boolean): Promise<void> {
     const project = this.#project.get();
     if (project === undefined) {
       return;
     }
-    const proc = await this.#container.exec(["sh", "-c", startProject(AWAIT_READY)], {
-      env: { ...SHELL_ENV, ...projectEnv(project) },
+    const proc = await this.#container.exec(["sh", "-c", startProject(READY)], {
+      env: {
+        ...SHELL_ENV,
+        ...projectEnv(project),
+        PROJECT_HOLD: String(isShared ? HOLD_SECONDS : 0),
+      },
     });
     if ((await proc.exitCode) !== 0) {
       throw new Error(`Could not start preparing ${project.repo}`);
@@ -1239,6 +1423,7 @@ export class Sandbox {
 
   async #open(epoch: number, token: string, events: TransportEvents): Promise<Transport> {
     await this.#start(epoch);
+    this.#untouched = undefined;
     const serve = `${AWAIT_READY}; exec ${PI_ENV} serve --token ${token}`;
     const process = await this.#container.exec(["sh", "-c", serve], {
       stdin: "pipe",

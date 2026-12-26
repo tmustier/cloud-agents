@@ -1,12 +1,15 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { scheduler } from "node:timers/promises";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { Project } from "../src/project";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
 import { Sandbox, sandboxInstance } from "../src/sandbox";
+import type { Project } from "../src/project";
+import type { ProjectSnapshot } from "../src/project-snapshots";
 import type { WorkspaceSnapshotRecord } from "../src/sandbox";
 
 const FOLDER = "workspaces/ada/agent";
@@ -37,8 +40,14 @@ class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
 function setUp({
   withProfile = false,
   route = "off",
+  reuses = true,
   loadOwner = async () => "ada",
-}: { withProfile?: boolean; route?: NetworkRoute; loadOwner?: () => Promise<string> } = {}) {
+}: {
+  withProfile?: boolean;
+  route?: NetworkRoute;
+  reuses?: boolean;
+  loadOwner?: () => Promise<string>;
+} = {}) {
   const chosen = withProfile ? { name: "Work", id: "profile-id" } : undefined;
   let active: ChromeProfile | undefined;
   const r2 = new Map<string, string>();
@@ -59,16 +68,31 @@ function setUp({
     hasChanged: true,
     whileUploading: () => {},
     notices: new Array<string>(),
+    project: undefined as Project | undefined,
+    kept: undefined as ProjectSnapshot | undefined,
+    /** What each machine started from, and whether snapshots work here. */
+    starts: new Array<string>(),
+    takesSnapshots: false,
+    generation: 0,
+    reuses,
+    /** Whether the machine still waits when it is let go. */
+    isHeld: true,
+    whileStarting: async () => {},
+    whileSettingUp: async () => {},
+    /** The commit whose setup just ran. */
+    setUp: "",
+    settles: true,
+    whileRestoring: () => {},
+    whileSnapshotting: async () => {},
+    commands: new Array<string>(),
     problems: new Array<string | undefined>(),
     environments: new Array<string>(),
     environmentFails: false,
     environmentThrows: false,
     versionFails: false,
     secrets: "",
-    project: undefined as Project | undefined,
     cloneProblem: "",
     checkedOut: new Array<boolean>(),
-    commands: new Array<string>(),
     entrypoint: "",
   };
   const run = async (command: string, stdin: ReadableStream | undefined) => {
@@ -81,6 +105,20 @@ function setUp({
     }
     if (command.includes("-cnewer")) {
       return state.hasChanged ? "/workspace/a\n" : "";
+    }
+    if (command.includes("readlink -f /workspace")) {
+      state.whileRestoring();
+    }
+    if (command.includes("PROJECT_START")) {
+      await state.whileStarting();
+      return "";
+    }
+    if (command.includes("echo held")) {
+      return state.isHeld ? "held\n" : "";
+    }
+    if (command.includes("/run/project/held")) {
+      await state.whileSettingUp();
+      return state.setUp;
     }
     if (command.endsWith("cat /run/project/cloned")) {
       return state.cloneProblem;
@@ -95,8 +133,13 @@ function setUp({
     get running() {
       return state.running;
     },
-    start: ({ entrypoint }: { entrypoint: Array<string> }) => {
-      state.entrypoint = entrypoint.join(" ");
+    start: (options: {
+      entrypoint: Array<string>;
+      image?: string;
+      containerSnapshot?: { id: string };
+    }) => {
+      state.entrypoint = options.entrypoint.join(" ");
+      state.starts.push(options.containerSnapshot?.id ?? options.image ?? "");
       state.running = true;
       state.files = "";
     },
@@ -108,18 +151,23 @@ function setUp({
     setInactivityTimeout: async () => {},
     snapshotContainer: async () => {
       state.snapshots++;
-      throw new Error("no snapshots here");
+      if (!state.takesSnapshots) {
+        throw new Error("no snapshots here");
+      }
+      await state.whileSnapshotting();
+      return { id: "snapshot", size: 1 };
     },
     exec: async (args: Array<string>, options?: { stdin?: ReadableStream }) => {
       const command = args.at(-1) ?? "";
-      state.commands.push(command);
       if (command.includes(LOADS)) {
         if (state.environmentThrows) {
           throw new Error("the machine is gone");
         }
         state.environments.push(command);
       }
+      state.commands.push(command);
       const isFailing =
+        (!state.settles && command.includes("readlink -f /workspace")) ||
         (state.packFails && command.includes("codes=")) ||
         (state.environmentFails && command.includes(LOADS)) ||
         (state.unpackFails && command.includes("tar -x -C /workspace"));
@@ -199,7 +247,18 @@ function setUp({
     nextFolder: { get: () => undefined, take: () => {} },
     project: {
       get: () => state.project,
+      reusesSetups: state.reuses,
       prepared: () => {},
+      setups: async (image) => {
+        const { generation, kept } = state;
+        return kept?.image === image ? { generation, snapshot: kept } : { generation };
+      },
+      keepSnapshot: async (snapshot, generation) => {
+        const isCurrent = generation === state.generation;
+        state.kept = isCurrent ? snapshot : state.kept;
+        return isCurrent;
+      },
+      dropSnapshot: async () => void (state.kept = undefined),
       checkedOut: async (isThere) => void state.checkedOut.push(isThere),
     },
     secrets: async () => {
@@ -411,6 +470,32 @@ describe("workspace backups", () => {
     expect([r2.size, state.record?.r2Key]).toEqual([size, before]);
   });
 
+  it("saves files while a portal is in use, and the machine once it is quiet", async () => {
+    const { sandbox, state, r2 } = setUp();
+    state.takesSnapshots = true;
+    await sandbox.ready();
+    await sandbox.saveWorkspace();
+    state.files = "one";
+    await sandbox.saveVisits(false);
+    expect([...r2.values()]).toContain("one");
+    expect(state.record?.containerSnapshotId).toBeUndefined();
+    state.hasChanged = false;
+    await sandbox.saveVisits(true);
+    expect(state.record?.containerSnapshotId).toBe("snapshot");
+    state.hasChanged = true;
+    state.files = "between";
+    await sandbox.saveVisits(false);
+    state.files = "two";
+    await sandbox.saveVisits(true);
+    expect([...r2.values()]).toContain("two");
+    expect(state.record?.containerSnapshotId).toBe("snapshot");
+    const saved = state.record;
+    state.hasChanged = false;
+    await sandbox.saveVisits(true);
+    await sandbox.saveVisits(false);
+    expect(state.record).toBe(saved);
+  });
+
   it("still counts changes made during a backup as unsaved", async () => {
     const { sandbox, state } = setUp();
     await sandbox.ready();
@@ -609,6 +694,169 @@ describe("the sandbox's environment", () => {
     lost("down");
     lost("mv");
     rmSync(folder, { recursive: true });
+  });
+});
+
+const KEPT: ProjectSnapshot = {
+  repo: "me/shop",
+  branch: "main",
+  image: "image",
+  commit: "abc",
+  snapshotId: "earlier",
+  begunAt: 1,
+  savedAt: 2,
+};
+const released = (state: { commands: Array<string> }) =>
+  state.commands.some((command) => command.includes("echo held"));
+const hasGoneOn = async (state: { commands: Array<string> }) => {
+  await vi.waitFor(() => expect(released(state)).toBe(true));
+  await scheduler.wait(20);
+};
+
+function setUpProject(reuses = true, withProfile = false) {
+  const { sandbox, state, r2 } = setUp({ reuses, withProfile });
+  Object.assign(state, { project: PROJECT, takesSnapshots: true });
+  return { sandbox, state, r2 };
+}
+
+describe("starting from an earlier setup", () => {
+  beforeEach(() => void vi.spyOn(console, "log").mockImplementation(() => {}));
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("keeps the machine right after its setup, and starts the next agent from it", async () => {
+    const { sandbox, state } = setUpProject();
+    state.setUp = "abc\n";
+    await sandbox.prepare();
+    await hasGoneOn(state);
+    expect(state.kept).toMatchObject({ commit: "abc", snapshotId: "snapshot", image: "image" });
+
+    const next = setUpProject();
+    next.state.kept = KEPT;
+    await next.sandbox.prepare();
+    expect(next.state.starts).toEqual(["earlier"]);
+    next.state.setUp = "def\n";
+    await vi.waitFor(() => expect(released(next.state)).toBe(true));
+  });
+
+  it("counts the age of a machine from its first setup", async () => {
+    const { sandbox, state } = setUpProject();
+    Object.assign(state, { kept: KEPT, setUp: "def\n" });
+    await sandbox.prepare();
+    await vi.waitFor(() => expect(state.kept).toMatchObject({ commit: "def", begunAt: 1 }));
+  });
+
+  it("keeps nothing when no setup ran", async () => {
+    const { sandbox, state } = setUpProject();
+    await sandbox.prepare();
+    await hasGoneOn(state);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("keeps nothing when someone was on the machine before or while it was copied", async () => {
+    const early = setUpProject();
+    early.state.setUp = "abc\n";
+    early.state.whileSettingUp = async () => void (await early.sandbox.openDaemon("token"));
+    await early.sandbox.prepare();
+    await hasGoneOn(early.state);
+    expect(early.state.kept).toBeUndefined();
+
+    const { sandbox, state } = setUpProject();
+    state.setUp = "abc\n";
+    state.whileSnapshotting = async () => void (await sandbox.openDaemon("token"));
+    await sandbox.prepare();
+    await hasGoneOn(state);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("keeps nothing when a tool asked for the machine before it was up", async () => {
+    const { sandbox, state } = setUpProject();
+    state.setUp = "abc\n";
+    const { promise: isStarting, resolve: starting } = Promise.withResolvers<void>();
+    const { promise: stalled, resolve: goOn } = Promise.withResolvers<void>();
+    state.whileStarting = async () => {
+      starting();
+      await stalled;
+    };
+    // Waits for the machine without waiting for its setup, as a tool that saves a private file once did.
+    void sandbox
+      .env()
+      .writeFile("/root/private", "private", BACKGROUND_CONTEXT)
+      .catch(() => {});
+    await isStarting;
+    const preparing = sandbox.prepare();
+    goOn();
+    await preparing;
+    await hasGoneOn(state);
+    expect(state.commands.some((command) => command.includes("pi-env serve"))).toBe(true);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("keeps nothing when setups were forgotten while it ran, such as for a new secret", async () => {
+    const { sandbox, state } = setUpProject();
+    state.setUp = "abc\n";
+    state.whileStarting = async () => void state.generation++;
+    await sandbox.prepare();
+    await hasGoneOn(state);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("keeps no machine that has the owner's Chrome profile, though it may start from one without", async () => {
+    const { sandbox, state } = setUpProject(true, true);
+    Object.assign(state, { setUp: "def\n", kept: KEPT });
+    await sandbox.prepare();
+    await scheduler.wait(20);
+    expect(state.starts).toEqual(["earlier"]);
+    expect([state.snapshots, released(state)]).toEqual([0, false]);
+    expect(state.kept).toBe(KEPT);
+  });
+
+  it("keeps nothing when the machine had stopped waiting", async () => {
+    const { sandbox, state } = setUpProject();
+    Object.assign(state, { setUp: "abc\n", isHeld: false });
+    await sandbox.prepare();
+    await hasGoneOn(state);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("neither keeps nor uses a machine while that is switched off", async () => {
+    const { sandbox, state } = setUpProject(false);
+    Object.assign(state, { setUp: "abc\n", kept: KEPT });
+    await sandbox.prepare();
+    expect(state.starts).toEqual(["image"]);
+    expect(state.kept).toBe(KEPT);
+    expect(released(state)).toBe(false);
+  });
+
+  it("starts from the image when the snapshot can't be used, and forgets it", async () => {
+    const { sandbox, state } = setUpProject();
+    Object.assign(state, { kept: KEPT, settles: false });
+    await sandbox.prepare();
+    expect(state.starts).toEqual(["earlier", "image"]);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("starts from the image when setups were forgotten while one was restored", async () => {
+    const { sandbox, state } = setUpProject();
+    Object.assign(state, { kept: KEPT, setUp: "abc\n" });
+    state.whileRestoring = () => {
+      state.generation++;
+      state.kept = undefined;
+    };
+    await sandbox.prepare();
+    expect(state.starts).toEqual(["earlier", "image"]);
+    await hasGoneOn(state);
+    expect(state.kept).toBeUndefined();
+  });
+
+  it("gives an agent that has files its own, never a snapshot", async () => {
+    const { sandbox, state, r2 } = setUpProject();
+    r2.set(FIRST, "work");
+    Object.assign(state, { kept: KEPT, record: { image: "old", r2Key: FIRST, savedAt: 1 } });
+    vi.stubGlobal("FixedLengthStream", AnyLengthStream);
+    await sandbox.ready();
+    expect(state.starts).toEqual(["image"]);
+    expect(state.files).toBe("work");
+    vi.unstubAllGlobals();
   });
 });
 

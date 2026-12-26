@@ -130,6 +130,8 @@ const USAGE = `cloud-agents <command>
   jobs watch <file.json>        Watch the enabled jobs in a file without changing or starting them
   jobs unwatch <name>           Retire a watch, leaving the job alone
   jobs watches                  Show the last check and any outstanding alerts
+  setups                        Repositories whose setup is kept for new agents, and since when
+  setups rm <owner/name>        Forget one, so that the next agent sets it up on a clean machine
   egress [agentId] [--limit N]  Show sandbox HTTP/HTTPS and CONNECT egress log
   ls [--all] [--shared]         List agents as a fleet tree (--all includes archived ones, --shared those other
                                 members shared with the workspace)
@@ -802,6 +804,14 @@ async function main(argv: Array<string>): Promise<void> {
       const path = `/agents/${need(positional(rest)[0])}/schedules`;
       const answer =
         stop === undefined ? await api("GET", path) : await api("POST", path, { stop });
+      console.log(JSON.stringify(answer, null, 2));
+      return;
+    }
+    case "setups": {
+      const answer =
+        rest[0] === "rm"
+          ? await api("DELETE", `/setups/${need(rest[1])}`)
+          : await api("GET", "/setups");
       console.log(JSON.stringify(answer, null, 2));
       return;
     }

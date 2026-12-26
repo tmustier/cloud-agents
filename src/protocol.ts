@@ -1,3 +1,4 @@
+import type { PortalRow } from "./portals";
 import { contentTypeOf } from "./content-type.ts";
 import type { Landing } from "./landing";
 import type { Project } from "./project";
@@ -145,6 +146,7 @@ export type AgentRecord = {
   /** The addresses on GitHub whose news wakes it. */
   watches?: Array<string>;
   schedules?: Array<Schedule>;
+  portals?: Array<PortalRow>;
   /** The GitHub repository it started in, `owner/name`. */
   repo?: string;
   /** The project its owner keeps it in. */

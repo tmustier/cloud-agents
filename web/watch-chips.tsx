@@ -1,29 +1,54 @@
 import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
+import { WebAssetIcon } from "@earendil-works/elanor-icons-react/web-asset";
 import { Chip, Popover } from "@earendil-works/elanor-react";
 import { moment, RESULTS, scheduleLabel } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { watchLabel } from "../clients/pi-roam/watch-label.ts";
 
-/** What wakes the agent: news on GitHub, and its schedules. */
+/** What the agent has open for its owner, and what wakes it: news on GitHub, and its schedules. */
 export function WatchChips({
   watches,
   schedules,
+  portals,
   disabled,
   onStop,
   onEnd,
+  onOpen,
+  onClose,
 }: {
   watches: ReadonlyArray<string>;
   schedules: ReadonlyArray<ScheduleRow>;
+  portals: NonNullable<AgentRow["portals"]>;
   disabled: boolean;
   onStop: (url: string) => void;
   onEnd: (schedule: string) => void;
+  onOpen: (port: number) => void;
+  onClose: (port: number) => void;
 }) {
-  if (watches.length === 0 && schedules.length === 0) {
+  if (watches.length + schedules.length + portals.length === 0) {
     return null;
   }
   return (
     <div className="watches">
+      {portals.map(({ port, title }) => (
+        <Chip.Root key={port}>
+          <Chip.Icon>
+            <WebAssetIcon />
+          </Chip.Icon>
+          <Chip.Label>
+            <button type="button" className="when" onClick={() => onOpen(port)}>
+              {title}
+            </button>
+          </Chip.Label>
+          <Chip.Remove
+            aria-label={`Close the portal: ${title}`}
+            disabled={disabled}
+            onClick={() => onClose(port)}
+          />
+        </Chip.Root>
+      ))}
       {watches.map((url) => (
         <Chip.Root key={url}>
           <Chip.Icon>

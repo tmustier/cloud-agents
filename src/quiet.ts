@@ -16,10 +16,12 @@ type Resting = Pick<
   | "pinned"
   | "watches"
   | "schedules"
+  | "portals"
   | "landings"
 >;
 
 // agent-default (not a user rule): 2026-12-26 — a branch that is not as far as it can get keeps its agent in the list.
+// agent-default (not a user rule): 2026-12-26 — so does an open portal, which its owner may still open.
 function keeps({
   status,
   pendingApprovals,
@@ -27,6 +29,7 @@ function keeps({
   pinned,
   watches = [],
   schedules = [],
+  portals = [],
   landings = [],
 }: Resting): boolean {
   return (
@@ -34,7 +37,7 @@ function keeps({
     pendingApprovals > 0 ||
     unread === true ||
     pinned === true ||
-    watches.length + schedules.length > 0 ||
+    watches.length + schedules.length + portals.length > 0 ||
     landings.some((landing) => !landing.over)
   );
 }

@@ -148,6 +148,7 @@ const agents = [
   agent("pull", "Faster start-up", 3 * HOUR, {
     repo: APP,
     watches: [PULL],
+    portals: [{ port: 5173, title: "Weather app", path: "/" }],
     activity: "Opened a pull request, waits for its checks",
     landings: [{ repo: APP, branch: "faster-start", stage: "open", pull: 41, over: false }],
   }),
@@ -605,6 +606,13 @@ const WRITES = {
     Object.assign(one, { watches: one.watches?.filter((url) => url !== stop) }),
   schedules: (one, { stop }) =>
     Object.assign(one, { schedules: one.schedules?.filter(({ id }) => id !== stop) }),
+  portals: (one, { open, close }) => {
+    if (open !== undefined) {
+      return { url: `/portal-app/${open}`, address: `https://${one.id}-${open}.portals.example/` };
+    }
+    Object.assign(one, { portals: one.portals?.filter(({ port }) => port !== close) });
+    return undefined;
+  },
   settings: () => {},
   compact: () => {},
   sharing: (one, { sharing }) =>
@@ -928,6 +936,14 @@ const TYPES = {
   ".woff2": "font/woff2",
 };
 
+const PORTAL_APP = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weather app</title>
+<body style="font: 16px system-ui; margin: 0; padding: 24px">
+<h1 style="margin: 0 0 8px">Weather</h1>
+<p>Lisbon, 19 °C, light rain until 4 pm.</p>
+<button onclick="this.textContent = 'Refreshed ' + new Date().toLocaleTimeString()">Refresh</button>
+</body>`;
+
 async function bodyOf(request) {
   let text = "";
   for await (const chunk of request) {
@@ -957,6 +973,11 @@ createServer(async (request, response) => {
     response.writeHead(found === undefined ? 404 : 200, { "content-type": "application/json" });
     const missing = { error: `The preview has no answer to ${request.method} ${path}` };
     response.end(JSON.stringify(found ?? missing));
+    return;
+  }
+  if (pathname.startsWith("/portal-app/")) {
+    response.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
+    response.end(PORTAL_APP);
     return;
   }
   const path = normalize(pathname);

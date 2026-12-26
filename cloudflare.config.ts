@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { bindings, defineConfig, defineContainer, exports } from "cf/config";
+import { bindings, defineConfig, defineContainer, exports, triggers } from "cf/config";
+import { portalDomainProblem } from "./scripts/portal-domain.ts";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 // Deployment settings live in an untracked .env file; see .env.example.
@@ -13,6 +14,13 @@ const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] || undefined;
 // Only the real Worker takes the address; test Workers read the same .env.
 const domains =
   live && process.env["CLOUD_AGENTS_DOMAIN"] ? [process.env["CLOUD_AGENTS_DOMAIN"]] : [];
+const givenPortalDomain = (process.env["PORTAL_DOMAIN"] ?? "").toLowerCase();
+const portalDomain = !live || givenPortalDomain === "off" ? "" : givenPortalDomain;
+const portalProblem =
+  portalDomain === "" ? undefined : portalDomainProblem(portalDomain, domains[0]);
+if (portalProblem !== undefined) {
+  throw new Error(portalProblem);
+}
 const owner = process.env["CLOUD_AGENTS_OWNER"] || "owner";
 
 // scripts/deploy.sh names the images it built or found; without it the CLI builds them from the Dockerfiles.
@@ -73,6 +81,7 @@ export default defineConfig({
     // Cloudflare turns this address off once there is a custom domain; Pi, the CLI and runners use it.
     workersDev: true,
     domains,
+    triggers: portalDomain === "" ? [] : [triggers.fetch({ pattern: `*.${portalDomain}/*` })],
     ...placed,
     observability: { enabled: true, issues: { enabled: true } },
     env: {
@@ -83,6 +92,8 @@ export default defineConfig({
       WORKER_ORIGIN: bindings.text(process.env["WORKER_ORIGIN"] ?? ""),
       DOMAIN: bindings.text(domains[0] ?? ""),
       ASSETS: bindings.assets(),
+      PORTAL_DOMAIN: bindings.text(portalDomain),
+      FAST_STARTS: bindings.text(process.env["FAST_STARTS"] ?? ""),
       CLOUD_AGENTS_DOMAIN: bindings.text(process.env["CLOUD_AGENTS_DOMAIN"] ?? ""),
       ACCESS_TEAM_DOMAIN: bindings.text(process.env["ACCESS_TEAM_DOMAIN"] ?? ""),
       ACCESS_AUD: bindings.text(process.env["ACCESS_AUD"] ?? ""),

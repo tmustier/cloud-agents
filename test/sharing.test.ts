@@ -94,6 +94,7 @@ describe("who reaches an agent", () => {
       needsYou: "approval",
       replies: ["Yes"],
       pinned: true,
+      portals: [{ port: 5173, title: "Shop", path: "/" }],
       requestId: "r1",
     };
     expect(forMember(record, "view")).toEqual({

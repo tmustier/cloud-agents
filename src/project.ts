@@ -129,10 +129,18 @@ const FOLDER = "/run/project";
 export const PROJECT_ENV = `${FOLDER}/env`;
 const LOG = `${FOLDER}/log`;
 const RESULT = `${FOLDER}/result`;
-/** Outside /run, as it is about what is installed on this machine. */
+/** Holds the commit that was set up. Outside /run, as it is about what is installed on this machine. */
 const SET_UP = "/var/lib/project-set-up";
+/** Says which snapshot this machine started from, if any. In /run, as no snapshot has that. */
+const FROM = "/run/project-from";
+const FRESH = "/var/tmp/project";
 // agent-default (not a user rule): 2026-12-23
 const SETUP_MINUTES = 30;
+/** Holds the commit while the machine, just set up, waits for its snapshot. That has no `ready` mark, as whoever starts from it must wait for a certificate of its own. */
+const HELD = `${FOLDER}/held`;
+const RELEASED = `${FOLDER}/released`;
+// agent-default (not a user rule): 2026-12-26 — longest an agent waits for the snapshot others will start from.
+export const HOLD_SECONDS = 120;
 
 export const AWAIT_CODE = `while [ -d ${FOLDER} ] && [ ! -e ${FOLDER}/cloned ]; do sleep 0.2; done`;
 /** Prints something if the code is not there. */
@@ -140,15 +148,29 @@ export const READ_CHECKOUT = `${AWAIT_CODE}; [ ! -e ${FOLDER}/cloned ] || cat ${
 /** Waits for the scripts too. Prints why something failed, if it did. */
 export const AWAIT_PROJECT = `while [ -d ${FOLDER} ] && [ ! -e ${RESULT} ]; do sleep 0.2; done; [ ! -e ${RESULT} ] || cat ${RESULT}`;
 
+/** Prints the commit once the machine was set up and nobody has worked on it; nothing if no setup ran or it failed. */
+export const AWAIT_HELD = `while [ ! -e ${HELD} ] && [ ! -e ${RESULT} ]; do sleep 0.2; done; cat ${HELD} 2>/dev/null || true`;
+/** Lets the machine go on. Prints "held" if it waited until now; it doesn't wait forever, and only one of the two moves. */
+export const RELEASE = `mv ${HELD} ${RELEASED} 2>/dev/null && echo held || true`;
+
+/** Moves the workspace of a snapshot, made by an agent that may have had it elsewhere, to `$FOLDER`, and notes what `$FROM` says it is. */
+export const SETTLE_IN = `
+at=$(readlink -f /workspace) && rm -f /opt/kb/.ready && echo "$FROM" > ${FROM} || exit
+[ "$at" != "$FOLDER" ] || exit 0
+[ ! -L /workspace ] || rm /workspace
+mkdir -p "$(dirname "$FOLDER")" && mv "$at" "$FOLDER" && ln -s "$FOLDER" "$at" || exit
+[ -e /workspace ] || ln -s "$FOLDER" /workspace
+`;
+
 /**
  * Starts, unless this container has it already, what goes on by itself: the clone, then the repository's own scripts.
  * The clone runs without the owner's secrets, as one named like a variable of Git's or ours could change what is cloned.
  */
-export function startProject(waitReady: string): string {
+export function startProject(ready: string): string {
   const work = `
 export PROJECT_REPO=$1 PROJECT_BRANCH=$2 GIT_NAME=$3 GITHUB_NOREPLY_EMAIL=$4 GITHUB_ACTOR=$5
-environment=$6
-${waitReady}
+environment=$6 hold=$7
+while [ ! -e ${ready} ]; do sleep 0.2; done
 cd /workspace
 git config --global user.name >/dev/null || git config --global user.name "$GIT_NAME"
 git config --global user.email >/dev/null || git config --global user.email "$GITHUB_NOREPLY_EMAIL"
@@ -166,15 +188,46 @@ run() {
   echo "== $1 ended with code $code"
   [ $code = 0 ] || problem="$1 failed with code $code"
 }
+stale=
+if [ -e ${FROM} ]; then
+  echo "== started from $(cat ${FROM})"
+  update() {
+    git fetch --prune origin || return
+    # What the setup changed in the code belongs to it, so only a new commit replaces that.
+    [ "$(cat ${SET_UP})" = "$(git rev-parse "origin/$PROJECT_BRANCH")" ] || git checkout --force -B "$PROJECT_BRANCH" "origin/$PROJECT_BRANCH"
+  }
+  if ! update; then
+    echo "== could not update it, so cloning afresh"
+    rm -rf ${FRESH}
+    if git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" ${FRESH}; then
+      find /workspace/ -mindepth 1 -delete
+      cp -a ${FRESH}/. . && rm -rf ${FRESH}
+      rm -f ${SET_UP}
+    else
+      stale="$PROJECT_REPO could not be updated, so its code may be out of date"
+    fi
+  fi
+fi
 if [ ! -e .git ] && ! git clone --branch "$PROJECT_BRANCH" "https://github.com/$PROJECT_REPO.git" .; then
   problem="cloning $PROJECT_REPO failed, so you have only the secrets every agent gets"
 fi
 printf %s "$problem" > ${FOLDER}/cloned.tmp
 mv ${FOLDER}/cloned.tmp ${FOLDER}/cloned
+problem=\${problem:-$stale}
 if [ -z "$problem" ]; then
-  if [ ! -e ${SET_UP} ] && [ -e .agents/setup ]; then
+  commit=$(git rev-parse "origin/$PROJECT_BRANCH")
+  if [ -e .agents/setup ] && { [ ! -e ${SET_UP} ] || { [ -e ${FROM} ] && [ "$(cat ${SET_UP})" != "$commit" ]; }; }; then
     run .agents/setup
-    [ -n "$problem" ] || touch ${SET_UP}
+    if [ -z "$problem" ]; then
+      echo "$commit" > ${SET_UP}
+      if [ "$hold" != 0 ]; then
+        rm -f ${ready}
+        echo "$commit" > ${HELD}.tmp && mv ${HELD}.tmp ${HELD}
+        for _ in $(seq $((hold * 5))); do [ -e ${HELD} ] || break; sleep 0.2; done
+        mv ${HELD} ${FOLDER}/expired 2>/dev/null
+        touch ${ready}
+      fi
+    fi
   fi
   [ ! -e .agents/resume ] || run .agents/resume
 fi
@@ -184,7 +237,7 @@ mv ${RESULT}.tmp ${RESULT}
 `;
   return `[ ! -e ${FOLDER}/start ] || exit 0
 rm -rf ${FOLDER} && mkdir -p ${FOLDER} && cat > ${FOLDER}/start <<'PROJECT_START'\n${work}\nPROJECT_START
-{ setsid env -u BASH_ENV bash ${FOLDER}/start "$PROJECT_REPO" "$PROJECT_BRANCH" "$GIT_NAME" "$GITHUB_NOREPLY_EMAIL" "$GITHUB_ACTOR" "$BASH_ENV" < /dev/null > ${LOG} 2>&1 & }`;
+{ setsid env -u BASH_ENV bash ${FOLDER}/start "$PROJECT_REPO" "$PROJECT_BRANCH" "$GIT_NAME" "$GITHUB_NOREPLY_EMAIL" "$GITHUB_ACTOR" "$BASH_ENV" "\${PROJECT_HOLD:-0}" < /dev/null > ${LOG} 2>&1 & }`;
 }
 
 export function projectEnv({ repo, branch, author }: Project) {
