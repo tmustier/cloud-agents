@@ -4,7 +4,7 @@ import "@earendil-works/elanor-fonts/niphra-mono.css";
 import "@earendil-works/design-tokens/pi.css";
 import "@earendil-works/elanor-react/elanor.min.css";
 import "@earendil-works/elanor-markdown/markdown.css";
-import { StrictMode, useEffect } from "react";
+import { StrictMode, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentList } from "./agent-list.tsx";
 import { useApprovals } from "./approvals.tsx";
@@ -12,6 +12,7 @@ import { Chat } from "./chat.tsx";
 import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
 import { Palette } from "./palette.tsx";
+import { useSwipeBack } from "./swipe-back.ts";
 import { Usage } from "./usage.tsx";
 
 function Page() {
@@ -24,8 +25,18 @@ function Page() {
   useEffect(() => {
     document.title = name ?? (route.usage ? "Usage" : "Agents");
   }, [name, route.usage]);
+  const isInside = route.id !== undefined || route.fresh || route.usage;
+  const main = useRef<HTMLElement>(null);
+  useSwipeBack(
+    main,
+    route.id !== undefined && (route.changes || route.desktop)
+      ? `/a/${route.id}`
+      : isInside
+        ? "/"
+        : undefined,
+  );
   return (
-    <main data-inside={route.id !== undefined || route.fresh || route.usage ? "" : undefined}>
+    <main ref={main} data-inside={isInside ? "" : undefined}>
       <Palette agents={agents ?? []} selected={route.id} />
       <AgentList
         agents={agents}

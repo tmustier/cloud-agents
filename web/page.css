@@ -533,6 +533,55 @@ button {
   text-decoration: none;
 }
 
+.row {
+  position: relative;
+  overflow: hidden;
+}
+
+.row > a {
+  position: relative;
+  background: var(--semantic-color-background-canvas);
+  touch-action: pan-y;
+  transition: translate var(--semantic-transition-movement-press);
+}
+
+.row[data-open] > a {
+  translate: -84px 0;
+}
+
+.row[data-open][data-acts="2"] > a {
+  translate: -168px 0;
+}
+
+.behind {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+  background: var(--fill);
+  font-size: 14px;
+}
+
+.behind .mark {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  padding-inline-start: 20px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.behind button {
+  flex: none;
+  inline-size: 84px;
+  background: var(--semantic-color-background-fill-secondary-active);
+}
+
+.behind button[data-kind="archive"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 .list a[aria-current] {
   background: var(--fill);
 }
@@ -1598,6 +1647,29 @@ button.number {
 
   .list {
     position: relative;
+  }
+
+  main {
+    position: relative;
+    overflow: hidden;
+  }
+
+  main[data-peek="list"] > .list {
+    position: absolute;
+    inset: 0;
+    display: flex;
+  }
+
+  main[data-peek] > :is(.agent, .chat) {
+    position: relative;
+    z-index: 1;
+    background: var(--semantic-color-background-canvas);
+    box-shadow: -12px 0 32px rgb(0 0 0 / 0.25);
+  }
+
+  .chat .scroll,
+  .changes .scroll {
+    touch-action: pan-y;
   }
 
   .list .bar {

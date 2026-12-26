@@ -1,11 +1,11 @@
 import { BarChartIcon } from "@earendil-works/elanor-icons-react/bar-chart";
 import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { groupsOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentGroup } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { familyOf } from "../clients/pi-roam/agent-tree.ts";
+import { canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
@@ -18,6 +18,7 @@ import { AT_ONCE } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
 import { startedWords } from "./started.ts";
+import { followSwipes } from "./swipe.ts";
 
 const HEADINGS: Record<AgentGroup["kind"], string> = {
   needsYou: "Needs you",
@@ -34,6 +35,31 @@ const FOLDED: ReadonlySet<string> = new Set(["older", "archived"]);
 
 // agent-default (not a user rule): 2026-12-26 — how many chats with news are read before they are opened.
 const MOST_AHEAD = 4;
+
+// agent-default (not a user rule): 2026-12-26 — how wide each button behind a swiped row is, and how far a row goes to mark it.
+const ACT_WIDTH = 84;
+// agent-default (not a user rule): 2026-12-26 — how soon after a swiped row closes a press on it opens the agent again.
+const CLOSED_MS = 400;
+
+/** The row a finger moved aside, and whether its buttons stay in view. */
+type Swiped = { id: string; isOpen: boolean };
+
+type RowAct = { name: string; label: string; run: () => Promise<void> };
+
+const SwipedContext = createContext<{
+  swiped: Swiped | undefined;
+  actsOf: (agent: AgentRow) => Array<RowAct>;
+  markOf: (agent: AgentRow) => RowAct | undefined;
+  act: (act: RowAct) => void;
+  /** Whether a press on a row is the one that just closed another's buttons. */
+  justClosed: () => boolean;
+}>({
+  swiped: undefined,
+  actsOf: () => [],
+  markOf: () => undefined,
+  act: () => {},
+  justClosed: () => false,
+});
 
 export function ago(at: number, now = Date.now()): string {
   const minutes = Math.floor((now - at) / 60_000);
@@ -77,6 +103,7 @@ export function AgentList({
     ...approvals,
     waiting: approvals.waiting.filter((approval) => approval.agentId !== selected),
   };
+  const swipes = useRowSwipes(agents ?? [], refresh);
   return (
     <section className="list" aria-label="Agents">
       <header className="bar">
@@ -103,23 +130,25 @@ export function AgentList({
           </button>
         </div>
       </header>
-      <div className="scroll">
+      <div className="scroll" ref={swipes.scroller}>
         <ApprovalCards approvals={elsewhere} agents={agents ?? []} />
         <SearchTrigger />
-        <Notice problem={problem} />
+        <Notice problem={problem ?? swipes.problem} />
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
-        {groups.map(({ kind, repo, nodes }) => (
-          <Group
-            key={repo ?? kind}
-            id={repo ?? kind}
-            heading={(repo === undefined ? undefined : names.get(repo)) ?? HEADINGS[kind]}
-            title={repo}
-            nodes={nodes}
-            selected={selected}
-            refresh={refresh}
-          />
-        ))}
+        <SwipedContext value={swipes.context}>
+          {groups.map(({ kind, repo, nodes }) => (
+            <Group
+              key={repo ?? kind}
+              id={repo ?? kind}
+              heading={(repo === undefined ? undefined : names.get(repo)) ?? HEADINGS[kind]}
+              title={repo}
+              nodes={nodes}
+              selected={selected}
+              refresh={refresh}
+            />
+          ))}
+        </SwipedContext>
       </div>
       <button
         type="button"
@@ -130,6 +159,149 @@ export function AgentList({
         <NewIcon />
       </button>
     </section>
+  );
+}
+
+/**
+ * Swipes on the list's rows: to the left for a row's buttons, to the right to mark it read or unread. One row at a
+ * time; a press anywhere else puts it back.
+ */
+function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<void>) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const [swiped, setSwiped] = useState<Swiped>();
+  const { problem, run } = useAction();
+  const closedAt = useRef(0);
+  const latest = useRef({ agents, swiped });
+  useEffect(() => {
+    latest.current = { agents, swiped };
+  }, [agents, swiped]);
+
+  const context = useMemo(() => {
+    const act = ({ run: work }: RowAct) => {
+      setSwiped(undefined);
+      void run(async () => {
+        await work();
+        await refresh();
+      });
+    };
+    const actsOf = (agent: AgentRow): Array<RowAct> => [
+      agent.pinned === true
+        ? { name: "pin", label: "Unpin", run: () => api.pin(agent.id, false) }
+        : { name: "pin", label: "Pin", run: () => api.pin(agent.id, true) },
+      ...(agent.archivedAt !== undefined
+        ? [{ name: "archive", label: "Restore", run: () => api.restore(agent.id) }]
+        : canArchive(agents, agent.id)
+          ? [{ name: "archive", label: "Archive", run: () => api.archive(agent.id) }]
+          : []),
+    ];
+    const markOf = (agent: AgentRow): RowAct | undefined => {
+      if (agent.unread !== true) {
+        return { name: "mark", label: "Unread", run: () => api.seen(agent.id, 0) };
+      }
+      const through = agent.saidThrough;
+      return through === undefined
+        ? undefined
+        : { name: "mark", label: "Read", run: () => api.seen(agent.id, through) };
+    };
+    const justClosed = () => Date.now() - closedAt.current < CLOSED_MS;
+    return { swiped, actsOf, markOf, act, justClosed };
+  }, [agents, swiped, run, refresh]);
+  const latestContext = useRef(context);
+  useEffect(() => {
+    latestContext.current = context;
+  }, [context]);
+
+  useEffect(() => {
+    const element = scroller.current;
+    if (element === null) {
+      return undefined;
+    }
+    const agentOf = (link: HTMLElement) =>
+      latest.current.agents.find((agent) => agent.id === link.dataset["agent"]);
+    const startOf = (link: HTMLElement) => {
+      const open = latest.current.swiped;
+      const agent = agentOf(link);
+      return open?.isOpen === true && open.id === agent?.id && agent !== undefined
+        ? -ACT_WIDTH * latestContext.current.actsOf(agent).length
+        : 0;
+    };
+    return followSwipes<HTMLElement>(element, {
+      start: (target) => target.closest<HTMLElement>("a[data-agent]") ?? undefined,
+      goes: (link, by) => {
+        const agent = agentOf(link);
+        return (
+          agent !== undefined &&
+          (by < 0 || startOf(link) < 0 || latestContext.current.markOf(agent) !== undefined)
+        );
+      },
+      move: (link, by) => {
+        const agent = agentOf(link);
+        if (agent === undefined) {
+          return;
+        }
+        const from = startOf(link);
+        if (latest.current.swiped?.id !== agent.id) {
+          setSwiped({ id: agent.id, isOpen: false });
+        }
+        const most = -ACT_WIDTH * latestContext.current.actsOf(agent).length;
+        const least = latestContext.current.markOf(agent) === undefined ? 0 : ACT_WIDTH * 1.5;
+        link.style.transition = "none";
+        link.style.translate = `${Math.min(Math.max(from + by, most * 1.2), least)}px 0`;
+      },
+      end: (link, by, isFlick) => {
+        const agent = agentOf(link);
+        const at = startOf(link) + by;
+        link.style.transition = "";
+        link.style.translate = "";
+        if (agent === undefined) {
+          setSwiped(undefined);
+          return;
+        }
+        const { actsOf, markOf, act } = latestContext.current;
+        const mark = markOf(agent);
+        if (at >= ACT_WIDTH && mark !== undefined) {
+          act(mark);
+        } else if (at < (-ACT_WIDTH * actsOf(agent).length) / 2 || (isFlick && by < 0)) {
+          setSwiped({ id: agent.id, isOpen: true });
+        } else {
+          setSwiped(undefined);
+        }
+      },
+    });
+  }, []);
+
+  const isOpen = swiped?.isOpen === true;
+  useEffect(() => {
+    if (!isOpen) {
+      return undefined;
+    }
+    const close = ({ clientX, clientY }: PointerEvent) => {
+      const pressed = document.elementFromPoint(clientX, clientY);
+      if (pressed === null || pressed.closest(".behind") === null) {
+        closedAt.current = Date.now();
+        setSwiped(undefined);
+      }
+    };
+    document.addEventListener("pointerdown", close, { capture: true });
+    return () => document.removeEventListener("pointerdown", close, { capture: true });
+  }, [isOpen]);
+
+  return { scroller, context, problem };
+}
+
+/** What shows behind a row that a finger moves aside. */
+function Behind({ agent }: { agent: AgentRow }) {
+  const { actsOf, markOf, act } = useContext(SwipedContext);
+  const mark = markOf(agent);
+  return (
+    <div className="behind">
+      <span className="mark">{mark?.label}</span>
+      {actsOf(agent).map((one) => (
+        <button key={one.label} type="button" data-kind={one.name} onClick={() => act(one)}>
+          {one.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -291,22 +463,33 @@ function Rows({
   selected: string | undefined;
   refresh: () => Promise<void>;
 }) {
+  const { swiped, actsOf, justClosed } = useContext(SwipedContext);
   return (
     <ul>
       {nodes.map((node) => (
         <li key={node.agent.id}>
-          <a
-            href={`/a/${node.agent.id}`}
-            aria-current={node.agent.id === selected ? "page" : undefined}
-            onClick={(event) => {
-              if (!event.metaKey && !event.ctrlKey) {
-                event.preventDefault();
-                go(`/a/${node.agent.id}`, selected !== undefined && window.innerWidth >= 860);
-              }
-            }}
+          <div
+            className="row"
+            data-open={swiped?.id === node.agent.id && swiped.isOpen ? "" : undefined}
+            data-acts={actsOf(node.agent).length}
           >
-            <Row agent={node.agent} />
-          </a>
+            {swiped?.id === node.agent.id && <Behind agent={node.agent} />}
+            <a
+              href={`/a/${node.agent.id}`}
+              data-agent={node.agent.id}
+              aria-current={node.agent.id === selected ? "page" : undefined}
+              onClick={(event) => {
+                if (justClosed()) {
+                  event.preventDefault();
+                } else if (!event.metaKey && !event.ctrlKey) {
+                  event.preventDefault();
+                  go(`/a/${node.agent.id}`, selected !== undefined && window.innerWidth >= 860);
+                }
+              }}
+            >
+              <Row agent={node.agent} />
+            </a>
+          </div>
           <Answers agent={node.agent} refresh={refresh} />
           {node.children.length > 0 && (
             <Started node={node} selected={selected} refresh={refresh} />

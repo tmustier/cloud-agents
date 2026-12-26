@@ -79,15 +79,15 @@ export function go(path: string, replace = false): void {
 
 let isGoingBack = false;
 
-/** Back to where the page came from, or to `path` when it was opened here. */
-export function back(path: string): void {
+/** Back to where the page came from, or to `path` when it was opened here. Without `slides` when a swipe already moved the screen away. */
+export function back(path: string, slides = true): void {
   const state: unknown = history.state;
   if (state !== null && typeof state === "object" && "inside" in state) {
-    isGoingBack = true;
+    isGoingBack = slides;
     history.back();
   } else {
     history.replaceState(null, "", path);
-    tell("back");
+    tell("back", !slides);
   }
 }
 
