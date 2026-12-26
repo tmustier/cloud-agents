@@ -173,7 +173,9 @@ describe.concurrent("ephemeral deployment e2e", () => {
       headers.set("content-type", "application/json");
       init.body = JSON.stringify(body);
     }
-    const response = await fetch(`${workerUrl}${path}`, init);
+    const response = await fetch(`${workerUrl}${path}`, init).catch((error: unknown) => {
+      throw new Error(`${method} ${path} failed`, { cause: error });
+    });
     const text = await response.text();
     if (text === "") {
       return { status: response.status, json: undefined };
@@ -1159,7 +1161,9 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(blockedHit).toBeDefined();
   });
 
-  it("runs a job in its own container, with its credentials and hosts only", async () => {
+  it("runs a job in its own container, with its credentials and hosts only", async ({
+    onTestFinished,
+  }) => {
     const spec = {
       command: [
         "git ls-remote https://github.com/tmustier/cloud-agents.git HEAD | grep -q HEAD && echo own-repo-ok",
@@ -1184,6 +1188,10 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     };
     expect((await api("PUT", "/jobs/bad", { ...spec, maxMinutes: 0 })).status).toBe(400);
     expect((await api("PUT", "/jobs/probe", spec)).status).toBe(200);
+    onTestFinished(async () => {
+      expect((await api("DELETE", "/jobs/probe")).status).toBe(200);
+      expect((await api("GET", "/jobs/probe")).status).toBe(404);
+    });
     expect((await api("POST", "/jobs/probe/run")).status).toBe(200);
     expect((await api("POST", "/jobs/probe/run")).status).toBe(409);
     const last = await vi.waitUntil(
@@ -1200,8 +1208,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(await log.text()).toBe(
       "own-repo-ok\nother-repo-refused\nother-host-refused\nno-token\n",
     );
-    expect((await api("DELETE", "/jobs/probe")).status).toBe(200);
-    expect((await api("GET", "/jobs/probe")).status).toBe(404);
   });
 
   it("runs a checkpointed command again at its requested time", async () => {
@@ -1242,7 +1248,9 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     }
   });
 
-  it("starts a job with the disk its last run left, and with an empty one after a failure", async () => {
+  it("starts a job with the disk its last run left, and with an empty one after a failure", async ({
+    onTestFinished,
+  }) => {
     const spec = {
       command: [
         "sync-repo https://github.com/tmustier/cloud-agents.git /root/repo | cut -d: -f1",
@@ -1270,6 +1278,9 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       ],
     };
     expect((await api("PUT", "/jobs/disk", spec)).status).toBe(200);
+    onTestFinished(async () => {
+      expect((await api("DELETE", "/jobs/disk")).status).toBe(200);
+    });
     for (const [outcome, printed] of [
       ["done", "cloned\n1\n"],
       ["done", "updated\nfiles-untouched\n2\n"],
@@ -1288,7 +1299,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       );
       expect(run).toMatchObject({ outcome, tail: printed });
     }
-    expect((await api("DELETE", "/jobs/disk")).status).toBe(200);
   });
 
   it("isolates multi-user tenants and revokes user tokens cleanly", smoke, async () => {
