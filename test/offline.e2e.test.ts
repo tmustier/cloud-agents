@@ -595,12 +595,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       writeFileSync(join(cwd, "after.png"), DOT);
       const what = "The dot, as large as life";
       const id = await start(
-        `/show_change ${JSON.stringify({ what, before: "before.png", after: "after.png" })}`,
+        `/send_file ${JSON.stringify({ path: "after.png", before: "before.png", note: what })}`,
         { target: "runner:shows", cwd },
       );
-      await says(id, "assistant", `It returned: Showing before and after: ${what}`);
+      await says(id, "assistant", `Shown before and after: ${what}`);
       const transcript = await rows(`/agents/${id}/transcript`);
-      const [, before = ""] = /Before: .*fileId=([\w-]+)/.exec(JSON.stringify(transcript)) ?? [];
+      const [, before = ""] =
+        /Before it: .*?fileId=([\w-]+)/.exec(JSON.stringify(transcript)) ?? [];
       const part = await fetch(`${worker.url}/files/${before}`, {
         headers: { authorization: `Bearer ${worker.token}`, range: "bytes=1-3" },
       });
