@@ -175,7 +175,7 @@ function Report({
     <>
       <p className="total">
         <strong>{amountText(total, measure)}</strong> {period}
-        {project !== undefined && ` in ${projectName(project)}`}
+        {project !== undefined && ` in ${projectName(project, places.nameOf)}`}
         <span className="quiet">
           {report.cloudflare !== undefined && (
             <>
@@ -207,7 +207,7 @@ function Report({
               rows={sharesOf(rows, (row) => places.projectOf(row), measure)}
               nameOf={(key) => (
                 <button type="button" className="link" onClick={() => setProject(key)}>
-                  {projectName(key)}
+                  {projectName(key, places.nameOf)}
                 </button>
               )}
             />
@@ -257,8 +257,12 @@ function Report({
   );
 }
 
-const projectName = (key: string): string =>
-  key === ACCOUNT ? "Account-wide" : key === NO_PROJECT ? "No project" : key;
+function projectName(key: string, nameOf: (project: string) => string | undefined): string {
+  if (key === ACCOUNT) {
+    return "Account-wide";
+  }
+  return key === NO_PROJECT ? "No project" : (nameOf(key) ?? key);
+}
 
 function startedText(count: number) {
   return count === 0 ? null : (
