@@ -106,6 +106,7 @@ import type {
   MessageEnvelope,
   ReplyTarget,
   FirstMessage,
+  RunFailure,
 } from "./protocol";
 import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-view";
 import type { TimelineEntry, TimelineEvent, TimelinePage } from "./timeline";
@@ -2240,9 +2241,7 @@ export class Agent extends DurableObject<Env> {
       },
       { task: record.task, asked: asked.text, answer },
     );
-    const pi = await this.harness.pi();
-    const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
-    if (live?.run !== undefined || kv.get<Asked>("asked")?.at !== asked.at) {
+    if ((await this.#state()).busy || kv.get<Asked>("asked")?.at !== asked.at) {
       return;
     }
     kv.put<Outcome>("outcome", {
@@ -2256,6 +2255,7 @@ export class Agent extends DurableObject<Env> {
     if (title !== undefined && named !== undefined && named.name === automaticName(named.task)) {
       await this.rename(title);
     }
+    await this.#report(record);
   }
 
   /** In how many milliseconds to look again at a run that ended, if it is not dealt with yet. */
@@ -2339,40 +2339,41 @@ export class Agent extends DurableObject<Env> {
     return answered.length > 0 || (this.ctx.storage.kv.get<number>("alertedAt") ?? 0) >= askedAt;
   }
 
-  /** Answers in how many milliseconds to run again, if at all. */
-  async #reconcile(): Promise<number | undefined> {
-    const record = await this.ctx.storage.get<AgentRecord>("record");
-    if (record === undefined) {
-      return undefined;
-    }
+  /** How the agent is now, for itself and for the list. */
+  async #state() {
     const pi = await this.harness.pi();
     const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
-    const usage = await pi.usage(BACKGROUND_CONTEXT);
-    const totals = sumUsage(usage.models);
+    const { models } = await pi.usage(BACKGROUND_CONTEXT);
     const stopped = (await this.ctx.storage.get<boolean>("stopped")) === true;
     const busy = live?.run !== undefined;
-    const failed = !busy && live?.runFailure !== undefined && live.runFailure.reason !== "aborted";
-    if (!busy && this.#runnerTarget === undefined && this.sandbox.running && this.sandbox.dirty) {
-      await this.sandbox.saveWorkspace().catch(() => {});
-    }
-    const { kv } = this.ctx.storage;
-    if (busy && kv.get("asked") === undefined) {
-      this.#runAsked("", record.parentId === undefined);
-    }
-    const pendingOps = new Set((await this.harness.pending()).map((op) => op.operationId));
-    const ended = !busy && pendingOps.size === 0;
-    const settled = ended
-      ? this.#settleRun(failed ? "failed" : stopped || live?.runFailure ? "aborted" : "answered")
-      : undefined;
-    const outcome = kv.get<Outcome>("outcome");
+    const ending = busy ? undefined : live?.runFailure;
+    const failure = ending?.reason === "aborted" ? undefined : ending;
+    return {
+      busy,
+      stopped,
+      failure,
+      aborted: ending?.reason === "aborted",
+      usage: sumUsage(models),
+    };
+  }
+
+  async #report(record: AgentRecord): Promise<void> {
+    const { busy, stopped, failure, usage } = await this.#state();
+    const said = await this.#lastSaid();
+    const outcome = this.ctx.storage.kv.get<Outcome>("outcome");
     const report: AgentFleetReport = {
-      status: deriveAgentRunState({ busy, waitingApproval: false, failed, stopped }),
+      status: deriveAgentRunState({
+        busy,
+        waitingApproval: false,
+        failed: failure !== undefined,
+        stopped,
+      }),
       sandbox: this.#runnerTarget !== undefined ? this.#runnerTarget.running : this.sandbox.running,
       pendingApprovals: 0,
-      usageInput: totals.input,
-      usageOutput: totals.output,
-      usageCost: totals.cost,
-      updatedAt: Math.max(outcome?.at ?? 0, (await this.#lastSaid()).at ?? record.createdAt),
+      usageInput: usage.input,
+      usageOutput: usage.output,
+      usageCost: usage.cost,
+      updatedAt: Math.max(outcome?.at ?? 0, said.at ?? record.createdAt),
     };
     if (outcome !== undefined) {
       report.replies = outcome.replies;
@@ -2384,15 +2385,36 @@ export class Agent extends DurableObject<Env> {
         report.needsAnswer = outcome.needsAnswer;
       }
     }
-    let failure: string | undefined;
-    if (failed && live?.runFailure !== undefined) {
-      const { reason, detail } = explainRunFailure(live.runFailure);
-      failure = failureLine(detail ?? reason);
-      report.activity = failure;
-      this.#logOutOfMemory(live.runFailure);
+    if (failure !== undefined) {
+      report.activity = whyFailed(failure);
+    }
+    await this.#controlFor(record.owner)
+      .reportAgentState(record.owner, record.id, report)
+      .catch(() => {});
+  }
+
+  /** Answers in how many milliseconds to run again, if at all. */
+  async #reconcile(): Promise<number | undefined> {
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record === undefined) {
+      return undefined;
+    }
+    const { busy, stopped, failure, aborted } = await this.#state();
+    if (busy && this.ctx.storage.kv.get("asked") === undefined) {
+      this.#runAsked("", record.parentId === undefined);
+    }
+    const pendingOps = new Set((await this.harness.pending()).map((op) => op.operationId));
+    const ended = !busy && pendingOps.size === 0;
+    const how = failure !== undefined ? "failed" : stopped || aborted ? "aborted" : "answered";
+    const settled = ended ? this.#settleRun(how) : undefined;
+    if (failure !== undefined) {
+      this.#logOutOfMemory(failure);
+    }
+    await this.#report(record);
+    if (!busy && this.#runnerTarget === undefined && this.sandbox.running && this.sandbox.dirty) {
+      await this.sandbox.saveWorkspace().catch(() => {});
     }
     const control = this.#controlFor(record.owner);
-    await control.reportAgentState(record.owner, record.id, report).catch(() => {});
 
     const undelivered = this.ctx.storage.sql
       .exec<PendingReplyRow>(
@@ -2462,11 +2484,16 @@ export class Agent extends DurableObject<Env> {
     }
     const again = [
       settled,
-      ended ? await this.#tellOwner(record, failure) : undefined,
+      ended ? await this.#tellOwner(record, failure && whyFailed(failure)) : undefined,
       needsRetry ? REPLY_RETRY_MS : undefined,
     ].filter((wait) => wait !== undefined);
     return again.length === 0 ? undefined : Math.min(...again);
   }
+}
+
+function whyFailed(failure: RunFailure): string {
+  const { reason, detail } = explainRunFailure(failure);
+  return failureLine(detail ?? reason);
 }
 
 function startingAfter<Tool extends ToolRegistration>(
