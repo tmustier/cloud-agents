@@ -6,6 +6,7 @@ import {
 	type FolderPath,
 	method,
 	obj,
+	opt,
 	type PiRoamPrincipal,
 	reportError,
 	SessionId,
@@ -44,6 +45,11 @@ export const SessionList = cloudPlugin.local("session-list", {
 		look: method(),
 		/** Restores an agent. Answers the session showing it, made if there is none. */
 		restore: method(obj({ agent: str() }), obj({ session: SessionId })),
+		/** Starts an agent on a task, with a session that shows it. */
+		start: method(
+			obj({ task: str(), repo: opt(str()), model: opt(str()), name: opt(str()) }),
+			obj({ agent: str(), session: SessionId, operation: str() }),
+		),
 	},
 });
 
@@ -103,7 +109,7 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 		};
 
 		/** Its agent then tells Pi its model and when it last worked. */
-		const start = (session: SessionId, ctx: Context) =>
+		const wake = (session: SessionId, ctx: typeof BACKGROUND_CONTEXT) =>
 			runtime.value.host
 				.root(async (root) => void (await root.get(SessionStart, { session })), ctx)
 				.catch((error: unknown) => reportError(`cloud-agents: ${session}: could not start`, error, ctx));
@@ -155,6 +161,14 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 			return open(agent.id, agent.name, agent.model, ctx);
 		};
 
+		const start = async (of: Parameters<ReturnType<typeof workerApi>["start"]>[0], ctx: Context) => {
+			const { url, token } = await address.read({}, ctx);
+			const { agent, name, model, operation } = await workerApi(fetchImpl, url, token).start(of);
+			const session = await open(agent, name, model, ctx);
+			void wake(session, BACKGROUND_CONTEXT);
+			return { agent, session, operation };
+		};
+
 		const look = async (ctx: Context) => {
 			const before = await placed(ctx);
 			const { url, token } = await address.read({}, ctx);
@@ -165,7 +179,7 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 				const archived = agent.archivedAt !== undefined;
 				if (known === undefined) {
 					if (!isSession(agent) || agent.createdAt > Date.now() - NEW_MS) continue;
-					await start(await open(agent.id, agent.name, agent.model, ctx), ctx);
+					await wake(await open(agent.id, agent.name, agent.model, ctx), ctx);
 				} else if (known.archived !== archived && before.get(agent.id)?.archived === known.archived) {
 					await follow(known.session, archived, ctx);
 				}
@@ -176,6 +190,7 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 		return {
 			look: (ctx) => inTurn(() => look(ctx)),
 			restore: ({ agent }, ctx) => inTurn(async () => ({ session: await restore(agent, ctx) })),
+			start: (of, ctx) => inTurn(() => start(of, ctx)),
 		};
 	});
 
