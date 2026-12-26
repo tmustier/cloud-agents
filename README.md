@@ -275,6 +275,10 @@ Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and
 
 Run `scripts/test-copy.sh <name>` to deploy `cloud-agents-test-<name>` and `scripts/test-copy.sh <name> --delete` to remove it and its containers. Only `cloud-agents` binds the live buckets and site visits database. Every other deployment (including `npm run test:e2e`) shares two **test-only** buckets. Copies can read and change each other's data. Don't put private data there. The test knowledge base starts empty and `site_visits` is unavailable.
 
+In a cloud agent, `Egress` only replaces `Bearer set-by-cloud-agents` on non-browser HTTPS requests to the Cloudflare API. It permits reads within the `cloudflare-deploy` token's scope, including reads of production Worker settings and logs. It checks uploads and settings before attaching the token. Copies can use text, JSON, secrets, static assets, their own Durable Objects and containers, and the test buckets. Use the regular script deploy, not rollback to an old version. Delete pre-isolation copies before switching over: changing the deploy policy does not revoke bindings on versions already deployed.
+
+The login is shared, not per agent: a sandbox can change or delete **any** test copy and run code in it. The registry login is pull-only for the whole account. Copies reuse digest-pinned sandbox and jobs images; if a new image is needed, build it from a trusted checkout. The sandbox can't push, delete images, edit existing container applications, or set up custom domains, routes, schedules or tail consumers.
+
 The buckets are already provisioned. For a new account, run once from a signed-in checkout with the account ID from `.env`; the sandbox deploy token does not need bucket administration. Objects expire after one day (agent default, not requested).
 
 ```sh
