@@ -40,6 +40,7 @@ vi.mock("cloudflare:workers", () => ({
   exports: { Control: { getByName: () => control } },
 }));
 
+vi.mock("cloudflare:sockets", () => ({ connect: () => undefined }));
 vi.mock("../src/connectors", () => ({ connectorById: () => undefined }));
 
 /** Stands in for a platform object with only the parts used here. */
