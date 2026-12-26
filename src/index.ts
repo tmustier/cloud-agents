@@ -1,7 +1,7 @@
 import { profileName } from "./chrome-profile";
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
-import { repoRefusal } from "./project";
+import { parseRepo, repoRefusal } from "./project";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings, pagePrincipal } from "./access";
@@ -70,10 +70,21 @@ function getDirectory() {
   return exports.Directory.getByName("directory");
 }
 
-/** How an agent that no other agent started is shared: as the workspace's default says. */
-async function sharingOfNew(owner: string): Promise<Sharing> {
+/**
+ * How an agent that no other agent started is shared: as its owner said for its repository, or else as the workspace's
+ * default says.
+ */
+async function sharingOfNew(
+  owner: string,
+  defaultOwner: string,
+  repo: string | undefined,
+): Promise<Sharing> {
   const directory = getDirectory();
-  const sharing = await directory.defaultSharing();
+  const ofProject =
+    repo === undefined
+      ? undefined
+      : await controlForOwner(owner, defaultOwner).projectSharing(repo);
+  const sharing = ofProject ?? (await directory.defaultSharing());
   if (sharing !== "private") {
     await directory.addSharer(owner);
   }
@@ -217,6 +228,25 @@ async function answerApi(
         slackUserId: user?.slackUserId ?? null,
       });
     }
+    if (parts[0] === "workspace" && parts[1] === "project" && parts.length === 2) {
+      const repo = parseRepo(url.searchParams.get("repo") ?? "");
+      const given = request.method === "PUT" ? (await readJsonObject(request))?.["sharing"] : null;
+      const sharing = parseSharing(given);
+      if (request.method !== "PUT" || repo === undefined || repo.branch !== undefined) {
+        return json({ error: "PUT with ?repo=owner/name" }, 400);
+      }
+      if (given !== null && sharing === undefined) {
+        return json(
+          { error: "sharing is private, view or prompt, or null to follow the workspace" },
+          400,
+        );
+      }
+      if (sharing !== undefined && sharing !== "private") {
+        await directory.addSharer(owner);
+      }
+      const agents = await control.setProjectSharing(owner, repo.repo, sharing);
+      return json({ repo: repo.repo, sharing: sharing ?? null, agents });
+    }
     if (parts[0] === "workspace" && parts.length === 1) {
       if (request.method === "PUT") {
         if (!isAdmin) {
@@ -233,6 +263,7 @@ async function answerApi(
         return json({
           me: { owner, role: principal.role },
           sharing: await directory.defaultSharing(),
+          projects: await control.projectSharings(),
           members: members.map((member) => ({
             owner: member.owner,
             displayName: member.displayName,
@@ -648,7 +679,11 @@ async function answerApi(
       if (opened === undefined) {
         return json({ error: "no such session" }, 404);
       }
-      await control.spawnAgent({ ...opened, status: "idle", sharing: await sharingOfNew(owner) });
+      await control.spawnAgent({
+        ...opened,
+        status: "idle",
+        sharing: await sharingOfNew(owner, env.OWNER, opened.repo),
+      });
       const socket = parts[2] === "machine" ? `machine${url.search}` : `pi?session=${sessionId}`;
       return await agent.fetch(
         new Request(`https://agent.internal/${socket}`, {
@@ -696,11 +731,6 @@ async function answerApi(
         };
         if (typeof body["parentId"] === "string" && body["parentId"] !== "") {
           spawnInput.parentId = body["parentId"];
-        }
-        const sharing = parseSharing(body["sharing"]);
-        spawnInput.sharing = sharing ?? (await sharingOfNew(owner));
-        if (sharing !== undefined && sharing !== "private") {
-          await directory.addSharer(owner);
         }
         if (typeof body["requestId"] === "string" && body["requestId"] !== "") {
           spawnInput.requestId = body["requestId"];
@@ -763,6 +793,11 @@ async function answerApi(
           }
           project = opened.project;
           spawnInput.repo = project.repo;
+        }
+        const sharing = parseSharing(body["sharing"]);
+        spawnInput.sharing = sharing ?? (await sharingOfNew(owner, env.OWNER, spawnInput.repo));
+        if (sharing !== undefined && sharing !== "private") {
+          await directory.addSharer(owner);
         }
         if (task === undefined) {
           if (project === undefined) {
@@ -1396,7 +1431,7 @@ async function dispatchSlackMessage(
   const { record, created } = await control.spawnAgent({
     owner,
     requester: owner,
-    sharing: await sharingOfNew(owner),
+    sharing: await sharingOfNew(owner, defaultOwner, undefined),
     requestId: `slack:${event.channel}:${event.threadTs}`,
     name: automaticName(command.text),
     task: command.text,

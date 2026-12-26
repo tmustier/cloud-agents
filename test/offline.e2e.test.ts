@@ -379,6 +379,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
     } finally {
       await admin("PUT", "/workspace", { sharing: "private" });
     }
+
+    const project = "/workspace/project?repo=ada%2Ftrip";
+    expect((await admin("PUT", project, { sharing: "view" })).json).toEqual({
+      repo: "ada/trip",
+      sharing: "view",
+      agents: [],
+    });
+    expect((await admin("GET", "/workspace")).json).toMatchObject({
+      projects: [{ repo: "ada/trip", sharing: "view" }],
+    });
+    expect((await bob("GET", "/workspace")).json).toMatchObject({ projects: [] });
+    await expect(admin("PUT", project, { sharing: "all" })).rejects.toThrow("answered 400");
+    await expect(admin("PUT", "/workspace/project?repo=trip", { sharing: "view" })).rejects.toThrow(
+      "answered 400",
+    );
+    await admin("PUT", project, { sharing: null });
+    expect((await admin("GET", "/workspace")).json).toMatchObject({ projects: [] });
+
     await admin("DELETE", "/users/bob");
     expect((await bob("GET", "/workspace")).status).toBe(401);
   });
