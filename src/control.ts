@@ -15,6 +15,7 @@ import { GitHubWatches } from "./github-watches";
 import { JobWatches } from "./job-watches";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
+import { attentionOf } from "./outcome";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
 import { failuresPath, failuresText } from "./worker-failures";
@@ -199,6 +200,11 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "archived_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "schedules", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "repo", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "said_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -757,11 +763,31 @@ export class Control extends DurableObject<Env> {
 
   alertOwner(agentId: string, text: string): Promise<string | undefined> {
     const agentName = this.agent(this.#owner(), agentId)?.name ?? agentId;
+    const url = this.env.DOMAIN === "" ? {} : { url: `https://${this.env.DOMAIN}/a/${agentId}` };
     return this.#messageOwner(
       agentId,
       `${agentName}: ${text}`,
-      buildAlertBlocks({ agentName, text }),
+      buildAlertBlocks({ agentName, text, ...url }),
     );
+  }
+
+  /** Alerts the owner about a run that ended at `endedAt`, unless they have looked at the agent since. */
+  async alertUnlessSeen(
+    owner: string,
+    agentId: string,
+    endedAt: number,
+    text: string,
+  ): Promise<void> {
+    const seenAt = this.ctx.storage.sql
+      .exec<{ seen_at: number | null }>(
+        "SELECT seen_at FROM agents WHERE owner = ? AND id = ?",
+        owner,
+        agentId,
+      )
+      .toArray()[0]?.seen_at;
+    if ((seenAt ?? 0) < endedAt) {
+      await this.alertOwner(agentId, text);
+    }
   }
 
   slackBotToken(owner: string): string | undefined {
@@ -934,19 +960,55 @@ export class Control extends DurableObject<Env> {
       pendingApprovals > 0 && report.status !== "stopped" ? "waiting_approval" : report.status;
     this.ctx.storage.sql.exec(
       `UPDATE agents
-       SET status = ?, activity = ?, sandbox = ?, pending_approvals = ?,
+       SET activity = CASE WHEN ? AND status IN ('running', 'waiting_approval') THEN activity ELSE ? END,
+           status = ?, sandbox = ?, pending_approvals = ?,
            usage_input = ?, usage_output = ?, usage_cost = ?, updated_at = ?,
+           said_at = ?, needs_answer = ?, replies = ?,
            archived_at = CASE WHEN ? THEN NULL ELSE archived_at END
        WHERE owner = ? AND id = ?`,
-      status,
+      isAgentBusy(status) ? 1 : 0,
       report.activity ?? null,
+      status,
       report.sandbox ? 1 : 0,
       pendingApprovals,
       report.usageInput,
       report.usageOutput,
       report.usageCost,
       report.updatedAt,
+      report.saidAt ?? null,
+      report.needsAnswer === true ? 1 : 0,
+      report.replies === undefined ? null : JSON.stringify(report.replies),
       isAgentBusy(status) ? 1 : 0,
+      owner,
+      id,
+    );
+  }
+
+  /** What a running agent does now. */
+  setAgentStep(owner: string, id: string, step: string): void {
+    this.ctx.storage.sql.exec(
+      `UPDATE agents SET activity = ?, updated_at = ?
+       WHERE owner = ? AND id = ? AND status IN ('running', 'waiting_approval')`,
+      step,
+      Date.now(),
+      owner,
+      id,
+    );
+  }
+
+  markSeen(owner: string, id: string, seen: boolean): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE agents SET seen_at = ? WHERE owner = ? AND id = ?",
+      seen ? Date.now() : 0,
+      owner,
+      id,
+    );
+  }
+
+  pinAgent(owner: string, id: string, pinned: boolean): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE agents SET pinned = ? WHERE owner = ? AND id = ?",
+      pinned ? 1 : 0,
       owner,
       id,
     );
@@ -984,7 +1046,8 @@ export class Control extends DurableObject<Env> {
     const now = Date.now();
     for (const id of tree) {
       this.ctx.storage.sql.exec(
-        "UPDATE agents SET archived_at = COALESCE(archived_at, ?) WHERE owner = ? AND id = ?",
+        "UPDATE agents SET archived_at = COALESCE(archived_at, ?), seen_at = ? WHERE owner = ? AND id = ?",
+        now,
         now,
         owner,
         id,
@@ -1423,6 +1486,12 @@ type AgentSqlRow = {
   updated_at: number | null;
   archived_at: number | null;
   schedules: string | null;
+  said_at: number | null;
+  /** 0 after the owner marked it as unread. */
+  seen_at: number | null;
+  needs_answer: number | null;
+  replies: string | null;
+  pinned: number | null;
 };
 
 type FileSqlRow = {
@@ -1497,7 +1566,21 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
     usageOutput: row.usage_output ?? 0,
     usageCost: row.usage_cost ?? 0,
     updatedAt: row.updated_at ?? row.created_at,
+    ...attentionOf({
+      status: parseRunState(row.status),
+      pendingApprovals: row.pending_approvals ?? 0,
+      needsAnswer: row.needs_answer === 1,
+      ...(row.said_at !== null && { saidAt: row.said_at }),
+      ...(row.seen_at !== null && { seenAt: row.seen_at }),
+    }),
   };
+  if (row.pinned === 1) {
+    record.pinned = true;
+  }
+  if (row.replies !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
+    record.replies = JSON.parse(row.replies);
+  }
   if (row.parent_id !== null) {
     record.parentId = row.parent_id;
   }

@@ -12,9 +12,11 @@ import {
   defineExtension,
   defineSignal,
   Harness,
+  hook,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
+  ToolTask,
   configure,
 } from "@earendil-works/pi-durable";
 import type {
@@ -38,6 +40,16 @@ import { Lifecycle, LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
 import { objectName } from "./object-name.ts";
 import { Approval, approvalExtension } from "./approvals";
+import {
+  automaticName,
+  judge,
+  JUDGE_MODEL,
+  MAX_JUDGED,
+  outcomeAlert,
+  stepOf,
+  textOf as answerText,
+} from "./outcome";
+import type { Asked, Outcome } from "./outcome";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { projectText } from "./project";
 import type { Project } from "./project";
@@ -114,6 +126,12 @@ export const PI_SESSION_NAME = "Pi session";
 const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-09 — retry delay when delivering a settled child result hits a transient RPC error.
 const REPLY_RETRY_MS = 5000;
+// agent-default (not a user rule): 2026-12-26 — how long judging a run may take before the next look starts it again.
+const JUDGE_MS = 60_000;
+// agent-default (not a user rule): 2026-12-26 — time for a page that shows the agent to say so before Slack is told.
+const TELL_AFTER_MS = 15_000;
+// agent-default (not a user rule): 2026-12-26 — a run's answer is among its last entries; tool results follow none.
+const LAST_ENTRIES = 10;
 // agent-default (not a user rule): 2026-12-22 — how often a working Pi session proves it still works; eviction takes over a minute.
 const PI_SESSION_CHECK_MS = 15_000;
 // Where Pi puts a session's folder on the Cloud machine (`clients/pi-roam/cloud-machine.ts`).
@@ -275,6 +293,7 @@ export class Agent extends DurableObject<Env> {
   #piSession: SessionConnection | undefined;
   #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
+  #judging: number | undefined;
   #runnerTarget: RunnerTarget | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -337,10 +356,8 @@ export class Agent extends DurableObject<Env> {
     );
     void ctx.blockConcurrencyWhile(() => this.sandbox.keepAfterRestart());
     this.sync = new AgentSyncCapability(async () => {
-      if (await this.#reconcile()) {
-        return REPLY_RETRY_MS;
-      }
-      return (await this.#piSessionWorks()) ? PI_SESSION_CHECK_MS : undefined;
+      const again = await this.#reconcile();
+      return again ?? ((await this.#piSessionWorks()) ? PI_SESSION_CHECK_MS : undefined);
     });
     this.harness = new PiHarness({
       harness: async ({ storage, context, instrument }) => {
@@ -404,6 +421,19 @@ export class Agent extends DurableObject<Env> {
               section("senders", () =>
                 this.ctx.storage.kv.get<boolean>("piSession") === true ? PI_SENDERS : undefined,
               ),
+            ],
+            hooks: [
+              hook(ToolTask, {
+                beforeTool: async (call) => {
+                  const args = isJsonObject(call.arguments) ? call.arguments : {};
+                  this.ctx.waitUntil(
+                    this.#controlFor(owner)
+                      .setAgentStep(owner, agentId, stepOf(call.name, args))
+                      .catch(() => {}),
+                  );
+                  return undefined;
+                },
+              }),
             ],
             tools: this.#agentTools(agentId),
           }),
@@ -710,7 +740,7 @@ export class Agent extends DurableObject<Env> {
           const name =
             typeof args["name"] === "string" && args["name"].trim() !== ""
               ? args["name"].trim()
-              : task.slice(0, 60);
+              : automaticName(task);
           let childAllowedDomains: Array<string> | undefined;
           try {
             const rawAllowed = Array.isArray(args["allowedDomains"])
@@ -997,6 +1027,9 @@ export class Agent extends DurableObject<Env> {
           }
           const control = this.#controlFor(await this.#owner());
           const failed = await control.alertOwner(this.#selfId(), message);
+          if (failed === undefined) {
+            this.ctx.storage.kv.put("alertedAt", Date.now());
+          }
           const text =
             failed === undefined
               ? "Sent."
@@ -1615,6 +1648,7 @@ export class Agent extends DurableObject<Env> {
       this.#recordPendingReply(receipt.operationId, envelope.replyTo);
     }
     if (receipt.accepted) {
+      this.#runAsked(envelope.text, envelope.source !== "agent");
       this.ctx.waitUntil(
         this.#controlFor(envelope.owner).restoreAgents(envelope.owner, [this.#selfId()]),
       );
@@ -1832,6 +1866,7 @@ export class Agent extends DurableObject<Env> {
       env: () => this.#executionEnv(),
       withImageData: (entry) => withImageData(entry, new SqlImageStore(this.ctx.storage)),
       onMessage: (text) => {
+        this.#runAsked(text, true);
         this.ctx.waitUntil(this.#nameFromMessage(text));
         this.sync.trigger();
       },
@@ -1891,7 +1926,7 @@ export class Agent extends DurableObject<Env> {
     if (record === undefined || record.task !== PI_SESSION_NAME) {
       return;
     }
-    const named = { ...record, name: text.slice(0, 60), task: text };
+    const named = { ...record, name: automaticName(text), task: text };
     await this.ctx.storage.put("record", named);
     await this.#controlFor(record.owner).nameAgent(record.owner, record.id, named.name, named.task);
   }
@@ -2156,10 +2191,158 @@ export class Agent extends DurableObject<Env> {
     );
   }
 
-  async #reconcile(): Promise<boolean> {
+  /** Notes that a run has work to do, and for whom; what the last one came to no longer counts. */
+  #runAsked(text: string, owed: boolean): void {
+    const { kv } = this.ctx.storage;
+    const before = kv.get<Asked>("asked");
+    kv.put<Asked>("asked", {
+      text: text.slice(0, MAX_JUDGED),
+      at: Date.now(),
+      owed: owed || before?.owed === true,
+    });
+    kv.delete("outcome");
+  }
+
+  /** The answer to the last message, and when the conversation last grew. */
+  async #lastSaid(): Promise<{ answer: string; at: number | undefined }> {
+    const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
+    const messages = items.flatMap((entry) => (entry.model ?? []).toReversed());
+    const asked = messages.findIndex((message) => message.role === "user");
+    const answers = (asked === -1 ? messages : messages.slice(0, asked)).flatMap((message) =>
+      message.role === "assistant" ? [answerText(message)] : [],
+    );
+    return {
+      answer: answers.find((text) => text !== "") ?? "",
+      at: messages.find((message) => "timestamp" in message)?.timestamp,
+    };
+  }
+
+  /** Decides once what an ended run came to, unless the agent is at work again by then. */
+  async #judgeRun(asked: Asked): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    const model = this.#models.getModel(JUDGE_MODEL.provider, JUDGE_MODEL.id);
+    if (record === undefined) {
+      return;
+    }
+    const endedAt = Date.now();
+    const { answer } = await this.#lastSaid();
+    const { title, ...verdict } = await judge(
+      async (context) => {
+        if (model === undefined) {
+          throw new Error(`No model ${JUDGE_MODEL.id}`);
+        }
+        return this.#models.completeSimple(model, context, {
+          maxRetries: 2,
+          signal: AbortSignal.timeout(JUDGE_MS),
+        });
+      },
+      { task: record.task, asked: asked.text, answer },
+    );
+    const pi = await this.harness.pi();
+    const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
+    if (live?.run !== undefined || kv.get<Asked>("asked")?.at !== asked.at) {
+      return;
+    }
+    kv.put<Outcome>("outcome", {
+      ...verdict,
+      at: endedAt,
+      askedAt: asked.at,
+      owed: asked.owed,
+    });
+    kv.delete("asked");
+    const named = await this.ctx.storage.get<AgentRecord>("record");
+    if (title !== undefined && named !== undefined && named.name === automaticName(named.task)) {
+      await this.rename(title);
+    }
+  }
+
+  /** In how many milliseconds to look again at a run that ended, if it is not dealt with yet. */
+  #settleRun(end: "answered" | "failed" | "aborted"): number | undefined {
+    const { kv } = this.ctx.storage;
+    const asked = kv.get<Asked>("asked");
+    if (asked === undefined) {
+      return undefined;
+    }
+    if (end === "answered") {
+      if (this.#judging !== asked.at) {
+        this.#judging = asked.at;
+        this.ctx.waitUntil(
+          this.#judgeRun(asked).finally(() => {
+            this.#judging = undefined;
+            this.sync.trigger();
+          }),
+        );
+      }
+      return JUDGE_MS;
+    }
+    if (end === "failed") {
+      kv.put<Outcome>("outcome", {
+        at: Date.now(),
+        askedAt: asked.at,
+        owed: asked.owed,
+        needsAnswer: false,
+        replies: [],
+      });
+    }
+    kv.delete("asked");
+    return undefined;
+  }
+
+  /** Tells the owner of a run that waits for them, once, unless they saw it or were told another way. */
+  async #tellOwner(record: AgentRecord, failure: string | undefined): Promise<number | undefined> {
+    const { kv } = this.ctx.storage;
+    const outcome = kv.get<Outcome>("outcome");
+    if (
+      outcome === undefined ||
+      !outcome.owed ||
+      record.parentId !== undefined ||
+      (failure === undefined && !outcome.needsAnswer) ||
+      kv.get<number>("toldAbout") === outcome.at
+    ) {
+      return undefined;
+    }
+    const wait = outcome.at + TELL_AFTER_MS - Date.now();
+    if (wait > 0) {
+      return wait;
+    }
+    const { answer } = await this.#lastSaid();
+    const text =
+      failure === undefined
+        ? outcomeAlert(outcome.line, answer)
+        : outcomeAlert("It stopped before it was done", failure);
+    if (!this.#toldElsewhere(outcome.askedAt)) {
+      try {
+        await this.#controlFor(record.owner).alertUnlessSeen(
+          record.owner,
+          record.id,
+          outcome.at,
+          text,
+        );
+      } catch {
+        return REPLY_RETRY_MS;
+      }
+    }
+    kv.put("toldAbout", outcome.at);
+    return undefined;
+  }
+
+  /** Whether a Slack thread got this run's answer, or the agent itself alerted its owner. */
+  #toldElsewhere(askedAt: number): boolean {
+    const answered = this.ctx.storage.sql
+      .exec(
+        "SELECT 1 FROM pending_replies WHERE slack_channel IS NOT NULL AND delivered_at >= ?",
+        askedAt,
+      )
+      .toArray();
+    return answered.length > 0 || (this.ctx.storage.kv.get<number>("alertedAt") ?? 0) >= askedAt;
+  }
+
+  /** Answers in how many milliseconds to run again, if at all. */
+  async #reconcile(): Promise<number | undefined> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record === undefined) {
-      return false;
+      return undefined;
     }
     const pi = await this.harness.pi();
     const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
@@ -2171,6 +2354,16 @@ export class Agent extends DurableObject<Env> {
     if (!busy && this.#runnerTarget === undefined && this.sandbox.running && this.sandbox.dirty) {
       await this.sandbox.saveWorkspace().catch(() => {});
     }
+    const { kv } = this.ctx.storage;
+    if (busy && kv.get("asked") === undefined) {
+      this.#runAsked("", record.parentId === undefined);
+    }
+    const pendingOps = new Set((await this.harness.pending()).map((op) => op.operationId));
+    const ended = !busy && pendingOps.size === 0;
+    const settled = ended
+      ? this.#settleRun(failed ? "failed" : stopped || live?.runFailure ? "aborted" : "answered")
+      : undefined;
+    const outcome = kv.get<Outcome>("outcome");
     const report: AgentFleetReport = {
       status: deriveAgentRunState({ busy, waitingApproval: false, failed, stopped }),
       sandbox: this.#runnerTarget !== undefined ? this.#runnerTarget.running : this.sandbox.running,
@@ -2178,11 +2371,23 @@ export class Agent extends DurableObject<Env> {
       usageInput: totals.input,
       usageOutput: totals.output,
       usageCost: totals.cost,
-      updatedAt: Date.now(),
+      updatedAt: Math.max(outcome?.at ?? 0, (await this.#lastSaid()).at ?? record.createdAt),
     };
-    if (live?.runFailure) {
-      const failure = explainRunFailure(live.runFailure);
-      report.activity = failure.detail ?? failure.reason;
+    if (outcome !== undefined) {
+      report.replies = outcome.replies;
+      if (outcome.line !== undefined) {
+        report.activity = outcome.line;
+      }
+      if (outcome.owed) {
+        report.saidAt = outcome.at;
+        report.needsAnswer = outcome.needsAnswer;
+      }
+    }
+    let failure: string | undefined;
+    if (failed && live?.runFailure !== undefined) {
+      const { reason, detail } = explainRunFailure(live.runFailure);
+      failure = detail ?? reason;
+      report.activity = failure;
       this.#logOutOfMemory(live.runFailure);
     }
     const control = this.#controlFor(record.owner);
@@ -2194,10 +2399,6 @@ export class Agent extends DurableObject<Env> {
          FROM pending_replies WHERE delivered_at IS NULL`,
       )
       .toArray();
-    if (undelivered.length === 0) {
-      return false;
-    }
-    const pendingOps = new Set((await this.harness.pending()).map((op) => op.operationId));
     let needsRetry = false;
     for (const row of undelivered) {
       if (pendingOps.has(row.operation_id)) {
@@ -2258,7 +2459,12 @@ export class Agent extends DurableObject<Env> {
         }
       }
     }
-    return needsRetry;
+    const again = [
+      settled,
+      ended ? await this.#tellOwner(record, failure) : undefined,
+      needsRetry ? REPLY_RETRY_MS : undefined,
+    ].filter((wait) => wait !== undefined);
+    return again.length === 0 ? undefined : Math.min(...again);
   }
 }
 

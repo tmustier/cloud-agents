@@ -97,8 +97,16 @@ export type AgentFleetReport = {
   usageInput: number;
   usageOutput: number;
   usageCost: number;
+  /** When it last did something, whoever looked at it since. */
   updatedAt: number;
+  /** When its last run ended, if its owner is the one to hear about it. */
+  saidAt?: number;
+  needsAnswer?: boolean;
+  replies?: Array<string>;
 };
+
+/** Why an agent waits for its owner. */
+export type NeedsYou = "approval" | "question" | "failure";
 
 export type AgentRecord = {
   id: string;
@@ -127,6 +135,12 @@ export type AgentRecord = {
   schedules?: Array<Schedule>;
   /** The GitHub repository it started in, `owner/name`. */
   repo?: string;
+  /** Its last run ended after its owner last looked. */
+  unread?: boolean;
+  needsYou?: NeedsYou;
+  /** Answers its owner is likely to give, the likeliest first. */
+  replies?: Array<string>;
+  pinned?: boolean;
 };
 
 export type RepositoryOption = { repo: string; private: boolean };

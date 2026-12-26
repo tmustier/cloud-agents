@@ -239,7 +239,12 @@ export function parseSlackInteractionPayload(rawFormBody: string): SlackApproval
 }
 
 /** What an agent tells its owner: its own Markdown, and how to answer it. */
-export function buildAlertBlocks(input: { agentName: string; text: string }): Array<SlackBlock> {
+export function buildAlertBlocks(input: {
+  agentName: string;
+  text: string;
+  /** The agent on the page. */
+  url?: string;
+}): Array<SlackBlock> {
   return [
     { type: "markdown", text: input.text },
     {
@@ -249,6 +254,7 @@ export function buildAlertBlocks(input: { agentName: string; text: string }): Ar
           type: "plain_text",
           text: `${input.agentName} · reply in this message's thread to answer it`,
         },
+        ...(input.url === undefined ? [] : [{ type: "mrkdwn", text: `<${input.url}|Open it>` }]),
       ],
     },
   ];

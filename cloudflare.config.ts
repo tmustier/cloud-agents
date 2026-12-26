@@ -56,6 +56,7 @@ export default defineConfig({
       ACCOUNT_ID: bindings.text(accountId ?? ""),
       API_TOKEN: bindings.secret(),
       WORKER_ORIGIN: bindings.text(process.env["WORKER_ORIGIN"] ?? ""),
+      DOMAIN: bindings.text(domains[0] ?? ""),
       ASSETS: bindings.assets(),
       ACCESS_TEAM_DOMAIN: bindings.text(process.env["ACCESS_TEAM_DOMAIN"] ?? ""),
       ACCESS_AUD: bindings.text(process.env["ACCESS_AUD"] ?? ""),

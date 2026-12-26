@@ -11,6 +11,7 @@ import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
+import { automaticName } from "./outcome";
 import { JOB_NAME } from "./job-spec";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
@@ -483,7 +484,7 @@ async function answerApi(
           name:
             typeof body["name"] === "string" && body["name"] !== ""
               ? body["name"]
-              : body["task"].slice(0, 60),
+              : automaticName(body["task"]),
           task: body["task"],
           model: typeof body["model"] === "string" ? body["model"] : DEFAULT_MODEL,
         };
@@ -690,6 +691,19 @@ async function answerApi(
           return json({ error: "name is required" }, 400);
         }
         await agent.rename(name.trim());
+        return json({ ok: true });
+      }
+      if (request.method === "POST" && action === "seen") {
+        const { seen } = await readOptionalJsonObject(request);
+        await control.markSeen(owner, id, seen !== false);
+        return json({ ok: true });
+      }
+      if (request.method === "POST" && action === "pin") {
+        const { pinned } = await readOptionalJsonObject(request);
+        if (typeof pinned !== "boolean") {
+          return json({ error: "pinned is required: true or false" }, 400);
+        }
+        await control.pinAgent(owner, id, pinned);
         return json({ ok: true });
       }
       if (action === "watches" && parts.length === 3) {
@@ -1028,7 +1042,7 @@ async function dispatchSlackMessage(
     owner,
     requester: owner,
     requestId: `slack:${event.channel}:${event.threadTs}`,
-    name: command.text.slice(0, 60),
+    name: automaticName(command.text),
     task: command.text,
     model: DEFAULT_MODEL,
   });
