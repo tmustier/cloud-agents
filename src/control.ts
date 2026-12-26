@@ -42,6 +42,9 @@ import { limitsLeft } from "./claude-limits";
 import type { ClaudeLimits } from "./claude-limits";
 import { UsageLedger } from "./usage";
 import type { UsageReport } from "./usage";
+import { CloudflareLedger } from "./cloudflare-costs";
+import type { AnalyticsQuery } from "./cloudflare-costs";
+import type { JsonObject } from "@earendil-works/pi-durable";
 import { failuresPath, failuresText } from "./worker-failures";
 import type { FailuresQuery } from "./worker-failures";
 import type { WorkerIssue } from "./worker-watch";
@@ -125,6 +128,32 @@ export type RegisteredRunnerResult = {
 // agent-default (not a user rule): 2026-12-09 — cap retained egress log entries per owner in Control SQLite.
 const MAX_EGRESS_LOG_ROWS = 2000;
 
+/** An account API token that can only read Cloudflare's analytics ("Account Analytics Read"). */
+const CLOUDFLARE_KEY = "cloudflare-analytics";
+const CLOUDFLARE_STALE_MS = {
+  // agent-default (not a user rule): 2026-12-26 — how old Cloudflare's figures may be when the Usage page opens.
+  looked: 15 * 60_000,
+  // agent-default (not a user rule): 2026-12-26 — how often they are read while agents work, so no day is missed.
+  quiet: 6 * 3_600_000,
+};
+// agent-default (not a user rule): 2026-12-26 — how long one question to Cloudflare's analytics may take.
+const CLOUDFLARE_TIMEOUT_MS = 20_000;
+
+async function askCloudflare(key: string, query: AnalyticsQuery): Promise<JsonObject> {
+  const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify(query),
+    signal: AbortSignal.timeout(CLOUDFLARE_TIMEOUT_MS),
+  });
+  const body = await response.text();
+  try {
+    return parseJsonObject(body);
+  } catch {
+    throw new Error(`Cloudflare answered ${response.status}: ${body.slice(0, 200)}`);
+  }
+}
+
 export type SpawnAgentResult = {
   record: AgentRecord;
   created: boolean;
@@ -158,6 +187,8 @@ export class Control extends DurableObject<Env> {
   readonly #usage: UsageLedger;
   readonly #logins = new Map<string, Logins>();
   readonly #projects: AgentProjects;
+  readonly #cloudflare: CloudflareLedger;
+  #readingCloudflare: Promise<void> | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -173,6 +204,7 @@ export class Control extends DurableObject<Env> {
     const since = ctx.storage.kv.get<number>("usageSince") ?? Date.now();
     ctx.storage.kv.put("usageSince", since);
     this.#usage = new UsageLedger(ctx.storage.sql, since, env.TIME_ZONE);
+    this.#cloudflare = new CloudflareLedger(ctx.storage.sql);
     this.#watches = new GitHubWatches(
       ctx.storage.sql,
       () => this.secret(this.#owner(), "github"),
@@ -1463,13 +1495,73 @@ export class Control extends DurableObject<Env> {
     if (agent !== undefined) {
       this.#usage.record({ id, createdAt: agent.created_at }, report.models, Date.now());
     }
+    this.ctx.waitUntil(
+      this.#readCloudflare(CLOUDFLARE_STALE_MS.quiet).catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.error(
+          JSON.stringify({ event: "cloudflare_read_failed", error: formatError(error) }),
+        );
+      }),
+    );
     if (report.limits !== undefined) {
       this.#keepLimits(owner, report.limits);
     }
   }
 
-  usageReport(owner: string, days: number): UsageReport {
-    return this.#usage.report(owner, days, Date.now());
+  /** What `owner`'s agents used, and what the Cloudflare account cost once the owner has given a key to read it. */
+  async usageReport(owner: string, days: number): Promise<UsageReport> {
+    const report = this.#usage.report(owner, days, Date.now());
+    if (this.secret(this.#owner(), CLOUDFLARE_KEY) === undefined) {
+      return report;
+    }
+    await this.#readCloudflare(CLOUDFLARE_STALE_MS.looked);
+    return { ...report, cloudflare: this.#cloudflare.report(owner, report.days, Date.now()) };
+  }
+
+  /** What `id` and the agents below it cost Cloudflare; undefined until the owner has given a key to read it. */
+  cloudflareSpentOf(owner: string, id: string): { own: number; below: number } | undefined {
+    if (this.secret(this.#owner(), CLOUDFLARE_KEY) === undefined) {
+      return undefined;
+    }
+    const agents = this.ctx.storage.sql
+      .exec<{ id: string; parent_id: string | null }>(
+        "SELECT id, parent_id FROM agents WHERE owner = ?",
+        owner,
+      )
+      .toArray()
+      .map((row) => ({ id: row.id, parentId: row.parent_id ?? undefined }));
+    const below = collectDescendants(agents, id).filter((one) => one !== id);
+    const spent = this.#cloudflare.spentBy([id, ...below]);
+    let belowCost = 0;
+    for (const one of below) {
+      belowCost += spent.get(one) ?? 0;
+    }
+    return { own: spent.get(id) ?? 0, below: belowCost };
+  }
+
+  /** Reads Cloudflare's analytics again when what Control has is older than `stale`; never fails. */
+  #readCloudflare(stale: number): Promise<void> {
+    const key = this.secret(this.#owner(), CLOUDFLARE_KEY);
+    const readAt = this.#cloudflare.readAt();
+    if (key === undefined || (readAt !== undefined && Date.now() - readAt < stale)) {
+      return Promise.resolve();
+    }
+    this.#readingCloudflare ??= this.#cloudflare
+      .read(
+        (query) => askCloudflare(key, query),
+        this.env.ACCOUNT_ID,
+        new Set(
+          this.ctx.storage.sql
+            .exec<{ id: string }>("SELECT id FROM agents")
+            .toArray()
+            .map(({ id }) => id),
+        ),
+        Date.now(),
+      )
+      .finally(() => {
+        this.#readingCloudflare = undefined;
+      });
+    return this.#readingCloudflare;
   }
 
   claudeLimits(owner: string): ClaudeLimits | undefined {

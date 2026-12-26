@@ -1,5 +1,6 @@
 import type { EntryRecord, UsageState } from "@earendil-works/pi-durable";
 import type { Usage } from "@earendil-works/pi-ai";
+import type { CloudflareCosts } from "./cloudflare-costs";
 import type { Sql } from "./sql";
 
 export type ModelUsage = {
@@ -23,10 +24,14 @@ export type UsageReport = {
   /** Every day asked for, oldest first, with today last. */
   days: Array<string>;
   rows: Array<UsageRow>;
+  /** What the Cloudflare account cost on those days; absent until the owner gives Control a key to read it. */
+  cloudflare?: CloudflareCosts;
 };
 
 /** `GET /agents/:id/usage`: all an agent has used. */
 export type AgentUsage = {
+  /** What it and the agents it started cost Cloudflare; absent until the owner gives Control a key to read it. */
+  cloudflare?: { own: number; below: number };
   models: Array<ModelUsage & { model: string; requests: number }>;
   tools: Array<{
     name: string;

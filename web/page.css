@@ -396,6 +396,45 @@ button {
   background: var(--semantic-color-text-primary);
 }
 
+.days .column {
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+  overflow: hidden;
+}
+
+.days .cloudflare,
+.swatch {
+  background: var(--semantic-color-background-fill-primary-warning);
+}
+
+.days .cloudflare {
+  flex: none;
+  opacity: 0.6;
+}
+
+.days [aria-pressed="true"] .cloudflare,
+.days:not(:has([aria-pressed="true"])) .cloudflare {
+  opacity: 1;
+}
+
+.swatch {
+  display: inline-block;
+  inline-size: 10px;
+  block-size: 10px;
+  margin-inline-end: 4px;
+  border-radius: 2px;
+}
+
+.used button.link {
+  padding: 0;
+  text-align: start;
+}
+
+.used button.link:hover {
+  text-decoration: underline;
+}
+
 .ends {
   display: flex;
   justify-content: space-between;

@@ -80,6 +80,8 @@ const USAGE = `cloud-agents <command>
   creds push <provider> [--from <auth.json>]
                                 Upload one provider's credential from a pi-ai auth.json
                                 (default ~/.config/cloud-agents/auth.json, from \`pi-ai login\`)
+  creds key <provider> [--value-cmd "<command>"]
+                                Store a key, such as cloudflare-analytics; asks for it when no command prints it
   creds github                  Upload the GitHub token from \`gh auth token\`
   creds rm <provider>           Delete a stored provider credential
   secrets [--repo owner/name]   List your secrets, never their values (--repo: those its agents get)
@@ -358,6 +360,16 @@ async function main(argv: Array<string>): Promise<void> {
         const provider = need(rest[1]);
         await api("DELETE", `/credentials/${provider}`);
         console.log(`Deleted ${provider}`);
+        return;
+      }
+      if (rest[0] === "key") {
+        const provider = need(rest[1]);
+        const key = await readSecretValue(provider, option(rest, "--value-cmd"));
+        if (key === undefined) {
+          throw new Error(`No value given for ${provider}`);
+        }
+        await api("PUT", `/credentials/${provider}`, { type: "api_key", key });
+        console.log(`Uploaded ${provider} (api_key)`);
         return;
       }
       if (rest[0] === "github") {

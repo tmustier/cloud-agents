@@ -1,0 +1,212 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { expect, it } from "vite-plus/test";
+import { answerRows, CloudflareLedger, datasetQuery } from "../src/cloudflare-costs.ts";
+import type { AnalyticsQuery } from "../src/cloudflare-costs.ts";
+import { nodeSql } from "./node-sql.ts";
+
+const NOW = Date.parse("2026-12-26T12:00:00Z");
+const GIB = 2 ** 30;
+
+function ledger() {
+  const sql = nodeSql();
+  sql.exec("CREATE TABLE agents (id TEXT PRIMARY KEY, owner TEXT)");
+  sql.exec("INSERT INTO agents VALUES ('a1', 'ada'), ('a2', 'ada'), ('e1', 'eve')");
+  return new CloudflareLedger(sql);
+}
+
+const AGENTS = new Set(["a1", "a2", "e1"]);
+
+/** Cloudflare, answering each dataset with `rows[field]`, and recording what it was asked. */
+function cloudflare(rows: Record<string, Array<JsonObject>>, failing = new Set<string>()) {
+  const asked: Array<AnalyticsQuery> = [];
+  const ask = async (query: AnalyticsQuery): Promise<JsonObject> => {
+    asked.push(query);
+    const field = /accountTag: \$account \}\) \{ (\w+)\(/.exec(query.query)?.[1] ?? "";
+    if (failing.has(field)) {
+      return { data: null, errors: [{ message: `no ${field} for you` }] };
+    }
+    return { data: { viewer: { accounts: [{ [field]: rows[field] ?? [] }] } }, errors: null };
+  };
+  return { ask, asked };
+}
+
+const container = (date: string, instanceId: string, hours: number, cpu: number) => ({
+  dimensions: { date, instanceId },
+  sum: {
+    cpuTimeSec: cpu,
+    allocatedMemory: hours * 3600 * 6 * GIB,
+    allocatedDisk: hours * 3600 * 12e9,
+    txBytes: 0,
+  },
+});
+
+it("prices each day's containers and objects, by agent of the owner, job or the account", async () => {
+  const book = ledger();
+  const { ask } = cloudflare({
+    containersUsageAdaptiveGroups: [
+      container("2026-12-25", "o-a1", 1, 600),
+      container("2026-12-25", "o-e1", 1, 0),
+      container("2026-12-26", "o-job", 2, 0),
+      container("2026-12-26", "o-unknown", 1, 0),
+    ],
+    durableObjectsPeriodicGroups: [
+      {
+        dimensions: { date: "2026-12-25", name: "a1", objectId: "o-a1" },
+        sum: { duration: 80_000, rowsRead: 0 },
+      },
+      {
+        dimensions: { date: "2026-12-25", name: "control", objectId: "o-c" },
+        sum: { duration: 40_000 },
+      },
+      { dimensions: { date: "2026-12-24", name: "e1", objectId: "o-e1" }, sum: { duration: 0 } },
+      {
+        dimensions: { date: "2026-12-26", name: "ada:nightly", objectId: "o-job" },
+        sum: { duration: 0 },
+      },
+    ],
+    workersInvocationsAdaptive: [
+      {
+        dimensions: { date: "2026-12-25", eventType: "fetch" },
+        sum: { requests: 2e6, cpuTimeUs: 0 },
+      },
+      {
+        dimensions: { date: "2026-12-25", eventType: "tail" },
+        sum: { requests: 9e6, cpuTimeUs: 0 },
+      },
+    ],
+  });
+  await book.read(ask, "acct", AGENTS, NOW);
+  const report = book.report("ada", ["2026-12-25", "2026-12-26"], NOW);
+  const hour = 3600 * (6 * 0.0000025 + 12 * 0.00000007);
+  const rows = report.rows.map((row) => ({ ...row, cost: Number(row.cost.toFixed(6)) }));
+  expect(rows).toEqual(
+    expect.arrayContaining([
+      {
+        day: "2026-12-25",
+        product: "sandboxes",
+        agentId: "a1",
+        cost: Number((hour + 600 * 0.00002).toFixed(6)),
+      },
+      { day: "2026-12-25", product: "sandboxes", cost: Number(hour.toFixed(6)) },
+      { day: "2026-12-26", product: "jobs", job: "nightly", cost: Number((2 * hour).toFixed(6)) },
+      { day: "2026-12-26", product: "containers", cost: Number(hour.toFixed(6)) },
+      { day: "2026-12-25", product: "durableObjects", agentId: "a1", cost: 1 },
+      { day: "2026-12-25", product: "durableObjects", cost: 0.5 },
+      { day: "2026-12-25", product: "workers", cost: 0.6 },
+    ]),
+  );
+  expect(rows).toHaveLength(7);
+  expect(report.readAt).toBe(NOW);
+  expect(report.problem).toBeUndefined();
+  expect(book.spentBy(["a1", "a2"]).get("a1")).toBeCloseTo(hour + 600 * 0.00002 + 1);
+  expect(book.spentBy(["a1", "a2"]).get("a2")).toBe(0);
+});
+
+it("charges the month only past what the plan includes, and a level for the part of the month it was held", async () => {
+  const book = ledger();
+  const { ask } = cloudflare({
+    durableObjectsPeriodicGroups: [
+      { dimensions: { date: "2026-12-01", name: "a1" }, sum: { duration: 300_000 } },
+      { dimensions: { date: "2026-12-20", name: "a1" }, sum: { duration: 300_000 } },
+      { dimensions: { date: "2026-11-30", name: "a1" }, sum: { duration: 900_000 } },
+    ],
+    r2StorageAdaptiveGroups: [
+      { dimensions: { date: "2026-12-26", bucketName: "files" }, max: { payloadSize: 31e9 } },
+    ],
+  });
+  await book.read(ask, "acct", AGENTS, NOW);
+  const { month } = book.report("ada", ["2026-12-26"], NOW);
+  expect(month.from).toBe("2026-12-01");
+  // 600,000 GB-s less 400,000 included; R2 held 31 GB on one of 26 days: an average of 1.19 GB, under its 10.
+  expect(month.charge).toBeCloseTo(5 + 200_000 * 0.0000125);
+});
+
+it("reads again only the latest days once a dataset was read, and keeps what failed to read", async () => {
+  const book = ledger();
+  const first = cloudflare({
+    workersInvocationsAdaptive: [
+      { dimensions: { date: "2026-12-01" }, sum: { requests: 1e6 } },
+      { dimensions: { date: "2026-12-25" }, sum: { requests: 1e6 } },
+    ],
+  });
+  await book.read(first.ask, "acct", AGENTS, NOW);
+  expect(
+    first.asked.find((one) => one.query.includes("workersInvocationsAdaptive"))?.variables,
+  ).toMatchObject({
+    account: "acct",
+    start: "2026-11-26",
+    end: "2026-12-26",
+  });
+
+  const later = NOW + 3_600_000;
+  const second = cloudflare(
+    {
+      workersInvocationsAdaptive: [{ dimensions: { date: "2026-12-25" }, sum: { requests: 3e6 } }],
+    },
+    new Set(["containersUsageAdaptiveGroups"]),
+  );
+  await book.read(second.ask, "acct", AGENTS, later);
+  expect(
+    second.asked.find((one) => one.query.includes("workersInvocationsAdaptive"))?.variables,
+  ).toMatchObject({
+    start: "2026-12-24",
+  });
+  const report = book.report("ada", ["2026-12-01", "2026-12-25"], later);
+  const workers = report.rows.filter((row) => row.product === "workers").map((row) => row.cost);
+  expect(workers.map((cost) => cost.toFixed(2))).toEqual(["0.30", "0.90"]);
+  expect(report.problem).toBe("Containers: no containersUsageAdaptiveGroups for you");
+  expect(report.readAt).toBe(later);
+});
+
+it("splits a window whose answer fills the rows it may have", async () => {
+  const book = ledger();
+  const asked: Array<AnalyticsQuery> = [];
+  const ask = async (query: AnalyticsQuery): Promise<JsonObject> => {
+    asked.push(query);
+    const isWorkers = query.query.includes("workersInvocationsAdaptive");
+    const wide = query.variables["start"] !== query.variables["end"];
+    const rows = Array.from({ length: isWorkers && wide ? 10_000 : 1 }, () => ({
+      dimensions: { date: String(query.variables["start"]) },
+      sum: { requests: 1e6 },
+    }));
+    return { data: { viewer: { accounts: [{ workersInvocationsAdaptive: rows }] } } };
+  };
+  await book.read(ask, "acct", AGENTS, NOW);
+  const days = asked.filter((one) => one.query.includes("workersInvocationsAdaptive")).length;
+  expect(days).toBeGreaterThan(31);
+  const report = book.report("ada", ["2026-11-26"], NOW);
+  expect(report.rows.filter((row) => row.product === "workers")).toHaveLength(31);
+});
+
+it("asks R2's operations by time, the rest by date, declaring only the variables each uses", () => {
+  const byTime = datasetQuery(
+    { body: (filter) => `r2OperationsAdaptiveGroups(${filter}) { x }`, byTime: true },
+    "acct",
+    "2026-12-01",
+    "2026-12-26",
+  );
+  expect(byTime.query).toContain("$from: Time!, $to: Time!");
+  expect(byTime.query).toContain("filter: { datetime_geq: $from, datetime_lt: $to }");
+  expect(byTime.variables).toEqual({
+    account: "acct",
+    from: "2026-12-01T00:00:00Z",
+    to: "2026-12-27T00:00:00Z",
+    limit: 10_000,
+  });
+  const byDate = datasetQuery(
+    { body: (filter) => `x(${filter}) { y }` },
+    "acct",
+    "2026-12-01",
+    "2026-12-26",
+  );
+  expect(byDate.query).toContain("$start: Date!, $end: Date!");
+  expect(byDate.query).not.toContain("$from");
+});
+
+it("says why Cloudflare gave no rows", () => {
+  expect(() =>
+    answerRows({ errors: [{ message: "not authorized for that account" }] }, "x"),
+  ).toThrow("not authorized for that account");
+  expect(() => answerRows({ data: { viewer: { accounts: [] } } }, "x")).toThrow("no account");
+  expect(answerRows({ data: { viewer: { accounts: [{ x: null }] } } }, "x")).toEqual([]);
+});

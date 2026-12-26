@@ -2501,7 +2501,7 @@ export class Agent extends DurableObject<Env> {
     for await (const entries of this.#history()) {
       countHistory(entries, requests, tools);
     }
-    return {
+    const usage: AgentUsage = {
       models: Object.entries(usageByModel(models)).map(([model, used]) => ({
         model,
         requests: requests.get(model) ?? 0,
@@ -2509,6 +2509,17 @@ export class Agent extends DurableObject<Env> {
       })),
       tools: [...tools.values()],
     };
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record !== undefined) {
+      const cloudflare = await this.#controlFor(record.owner).cloudflareSpentOf(
+        record.owner,
+        record.id,
+      );
+      if (cloudflare !== undefined) {
+        usage.cloudflare = cloudflare;
+      }
+    }
+    return usage;
   }
 
   async transcript(): Promise<Array<TranscriptLine>> {

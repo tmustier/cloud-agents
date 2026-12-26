@@ -519,7 +519,33 @@ function usageReport(count) {
       }
     }
   }
-  return { since: Date.now() - 40 * DAY_MS, days, rows };
+  const cloudflare = [];
+  for (const [index, day] of days.entries()) {
+    for (const [place, { id }] of agents.entries()) {
+      if ((index * 3 + place * 5) % 3 !== 0) {
+        cloudflare.push(
+          { day, product: "sandboxes", agentId: id, cost: ((index + place) % 5) / 8 },
+          { day, product: "durableObjects", agentId: id, cost: 0.01 },
+        );
+      }
+    }
+    cloudflare.push(
+      { day, product: "workers", cost: 0.02 },
+      { day, product: "durableObjects", cost: 0.03 },
+      { day, product: "r2", cost: 0.004 },
+      ...(index % 2 === 0 ? [{ day, product: "jobs", job: "nightly", cost: 0.12 }] : []),
+    );
+  }
+  return {
+    since: Date.now() - 40 * DAY_MS,
+    days,
+    rows,
+    cloudflare: {
+      readAt: Date.now() - 6 * 60_000,
+      rows: cloudflare,
+      month: { from: `${days.at(-1).slice(0, 7)}-01`, charge: 23.4 },
+    },
+  };
 }
 
 function search(query) {
@@ -548,6 +574,7 @@ function search(query) {
 
 const READS = {
   usage: (one) => ({
+    cloudflare: { own: 2.41, below: 0.73 },
     models: [{ model: one.model, requests: 212, ...used(38.9) }],
     tools: [
       { name: "bash", calls: 143, characters: 912_000 },

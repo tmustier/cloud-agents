@@ -1,5 +1,6 @@
-import type { ModelUsage } from "../src/usage.ts";
-import { sumOf } from "../src/usage.ts";
+import type { CloudflareProduct } from "../src/cloudflare-costs.ts";
+import type { ModelUsage, UsageReport } from "../src/usage.ts";
+import { NO_USAGE, sumOf } from "../src/usage.ts";
 
 export type Measure = "cost" | "tokens";
 
@@ -49,4 +50,73 @@ export function costBelow(agents: ReadonlyArray<Spender>, id: string): number {
     }
   }
   return cost;
+}
+
+/** A model's use or a Cloudflare product's cost, on a day, for an agent or for the whole account. */
+export type Spend = ModelUsage & {
+  day: string;
+  agentId?: string | undefined;
+  model?: string;
+  product?: CloudflareProduct;
+};
+
+/** Every row of `report`, models' and Cloudflare's alike. */
+export function spendsOf(report: UsageReport): Array<Spend> {
+  return [
+    ...report.rows,
+    ...(report.cloudflare?.rows ?? []).map(({ day, product, agentId, cost }) => ({
+      ...NO_USAGE,
+      day,
+      product,
+      agentId,
+      cost,
+    })),
+  ];
+}
+
+/** The key of the project of a Cloudflare cost no agent had, such as the Worker's requests. */
+export const ACCOUNT = "";
+/** The key of agents started in no repository. */
+export const NO_PROJECT = "-";
+
+type Placed = {
+  readonly id: string;
+  readonly parentId?: string | undefined;
+  readonly repo?: string;
+};
+
+/** Who each agent belongs to: the agent its owner started, at the top of those that started it, and its project. */
+export function placesOf(agents: ReadonlyArray<Placed>) {
+  const byId = new Map(agents.map((agent) => [agent.id, agent]));
+  const topOf = (id: string): string => {
+    const seen = new Set<string>();
+    let at = id;
+    for (let parent = byId.get(at)?.parentId; parent !== undefined && !seen.has(parent);) {
+      seen.add(at);
+      at = parent;
+      parent = byId.get(at)?.parentId;
+    }
+    return at;
+  };
+  return {
+    topOf,
+    projectOf: (spend: Pick<Spend, "agentId">): string =>
+      spend.agentId === undefined
+        ? ACCOUNT
+        : (byId.get(spend.agentId)?.repo ?? byId.get(topOf(spend.agentId))?.repo ?? NO_PROJECT),
+  };
+}
+
+/** The days a press on `day` shows: that day alone, then from it to the next pressed, then all again. */
+export function pressed(
+  span: { from: string; to: string } | undefined,
+  day: string,
+): { from: string; to: string } | undefined {
+  if (span === undefined) {
+    return { from: day, to: day };
+  }
+  if (span.from === span.to && span.from !== day) {
+    return span.from < day ? { from: span.from, to: day } : { from: day, to: span.from };
+  }
+  return undefined;
 }
