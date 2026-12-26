@@ -115,6 +115,30 @@ const agents = [
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
 ];
 
+let approvals = [
+  {
+    key: "ab".repeat(32),
+    agentId: "approval",
+    taskId: "1",
+    tool: "superhuman_send_email",
+    arguments: {
+      to: ["venue@example.com"],
+      subject: "Saturday",
+      body: "Hello,\n\nWe will be 40 people, from 18:00.\n\nAda",
+    },
+    until: now + DAY,
+  },
+];
+
+function decide(key, { agentId }) {
+  approvals = approvals.filter((one) => one.key !== key || one.agentId !== agentId);
+  Object.assign(
+    agents.find(({ id }) => id === agentId),
+    { status: "idle", pendingApprovals: 0, needsYou: undefined },
+  );
+  return { ok: true };
+}
+
 const said = (id, text, at, more = {}) => ({
   id,
   role: "user",
@@ -312,6 +336,9 @@ function answer(method, path, body) {
   }
   if (kind === "repositories") {
     return [APP, SITE].map((repo) => ({ repo, private: false }));
+  }
+  if (kind === "approvals") {
+    return method === "GET" ? approvals : decide(id, body);
   }
   if (kind !== "agents") {
     return undefined;
