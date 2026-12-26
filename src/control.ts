@@ -46,7 +46,7 @@ import { limitsLeft } from "./claude-limits";
 import type { ClaudeLimits } from "./claude-limits";
 import { UsageLedger } from "./usage";
 import type { UsageReport } from "./usage";
-import { CloudflareLedger } from "./cloudflare-costs";
+import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
 import type { AnalyticsQuery } from "./cloudflare-costs";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { failuresPath, failuresText } from "./worker-failures";
@@ -59,7 +59,7 @@ import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
-import { modelProviders, signIns } from "./models";
+import { DEFAULT_MODEL, modelProviders, signIns } from "./models";
 import type { SignInRow } from "./models";
 import type {
   CredentialSummary,
@@ -144,6 +144,8 @@ const CLOUDFLARE_STALE_MS = {
 const CLOUDFLARE_COUNTED_MS = 30 * 3_600_000;
 // agent-default (not a user rule): 2026-12-26 — costs that stay high without jumping are told again after this long.
 const CLOUDFLARE_DEAR_AGAIN_MS = 7 * 86_400_000;
+// agent-default (not a user rule): 2026-12-26 — agents and jobs named to the agent that looks into a jump.
+const CLOUDFLARE_DEAREST = 5;
 // agent-default (not a user rule): 2026-12-26 — how long one question to Cloudflare's analytics may take.
 const CLOUDFLARE_TIMEOUT_MS = 20_000;
 
@@ -1582,7 +1584,10 @@ export class Control extends DurableObject<Env> {
     return this.#readingCloudflare;
   }
 
-  /** Tells the owner in Slack, once a day, when yesterday's Cloudflare costs jumped. */
+  /**
+   * Once a day, when yesterday's Cloudflare costs jumped, starts an agent to find out why and fix what is safe to, and
+   * tells the owner in Slack.
+   */
   async #tellCloudflareJump(now: number): Promise<void> {
     const { kv } = this.ctx.storage;
     const day = new Date(now - CLOUDFLARE_COUNTED_MS).toISOString().slice(0, 10);
@@ -1604,17 +1609,51 @@ export class Control extends DurableObject<Env> {
       kv.put("cloudflareToldDear", day);
     }
     const owner = this.#owner();
+    const origin = this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
+    const names = new Map(
+      this.ctx.storage.sql
+        .exec<{ id: string; name: string }>("SELECT id, name FROM agents WHERE owner = ?", owner)
+        .toArray()
+        .map(({ id, name }) => [`agent:${id}`, `${name} (agent ${id})`]),
+    );
+    const task = investigationTask({
+      jump,
+      day,
+      account: this.env.ACCOUNT_ID,
+      usage: `${origin}/usage`,
+      dearest: this.#cloudflare.dearest(day, CLOUDFLARE_DEAREST).map(({ subject, cost }) => ({
+        name: names.get(subject) ?? subject.replace(/^job:/, "job "),
+        cost,
+      })),
+    });
+    const { record, created } = this.spawnAgent({
+      owner,
+      requester: owner,
+      requestId: `cloudflare-jump:${day}`,
+      name: `Cloudflare costs on ${day}`,
+      task,
+      model: DEFAULT_MODEL,
+    });
+    if (created) {
+      await exports.Agent.getByName(record.id).start(record);
+    }
     const user = slackPerson(await exports.Directory.getByName("directory").user(owner));
     const botToken = await this.#resolveSlackBotToken(owner);
-    const origin = this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
-    const text = `${jump.text} Usage has the rest: ${origin}/usage`;
+    const text = `${jump.text} An agent is finding out why: ${origin}/a/${record.id}`;
     const sent =
       user === undefined || botToken === undefined
         ? undefined
         : await slackPostMessage({ botToken, user, text: slackEscape(text) });
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(
-      JSON.stringify({ event: "cloudflare_jump", owner, day, told: sent?.ok === true, text }),
+      JSON.stringify({
+        event: "cloudflare_jump",
+        owner,
+        day,
+        agentId: record.id,
+        told: sent?.ok === true,
+        text,
+      }),
     );
   }
 

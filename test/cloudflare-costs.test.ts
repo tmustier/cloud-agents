@@ -1,6 +1,12 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { expect, it } from "vite-plus/test";
-import { answerRows, CloudflareLedger, datasetQuery, jumpOf } from "../src/cloudflare-costs.ts";
+import {
+  answerRows,
+  CloudflareLedger,
+  datasetQuery,
+  investigationTask,
+  jumpOf,
+} from "../src/cloudflare-costs.ts";
 import type { AnalyticsQuery } from "../src/cloudflare-costs.ts";
 import { nodeSql } from "./node-sql.ts";
 
@@ -239,4 +245,38 @@ it("tells of a product that costs three times its usual, or a dear day", () => {
     text: "Cloudflare cost $12.00 on 2026-12-17 at list price, as much as on the days before.",
     jumped: false,
   });
+});
+
+it("names the dearest agents and jobs of a day, and briefs the agent that looks into it", async () => {
+  const book = ledger();
+  const { ask } = cloudflare({
+    containersUsageAdaptiveGroups: [
+      container("2026-12-25", "o-a1", 2, 0),
+      container("2026-12-25", "o-job", 1, 0),
+      container("2026-12-25", "o-unknown", 5, 0),
+    ],
+    durableObjectsPeriodicGroups: [
+      { dimensions: { date: "2026-12-25", name: "a1", objectId: "o-a1" }, sum: { duration: 0 } },
+      {
+        dimensions: { date: "2026-12-25", name: "ada:nightly", objectId: "o-job" },
+        sum: { duration: 0 },
+      },
+    ],
+  });
+  await book.read(ask, "acct", AGENTS, NOW);
+  expect(book.dearest("2026-12-25", 5).map(({ subject }) => subject)).toEqual([
+    "agent:a1",
+    "job:nightly",
+  ]);
+  const task = investigationTask({
+    jump: { text: "Cloudflare cost $9.00 on 2026-12-25 at list price.", jumped: true },
+    day: "2026-12-25",
+    account: "acct",
+    usage: "https://agents.example/usage",
+    dearest: [{ name: "Build things (agent a1)", cost: 0.12 }],
+  });
+  expect(task).toContain("Cloudflare cost $9.00 on 2026-12-25");
+  expect(task).toContain("Build things (agent a1) $0.12");
+  expect(task).toContain("account acct");
+  expect(task).toContain('"I would like it to trigger an agent actually');
 });
