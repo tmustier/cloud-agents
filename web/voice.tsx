@@ -4,7 +4,7 @@ import { Button, IconButton } from "@earendil-works/elanor-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { record, voiceFile } from "./record.ts";
+import { dictation, record, voiceSamples, wav } from "./record.ts";
 import { startCall } from "./voice-call.ts";
 import { api } from "./api.ts";
 
@@ -24,6 +24,7 @@ export function useVoice(options: Voice) {
   useLayoutEffect(() => {
     latest.current = options;
   });
+  const [saved, setSaved] = useState<File>();
   const [active, setActive] = useState<Active>();
   const current = useRef<AbortController>(undefined);
   const cancel = () => {
@@ -50,6 +51,8 @@ export function useVoice(options: Voice) {
         setActive({ calling, status });
       }
     };
+    let samples: Float32Array | undefined;
+    setSaved(undefined);
     options.report(undefined);
     try {
       if (calling) {
@@ -87,9 +90,17 @@ export function useVoice(options: Voice) {
       signal.throwIfAborted();
       const attach = latest.current.model === ASTRA;
       update(attach ? "Preparing audio…" : "Transcribing…");
-      const file = await voiceFile(audio);
+      samples = await voiceSamples(audio);
       signal.throwIfAborted();
-      const result = attach ? file : (await api.transcribe(file, signal)).trim();
+      if (attach) {
+        latest.current.insert(wav(samples));
+        return;
+      }
+      const parts = [];
+      for (const take of dictation(samples)) {
+        parts.push(await api.transcribe(take, signal));
+      }
+      const result = parts.join(" ").trim();
       signal.throwIfAborted();
       if (!result) {
         throw new Error("No speech detected. Try again.");
@@ -97,6 +108,9 @@ export function useVoice(options: Voice) {
       latest.current.insert(result);
     } catch (error) {
       if (!signal.aborted) {
+        if (samples?.length) {
+          setSaved(wav(samples));
+        }
         options.report(problemOf(error));
       }
     } finally {
@@ -131,19 +145,39 @@ export function useVoice(options: Voice) {
         )}
       </>
     ),
-    header: active && (
+    header: saved ? (
       <div className="voice">
-        {active.calling ? <CallIcon /> : <MicIcon />}
-        <span role="status">{active.status}</span>
-        <Button density="compact" hierarchy="tertiary" onClick={cancel}>
-          {active.calling ? "Hang up" : "Cancel"}
+        <Button
+          density="compact"
+          onClick={() => {
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(saved);
+            link.download = saved.name;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 0);
+          }}
+        >
+          Save recording
         </Button>
-        {active.finish && (
-          <Button density="compact" onClick={active.finish}>
-            Finish
-          </Button>
-        )}
+        <Button density="compact" hierarchy="tertiary" onClick={() => setSaved(undefined)}>
+          Discard
+        </Button>
       </div>
+    ) : (
+      active && (
+        <div className="voice">
+          {active.calling ? <CallIcon /> : <MicIcon />}
+          <span role="status">{active.status}</span>
+          <Button density="compact" hierarchy="tertiary" onClick={cancel}>
+            {active.calling ? "Hang up" : "Cancel"}
+          </Button>
+          {active.finish && (
+            <Button density="compact" onClick={active.finish}>
+              Finish
+            </Button>
+          )}
+        </div>
+      )
     ),
   };
 }

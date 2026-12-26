@@ -969,7 +969,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const upload = await fetch(`${worker.url}/files?name=voice.wav`, {
       method: "POST",
       headers: { authorization: `Bearer ${worker.token}` },
-      body: wav(new Float32Array(24000)),
+      body: wav(new Float32Array(24_000)),
     });
     const file: unknown = await upload.json();
     if (!isJsonObject(file) || typeof file["id"] !== "string") {

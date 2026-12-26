@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { wav } from "../web/record.ts";
+import { dictation, wav } from "../web/record.ts";
 
 it("writes signed mono 24 kHz PCM16 WAV, clipping extreme samples", async () => {
   const file = wav(new Float32Array([-2, -0.5, 0, 0.5, 2]));
@@ -19,4 +19,14 @@ it("writes signed mono 24 kHz PCM16 WAV, clipping extreme samples", async () => 
   expect([44, 46, 48, 50, 52].map((i) => bytes.readInt16LE(i))).toEqual([
     -32_768, -16_384, 0, 16_384, 32_767,
   ]);
+});
+
+it("splits long recordings near silence without dropping samples", () => {
+  const samples = new Float32Array(130 * 24_000).fill(1);
+  samples.fill(0, 90 * 24_000, 91 * 24_000);
+  const files = [...dictation(samples)];
+  expect(files).toHaveLength(2);
+  expect(files[0]?.size).toBeLessThan(92 * 48_000);
+  expect(files[0]?.size).toBeGreaterThan(90 * 48_000);
+  expect(files.reduce((size, file) => size + file.size - 44, 0)).toBe(samples.length * 2);
 });

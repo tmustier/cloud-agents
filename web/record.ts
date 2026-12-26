@@ -32,7 +32,7 @@ export function wav(samples: Float32Array): File {
   return new File([buffer], "voice.wav", { type: "audio/wav" });
 }
 
-export async function voiceFile(audio: Blob): Promise<File> {
+export async function voiceSamples(audio: Blob): Promise<Float32Array> {
   const context = new OfflineAudioContext(1, 1, RATE);
   const decoded = await context.decodeAudioData(await audio.arrayBuffer());
   const mono = decoded.getChannelData(0);
@@ -47,7 +47,31 @@ export async function voiceFile(audio: Blob): Promise<File> {
       mono[i] = value / decoded.numberOfChannels;
     });
   }
-  return wav(mono);
+  return mono;
+}
+
+// agent-default (not a user rule): 2026-12-26 — send less than 8 MB at once, cutting near a pause.
+const TAKE = 120 * RATE;
+// agent-default (not a user rule): 2026-12-26
+const PAUSE = RATE / 10;
+
+export function* dictation(samples: Float32Array) {
+  let start = 0;
+  while (samples.length - start > TAKE) {
+    const end = start + TAKE;
+    let cut = end;
+    let lowest = Infinity;
+    for (let i = end - PAUSE; i >= start + TAKE / 2; i -= PAUSE) {
+      const energy = samples.subarray(i, i + PAUSE).reduce((sum, value) => sum + value * value, 0);
+      if (energy < lowest) {
+        lowest = energy;
+        cut = i + PAUSE / 2;
+      }
+    }
+    yield wav(samples.subarray(start, cut));
+    start = cut;
+  }
+  yield wav(samples.subarray(start));
 }
 
 export async function record(
