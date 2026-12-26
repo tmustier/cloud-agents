@@ -23,19 +23,53 @@ export function pictureAnswer(body: BodyInit, type: string, id: string): Respons
   });
 }
 
+export type Part = { offset: number; length: number };
+
+/**
+ * The part of `size` bytes that a `Range` header asks for, which a browser needs to play and seek a recording: "none"
+ * when it lies outside them, undefined when the header asks for everything or for several parts.
+ */
+export function partOf(range: string | null, size: number): Part | "none" | undefined {
+  const [, first = "", last = ""] = /^bytes=(\d*)-(\d*)$/.exec(range?.trim() ?? "") ?? [];
+  if (first === "" && last === "") {
+    return undefined;
+  }
+  if (first === "") {
+    const length = Math.min(Number(last), size);
+    return length === 0 ? "none" : { offset: size - length, length };
+  }
+  const offset = Number(first);
+  if (offset >= size) {
+    return "none";
+  }
+  const end = last === "" ? size - 1 : Math.min(Number(last), size - 1);
+  return end < offset ? undefined : { offset, length: end - offset + 1 };
+}
+
+/** The file, or the `part` of its `size` bytes that `body` is. */
 export function fileAnswer(
   body: BodyInit,
-  file: { id: string; name: string; contentType: string },
+  file: { id: string; name: string; contentType: string; size: number },
+  part?: Part,
 ): Response {
   const name = encodeURIComponent(file.name).replaceAll("'", "%27");
+  const end = part === undefined ? 0 : part.offset + part.length - 1;
   return new Response(body, {
+    status: part === undefined ? 200 : 206,
     headers: {
       ...HEADERS,
       etag: `"${file.id}"`,
+      "accept-ranges": "bytes",
       "content-type": file.contentType,
       "content-disposition": `attachment; filename*=UTF-8''${name}`,
+      ...(part !== undefined && { "content-range": `bytes ${part.offset}-${end}/${file.size}` }),
     },
   });
+}
+
+/** For a `Range` outside the file's `size` bytes. */
+export function noSuchPart(size: number): Response {
+  return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
 }
 
 /** `answer`, or that the browser's copy still holds. Its owner was checked to get here. */

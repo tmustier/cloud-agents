@@ -836,6 +836,72 @@ button {
   gap: 8px;
 }
 
+.recording {
+  display: block;
+  max-inline-size: min(100%, 640px);
+  max-block-size: 480px;
+  border: var(--line);
+  border-radius: 6px;
+}
+
+.change {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.change figcaption {
+  font-weight: 500;
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-inline-size: 960px;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.side .quiet {
+  font-size: 13px;
+}
+
+.side button {
+  padding: 0;
+  max-inline-size: 100%;
+  cursor: zoom-in;
+}
+
+.side img {
+  display: block;
+  max-block-size: 480px;
+  border: var(--line);
+  border-radius: 6px;
+}
+
+.side img,
+.side .recording {
+  max-inline-size: 100%;
+}
+
+.change[data-shape="strip"] .sides {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (width < 860px) {
+  .change[data-shape="wide"] .sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .strip {
   display: flex;
   gap: 8px;
