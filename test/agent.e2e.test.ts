@@ -234,6 +234,12 @@ describe.concurrent("ephemeral deployment e2e", () => {
       .map(({ text }) => String(text))
       .join("\n");
 
+  async function assistantReplies(agentId: string) {
+    return (await transcript(agentId)).flatMap(({ role, text }) =>
+      role === "assistant" && typeof text === "string" ? [text] : [],
+    );
+  }
+
   const startNamed = async (name: string, task: string) => {
     const started = await api("POST", "/agents", {
       name,
@@ -562,16 +568,15 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(seen?.["updatedAt"]).toBe(asked?.["updatedAt"]);
   });
 
-  it("wakes an agent with what its scheduled script prints", async () => {
-    const { agentId } = await runAgent(
+  it("wakes an agent with what its scheduled script prints", async ({ expect }) => {
+    const { agentId, status } = await runAgent(
       "Call the schedule tool once: action add, in_minutes 1, message `Reply with what the script printed, only.`, script `echo tick-$((40 + 2))`. Then end your turn.",
+      { model: SONNET },
     );
-    const saysTick = async () =>
-      (await transcript(agentId)).some(
-        ({ role, text }) =>
-          role === "assistant" && typeof text === "string" && /^tick-42$/m.test(text),
-      );
-    await vi.waitUntil(saysTick, { timeout: 150_000, interval: POLL_MS });
+    expect(status).toBe("done");
+    await expect
+      .poll(() => assistantReplies(agentId), { timeout: 150_000, interval: POLL_MS })
+      .toContainEqual(expect.stringMatching(/^tick-42$/m));
     expect((await api("GET", `/agents/${agentId}/schedules`)).json).toEqual([]);
   });
 
@@ -609,13 +614,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(await send("wrong")).toBe(401);
     expect(await send(secret)).toBe(200);
     await expect
-      .poll(
-        async () =>
-          (await transcript(agentId)).flatMap(({ role, text }) =>
-            role === "assistant" && typeof text === "string" ? [text.trim()] : [],
-          ),
-        { timeout: 90_000, interval: POLL_MS },
-      )
+      .poll(async () => (await assistantReplies(agentId)).map((text) => text.trim()), {
+        timeout: 90_000,
+        interval: POLL_MS,
+      })
       .toContain("priceOfTea");
   });
 
