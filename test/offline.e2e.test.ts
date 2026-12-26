@@ -291,6 +291,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       async () => (await rows("/agents")).find((row) => row["id"] === id)?.["status"] === "idle",
       WAIT,
     );
+    expect((await rows("/agents")).find((row) => row["id"] === id)?.["askedAt"]).toBeGreaterThan(0);
     expect(await listed()).toContain(id);
   });
 

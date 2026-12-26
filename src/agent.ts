@@ -1920,12 +1920,19 @@ export class Agent extends DurableObject<Env> {
     }
     if (receipt.accepted) {
       this.#runAsked(envelope.text, envelope.source !== "agent");
+      if (envelope.source === "user") {
+        this.#noteAsked(envelope.owner);
+      }
       this.ctx.waitUntil(
         this.#controlFor(envelope.owner).restoreAgents(envelope.owner, [this.#selfId()]),
       );
     }
     this.sync.trigger();
     return { operationId: receipt.operationId, accepted: receipt.accepted };
+  }
+
+  #noteAsked(owner: string): void {
+    this.ctx.waitUntil(this.#controlFor(owner).noteAsked(owner, this.#selfId()));
   }
 
   /** A person's pictures go to the model with their message; it reads any other file when it wants to. */
@@ -2213,6 +2220,9 @@ export class Agent extends DurableObject<Env> {
     await this.ctx.storage.delete("stopped");
     this.ctx.storage.kv.delete("archiveOnceDone");
     const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record !== undefined) {
+      this.#noteAsked(record.owner);
+    }
     if (record === undefined || record.task !== PI_SESSION_NAME) {
       return;
     }

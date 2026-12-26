@@ -18,34 +18,57 @@ export type Mark = "needsYou" | "failed" | "working" | "unread" | "done" | "none
 const QUIET_MS = 3 * 24 * 3_600_000;
 
 /**
- * Agents with the ones below them, each in a place its state doesn't change: pinned ones, then a group for each
- * repository, then those other members shared and archived ones. In a group, and among the repositories, the one the
- * person wrote to last is first, so only they move things.
+ * Agents with the ones below them, each in a group its state doesn't change: pinned ones, then one for each repository,
+ * then those other members shared and archived ones. In a group those that need the person come first, then unread ones,
+ * those at work and the rest; among equals, as among the repositories, the one the person wrote to last. The `held`
+ * one goes no further down than it was.
  */
-export function groupsOf(agents: readonly AgentRow[], now: number): AgentGroup[] {
-	const nodes = treeOf(agents.filter((agent) => agent.archivedAt === undefined)).toSorted(
+export function groupsOf(agents: readonly AgentRow[], now: number, held?: Held): AgentGroup[] {
+	const byAsked = treeOf(agents.filter((agent) => agent.archivedAt === undefined)).toSorted(
 		(a, b) => lastAsked(b) - lastAsked(a),
 	);
+	const nodes = byAsked.toSorted((a, b) => placeOf(a, held) - placeOf(b, held));
 	const isPinned = (node: AgentNode) => familyOf(node).some((agent) => agent.pinned === true);
 	const own = nodes.filter((node) => node.agent.access === undefined);
-	const repositories = Map.groupBy(
-		own.filter((node) => !isPinned(node)),
-		(node) => node.agent.repo,
-	);
+	const loose = own.filter((node) => !isPinned(node));
+	const repositories = new Set(byAsked.filter((node) => loose.includes(node)).map((node) => node.agent.repo));
 	const group = (kind: AgentGroup["kind"], of: readonly AgentNode[], repo?: string): AgentGroup[] => {
 		const canRest = kind === "repository" || kind === "shared";
-		const resting = canRest ? of.filter((node) => isResting(node, now)) : [];
+		const resting = canRest ? of.filter((node) => held?.id !== node.agent.id && isResting(node, now)) : [];
 		return of.length === 0 ? [] : [{ kind, repo, nodes: of.filter((node) => !resting.includes(node)), resting }];
 	};
 	return [
 		...group("pinned", own.filter(isPinned)),
-		...[...repositories].flatMap(([repo, of]) => group("repository", of, repo)),
+		...[...repositories].flatMap((repo) =>
+			group(
+				"repository",
+				loose.filter((node) => node.agent.repo === repo),
+				repo,
+			),
+		),
 		...group(
 			"shared",
 			nodes.filter((node) => node.agent.access !== undefined),
 		),
 		...group("archived", treeOf(agents.filter((agent) => agent.archivedAt !== undefined))),
 	];
+}
+
+const PLACES: readonly (readonly Mark[])[] = [["needsYou", "failed"], ["unread"], ["working"]];
+
+/** An agent on screen and the place it had when it was opened, so that reading it doesn't move it away. */
+export type Held = { readonly id: string; readonly place: number };
+
+export function hold(agents: readonly AgentRow[], id: string): Held | undefined {
+	const node = treeOf(agents.filter((agent) => agent.archivedAt === undefined)).find((one) => one.agent.id === id);
+	return node && { id, place: placeOf(node) };
+}
+
+function placeOf(node: AgentNode, held?: Held): number {
+	const mark = markOf(node);
+	const found = PLACES.findIndex((marks) => marks.includes(mark));
+	const place = found === -1 ? PLACES.length : found;
+	return held?.id === node.agent.id ? Math.min(place, held.place) : place;
 }
 
 const lastAsked = ({ agent }: AgentNode): number => agent.askedAt ?? agent.createdAt;
@@ -66,7 +89,8 @@ export function markOf(node: AgentNode): Mark {
 	if (family.some(({ needsYou }) => needsYou === "failure")) return "failed";
 	if (family.some(({ status }) => status === "running")) return "working";
 	if (family.some(({ unread }) => unread === true)) return "unread";
-	return landedOf(landingsOf(family))?.over === true ? "done" : "none";
+	const waits = family.some(({ watches = [], schedules = [] }) => watches.length + schedules.length > 0);
+	return !waits && landedOf(landingsOf(family))?.over === true ? "done" : "none";
 }
 
 /** Repositories by name, with their owner where two share one. */

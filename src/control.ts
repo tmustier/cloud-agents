@@ -269,6 +269,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "asked_at", "INTEGER");
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -1386,6 +1387,16 @@ export class Control extends DurableObject<Env> {
     writeStep(this.ctx.storage.sql, owner, id, step, Date.now());
   }
 
+  /** Keeps when a person last wrote to an agent. */
+  noteAsked(owner: string, id: string): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE agents SET asked_at = ? WHERE owner = ? AND id = ?",
+      Date.now(),
+      owner,
+      id,
+    );
+  }
+
   markSeen(owner: string, id: string, through: number): void {
     writeSeen(this.ctx.storage.sql, owner, id, through, Date.now());
   }
@@ -2143,6 +2154,7 @@ type AgentSqlRow = {
   updated_at: number | null;
   archived_at: number | null;
   seen_at: number | null;
+  asked_at: number | null;
   schedules: string | null;
   said_through: number | null;
   /** 0 after the owner marked it as unread. */
@@ -2241,6 +2253,9 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.pinned === 1) {
     record.pinned = true;
+  }
+  if (row.asked_at !== null) {
+    record.askedAt = row.asked_at;
   }
   if (row.seen_at !== null) {
     record.seenAt = row.seen_at;

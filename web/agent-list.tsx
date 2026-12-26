@@ -3,8 +3,8 @@ import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-m
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { groupsOf, markOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
-import type { AgentGroup, Mark } from "../clients/pi-roam/agent-groups.ts";
+import { groupsOf, hold, markOf, repositoryNames } from "../clients/pi-roam/agent-groups.ts";
+import type { AgentGroup, Held, Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
@@ -87,7 +87,7 @@ export function AgentList({
   selected: string | undefined;
   refresh: () => Promise<void>;
 }) {
-  const groups = useGroups(agents);
+  const groups = useGroups(agents, useHeld(agents, selected));
   const current = groups.flatMap(({ kind, nodes, resting }) =>
     kind === "archived" ? [] : [...nodes, ...resting],
   );
@@ -531,13 +531,27 @@ function Filters({
   );
 }
 
-function useGroups(agents: ReadonlyArray<AgentRow> | undefined) {
+/** The place of the agent on screen, as it was when it was opened. */
+function useHeld(
+  agents: ReadonlyArray<AgentRow> | undefined,
+  selected: string | undefined,
+): Held | undefined {
+  const [held, setHeld] = useState<{ of: string | undefined; at: Held | undefined }>();
+  if (agents !== undefined && (held === undefined || held.of !== selected)) {
+    const at = selected === undefined ? undefined : hold(agents, selected);
+    setHeld({ of: selected, at });
+    return at;
+  }
+  return held?.of === selected ? held?.at : undefined;
+}
+
+function useGroups(agents: ReadonlyArray<AgentRow> | undefined, held: Held | undefined) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  return useMemo(() => groupsOf(agents ?? [], now), [agents, now]);
+  return useMemo(() => groupsOf(agents ?? [], now, held), [agents, now, held]);
 }
 
 /** Yes and No under an agent that asks, to answer it without opening it. */

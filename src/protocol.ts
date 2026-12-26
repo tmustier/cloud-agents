@@ -156,6 +156,8 @@ export type AgentRecord = {
   pinned?: boolean;
   /** When its owner last had its newest answer on screen. */
   seenAt?: number;
+  /** When a person last wrote to it; missing until they do after it started. */
+  askedAt?: number;
   /** How far each branch it committed to has got; left out when it committed to none. */
   landings?: Array<Landing>;
   /** Left out when it is private. */

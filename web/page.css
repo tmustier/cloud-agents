@@ -630,10 +630,6 @@ button {
   white-space: nowrap;
 }
 
-.unread + .name {
-  font-weight: 600;
-}
-
 .line {
   grid-column: 1 / -1;
   color: var(--quiet);
@@ -655,17 +651,6 @@ button {
   font-size: 14px;
 }
 
-.landed {
-  display: flex;
-  color: var(--semantic-color-text-positive);
-}
-
-.landed svg {
-  inline-size: 16px;
-  block-size: 16px;
-  stroke-width: 2.25;
-}
-
 .line .stage {
   color: var(--semantic-color-text-primary);
 }
@@ -676,15 +661,6 @@ button {
   margin-inline-start: -11px;
   border-radius: 50%;
   background: var(--semantic-color-focus-ring);
-}
-
-.group h2 .unread {
-  margin-inline-end: -2px;
-}
-
-.list a > .unread,
-.name {
-  grid-area: 1 / 1;
 }
 
 .list time {
@@ -2304,7 +2280,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 .filters {
   display: flex;
   gap: 6px;
-  overflow-x: auto;
+  flex-wrap: wrap;
   padding: 8px 16px 4px;
 }
 
@@ -2315,10 +2291,10 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 .filters button {
   flex: none;
   min-block-size: 32px;
-  padding: 4px 12px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: var(--fill);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .filters .count {
