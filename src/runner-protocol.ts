@@ -4,6 +4,104 @@
  */
 import type { JsonObject } from "@earendil-works/pi-durable";
 
+type Fields = Array<[string, string]>;
+export type NetworkRequest = {
+  type: "request";
+  id: string;
+  url: string;
+  method: string;
+  headers: Fields;
+};
+export type NetworkConnect = { type: "connect"; id: string; authority: string };
+export type NetworkResponse = { type: "response"; id: string; status: number; headers: Fields };
+export type NetworkMessage =
+  | NetworkRequest
+  | NetworkConnect
+  | NetworkResponse
+  | { type: "credit" | "cancel" | "denied" | "failed"; id: string };
+
+function fields(value: JsonObject[string] | undefined): value is Fields {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item: unknown) =>
+        Array.isArray(item) &&
+        item.length === 2 &&
+        item.every((v: unknown) => typeof v === "string"),
+    )
+  );
+}
+
+function networkMessage(value: JsonObject): NetworkMessage | undefined {
+  const { type, id, url, method, headers, status } = value;
+  if (typeof id !== "string" || !id.startsWith("net:")) {
+    return undefined;
+  }
+  if (type === "cancel" || type === "failed" || type === "credit" || type === "denied") {
+    return { type, id };
+  }
+  if (type === "connect" && typeof value["authority"] === "string") {
+    return { type, id, authority: value["authority"] };
+  }
+  if (!fields(headers)) {
+    return undefined;
+  }
+  if (type === "request" && typeof url === "string" && typeof method === "string") {
+    return { type, id, url, method, headers };
+  }
+  if (
+    type === "response" &&
+    typeof status === "number" &&
+    Number.isInteger(status) &&
+    status >= 200 &&
+    status <= 599
+  ) {
+    return { type, id, status, headers };
+  }
+  return undefined;
+}
+
+export function isTunnelPort(port: number): boolean {
+  return port === 443 || port === 80;
+}
+
+export function connectDestination(authority: string) {
+  const match = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+):([0-9]{1,5})$/iu.exec(authority);
+  if (match === null) {
+    return undefined;
+  }
+  try {
+    const url = new URL(`https://${authority}`);
+    const port = Number(match[2]);
+    if (!port || !url.hostname || url.hostname.replaceAll(".", "") === "") {
+      return undefined;
+    }
+    return { host: url.hostname, port };
+  } catch {
+    return undefined;
+  }
+}
+
+export type NetworkRoute = "off" | "on" | `runner:${string}`;
+
+export function forwardingRunners(route: NetworkRoute, available: Array<string>): Array<string> {
+  return route === "on" ? available : available.filter((id) => route === `runner:${id}`);
+}
+
+export function networkRoute(raw: unknown): NetworkRoute | undefined {
+  if (raw === "off" || raw === "on") {
+    return raw;
+  }
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  try {
+    return `runner:${normalizeRunnerId(raw.replace(/^runner:/, ""))}`;
+  } catch {
+    return undefined;
+  }
+}
+
 export type AgentTarget =
   | { readonly kind: "sandbox" }
   | { readonly kind: "runner"; readonly runnerId: string };
@@ -31,6 +129,7 @@ export type RunnerPresenceUpdate = {
 };
 
 export type RunnerControlMessage =
+  | NetworkMessage
   | {
       readonly type: "hello";
       readonly hostname: string;
@@ -176,7 +275,7 @@ export function parseRunnerControlMessage(raw: string): RunnerControlMessage | u
     case "pong":
       return typeof parsed["ts"] === "number" ? { type: "pong", ts: parsed["ts"] } : undefined;
     default:
-      return undefined;
+      return networkMessage(parsed);
   }
 }
 

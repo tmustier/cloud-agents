@@ -19,6 +19,8 @@ const RUNNERS_DIR = join(CONFIG_DIR, "runners");
 type Config = { url: string; token: string };
 type StartAgentPayload = {
   task: string;
+  network?: string;
+  profile?: string;
   name?: string;
   model?: string;
   target?: string;
@@ -83,13 +85,16 @@ const USAGE = `cloud-agents <command>
                                 Connect a connector. OAuth ones print a sign-in link;
                                 bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
   disconnect <id>               Remove a connector, its sign-in tokens and its stored key
-  start [--name N] [--model provider/model] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--wait] <task...>
+  start [--name N] [--model provider/model] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>
                                 Start an agent; prints its id
+  profiles [create|delete <name>] List, create or delete saved Chrome profiles
+  profile <agent> [name|--none] Show or choose a profile while the sandbox is stopped
+  network <agent> [on|off|runner-id] Show or change web routing for a sandbox
   runners                       List your paired outbound runners (online/offline)
   runners add <id> [--name N] [--cwd dir] [--save]
                                 Register a paired runner and print its one-time token
   runners revoke <id>           Revoke a runner and sever its connection
-  runner start <id> [--token rnr_...] [--cwd dir]
+  runner start <id> [--token rnr_...] [--cwd dir] [--share-network]
                                 Run the outbound Mac/Rex runner daemon on this machine
   jobs                          List scheduled jobs: their last run, next run and hours this month
   jobs push <file.json>         Create or update the jobs in a file ({ "<name>": { ... } }); leaves others alone
@@ -100,7 +105,7 @@ const USAGE = `cloud-agents <command>
   jobs watch <file.json>        Watch the enabled jobs in a file without changing or starting them
   jobs unwatch <name>           Retire a watch, leaving the job alone
   jobs watches                  Show the last check and any outstanding alerts
-  egress [agentId] [--limit N]  Show sandbox outbound HTTP/HTTPS egress log
+  egress [agentId] [--limit N]  Show sandbox HTTP/HTTPS and CONNECT egress log
   ls [--all]                    List agents as a fleet tree (--all includes archived ones)
   status <id>                   Busy state, sandbox, failures and spend
   log <id>                      The transcript
@@ -359,15 +364,17 @@ async function main(argv: Array<string>): Promise<void> {
       const cwd = option(rest, "--cwd");
       const repo = option(rest, "--repo");
       const allowDomains = repeatedOption(rest, "--allow-domain");
+      const profile = option(rest, "--profile");
+      const network = option(rest, "--network");
       const noInternet = flag(rest, "--no-internet");
       const wait = flag(rest, "--wait");
       const task = positional(rest).join(" ");
       if (task === "") {
         throw new Error(
-          "usage: cloud-agents start [--name N] [--model M] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--wait] <task...>",
+          "usage: cloud-agents start [--name N] [--model M] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
         );
       }
-      const payload: StartAgentPayload = { task };
+      const payload: StartAgentPayload = { task, network, profile };
       if (name) {
         payload.name = name;
       }
@@ -394,6 +401,41 @@ async function main(argv: Array<string>): Promise<void> {
       if (wait) {
         await waitFor(id, String(agent["operationId"]));
       }
+      return;
+    }
+    case "profiles": {
+      if (rest[0] === "create") {
+        console.log((await apiObject("POST", "/profiles", { name: need(rest[1]) }))["name"]);
+      } else if (rest[0] === "delete") {
+        console.log(
+          (await apiObject("DELETE", `/profiles/${encodeURIComponent(need(rest[1]))}`))["deleted"],
+        );
+      } else if (!rest.length || rest[0] === "list") {
+        for (const row of await apiArray("GET", "/profiles")) {
+          console.log(row["name"]);
+        }
+      } else {
+        throw new Error("usage: cloud-agents profiles [create|delete <name>]");
+      }
+      return;
+    }
+    case "profile": {
+      const path = `/agents/${encodeURIComponent(need(rest[0]))}/profile`;
+      const profile = rest[1] === "--none" ? null : rest[1];
+      const current = await (profile === undefined
+        ? apiObject("GET", path)
+        : apiObject("PUT", path, { profile }));
+      console.log(current["profile"] ?? "No profile");
+      return;
+    }
+    case "network": {
+      const path = `/agents/${encodeURIComponent(need(rest[0]))}/network`;
+      const route = rest[1];
+      console.log(
+        JSON.stringify(
+          await (route === undefined ? apiObject("GET", path) : apiObject("PUT", path, { route })),
+        ),
+      );
       return;
     }
     case "runners": {
@@ -465,7 +507,9 @@ async function main(argv: Array<string>): Promise<void> {
     }
     case "runner": {
       if (rest[0] !== "start") {
-        throw new Error("usage: cloud-agents runner start <id> [--token rnr_...] [--cwd dir]");
+        throw new Error(
+          "usage: cloud-agents runner start <id> [--token rnr_...] [--cwd dir] [--share-network]",
+        );
       }
       const tokenOpt = option(rest, "--token");
       const cwdOpt = option(rest, "--cwd");
@@ -499,6 +543,7 @@ async function main(argv: Array<string>): Promise<void> {
       await runOutboundRunner({
         workerUrl,
         runnerId: id,
+        shareNetwork: flag(rest, "--share-network"),
         token,
         cwd: cwd ?? process.cwd(),
       });
@@ -657,9 +702,10 @@ async function main(argv: Array<string>): Promise<void> {
         const ts =
           typeof e["ts"] === "number" ? new Date(e["ts"]).toISOString().slice(11, 19) : "??:??:??";
         const verdict = e["allowed"] === true ? "ALLOW" : "BLOCK";
+        const bytes = typeof e["bytes"] === "number" ? ` ${String(e["bytes"])} bytes` : "";
         const cred = typeof e["credential"] === "string" ? ` [auth:${e["credential"]}]` : "";
         console.log(
-          `${ts}\t${verdict}\t${String(e["status"])}\t${String(e["method"])}\t${String(e["scheme"])}://${String(e["host"])}${String(e["path"])}${cred}\t(${String(e["durationMs"])}ms)\tagent:${String(e["agentId"]).slice(0, 8)}`,
+          `${ts}\t${verdict}\t${String(e["status"])}\t${String(e["method"])}\t${String(e["scheme"])}://${String(e["host"])}${String(e["path"])}${cred}${bytes}\t(${String(e["durationMs"])}ms)\tagent:${String(e["agentId"]).slice(0, 8)}`,
         );
       }
       return;

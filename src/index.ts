@@ -1,3 +1,4 @@
+import { profileName } from "./chrome-profile";
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
 import { repoRefusal } from "./project";
@@ -20,8 +21,8 @@ import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./p
 import { formatFleetTree, isMessageSource } from "./protocol";
 import { answerSecrets } from "./secrets-api";
 import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
-import { formatAgentTarget, parseAgentTarget, runnerDoName } from "./runner-protocol";
 import { parseTestCopy } from "./test-copy";
+import { formatAgentTarget, parseAgentTarget, runnerDoName, networkRoute } from "./runner-protocol";
 import { parseDesktopChannel } from "./sandbox";
 import {
   buildApprovalBlocks,
@@ -393,6 +394,26 @@ async function answerApi(
     if (parts[0] === "jobs") {
       return await answerJobs(request, url, owner, control);
     }
+    if (parts[0] === "profiles") {
+      if (request.method === "GET" && parts.length === 1) {
+        return json(await control.profiles());
+      }
+      if (request.method === "POST" && parts.length === 1) {
+        const name = profileName((await readJsonObject(request))?.["name"]);
+        if (!name) {
+          return json({ error: "Use 3 to 32 letters, digits or hyphens" }, 400);
+        }
+        return (await control.createProfile(name))
+          ? json({ name }, 201)
+          : json({ error: "Profile already exists" }, 409);
+      }
+      if (request.method === "DELETE" && parts.length === 2) {
+        const name = profileName(parts[1]);
+        return name && (await control.deleteProfile(name))
+          ? json({ deleted: name })
+          : json({ error: "No such profile" }, 404);
+      }
+    }
     if (parts[0] === "runners") {
       if (request.method === "GET" && parts.length === 1) {
         return json(await control.listRunners(owner));
@@ -455,49 +476,21 @@ async function answerApi(
         if (body === undefined) {
           return json({ error: "task is required" }, 400);
         }
-        let project: Project | undefined;
-        if (typeof body["repo"] === "string" && body["repo"].trim() !== "") {
-          const refusal = repoRefusal(
-            typeof body["target"] === "string" ? body["target"] : undefined,
-          );
-          if (refusal !== undefined) {
-            return json({ error: refusal }, 400);
-          }
-          const opened = await control.openProject(body["repo"]);
-          if ("error" in opened) {
-            return json({ error: opened.error }, 400);
-          }
-          project = opened.project;
-        }
-        if (typeof body["task"] !== "string" || body["task"].trim() === "") {
-          if (project === undefined) {
-            return json({ error: "task is required" }, 400);
-          }
-          // A Pi session gives it its first message, which also names it.
-          const { record } = await control.spawnAgent({
-            owner,
-            requester: owner,
-            name: PI_SESSION_NAME,
-            task: PI_SESSION_NAME,
-            model: DEFAULT_MODEL,
-            repo: project.repo,
-            status: "idle",
-          });
-          await exports.Agent.getByName(record.id).startIdle(record, project);
-          return json(record, 201);
-        }
-        const requester =
-          typeof body["requester"] === "string" && body["requester"] !== ""
-            ? body["requester"]
-            : owner;
+        const task =
+          typeof body["task"] === "string" && body["task"].trim() ? body["task"] : undefined;
         const spawnInput: Parameters<typeof control.spawnAgent>[0] = {
           owner,
-          requester,
+          requester:
+            typeof body["requester"] === "string" && body["requester"] !== ""
+              ? body["requester"]
+              : owner,
           name:
             typeof body["name"] === "string" && body["name"] !== ""
               ? body["name"]
-              : automaticName(body["task"]),
-          task: body["task"],
+              : task === undefined
+                ? PI_SESSION_NAME
+                : automaticName(task),
+          task: task ?? PI_SESSION_NAME,
           model: typeof body["model"] === "string" ? body["model"] : DEFAULT_MODEL,
         };
         if (typeof body["parentId"] === "string" && body["parentId"] !== "") {
@@ -536,6 +529,44 @@ async function answerApi(
             return json({ error: formatError(error) }, 400);
           }
         }
+        const runner = spawnInput.target?.startsWith("runner:");
+        if (body["network"] !== undefined) {
+          const route = networkRoute(body["network"]);
+          if (!route || runner) {
+            return json({ error: "network must be on, off or a runner id for a sandbox" }, 400);
+          }
+          spawnInput.network = route;
+        }
+        if (body["profile"] !== undefined) {
+          const name = profileName(body["profile"]);
+          const selected = name && !runner ? await control.profile(name) : undefined;
+          if (!selected) {
+            return json({ error: "Choose an existing profile for a sandbox" }, 400);
+          }
+          spawnInput.profile = selected;
+        }
+        let project: Project | undefined;
+        if (typeof body["repo"] === "string" && body["repo"].trim() !== "") {
+          const refusal = repoRefusal(spawnInput.target);
+          if (refusal !== undefined) {
+            return json({ error: refusal }, 400);
+          }
+          const opened = await control.openProject(body["repo"]);
+          if ("error" in opened) {
+            return json({ error: opened.error }, 400);
+          }
+          project = opened.project;
+          spawnInput.repo = project.repo;
+        }
+        if (task === undefined) {
+          if (project === undefined) {
+            return json({ error: "task is required" }, 400);
+          }
+          // A Pi session gives it its first message, which also names it.
+          const { record, created } = await control.spawnAgent({ ...spawnInput, status: "idle" });
+          await exports.Agent.getByName(record.id).startIdle(record, project);
+          return json(record, created ? 201 : 200);
+        }
         const files = await filesOf(body, control, owner);
         if (files === undefined) {
           return json({ error: "no such file" }, 400);
@@ -543,7 +574,6 @@ async function answerApi(
         const first: FirstMessage = {};
         if (project !== undefined) {
           first.project = project;
-          spawnInput.repo = project.repo;
         }
         if (files.length > 0) {
           first.files = files;
@@ -564,11 +594,50 @@ async function answerApi(
         return json({ ...record, operationId }, created ? 201 : 200);
       }
       const id = parts[1];
-      if (id === undefined || (await control.agent(owner, id)) === undefined) {
+      const agentRecord = id === undefined ? undefined : await control.agent(owner, id);
+      if (id === undefined || agentRecord === undefined) {
         return json({ error: "no such agent" }, 404);
       }
       const agent = exports.Agent.getByName(id);
       const action = parts[2];
+      if (action === "profile" && parts.length === 3) {
+        if (agentRecord.target?.startsWith("runner:")) {
+          return json({ error: "not a sandbox" }, 409);
+        }
+        if (request.method === "GET") {
+          const { profile } = await control.sandboxSettings(id);
+          return json({ profile: profile?.name ?? null });
+        }
+        if (request.method === "PUT") {
+          const raw = (await readJsonObject(request))?.["profile"];
+          const name = profileName(raw);
+          const selected = name ? await control.profile(name) : null;
+          if (raw !== null && !selected) {
+            return json({ error: "Choose an existing profile or null" }, 400);
+          }
+          if (!(await agent.chooseProfile(selected ?? null))) {
+            return json(
+              { error: `Stop the sandbox before switching: cloud-agents stop-sandbox ${id}` },
+              409,
+            );
+          }
+          return json({ profile: selected?.name ?? null });
+        }
+      }
+      if (action === "network" && parts.length === 3) {
+        if (agentRecord.target?.startsWith("runner:")) {
+          return json({ error: "not a sandbox" }, 409);
+        }
+        if (request.method === "GET") {
+          return json(await control.network(id));
+        }
+        if (request.method === "PUT") {
+          const route = networkRoute((await readJsonObject(request))?.["route"]);
+          return route
+            ? json(await agent.setNetwork(route))
+            : json({ error: "expected on, off or a runner id" }, 400);
+        }
+      }
       if (request.method === "GET" && action === undefined) {
         return json(await agent.status());
       }
@@ -758,10 +827,14 @@ async function answerApi(
       if (request.method === "POST" && action === "stop") {
         const body = await readOptionalJsonObject(request);
         const ids = body["tree"] === true ? await control.agentTree(owner, id) : [id];
+        const warnings: Array<string> = [];
         for (const targetId of ids) {
-          await exports.Agent.getByName(targetId).stop(`stopped by ${owner}`);
+          const warning = await exports.Agent.getByName(targetId).stop(`stopped by ${owner}`);
+          if (warning) {
+            warnings.push(`${targetId}: ${warning}`);
+          }
         }
-        return json({ stopped: ids });
+        return json({ stopped: ids, warnings: warnings.length ? warnings : undefined });
       }
       if (request.method === "POST" && action === "archive") {
         const result = await control.archiveAgentTree(owner, id);
@@ -791,8 +864,8 @@ async function answerApi(
         }
       }
       if (request.method === "POST" && action === "stop-sandbox") {
-        await agent.stopSandbox();
-        return json({ ok: true });
+        const warning = await agent.stopSandbox();
+        return json({ ok: true, warning });
       }
       if (request.method === "GET" && action === "egress") {
         const limit = Number(url.searchParams.get("limit") ?? 100);

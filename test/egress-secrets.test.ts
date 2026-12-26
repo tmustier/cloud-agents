@@ -14,6 +14,7 @@ const secrets = [
 ];
 
 const control = vi.hoisted(() => ({
+  forwarding: vi.fn(async () => ({ route: "on", runners: ["home"] })),
   recordEgress: vi.fn<(entry: { credential?: string }) => Promise<void>>(async () => {}),
   agentSecretHosts: vi.fn<(agentId: string) => Promise<Array<string>>>(),
   agentSecretHeaders: vi.fn<(...of: [string, string, string]) => Promise<Array<object>>>(),
@@ -53,7 +54,13 @@ async function send(
   const sent = vi.fn<(request: Request) => Promise<Response>>(async () => new Response("answer"));
   vi.stubGlobal("fetch", sent);
   const context = {
-    props: { owner: "ada", agentId: `agent-${agents++}`, target: "sandbox", ...props },
+    props: {
+      owner: "ada",
+      agentId: `agent-${agents++}`,
+      target: "sandbox",
+      routingOff: true,
+      ...props,
+    },
     waitUntil: () => {},
   };
   const egress = new Egress(
@@ -88,6 +95,17 @@ describe("a sandbox's requests", () => {
     expect(request?.headers.get("authorization")).toBe("Bearer pay-value");
     expect(control.recordEgress.mock.calls[0]?.[0]).toMatchObject({ credential: "PAY" });
     expect(JSON.stringify(control.recordEgress.mock.calls)).not.toContain("pay-value");
+  });
+
+  it("never relay proxy secrets through a home runner, even when it is required", async () => {
+    const url = "https://api.pay.example/v1/charges";
+    const bestEffort = await send(url, {}, { routingOff: false });
+    expect(bestEffort.request?.headers.get("authorization")).toBe("Bearer pay-value");
+    control.forwarding.mockResolvedValueOnce({ route: "runner:home", runners: ["home"] });
+    const required = await send(url, {}, { routingOff: false });
+    expect(required.request).toBeUndefined();
+    expect(required.response.status).toBe(503);
+    expect(await required.response.text()).toBe("Platform credentials cannot be routed");
   });
 
   it("get it on the usual port, however that is written", async () => {

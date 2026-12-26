@@ -302,7 +302,11 @@ describe.concurrent("ephemeral deployment e2e", () => {
   beforeAll(async ({}, suite) => {
     const cfToken = resolveCloudflareToken();
     workerUrl = `https://${workerName}.${await workersSubdomain(cfToken)}.workers.dev`;
-    writeFileSync(secretsFile, `API_TOKEN=${apiToken}\n`, { mode: 0o600 });
+    writeFileSync(
+      secretsFile,
+      `API_TOKEN=${apiToken}\nPROFILE_KEY=${randomBytes(32).toString("hex")}\n`,
+      { mode: 0o600 },
+    );
     deploy(cfToken);
     deployed = true;
     await waitUntilStatus(`${workerUrl}/agents`, 401);
@@ -926,6 +930,130 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     expect(listing).not.toMatch(/^late$/m);
   });
 
+  function terminal(agentId: string, check: typeof expect) {
+    const socket = openAuthenticatedWebSocket(
+      `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/terminal?cols=100&rows=30`,
+      apiToken,
+    );
+    socket.binaryType = "arraybuffer";
+    let seen = "";
+    let closed: number | undefined;
+    socket.addEventListener("message", (event) => {
+      seen +=
+        typeof event.data === "string"
+          ? event.data
+          : // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
+            new TextDecoder().decode(event.data as ArrayBuffer);
+    });
+    socket.addEventListener("close", (event) => {
+      closed = event.code;
+    });
+    return {
+      type: (text: string) => socket.send(new TextEncoder().encode(text)),
+      see: (text: string) =>
+        check.poll(() => seen, { timeout: 120_000, interval: 200 }).toContain(text),
+      close: () => socket.close(),
+      closed: () => check.poll(() => closed, { timeout: 60_000 }),
+    };
+  }
+
+  it("validates and registers the profile and route of a repository-only agent once", async () => {
+    const profile = "profile-idle";
+    const input = {
+      repo: "octocat/git-consortium",
+      requestId: randomUUID(),
+      profile,
+      network: "on",
+    };
+    expect((await api("POST", "/agents", input)).status).toBe(400);
+    expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
+    try {
+      expect((await api("POST", "/agents", { ...input, network: "bad/id" })).status).toBe(400);
+      const started = await api("POST", "/agents", input);
+      if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+        throw new Error(`Could not start idle sandbox: ${started.status}`);
+      }
+      const id = started.json["id"];
+      try {
+        expect(await api("POST", "/agents", input)).toMatchObject({ status: 200, json: { id } });
+        expect((await api("GET", `/agents/${id}/profile`)).json).toEqual({ profile });
+        expect((await api("GET", `/agents/${id}/network`)).json).toMatchObject({ route: "on" });
+      } finally {
+        await api("POST", `/agents/${id}/stop-sandbox`);
+      }
+    } finally {
+      await api("DELETE", `/profiles/${profile}`);
+    }
+  });
+
+  it("refuses to start Chrome when another HTTP server occupies the proxy port", async ({
+    expect,
+  }) => {
+    const started = await api("POST", "/agents", {
+      task: "Reply ok, no tools.",
+      ...QUICK,
+    });
+    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+      throw new Error(`Could not start sandbox: ${started.status}`);
+    }
+    const id = started.json["id"];
+    const shell = terminal(id, expect);
+    try {
+      await shell.see('{"type":"live"}');
+      shell.type(
+        "echo other > ready; python3 -u -m http.server 7421 --bind 127.0.0.1 & other=$!\r",
+      );
+      await shell.see("Serving HTTP on 127.0.0.1 port 7421");
+      shell.type(
+        "if ! desktop >/dev/null && ! pgrep -x chrome; then echo proxy-''refused; fi; kill $other; exit\r",
+      );
+      await shell.see("proxy-refused");
+      await shell.closed().toBe(4000);
+    } finally {
+      shell.close();
+      await api("POST", `/agents/${id}/stop-sandbox`);
+    }
+  });
+
+  it("restores a named profile in a second sandbox without bringing Access cookies along", async ({
+    expect,
+  }) => {
+    const profile = "profile-e2e";
+    expect((await api("POST", "/profiles", { name: profile })).status).toBe(201);
+    const visit = async (script: string, proof: string) => {
+      const started = await api("POST", "/agents", {
+        profile,
+        ...QUICK,
+        task: "Reply ok, no tools.",
+      });
+      if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+        throw new Error(`Could not start sandbox: ${started.status}`);
+      }
+      const id = started.json["id"];
+      const shell = terminal(id, expect);
+      try {
+        await shell.see('{"type":"live"}');
+        shell.type(
+          `agent-browser open https://example.com && agent-browser eval '${script}'; exit\r`,
+        );
+        await shell.see(proof);
+        await shell.closed().toBe(4000);
+      } finally {
+        shell.close();
+        expect((await api("POST", `/agents/${id}/stop-sandbox`)).status).toBe(200);
+      }
+    };
+    try {
+      await visit(
+        'document.cookie="sample=session"; document.cookie="CF_Authorization=dummy"; localStorage.setItem("marker","kept"); document.cookie.includes("dummy") && "saved-"+localStorage.getItem("marker")',
+        '"saved-kept"',
+      );
+      await visit('document.cookie+"/"+localStorage.getItem("marker")', '"sample=session/kept"');
+    } finally {
+      expect((await api("DELETE", `/profiles/${profile}`)).status).toBe(200);
+    }
+  });
+
   it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async ({
     expect,
   }) => {
@@ -940,34 +1068,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const agentId = started.json["id"];
     expect((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
 
-    const connect = () => {
-      const socket = openAuthenticatedWebSocket(
-        `${workerUrl.replace(/^http/, "ws")}/agents/${agentId}/terminal?cols=100&rows=30`,
-        apiToken,
-      );
-      socket.binaryType = "arraybuffer";
-      let seen = "";
-      let closed: number | undefined;
-      socket.addEventListener("message", (event) => {
-        seen +=
-          typeof event.data === "string"
-            ? event.data
-            : // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
-              new TextDecoder().decode(event.data as ArrayBuffer);
-      });
-      socket.addEventListener("close", (event) => {
-        closed = event.code;
-      });
-      return {
-        type: (text: string) => socket.send(new TextEncoder().encode(text)),
-        see: (text: string) =>
-          expect.poll(() => seen, { timeout: 120_000, interval: 200 }).toContain(text),
-        close: () => socket.close(),
-        closed: () => expect.poll(() => closed, { timeout: 60_000 }),
-      };
-    };
-
-    const first = connect();
+    const first = terminal(agentId, expect);
     await first.see('{"type":"live"}');
     first.type("stty size; tty; X=kept$((40+2)); echo typed > /workspace/typed.txt; pwd\r");
     await first.see("30 100");
@@ -978,7 +1079,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     await new Promise<void>((resolve) => {
       setTimeout(resolve, 150_000);
     });
-    const second = connect();
+    const second = terminal(agentId, expect);
     await second.see("30 100");
     await second.see('{"type":"live"}');
     second.type("echo again-$X; exit 3\r");

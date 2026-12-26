@@ -136,6 +136,42 @@ cloud-agents start --allow-domain github.com --allow-domain api.github.com --wai
 cloud-agents egress                               # inspect allowed/blocked sandbox egress
 ```
 
+### A sandbox browsing from home
+
+`--share-network` is an opt-in on the existing paired runner. Unlike `--target runner:mac`, this keeps commands and Chrome in Linux. Only share a computer you trust. The runner can see ordinary routed HTTP requests, including cookies. For Desktop Chrome HTTPS it sees the destination and encrypted bytes, not the page or cookies.
+
+```sh
+cloud-agents runner start mac --share-network
+cloud-agents start --network on "Look up train times"
+cloud-agents network <agent>          # current setting and available sharing runners
+cloud-agents network <agent> mac      # require this runner; fail if unavailable
+cloud-agents network <agent> off
+```
+
+Routing starts off. `on` uses an available sharing runner, otherwise the cloud. `GET /agents/:id/network` reads it; `PUT` takes `{"route":"on"}` with `on`, `off` or a runner ID. The agent can change it with `network_route`, so this is not an owner-enforced firewall. The sandbox allowlist still applies. The runner checks DNS and connects only to a checked public IP.
+
+Desktop Chrome speaks HTTPS directly to sites through a CONNECT tunnel. Restart an old runner with the updated CLI and `--share-network` (look for `network,connect` in `cloud-agents runners`) and start a fresh sandbox. Only CONNECTs through a sharing runner are restricted to ports 80 and 443. With routing off or `on` without a tunnel-capable runner, Chrome uses the ordinary sandbox ports. A required runner that is unavailable returns 503. Changing routes closes existing browser connections; reapplying a settled setting leaves them open. `cloud-agents egress <agent>` reports CONNECT hosts, ports and total encrypted bytes when connections close. A CONNECT 200 means the socket opened, not that the site returned 200. The allowlist checks the CONNECT destination, not paths or other requests inside the encrypted connection.
+
+Plain HTTP and tools such as curl and git keep the request-by-request relay. It streams both ways and sends redirects back for a fresh check. Outside the tunnel, WebSocket upgrades and requests with platform-injected credentials go directly in best-effort mode and fail in required mode. This isn't a VPN for other protocols or sandbox loopback. See the [manual check and trial results](docs/overnight/homenet/README.md).
+
+### Saved Chrome sign-ins
+
+```sh
+cloud-agents profiles create Travel
+cloud-agents profiles
+cloud-agents start --profile Travel "Open the site and let me sign in on Desktop"
+cloud-agents stop-sandbox <agent>    # close Chrome and save before another sandbox uses it
+cloud-agents profile <agent> Travel  # choose for an existing stopped sandbox
+cloud-agents profile <agent> --none
+cloud-agents profiles delete Travel
+```
+
+Only the owner chooses a profile. **Anything running in that sandbox can use those accounts.** Names use 3–32 letters, digits or hyphens and match without regard to case. Profiles save cookies (excluding Cloudflare Access sign-in), saved logins, local storage and IndexedDB, not open tabs. Control encrypts them with AES-GCM before writing to R2, separately from workspace backups. Each save authenticates the owner and profile ID. The sandbox receives only the selected profile, never the encryption key. With a profile selected the sandbox uses the workspace archive instead of a whole-machine snapshot, so installations outside the workspace don't survive a restart.
+
+Sandbox HTTP(S) and browser CONNECT requests to this deployment's page (`CLOUD_AGENTS_DOMAIN`) and Access team domain are denied, even on a sharing runner. The sandbox must not sign in to the service that controls it. The profile packer also removes Access cookies from Chrome's cookie store.
+
+A sandbox loads the profile on startup, before Chrome can open. Saves run every two minutes while active, at `checkpoint-sandbox` and on explicit stop. Chrome can buffer writes and abrupt termination may lose recent changes. No live synchronization: last save wins. Deleting a profile erases its saved data and prevents further saves, but cannot revoke sessions already loaded in running sandboxes. Stop those first. The token API exposes `GET`/`POST /profiles` (`{"name":"Travel"}`), `DELETE /profiles/Travel`, `GET`/`PUT /agents/:id/profile` (`{"profile":"Travel"}` or `{"profile":null}` for no profile), and `profile` and `network` on `POST /agents`.
+
 ## Scheduled jobs
 
 A job runs a command on a schedule in a container of its own (`src/job.ts`, image in `container-jobs/`). No agent is involved, though a script may call a model through Pi, which the image has. Use one for work that is a script, and an agent for work that needs judgement.
@@ -265,6 +301,12 @@ Each image is named after everything that goes into it (`scripts/images.mjs`). A
 ```sh
 npm run deploy                                  # scripts/deploy.sh
 printf '%s' "$TOKEN" | npx wrangler secret put API_TOKEN --name cloud-agents
+```
+
+To enable saved Chrome profiles, set a unique secret **once** for the live Worker. Without it profiles are disabled. Replacing or losing the key makes saved profiles unreadable. Never give it to a test copy; `scripts/test-copy.sh` generates a separate key for each copy.
+
+```sh
+openssl rand -hex 32 | npx wrangler secret put PROFILE_KEY --name cloud-agents
 ```
 
 To get an email when an agent runs out of memory, or when the Worker itself answers with an error or crashes, run `scripts/alerts.sh <email>...` once. It creates or updates two Cloudflare monitors on the Worker's logs, using `cf`'s sign-in. They repeat hourly while the trouble lasts, and need neither the Worker nor an agent to be working.
