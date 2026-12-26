@@ -152,3 +152,23 @@ describe("what stays on a device", () => {
     expect(markOf("tmustier/cloud-agents")).not.toBe(markOf("tmustier/cloud-agent"));
   });
 });
+
+it("gives voice-only drafts a task and preserves an accompanying instruction", () => {
+  const file = { id: "clip", name: "voice.wav", contentType: "audio/wav", size: 100 };
+  const chip = { kind: "file" as const, id: "recording", label: file.name, file, voice: true };
+  drafts.storeDraft("spoken", [chip, "context"]);
+  const restored = drafts.storedDraft("spoken");
+  expect(drafts.needsAudioModel(restored, "anthropic/claude-opus-5-5")).toBe(true);
+  expect(drafts.needsAudioModel(restored, undefined)).toBe(true);
+  expect(drafts.needsAudioModel(restored, "openai-codex/gpt-6.3-astra")).toBe(false);
+  expect(drafts.needsAudioModel([{ ...chip, voice: false }], "other")).toBe(false);
+  expect(drafts.toSend([chip, " "])).toEqual({
+    text: "Listen to the attached voice message.",
+    files: [file.id],
+  });
+  expect(drafts.toSend(["Summarise this", chip])).toEqual({
+    text: "Summarise this",
+    files: [file.id],
+  });
+  expect(drafts.toSend([{ ...chip, voice: false }])).toEqual({ text: file.name, files: [file.id] });
+});

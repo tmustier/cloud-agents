@@ -139,6 +139,19 @@ export const imageUrl = (agent: string, entry: number, index: number) =>
   `/api/agents/${agent}/entries/${entry}/images/${index}`;
 
 export const api = {
+  transcribe: async (file: File, signal: AbortSignal): Promise<string> => {
+    const result = await call("/voice/transcribe", { method: "POST", body: file, signal });
+    return result.text();
+  },
+  voiceAnswer: async (sdp: string, signal: AbortSignal): Promise<string> => {
+    const response = await call("/voice/call", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sdp }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(PROVIDER_TIMEOUT_MS)]),
+    });
+    return response.text();
+  },
   startDesktop: async (id: string): Promise<void> => {
     await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
   },

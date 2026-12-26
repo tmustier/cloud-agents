@@ -13,6 +13,8 @@ import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
+import { wav } from "../web/record.ts";
+import { chatGptSignIn } from "./chatgpt.ts";
 import { openInChrome } from "./chrome.ts";
 import { offlineServers } from "./offline-servers.ts";
 
@@ -917,5 +919,24 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
     });
+  });
+
+  it("delivers a voice message from the file store as native audio on Astra", async () => {
+    await worker.api(
+      "PUT",
+      "/credentials/openai-codex",
+      await chatGptSignIn().read("openai-codex"),
+    );
+    const upload = await fetch(`${worker.url}/files?name=voice.wav`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}` },
+      body: wav(new Float32Array(24_000)),
+    });
+    const file: unknown = await upload.json();
+    if (!isJsonObject(file) || typeof file["id"] !== "string") {
+      throw new Error("Upload failed");
+    }
+    const id = await start("Listen", { model: "openai-codex/gpt-6.3-astra", files: [file["id"]] });
+    await says(id, "assistant", "Native audio: 48044 bytes");
   });
 });

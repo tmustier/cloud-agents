@@ -35,6 +35,14 @@ node cli/cloud-agents.ts --help        # every command
 
 The examples below call it `cloud-agents`. The default model is in `DEFAULT_MODEL` in `src/models.ts`; `--model provider/model` picks another.
 
+### Voice
+
+On the page, tap the microphone, speak and tap **Finish**. With **GPT-6.3 Astra** on OpenAI Codex, the recording becomes a WAV attachment. Send it alone or with text. Astra receives the sound itself and can use `read_audio` to listen to files on its machine. The usual 25 MB upload limit allows about eight and a half minutes.
+
+With other models, Whisper on Cloudflare Workers AI transcribes the recording into the message box. You can edit it before sending. The agent gets only the text. Dictation needs the live Workers AI binding (not included on test copies or offline). Use the speaker under an answer to hear it read by your browser, if your device has a speech voice.
+
+In a chat, the phone starts a two-way call with **Codex Live** using your OpenAI Codex sign-in. This is a separate voice model, not the chat model. It can answer directly or immediately send tasks, including your words since the last handoff, to the agent. The agent’s reply can go back to Codex Live while you’re connected. **Hang up** ends the call, not work already sent. Calls use WebRTC and need microphone permission and access to Codex Live on your plan.
+
 ### Credentials
 
 Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Settings, or with `cloud-agents login anthropic` / `login openai-codex`. Store API keys and the GitHub token there too, or with `cloud-agents creds key <name>` and `creds github`.

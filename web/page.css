@@ -1530,6 +1530,22 @@ a.sub:active {
   margin: 0 0 8px;
 }
 
+.voice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 6px 8px;
+  font-size: 14px;
+}
+.voice > svg {
+  color: var(--semantic-color-text-negative);
+  flex: none;
+}
+.voice > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
 .field {
   --composer-padding: 4px;
   --composer-prompt-padding: 6px;
