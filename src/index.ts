@@ -788,7 +788,14 @@ async function answerApi(
       const agentRecord = reached.record;
       const action = parts[2];
       if (!mayCall(reached.access, request.method, action)) {
-        return json({ error: "only its owner can do this" }, 403);
+        return json(
+          {
+            error: mayCall("prompt", request.method, action)
+              ? "its owner shared this agent to read only"
+              : "only its owner can do this",
+          },
+          403,
+        );
       }
       const agent = exports.Agent.getByName(id);
       if (request.method === "POST" && action === "sharing") {

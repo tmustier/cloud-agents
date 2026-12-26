@@ -133,6 +133,7 @@ export class Members {
     this.#sql.exec("INSERT OR IGNORE INTO sharers (owner, since) VALUES (?, ?)", owner, Date.now());
   }
 
+  // agent-default (not a user rule): 2026-12-26 — what a disabled member shared is shown to nobody.
   /** The active users who may have shared agents, without `except`. */
   sharers(except: string): Array<string> {
     return this.#sql

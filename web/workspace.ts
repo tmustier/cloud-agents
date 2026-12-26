@@ -41,6 +41,7 @@ export function nameIn(workspace: Workspace | undefined, owner: string | undefin
   );
 }
 
+// agent-default (not a user rule): 2026-12-26 — sharing is not offered to someone alone in the workspace.
 /** Whether there is anyone to share an agent with. */
 export function hasOthers(workspace: Workspace | undefined): boolean {
   return (workspace?.members.filter((member) => !member.disabled).length ?? 0) > 1;

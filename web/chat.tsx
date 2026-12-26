@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { canArchive } from "../clients/pi-roam/agent-tree.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { rowsOf, withoutEnvelope, withTurns } from "../clients/pi-roam/chat-model.ts";
+import { rowsOf, withoutEnvelope, withTurns, writtenBy } from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
@@ -186,7 +186,13 @@ export function Chat({
   const stop = async () => {
     const waiting = live?.queued.map((message) => message.text) ?? [];
     await api.abort(id);
-    return waiting.filter((text) => withoutEnvelope(text) === text).join("\n\n");
+    const own = isMine
+      ? waiting.filter((text) => withoutEnvelope(text) === text)
+      : waiting.flatMap((text) => {
+          const written = writtenBy(me, text);
+          return written === text ? [] : [written];
+        });
+    return own.join("\n\n");
   };
 
   const usual = models?.default;
