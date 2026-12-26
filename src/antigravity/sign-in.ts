@@ -82,7 +82,8 @@ export function finishSignIn(ca: string, host: string): string {
 cd ${WAITING} 2>/dev/null || { echo "FAILED No sign-in was waiting for a code. Start again."; exit 0; }
 said() { grep -v '^$' out | tail -n 1 | cut -c1-200; }
 [ ! -e exit ] || { echo "FAILED $(said)"; exit 0; }
-printf '%s\\n' "$AGY_CODE" >in
+pgrep -x agy >/dev/null || { echo "FAILED The Antigravity CLI no longer waits for a code. Start again."; exit 0; }
+timeout 5 sh -c 'printf "%s\\n" "$AGY_CODE" >in' || { echo "FAILED The Antigravity CLI took no code."; exit 0; }
 for _ in $(seq 300); do [ -e exit ] && break; sleep 0.2; done
 [ -e exit ] || { echo "FAILED The Antigravity CLI did not answer within a minute."; exit 0; }
 [ "$(cat exit)" = 0 ] || { echo "FAILED $(said)"; exit 0; }
@@ -96,7 +97,7 @@ ${AGY} login --status >/dev/null 2>&1 || {
 base64 -w 0 ${WAITING}/kept.tgz | curl -fsS --retry 2 --cacert ${ca} -X PUT --data-binary @- https://${host}${SIGN_IN_PATH} >/dev/null \\
   || { echo "FAILED The sign-in could not be stored."; rm -rf ${WAITING} .gemini; exit 0; }
 echo OK
-${AGY} models 2>/dev/null | head -n 60
+timeout 20 ${AGY} models 2>/dev/null | head -n 60
 rm -rf ${WAITING} .gemini`;
 }
 
@@ -138,41 +139,37 @@ function lastLine(text: string): string | undefined {
   return text.trim().split("\n").at(-1)?.slice(0, 200) || undefined;
 }
 
-export type SignInMachine = {
-  /** Runs bash on the machine and gives what it printed. */
-  run(script: string, env: Record<string, string>): Promise<string>;
-  stop(): Promise<void>;
-};
+/** Bash that leaves nothing of a sign-in on the machine, which then stops by itself when nobody uses it. */
+export const END_SIGN_IN = `pkill -x agy; rm -rf ${WAITING} /root/.gemini`;
+
+/** Runs bash on the machine of a sign-in and gives what it printed. */
+export type RunOnMachine = (script: string, env: Record<string, string>) => Promise<string>;
 
 /**
  * Signs in to Antigravity with the CLI's own flow: the person opens Google's link and gives the code it ends with.
  * The CLI exchanges it and its files reach `Control` from the machine itself. Resolves with the plan's models.
  */
 export async function signInToAntigravity(
-  machine: SignInMachine,
+  run: RunOnMachine,
   interaction: AuthInteraction,
   finish: string,
 ): Promise<string | undefined> {
-  try {
-    interaction.notify({ type: "progress", message: "Starting the Antigravity CLI…" });
-    const link = linkIn(await machine.run(START_SIGN_IN, {}));
-    if ("error" in link) {
-      throw new Error(link.error);
-    }
-    interaction.notify({ type: "auth_url", url: link.url });
-    const code = await interaction.prompt({
-      type: "text",
-      message:
-        "Sign in there, then paste the code Google shows. The Antigravity CLI waits five minutes for it.",
-      placeholder: "4/0A…",
-    });
-    const said = await machine.run(finish, { AGY_CODE: code.trim() });
-    const failure = failureIn(said);
-    if (failure !== undefined || !/^OK$/m.test(said)) {
-      throw new Error(failure ?? lastLine(said) ?? "The Antigravity CLI did not sign in.");
-    }
-    return modelsIn(said);
-  } finally {
-    await machine.stop().catch(() => {});
+  interaction.notify({ type: "progress", message: "Starting the Antigravity CLI…" });
+  const link = linkIn(await run(START_SIGN_IN, {}));
+  if ("error" in link) {
+    throw new Error(link.error);
   }
+  interaction.notify({ type: "auth_url", url: link.url });
+  const code = await interaction.prompt({
+    type: "text",
+    message:
+      "Sign in there, then paste the code Google shows. The Antigravity CLI waits five minutes for it.",
+    placeholder: "4/0A…",
+  });
+  const said = await run(finish, { AGY_CODE: code.trim() });
+  const failure = failureIn(said);
+  if (failure !== undefined || !/^OK$/m.test(said)) {
+    throw new Error(failure ?? lastLine(said) ?? "The Antigravity CLI did not sign in.");
+  }
+  return modelsIn(said);
 }

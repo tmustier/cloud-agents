@@ -17,16 +17,10 @@ function signIn(says: { start: string; finish: string }, code: string | Error = 
   const ran: Array<{ script: string; env: Record<string, string> }> = [];
   const told: Array<AuthEvent> = [];
   const asked: Array<AuthPrompt> = [];
-  let stops = 0;
   const done = signInToAntigravity(
-    {
-      run: async (script, env) => {
-        ran.push({ script, env });
-        return script === "finish" ? says.finish : says.start;
-      },
-      stop: async () => {
-        stops++;
-      },
+    async (script, env) => {
+      ran.push({ script, env });
+      return script === "finish" ? says.finish : says.start;
     },
     {
       notify: (event) => void told.push(event),
@@ -40,7 +34,7 @@ function signIn(says: { start: string; finish: string }, code: string | Error = 
     },
     "finish",
   );
-  return { done, ran, told, asked, stops: () => stops };
+  return { done, ran, told, asked };
 }
 
 describe("signing in to Antigravity", () => {
@@ -54,7 +48,7 @@ describe("signing in to Antigravity", () => {
   });
 
   it("shows Google's link, gives the CLI the code and ends with the plan's models", async () => {
-    const { done, ran, told, asked, stops } = signIn({
+    const { done, ran, told, asked } = signIn({
       start: ASKS,
       finish: "OK\nGemini Neon (High)\nGemini Helium\n",
     });
@@ -62,17 +56,15 @@ describe("signing in to Antigravity", () => {
     expect(told.at(-1)).toEqual({ type: "auth_url", url: LINK });
     expect(asked).toHaveLength(1);
     expect(ran[1]).toEqual({ script: "finish", env: { AGY_CODE: "4/0Acode" } });
-    expect(stops()).toBe(1);
   });
 
   it("says why when the CLI gives no link, and asks for no code", async () => {
-    const { done, asked, stops } = signIn({
+    const { done, asked } = signIn({
       start: "FAILED The Antigravity CLI could not be installed: curl: (6) no host",
       finish: "",
     });
     await expect(done).rejects.toThrow("could not be installed");
     expect(asked).toEqual([]);
-    expect(stops()).toBe(1);
   });
 
   it("says what Google or the CLI said about a code, in words a person can act on", async () => {
@@ -92,14 +84,10 @@ describe("signing in to Antigravity", () => {
     await expect(silent.done).rejects.toThrow("did not sign in");
   });
 
-  it("stops the machine when the person gives up", async () => {
-    const { done, ran, stops } = signIn(
-      { start: ASKS, finish: "OK" },
-      new Error("Login cancelled"),
-    );
+  it("gives the CLI nothing when the person gives up", async () => {
+    const { done, ran } = signIn({ start: ASKS, finish: "OK" }, new Error("Login cancelled"));
     await expect(done).rejects.toThrow("Login cancelled");
     expect(ran).toHaveLength(1);
-    expect(stops()).toBe(1);
   });
 
   it("reads a step's output", () => {
