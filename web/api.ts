@@ -11,7 +11,7 @@ import type {
   RepositoryOption,
 } from "../src/protocol.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
-import type { Sharing } from "../src/sharing.ts";
+import type { ProjectSharing, Sharing } from "../src/sharing.ts";
 import type { ClaudeLimits } from "../src/claude-limits.ts";
 import type { Found } from "../src/said.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
@@ -109,6 +109,8 @@ export type Member = {
 export type Workspace = {
   me: { owner: string; role: "admin" | "member" };
   sharing: Sharing;
+  /** The repositories whose agents the reader shares in a way of their own. */
+  projects: Array<ProjectSharing>;
   members: Array<Member>;
 };
 
@@ -213,6 +215,9 @@ export const api = {
   workspace: () => read<Workspace>("/workspace"),
   setDefaultSharing: (sharing: Sharing) =>
     write<Workspace>("/workspace", { sharing }, TIMEOUT_MS, "PUT"),
+  /** Shares your agents of a repository, those there and those to come; null follows the workspace again. */
+  shareProject: (repo: string, sharing: Sharing | null) =>
+    change(`/workspace/project?repo=${encodeURIComponent(repo)}`, { sharing }, "PUT"),
   /** Shares an agent, and those it started, with the workspace. */
   share: (id: string, sharing: Sharing) => change(`/agents/${id}/sharing`, { sharing }),
   /** Adds a member, or changes the one with this id and lets them in again. What is left out stays. */

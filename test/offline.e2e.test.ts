@@ -20,6 +20,11 @@ const WAIT = { timeout: 30_000, interval: 200 };
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
 const BOX = "document.querySelector('[role=textbox]')";
+/** A picture of one pixel. */
+const DOT = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+  "base64",
+);
 
 function mail(to: string): string {
   return `/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"${to}","body":"Hello"}`;
@@ -417,31 +422,59 @@ describe("the Worker and its page, without containers and with a stand-in model"
     } finally {
       await admin("PUT", "/workspace", { sharing: "private" });
     }
+
+    const project = "/workspace/project?repo=ada%2Ftrip";
+    expect((await admin("PUT", project, { sharing: "view" })).json).toEqual({
+      repo: "ada/trip",
+      sharing: "view",
+      agents: [],
+    });
+    expect((await admin("GET", "/workspace")).json).toMatchObject({
+      projects: [{ repo: "ada/trip", sharing: "view" }],
+    });
+    expect((await bob("GET", "/workspace")).json).toMatchObject({ projects: [] });
+    await expect(admin("PUT", project, { sharing: "all" })).rejects.toThrow("answered 400");
+    await expect(admin("PUT", "/workspace/project?repo=trip", { sharing: "view" })).rejects.toThrow(
+      "answered 400",
+    );
+    await admin("PUT", project, { sharing: null });
+    expect((await admin("GET", "/workspace")).json).toMatchObject({ projects: [] });
+
     await admin("DELETE", "/users/bob");
     expect((await bob("GET", "/workspace")).status).toBe(401);
   });
 
-  it("works on this machine through a runner", async () => {
+  /** Pairs this machine as the runner `name`, working in a folder of its own, for as long as `steps` take. */
+  const onRunner = async (name: string, steps: (cwd: string) => Promise<void>) => {
     const cwd = mkdtempSync(join(folder, "runner-"));
-    writeFileSync(join(cwd, "seed.txt"), "from the runner\n");
-    const { json } = await worker.api("POST", "/runners", { id: "here", defaultCwd: cwd });
+    const { json } = await worker.api("POST", "/runners", { id: name, defaultCwd: cwd });
     const token = isJsonObject(json) ? String(json["token"]) : "";
     const runner = spawn(
       process.execPath,
-      ["cli/cloud-agents.ts", "runner", "start", "here", "--token", token, "--cwd", cwd],
+      ["cli/cloud-agents.ts", "runner", "start", name, "--token", token, "--cwd", cwd],
       { cwd: ROOT, env: { ...process.env, CLOUD_AGENTS_URL: worker.url }, stdio: "inherit" },
     );
     try {
-      await vi.waitUntil(async () => (await rows("/runners"))[0]?.["online"] === true, WAIT);
+      await vi.waitUntil(
+        async () => (await rows("/runners")).find((row) => row["id"] === name)?.["online"] === true,
+        WAIT,
+      );
+      await steps(cwd);
+    } finally {
+      runner.kill();
+    }
+  };
+
+  it("works on this machine through a runner", async () => {
+    await onRunner("here", async (cwd) => {
+      writeFileSync(join(cwd, "seed.txt"), "from the runner\n");
       const task =
         '/read {"path":"seed.txt"}\n/bash {"command":"tr a-z A-Z < seed.txt | tee out.txt"}';
       const id = await start(task, { target: "runner:here", cwd });
       await says(id, "tool result", "from the runner");
       await says(id, "assistant", "It returned: FROM THE RUNNER");
       expect(readFileSync(join(cwd, "out.txt"), "utf8")).toBe("FROM THE RUNNER\n");
-    } finally {
-      runner.kill();
-    }
+    });
   });
 
   it("signs in, stores a key and sets a secret on the page", async () => {
@@ -515,8 +548,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
   });
 
-  const openPage = async () => {
-    const page = await openInChrome(`${worker.url}/`, { width: 1280, height: 800 });
+  const openPage = async (path = "/") => {
+    const page = await openInChrome(`${worker.url}${path}`, { width: 1280, height: 800 });
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
     const press = (selector: string) => {
@@ -564,6 +597,51 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await shows("You said: And once more");
         writeFileSync(join(PICTURES, "page-phone.png"), await page.picture());
       }
+    });
+  });
+
+  it("shows a change before and after on the page, and sends a part of a file that is asked for", async () => {
+    await onRunner("shows", async (cwd) => {
+      writeFileSync(join(cwd, "before.png"), DOT);
+      writeFileSync(join(cwd, "after.png"), DOT);
+      const what = "The dot, as large as life";
+      const id = await start(
+        `/show_change ${JSON.stringify({ what, before: "before.png", after: "after.png" })}`,
+        { target: "runner:shows", cwd },
+      );
+      await says(id, "assistant", `It returned: Showing before and after: ${what}`);
+      const transcript = await rows(`/agents/${id}/transcript`);
+      const [, before = ""] = /Before: .*fileId=([\w-]+)/.exec(JSON.stringify(transcript)) ?? [];
+      const part = await fetch(`${worker.url}/files/${before}`, {
+        headers: { authorization: `Bearer ${worker.token}`, range: "bytes=1-3" },
+      });
+      expect([part.status, part.headers.get("content-range"), await part.text()]).toEqual([
+        206,
+        `bytes 1-3/${DOT.byteLength}`,
+        "PNG",
+      ]);
+
+      const { page, until, press, during } = await openPage(`/a/${id}`);
+      await during(async () => {
+        await until(
+          `(() => {
+            const change = document.querySelector(".change");
+            const pictures = [...(change?.querySelectorAll("img") ?? [])];
+            return (
+              change?.querySelector("figcaption")?.textContent === ${JSON.stringify(what)} &&
+              change.innerText.includes("Before") &&
+              change.innerText.includes("After") &&
+              pictures.length === 2 &&
+              pictures.every((picture) => picture.naturalWidth === 1)
+            );
+          })()`,
+        );
+        await press(".change .side:last-child button");
+        await until(
+          `document.querySelector("[role=dialog]")?.innerText.includes("After") === true`,
+        );
+        expect((await page.run("document.querySelectorAll('.made .change').length")).value).toBe(1);
+      });
     });
   });
 

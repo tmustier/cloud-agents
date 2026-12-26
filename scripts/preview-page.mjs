@@ -160,6 +160,7 @@ const agents = [
 const workspace = {
   me: { owner: "ada", role: process.env.PREVIEW_ROLE === "member" ? "member" : "admin" },
   sharing: "private",
+  projects: [{ repo: SITE, sharing: "view" }],
   members: [
     { owner: "ada", displayName: "Ada Lovelace", role: "admin", email: "ada@example.com" },
     { owner: "grace", displayName: "Grace Hopper", role: "member", email: "grace@example.com" },
@@ -168,7 +169,15 @@ const workspace = {
   ].map((member) => ({ ...member, disabled: member.owner === "old-laptop" })),
 };
 
-function workspaceAnswer(method, kind, id, body) {
+function workspaceAnswer(method, kind, id, body, query) {
+  if (kind === "workspace" && id === "project") {
+    const repo = query.get("repo");
+    workspace.projects = workspace.projects.filter((project) => project.repo !== repo);
+    if (body.sharing !== null) {
+      workspace.projects.push({ repo, sharing: body.sharing });
+    }
+    return { repo, sharing: body.sharing, agents: [] };
+  }
   if (kind === "workspace") {
     Object.assign(workspace, method === "PUT" && { sharing: body.sharing });
     return workspace;
@@ -761,7 +770,7 @@ function answer(method, path, body, query) {
   if (kind === "repositories") {
     return [APP, SITE].map((repo) => ({ repo, private: false }));
   }
-  const ofWorkspace = workspaceAnswer(method, kind, id, body);
+  const ofWorkspace = workspaceAnswer(method, kind, id, body, query);
   if (ofWorkspace !== undefined) {
     return ofWorkspace;
   }
