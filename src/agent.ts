@@ -2635,8 +2635,11 @@ export class Agent extends DurableObject<Env> {
     return (await this.harness.messages()).flatMap(render);
   }
 
-  /** The sessions database's rows for a page of this agent's transcript after entry `after`. */
+  /** The sessions database's rows for a page of this agent's transcript after entry `after`; none for one never set up. */
   async sessionRows(after: number): Promise<SessionPage> {
+    if ((await this.ctx.storage.get<AgentRecord>("record")) === undefined) {
+      return { messages: [], toolCalls: [], through: after };
+    }
     const { items } = await this.harness.session().entries(
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in timelinePage.
       { minEntryId: (after + 1) as EntryId, order: "ascending" },
