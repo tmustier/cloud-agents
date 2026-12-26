@@ -242,6 +242,7 @@ export class Control extends DurableObject<Env> {
 				owner TEXT NOT NULL, agent_id TEXT NOT NULL, ts INTEGER NOT NULL,
 				method TEXT NOT NULL, scheme TEXT NOT NULL, host TEXT NOT NULL, path TEXT NOT NULL,
 				status INTEGER NOT NULL, allowed INTEGER NOT NULL, credential TEXT, duration_ms INTEGER NOT NULL)`);
+      ensureColumn(this.ctx.storage.sql, "egress_logs", "bytes", "INTEGER");
       this.ctx.storage.sql.exec(
         "CREATE INDEX IF NOT EXISTS idx_egress_owner_agent_ts ON egress_logs (owner, agent_id, ts DESC)",
       );
@@ -1212,8 +1213,8 @@ export class Control extends DurableObject<Env> {
   recordEgress(entry: EgressLogEntry): void {
     this.ctx.storage.sql.exec(
       `INSERT INTO egress_logs (
-				owner, agent_id, ts, method, scheme, host, path, status, allowed, credential, duration_ms
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				owner, agent_id, ts, method, scheme, host, path, status, allowed, credential, duration_ms, bytes
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       entry.owner,
       entry.agentId,
       entry.ts,
@@ -1225,6 +1226,7 @@ export class Control extends DurableObject<Env> {
       entry.allowed ? 1 : 0,
       entry.credential ?? null,
       entry.durationMs,
+      entry.bytes ?? null,
     );
     this.ctx.storage.sql.exec(
       `DELETE FROM egress_logs WHERE owner = ? AND id NOT IN (
@@ -1492,13 +1494,24 @@ export class Control extends DurableObject<Env> {
     });
   }
 
-  network(agentId: string, set?: NetworkRoute) {
+  async network(agentId: string, set?: NetworkRoute) {
     const key = `network:${agentId}`;
-    if (set !== undefined) {
-      this.ctx.storage.kv.put(key, set);
-    }
     // agent-default (not a user rule): 2026-12-26 — routes are opt-in per sandbox, as in Amp.
-    const route = set ?? this.ctx.storage.kv.get<NetworkRoute>(key) ?? "off";
+    const previous = this.ctx.storage.kv.get<NetworkRoute>(key) ?? "off";
+    if (set !== undefined && set !== previous) {
+      this.ctx.storage.kv.put(key, set);
+      if (previous !== "off") {
+        const owner = this.#owner();
+        await Promise.all(
+          this.listRunners(owner)
+            .filter((runner) => runner.online && runner.capabilities?.includes("connect"))
+            .map((runner) =>
+              exports.Runner.getByName(runnerDoName(owner, runner.id)).closeTunnels(agentId),
+            ),
+        );
+      }
+    }
+    const route = set ?? previous;
     const runners =
       route === "off"
         ? []
@@ -1632,6 +1645,7 @@ type EgressSqlRow = {
   allowed: number;
   credential: string | null;
   duration_ms: number;
+  bytes: number | null;
 };
 
 type RunnerSqlRow = {
@@ -1744,6 +1758,9 @@ function toEgressLogEntry(row: EgressSqlRow): EgressLogEntry {
     allowed: row.allowed === 1,
     durationMs: row.duration_ms,
   };
+  if (row.bytes !== null) {
+    entry.bytes = row.bytes;
+  }
   if (row.credential !== null) {
     entry.credential = row.credential;
   }

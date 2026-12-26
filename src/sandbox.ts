@@ -456,6 +456,12 @@ export class Sandbox {
     return token.trim();
   }
 
+  async resetBrowserConnections(): Promise<void> {
+    if (this.running) {
+      await this.#read("pkill -USR2 -fx 'node /usr/local/sbin/browser-proxy.ts' || test $? = 1");
+    }
+  }
+
   /** Opens one of the desktop gateway's WebSockets. */
   async openDesktop(channel: DesktopChannel): Promise<Response> {
     const token = await this.startDesktop();

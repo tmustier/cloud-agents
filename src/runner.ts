@@ -1,3 +1,4 @@
+import { connectEntry } from "./egress-policy";
 import { RunnerNetwork } from "./runner-network";
 import { DurableObject, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
@@ -17,6 +18,7 @@ type DaemonAttachment = {
   runnerId: string;
   connectedAt: number;
   network?: boolean;
+  connect?: boolean;
 };
 
 type AgentAttachment = {
@@ -44,17 +46,23 @@ type RunnerMeta = {
 export class Runner extends DurableObject<Env> {
   readonly #network = new RunnerNetwork();
 
-  #sharing(): WebSocket | undefined {
+  #sharing(tunnel = false): WebSocket | undefined {
     const daemon = this.#activeDaemon(this.#meta().epoch);
     if (daemon?.readyState !== WebSocket.OPEN) {
       return undefined;
     }
     const info = readAttachment(daemon);
-    return info?.role === "daemon" && info.network ? daemon : undefined;
+    return info?.role === "daemon" && info.network && (!tunnel || info.connect)
+      ? daemon
+      : undefined;
   }
 
-  sharesNetwork(): boolean {
-    return this.#sharing() !== undefined;
+  closeTunnels(agentId: string): void {
+    this.#network.closeTunnels(agentId);
+  }
+
+  sharesNetwork(tunnel = false): boolean {
+    return this.#sharing(tunnel) !== undefined;
   }
 
   async route(request: Request): Promise<Response> {
@@ -110,6 +118,32 @@ export class Runner extends DurableObject<Env> {
     const url = new URL(request.url);
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return Response.json({ online: this.isOnline() });
+    }
+
+    if (url.pathname === "/browser") {
+      const ts = Date.now();
+      const { owner, runnerId } = this.#meta();
+      const agentId = request.headers.get("x-agent-id");
+      const host = request.headers.get("x-host");
+      const port = Number(request.headers.get("x-port"));
+      if (!agentId || !host || (port !== 80 && port !== 443)) {
+        return new Response(null, { status: 400 });
+      }
+      const control = exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
+      const { runners } = await control.network(agentId);
+      const daemon = this.#sharing(true);
+      if (!daemon || !runners.includes(runnerId)) {
+        return new Response(null, { status: 503 });
+      }
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      this.#network.tunnel(daemon, server, agentId, `${host}:${port}`, (status, bytes) => {
+        const entry = connectEntry(owner, agentId, host, port, ts, status, bytes);
+        this.ctx.waitUntil(
+          exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER)).recordEgress(entry),
+        );
+      });
+      return new Response(null, { status: 101, webSocket: client });
     }
 
     if (url.pathname === "/connect") {
@@ -208,7 +242,11 @@ export class Runner extends DurableObject<Env> {
           return;
         }
         if (ctrl.type === "hello") {
-          ws.serializeAttachment({ ...attachment, network: ctrl.capabilities.includes("network") });
+          ws.serializeAttachment({
+            ...attachment,
+            network: ctrl.capabilities.includes("network"),
+            connect: ctrl.capabilities.includes("connect"),
+          });
           await this.#reportPresence(attachment.owner, attachment.runnerId, {
             online: true,
             hostname: ctrl.hostname,
@@ -376,6 +414,7 @@ function readAttachment(ws: WebSocket): SocketAttachment | undefined {
         runnerId,
         connectedAt,
         network: value["network"] === true,
+        connect: value["connect"] === true,
       };
     }
   }

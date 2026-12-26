@@ -126,7 +126,7 @@ import type { TimelineEntry, TimelineEvent, TimelinePage } from "./timeline";
 import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
 import { formatAgentTarget, parseAgentTarget, networkRoute } from "./runner-protocol";
-import type { AgentTarget } from "./runner-protocol";
+import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
@@ -654,6 +654,12 @@ export class Agent extends DurableObject<Env> {
     return this.#runnerTarget !== undefined ? this.#runnerTarget.env() : this.sandbox.env();
   }
 
+  async setNetwork(route: NetworkRoute): Promise<{ route: NetworkRoute; runners: Array<string> }> {
+    const result = await this.#controlFor(await this.#owner()).network(this.#selfId(), route);
+    await this.sandbox.resetBrowserConnections();
+    return result;
+  }
+
   #agentTools(self: string): Array<ToolRegistration> {
     return [
       {
@@ -671,7 +677,10 @@ export class Agent extends DurableObject<Env> {
               output: [{ type: "text", text: "Use on, off or a runner id in a sandbox." }],
             };
           }
-          const result = await this.#controlFor(await this.#owner()).network(self, route);
+          const result =
+            route === undefined
+              ? await this.#controlFor(await this.#owner()).network(self)
+              : await this.setNetwork(route);
           return { output: [{ type: "text", text: JSON.stringify(result) }] };
         },
       },

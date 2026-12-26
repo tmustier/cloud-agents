@@ -37,6 +37,11 @@ if ! pgrep -x labwc >/dev/null; then
   started wlr-randr --output HEADLESS-1 --custom-mode 1280x800
 fi
 
+if ! pgrep -fx 'node /usr/local/sbin/browser-proxy.ts' >/dev/null; then
+  run proxy node /usr/local/sbin/browser-proxy.ts
+  started curl -sS -o /dev/null http://127.0.0.1:7421/
+fi
+
 if ! pgrep -x chrome >/dev/null; then
   # Chrome opens no debugging port on its default profile.
   profile=$HOME/.config/desktop-chrome
@@ -55,6 +60,7 @@ if ! pgrep -x chrome >/dev/null; then
   # proxy, so no QUIC.
   run chrome google-chrome-stable --no-sandbox --test-type --no-first-run --no-default-browser-check \
     --password-store=basic --hide-crash-restore-bubble --disable-dev-shm-usage --disable-quic \
+    --proxy-server=https=127.0.0.1:7421 \
     --ozone-platform=wayland --start-maximized --user-data-dir="$profile" --remote-debugging-port=9222 "$tabs"
 fi
 started curl -fsS http://127.0.0.1:9222/json/version

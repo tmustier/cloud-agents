@@ -644,7 +644,7 @@ async function answerApi(
         if (request.method === "PUT") {
           const route = networkRoute((await readJsonObject(request))?.["route"]);
           return route
-            ? json(await control.network(id, route))
+            ? json(await agent.setNetwork(route))
             : json({ error: "expected on, off or a runner id" }, 400);
         }
       }

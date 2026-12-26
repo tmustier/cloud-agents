@@ -1,7 +1,20 @@
 import type { NetworkMessage } from "./runner-protocol";
-import { NetworkStream } from "./network";
+import { encodeRunnerDataFrame } from "./runner-protocol";
+import { NetworkStream, FRAME_BYTES, WINDOW } from "./network";
+
+// agent-default (not a user rule): 2026-12-26 — give up if a runner stops answering before headers or CONNECT.
+const OPEN_MS = 120_000;
 
 export class RunnerNetwork {
+  readonly #tunnels = new Map<
+    string,
+    {
+      agentId: string;
+      control: (message: NetworkMessage) => void;
+      data: (bytes: Uint8Array) => void;
+      stop: (status?: number) => void;
+    }
+  >();
   readonly #requests = new Map<
     string,
     {
@@ -32,8 +45,7 @@ export class RunnerNetwork {
         stream.send({ type: "cancel", id });
       }
     };
-    // agent-default (not a user rule): 2026-12-26 — give up if a runner stops answering before headers.
-    const timer = setTimeout(stop, 120_000);
+    const timer = setTimeout(stop, OPEN_MS);
     const stream = new NetworkStream(ws, id, stop);
     this.#requests.set(id, {
       stream,
@@ -65,9 +77,97 @@ export class RunnerNetwork {
     return promise;
   }
 
+  tunnel(
+    daemon: WebSocket,
+    browser: WebSocket,
+    agentId: string,
+    authority: string,
+    log: (status: number, bytes: number) => void,
+  ): void {
+    const id = `net:${crypto.randomUUID()}`;
+    let bytes = 0;
+    let connected = false;
+    let upload = WINDOW;
+    let download = WINDOW;
+    const stop = (status = 502) => {
+      if (!this.#tunnels.delete(id)) {
+        return;
+      }
+      clearTimeout(timer);
+      log(connected ? 200 : status, bytes);
+      if (daemon.readyState === WebSocket.OPEN) {
+        daemon.send(JSON.stringify({ type: "cancel", id }));
+      }
+      if (browser.readyState === WebSocket.OPEN) {
+        if (!connected) {
+          browser.send(JSON.stringify({ status }));
+        }
+        browser.close(1000);
+      }
+    };
+    const timer = setTimeout(stop, OPEN_MS);
+    this.#tunnels.set(id, {
+      agentId,
+      stop,
+      control(message) {
+        if (message.type === "response" && message.status === 200 && !connected) {
+          clearTimeout(timer);
+          connected = true;
+          browser.send(JSON.stringify({ status: 200, window: WINDOW, frameBytes: FRAME_BYTES }));
+        } else if (message.type === "credit" && upload < WINDOW) {
+          upload++;
+          browser.send("credit");
+        } else {
+          stop(message.type === "denied" ? 403 : 502);
+        }
+      },
+      data(chunk) {
+        if (!connected || !download || !chunk.length || chunk.length > FRAME_BYTES) {
+          stop();
+          return;
+        }
+        bytes += chunk.length;
+        download--;
+        browser.send(chunk);
+      },
+    });
+    browser.binaryType = "arraybuffer";
+    browser.addEventListener("message", ({ data }: { data: string | ArrayBuffer }) => {
+      if (!connected || !this.#tunnels.has(id) || daemon.readyState !== WebSocket.OPEN) {
+        stop();
+      } else if (data === "credit" && download < WINDOW) {
+        download++;
+        daemon.send(JSON.stringify({ type: "credit", id }));
+      } else if (
+        typeof data !== "string" &&
+        upload &&
+        data.byteLength &&
+        data.byteLength <= FRAME_BYTES
+      ) {
+        upload--;
+        bytes += data.byteLength;
+        daemon.send(encodeRunnerDataFrame(id, new Uint8Array(data)));
+      } else {
+        stop();
+      }
+    });
+    browser.addEventListener("close", () => stop());
+    browser.addEventListener("error", () => stop());
+    daemon.send(JSON.stringify({ type: "connect", id, authority }));
+  }
+
+  closeTunnels(agentId?: string): void {
+    for (const tunnel of this.#tunnels.values()) {
+      if (agentId === undefined || agentId === tunnel.agentId) {
+        tunnel.stop();
+      }
+    }
+  }
+
   control(message: NetworkMessage): void {
     const request = this.#requests.get(message.id);
     if (request === undefined) {
+      this.#tunnels.get(message.id)?.control(message);
       return;
     }
     if (message.type === "credit") {
@@ -91,6 +191,7 @@ export class RunnerNetwork {
   data(id: string, bytes: Uint8Array): void {
     const request = this.#requests.get(id);
     if (request === undefined) {
+      this.#tunnels.get(id)?.data(bytes);
       return;
     }
     if (request.respond) {
@@ -109,6 +210,7 @@ export class RunnerNetwork {
   }
 
   disconnect(): void {
+    this.closeTunnels();
     for (const request of this.#requests.values()) {
       request.stop();
     }

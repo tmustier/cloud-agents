@@ -15,7 +15,32 @@ export type EgressLogEntry = {
   allowed: boolean;
   credential?: string;
   durationMs: number;
+  bytes?: number;
 };
+
+export function connectEntry(
+  owner: string,
+  agentId: string,
+  host: string,
+  port: number,
+  ts: number,
+  status: number,
+  bytes: number,
+): EgressLogEntry {
+  return {
+    owner,
+    agentId,
+    ts,
+    method: "CONNECT",
+    scheme: "tcp",
+    host,
+    path: `:${port}`,
+    status,
+    allowed: status === 200,
+    durationMs: Date.now() - ts,
+    bytes,
+  };
+}
 
 /**
  * Whether a browser sent the request, for a page it shows. Browsers add `sec-fetch-site` to HTTPS requests and

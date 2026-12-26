@@ -105,7 +105,7 @@ const USAGE = `cloud-agents <command>
   jobs watch <file.json>        Watch the enabled jobs in a file without changing or starting them
   jobs unwatch <name>           Retire a watch, leaving the job alone
   jobs watches                  Show the last check and any outstanding alerts
-  egress [agentId] [--limit N]  Show sandbox outbound HTTP/HTTPS egress log
+  egress [agentId] [--limit N]  Show sandbox HTTP/HTTPS and CONNECT egress log
   ls [--all]                    List agents as a fleet tree (--all includes archived ones)
   status <id>                   Busy state, sandbox, failures and spend
   log <id>                      The transcript
@@ -702,9 +702,10 @@ async function main(argv: Array<string>): Promise<void> {
         const ts =
           typeof e["ts"] === "number" ? new Date(e["ts"]).toISOString().slice(11, 19) : "??:??:??";
         const verdict = e["allowed"] === true ? "ALLOW" : "BLOCK";
+        const bytes = typeof e["bytes"] === "number" ? ` ${String(e["bytes"])} bytes` : "";
         const cred = typeof e["credential"] === "string" ? ` [auth:${e["credential"]}]` : "";
         console.log(
-          `${ts}\t${verdict}\t${String(e["status"])}\t${String(e["method"])}\t${String(e["scheme"])}://${String(e["host"])}${String(e["path"])}${cred}\t(${String(e["durationMs"])}ms)\tagent:${String(e["agentId"]).slice(0, 8)}`,
+          `${ts}\t${verdict}\t${String(e["status"])}\t${String(e["method"])}\t${String(e["scheme"])}://${String(e["host"])}${String(e["path"])}${cred}${bytes}\t(${String(e["durationMs"])}ms)\tagent:${String(e["agentId"]).slice(0, 8)}`,
         );
       }
       return;

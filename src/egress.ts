@@ -2,6 +2,7 @@ import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
 import { connectorById } from "./connectors";
 import {
+  connectEntry,
   isDomainAllowed,
   isFromBrowser,
   matchDomainPattern,
@@ -9,7 +10,7 @@ import {
   wantsCloudflareLogin,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
-import { runnerDoName } from "./runner-protocol";
+import { connectDestination, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 
@@ -35,6 +36,17 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const target = this.ctx.props.target ?? "sandbox";
+    if (
+      target === "sandbox" &&
+      url.href === "http://192.0.2.1/browser-connect" &&
+      request.headers.get("upgrade")?.toLowerCase() === "websocket" &&
+      this.ctx.props.agentId
+    ) {
+      return this.#browserConnect(
+        request.headers.get("x-browser-connect") ?? "",
+        this.ctx.props.agentId,
+      );
+    }
     if (target === "sandbox" || target === "github") {
       return this.#handleSandbox(url, request);
     }
@@ -66,6 +78,53 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
     }
     return response;
+  }
+
+  async #browserConnect(authority: string, agentId: string): Promise<Response> {
+    const ts = Date.now();
+    const { owner, allowedDomains } = this.ctx.props;
+    const destination = connectDestination(authority);
+    if (!destination) {
+      return new Response(null, { status: 400 });
+    }
+    const { host, port } = destination;
+    const answer = (status: number | "direct") => {
+      if (status !== "direct") {
+        this.#logEgress(connectEntry(owner, agentId, host, port, ts, status, 0));
+      }
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      server.send(status === "direct" ? status : JSON.stringify({ status }));
+      server.close(1000);
+      return new Response(null, { status: 101, webSocket: client });
+    };
+    if (!isDomainAllowed(host, allowedDomains)) {
+      return answer(403);
+    }
+    const { route, runners } = await exports.Control.getByName(
+      controlNameForOwner(owner, this.env.OWNER),
+    ).network(agentId);
+    if (route === "off") {
+      return answer("direct");
+    }
+    if (port !== 80 && port !== 443) {
+      return answer(403);
+    }
+    for (const id of runners) {
+      const runner = exports.Runner.getByName(runnerDoName(owner, id));
+      if (await runner.sharesNetwork(true)) {
+        const response = await runner.fetch("https://runner.internal/browser", {
+          headers: {
+            upgrade: "websocket",
+            "x-agent-id": agentId,
+            "x-host": host,
+            "x-port": String(port),
+          },
+        });
+        return response.webSocket ? response : answer(503);
+      }
+    }
+    return answer(route === "on" ? "direct" : 503);
   }
 
   async #handleSandbox(url: URL, request: Request): Promise<Response> {

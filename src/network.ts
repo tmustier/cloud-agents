@@ -2,8 +2,8 @@ import { encodeRunnerDataFrame } from "./runner-protocol.ts";
 import type { NetworkMessage } from "./runner-protocol.ts";
 
 // agent-default (not a user rule): 2026-12-26 — flow control per HTTP body, not a download size limit.
-const WINDOW = 16;
-const FRAME_BYTES = 64 * 1024;
+export const WINDOW = 16;
+export const FRAME_BYTES = 64 * 1024;
 
 /** One duplex HTTP exchange. Empty frames finish a body; readers return credit as they drain it. */
 export class NetworkStream {

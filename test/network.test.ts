@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { isDomainAllowed, connectEntry } from "../src/egress-policy.ts";
 import { publicAddress, SharedNetwork } from "../cli/network.ts";
 import { NetworkStream } from "../src/network.ts";
 import { RunnerNetwork } from "../src/runner-network.ts";
@@ -33,6 +34,74 @@ describe("runner CONNECT", () => {
     ]) {
       expect(connectDestination(authority), authority).toBeUndefined();
     }
+  });
+  it("checks the CONNECT authority, not the relay address or a suffix lookalike", () => {
+    const allowed = ["example.com", "*.static.example.com"];
+    for (const [authority, expected] of [
+      ["example.com.:443", true],
+      ["img.static.example.com:443", true],
+      ["evil-example.com:443", false],
+      ["example.com.attacker.test:443", false],
+      ["127.1:443", false],
+    ] as const) {
+      const destination = connectDestination(authority);
+      expect(destination && isDomainAllowed(destination.host, allowed), authority).toBe(expected);
+    }
+    expect(connectEntry("owner", "agent", "example.com", 443, Date.now(), 200, 512)).toMatchObject({
+      method: "CONNECT",
+      host: "example.com",
+      path: ":443",
+      bytes: 512,
+      allowed: true,
+    });
+  });
+  it("relays opaque bytes, scopes route changes and records both directions on close", () => {
+    const relay = new RunnerNetwork();
+    let id = "";
+    const outbound: Array<Uint8Array> = [];
+    const inbound: Array<Uint8Array> = [];
+    const daemon = socket((data) => {
+      if (typeof data === "string") {
+        const message = parseRunnerControlMessage(data);
+        if (message?.type === "connect") {
+          id = message.id;
+        }
+      } else {
+        const frame = decodeRunnerDataFrame(data);
+        if (frame?.sessionId === id) {
+          outbound.push(frame.payload);
+        }
+      }
+    });
+    const browser = Object.assign(
+      new EventTarget(),
+      socket((data) => {
+        if (typeof data !== "string") {
+          inbound.push(data);
+        }
+      }),
+      {
+        close() {
+          browser.dispatchEvent(new Event("close"));
+        },
+      },
+    );
+    const entries: Array<[number, number]> = [];
+    relay.tunnel(daemon, browser, "mine", "example.com:443", (status, bytes) =>
+      entries.push([status, bytes]),
+    );
+    relay.control({ type: "response", id, status: 200, headers: [] });
+    const up = new Uint8Array([0, 255, 3]);
+    const down = new Uint8Array([255, 0]);
+    browser.dispatchEvent(new MessageEvent("message", { data: up.buffer }));
+    relay.data(id, down);
+    expect(outbound).toEqual([up]);
+    expect(inbound).toEqual([down]);
+    relay.closeTunnels("other");
+    expect(entries).toEqual([]);
+    relay.closeTunnels("mine");
+    relay.disconnect();
+    expect(entries).toEqual([[200, 5]]);
   });
   it("refuses private literals, private DNS answers and unsupported ports on the sharing machine", async () => {
     const runner = new SharedNetwork();
