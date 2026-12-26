@@ -25,7 +25,12 @@ export type JobSize = { vcpu: number; memoryMib: number; diskMb: number };
 
 export type JobSpec = {
   name: string;
-  /** Run by bash, in an empty container unless `keepDisk` is set. */
+  /**
+   * Run by bash, in an empty container unless `keepDisk` is set. A run Cloudflare cuts short is tried again once, so it
+   * must be safe to repeat. To be run again later, such as after a usage limit resets, an enabled job's command saves
+   * its progress outside the container, writes the time in Unix milliseconds to the file `JOB_RETRY_AT_MS_FILE` names,
+   * and exits with 79.
+   */
   command: string;
   schedule: JobSchedule;
   enabled: boolean;
