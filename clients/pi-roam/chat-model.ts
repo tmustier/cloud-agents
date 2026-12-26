@@ -315,7 +315,7 @@ function gathered(rows: readonly Lasting[], turn: string): Made[] {
 function madeBy(steps: readonly Step[], key: string): Made[] {
 	const calls = steps.filter((step) => step.kind === "call");
 	return madeRow(key, {
-		changes: calls.flatMap(shownChange),
+		changes: calls.flatMap((call) => [...sentChange(call), ...shownChange(call)]),
 		files: calls.flatMap(sentFile),
 		pictures: calls.flatMap(({ pictures = [] }) => pictures),
 		agents: calls.flatMap(startedAgent),
@@ -338,20 +338,35 @@ function namedFile(text: string | undefined): TimelineFile | undefined {
 		: { id, name, contentType, size: Number(bytes) };
 }
 
-/** The file a finished `send_file` kept. */
+/** What a finished `send_file` adds for a file it showed after another, from the Worker's `formatSentBefore`. */
+const SENT_BEFORE = /\nBefore it: (.*)\nShown before and after: (.*)$/;
+
+/** The file a finished `send_file` kept, unless it showed it after another. */
 function sentFile(call: Call): TimelineFile[] {
-	const file = call.name === "send_file" && call.status === "done" ? namedFile(call.output) : undefined;
+	if (call.name !== "send_file" || call.status !== "done" || SENT_BEFORE.test(call.output)) return [];
+	const file = namedFile(call.output);
 	return file === undefined ? [] : [file];
 }
 
-/** What a finished `show_change` showed, from the Worker's `formatShownChange`. */
+const changeOf = (
+	what: string | undefined,
+	before: TimelineFile | undefined,
+	after: TimelineFile | undefined,
+): Change[] => (what === undefined || before === undefined || after === undefined ? [] : [{ what, before, after }]);
+
+/** The two files that a finished `send_file` with `before` showed. */
+function sentChange(call: Call): Change[] {
+	if (call.name !== "send_file" || call.status !== "done") return [];
+	const [, before, what] = SENT_BEFORE.exec(call.output) ?? [];
+	return changeOf(what, namedFile(before), namedFile(call.output));
+}
+
+/** What a finished `show_change` showed. One release had that tool, so some transcripts hold its calls. */
 function shownChange(call: Call): Change[] {
 	if (call.name !== "show_change" || call.status !== "done") return [];
-	const shown = /^Showing before and after: (.*)\nBefore: (.*)\nAfter: (.*)$/.exec(call.output);
-	const what = shown?.[1];
-	const before = namedFile(shown?.[2]);
-	const after = namedFile(shown?.[3]);
-	return what === undefined || before === undefined || after === undefined ? [] : [{ what, before, after }];
+	const [, what, before, after] =
+		/^Showing before and after: (.*)\nBefore: (.*)\nAfter: (.*)$/.exec(call.output) ?? [];
+	return changeOf(what, namedFile(before), namedFile(after));
 }
 
 function startedAgent(call: Call): StartedAgent[] {

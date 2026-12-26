@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -260,6 +262,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/messages`, { text: "Come back" });
     await says(id, "assistant", "You said: Come back");
     expect(await listed()).toContain(id);
+  });
+
+  it("answers Pi in its own session protocol, for a session of Pi's that runs here", async () => {
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const asked = request(`${worker.url}/sessions/${randomUUID()}/connect`, {
+        headers: {
+          authorization: `Bearer ${worker.token}`,
+          connection: "Upgrade",
+          upgrade: "websocket",
+          "sec-websocket-version": "13",
+          "sec-websocket-key": randomBytes(16).toString("base64"),
+        },
+      });
+      asked.on("upgrade", ({ statusCode }, socket) => {
+        socket.destroy();
+        resolve(statusCode);
+      });
+      asked.on("response", (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      asked.on("error", reject);
+      asked.end();
+    });
+    expect(status).toBe(101);
   });
 
   it("tells an agent that it has no sandbox, and goes on", async () => {
@@ -556,6 +583,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("keeps what was written and not sent, the newest of it, until it is sent", async () => {
+    const id = await start("Hello");
+    const draft = async () => (await worker.api("GET", `/drafts/${id}`)).json;
+    expect(await draft()).toEqual({ message: [], at: 0 });
+    const chip = { kind: "path", id: "p1", label: "a.ts", path: "src/a.ts" };
+    await worker.api("POST", `/drafts/${id}`, { message: ["Look at ", chip], at: 10 });
+    await worker.api("POST", `/drafts/${id}`, { message: ["older"], at: 5 });
+    expect(await draft()).toEqual({ message: ["Look at ", chip], at: 10 });
+    await worker.api("POST", `/agents/${id}/messages`, { text: "A reply that is no draft" });
+    expect(await draft()).toEqual({ message: ["Look at ", chip], at: 10 });
+    await worker.api("POST", `/agents/${id}/messages`, { text: "Look at a.ts", sendsDraft: true });
+    expect(await draft()).toEqual({ message: [], at: 0 });
+    await worker.api("POST", `/drafts/${id}`, { message: ["again"], at: 20 });
+    await worker.api("POST", `/drafts/${id}`, { message: [], at: 30 });
+    expect(await draft()).toEqual({ message: [], at: 0 });
+    const answer = await fetch(`${worker.url}/agents`, {
+      headers: { authorization: `Bearer ${worker.token}` },
+    });
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    expect(
+      (
+        await fetch(`${worker.url}/drafts/${id}`, {
+          headers: { authorization: `Bearer ${worker.token}` },
+        })
+      ).headers.get("cache-control"),
+    ).toBe("no-store");
+  });
+
+  it("makes a key for browsers to subscribe with, and takes no subscription from elsewhere", async () => {
+    const { json } = await worker.api("GET", "/push");
+    expect(json).toMatchObject({ key: expect.stringMatching(/^B[\w-]{86}$/), on: false });
+    expect((await worker.api("GET", "/push")).json).toEqual(json);
+    const elsewhere = { endpoint: "https://example.com/push", p256dh: "a", auth: "b" };
+    await expect(worker.api("POST", "/push", elsewhere)).rejects.toThrow("push subscription");
+  });
+
   it("holds a conversation on the page", async () => {
     const { page, send, shows, during } = await openPage();
     await during(async () => {
@@ -580,12 +643,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       writeFileSync(join(cwd, "after.png"), DOT);
       const what = "The dot, as large as life";
       const id = await start(
-        `/show_change ${JSON.stringify({ what, before: "before.png", after: "after.png" })}`,
+        `/send_file ${JSON.stringify({ path: "after.png", before: "before.png", note: what })}`,
         { target: "runner:shows", cwd },
       );
-      await says(id, "assistant", `It returned: Showing before and after: ${what}`);
+      await says(id, "assistant", `Shown before and after: ${what}`);
       const transcript = await rows(`/agents/${id}/transcript`);
-      const [, before = ""] = /Before: .*fileId=([\w-]+)/.exec(JSON.stringify(transcript)) ?? [];
+      const [, before = ""] =
+        /Before it: .*?fileId=([\w-]+)/.exec(JSON.stringify(transcript)) ?? [];
       const part = await fetch(`${worker.url}/files/${before}`, {
         headers: { authorization: `Bearer ${worker.token}`, range: "bytes=1-3" },
       });
@@ -651,7 +715,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
 
-      await page.run(`localStorage.setItem("last-repository", "ada/gone")`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input) === "/api/repositories"
+            ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
+            : ask(input, init);
+      })()`);
       await press('a[href^="/a/"]');
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');

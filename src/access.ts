@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import type { JWTVerifyGetKey } from "jose";
 import type { AuthPrincipal, UserRecord } from "./auth";
 import { formatError } from "./parse";
@@ -36,6 +36,23 @@ export function accessSettings(of: {
   return of.teamDomain === "" || of.audience === "" || emails.size === 0
     ? undefined
     : { teamDomain: of.teamDomain, audience: of.audience, emails };
+}
+
+/**
+ * When the sign-in that `request` comes with ends, in milliseconds; undefined for one that comes with a token
+ * instead. Read only after the request was let in, as this doesn't check who signed it.
+ */
+export function signedInUntil(request: Request): number | undefined {
+  const token = request.headers.get("cf-access-jwt-assertion");
+  if (token === null) {
+    return undefined;
+  }
+  try {
+    const { exp } = decodeJwt(token);
+    return exp === undefined ? undefined : exp * 1000;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The email, in lower case, of whom Cloudflare Access signed in for `request`, by the token it signed. */

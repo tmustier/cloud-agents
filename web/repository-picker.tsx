@@ -8,10 +8,13 @@ const NONE = "No repository";
 export function RepositoryPicker({
   repositories,
   value,
+  isFinding = false,
   onChange,
 }: {
   repositories: ReadonlyArray<string> | undefined;
   value: string | null;
+  /** The one picked last is not known by name yet. */
+  isFinding?: boolean;
   onChange: (repo: string | null) => void;
 }) {
   const popup = useRef<HTMLDivElement>(null);
@@ -28,7 +31,7 @@ export function RepositoryPicker({
         density="compact"
         className="pick"
       >
-        <span className="gist">{value?.split("/").at(-1) ?? NONE}</span>
+        <span className="gist">{isFinding ? "…" : (value?.split("/").at(-1) ?? NONE)}</span>
         <ChevronIcon />
       </SearchableDropdown.Trigger>
       <SearchableDropdown.Portal>

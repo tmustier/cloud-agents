@@ -5,6 +5,22 @@ import { defineConfig } from "vite-plus";
 import { pluginOptions } from "./offline/config.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
+const piRoamCode = {
+  find: /^.*\/pi-roam-code\.js$/,
+  replacement: join(import.meta.dirname, "src/pi-session/pi-roam-code.ts"),
+};
+// The development server bundles dependencies apart from the Worker's code, where `resolve.alias` doesn't reach.
+const inDependencies = {
+  rolldownOptions: {
+    plugins: [
+      {
+        name: "pi-roam-code",
+        resolveId: (source: string) =>
+          piRoamCode.find.test(source) ? piRoamCode.replacement : null,
+      },
+    ],
+  },
+};
 
 export default defineConfig((run) => ({
   publicDir: "web/public",
@@ -18,12 +34,10 @@ export default defineConfig((run) => ({
           "node_modules/@earendil-works/pi-durable/dist/tools/image.js",
         ),
       },
-      {
-        find: /^.*\/pi-roam-code\.js$/,
-        replacement: join(import.meta.dirname, "src/pi-session/pi-roam-code.ts"),
-      },
+      piRoamCode,
     ],
   },
+  ssr: { optimizeDeps: inDependencies },
   plugins: process.env["VITEST"] ? [] : [cloudflare(pluginOptions(run))],
   fmt: {
     ignorePatterns: [".cloudflare/**", ".wrangler/**", "clients/**", "container/**", "docs/**"],
@@ -48,7 +62,7 @@ export default defineConfig((run) => ({
         },
       },
       {
-        files: ["cli/**/*.ts", "scripts/**/*.mjs", "offline/start.ts"],
+        files: ["cli/**/*.ts", "scripts/**/*.mjs", "offline/start.ts", "offline/pi.ts"],
         rules: {
           "eslint/no-console": "off",
         },
