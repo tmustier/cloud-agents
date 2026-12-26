@@ -1,0 +1,284 @@
+import type { EntryRecord } from "@earendil-works/pi-durable";
+import { isJsonObject } from "./parse";
+import { withoutSender } from "./pi-session/input";
+import { isAgentBusy } from "./protocol";
+import type { AgentRecord } from "./protocol";
+import type { Sql } from "./sql";
+
+// A Durable Object's row holds 2 MB, and a character takes up to 4 bytes.
+// agent-default (not a user rule): 2026-12-26 — the longest text or tool input a row of the sessions database keeps.
+const MAX_CELL_CHARS = 100_000;
+
+/** One message of an agent's transcript: what a person or agent sent, a model's answer, or a tool's result. */
+export type MessageRow = {
+  entry: number;
+  seq: number;
+  kind: string;
+  at: number | null;
+  role: "user" | "assistant" | "tool_result";
+  source: string | null;
+  author: string | null;
+  model: string | null;
+  text: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  cost: number | null;
+  stopReason: string | null;
+  error: string | null;
+  toolCallId: string | null;
+  toolName: string | null;
+  isError: number | null;
+  durationMs: number | null;
+};
+
+export type ToolCallRow = {
+  entry: number;
+  callId: string;
+  name: string;
+  arguments: string;
+  at: number | null;
+};
+
+/** A page of an agent's transcript as rows, and the last entry it covers. */
+export type SessionPage = {
+  messages: Array<MessageRow>;
+  toolCalls: Array<ToolCallRow>;
+  through: number;
+};
+
+type SourceEntry = Pick<EntryRecord, "kind" | "model" | "data"> & { readonly id: number };
+
+const clip = (text: string) =>
+  text.length <= MAX_CELL_CHARS
+    ? text
+    : `${text.slice(0, MAX_CELL_CHARS)}\n… ${text.length - MAX_CELL_CHARS} characters left out`;
+
+function textOf(content: string | ReadonlyArray<{ type: string; text?: string }>): string {
+  return typeof content === "string"
+    ? content
+    : content
+        .flatMap((part) => (part.type === "text" && part.text !== undefined ? [part.text] : []))
+        .join("\n");
+}
+
+const EMPTY = {
+  source: null,
+  author: null,
+  model: null,
+  inputTokens: null,
+  outputTokens: null,
+  cacheReadTokens: null,
+  cacheWriteTokens: null,
+  cost: null,
+  stopReason: null,
+  error: null,
+  toolCallId: null,
+  toolName: null,
+  isError: null,
+  durationMs: null,
+} as const;
+
+/** The rows of the sessions database that `entries` make. */
+export function rowsOf(entries: ReadonlyArray<SourceEntry>): Omit<SessionPage, "through"> {
+  const messages: Array<MessageRow> = [];
+  const toolCalls: Array<ToolCallRow> = [];
+  for (const entry of entries) {
+    const data = isJsonObject(entry.data) ? entry.data : {};
+    const sender = {
+      source: typeof data["source"] === "string" ? data["source"] : null,
+      author: typeof data["author"] === "string" ? data["author"] : null,
+    };
+    (entry.model ?? []).forEach((message, seq) => {
+      const base = { entry: entry.id, seq, kind: entry.kind, at: message.timestamp };
+      if (message.role === "user") {
+        messages.push({
+          ...EMPTY,
+          ...base,
+          ...sender,
+          role: "user",
+          text: clip(textOf(withoutSender(entry, message.content))),
+        });
+      } else if (message.role === "assistant") {
+        const { usage } = message;
+        messages.push({
+          ...EMPTY,
+          ...base,
+          role: "assistant",
+          model: `${message.provider}/${message.model}`,
+          text: clip(textOf(message.content)),
+          inputTokens: usage.input,
+          outputTokens: usage.output,
+          cacheReadTokens: usage.cacheRead,
+          cacheWriteTokens: usage.cacheWrite,
+          cost: usage.cost.total,
+          stopReason: message.stopReason,
+          error: message.errorMessage ?? null,
+          durationMs: message.durationMs ?? null,
+        });
+        for (const part of message.content) {
+          if (part.type === "toolCall") {
+            toolCalls.push({
+              entry: entry.id,
+              callId: part.id,
+              name: part.name,
+              arguments: clip(JSON.stringify(part.arguments)),
+              at: message.timestamp,
+            });
+          }
+        }
+      } else if (message.role === "toolResult") {
+        messages.push({
+          ...EMPTY,
+          ...base,
+          role: "tool_result",
+          text: clip(textOf(message.content)),
+          toolCallId: message.toolCallId,
+          toolName: message.toolName,
+          isError: message.isError ? 1 : 0,
+          durationMs: message.durationMs ?? null,
+        });
+      }
+    });
+  }
+  return { messages, toolCalls };
+}
+
+/**
+ * The tables an owner queries, as `SESSIONS_SCHEMA` in `session-query.ts` describes them.
+ * `sync` is this store's own: how far each agent's transcript has been copied.
+ */
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS agents (
+    agent_id TEXT PRIMARY KEY, name TEXT NOT NULL, task TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
+    parent_id TEXT, project TEXT, repo TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    archived_at INTEGER, cost REAL NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS messages (
+    agent_id TEXT NOT NULL, entry INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, at INTEGER,
+    role TEXT NOT NULL, source TEXT, author TEXT, model TEXT, text TEXT NOT NULL,
+    input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL,
+    stop_reason TEXT, error TEXT, tool_call_id TEXT, tool_name TEXT, is_error INTEGER, duration_ms INTEGER,
+    PRIMARY KEY (agent_id, entry, seq))`,
+  "CREATE INDEX IF NOT EXISTS messages_at ON messages (at)",
+  `CREATE TABLE IF NOT EXISTS tool_calls (
+    agent_id TEXT NOT NULL, entry INTEGER NOT NULL, call_id TEXT NOT NULL, name TEXT NOT NULL,
+    arguments TEXT NOT NULL, at INTEGER, PRIMARY KEY (agent_id, entry, call_id))`,
+  `CREATE VIEW IF NOT EXISTS turns AS
+    WITH starts AS (
+      SELECT agent_id, entry, at, source, author,
+        LEAD(entry) OVER (PARTITION BY agent_id ORDER BY entry, seq) AS next_entry
+      FROM messages WHERE role = 'user')
+    SELECT s.agent_id, s.entry AS first_entry, s.next_entry, s.source, s.author, s.at AS started_at,
+      MAX(m.at) AS ended_at, (MAX(m.at) - s.at) / 1000.0 AS seconds,
+      SUM(m.role = 'assistant') AS model_calls, SUM(m.role = 'tool_result') AS tool_results,
+      COALESCE(SUM(m.cost), 0) AS cost
+    FROM starts s JOIN messages m ON m.agent_id = s.agent_id AND m.entry >= s.entry
+      AND (s.next_entry IS NULL OR m.entry < s.next_entry)
+    GROUP BY s.agent_id, s.entry`,
+  `CREATE TABLE IF NOT EXISTS sync (
+    agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL)`,
+];
+
+/** A copy of every transcript of one owner, in tables to query. */
+export class SessionStore {
+  readonly #sql: Sql;
+
+  constructor(sql: Sql) {
+    this.#sql = sql;
+    for (const statement of SCHEMA) {
+      sql.exec(statement);
+    }
+  }
+
+  setAgents(records: ReadonlyArray<AgentRecord>): void {
+    for (const agent of records) {
+      this.#sql.exec(
+        `INSERT INTO agents (agent_id, name, task, model, status, parent_id, project, repo, created_at, updated_at,
+           archived_at, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (agent_id) DO UPDATE SET name = excluded.name, task = excluded.task, model = excluded.model,
+           status = excluded.status, parent_id = excluded.parent_id, project = excluded.project, repo = excluded.repo,
+           updated_at = excluded.updated_at, archived_at = excluded.archived_at, cost = excluded.cost`,
+        agent.id,
+        agent.name,
+        agent.task,
+        agent.model,
+        agent.status,
+        agent.parentId ?? null,
+        agent.project?.name ?? null,
+        agent.repo ?? null,
+        agent.createdAt,
+        agent.updatedAt,
+        agent.archivedAt ?? null,
+        agent.usageCost,
+      );
+    }
+  }
+
+  /** The agents whose transcripts may have grown since they were last copied, with the entry each was copied to. */
+  behind(records: ReadonlyArray<AgentRecord>): Array<{ id: string; through: number }> {
+    const synced = new Map(
+      this.#sql
+        .exec<{ agent_id: string; through: number; synced_at: number }>(
+          "SELECT agent_id, through, synced_at FROM sync",
+        )
+        .toArray()
+        .map((row) => [row.agent_id, row]),
+    );
+    return records.flatMap((agent) => {
+      const row = synced.get(agent.id);
+      const isCurrent =
+        row !== undefined && row.synced_at > agent.updatedAt && !isAgentBusy(agent.status);
+      return isCurrent ? [] : [{ id: agent.id, through: row?.through ?? -1 }];
+    });
+  }
+
+  add(agentId: string, page: SessionPage, now: number): void {
+    for (const row of page.messages) {
+      this.#sql.exec(
+        `INSERT OR IGNORE INTO messages (agent_id, entry, seq, kind, at, role, source, author, model, text, input_tokens,
+           output_tokens, cache_read_tokens, cache_write_tokens, cost, stop_reason, error, tool_call_id, tool_name,
+           is_error, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        agentId,
+        row.entry,
+        row.seq,
+        row.kind,
+        row.at,
+        row.role,
+        row.source,
+        row.author,
+        row.model,
+        row.text,
+        row.inputTokens,
+        row.outputTokens,
+        row.cacheReadTokens,
+        row.cacheWriteTokens,
+        row.cost,
+        row.stopReason,
+        row.error,
+        row.toolCallId,
+        row.toolName,
+        row.isError,
+        row.durationMs,
+      );
+    }
+    for (const call of page.toolCalls) {
+      this.#sql.exec(
+        "INSERT OR IGNORE INTO tool_calls (agent_id, entry, call_id, name, arguments, at) VALUES (?, ?, ?, ?, ?, ?)",
+        agentId,
+        call.entry,
+        call.callId,
+        call.name,
+        call.arguments,
+        call.at,
+      );
+    }
+    this.#sql.exec(
+      `INSERT INTO sync (agent_id, through, synced_at) VALUES (?, ?, ?)
+       ON CONFLICT (agent_id) DO UPDATE SET through = MAX(through, excluded.through), synced_at = excluded.synced_at`,
+      agentId,
+      page.through,
+      now,
+    );
+  }
+}

@@ -52,6 +52,10 @@ cloud-agents secrets
 - **`--host`**: `Egress` adds it to HTTPS requests to those hosts, outside the sandbox. The agent sees only a placeholder. Prefer this. A host that echoes request headers would show it to the agent.
 - **`--env`**: the value itself is in the sandbox, so the agent and everything it runs can read and send it. Only for tools that must hold the value.
 
+### Querying transcripts
+
+`cloud-agents sql "SELECT …"` runs read-only SQLite SQL over a copy of all your agents' transcripts, archived ones included. It covers when each message came, the model, tokens, cost, tool calls and how long they took, and a `turns` view. `cloud-agents sql` alone prints the tables. Agents have the same as `sessions_sql`, and `POST /sessions/sql` takes `{"query": "…"}`. Each owner's copy is a `Sessions` Durable Object (`src/sessions.ts`). A query first copies whatever agents said since the last one, so the first query wakes every agent once and can take a while.
+
 ### Connectors
 
 `cloud-agents connectors`, `connect <id>`, `disconnect <id>`, or Settings → Connections. Linear, Notion, Granola, Monaco and Superhuman are built in, with rules in `src/connector-policy.ts`. You can add any MCP server (`cloud-agents connectors add`). Whether one of its tools only reads is what that server says, so add only servers you trust.
@@ -98,7 +102,7 @@ Copy `.env.example` to `.env` and fill it in; it says what each setting is for. 
 - **Fast starts.** `FAST_STARTS=on` keeps a repository's machine after its `.agents/setup` succeeds and starts the next agent there from it. Setup must then be safe to run twice. `cloud-agents setups` lists them; `setups rm <owner/name>` drops one.
 - **Woken by failing Workers** (`worker_watch`). Store a secret: `PUT /credentials/cloudflare-alerts` with `{"type":"api_key","key":"…"}`. In Cloudflare, add a webhook destination for `POST /cloudflare/events/<owner>` on the workers.dev address with that secret. Turn on [Workers Issues](https://developers.cloudflare.com/workers/observability/issues/) for each Worker, in its deploy configuration too, and send its issues to that destination.
 - **Reading failures** (`worker_failures`). Make an account API token with only "Workers Observability Read" and store it as `cloudflare-observability`.
-- **Cloudflare costs on Usage.** Make an account API token with only "Account Analytics Read" and store it as `cloudflare-analytics`. With it, Control also messages you in Slack when a day's costs jump: a product costing three times its usual and at least $3, or a whole day costing $10 or more at list price (that once a week while it lasts).
+- **Cloudflare costs on Usage.** Make an account API token with only "Account Analytics Read" and store it as `cloudflare-analytics`. With it, when a day's costs jump (a product costing three times its usual and at least $3, or a whole day costing $10 or more at list price, that once a week while it lasts), Control starts an agent to find out why and to merge and release what is safe to fix, and messages you in Slack with a link to it. For it to query Cloudflare itself, give agents the same token as a secret for every agent: `CLOUDFLARE_ANALYTICS_TOKEN`, added to requests to `api.cloudflare.com/client/v4/graphql`.
 - **Knowledge base.** Set `KB_REPO_DIR`, then run `scripts/publish-kb.sh`, or `scripts/install-kb-publisher.sh` to publish it hourly from a Mac. New sandboxes get it as `kb`.
 - **Standing instructions.** `SHARED_INSTRUCTIONS_URL` for everyone, then your own with `cloud-agents instructions push <file>` or `scripts/install-instructions-publisher.sh <file>`. New agents get them; running ones keep what they had.
 - **Email alerts** on out-of-memory sandboxes and Worker errors: `scripts/alerts.sh <email>...`.

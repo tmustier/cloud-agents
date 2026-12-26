@@ -63,6 +63,7 @@ export { Egress } from "./egress";
 export { Job } from "./job";
 export { JobEgress } from "./job-egress";
 export { Runner } from "./runner";
+export { Sessions } from "./sessions-db";
 
 const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -624,6 +625,23 @@ async function answerApi(
           url.searchParams.get("q") ?? "",
         ),
       );
+    }
+    if (
+      parts[0] === "sessions" &&
+      parts[1] === "sql" &&
+      parts.length === 2 &&
+      request.method === "POST"
+    ) {
+      const body: unknown = await request.json().catch(() => undefined);
+      const query = isJsonObject(body) && typeof body["query"] === "string" ? body["query"] : "";
+      if (query.trim() === "" || query.length > MAX_QUERY_CHARS) {
+        return json({ error: `query must be SQL of at most ${MAX_QUERY_CHARS} characters` }, 400);
+      }
+      try {
+        return json(await exports.Sessions.getByName(owner).query(owner, query));
+      } catch (error) {
+        return json({ error: formatError(error) }, 400);
+      }
     }
     if (parts[0] === "repositories" && request.method === "GET" && parts.length === 1) {
       return json(await control.repositories());
@@ -1304,6 +1322,8 @@ async function answerApi(
   }
 }
 
+// agent-default (not a user rule): 2026-12-26 — the longest query the sessions database takes.
+const MAX_QUERY_CHARS = 20_000;
 // agent-default (not a user rule): 2026-12-22 — largest file a message may bring; it is held in memory once.
 const MAX_UPLOAD_BYTES = 25_000_000;
 

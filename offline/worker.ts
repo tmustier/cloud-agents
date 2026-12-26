@@ -3,7 +3,7 @@ import { NoContainer } from "./no-container.ts";
 import { outside } from "./outside.ts";
 import { answerOffline } from "./sign-in.ts";
 
-export { Control, Directory, Egress, Job, JobEgress, Runner } from "../src/index.ts";
+export { Control, Directory, Egress, Job, JobEgress, Runner, Sessions } from "../src/index.ts";
 
 globalThis.fetch = outside;
 

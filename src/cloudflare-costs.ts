@@ -553,6 +553,25 @@ export class CloudflareLedger {
     return jumpOf(day, costs);
   }
 
+  /** The agents and jobs that cost the most on `day`, dearest first, by subject: `agent:<id>` or `job:<name>`. */
+  dearest(day: string, count: number): Array<{ subject: string; cost: number }> {
+    const costs = new Map<string, number>();
+    for (const { meter, subject, quantity } of this.#sql
+      .exec<{ meter: string; subject: string; quantity: number }>(
+        "SELECT meter, subject, quantity FROM cloudflare_usage WHERE day = ? AND subject != ''",
+        day,
+      )
+      .toArray()) {
+      if (isMeterName(meter)) {
+        costs.set(subject, (costs.get(subject) ?? 0) + dayCost(METERS[meter], quantity, day));
+      }
+    }
+    return [...costs]
+      .map(([subject, cost]) => ({ subject, cost }))
+      .toSorted((a, b) => b.cost - a.cost)
+      .slice(0, count);
+  }
+
   /** What `ids` cost Cloudflare, each, on every day kept. */
   spentBy(ids: ReadonlyArray<string>): Map<string, number> {
     const spent = new Map<string, number>();
@@ -727,6 +746,29 @@ export function jumpOf(
       ? `Cloudflare cost ${money(total)} on ${day} at list price, as much as on the days before.`
       : `Cloudflare cost ${money(total)} on ${day} at list price: ${parts.join(", ")}.`;
   return { text, jumped: parts.length > 0 };
+}
+
+/** The task of the agent that looks into a jump: what happened, where to look, and what its owner allows it. */
+export function investigationTask(of: {
+  jump: Jump;
+  day: string;
+  account: string;
+  usage: string;
+  dearest: ReadonlyArray<{ name: string; cost: number }>;
+}): string {
+  const dearest =
+    of.dearest.length === 0
+      ? "No agent or job of yours stands out that day."
+      : `The agents and jobs that cost the most that day: ${of.dearest.map(({ name, cost }) => `${name} ${money(cost)}`).join(", ")}.`;
+  return `Your owner's Cloudflare costs crossed a line, and they asked for an agent to find out why. ${of.jump.text}
+
+${dearest} The Usage page (${of.usage}) shows the rest by day, product, project and agent. Costs there and above are at list price, before what the Workers Paid plan includes.
+
+Find out what is causing it, using Cloudflare's GraphQL analytics for account ${of.account} at https://api.cloudflare.com/client/v4/graphql. The secret CLOUDFLARE_ANALYTICS_TOKEN (Account Analytics Read) is added to those requests when your owner has given it to you; if it is missing, say so. Group the product's dataset by whatever pins it down: script, bucket, database, container instance (a container's instance has the id of the Durable Object that runs it, and Durable Objects' names are agent ids or <owner>:<job>), and by hour. Then find the code, job, repository or agent behind it. src/cloudflare-costs.ts in cloud-agents lists the datasets and prices it uses.
+
+Your owner's words: "I would like it to trigger an agent actually if these are breached to investigate what is going on. if there are no regrets fixes that agent can run through merge and release". So when a fix is clearly safe and only removes waste, make it, test it as the repository's AGENTS.md says, merge and release it. Anything with a cost to your owner beyond money, or a choice that is theirs, goes in your report as a recommendation instead. Something only they can do, such as a setting in Cloudflare's dashboard, goes in your report with the exact steps.
+
+Report what caused it, what it costs a day and a month, what you changed and released, and what is left for your owner.`;
 }
 
 function daysInMonth(day: string): number {

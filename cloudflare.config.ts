@@ -110,6 +110,7 @@ export default defineConfig({
       Job: exports.durableObject({ storage: "sqlite", container: jobs }),
       Directory: exports.durableObject({ storage: "sqlite" }),
       Runner: exports.durableObject({ storage: "sqlite" }),
+      Sessions: exports.durableObject({ storage: "sqlite" }),
     },
   },
 });
