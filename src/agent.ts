@@ -102,6 +102,7 @@ import type { AgentTarget } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
+import { NoContainer } from "./no-container";
 import { SANDBOX_CWD, Sandbox } from "./sandbox";
 import type { DesktopChannel, WorkspaceSnapshotRecord } from "./sandbox";
 import { parseTerminalSize } from "./terminal";
@@ -278,11 +279,8 @@ export class Agent extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    if (ctx.container === undefined) {
-      throw new Error("Agent Durable Object requires a bound container");
-    }
     this.sandbox = new Sandbox({
-      container: ctx.container,
+      container: ctx.container ?? new NoContainer(),
       id: ctx.id.toString(),
       agentId: objectName(ctx) ?? ctx.id.toString(),
       loadOwner: () => this.#owner(),

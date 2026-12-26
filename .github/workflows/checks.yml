@@ -36,6 +36,17 @@ jobs:
         env:
           VITEST: "1"
 
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:offline
+
   image:
     strategy:
       fail-fast: false

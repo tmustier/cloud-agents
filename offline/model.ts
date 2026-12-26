@@ -1,0 +1,111 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { isJsonObject, parseJsonObject } from "../src/parse.ts";
+
+type Turn = { text?: string; call?: { name: string; input: JsonObject } };
+
+const CALL = /^\/([\w-]+) (\{.*\})$/gm;
+const WORDS_MS = 30;
+
+/**
+ * Stands in for Anthropic's Messages API. A message's lines such as `/bash {"command":"ls"}` are the tools the model
+ * calls, one per turn; then it answers with what the last one returned. Without any, it repeats the message.
+ */
+export async function answerModel(request: Request): Promise<Response> {
+  const body: unknown = await request.json();
+  if (!isJsonObject(body) || !Array.isArray(body["messages"])) {
+    return Response.json({ type: "error", error: { type: "not_found_error" } }, { status: 404 });
+  }
+  if (body["thread"] !== undefined) {
+    // The client then sends the whole conversation each time.
+    const message = "thread: Extra inputs are not permitted";
+    const error = { type: "invalid_request_error", message };
+    return Response.json({ type: "error", error }, { status: 400 });
+  }
+  const turn = nextTurn(body["messages"]);
+  return new Response(events(String(body["model"]), turn), {
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+/** What the model does next in a conversation given as Anthropic's `messages`. */
+export function nextTurn(messages: ReadonlyArray<unknown>): Turn {
+  let asked = "";
+  let called = 0;
+  let returned: string | undefined;
+  for (const message of messages) {
+    const isUser = isJsonObject(message) && message["role"] === "user";
+    for (const block of blocks(message)) {
+      if (block["type"] === "tool_use") {
+        called++;
+      } else if (block["type"] === "tool_result") {
+        returned = blocks(block).map(textOf).join("\n");
+      } else if (isUser && textOf(block) !== "") {
+        asked = textOf(block);
+        called = 0;
+        returned = undefined;
+      }
+    }
+  }
+  const [, name, input] = [...asked.matchAll(CALL)][called] ?? [];
+  if (name !== undefined && input !== undefined) {
+    return { text: `I'll use ${name}.`, call: { name, input: parseJsonObject(input) } };
+  }
+  return { text: returned === undefined ? `You said: ${asked}` : `It returned: ${returned}` };
+}
+
+function blocks(of: unknown): Array<JsonObject> {
+  const content = isJsonObject(of) ? of["content"] : undefined;
+  if (typeof content === "string") {
+    return [{ type: "text", text: content }];
+  }
+  return Array.isArray(content) ? content.filter(isJsonObject) : [];
+}
+
+function textOf(block: JsonObject): string {
+  return typeof block["text"] === "string" ? block["text"] : "";
+}
+
+function events(model: string, { text, call }: Turn): ReadableStream<Uint8Array> {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const encoder = new TextEncoder();
+  const send = (type: string, data: JsonObject) =>
+    writer.write(encoder.encode(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`));
+  const block = async (
+    index: number,
+    content_block: JsonObject,
+    deltas: ReadonlyArray<JsonObject>,
+  ) => {
+    await send("content_block_start", { index, content_block });
+    for (const delta of deltas) {
+      await send("content_block_delta", { index, delta });
+      await scheduler.wait(WORDS_MS);
+    }
+    await send("content_block_stop", { index });
+  };
+  const write = async () => {
+    const usage = { input_tokens: 10, output_tokens: 10 };
+    const id = crypto.randomUUID();
+    await send("message_start", {
+      message: { id: `msg_${id}`, type: "message", role: "assistant", model, content: [], usage },
+    });
+    const words = (text ?? "").match(/\s*\S+/g) ?? [];
+    await block(
+      0,
+      { type: "text", text: "" },
+      words.map((word) => ({ type: "text_delta", text: word })),
+    );
+    if (call !== undefined) {
+      const tool = { type: "tool_use", id: `toolu_${id}`, name: call.name, input: {} };
+      const partial_json = JSON.stringify(call.input);
+      await block(1, tool, [{ type: "input_json_delta", partial_json }]);
+    }
+    const stop_reason = call === undefined ? "end_turn" : "tool_use";
+    await send("message_delta", { delta: { stop_reason, stop_sequence: null }, usage });
+    await send("message_stop", {});
+    await writer.close();
+  };
+  // The reader leaves when the agent is stopped.
+  void write().catch(() => {});
+  return readable;
+}

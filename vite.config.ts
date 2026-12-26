@@ -2,10 +2,11 @@ import { join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { defineConfig } from "vite-plus";
+import { offlineOptions } from "./offline/config.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   publicDir: "web/public",
   resolve: {
     alias: [
@@ -23,7 +24,7 @@ export default defineConfig({
       },
     ],
   },
-  plugins: process.env["VITEST"] ? [] : [cloudflare()],
+  plugins: process.env["VITEST"] ? [] : [cloudflare(mode === "offline" ? offlineOptions() : {})],
   fmt: {
     ignorePatterns: [".cloudflare/**", ".wrangler/**", "clients/**", "container/**", "docs/**"],
   },
@@ -47,7 +48,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["cli/**/*.ts", "scripts/**/*.mjs"],
+        files: ["cli/**/*.ts", "scripts/**/*.mjs", "offline/start.ts"],
         rules: {
           "eslint/no-console": "off",
         },
@@ -55,8 +56,7 @@ export default defineConfig({
     ],
     options: { typeAware: true, typeCheck: true },
   },
-  test: {
-    include: process.env["E2E"] === "1" ? ["test/**/*.e2e.test.ts"] : ["test/**/*.test.ts"],
-    exclude: process.env["E2E"] === "1" ? [] : ["test/**/*.e2e.test.ts"],
-  },
-});
+  test: process.env["SUITE"]
+    ? { include: [`test/${process.env["SUITE"]}.e2e.test.ts`] }
+    : { include: ["test/**/*.test.ts"], exclude: ["test/**/*.e2e.test.ts"] },
+}));
