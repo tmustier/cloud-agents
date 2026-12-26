@@ -1,0 +1,31 @@
+import { adoptOldDrafts, namesIn, saveDrafts } from "./draft.ts";
+
+/**
+ * What the page keeps on a device for good holds nothing its person wrote or named: choices are kept under a mark
+ * that tells nothing, such as which groups are folded. Drafts, the list and chats live on the Worker and, while a
+ * tab is open, in that tab.
+ */
+const LASTING = /^(?:last-choice|(?:folded|started|last-repository)\/[\da-f]{8})$/;
+
+/** A short mark for `text` that tells it from others but not what it says. */
+export function markOf(text: string): string {
+  let mark = 0x81_1c_9d_c5;
+  for (const letter of text) {
+    mark = Math.imul(mark ^ (letter.codePointAt(0) ?? 0), 0x01_00_01_93);
+  }
+  return (mark >>> 0).toString(16).padStart(8, "0");
+}
+
+/** Takes off the device what earlier releases left there, and gives the Worker the drafts it lacks: now, when the page is put away and when it is back. */
+export function tidyDevice(): void {
+  adoptOldDrafts();
+  for (const name of namesIn(localStorage)) {
+    if (!LASTING.test(name)) {
+      localStorage.removeItem(name);
+    }
+  }
+  saveDrafts();
+  document.addEventListener("visibilitychange", saveDrafts);
+  window.addEventListener("pagehide", saveDrafts);
+  window.addEventListener("online", saveDrafts);
+}

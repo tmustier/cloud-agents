@@ -60,18 +60,22 @@ async function subscribed(): Promise<PushSubscription> {
   }
 }
 
-async function turnOn(): Promise<void> {
-  // Safari asks only while it still knows that a press led here, so this comes before anything else.
-  if ((await Notification.requestPermission()) !== "granted") {
-    return;
-  }
+async function subscribe(isQuiet: boolean): Promise<void> {
   const subscription = await subscribed();
   const { keys } = subscription.toJSON();
   await api.pushOn({
     endpoint: subscription.endpoint,
     p256dh: keys?.["p256dh"] ?? "",
     auth: keys?.["auth"] ?? "",
+    isQuiet,
   });
+}
+
+async function turnOn(): Promise<void> {
+  // Safari asks only while it still knows that a press led here, so this comes before anything else.
+  if ((await Notification.requestPermission()) === "granted") {
+    await subscribe(false);
+  }
 }
 
 async function turnOff(): Promise<void> {
@@ -81,6 +85,41 @@ async function turnOff(): Promise<void> {
     await api.pushOff(subscription.endpoint);
     await subscription.unsubscribe();
   }
+}
+
+/** Takes away the notifications that show: they say what agents said, which a device that is signed out no longer may. */
+async function clear(): Promise<void> {
+  if (!isSupported()) {
+    return;
+  }
+  const registration = await navigator.serviceWorker.getRegistration("/notifications.js");
+  for (const shown of (await registration?.getNotifications()) ?? []) {
+    shown.close();
+  }
+}
+
+/** Tells the Worker that a device with notifications is signed in: it says what waits only to those that are. */
+async function renew(): Promise<void> {
+  if (!isSupported() || Notification.permission !== "granted") {
+    return;
+  }
+  const registration = await navigator.serviceWorker.getRegistration("/notifications.js");
+  const subscription = await registration?.pushManager.getSubscription();
+  if (subscription !== undefined && subscription !== null) {
+    await subscribe(true);
+  }
+}
+
+/**
+ * Keeps what notifications say to the sign-in: those that show go when it has ended, and the Worker hears of each
+ * new one, without which it tells this device only that something waits.
+ */
+export function useNotificationsWhileSignedIn(isSignedOut: boolean, isSignedIn: boolean): void {
+  useEffect(() => {
+    const work = isSignedOut ? clear : isSignedIn ? renew : undefined;
+    // Turning them on by hand says what is wrong.
+    work?.().catch(() => {});
+  }, [isSignedOut, isSignedIn]);
 }
 
 /** Opens the agent a pressed notification is about, in the page that already shows. */

@@ -3,6 +3,7 @@ import type { Known } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline } from "../src/timeline.ts";
 import { api } from "./api.ts";
+import { forgetSavedDrafts } from "./draft.ts";
 
 export type KeptChat = { timeline: Timeline; known: Known };
 
@@ -110,9 +111,10 @@ export function storeAgents(agents: ReadonlyArray<AgentRow>): void {
   }
 }
 
-/** Forgets the list and every chat, for when the person is signed out. */
+/** Forgets the list, every chat and the drafts the Worker has, for when the person is signed out. */
 export function forgetAll(): void {
   stored = undefined;
   sessionStorage.removeItem(AGENTS);
   chats.clear();
+  forgetSavedDrafts();
 }

@@ -1,7 +1,7 @@
 import { parse } from "@earendil-works/elanor-markdown/core";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { describe, expect, it } from "vite-plus/test";
-import { accessEmail, accessSettings } from "../src/access.ts";
+import { accessEmail, accessSettings, signedInUntil } from "../src/access.ts";
 import { parsePatch } from "../clients/pi-roam/patch-model.ts";
 import { toSend } from "../web/draft.ts";
 import { lineWords, placeOf } from "../web/line-comment.ts";
@@ -42,6 +42,14 @@ describe("the page's login", () => {
     expect(await accessEmail(await requestWith({ email: "Ada@Example.com" }), SETTINGS, keys)).toBe(
       "ada@example.com",
     );
+  });
+
+  it("knows until when a sign-in lasts, which a token's holder has no end of", async () => {
+    const until = signedInUntil(await requestWith({ expires: "1h" })) ?? 0;
+    expect(Math.abs(until - Date.now() - 3_600_000)).toBeLessThan(60_000);
+    expect(signedInUntil(new Request("https://agents.example/"))).toBeUndefined();
+    const broken = { headers: { "cf-access-jwt-assertion": "a.b.c" } };
+    expect(signedInUntil(new Request("https://agents.example/", broken))).toBeUndefined();
   });
 
   it("refuses tokens for other apps, teams, times or keys", async () => {

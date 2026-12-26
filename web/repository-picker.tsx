@@ -4,36 +4,34 @@ import { ChevronIcon } from "./icons.tsx";
 
 const NONE = "No repository";
 
-/** Where a new agent starts: a GitHub repository, or an empty folder. With `ask`, a repository has to be picked. */
+/** Where a new agent starts: a GitHub repository, or an empty folder. */
 export function RepositoryPicker({
   repositories,
   value,
+  isFinding = false,
   onChange,
-  ask,
 }: {
   repositories: ReadonlyArray<string> | undefined;
   value: string | null;
+  /** The one picked last is not known by name yet. */
+  isFinding?: boolean;
   onChange: (repo: string | null) => void;
-  /** What stands there until one is picked, where none is no choice. */
-  ask?: string;
 }) {
   const popup = useRef<HTMLDivElement>(null);
   return (
     <SearchableDropdown.Root
-      items={ask === undefined ? [NONE, ...(repositories ?? [])] : (repositories ?? [])}
-      value={value ?? (ask === undefined ? NONE : null)}
+      items={[NONE, ...(repositories ?? [])]}
+      value={value ?? NONE}
       autoHighlight
       onValueChange={(next: string | null) => onChange(next === NONE ? null : next)}
     >
       <SearchableDropdown.Trigger
-        aria-label={ask ?? "Repository"}
+        aria-label="Repository"
         variant="ghost"
         density="compact"
         className="pick"
       >
-        <span className="gist">
-          {ask === undefined ? (value?.split("/").at(-1) ?? NONE) : (value ?? ask)}
-        </span>
+        <span className="gist">{isFinding ? "…" : (value?.split("/").at(-1) ?? NONE)}</span>
         <ChevronIcon />
       </SearchableDropdown.Trigger>
       <SearchableDropdown.Portal>
@@ -47,7 +45,7 @@ export function RepositoryPicker({
             <SearchableDropdown.InputGroup>
               <SearchableDropdown.Input
                 aria-label="Search repositories"
-                placeholder={ask === undefined ? "Search repositories" : "Search"}
+                placeholder="Search repositories"
               />
             </SearchableDropdown.InputGroup>
             <SearchableDropdown.Empty>

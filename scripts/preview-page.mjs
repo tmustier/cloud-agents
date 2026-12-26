@@ -752,6 +752,7 @@ function settingsAnswer(method, kind, id, body, query) {
 const PUSH_KEY =
   "BEKmMBt8nvarhTdd3F0K3OaGebK7Bpa5KhKvks79DALfeZdQsRofrrU_vO5LS_uo4Zl_XZ8jc6WiQBXJx0tU_t0";
 let notified = false;
+const drafts = new Map();
 
 function answer(method, path, body, query) {
   const [kind, id, action] = path.split("/").filter(Boolean);
@@ -781,6 +782,12 @@ function answer(method, path, body, query) {
   if (kind === "approvals") {
     return method === "GET" ? approvals : decide(id, body);
   }
+  if (kind === "drafts") {
+    if (method === "POST") {
+      drafts.set(id, body);
+    }
+    return method === "GET" ? (drafts.get(id) ?? { message: [], at: 0 }) : { ok: true };
+  }
   if (kind === "push") {
     notified = method === "GET" ? notified : id !== "remove";
     return method === "GET" ? { key: PUSH_KEY, on: notified } : { ok: true };
@@ -799,6 +806,9 @@ function answer(method, path, body, query) {
     return made;
   }
   const one = agents.find((known) => known.id === id);
+  if (action === "messages" && body.sendsDraft === true) {
+    drafts.delete(id);
+  }
   const does = (method === "GET" ? READS : WRITES)[action];
   if (
     one === undefined ||
