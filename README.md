@@ -271,6 +271,21 @@ To get an email when an agent runs out of memory, or when the Worker itself answ
 
 Configuration is `cloudflare.config.ts`, built via `@cloudflare/vite-plugin` and deployed with the Cloudflare CLI (`cf`). Set `CLOUD_AGENTS_WORKER` to deploy an isolated test copy without touching production. From a checkout, a production deploy refuses to run if commits from `origin/main` are missing; set `ALLOW_OUTDATED_DEPLOY=1` to roll back on purpose. Workers Builds releases only commits that are on `main`. `cf` keeps its own sign-in; `scripts/deploy.sh` passes it Wrangler's sign-in instead, so both tools use the same account. The config pins the account ID, so a deploy elsewhere fails. Durable Objects are reached through typed `exports` from `cloudflare:workers`, not bindings.
 
+### Test copies
+
+Run `scripts/test-copy.sh <name>` to deploy `cloud-agents-test-<name>` and `scripts/test-copy.sh <name> --delete` to remove it and its containers. Only `cloud-agents` binds the live buckets and site visits database. Every other deployment (including `npm run test:e2e`) shares two **test-only** buckets. Copies can read and change each other's data. Don't put private data there. The test knowledge base starts empty and `site_visits` is unavailable.
+
+The buckets are already provisioned. For a new account, run once from a signed-in checkout with the account ID from `.env`; the sandbox deploy token does not need bucket administration. Objects expire after one day (agent default, not requested).
+
+```sh
+set -a; . ./.env; set +a
+for bucket in cloud-agents-test-files cloud-agents-test-kb; do
+  npx wrangler r2 bucket create "$bucket"
+  # agent-default (not a user rule): 2026-12-26
+  npx wrangler r2 bucket lifecycle add "$bucket" expire-test-data '' --expire-days 1 --force
+done
+```
+
 ### Releasing while agents work
 
 There is no need to wait until agents are idle. Cloudflare lets a busy Durable Object run its old code for up to 5 minutes, then restarts it on the new code, where the agent goes on:
