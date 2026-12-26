@@ -1,0 +1,43 @@
+import { execSync } from "node:child_process";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
+
+/** A secret's value from a command, a pipe or a hidden prompt, never an argument; undefined for none given. */
+export async function readSecretValue(
+  name: string,
+  command: string | undefined,
+): Promise<string | undefined> {
+  const text =
+    command !== undefined
+      ? execSync(command, { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] })
+      : process.stdin.isTTY
+        ? await askHidden(`Value of ${name} (not shown; leave empty to keep the one it has): `)
+        : await readAll(process.stdin);
+  const value = text.replace(/[\r\n]+$/, "");
+  return value === "" ? undefined : value;
+}
+
+async function readAll(input: NodeJS.ReadableStream): Promise<string> {
+  const chunks = new Array<string>();
+  for await (const chunk of input.setEncoding("utf8")) {
+    chunks.push(String(chunk));
+  }
+  return chunks.join("");
+}
+
+function askHidden(question: string): Promise<string> {
+  process.stderr.write(question);
+  const silent = new Writable({ write: (_chunk, _encoding, done) => done() });
+  const lines = createInterface({ input: process.stdin, output: silent, terminal: true });
+  return new Promise((resolve, reject) => {
+    lines.on("SIGINT", () => {
+      lines.close();
+      reject(new Error("cancelled"));
+    });
+    lines.question("", (answer) => {
+      lines.close();
+      process.stderr.write("\n");
+      resolve(answer);
+    });
+  });
+}
