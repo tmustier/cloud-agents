@@ -1,7 +1,12 @@
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
 import { controlNameForOwner } from "./auth";
 import { connectorById } from "./connectors";
-import { isDomainAllowed, isFromBrowser, sanitizeEgressPath } from "./egress-policy";
+import {
+  isDomainAllowed,
+  isFromBrowser,
+  sanitizeEgressPath,
+  wantsCloudflareLogin,
+} from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
 import { CREDENTIAL_HOSTS } from "./sandbox";
 
@@ -113,6 +118,16 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
           "authorization",
           host === "github.com" ? `Basic ${btoa(`x-access-token:${token}`)}` : `Bearer ${token}`,
         );
+      }
+    }
+
+    if (wantsCloudflareLogin(request)) {
+      const token = await exports.Control.getByName(
+        controlNameForOwner(owner, this.env.OWNER),
+      ).secret(owner, "cloudflare-deploy");
+      if (token !== undefined) {
+        credential = "cloudflare-deploy";
+        forwarded.headers.set("authorization", `Bearer ${token}`);
       }
     }
 

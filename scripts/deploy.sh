@@ -34,8 +34,8 @@ if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
   CLOUDFLARE_API_TOKEN="$(npx wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')"
   export CLOUDFLARE_API_TOKEN
 fi
-# Workers Builds sets WORKERS_CI and has no .env.
-if [ -n "${WORKERS_CI:-}" ]; then
+# Workers Builds and cloud agents' sandboxes have no .env.
+if [ ! -f .env ]; then
   eval "$(node scripts/live-settings.mjs)"
 fi
 : "${CLOUD_AGENTS_OWNER:?Set CLOUD_AGENTS_OWNER in .env (see .env.example)}"

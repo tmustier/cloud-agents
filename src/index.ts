@@ -16,6 +16,7 @@ import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./p
 import { formatFleetTree, isMessageSource } from "./protocol";
 import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import { formatAgentTarget, parseAgentTarget, runnerDoName } from "./runner-protocol";
+import { parseTestCopy } from "./test-copy";
 import { parseDesktopChannel } from "./sandbox";
 import {
   buildApprovalBlocks,
@@ -239,6 +240,21 @@ async function answerApi(
         await control.deleteCredential(owner, provider);
         return json({ ok: true });
       }
+    }
+    const copyName = parts[1];
+    if (
+      parts[0] === "test-copies" &&
+      parts[2] === "model-login" &&
+      parts.length === 3 &&
+      copyName !== undefined &&
+      request.method === "POST"
+    ) {
+      const copy = parseTestCopy(copyName, await request.json());
+      if (copy === undefined) {
+        return json({ error: "a cloud-agents-test-… Worker and its token are required" }, 400);
+      }
+      const lent = await control.lendModelLogin(owner, copy);
+      return json(lent, lent.ok ? 200 : 502);
     }
     if (parts[0] === "connectors") {
       if (request.method === "GET" && parts.length === 1) {

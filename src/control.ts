@@ -36,6 +36,7 @@ import type {
   RepositoryOption,
 } from "./protocol";
 import { normalizeRunnerId, runnerDoName } from "./runner-protocol";
+import type { LendResult, TestCopy } from "./test-copy";
 import type { RunnerPresenceUpdate, RunnerRecord } from "./runner-protocol";
 import { buildAlertBlocks, buildApprovalBlocks, chunkSlackText, slackPostMessage } from "./slack";
 import type { SlackBlock } from "./slack";
@@ -336,6 +337,32 @@ export class Control extends DurableObject<Env> {
   async renewedSecret(owner: string, provider: string): Promise<string | undefined> {
     await this.credential(owner, provider);
     return this.secret(owner, provider);
+  }
+
+  /**
+   * Gives a test copy of this Worker the owner's model sign-in, without the means to renew it, so agents there can
+   * run until it expires. The copy is reached directly, so the sign-in never passes through a sandbox.
+   */
+  async lendModelLogin(owner: string, copy: TestCopy): Promise<LendResult> {
+    const credential = await this.credential(owner, "anthropic");
+    if (credential?.type !== "oauth") {
+      return { ok: false, error: "There is no Anthropic sign-in to lend" };
+    }
+    const origin = new URL(this.env.WORKER_ORIGIN);
+    origin.hostname = [copy.worker, ...origin.hostname.split(".").slice(1)].join(".");
+    const response = await fetch(new URL("/credentials/anthropic", origin), {
+      method: "PUT",
+      headers: { authorization: `Bearer ${copy.token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "oauth",
+        access: credential.access,
+        refresh: "kept-by-the-live-service",
+        expires: credential.expires,
+      }),
+    });
+    return response.ok
+      ? { ok: true, expires: credential.expires }
+      : { ok: false, error: `${copy.worker} answered ${response.status}` };
   }
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */

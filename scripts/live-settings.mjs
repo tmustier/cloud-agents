@@ -1,7 +1,7 @@
-// Prints, as shell exports, the settings the live Worker has and this shell lacks, so a build without an .env
-// releases with the settings already in use.
+// Prints, as shell exports, the settings the live Worker has and this shell lacks, so a deploy without an .env
+// uses the settings already in use. Test copies take them too.
 const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
-const worker = process.env["CLOUD_AGENTS_WORKER"] || "cloud-agents";
+const worker = "cloud-agents";
 const NAMES = {
   OWNER: "CLOUD_AGENTS_OWNER",
   TIME_ZONE: "CLOUD_AGENTS_TIME_ZONE",

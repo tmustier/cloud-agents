@@ -62,6 +62,7 @@ import {
 import { instructionsText } from "./instructions";
 import skills from "./skills.json";
 import { skillsText } from "./skills";
+import { parseTestCopy } from "./test-copy";
 import { imageBlock } from "./message-images";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelProviders } from "./models";
 import { formatError, isJsonObject } from "./parse";
@@ -1001,6 +1002,39 @@ export class Agent extends DurableObject<Env> {
               ? "Sent."
               : `${failed}, so this did not reach your owner. Say so in your answer.`;
           return { output: [{ type: "text", text }], isError: failed !== undefined };
+        },
+      },
+      {
+        name: "test_copy_login",
+        description:
+          "Give a test copy of the cloud-agents Worker your owner's model sign-in, so agents you start there can run. For a copy you deployed with scripts/test-copy.sh in the cloud-agents repository, which prints the Worker's name and its token. The sign-in lasts a few hours; call again when the copy's agents stop answering.",
+        parameters: {
+          type: "object",
+          required: ["worker", "token"],
+          properties: {
+            worker: { type: "string", description: "The copy's name, cloud-agents-test-…" },
+            token: { type: "string", description: "The copy's API token." },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const copy = parseTestCopy(
+            typeof args["worker"] === "string" ? args["worker"] : "",
+            args,
+          );
+          if (copy === undefined) {
+            const text = "Give worker, named cloud-agents-test-…, and its token.";
+            return { output: [{ type: "text", text }], isError: true };
+          }
+          const lent = await this.#controlFor(await this.#owner()).lendModelLogin(
+            await this.#owner(),
+            copy,
+          );
+          const text = lent.ok
+            ? `Done. It lasts until ${new Date(lent.expires).toISOString()}.`
+            : lent.error;
+          return { output: [{ type: "text", text }], isError: !lent.ok };
         },
       },
       {

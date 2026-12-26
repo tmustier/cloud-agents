@@ -104,6 +104,7 @@ const USAGE = `cloud-agents <command>
   archive <id>                  Hide an agent and its children; a new message brings one back
   restore <id>                  Bring an archived agent and its children back
   checkpoint-sandbox <id>       Save the agent's /workspace to R2 and container snapshot now
+  test-copy-login <worker>      Give a test copy made by scripts/test-copy.sh the model sign-in, from its folder
   use-previous-backup <id>      Start the agent's next container from the backup before the latest (again: undo)
   stop-sandbox <id>             Save and stop the agent's container now
   files                         List files stored in R2
@@ -607,6 +608,15 @@ async function main(argv: Array<string>): Promise<void> {
         JSON.stringify(await api("POST", `/agents/${need(rest[0])}/checkpoint-sandbox`), null, 2),
       );
       return;
+    case "test-copy-login": {
+      const worker = need(rest[0]);
+      const file = `.test-copy-${worker.replace(/^cloud-agents-test-/, "")}.env`;
+      const token = /^API_TOKEN=(.+)$/m.exec(readFileSync(file, "utf8"))?.[1];
+      console.log(
+        JSON.stringify(await api("POST", `/test-copies/${worker}/model-login`, { token })),
+      );
+      return;
+    }
     case "use-previous-backup":
       console.log(
         JSON.stringify(await api("POST", `/agents/${need(rest[0])}/use-previous-backup`), null, 2),

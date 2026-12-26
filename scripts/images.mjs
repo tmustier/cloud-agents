@@ -69,6 +69,13 @@ for (const { variable, name, context } of IMAGES) {
   const tag = fingerprint(context);
   let digest = await digestOf(name, tag);
   if (digest === undefined) {
+    try {
+      execFileSync("docker", ["version"], { stdio: "ignore" });
+    } catch {
+      throw new Error(
+        `${name}:${tag} is not built yet and there is no Docker here to build it. Push the branch and let Cloudflare build it: see README "Deploy".`,
+      );
+    }
     console.error(`Building ${name}:${tag}`);
     wrangler(["build", context, "--tag", `${name}:${tag}`, "--push"], ["ignore", 2, "inherit"]);
     digest = await digestOf(name, tag);
