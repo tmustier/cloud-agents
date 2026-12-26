@@ -14,7 +14,6 @@ import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } fro
 import { GitHubWatches } from "./github-watches";
 import { JobWatches } from "./job-watches";
 import { SecretStore } from "./secret-store";
-import type { StoredSecret } from "./secret-store";
 import { secretExports, secretHeaders, secretHosts } from "./secrets";
 import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
 import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
@@ -90,10 +89,6 @@ export type SpawnAgentInput = {
   /** Default: running, as a new agent starts on its task. */
   status?: AgentRunState;
 };
-
-function withoutValue({ value: _, ...summary }: StoredSecret): SecretSummary {
-  return summary;
-}
 
 export type RegisteredRunnerResult = {
   runner: RunnerRecord;
@@ -375,10 +370,13 @@ export class Control extends DurableObject<Env> {
       : { ok: false, error: `${copy.worker} answered ${response.status}` };
   }
 
-  /** The owner's secrets, or those an agent in `repo` gets. */
-  secrets(repo?: string): Array<SecretSummary> {
-    const found = repo === undefined ? this.#secrets.all() : this.#secrets.forRepo(repo);
-    return found.map(withoutValue);
+  secrets(): Array<SecretSummary> {
+    return this.#secrets.all();
+  }
+
+  /** The secrets an agent in `repo` gets, or in none. */
+  secretsFor(repo: string | undefined): Array<SecretSummary> {
+    return this.#secrets.forRepo(repo);
   }
 
   async setSecret(change: SecretChange): Promise<{ secret: SecretSummary } | { error: string }> {
@@ -391,7 +389,7 @@ export class Control extends DurableObject<Env> {
       named.repo = opened.project.repo;
     }
     try {
-      return { secret: withoutValue(this.#secrets.set(named)) };
+      return { secret: this.#secrets.set(named) };
     } catch (error) {
       return { error: formatError(error) };
     }
@@ -401,31 +399,24 @@ export class Control extends DurableObject<Env> {
     return this.#secrets.remove(name, repo);
   }
 
-  #secretsOf(agentId: string): Array<StoredSecret> {
-    const [row] = this.ctx.storage.sql
-      .exec<{ repo: string | null }>("SELECT repo FROM agents WHERE id = ?", agentId)
-      .toArray();
-    return this.#secrets.forRepo(row?.repo ?? undefined);
-  }
-
   /** What the agent may know of its secrets. */
   agentSecrets(agentId: string): Array<SecretSummary> {
-    return this.#secretsOf(agentId).map(withoutValue);
+    return this.#secrets.forAgent(agentId);
   }
 
   /** For stateless Egress: the hosts whose requests from the agent's sandbox may get a secret. */
   agentSecretHosts(agentId: string): Array<string> {
-    return secretHosts(this.#secretsOf(agentId));
+    return secretHosts(this.#secrets.forAgent(agentId));
   }
 
   /** For stateless Egress: what a request from the agent's sandbox gets. */
   agentSecretHeaders(agentId: string, host: string, path: string): Array<RequestHeader> {
-    return secretHeaders(this.#secretsOf(agentId), { host, path });
+    return secretHeaders(this.#secrets.valuesForAgent(agentId), { host, path });
   }
 
   /** For stateless Egress: what the agent's sandbox has in its environment. */
   agentSecretExports(agentId: string): string {
-    return secretExports(this.#secretsOf(agentId));
+    return secretExports(this.#secrets.valuesForAgent(agentId));
   }
 
   /** Bearer token for a connector, read by stateless Egress so tokens never enter Agent DOs. */

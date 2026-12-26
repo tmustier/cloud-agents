@@ -24,7 +24,7 @@ class AnyLengthStream extends TransformStream<Uint8Array, Uint8Array> {
 }
 
 /** A machine whose workspace is one string, and R2, each of which can be told to fail. */
-function setUp() {
+function setUp({ loadOwner = async () => "ada" } = {}) {
   const r2 = new Map<string, string>();
   const state = {
     files: "",
@@ -113,7 +113,7 @@ function setUp() {
     container: fake<Container>(container),
     id: "id",
     agentId: "agent",
-    loadOwner: async () => "ada",
+    loadOwner,
     egress: () => fake<Fetcher>({}),
     kb: fake<R2Bucket>({ get: async () => null }),
     files: fake<R2Bucket>(files),
@@ -280,15 +280,47 @@ describe("the sandbox's environment", () => {
     expect(state.environments).toHaveLength(1);
   });
 
-  it("tells an agent that has secrets when they are missing", async () => {
+  it("is asked for again until it loads, and the agent told, also when the last secret was deleted", async () => {
     const { sandbox, state } = setUp();
-    state.environmentFails = true;
-    await sandbox.ready();
-    expect(state.notices).toEqual([]);
     sandbox.useSecrets("one");
     await sandbox.ready();
+    for (const version of ["two", ""]) {
+      state.environmentFails = false;
+      sandbox.useSecrets("one");
+      await sandbox.ready();
+      state.environmentFails = true;
+      state.notices.length = 0;
+      sandbox.useSecrets(version);
+      const before = state.environments.length;
+      await sandbox.ready();
+      await sandbox.ready();
+      expect(state.environments).toHaveLength(before + 2);
+      expect(state.notices[0]).toContain("it broke");
+      state.environmentFails = false;
+      await sandbox.ready();
+      await sandbox.ready();
+      expect(state.environments).toHaveLength(before + 3);
+    }
+  });
+
+  it("is loaded once for tools that start side by side", async () => {
+    const { sandbox, state } = setUp();
     await sandbox.ready();
-    expect(state.notices).toEqual([expect.stringContaining("it broke")]);
+    const before = state.environments.length;
+    sandbox.useSecrets("one");
+    await Promise.all([sandbox.ready(), sandbox.ready(), sandbox.ready()]);
+    expect(state.environments).toHaveLength(before + 1);
+  });
+
+  it("is not loaded, nor a machine started, for an agent whose owner is unknown", async () => {
+    const { sandbox, state } = setUp({
+      loadOwner: async () => {
+        throw new Error("not set up");
+      },
+    });
+    await expect(sandbox.ready()).rejects.toThrow("not set up");
+    await expect(sandbox.openDaemon("0".repeat(32))).rejects.toThrow("not set up");
+    expect([state.running, state.environments.length]).toEqual([false, 0]);
   });
 
   it("reaches bash and what it starts, which can set their own value", async () => {
@@ -298,7 +330,7 @@ describe("the sandbox's environment", () => {
     const curl = join(folder, "curl");
     writeFileSync(
       curl,
-      `#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho "export KEY='real'" > "$2"\n`,
+      `#!/bin/sh\n[ ! -e ${folder}/down ] || exit 22\nwhile [ "$1" != -o ]; do shift; done\necho "export KEY='real'" > "$2"\n`,
     );
     chmodSync(curl, 0o755);
     const load = state.environments[0]?.replaceAll("/run/", `${folder}/`) ?? "";
@@ -314,6 +346,9 @@ describe("the sandbox's environment", () => {
     expect(run("echo $KEY")).toBe("real");
     expect(run("sh -c 'echo $KEY'; KEY=mine bash -c 'echo $KEY'")).toBe("real\nmine");
     expect(readFileSync(`${folder}/agent-environment`, "utf8")).not.toContain("real");
+    writeFileSync(join(folder, "down"), "");
+    expect(() => execFileSync("sh", ["-c", load], { env: { PATH } })).toThrow();
+    expect(run('echo "[${KEY:-}]"')).toBe("[]");
     rmSync(folder, { recursive: true });
   });
 });

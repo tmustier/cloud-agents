@@ -100,7 +100,9 @@ node ~/projects/cloud-agents/cli/cloud-agents.ts creds           # lists provide
 
 ## Secrets
 
-A repository is a project: agents started with `--repo owner/name` get its secrets, as do the agents they start. Without `--repo` a secret is for every agent. When both have the same name, the project's counts.
+A repository is a project: an agent that runs in one, started with `--repo owner/name`, gets that repository's secrets. A secret set without `--repo` is for every agent. When both have the same name, the project's counts.
+
+Projects keep secrets tidy; they are not a wall between agents. Every agent acts for you in all your repositories, and any agent can start a child in any of them, which then gets that repository's secrets. A child started without a repository gets only the ones for every agent.
 
 ```sh
 cloud-agents secrets set STRIPE_KEY --repo me/shop --host api.stripe.com            # asks for the value
@@ -111,10 +113,10 @@ cloud-agents secrets                                                            
 cloud-agents secrets rm STRIPE_KEY --repo me/shop
 ```
 
-- **With `--host`, an agent can use the secret but not read it.** Prefer this kind. `Egress` adds it outside the sandbox to HTTPS requests to these hosts, and below the path if you give one. In the sandbox a variable of the same name holds a placeholder, so tools that insist on a key work. `*.example.com` covers every subdomain. Name only hosts you trust with the value: a service that echoes request headers shows it to the agent. Web pages in the agent's Chrome don't get it. One named for `github.com` or `api.github.com` takes the place of your own GitHub login there.
-- **With `--env`, the value itself is in the sandbox's environment.** Agents and everything they run, `.agents/setup` included, can read it, print it and send it anywhere. Use it only for tools that must hold the value, such as one that signs requests or opens a database connection. It is kept in memory in the sandbox, not in backups or snapshots, unless a script writes it to a file. Values are not hidden from transcripts.
+- **With `--host`, an agent can use the secret but not read it.** Prefer this kind. `Egress` adds it outside the sandbox to HTTPS requests to these hosts, on the usual port, and only below the path if you give one. A path that servers could read in two ways, such as one with an encoded slash, doesn't count as below it. In the sandbox a variable of the same name holds a placeholder, so tools that insist on a key work. `*.example.com` covers every subdomain. Name only hosts you trust with the value: a service that echoes request headers shows it to the agent. Web pages in the agent's Chrome don't get it. One named for `github.com` or `api.github.com` takes the place of your own GitHub login there.
+- **With `--env`, you trust every agent that gets it with the value itself.** Agents and everything they run, `.agents/setup` included, can read it, print it and send it anywhere, and what they print stays in the transcript. Prefer `--host`. Use this only for tools that must hold the value, such as one that signs requests or opens a database connection. It is kept in memory in the sandbox, not in backups or snapshots, unless a script writes it to a file. Values are not hidden from transcripts.
 
-Setting a secret again changes only what you give: the value (leave the prompt empty to keep it) or the use. Running agents get changes without a restart: proxy secrets within seconds, environment secrets from their next step. Agents are told the names and uses, never the values, and ask you to set what they lack. Agents on a runner get no secrets; scheduled jobs have their own `credentials`. Secrets belong to the repository's name, so set them again after renaming it.
+Setting a secret again changes only what you give: the value (leave the prompt empty to keep it) or the use. Running agents get changes without a restart: proxy secrets within seconds, environment secrets from their next step, except in programs that are already running. If the environment secrets can't be loaded, the agent has none until they can, rather than old ones. Agents are told the names and uses, never the values, and ask you to set what they lack. Agents on a runner get no secrets; scheduled jobs have their own `credentials`. Secrets belong to the repository's name, so set them again after renaming it.
 
 The rest of what Amp keeps in project settings lives in the repository: `.agents/setup` and `.agents/resume` prepare the machine, and `AGENTS.md` says how to ship. An agent starts at GitHub's default branch, or at the one in `--repo owner/name@branch`.
 

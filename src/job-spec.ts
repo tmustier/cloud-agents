@@ -191,9 +191,21 @@ export function chatgptAccount(accessToken: string): string | undefined {
   }
 }
 
-/** Whether `path` is the folder `prefix` or lies under it. Encoded slashes and dots could name another folder upstream, so they do not. */
+/** Whether every server reads `path` as the same folders: a decoded slash, dot or percent sign could make it another. */
+function isUnambiguous(path: string): boolean {
+  try {
+    return path.split("/").every((part) => {
+      const name = decodeURIComponent(part);
+      return !/[/\\%\p{Cc}]/u.test(name) && !/^\.\.?(?:;|$)/.test(name);
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `path` is the folder `prefix` or lies under it. */
 export function isUnderPrefix(path: string, prefix: string): boolean {
-  return `${path}/`.startsWith(prefix) && !/%2e|%5c|\\|(^|\/)\.\.?(\/|$)/i.test(path);
+  return `${path}/`.startsWith(prefix) && isUnambiguous(path);
 }
 
 const LAST_RETRY = Date.parse("9999-12-31T23:59:59.999Z");

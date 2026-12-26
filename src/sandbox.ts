@@ -54,14 +54,23 @@ const ENVIRONMENT = "/run/agent-environment";
 const SECRETS = "/run/agent-secrets";
 /** Once for a command and all it starts, so that `NAME=other command` holds. */
 const USE_SECRETS = `[ -n "\${AGENT_SECRETS:-}" ] || [ ! -f ${SECRETS} ] || { export AGENT_SECRETS=1; . ${SECRETS}; }`;
-/** /run is in memory, so the secrets are in no snapshot or backup. */
+/**
+ * /run is in memory, so the secrets are in no snapshot or backup. When loading fails none are left, as an old one may
+ * have been changed or deleted.
+ */
 const LOAD_ENVIRONMENT = `
 umask 077
 cat > ${ENVIRONMENT} <<'EOF'
 [ ! -f ${PROJECT_ENV} ] || . ${PROJECT_ENV}
 ${USE_SECRETS}
 EOF
-curl -fsS --retry 3 --cacert ${CA} -o ${SECRETS}.new https://${ENVIRONMENT_HOST}/ && mv ${SECRETS}.new ${SECRETS}`;
+if curl -fsS --retry 3 --cacert ${CA} -o ${SECRETS}.new https://${ENVIRONMENT_HOST}/; then
+  mv ${SECRETS}.new ${SECRETS}
+else
+  code=$?
+  rm -f ${SECRETS} ${SECRETS}.new
+  exit $code
+fi`;
 
 /** The knowledge base snapshot every new sandbox loads. */
 export { KB_OBJECT };
@@ -229,8 +238,9 @@ export class Sandbox {
   #isPrepared = false;
   /** Tells apart the sets of secrets the agent may have; "" is none, undefined not known yet. */
   #secrets: string | undefined;
-  #loadedSecrets: string | undefined;
-  #hasEnvironment = false;
+  /** What the running machine has loaded, if it could be. */
+  #environment: { version: string | undefined } | undefined;
+  #loading: Promise<void> | undefined;
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
   #epoch = 0;
@@ -897,7 +907,7 @@ export class Sandbox {
       throw new Error("Sandbox was stopped while starting");
     }
     // A container outlives its object, so one from before a deploy may not have it yet.
-    if (!this.#hasEnvironment) {
+    if (this.#environment === undefined) {
       await this.#loadEnvironment();
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
@@ -913,15 +923,26 @@ export class Sandbox {
     this.#secrets = version;
   }
 
-  async #loadEnvironment(): Promise<void> {
-    this.#hasEnvironment = true;
-    this.#loadedSecrets = this.#secrets;
+  /** One at a time, as tools that run side by side all ask for it. */
+  #loadEnvironment(): Promise<void> {
+    this.#loading ??= this.#fetchEnvironment().finally(() => {
+      this.#loading = undefined;
+    });
+    return this.#loading;
+  }
+
+  async #fetchEnvironment(): Promise<void> {
+    const version = this.#secrets;
+    const hadSecrets = this.#environment?.version;
+    this.#environment = undefined;
     const proc = await this.#container.exec(["sh", "-c", LOAD_ENVIRONMENT]);
     const { stderr, exitCode } = await proc.output();
-    if (exitCode !== 0 && this.#secrets) {
+    if (exitCode === 0) {
+      this.#environment = { version };
+    } else if (version || hadSecrets) {
       const reason = new TextDecoder().decode(stderr).trim().split("\n").at(-1);
       this.#tellAgent(
-        `Your environment has no secrets, or old ones, as loading them failed: ${reason}`,
+        `Loading the secrets for your environment failed, so commands have none of them until it works. It is tried again before each command. ${reason}`,
       );
     }
   }
@@ -941,7 +962,7 @@ export class Sandbox {
         this.#touch();
       }
     }
-    if (this.#loadedSecrets !== this.#secrets) {
+    if (this.#environment === undefined || this.#environment.version !== this.#secrets) {
       await this.#loadEnvironment();
     }
   }

@@ -65,8 +65,9 @@ const USAGE = `cloud-agents <command>
                                 Agents can use it but not read it: it is added to their HTTPS requests to these
                                 hosts, outside the sandbox (default header "Authorization: Bearer {secret}")
   secrets set <NAME> [--repo owner/name] --env
-                                Put the value in the sandbox's environment. Agents can read and leak it: use
-                                --host unless a tool must hold the value itself
+                                WARNING: agents get the value itself, in the sandbox's environment. They, and all
+                                they run, can read it and leak it. Prefer --host; use this only for a tool that
+                                must hold the value
                                 Both: without --repo it is for every agent. The value is asked for, piped in
                                 or printed by --value-cmd "<command>". Set again to change the value or the use
   secrets rm <NAME> [--repo owner/name]
@@ -735,6 +736,9 @@ async function secretsCommand(args: Array<string>): Promise<void> {
   const header = option(args, "--header");
   const basicUser = option(args, "--basic");
   const isEnv = flag(args, "--env");
+  if (repo?.trim() === "") {
+    throw new Error("--repo is empty. Leave it out for a secret every agent gets.");
+  }
   const [action, name] = args;
   const query = repo === undefined ? "" : `?repo=${encodeURIComponent(repo)}`;
   if (action === undefined) {
@@ -748,6 +752,9 @@ async function secretsCommand(args: Array<string>): Promise<void> {
     return;
   }
   if (action === "rm") {
+    if (args.length > 2) {
+      throw new Error("usage: cloud-agents secrets rm <NAME> [--repo owner/name]");
+    }
     await api("DELETE", `/secrets/${encodeURIComponent(need(name))}${query}`);
     console.log(`Deleted ${name}`);
     return;
@@ -764,8 +771,7 @@ async function secretsCommand(args: Array<string>): Promise<void> {
       'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env) [--value-cmd "<command>"]',
     );
   }
-  const secret = await apiObject("PUT", `/secrets/${encodeURIComponent(name)}`, {
-    repo,
+  const secret = await apiObject("PUT", `/secrets/${encodeURIComponent(name)}${query}`, {
     value: await readSecretValue(name, command),
     use: isEnv
       ? { kind: "env" }
@@ -968,6 +974,9 @@ function option(args: Array<string>, name: string): string | undefined {
     return undefined;
   }
   const value = args[index + 1];
+  if (value === undefined) {
+    throw new Error(`${name} needs a value`);
+  }
   args.splice(index, 2);
   return value;
 }

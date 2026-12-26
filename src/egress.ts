@@ -113,7 +113,8 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const forwarded = new Request(url, request);
     let credential: string | undefined;
     try {
-      if (url.protocol === "https:" && !isFromBrowser(request.headers)) {
+      // Another port may be another service, so only the usual one gets credentials.
+      if (url.protocol === "https:" && url.port === "" && !isFromBrowser(request.headers)) {
         credential = await this.#addCredentials(request, forwarded.headers, agentId);
       }
       // Redirects return to the sandbox so credentials never leak and every redirect hop is re-checked and logged.
@@ -171,8 +172,13 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   }
 
   async #secretHosts(agentId: string): Promise<ReadonlyArray<string>> {
+    for (const [id, { until }] of secretHostsOf) {
+      if (until <= Date.now()) {
+        secretHostsOf.delete(id);
+      }
+    }
     const known = secretHostsOf.get(agentId);
-    if (known !== undefined && known.until > Date.now()) {
+    if (known !== undefined) {
       return known.hosts;
     }
     const hosts = await this.#control().agentSecretHosts(agentId);

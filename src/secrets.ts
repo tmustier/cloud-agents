@@ -2,6 +2,7 @@
 import { matchDomainPattern, normalizeAllowedDomains } from "./egress-policy";
 import { isUnderPrefix } from "./job-spec";
 import { formatError, isJsonObject } from "./parse";
+import { parseRepo } from "./project";
 
 /** The header a proxy secret is sent in: a line with `{secret}` for the value, or Basic authentication. */
 export type SecretHeader = { header: string } | { basicUser: string };
@@ -62,7 +63,10 @@ function parseHost(text: string): string {
   if (host === undefined || host === "*") {
     throw new Error("name the hosts a proxy secret is for; any host it is sent to can read it");
   }
-  const path = place.pathPrefix.replace(/\/*$/, "/");
+  const path = new URL(`https://${host}${place.pathPrefix}`).pathname.replace(/\/*$/, "/");
+  if (!isUnderPrefix(path, path)) {
+    throw new Error(`${path} can mean different folders to different servers`);
+  }
   return path === "/" ? host : `${host}${path}`;
 }
 
@@ -104,17 +108,44 @@ export function parseSecretUse(value: unknown): SecretUse {
   return { kind: "proxy", hosts: hosts.map(parseHost), ...parseHeader(value) };
 }
 
+/** For `?repo=`: the secrets an agent without a repository gets. */
+export const NO_REPO = "none";
+
+/**
+ * Reads the `repo` of a request about secrets, which leaves it out for the ones every agent gets. Throws an Error for
+ * anything but one repository, as a slip must not make a project's secret everyone's.
+ */
+export function parseSecretRepo(given: ReadonlyArray<string>): string | undefined {
+  const [text] = given;
+  if (text === undefined) {
+    return undefined;
+  }
+  const ref = parseRepo(text);
+  if (given.length > 1 || ref === undefined || ref.branch !== undefined) {
+    throw new Error("repo must be one GitHub repository, as owner/name");
+  }
+  return ref.repo;
+}
+
 /** Reads `PUT /secrets/:name`. Throws an Error saying what is wrong. */
-export function parseSecretChange(name: string, body: unknown): SecretChange {
+export function parseSecretChange(
+  name: string,
+  repo: string | undefined,
+  body: unknown,
+): SecretChange {
   if (!NAME.test(name)) {
     throw new Error("a secret is named like an environment variable: letters, digits and _");
   }
   if (!isJsonObject(body)) {
     throw new Error("expected a JSON object");
   }
-  const { repo, value, use } = body;
+  const { value, use, ...others } = body;
+  const [other] = Object.keys(others);
+  if (other !== undefined) {
+    throw new Error(`${other} is not part of a secret; its repository goes in ?repo=owner/name`);
+  }
   const change: SecretChange = { name };
-  if (typeof repo === "string" && repo !== "") {
+  if (repo !== undefined) {
     change.repo = repo;
   }
   if (value !== undefined) {
@@ -160,24 +191,6 @@ function checkSecret(name: string, use: SecretUse, value: string): void {
   } catch {
     throw new Error("this value or header can't be sent as an HTTP header");
   }
-}
-
-/** The secrets an agent in `repo` gets: a project's own one replaces the personal one of the same name. */
-export function secretsFor<T extends SecretSummary>(
-  secrets: ReadonlyArray<T>,
-  repo: string | undefined,
-): Array<T> {
-  const byName = new Map<string, T>();
-  for (const secret of secrets) {
-    const isOwn = secret.repo !== undefined;
-    if (isOwn && secret.repo?.toLowerCase() !== repo?.toLowerCase()) {
-      continue;
-    }
-    if (isOwn || !byName.has(secret.name)) {
-      byName.set(secret.name, secret);
-    }
-  }
-  return [...byName.values()].toSorted((a, b) => (a.name < b.name ? -1 : 1));
 }
 
 function isAt({ host, pathPrefix }: Place, url: { host: string; path: string }): boolean {

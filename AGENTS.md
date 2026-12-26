@@ -7,7 +7,7 @@ Durable Pi agents on Cloudflare Workers, Durable Objects and Containers (`cf 1.0
 - Stay in plain TypeScript. Do not introduce Effect or Alchemy unless the underlying runtime or multi-cloud infra explicitly requires it.
 - Validate untrusted input once at the HTTP or RPC boundary and pass typed values inside.
 - Avoid `any`, `as unknown as`, and non-null assertions where narrowing works. Handle errors explicitly instead of swallowing them.
-- Keep credentials out of `Agent` Durable Objects and sandboxes. Provider keys and OAuth grants live in `Control`; outbound requests from sandboxes and MCP clients get their credentials injected in the stateless `Egress` entrypoint.
+- Keep platform credentials (provider keys, OAuth grants, GitHub and Cloudflare logins) and proxy secrets out of `Agent` Durable Objects and sandboxes. They live in `Control`; outbound requests from sandboxes and MCP clients get them injected in the stateless `Egress` entrypoint. The one exception is a value the owner stores as an environment secret (`secrets set --env`): it is put in the sandbox on purpose, straight from `Egress`, and never passes through an `Agent`.
 - Deploy only to the Cloudflare account named by `CLOUDFLARE_ACCOUNT_ID` in the untracked `.env`; never override it or deploy elsewhere.
 
 ## Comments

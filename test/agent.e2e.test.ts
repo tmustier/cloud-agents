@@ -239,6 +239,12 @@ describe("ephemeral deployment e2e", () => {
     return Array.isArray(res.json) ? res.json.filter(isJsonObject) : [];
   }
 
+  const resultsOf = async (id: string) =>
+    (await transcript(id))
+      .filter(({ role }) => role === "tool result")
+      .map(({ text }) => String(text))
+      .join("\n");
+
   const startNamed = async (name: string, task: string) => {
     const started = await api("POST", "/agents", {
       name,
@@ -351,15 +357,15 @@ describe("ephemeral deployment e2e", () => {
     ).toBe(true);
   });
 
-  it("gives an agent and its child the secrets of their project", async () => {
+  it("gives an agent the secrets of the repository it runs in, and pages in its Chrome none", async () => {
     const repo = "octocat/Hello-World";
     const hidden = randomBytes(12).toString("hex");
     const plain = randomBytes(12).toString("hex");
     const use = { kind: "proxy", hosts: ["postman-echo.com/headers"], header: "X-E2E-Key" };
     const put = async (name: string, body: JsonObject) =>
-      (await api("PUT", `/secrets/${name}`, body)).status;
-    expect(await put("E2E_HIDDEN", { repo, value: hidden, use })).toBe(200);
-    expect(await put("E2E_PLAIN", { repo, value: plain, use: { kind: "env" } })).toBe(200);
+      (await api("PUT", `/secrets/${name}?repo=${encodeURIComponent(repo)}`, body)).status;
+    expect(await put("E2E_HIDDEN", { value: hidden, use })).toBe(200);
+    expect(await put("E2E_PLAIN", { value: plain, use: { kind: "env" } })).toBe(200);
     expect(JSON.stringify((await api("GET", "/secrets")).json)).not.toContain(hidden);
 
     // The echo shows the value, which is why it is sent through a filter.
@@ -368,27 +374,44 @@ describe("ephemeral deployment e2e", () => {
       "echo plain=$(printf %s $E2E_PLAIN | sha256sum | cut -c1-16)",
       "echo sent=$(curl -s https://postman-echo.com/headers | jq -j '.headers[\"x-e2e-key\"]' | sha256sum | cut -c1-16)",
     ].join("; ");
+    const page = [
+      "agent-browser open https://postman-echo.com/headers > /dev/null",
+      "agent-browser get text body > /tmp/page",
+      "echo page=$(grep -c user-agent /tmp/page)-$(grep -c x-e2e-key /tmp/page)",
+    ].join("; ");
     const { agentId, status } = await runAgent(
-      `Run this in bash, exactly: ${probe}\nThen call agent_start with only these arguments: wait true and task "Reply with OK." Then reply with DONE.`,
+      [
+        `Run this in bash, exactly: ${probe}`,
+        `Then run this in bash, exactly: ${page}`,
+        "Then call agent_start twice, both with wait true and the task between the lines. The first call has no other arguments. The second also has",
+        `repo ${repo}`,
+        `---\nRun this in bash, exactly: ${probe}\nThen reply with DONE.\n---`,
+        "Then reply with DONE.",
+      ].join("\n"),
       repo,
     );
     expect(status).toBe("done");
-    const lines = await transcript(agentId);
-    const results = lines
-      .filter(({ role }) => role === "tool result")
-      .map(({ text }) => String(text))
-      .join("\n");
-    expect(results).toContain("tool sees added-by-egress");
-    expect(results).toContain(`plain=${digest(plain)}`);
-    expect(results).toContain(`sent=${digest(hidden)}`);
+    const has = ["tool sees added-by-egress", `plain=${digest(plain)}`, `sent=${digest(hidden)}`];
+    const own = await resultsOf(agentId);
+    for (const line of [...has, "page=1-0"]) {
+      expect(own).toContain(line);
+    }
     const agents = (await api("GET", "/agents")).json;
-    const child = Array.isArray(agents)
-      ? agents.filter(isJsonObject).find((one) => one["parentId"] === agentId)
-      : undefined;
-    expect(child?.["repo"]).toBe(repo);
+    const children = Array.isArray(agents)
+      ? agents.filter(isJsonObject).filter((one) => one["parentId"] === agentId)
+      : [];
+    expect(children).toHaveLength(2);
+    for (const child of children) {
+      const results = await resultsOf(String(child["id"]));
+      expect(results).toContain("plain=");
+      expect(has.filter((line) => results.includes(line))).toEqual(
+        child["repo"] === repo ? has : [],
+      );
+    }
+    expect(children.filter((child) => child["repo"] === repo)).toHaveLength(1);
 
     // One set while the agent has its machine reaches it with the next message.
-    expect(await put("E2E_LATER", { repo, value: "in-time", use: { kind: "env" } })).toBe(200);
+    expect(await put("E2E_LATER", { value: "in-time", use: { kind: "env" } })).toBe(200);
     await api("POST", `/agents/${agentId}/messages`, {
       text: 'Run `echo "later $E2E_LATER"` in bash and reply with its output.',
     });

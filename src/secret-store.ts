@@ -1,65 +1,100 @@
-import { changedSecret, parseSecretUse, secretsFor } from "./secrets";
+import { changedSecret, parseSecretUse } from "./secrets";
 import type { SecretChange, SecretSummary } from "./secrets";
 
 export type StoredSecret = SecretSummary & { value: string };
 
-type SecretRow = {
-  repo: string;
-  name: string;
-  how: string;
-  value: string;
-  updated_at: number;
-};
+type SummaryRow = { repo: string; name: string; how: string; updated_at: number };
+type SecretRow = SummaryRow & { value: string };
 
-/** One owner's secrets, kept in `Control`. */
+function summaryOf({ repo, name, how, updated_at }: SummaryRow): SecretSummary {
+  return {
+    name,
+    ...(repo !== "" && { repo }),
+    use: parseSecretUse(JSON.parse(how)),
+    updatedAt: updated_at,
+  };
+}
+
+/** Of two rows with one name, the project's comes last and stays. */
+function byName<Row extends SummaryRow>(rows: ReadonlyArray<Row>): Array<Row> {
+  return [...new Map(rows.map((row) => [row.name, row])).values()];
+}
+
+/** One owner's secrets, kept in `Control` beside its `agents` table. */
 export class SecretStore {
   readonly #sql: Pick<SqlStorage, "exec">;
 
   constructor(sql: Pick<SqlStorage, "exec">) {
     this.#sql = sql;
-    // GitHub's names ignore case. An empty one stands for every project.
+    // GitHub's names ignore case. An empty one stands for every agent.
     sql.exec(`CREATE TABLE IF NOT EXISTS secrets (
       repo TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL, how TEXT NOT NULL, value TEXT NOT NULL,
       updated_at INTEGER NOT NULL, PRIMARY KEY (repo, name))`);
   }
 
-  all(): Array<StoredSecret> {
+  all(): Array<SecretSummary> {
     return this.#sql
-      .exec<SecretRow>("SELECT * FROM secrets ORDER BY repo, name")
+      .exec<SummaryRow>("SELECT repo, name, how, updated_at FROM secrets ORDER BY repo, name")
       .toArray()
-      .map(({ repo, name, how, value, updated_at }) => ({
-        name,
-        ...(repo !== "" && { repo }),
-        use: parseSecretUse(JSON.parse(how)),
-        value,
-        updatedAt: updated_at,
-      }));
+      .map(summaryOf);
   }
 
-  /** What an agent in `repo` gets. */
-  forRepo(repo: string | undefined): Array<StoredSecret> {
-    return secretsFor(this.all(), repo);
+  /** What an agent in `repo` gets: a project's own secret replaces the one for every agent with the same name. */
+  forRepo(repo: string | undefined): Array<SecretSummary> {
+    const rows = this.#sql
+      .exec<SummaryRow>(
+        "SELECT repo, name, how, updated_at FROM secrets WHERE repo IN ('', ?) ORDER BY name, repo",
+        repo ?? "",
+      )
+      .toArray();
+    return byName(rows).map(summaryOf);
+  }
+
+  /** Nothing for an agent that is not one of this owner's. */
+  forAgent(agentId: string): Array<SecretSummary> {
+    const agent = this.#agent(agentId);
+    return agent === undefined ? [] : this.forRepo(agent.repo ?? undefined);
+  }
+
+  /** The same with their values. */
+  valuesForAgent(agentId: string): Array<StoredSecret> {
+    const agent = this.#agent(agentId);
+    if (agent === undefined) {
+      return [];
+    }
+    const rows = this.#sql
+      .exec<SecretRow>(
+        "SELECT * FROM secrets WHERE repo IN ('', ?) ORDER BY name, repo",
+        agent.repo ?? "",
+      )
+      .toArray();
+    return byName(rows).map((row) => ({ ...summaryOf(row), value: row.value }));
   }
 
   /** Throws an Error saying what is missing or wrong. */
-  set(change: SecretChange): StoredSecret {
-    const { name, repo } = change;
-    const existing = this.all().find(
-      (one) => one.name === name && one.repo?.toLowerCase() === repo?.toLowerCase(),
+  set(change: SecretChange): SecretSummary {
+    const { name } = change;
+    const repo = change.repo ?? "";
+    const [row] = this.#sql
+      .exec<SecretRow>("SELECT * FROM secrets WHERE repo = ? AND name = ?", repo, name)
+      .toArray();
+    const { use, value } = changedSecret(
+      change,
+      row === undefined ? undefined : { use: summaryOf(row).use, value: row.value },
     );
-    const { use, value } = changedSecret(change, existing);
-    const updatedAt = Date.now();
+    const how = JSON.stringify(use);
+    const updated_at = Date.now();
     this.#sql.exec(
       `INSERT INTO secrets (repo, name, how, value, updated_at) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (repo, name) DO UPDATE SET repo = excluded.repo, how = excluded.how, value = excluded.value,
          updated_at = excluded.updated_at`,
-      repo ?? "",
+      repo,
       name,
-      JSON.stringify(use),
+      how,
       value,
-      updatedAt,
+      updated_at,
     );
-    return { name, ...(repo !== undefined && { repo }), use, value, updatedAt };
+    return summaryOf({ repo, name, how, updated_at });
   }
 
   remove(name: string, repo: string | undefined): boolean {
@@ -67,5 +102,11 @@ export class SecretStore {
       this.#sql.exec("DELETE FROM secrets WHERE repo = ? AND name = ?", repo ?? "", name)
         .rowsWritten > 0
     );
+  }
+
+  #agent(id: string): { repo: string | null } | undefined {
+    return this.#sql
+      .exec<{ repo: string | null }>("SELECT repo FROM agents WHERE id = ?", id)
+      .toArray()[0];
   }
 }

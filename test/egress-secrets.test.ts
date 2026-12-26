@@ -84,12 +84,21 @@ describe("a sandbox's requests", () => {
     expect(JSON.stringify(control.recordEgress.mock.calls)).not.toContain("pay-value");
   });
 
-  it("don't get it over HTTP, elsewhere, or when a page in Chrome made them", async () => {
+  it("get it on the usual port, however that is written", async () => {
+    const { request } = await send("https://api.pay.example:443/v1/charges");
+    expect(request?.headers.get("authorization")).toBe("Bearer pay-value");
+  });
+
+  it("don't get it over HTTP, elsewhere, on another port, by a path that leaves its folder, or when a page in Chrome made them", async () => {
     const pay = "https://api.pay.example/v1/charges";
     const bare: Array<[string, Record<string, string>?]> = [
       ["http://api.pay.example/v1/charges"],
       ["https://api.pay.example/v2/charges"],
       ["https://other.example/v1/charges"],
+      ["https://api.pay.example:8443/v1/charges"],
+      ["https://api.pay.example/v1/..%2fadmin"],
+      ["https://api.pay.example/v1/%252e%252e%252fadmin"],
+      ["https://api.pay.example/v1/..;/admin"],
       [pay, { "sec-fetch-site": "cross-site" }],
       [pay, { "sec-fetch-site": "none" }],
       [pay, { origin: "https://evil.example" }],

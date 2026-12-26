@@ -39,7 +39,7 @@ import type { LifecycleJobOutcome } from "agents/lifecycle";
 import { objectName } from "./object-name.ts";
 import { Approval, approvalExtension } from "./approvals";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
-import { childRepo, projectText } from "./project";
+import { projectText } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
@@ -510,7 +510,8 @@ export class Agent extends DurableObject<Env> {
       this.#ownerCache = record.owner;
       return record.owner;
     }
-    return this.env.OWNER;
+    // Without one, it is unknown whose secrets and logins it may use.
+    throw new Error("This agent was not set up, as starting it was cut off. Start a new one.");
   }
 
   #controlFor(owner: string) {
@@ -688,7 +689,7 @@ export class Agent extends DurableObject<Env> {
             repo: {
               type: "string",
               description:
-                'A GitHub repository to start in, owner/name or owner/name@branch: cloned and set up before the child begins, which gets its secrets. Sandbox only. Left out, a child in a sandbox starts in the repository and branch you were started in, if any; "none" gives it an empty folder.',
+                "A GitHub repository to start in, owner/name or owner/name@branch: cloned and set up before the child begins, which also gets that repository's secrets. Without it a child has an empty folder and only the secrets every agent gets. Sandbox only.",
             },
             cwd: {
               type: "string",
@@ -773,13 +774,8 @@ export class Agent extends DurableObject<Env> {
             spawnInput.allowedDomains = childAllowedDomains;
           }
           const first: FirstMessage = {};
-          const repo = childRepo(
-            typeof args["repo"] === "string" ? args["repo"] : "",
-            this.ctx.storage.kv.get<Project>("project"),
-            parseAgentTarget(resolvedTarget).kind,
-          );
-          if (repo !== undefined) {
-            const opened = await ctrl.openProject(repo);
+          if (typeof args["repo"] === "string" && args["repo"].trim() !== "") {
+            const opened = await ctrl.openProject(args["repo"]);
             if ("error" in opened) {
               return { output: [{ type: "text", text: opened.error }], isError: true };
             }

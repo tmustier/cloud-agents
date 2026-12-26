@@ -5,6 +5,7 @@ import { SecretStore } from "../src/secret-store.ts";
 import {
   describeUse,
   parseSecretChange,
+  parseSecretRepo,
   parseSecretUse,
   secretExports,
   secretHeaders,
@@ -34,8 +35,12 @@ function fake<T>(parts: unknown): T {
 
 const at = (host: string, path = "/") => ({ host, path });
 
-function store(): SecretStore {
+function store(agents: Record<string, string | null> = {}): SecretStore {
   const database = new DatabaseSync(":memory:");
+  database.exec("CREATE TABLE agents (id TEXT PRIMARY KEY, repo TEXT)");
+  for (const [id, repo] of Object.entries(agents)) {
+    database.prepare("INSERT INTO agents VALUES (?, ?)").run(id, repo);
+  }
   const sql = {
     exec: (query: string, ...bindings: Array<string | number>) => {
       const statement = database.prepare(query);
@@ -62,6 +67,14 @@ describe("reading a secret", () => {
     });
   });
 
+  it("tells one repository from every agent, and refuses anything else", () => {
+    expect(parseSecretRepo([])).toBeUndefined();
+    expect(parseSecretRepo(["https://github.com/me/shop"])).toBe("me/shop");
+    for (const given of [[""], [" "], ["shop"], ["none"], ["me/shop@dev"], ["me/a", "me/b"]]) {
+      expect(() => parseSecretRepo(given)).toThrow("one GitHub repository");
+    }
+  });
+
   it("refuses what could not work or would give the value away", () => {
     for (const hosts of [[], ["*"], ["http://a.example"], ["a b"], ["a.example:x"]]) {
       expect(() => proxy(hosts)).toThrow();
@@ -70,9 +83,13 @@ describe("reading a secret", () => {
     expect(() => proxy(["a.example"], { header: "X", basicUser: "me" })).toThrow("not both");
     expect(() => parseSecretUse({ kind: "other" })).toThrow();
     for (const name of ["", "A-B", "1A", "A;rm"]) {
-      expect(() => parseSecretChange(name, { value: "v" })).toThrow("named like");
+      expect(() => parseSecretChange(name, undefined, { value: "v" })).toThrow("named like");
     }
-    expect(() => parseSecretChange("A", { value: "" })).toThrow("value");
+    expect(() => parseSecretChange("A", undefined, { value: "" })).toThrow("value");
+    for (const repo of ["me/shop", "", 7, null]) {
+      expect(() => parseSecretChange("A", undefined, { value: "v", repo })).toThrow("?repo=");
+    }
+    expect(() => proxy(["a.example/v1%2fb"])).toThrow("different folders");
   });
 });
 
@@ -86,7 +103,18 @@ describe("what a request gets", () => {
       { name: "authorization", value: "Bearer k1", secret: "PAY" },
     ]);
     expect(secretHeaders(secrets, at("api.pay.example", "/v1"))).toHaveLength(1);
-    for (const path of ["/", "/v10/charges", "/v1/%2e%2e/admin", "/v2/v1/"]) {
+    for (const path of [
+      "/",
+      "/v10/charges",
+      "/v2/v1/",
+      "/v1/%2e%2e/admin",
+      "/v1/..%2fadmin",
+      "/v1/x%2F..%2F..%2Fadmin",
+      "/v1/%252e%252e%252fadmin",
+      "/v1/..;/admin",
+      "/v1/..%5cadmin",
+      "/v1/%c0%ae%c0%ae/admin",
+    ]) {
       expect(secretHeaders(secrets, at("api.pay.example", path))).toEqual([]);
     }
     expect(secretHeaders(secrets, at("eu.wide.example"))).toEqual([
@@ -169,37 +197,56 @@ describe("what an agent is told", () => {
 describe("the store", () => {
   const env = { kind: "env" };
 
-  it("gives a project its own secrets and the personal ones, its own first", () => {
-    const secrets = store();
-    secrets.set(parseSecretChange("SHARED", { value: "personal", use: env }));
-    secrets.set(parseSecretChange("MINE", { value: "m", use: env }));
-    secrets.set(parseSecretChange("SHARED", { repo: "me/Shop", value: "project", use: env }));
-    secrets.set(parseSecretChange("OTHER", { repo: "me/other", value: "o", use: env }));
-    const values = (repo?: string) =>
-      secrets.forRepo(repo).map(({ name, value }) => `${name}=${value}`);
-    expect(values("me/shop")).toEqual(["MINE=m", "SHARED=project"]);
-    expect(values("me/other")).toEqual(["MINE=m", "OTHER=o", "SHARED=personal"]);
-    expect(values()).toEqual(["MINE=m", "SHARED=personal"]);
-    expect(secrets.all()).toHaveLength(4);
+  const seeded = (agents?: Record<string, string | null>) => {
+    const secrets = store(agents);
+    secrets.set(parseSecretChange("SHARED", undefined, { value: "everyone", use: env }));
+    secrets.set(parseSecretChange("MINE", undefined, { value: "m", use: env }));
+    secrets.set(parseSecretChange("SHARED", "me/Shop", { value: "project", use: env }));
+    secrets.set(parseSecretChange("OTHER", "me/other", { value: "o", use: env }));
+    return secrets;
+  };
+
+  it("gives an agent its repository's secrets and everyone's, its repository's first", () => {
+    const secrets = seeded({ shop: "me/shop", other: "me/other", none: null });
+    const values = (id: string) =>
+      secrets.valuesForAgent(id).map(({ name, value }) => `${name}=${value}`);
+    expect(values("shop")).toEqual(["MINE=m", "SHARED=project"]);
+    expect(values("other")).toEqual(["MINE=m", "OTHER=o", "SHARED=everyone"]);
+    expect(values("none")).toEqual(["MINE=m", "SHARED=everyone"]);
+    expect(secrets.forAgent("shop")).toMatchObject([{ name: "MINE" }, { repo: "me/Shop" }]);
+    expect(secrets.forRepo(undefined)).toHaveLength(2);
+    expect(JSON.stringify([secrets.all(), secrets.forAgent("shop")])).not.toContain("everyone");
+  });
+
+  it("gives another owner's agent nothing, whatever it is asked", () => {
+    const [ada, bob] = [seeded({ hers: null }), store({ his: null })];
+    expect(ada.valuesForAgent("his")).toEqual([]);
+    expect(ada.forAgent("his")).toEqual([]);
+    expect(ada.valuesForAgent("unknown")).toEqual([]);
+    expect(bob.valuesForAgent("his")).toEqual([]);
   });
 
   it("changes the value or the use alone, and deletes", () => {
-    const secrets = store();
+    const secrets = store({ shop: "me/shop" });
     const use = { kind: "proxy", hosts: ["a.example"] };
-    expect(() => secrets.set(parseSecretChange("KEY", { value: "one" }))).toThrow(
+    expect(() => secrets.set(parseSecretChange("KEY", undefined, { value: "one" }))).toThrow(
       "--host or --env",
     );
-    expect(() => secrets.set(parseSecretChange("KEY", { use }))).toThrow("needs a value");
-    secrets.set(parseSecretChange("KEY", { repo: "me/shop", value: "one", use }));
-    secrets.set(parseSecretChange("KEY", { repo: "Me/Shop", value: "two" }));
-    expect(secrets.all()).toMatchObject([{ value: "two", use: { hosts: ["a.example"] } }]);
-    secrets.set(
-      parseSecretChange("KEY", { repo: "me/shop", use: { ...use, hosts: ["b.example"] } }),
+    expect(() => secrets.set(parseSecretChange("KEY", undefined, { use }))).toThrow(
+      "needs a value",
     );
-    expect(secrets.all()).toMatchObject([{ value: "two", use: { hosts: ["b.example"] } }]);
-    expect(() =>
-      secrets.set(parseSecretChange("KEY", { repo: "me/shop", value: "two\nlines" })),
-    ).toThrow("can't be sent");
+    secrets.set(parseSecretChange("KEY", "me/shop", { value: "one", use }));
+    secrets.set(parseSecretChange("KEY", "Me/Shop", { value: "two" }));
+    expect(secrets.valuesForAgent("shop")).toMatchObject([
+      { value: "two", use: { hosts: ["a.example"] } },
+    ]);
+    secrets.set(parseSecretChange("KEY", "me/shop", { use: { ...use, hosts: ["b.example"] } }));
+    expect(secrets.valuesForAgent("shop")).toMatchObject([
+      { value: "two", use: { hosts: ["b.example"] } },
+    ]);
+    expect(() => secrets.set(parseSecretChange("KEY", "me/shop", { value: "two\nlines" }))).toThrow(
+      "can't be sent",
+    );
     expect(secrets.remove("KEY", undefined)).toBe(false);
     expect(secrets.remove("KEY", "me/shop")).toBe(true);
     expect(secrets.all()).toEqual([]);

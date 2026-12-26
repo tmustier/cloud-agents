@@ -106,7 +106,7 @@ export const api = {
   repositories: () => read<Array<RepositoryOption>>("/repositories"),
   /** What an agent in `repo` gets, or one in none. */
   secrets: (repo: string | null) =>
-    read<Array<SecretSummary>>(`/secrets?repo=${encodeURIComponent(repo ?? "")}`),
+    read<Array<SecretSummary>>(`/secrets?repo=${encodeURIComponent(repo ?? "none")}`),
   settings: (id: string, of: { model?: string; thinking?: string }) =>
     change(`/agents/${id}/settings`, of),
   rename: (id: string, name: string) => change(`/agents/${id}/name`, { name }),
