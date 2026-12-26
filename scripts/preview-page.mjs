@@ -1,0 +1,378 @@
+// Builds the page and serves it with invented agents, without Cloudflare: node scripts/preview-page.mjs [port]
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, normalize } from "node:path";
+import process from "node:process";
+
+const root = join(import.meta.dirname, "..");
+const folder = join(tmpdir(), "cloud-agents-page");
+const port = Number(process.argv[2] ?? 4173);
+execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir"], {
+  cwd: root,
+  env: { ...process.env, VITEST: "1" },
+  stdio: "inherit",
+});
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const now = Date.now();
+const APP = "ada/weather-app";
+const SITE = "ada/website";
+
+const PULL = `https://github.com/${APP}/pull/41`;
+const MORNING = {
+  id: "s1",
+  time: { at: "08:00", timeZone: "Europe/London", days: [1, 2, 3, 4, 5] },
+  message: "Look for new sign-ups and sum them up.",
+  nextAt: now + 9 * HOUR,
+};
+
+function agent(id, name, ago, more = {}) {
+  return {
+    id,
+    owner: "ada",
+    requester: "ada",
+    name,
+    task: `${name}, please.`,
+    model: "anthropic/claude-opus-5-5",
+    createdAt: now - ago - HOUR,
+    updatedAt: now - ago,
+    status: "idle",
+    sandbox: false,
+    pendingApprovals: 0,
+    usageInput: 210_000,
+    usageOutput: 9000,
+    usageCost: 1.27,
+    ...more,
+  };
+}
+
+const agents = [
+  agent("asks", "Rain alerts", 4 * MINUTE, {
+    repo: APP,
+    unread: true,
+    needsYou: "question",
+    activity: "Asks whether to open a pull request",
+    replies: ["Yes", "No"],
+  }),
+  agent("failed", "Upgrade the map library", 25 * MINUTE, {
+    repo: APP,
+    status: "failed",
+    unread: true,
+    needsYou: "failure",
+    activity: "The model's provider is overloaded",
+  }),
+  agent("approval", "Reply to the venue", 50 * MINUTE, {
+    status: "waiting_approval",
+    pendingApprovals: 1,
+    needsYou: "approval",
+  }),
+  agent("notes", "Notes on the launch", 3 * DAY, {
+    pinned: true,
+    activity: "Added the two dates you gave",
+  }),
+  agent("works", "Offline mode", MINUTE, {
+    repo: APP,
+    status: "running",
+    sandbox: true,
+    activity: "npm test -- --run src/offline",
+  }),
+  agent("child", "Check the old browsers", MINUTE, {
+    repo: APP,
+    parentId: "works",
+    status: "running",
+    activity: "Reading src/offline.ts",
+  }),
+  agent("merged", "Dark mode for the charts", 2 * HOUR, {
+    repo: APP,
+    unread: true,
+    activity: "Merged, checks green",
+  }),
+  agent("choice", "Pick a font for the headings", 5 * HOUR, {
+    repo: SITE,
+    activity: "Offers three fonts to choose from",
+    replies: ["Use Inter", "Use Literata", "Show me both"],
+  }),
+  agent("typo", "Typos on the about page", DAY, {
+    repo: SITE,
+    activity: "Fixed 4 typos and pushed them to main",
+  }),
+  agent("trip", "Trains to Lisbon", 2 * DAY, { activity: "Found 2 routes under 24 hours" }),
+  agent("pull", "Faster start-up", 3 * HOUR, {
+    repo: APP,
+    watches: [PULL],
+    activity: "Opened a pull request, waits for its checks",
+  }),
+  agent("daily", "Morning sign-ups", 15 * HOUR, {
+    schedules: [MORNING],
+    activity: "12 new sign-ups since yesterday",
+  }),
+  agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
+  agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
+];
+
+const said = (id, text, at, more = {}) => ({
+  id,
+  role: "user",
+  parts: [{ type: "text", text }],
+  source: "user",
+  author: "ada",
+  at,
+  ...more,
+});
+const answered = (id, text, at) => ({
+  id,
+  role: "assistant",
+  parts: [{ type: "text", text }],
+  at,
+  model: "anthropic/claude-opus-5-5",
+  context: 84_000,
+  cached: 0.93,
+});
+
+function chatOf({ task, updatedAt, activity, needsYou }) {
+  const start = updatedAt - 6 * MINUTE;
+  const asks =
+    needsYou === "question" ? "\n\nShall I open a pull request for it?" : `\n\n${activity ?? ""}.`;
+  return [
+    said(1, task, start),
+    {
+      id: 2,
+      role: "assistant",
+      parts: [
+        {
+          type: "tool_call",
+          callId: "c1",
+          name: "bash",
+          arguments: { command: "npm test\nnpm run check" },
+        },
+        { type: "tool_call", callId: "c2", name: "edit", arguments: { path: "src/alerts.ts" } },
+      ],
+      at: start + MINUTE,
+    },
+    {
+      id: 3,
+      role: "tool",
+      parts: [
+        {
+          type: "tool_result",
+          callId: "c1",
+          name: "bash",
+          text: "42 passed",
+          isError: false,
+          durationMs: 8100,
+        },
+        { type: "tool_result", callId: "c2", name: "edit", text: "Edited.", isError: false },
+      ],
+      at: start + 2 * MINUTE,
+    },
+    answered(
+      4,
+      `The work is done and all **42 tests** pass. I changed how the forecast is read, so an alert now comes an hour before the rain instead of with it.${asks}`,
+      updatedAt,
+    ),
+  ];
+}
+
+const chats = new Map();
+const readers = new Map();
+const live = (id) => ({
+  busy: agents.find((one) => one.id === id)?.status === "running",
+  partial: [],
+  tools: [],
+  queued: [],
+  compacting: false,
+  model: "anthropic/claude-opus-5-5",
+  thinking: "medium",
+});
+const entriesOf = (one) => {
+  if (!chats.has(one.id)) {
+    chats.set(one.id, chatOf(one));
+  }
+  return chats.get(one.id);
+};
+const tell = (id, event) => {
+  for (const response of readers.get(id) ?? []) {
+    response.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
+};
+function add(one, make) {
+  const entries = entriesOf(one);
+  const entry = make(entries.length + 1);
+  entries.push(entry);
+  one.updatedAt = Date.now();
+  tell(one.id, { type: "update", entries: [entry], live: live(one.id) });
+}
+
+/** The agent works for three seconds, then asks something. */
+function hear(one, text) {
+  Object.assign(one, {
+    status: "running",
+    activity: "Reading README.md",
+    unread: false,
+    needsYou: undefined,
+    replies: undefined,
+    archivedAt: undefined,
+  });
+  add(one, (id) => said(id, text, Date.now()));
+  setTimeout(() => {
+    Object.assign(one, {
+      status: "idle",
+      activity: "Asks whether to go on",
+      unread: true,
+      needsYou: "question",
+      replies: ["Yes", "No"],
+    });
+    add(one, (id) => answered(id, "I looked into it. Shall I go on?", Date.now()));
+  }, 3000);
+}
+
+const PATCH = `@@ -1,4 +1,5 @@
+ export function alertAt(rain) {
+-  return rain.start;
++  const hour = 3_600_000;
++  return rain.start - hour;
+ }`;
+const CHANGES = {
+  state: "saved",
+  capturedAt: now - 4 * MINUTE,
+  more: 0,
+  repos: [
+    {
+      path: ".",
+      branch: "rain-alerts",
+      files: [
+        { path: "src/alerts.ts", status: "modified", additions: 2, deletions: 1, patch: PATCH },
+        { path: "src/alerts.test.ts", status: "added", additions: 23, deletions: 0, omitted: true },
+        {
+          path: "src/old-alerts.ts",
+          status: "deleted",
+          additions: 0,
+          deletions: 14,
+          omitted: true,
+        },
+      ],
+    },
+  ],
+};
+const MODELS = {
+  default: { model: "anthropic/claude-opus-5-5", thinking: "medium" },
+  models: ["opus", "sonnet", "haiku"].map((name) => ({
+    id: `anthropic/claude-${name}-5-5`,
+    name: `Claude ${name[0].toUpperCase()}${name.slice(1)} 5.5`,
+    provider: "Anthropic",
+    thinking: ["off", "low", "medium", "high"],
+    contextWindow: 200_000,
+  })),
+};
+
+const READS = {
+  changes: (one) => (one.repo === undefined ? { state: "none" } : CHANGES),
+  files: () => ["README.md", "src/alerts.ts", "src/alerts.test.ts"],
+  entries: () => ({ entries: [] }),
+};
+const WRITES = {
+  messages: (one, { text }) => hear(one, text),
+  seen: (one, { seen }) =>
+    Object.assign(one, {
+      unread: !seen,
+      ...(seen && one.needsYou !== "approval" && { needsYou: undefined }),
+    }),
+  pin: (one, { pinned }) => Object.assign(one, { pinned }),
+  name: (one, { name }) => Object.assign(one, { name }),
+  abort: (one) => Object.assign(one, { status: "idle", activity: undefined }),
+  stop: (one) => Object.assign(one, { status: "stopped", activity: undefined }),
+  archive: (one) => Object.assign(one, { archivedAt: Date.now() }),
+  restore: (one) => Object.assign(one, { archivedAt: undefined }),
+  watches: (one, { stop }) =>
+    Object.assign(one, { watches: one.watches?.filter((url) => url !== stop) }),
+  schedules: (one, { stop }) =>
+    Object.assign(one, { schedules: one.schedules?.filter(({ id }) => id !== stop) }),
+  settings: () => {},
+  compact: () => {},
+};
+
+function stream(one, response) {
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  const open = readers.get(one.id) ?? new Set();
+  readers.set(one.id, open.add(response));
+  response.on("close", () => open.delete(response));
+  const event = { type: "snapshot", entries: entriesOf(one), live: live(one.id) };
+  response.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+function answer(method, path, body) {
+  const [kind, id, action] = path.split("/").filter(Boolean);
+  if (kind === "models") {
+    return MODELS;
+  }
+  if (kind === "repositories") {
+    return [APP, SITE].map((repo) => ({ repo, private: false }));
+  }
+  if (kind !== "agents") {
+    return undefined;
+  }
+  if (id === undefined && method === "GET") {
+    return agents;
+  }
+  if (id === undefined) {
+    const made = agent(randomUUID(), body.task.slice(0, 60), 0, { task: body.task });
+    agents.unshift(Object.assign(made, body.repo && { repo: body.repo }));
+    chats.set(made.id, []);
+    hear(made, body.task);
+    return made;
+  }
+  const one = agents.find((known) => known.id === id);
+  const does = (method === "GET" ? READS : WRITES)[action];
+  if (one === undefined || does === undefined) {
+    return undefined;
+  }
+  return does(one, body) ?? { ok: true };
+}
+
+const TYPES = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".png": "image/png",
+  ".woff2": "font/woff2",
+};
+
+async function bodyOf(request) {
+  let text = "";
+  for await (const chunk of request) {
+    text += chunk;
+  }
+  return text.startsWith("{") ? JSON.parse(text) : {};
+}
+
+createServer(async (request, response) => {
+  const { pathname } = new URL(request.url ?? "/", "http://preview");
+  if (pathname.startsWith("/api/")) {
+    const path = pathname.slice("/api".length);
+    const followed = /^\/agents\/([\w-]+)\/stream$/.exec(path)?.[1];
+    const one = agents.find(({ id }) => id === followed);
+    if (one !== undefined) {
+      stream(one, response);
+      return;
+    }
+    const found = answer(request.method, path, await bodyOf(request));
+    response.writeHead(found === undefined ? 404 : 200, { "content-type": "application/json" });
+    const missing = { error: `The preview has no answer to ${request.method} ${path}` };
+    response.end(JSON.stringify(found ?? missing));
+    return;
+  }
+  const path = normalize(pathname);
+  const file = extname(path) === "" ? "/index.html" : path;
+  try {
+    const bytes = readFileSync(join(folder, file));
+    response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
+    response.end(bytes);
+  } catch {
+    response.writeHead(404).end();
+  }
+}).listen(port, () => console.log(`http://localhost:${port}`));
