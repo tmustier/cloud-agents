@@ -4,6 +4,7 @@ import type { Row } from "../clients/pi-roam/chat-model.ts";
 import { figureLine } from "../web/figure-text.ts";
 import { keep, kept } from "../web/kept.ts";
 import { withNews } from "../web/news.ts";
+import { startedWords } from "../web/started.ts";
 import { hasArrived } from "../web/sending.ts";
 import { IDLE } from "../src/timeline.ts";
 
@@ -102,5 +103,18 @@ describe("chats kept for another visit", () => {
       busy: true,
       model: "anthropic/claude-opus-5-5",
     });
+  });
+});
+
+describe("the line for the agents one started", () => {
+  it("counts them, those at work and those that wait for the person", () => {
+    expect(startedWords([agent("a")])).toBe("1 agent");
+    expect(
+      startedWords([
+        agent("a", { status: "running" }),
+        agent("b", { needsYou: "question" }),
+        agent("c"),
+      ]),
+    ).toBe("3 agents · 1 working · 1 for you");
   });
 });

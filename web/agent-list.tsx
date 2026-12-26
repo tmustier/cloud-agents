@@ -17,6 +17,7 @@ import { fetchAhead } from "./kept.ts";
 import { AT_ONCE } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
+import { startedWords } from "./started.ts";
 
 const HEADINGS: Record<AgentGroup["kind"], string> = {
   needsYou: "Needs you",
@@ -242,6 +243,45 @@ function Answers({ agent, refresh }: { agent: AgentRow; refresh: () => Promise<v
   );
 }
 
+/** The agents `node`'s agent started, behind one line until it is pressed or one of them is open. */
+function Started({
+  node,
+  selected,
+  refresh,
+}: {
+  node: AgentNode;
+  selected: string | undefined;
+  refresh: () => Promise<void>;
+}) {
+  const key = `started:${node.agent.id}`;
+  const [isOpen, setOpen] = useState(() => localStorage.getItem(key) === "open");
+  const below = node.children.flatMap(familyOf);
+  const shows = isOpen || below.some((agent) => agent.id === selected);
+  return (
+    <>
+      <button
+        type="button"
+        className="started"
+        aria-expanded={shows}
+        onClick={() => {
+          setOpen(!shows);
+          localStorage.setItem(key, shows ? "closed" : "open");
+        }}
+      >
+        <ChevronIcon />
+        {below.some((agent) => agent.unread === true) && (
+          <span className="unread" role="img" aria-label="unread" />
+        )}
+        {below.some((agent) => agent.status === "running") && (
+          <span className="working" aria-hidden="true" />
+        )}
+        {startedWords(below)}
+      </button>
+      {shows && <Rows nodes={node.children} selected={selected} refresh={refresh} />}
+    </>
+  );
+}
+
 function Rows({
   nodes,
   selected,
@@ -269,7 +309,7 @@ function Rows({
           </a>
           <Answers agent={node.agent} refresh={refresh} />
           {node.children.length > 0 && (
-            <Rows nodes={node.children} selected={selected} refresh={refresh} />
+            <Started node={node} selected={selected} refresh={refresh} />
           )}
         </li>
       ))}

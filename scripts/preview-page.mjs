@@ -98,6 +98,14 @@ const agents = [
     status: "running",
     activity: "Reading src/offline.ts",
   }),
+  ...["Safari 15", "Firefox ESR", "Samsung Internet", "Chrome on Android 10"].map((browser, at) =>
+    agent(`reader-${at}`, `Try ${browser}`, (at + 2) * 20 * MINUTE, {
+      repo: APP,
+      parentId: "works",
+      activity:
+        at === 2 ? "Asks whether to go on without a device" : `Offline mode works in ${browser}`,
+    }),
+  ),
   agent("merged", "Dark mode for the charts", 2 * HOUR, {
     repo: APP,
     unread: true,
