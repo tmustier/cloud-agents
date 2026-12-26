@@ -4,7 +4,15 @@ import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
-import { before, keepWhileSent, storeDraft, storedDraft, toSend, uploading } from "./draft.ts";
+import {
+  before,
+  dropDraft,
+  keepWhileSent,
+  storeDraft,
+  storedDraft,
+  toSend,
+  uploading,
+} from "./draft.ts";
 import type { Message, MessageChip, Written } from "./draft.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -34,6 +42,7 @@ export function MessageBox({
   sendsAtOnce = false,
   files: listFiles,
   commands = NO_COMMANDS,
+  uploadTo,
 }: {
   draft: string;
   placeholder: string;
@@ -49,6 +58,8 @@ export function MessageBox({
   files?: () => Promise<Array<string>>;
   /** What `/` offers at the start of a message. */
   commands?: ReadonlyArray<Command>;
+  /** Another member's agent, whose owner keeps what is attached. */
+  uploadTo?: string | undefined;
 }) {
   const [message, setMessage] = useState<Message>(() => storedDraft(draft));
   const { pending, problem, run } = useAction();
@@ -80,7 +91,7 @@ export function MessageBox({
     const way = new AbortController();
     ways.current.set(chip.id, way);
     try {
-      const kept = await upload(file, way.signal);
+      const kept = await upload(file, way.signal, uploadTo);
       setMessage((now) =>
         now.map((part) =>
           typeof part !== "string" && part.kind === "file" && part.id === chip.id
@@ -109,6 +120,7 @@ export function MessageBox({
     tried.current = undefined;
     if (!sendsAtOnce) {
       if (await run(() => send({ text, files, key }))) {
+        dropDraft(draft);
         setMessage([]);
       } else {
         tried.current = { said, key };

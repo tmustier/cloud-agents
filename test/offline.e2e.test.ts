@@ -19,6 +19,7 @@ const ROOT = join(import.meta.dirname, "..");
 const WAIT = { timeout: 30_000, interval: 200 };
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
+const BOX = "document.querySelector('[role=textbox]')";
 
 function mail(to: string): string {
   return `/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"${to}","body":"Hello"}`;
@@ -263,6 +264,125 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/stop`);
   });
 
+  it("shares an agent with another member, to read and then to prompt", async () => {
+    const admin = (method: string, path: string, body?: unknown) => worker.api(method, path, body);
+    await admin("POST", "/users", { owner: "bob", displayName: "Bob", email: "Bob@example.com" });
+    const { json: made } = await admin("POST", "/tokens", { owner: "bob" });
+    const token = isJsonObject(made) ? String(made["token"]) : "";
+    const bob = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(`${worker.url}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: body === undefined || method === "GET" ? null : JSON.stringify(body),
+      });
+      const json: unknown = await response.json().catch(() => undefined);
+      return { status: response.status, json };
+    };
+    const sees = async () => {
+      const { json } = await bob("GET", "/agents?shared=1");
+      return Array.isArray(json) ? json.filter(isJsonObject) : [];
+    };
+    const taken = await fetch(`${worker.url}/users`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ owner: "cy", email: "bob@example.com" }),
+    });
+    expect(taken.status).toBe(400);
+    expect((await bob("GET", "/workspace")).json).toMatchObject({
+      me: { owner: "bob", role: "member" },
+      sharing: "private",
+      members: [
+        { owner: "offline", role: "admin" },
+        { owner: "bob", displayName: "Bob", email: "bob@example.com", disabled: false },
+      ],
+    });
+    expect((await bob("PUT", "/workspace", { sharing: "prompt" })).status).toBe(403);
+    expect((await bob("POST", "/users", { owner: "cy" })).status).toBe(403);
+
+    const id = await start("Count the sign-ups");
+    await says(id, "assistant", "You said: Count the sign-ups");
+    expect(await sees()).toEqual([]);
+    for (const [method, path] of [
+      ["GET", ""],
+      ["GET", "/transcript"],
+      ["POST", "/messages"],
+      ["POST", "/sharing"],
+    ] as const) {
+      expect((await bob(method, `/agents/${id}${path}`, { text: "Hello" })).status).toBe(404);
+    }
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "view" });
+    expect(await sees()).toMatchObject([{ id, owner: "offline", sharing: "view", access: "view" }]);
+    expect((await sees())[0]).not.toHaveProperty("unread");
+    expect((await bob("GET", "/agents")).json).toEqual([]);
+    expect((await bob("GET", `/agents/${id}/transcript`)).json).toContainEqual({
+      role: "user",
+      text: "Count the sign-ups",
+    });
+    expect((await bob("GET", `/agents/${id}/entries?through=99`)).status).toBe(200);
+    for (const action of ["messages", "abort", "sharing", "name", "archive", "stop", "seen"]) {
+      const refused = await bob("POST", `/agents/${id}/${action}`, { text: "Hello", name: "Mine" });
+      expect(refused).toMatchObject({ status: 403 });
+    }
+    expect((await bob("POST", `/files?name=a.txt&agent=${id}`, {})).status).toBe(403);
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "prompt" });
+    const { json: file } = await bob("POST", `/files?name=note.txt&agent=${id}`, { note: 1 });
+    const fileId = isJsonObject(file) ? String(file["id"]) : "";
+    expect(
+      await bob("POST", `/agents/${id}/messages`, {
+        text: "And the sign-outs",
+        files: [fileId],
+        requester: "offline",
+        source: "webhook",
+      }),
+    ).toMatchObject({ status: 200, json: { accepted: true } });
+    await says(
+      id,
+      "assistant",
+      "You said: [source=user author=bob requester=bob]\n\nAnd the sign-outs",
+    );
+    const { json: page } = await admin("GET", `/agents/${id}/entries?through=99`);
+    const entries = isJsonObject(page) && Array.isArray(page["entries"]) ? page["entries"] : [];
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        role: "user",
+        author: "bob",
+        source: "user",
+        files: [expect.objectContaining({ id: fileId, name: "note.txt" })],
+      }),
+    );
+    expect((await bob("GET", `/files/${fileId}`)).status).toBe(404);
+    expect((await bob("GET", `/files/${fileId}?agent=${id}`)).json).toEqual({ note: 1 });
+    expect((await admin("GET", `/files/${fileId}`)).json).toEqual({ note: 1 });
+    expect((await bob("POST", `/agents/${id}/name`, { name: "Mine" })).status).toBe(403);
+    expect((await bob("GET", `/agents/${id}/terminal`)).status).toBe(403);
+    expect((await bob("GET", "/approvals")).json).toEqual([]);
+
+    await admin("POST", `/agents/${id}/sharing`, { sharing: "private" });
+    expect(await sees()).toEqual([]);
+    expect((await bob("GET", `/agents/${id}/transcript`)).status).toBe(404);
+    expect((await bob("GET", `/files/${fileId}?agent=${id}`)).status).toBe(404);
+
+    await admin("PUT", "/workspace", { sharing: "view" });
+    try {
+      const parent = await start('/agent_start {"task":"Say cheese","wait":true}');
+      await says(parent, "assistant", "It returned: Child agent");
+      const family = await vi.waitUntil(async () => {
+        const shared = await sees();
+        return shared.length === 2 ? shared : undefined;
+      }, WAIT);
+      expect(family).toContainEqual(expect.objectContaining({ id: parent, access: "view" }));
+      expect(family).toContainEqual(expect.objectContaining({ parentId: parent, access: "view" }));
+      await admin("POST", `/agents/${parent}/sharing`, { sharing: "private" });
+      expect(await sees()).toEqual([]);
+    } finally {
+      await admin("PUT", "/workspace", { sharing: "private" });
+    }
+    await admin("DELETE", "/users/bob");
+    expect((await bob("GET", "/workspace")).status).toBe(401);
+  });
+
   it("works on this machine through a runner", async () => {
     const cwd = mkdtempSync(join(folder, "runner-"));
     writeFileSync(join(cwd, "seed.txt"), "from the runner\n");
@@ -357,20 +477,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
   });
 
-  it("holds a conversation on the page", async () => {
+  const openPage = async () => {
     const page = await openInChrome(`${worker.url}/`, { width: 1280, height: 800 });
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
-    const send = async (text: string) => {
-      const box = "document.querySelector('[role=textbox]')";
-      await until(`${box} !== null && (${box}.focus(), document.activeElement === ${box})`);
+    const press = (selector: string) => {
+      const button = `document.querySelector(${JSON.stringify(selector)})`;
+      return until(
+        `${button} !== null && ${button}.disabled !== true && (${button}.click(), true)`,
+      );
+    };
+    const write = async (text: string) => {
+      await until(`${BOX} !== null && (${BOX}.focus(), document.activeElement === ${BOX})`);
       await page.type(text);
-      const button = `document.querySelector('button[aria-label="Send"]')`;
-      await until(`${button}?.disabled === false && (${button}.click(), true)`);
+    };
+    const send = async (text: string) => {
+      await write(text);
+      await press('button[aria-label="Send"]');
     };
     const shows = (text: string) =>
       until(`document.body?.innerText.includes(${JSON.stringify(text)})`);
-    try {
+    /** Runs `steps`, and says what the page shows if they fail. */
+    const during = async (steps: () => Promise<void>) => {
+      try {
+        await steps();
+      } catch (error) {
+        const { value } = await page.run("document.body?.innerText");
+        throw new Error(`The page shows:\n${String(value)}`, { cause: error });
+      } finally {
+        await page.close();
+      }
+    };
+    return { page, until, press, write, send, shows, during };
+  };
+
+  it("holds a conversation on the page", async () => {
+    const { page, send, shows, during } = await openPage();
+    await during(async () => {
       await shows("Claude Opus");
       await send("Hello from the page");
       await shows("You said: Hello from the page");
@@ -383,11 +526,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await shows("You said: And once more");
         writeFileSync(join(PICTURES, "page-phone.png"), await page.picture());
       }
-    } catch (error) {
-      const { value } = await page.run("document.body?.innerText");
-      throw new Error(`The page shows:\n${String(value)}`, { cause: error });
-    } finally {
-      await page.close();
-    }
+    });
+  });
+
+  it("offers a new agent an empty box after one started, and what was left unsent and picked", async () => {
+    const { page, until, press, write, send, shows, during } = await openPage();
+    const repository = `document.querySelector('[aria-label="Repository"]')?.textContent`;
+    const newAgentHas = (text: string, repo: string) =>
+      until(
+        `location.pathname === "/new" && ${BOX}?.textContent === ${JSON.stringify(text)} && ${repository} === ${JSON.stringify(repo)}`,
+      );
+    await during(async () => {
+      await shows("Claude Opus");
+      // Offline has no GitHub, so the page is given the list that the Worker would have answered with.
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input) === "/api/repositories"
+            ? Promise.resolve(Response.json([{ repo: "ada/engine", private: false }]))
+            : ask(input, init);
+      })()`);
+      await send("Start from the page");
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("", "No repository");
+
+      await press('[aria-label="Repository"]');
+      await until(
+        `[...document.querySelectorAll("[role=option]")].some((one) => one.textContent === "ada/engine" && (one.click(), true))`,
+      );
+      await write("Half written");
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("Half written", "engine");
+
+      await page.run(`localStorage.setItem("last-repository", "ada/gone")`);
+      await press('a[href^="/a/"]');
+      await shows("You said: Start from the page");
+      await press('button[aria-label="New agent"]');
+      await newAgentHas("Half written", "No repository");
+    });
   });
 });

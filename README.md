@@ -11,7 +11,7 @@ Durable Pi agents on Cloudflare. Start as many as you like from the command line
 - **GitHub, egress logging and domain allowlists without tokens in the sandbox.** Every outbound HTTP and HTTPS request from a sandbox is intercepted by the stateless `Egress` entrypoint (`src/egress.ts`), logged to Workers Observability and Control SQLite (`egress_logs`, queryable via `cloud-agents egress`), and checked against an optional per-agent `allowedDomains` policy (`--allow-domain` / `--no-internet`, enforced with `enableInternet: false` so raw sockets are also blocked). For `github.com` and `api.github.com` over HTTPS, `Egress` adds the owner's GitHub token so `git` and `gh` work without the token ever entering the sandbox.
 - **A project's secrets** (`src/secrets.ts`, `src/secret-store.ts`). `Control` keeps them, per repository or for every agent. `Egress` adds a proxy secret to an agent's requests for the hosts it is named for, and hands a sandbox its environment secrets. See [Secrets](#secrets).
 - **Swappable outbound Mac/Rex runner backend** (`src/runner.ts`, `src/runner-env.ts`, `cli/runner.ts`). Each user can pair local machines (`cloud-agents runners add mac --save && cloud-agents runner start mac`). The runner daemon opens a single outbound WebSocket to an isolated `Runner` Durable Object (`<owner>:<runnerId>`) using WebSocket Hibernation and epoch fencing, and multiplexes `pi-env serve` sessions over it. Starting an agent with `--target runner:mac` swaps its `ExecutionEnv` from a Linux container to the paired Mac (including local files and `rex`), with zero inbound ports.
-- **Multi-user auth and per-owner Control isolation** (`src/directory.ts`, `src/auth.ts`, `src/control.ts`). A lightweight `Directory` DO stores users, SHA-256 hashed bearer tokens, runner tokens, Slack user/thread routing, and short-lived OAuth callback state routing. Every user gets their own isolated `Control` DO (the primary owner stays on `"control"` for zero-downtime compatibility; additional users get `"owner:<id>"`), isolating credentials, OAuth grants, agents, approvals, files, runners and egress logs.
+- **Multi-user auth and per-owner Control isolation** (`src/directory.ts`, `src/auth.ts`, `src/control.ts`). A lightweight `Directory` DO stores users, SHA-256 hashed bearer tokens, runner tokens, Slack user/thread routing, and short-lived OAuth callback state routing. Every user gets their own isolated `Control` DO (the primary owner stays on `"control"` for zero-downtime compatibility; additional users get `"owner:<id>"`), isolating credentials, OAuth grants, agents, approvals, files, runners and egress logs. The users are one workspace: a member has an email that signs them in to the page (`src/members.ts`, `pagePrincipal` in `src/access.ts`), and an agent's owner may share it with the others to read or to prompt. `src/sharing.ts` is the one place that says what a member may do with another's agent; everything else stays with its owner. See [A workspace](#a-workspace).
 - **Connectors over MCP** (`src/connectors.ts`, `src/connector-policy.ts`, `src/egress.ts`). Control owns OAuth sign-in callbacks, token storage, explicit OAuth 2.1 refresh (rediscovering AS metadata and deduplicating concurrent refreshes against rotating refresh tokens), and tool catalog discovery for Linear, Notion, Granola, Monaco and Superhuman, and for any MCP server the owner adds. Each agent connects lazily to MCP servers through the stateless `Egress` entrypoint, which injects the bearer or OAuth token only for the connector's exact origin so credentials never enter the agent and tool calls do not bottleneck on Control. Tools are deferred, so an agent loads only the ones it needs with `tool_search`. Agents can read and make changes in Linear, Notion and Granola without asking. Monaco is read-only. Superhuman can read and draft freely; sending and anything else that reaches other people waits for approval; account administration is not offered.
 - **Approvals** (`src/approvals.ts`). A `beforeTool` hook in the harness parks a gated call until the owner approves or refuses those exact arguments, or a day passes (then it is refused). Each approval records `owner` and `requester`, tracks signal delivery so retries or wakes never strand a decision, is sent to the owner as a Slack direct message when a Slack bot is configured, and is listed by `cloud-agents approvals` and on the page.
 - **Unified delivery, multi-agent orchestration and fleet view** (`src/protocol.ts`, `src/agent.ts`, `src/control.ts`). Every message (user, peer agent, child result, schedule, webhook) enters through `Agent.deliver()` with `author`, `source`, `owner` and `requester` provenance recorded in the transcript. Agents can start child agents (`agent_start`, returning immediately with async completion wakeups or `wait: true` parked on a durable signal), message peers (`agent_send`), stop subtrees (`agent_stop` / `cloud-agents stop --tree`), and inspect the fleet tree (`agents_list` / `cloud-agents ls`) from Control without waking idle agents. Task-derived request IDs prevent duplicate spawns or sends on replay.
@@ -145,7 +145,7 @@ The rest of what Amp keeps in project settings lives in the repository: `.agents
 
 ```sh
 cloud-agents whoami
-cloud-agents users add alice --name "Alice" --slack U01234567
+cloud-agents users add alice --name "Alice" --email alice@example.com --slack U01234567
 cloud-agents tokens create --owner alice --label laptop
 
 cloud-agents runners add mac --cwd ~/projects --save
@@ -155,6 +155,35 @@ cloud-agents start --target runner:mac --wait "Check git status across ~/project
 cloud-agents start --allow-domain github.com --allow-domain api.github.com --wait "Check GitHub access"
 cloud-agents egress                               # inspect allowed/blocked sandbox egress
 ```
+
+### A workspace
+
+The users of a deployment are one workspace. Each has their own `Control`, so sign-ins, keys, connections, secrets, approvals and cost stay personal. What they can share is an agent.
+
+```sh
+cloud-agents workspace                            # the members, and how new agents are shared
+cloud-agents workspace sharing view               # admins: private (the default), view or prompt
+cloud-agents share <id> prompt                    # your agent, and those it started: private, view or prompt
+cloud-agents ls --shared                          # yours and those other members shared
+```
+
+**Who you are on the page.** Cloudflare Access proves an email. A member with that email (`users add --email`, or Settings → Workspace) is that member, with their role. An email in `ACCESS_EMAILS` that no member has is the deployment's owner, as an admin. Anyone else is refused, and so is a disabled member. Access's own policy must admit the email too; that is set in Cloudflare, not here. An API token is its user's, as before.
+
+**Sharing an agent.** Its owner chooses, on the page under ⋯ or with `cloud-agents share`:
+
+|                                                                                                                                                | Its owner | Member, `prompt` | Member, `view` |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---------------- | -------------- |
+| See it in the list, read it, the files in it, its changes and cost                                                                             | yes       | yes              | yes            |
+| Send a message with files, stop the current run, list its machine’s files                                                                      | yes       | yes              | no             |
+| Approve what it asks, Desktop, Terminal, rename, model, compact, archive, stop it and its agents, schedules, watches, pin, mark as read, share | yes       | no               | no             |
+
+An agent shared to `prompt` works for a member as it does for its owner: with the owner's sign-ins, on the owner's machine and at the owner's cost. The page says so before the owner chooses it. A member's message is delivered with the agent's owner as `owner` and the member as `requester` and `author`; the model sees `[source=user author=<member> requester=<member>]` above it, and the page shows the member's name. A file a member attaches is kept with the agent's owner (`POST /files?name=…&agent=<id>`), and a member reads a file of the conversation with `GET /files/<file>?agent=<id>`.
+
+A change of sharing applies to the agents that agent started, and agents it starts later are shared as it is. An agent nobody's agent started gets the workspace's default, `private` until an admin changes it; agents that exist when the default changes stay as they are. Sharing has no time limit (agent default, not requested).
+
+`GET /agents?shared=1` adds the agents other members shared, each with its `owner` and with `access` saying `view` or `prompt`; without `shared=1` the list is your own, so that older clients see what they did. `GET /workspace` gives any member the members and the default; `PUT /workspace` and `/users` are for admins. `Directory` only remembers which members share anything, and each agent's sharing is on its row in its owner's `Control`.
+
+Not shared with an agent: its owner's approvals, unread marks and pins. Search, Slack and an agent's own tools (`agents_list`, `agent_send`) reach your own agents only. A disabled member's agents are shown to nobody. Admins cannot open private agents, and there is no link for people outside the workspace.
 
 ### A sandbox browsing from home
 
@@ -278,7 +307,7 @@ The e2e run reads an Anthropic login from `~/.config/cloud-agents/trial-auth.jso
 
 ## Web page
 
-The Worker serves a page for phones and browsers (`web/`): every agent, its live chat, sending with files and pictures, choosing the model and thinking level, stopping, starting, renaming, compacting, archiving, approving, and changed files with comments on their lines. It needs neither Pi nor a Mac that is awake. The list puts what needs you first, then pinned agents and those at work, then one group for each repository.
+The Worker serves a page for phones and browsers (`web/`): every agent, its live chat, sending with files and pictures, choosing the model and thinking level, stopping, starting, renaming, compacting, archiving, approving, and changed files with comments on their lines. It needs neither Pi nor a Mac that is awake. The list puts what needs you first, then pinned agents and those at work, then one group for each repository, then **Shared with you**: the agents other members shared, each with its owner's name. One shared to read has a line in place of the message box that says whose it is.
 
 ⌘K (Ctrl+K elsewhere), or the search above the list, finds agents by name, by task and by what was said in them, and runs actions: ⌥⏎ starts an agent, ⌃⌥↑ and ⌃⌥↓ go through the list, ⇧⌘E archives. While a message is being written, or in another field or dialog, only ⌘K acts. Each owner has an index in a Durable Object of its own (`src/said.ts`, `searchNameForOwner`), so it can never fill the storage of `Control`: messages and answers, without tool output, added when a run ends. It can be made again from the transcripts. An agent that has not run since this was added joins the index when it is next opened or `cloud-agents status <id>` reads it.
 
@@ -287,6 +316,8 @@ Usage shows tokens and cost by day, model and agent, from what each agent report
 One row above the message box offers the likely replies, **Ship** and **Review**; swipe it sideways when it is longer than the screen. Yes and No are sent at once; any other reply goes into the message box first, as a model wrote it. Ship asks the agent to follow `.agents/ship.md` in the repository, or without one to open a pull request and watch its checks. The lines added and removed are beside the agent's name and open Changes.
 
 On a phone the chat gets nearly all of the screen. The message box is one line until you write more, and the row above it steps aside while you write. How full the model's context is, the cost and the model are one line under the agent's name; press it, or ⋯, for a sheet with the model, the thinking levels, the figures, Desktop, Changes and the rest. What the agent waits for on GitHub and its schedules stand at the end of the chat. When the agent asks nothing and another one has news, the end of the row offers **Next** with its name, and the number beside the back arrow counts all with news. New agent is the round button at the bottom of the list, and an approval there shows its arguments on two lines until you ask for all of it. An agent in the list that asks something a Yes or a No answers has both under its line, to answer it without opening it. The agents an agent started are behind one line under it ("5 agents · 1 working") until you press it, and then take one line each.
+
+The bell in the list's bar turns notifications on for the browser or installed page it is pressed in (`web/notifications.tsx`, `web/public/notifications.js`, `src/web-push.ts`). That device then gets what the owner is told in Slack, with or without Slack: an agent's question or failure, a call that waits for approval, and what an agent sends with `alert_owner`. The notification has the agent's name and one line, and pressing it opens the agent. On an iPhone or iPad this needs the page on the Home Screen. `Control` makes the key browsers subscribe with the first time one asks, keeps its private half with the credentials, and sends each message itself, encrypted for that browser (RFC 8291) and signed (RFC 8292). It takes only subscriptions at the push services of Chrome, Safari, Firefox and Edge, and drops one when its service says it is gone. Turning it on sends a first notification; if that fails, the device is not kept. `GET /push` gives the key, `POST /push` adds a subscription and `POST /push/remove` takes one away.
 
 Swipes, on a touch screen: to the right on a chat, or on Changes, Desktop's bar, Usage, Settings or New agent, goes back, and the list shows under a chat as it leaves. Not from the screen's edges, which are the browser's own, nor on the message box, a block of code or anything else that scrolls sideways. In the list, a row swiped to the left shows **Pin** and, when the agent and those it started are at rest, **Archive**; swiped to the right it is marked as read or unread.
 
@@ -300,6 +331,7 @@ The gear above the list opens Settings (`/settings`, `web/settings*.tsx`), made 
 - **GitHub and other keys.** The token agents use GitHub with, and any other key `PUT /credentials/<name>` stores, such as `slack-bot` or `cloudflare-observability`.
 - **Connections.** Connect, reconnect and disconnect each connector. One that signs in with OAuth gives a link; one with an API key asks for it. "Add an MCP server" adds one of your own: its address, how to sign in, and whether agents only read there, ask first or change without asking.
 - **Secrets.** For every agent or for one repository, added to requests to the hosts you name or put in the environment, as with `cloud-agents secrets`.
+- **Workspace.** The members with their role and email. An admin adds a member (id, name, email, role), changes or disables one, and chooses how new agents are shared. See [A workspace](#a-workspace).
 
 Values go in and are never shown again: the lists have names, kinds and dates.
 
@@ -308,7 +340,7 @@ Open the address it prints; its data is at the top of the script, and a call it 
 
 In a chat, a finished turn folds to one line ("Worked for 4 minutes") between your message and the last answer. Files from `send_file`, pictures and started agents stay in view; so agents are told to make their last message stand on its own. News from GitHub or Cloudflare and schedules' wake-ups are one grey line each. The link button on a message copies its address.
 
-Put it on your own domain behind a [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) application, then set `CLOUD_AGENTS_DOMAIN`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ACCESS_EMAILS` in `.env` and deploy. The Worker checks the token Access signed on every request. Everyone in `ACCESS_EMAILS` acts as `OWNER`, on agents, the calls they ask approval for, and the owner's sign-ins, keys, connections and secrets (`webRefusal` in `src/web.ts`). That login cannot reach tokens, runners, jobs, terminals or logs, and no call gives it a stored value back. A change must come from the page's own origin. Without these settings nobody can sign in to the page.
+Put it on your own domain behind a [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) application, then set `CLOUD_AGENTS_DOMAIN`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ACCESS_EMAILS` in `.env` and deploy. The Worker checks the token Access signed on every request. Who signs in is the member with that email, or `OWNER` for an email in `ACCESS_EMAILS` that no member has ([A workspace](#a-workspace)). They act on their agents and those shared with them, the calls their agents ask approval for, and their own sign-ins, keys, connections and secrets; an admin also on the members and the default for sharing (`webRefusal` in `src/web.ts`). That login cannot reach tokens, runners, jobs, terminals or logs, and no call gives it a stored value back. A change must come from the page's own origin. Without these settings nobody can sign in to the page.
 
 `marked-cjk-friendly` is held at 0.1.3 because 0.1.4 breaks bold and italics in `@earendil-works/elanor-markdown` 0.3.0.
 
@@ -407,7 +439,9 @@ For local containers, put `API_TOKEN=...` in `.dev.vars` and run `npx cf dev` wi
 
 ## Defaults the user did not set
 
-These are marked `agent-default` in the code and are free to change: 30-minute sandbox idle timeout, a workspace backup every 10 minutes of work, 3 tries at restoring one, `standard-2` sandboxes (1 vCPU, 6 GiB), a one-day approval wait, the Superhuman free and blocked tool lists, 2-minute daemon connection idle, 5 model retries, 200 tool rounds per run, 25-second longest wait per request, 16 MB of images per request to providers other than Anthropic, 20 minutes for a sign-in on the page and 20 seconds for each of its steps, memory alert checks every 5 minutes, medium thinking, 15 seconds before a question goes to Slack, 6,000 characters of each text for judging a run, and a week before a quiet agent moves to Older.
+These are marked `agent-default` in the code and are free to change: 30-minute sandbox idle timeout, a workspace backup every 10 minutes of work, 3 tries at restoring one, `standard-2` sandboxes (1 vCPU, 6 GiB), a one-day approval wait, the Superhuman free and blocked tool lists, 2-minute daemon connection idle, 5 model retries, 25-second longest wait per request, 16 MB of images per request to providers other than Anthropic, 20 minutes for a sign-in on the page and 20 seconds for each of its steps, memory alert checks every 5 minutes, medium thinking, 15 seconds before a question goes to Slack, 6,000 characters of each text for judging a run, and a week before a quiet agent moves to Older.
+
+For the workspace: new agents are private until an admin chooses otherwise, sharing has no time limit, a disabled member's shared agents are shown to nobody, and Share is not offered while you are the only member.
 
 ## Interactive architecture & statechart
 

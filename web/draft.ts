@@ -91,6 +91,9 @@ export function storeDraft(key: string, message: Message): void {
   );
 }
 
+/** Forgets the draft of a message that was sent. Its box can't always: the page may have left it for where the message led. */
+export const dropDraft = (key: string): void => storeDraft(key, []);
+
 /**
  * Keeps `message` on this device while it is on its way, apart from the draft, so that it is neither lost with the
  * page nor back in the box of one that only left the chat. Call what it returns when the send has ended.

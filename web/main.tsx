@@ -11,6 +11,7 @@ import { useApprovals } from "./approvals.tsx";
 import { Chat } from "./chat.tsx";
 import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
+import { useNotificationPresses } from "./notifications.tsx";
 import { Palette } from "./palette.tsx";
 import { Settings } from "./settings.tsx";
 import { useSwipeBack } from "./swipe-back.ts";
@@ -26,6 +27,7 @@ function Page() {
   useEffect(() => {
     document.title = name ?? (route.usage ? "Usage" : route.settings ? "Settings" : "Agents");
   }, [name, route.usage, route.settings]);
+  useNotificationPresses();
   const isInside = route.id !== undefined || route.fresh || route.usage || route.settings;
   const main = useRef<HTMLElement>(null);
   useSwipeBack(

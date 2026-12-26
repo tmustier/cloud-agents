@@ -1,4 +1,4 @@
-import { withoutEnvelope } from "../clients/pi-roam/chat-model.ts";
+import { withoutEnvelope, writtenBy } from "../clients/pi-roam/chat-model.ts";
 import type { Sql } from "./sql";
 import type { TimelineEntry } from "./timeline";
 
@@ -45,7 +45,9 @@ export function saidIn(entries: ReadonlyArray<TimelineEntry>): Array<Said> {
     const written = entry.parts
       .flatMap((part) => (part.type === "text" ? [part.text] : []))
       .join("\n\n");
-    const text = (isPerson ? written : withoutEnvelope(written)).trim().slice(0, MAX_CHARS);
+    const text = (isPerson ? writtenBy(entry.author, written) : withoutEnvelope(written))
+      .trim()
+      .slice(0, MAX_CHARS);
     if (text === "") {
       return [];
     }

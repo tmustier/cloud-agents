@@ -5,6 +5,7 @@ import { Connections } from "./settings-connections.tsx";
 import { Keys } from "./settings-keys.tsx";
 import { ModelSignIns } from "./settings-models.tsx";
 import { Secrets } from "./settings-secrets.tsx";
+import { WorkspacePart } from "./settings-workspace.tsx";
 
 /** Your sign-ins, keys, connections and secrets. Their values go in here and are never shown again. */
 export function Settings() {
@@ -28,6 +29,7 @@ export function Settings() {
           <Keys />
           <Connections />
           <Secrets />
+          <WorkspacePart />
           {person !== undefined && (
             <p className="quiet">
               You are {person.displayName}

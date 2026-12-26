@@ -8,6 +8,8 @@ import { createModels } from "@earendil-works/pi-ai";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
+import { parseSharing } from "./sharing";
+import type { Sharing } from "./sharing";
 import { approvalToDecide, onlyCall, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
@@ -24,8 +26,10 @@ import { askGitHub, listRepositories, openProject, parseRepo } from "./project";
 import type { AskGitHub, Project } from "./project";
 import { attentionOf } from "./outcome";
 import { writeReport, writeSeen, writeStep } from "./agent-rows";
-import { agentPage, deliverToOwner, slackPerson } from "./owner-message";
+import { agentPage, deliverToOwner, eitherWay, slackPerson } from "./owner-message";
 import type { Delivery } from "./owner-message";
+import { makePushKeys, pushedBy, pushedWords, pushRequest } from "./web-push";
+import type { PushDevice, Pushed, PushKeys } from "./web-push";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
 import { limitsLeft } from "./claude-limits";
@@ -99,6 +103,8 @@ export type SpawnAgentInput = {
   network?: NetworkRoute;
   /** Default: running, as a new agent starts on its task. */
   status?: AgentRunState;
+  /** For an agent no other started, which is shared as that one is. Default: private. */
+  sharing?: Sharing;
 };
 
 export type RegisteredRunnerResult = {
@@ -114,6 +120,9 @@ export type SpawnAgentResult = {
   created: boolean;
   usesSandboxSettings: boolean;
 };
+
+// agent-default (not a user rule): 2026-12-26 — how long a push service gets to answer.
+const PUSH_TIMEOUT_MS = 10_000;
 
 /**
  * Per-owner control plane holding that owner's credentials, OAuth grants, agent registry, approvals,
@@ -236,6 +245,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
       this.ctx.storage.sql.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_request ON agents (owner, request_id) WHERE request_id IS NOT NULL",
       );
@@ -247,6 +257,9 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "approvals", "delivered_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS push_devices (
+				owner TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+				created_at INTEGER NOT NULL, PRIMARY KEY (owner, endpoint))`);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS files (
 				id TEXT PRIMARY KEY, owner TEXT NOT NULL, requester TEXT NOT NULL, agent_id TEXT NOT NULL,
 				target_agent_id TEXT, name TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL,
@@ -873,14 +886,29 @@ export class Control extends DurableObject<Env> {
   }
 
   /**
-   * Sends the owner a direct message, whose thread then reaches the agent. A new one each time, as Slack need not
-   * notify about a reply in a thread.
+   * Sends the owner a direct message in Slack, whose thread then reaches the agent, and a notification with `words`
+   * to the devices that asked for them. A new message each time, as Slack need not notify about a reply in a thread.
    */
   async #messageOwner(
     agentId: string,
+    { text, blocks, words }: { text: string; blocks: Array<SlackBlock>; words: string },
+    onSent = () => {},
+  ): Promise<Delivery> {
+    const [inSlack, pushed] = await Promise.all([
+      this.#messageInSlack(agentId, text, blocks, onSent),
+      this.#push(agentId, words),
+    ]);
+    if (inSlack.kind !== "delivered" && pushed.kind === "delivered") {
+      onSent();
+    }
+    return eitherWay(inSlack, pushed);
+  }
+
+  async #messageInSlack(
+    agentId: string,
     text: string,
     blocks: Array<SlackBlock>,
-    onSent = () => {},
+    onSent: () => void,
   ): Promise<Delivery> {
     const owner = this.#owner();
     const delivery = await deliverToOwner({
@@ -910,6 +938,129 @@ export class Control extends DurableObject<Env> {
     return delivery;
   }
 
+  /** The key browsers subscribe with, made the first time one asks. */
+  async pushKey(): Promise<string> {
+    return (await this.#pushKeys()).publicKey;
+  }
+
+  #pushKeys(): Promise<PushKeys> {
+    return this.#locked("web-push", async () => {
+      const kept = this.secret(this.#owner(), "web-push");
+      if (kept !== undefined) {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only this method writes that credential.
+        return JSON.parse(kept) as PushKeys;
+      }
+      const made = await makePushKeys();
+      this.#write(this.#owner(), "web-push", { type: "api_key", key: JSON.stringify(made) });
+      return made;
+    });
+  }
+
+  /** Has `device` notified of what the owner is told from now on, if it gets a first notification that says so. */
+  async addPushDevice(device: PushDevice): Promise<Delivery> {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO push_devices (owner, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (owner, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth`,
+      this.#owner(),
+      device.endpoint,
+      device.p256dh,
+      device.auth,
+      Date.now(),
+    );
+    const first = await this.#pushTo([device], {
+      title: "Notifications are on",
+      body: "This device is told when an agent asks you something, fails or waits for your approval.",
+      url: "/",
+    });
+    if (first.kind !== "delivered") {
+      this.removePushDevice(device.endpoint);
+    }
+    return first;
+  }
+
+  removePushDevice(endpoint: string): void {
+    this.ctx.storage.sql.exec(
+      "DELETE FROM push_devices WHERE owner = ? AND endpoint = ?",
+      this.#owner(),
+      endpoint,
+    );
+  }
+
+  /** Whether `endpoint` is told what the owner is told. */
+  hasPushDevice(endpoint: string): boolean {
+    return (
+      this.ctx.storage.sql
+        .exec(
+          "SELECT 1 FROM push_devices WHERE owner = ? AND endpoint = ?",
+          this.#owner(),
+          endpoint,
+        )
+        .toArray().length > 0
+    );
+  }
+
+  /** Notifies every device of the owner's about `agentId`, under its name. */
+  #push(agentId: string, words: string): Promise<Delivery> {
+    const devices = this.ctx.storage.sql
+      .exec<PushDevice>(
+        "SELECT endpoint, p256dh, auth FROM push_devices WHERE owner = ?",
+        this.#owner(),
+      )
+      .toArray();
+    return this.#pushTo(devices, {
+      title: this.agent(this.#owner(), agentId)?.name ?? agentId,
+      body: words,
+      url: `/a/${agentId}`,
+      tag: agentId,
+    });
+  }
+
+  async #pushTo(
+    devices: ReadonlyArray<PushDevice>,
+    message: { title: string; body: string; url: string; tag?: string },
+  ): Promise<Delivery> {
+    if (devices.length === 0) {
+      return { kind: "unavailable", why: "No device asked for notifications" };
+    }
+    const keys = await this.#pushKeys();
+    const text = JSON.stringify(message);
+    const sender = this.env.DOMAIN === "" ? this.env.WORKER_ORIGIN : `https://${this.env.DOMAIN}`;
+    const results = await Promise.all(
+      devices.map(async (device): Promise<Pushed> => {
+        try {
+          const request = await pushRequest(device, text, keys, sender, Date.now());
+          const response = await fetch(request, { signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) });
+          const pushed = pushedBy(response.status);
+          if (pushed !== "delivered") {
+            // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+            console.log(
+              JSON.stringify({
+                event: "push_not_delivered",
+                status: response.status,
+                host: new URL(device.endpoint).hostname,
+                answer: (await response.text()).slice(0, 300),
+              }),
+            );
+          }
+          if (pushed === "gone") {
+            this.removePushDevice(device.endpoint);
+          }
+          return pushed;
+        } catch (error) {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.log(JSON.stringify({ event: "push_failed", error: formatError(error) }));
+          return "failed";
+        }
+      }),
+    );
+    if (results.includes("delivered")) {
+      return { kind: "delivered" };
+    }
+    return results.includes("failed")
+      ? { kind: "failed", why: "A push service did not answer" }
+      : { kind: "unavailable", why: "No device took the notification" };
+  }
+
   async #notify(agentId: string, ask: ApprovalAsk): Promise<void> {
     const name = this.agent(this.#owner(), agentId)?.name ?? agentId;
     const blocks = buildApprovalBlocks({
@@ -920,7 +1071,11 @@ export class Control extends DurableObject<Env> {
       argumentsJson: ask.argumentsJson,
       key: ask.key,
     });
-    await this.#messageOwner(agentId, `${name} wants to run ${ask.tool}`, blocks);
+    await this.#messageOwner(agentId, {
+      text: `${name} wants to run ${ask.tool}`,
+      blocks,
+      words: `Waits for your approval of ${ask.tool}`,
+    });
   }
 
   /** Answers what went wrong, if anything did. */
@@ -937,7 +1092,11 @@ export class Control extends DurableObject<Env> {
       agentId,
     });
     const blocks = buildAlertBlocks({ agentName, text, ...(url !== undefined && { url }) });
-    return this.#messageOwner(agentId, `${agentName}: ${text}`, blocks, onSent);
+    return this.#messageOwner(
+      agentId,
+      { text: `${agentName}: ${text}`, blocks, words: pushedWords(text) },
+      onSent,
+    );
   }
 
   /**
@@ -1099,6 +1258,12 @@ export class Control extends DurableObject<Env> {
     if (input.repo !== undefined) {
       record.repo = input.repo;
     }
+    const parent =
+      input.parentId === undefined ? undefined : this.agent(input.owner, input.parentId);
+    const sharing = parent === undefined ? input.sharing : parent.sharing;
+    if (sharing !== undefined && sharing !== "private") {
+      record.sharing = sharing;
+    }
     this.ctx.storage.transactionSync(() => {
       if (input.profile) {
         this.selectProfile(record.id, input.profile);
@@ -1109,8 +1274,8 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(
         `INSERT OR IGNORE INTO agents (
 				id, owner, requester, parent_id, request_id, name, task, model, target, cwd, allowed_domains, created_at,
-				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				status, activity, sandbox, pending_approvals, usage_input, usage_output, usage_cost, updated_at, repo, sharing
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.id,
         record.owner,
         record.requester,
@@ -1132,6 +1297,7 @@ export class Control extends DurableObject<Env> {
         0,
         record.updatedAt,
         record.repo ?? null,
+        record.sharing ?? null,
       );
     });
     return this.#registration(record, true);
@@ -1230,6 +1396,31 @@ export class Control extends DurableObject<Env> {
       });
   }
 
+  /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */
+  sharedAgents(owner: string): Array<AgentRecord> {
+    return this.ctx.storage.sql
+      .exec<AgentSqlRow>(
+        "SELECT * FROM agents WHERE owner = ? AND sharing IN ('view', 'prompt') AND archived_at IS NULL ORDER BY created_at DESC",
+        owner,
+      )
+      .toArray()
+      .map(toAgentRecord);
+  }
+
+  /** Shares `rootId` and every agent below it as `sharing` says. */
+  shareAgentTree(owner: string, rootId: string, sharing: Sharing): Array<string> {
+    const tree = this.agentTree(owner, rootId);
+    for (const id of tree) {
+      this.ctx.storage.sql.exec(
+        "UPDATE agents SET sharing = ? WHERE owner = ? AND id = ?",
+        sharing === "private" ? null : sharing,
+        owner,
+        id,
+      );
+    }
+    return tree;
+  }
+
   /** Archives `rootId` and every agent below it, or none of them while one is busy. */
   archiveAgentTree(owner: string, rootId: string): ArchiveResult {
     const tree = new Set(this.agentTree(owner, rootId));
@@ -1310,6 +1501,36 @@ export class Control extends DurableObject<Env> {
         : [{ id: file.id, name: file.name, contentType: file.contentType, size: file.size }];
     });
     return refs.length === ids.length ? refs : undefined;
+  }
+
+  /** Says that a person's uploads `ids` came with a message to `agentId`, for those who may read that agent. */
+  bindFiles(owner: string, ids: ReadonlyArray<string>, agentId: string): void {
+    for (const id of ids) {
+      this.ctx.storage.sql.exec(
+        "UPDATE files SET target_agent_id = ? WHERE owner = ? AND id = ? AND agent_id = '' AND target_agent_id IS NULL",
+        agentId,
+        owner,
+        id,
+      );
+    }
+  }
+
+  /**
+   * A file of `agentId`'s conversation, for a member who may read it: one the agent made or was sent. An upload that
+   * no message has brought yet, or brought before uploads were tied to an agent, is one too.
+   */
+  agentFile(owner: string, agentId: string, id: string): FileRecord | undefined {
+    const row = this.ctx.storage.sql
+      .exec<FileSqlRow>(
+        `SELECT * FROM files WHERE owner = ? AND id = ?
+         AND (agent_id = ? OR target_agent_id = ? OR (agent_id = '' AND target_agent_id IS NULL))`,
+        owner,
+        id,
+        agentId,
+        agentId,
+      )
+      .toArray()[0];
+    return row === undefined ? undefined : toFileRecord(row);
   }
 
   registerFile(record: FileRecord): void {
@@ -1851,6 +2072,7 @@ type AgentSqlRow = {
   needs_answer: number | null;
   replies: string | null;
   pinned: number | null;
+  sharing: string | null;
 };
 
 type FileSqlRow = {
@@ -1940,6 +2162,10 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.pinned === 1) {
     record.pinned = true;
+  }
+  const sharing = parseSharing(row.sharing);
+  if (sharing !== undefined && sharing !== "private") {
+    record.sharing = sharing;
   }
   if (row.replies !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.

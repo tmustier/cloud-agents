@@ -5,6 +5,14 @@ import type { SlackPostResult } from "./slack.ts";
 /** `failed` is worth another try; `unavailable` would fail the same way. */
 export type Delivery = { kind: "delivered" } | { kind: "unavailable" | "failed"; why: string };
 
+/** How a message sent two ways went: delivered if one took it, and worth another try if one may yet. */
+export function eitherWay(one: Delivery, other: Delivery): Delivery {
+  const all = [one, other];
+  return (
+    all.find(({ kind }) => kind === "delivered") ?? all.find(({ kind }) => kind === "failed") ?? one
+  );
+}
+
 /** Where a user gets private messages; undefined for one who gets none. `slackPostMessage` checks that it is a person. */
 export function slackPerson(
   user: Pick<UserRecord, "slackUserId" | "disabledAt"> | undefined,

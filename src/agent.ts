@@ -95,6 +95,7 @@ import { imageBlock } from "./message-images";
 import { providerWithLimits } from "./claude-limits";
 import type { ClaudeLimits } from "./claude-limits";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelProviders } from "./models";
+import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject } from "./parse";
 import { describeSchedule, parseNewSchedule } from "./schedule";
 import type { NewSchedule, Schedule } from "./schedule";
@@ -525,7 +526,7 @@ export class Agent extends DurableObject<Env> {
           },
         });
         const baseOnWake = instrumented.onWake;
-        return Harness.open(
+        const pi = await Harness.open(
           withStoredImages(storage, images),
           {
             ...instrumented,
@@ -539,13 +540,13 @@ export class Agent extends DurableObject<Env> {
           },
           context,
         );
+        await removeTurnLimits(pi, context);
+        return pi;
       },
       agentName: "cloud-agent",
       defaults: {
         model: { provider: "anthropic", id: parseModel(DEFAULT_MODEL).modelId },
         thinkingLevel: DEFAULT_THINKING,
-        // agent-default (not a user rule): 2026-12-08 — tool rounds one run may take.
-        maxTurns: 200,
       },
     });
     this.schedules = new Schedules({

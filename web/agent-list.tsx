@@ -17,15 +17,18 @@ import { ChevronIcon, NewIcon, SearchIcon, SendIcon } from "./icons.tsx";
 import { fetchAhead } from "./kept.ts";
 import { AT_ONCE } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
+import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
 import { startedWords } from "./started.ts";
 import { followSwipes } from "./swipe.ts";
+import { nameIn, useWorkspace } from "./workspace.ts";
 
 const HEADINGS: Record<AgentGroup["kind"], string> = {
   needsYou: "Needs you",
   pinned: "Pinned",
   atWork: "Working",
   repository: "No repository",
+  shared: "Shared with you",
   waiting: "Waiting",
   older: "Older",
   archived: "Archived",
@@ -118,6 +121,7 @@ export function AgentList({
           >
             <SearchIcon />
           </button>
+          <Notifications />
           <button type="button" className="icon" aria-label="Usage" onClick={() => go("/usage")}>
             <BarChartIcon />
           </button>
@@ -193,17 +197,23 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
         await refresh();
       });
     };
-    const actsOf = (agent: AgentRow): Array<RowAct> => [
-      agent.pinned === true
-        ? { name: "pin", label: "Unpin", run: () => api.pin(agent.id, false) }
-        : { name: "pin", label: "Pin", run: () => api.pin(agent.id, true) },
-      ...(agent.archivedAt !== undefined
-        ? [{ name: "archive", label: "Restore", run: () => api.restore(agent.id) }]
-        : canArchive(agents, agent.id)
-          ? [{ name: "archive", label: "Archive", run: () => api.archive(agent.id) }]
-          : []),
-    ];
+    const actsOf = (agent: AgentRow): Array<RowAct> =>
+      agent.access !== undefined
+        ? []
+        : [
+            agent.pinned === true
+              ? { name: "pin", label: "Unpin", run: () => api.pin(agent.id, false) }
+              : { name: "pin", label: "Pin", run: () => api.pin(agent.id, true) },
+            ...(agent.archivedAt !== undefined
+              ? [{ name: "archive", label: "Restore", run: () => api.restore(agent.id) }]
+              : canArchive(agents, agent.id)
+                ? [{ name: "archive", label: "Archive", run: () => api.archive(agent.id) }]
+                : []),
+          ];
     const markOf = (agent: AgentRow): RowAct | undefined => {
+      if (agent.access !== undefined) {
+        return undefined;
+      }
       if (agent.unread !== true) {
         return { name: "mark", label: "Unread", run: () => api.seen(agent.id, 0) };
       }
@@ -510,7 +520,9 @@ function Rows({
 }
 
 function Row({ agent }: { agent: AgentRow }) {
+  const workspace = useWorkspace();
   const line = lineOf(agent);
+  const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
   return (
     <>
       {agent.unread === true && <span className="unread" role="img" aria-label="unread" />}
@@ -518,8 +530,10 @@ function Row({ agent }: { agent: AgentRow }) {
       <span className="state">
         <State agent={agent} />
       </span>
-      {line !== undefined && (
+      {(line !== undefined || whose !== undefined) && (
         <span className="line" data-kind={agent.needsYou} title={line}>
+          {whose !== undefined && <span className="whose">{whose}</span>}
+          {whose !== undefined && line !== undefined && " · "}
           {line}
         </span>
       )}

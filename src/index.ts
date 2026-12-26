@@ -4,7 +4,7 @@ import { PI_SESSION_NAME } from "./agent";
 import { repoRefusal } from "./project";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { accessEmail, accessSettings } from "./access";
+import { accessEmail, accessSettings, pagePrincipal } from "./access";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseThinking } from "./models";
 import {
   controlNameForOwner,
@@ -26,7 +26,13 @@ import { JOB_NAME } from "./job-spec";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
 import { answerSecrets } from "./secrets-api";
-import type { AgentSettings, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
+import type {
+  AgentRecord,
+  AgentSettings,
+  FileRef,
+  FirstMessage,
+  MessageEnvelope,
+} from "./protocol";
 import { parseTestCopy } from "./test-copy";
 import { formatAgentTarget, parseAgentTarget, runnerDoName, networkRoute } from "./runner-protocol";
 import { parseDesktopChannel } from "./sandbox";
@@ -40,6 +46,9 @@ import {
   slackRespondToInteraction,
   verifySlackSignature,
 } from "./slack";
+import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
+import type { AgentAccess, Sharing } from "./sharing";
+import { parsePushDevice } from "./web-push";
 import { webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 
@@ -59,6 +68,47 @@ function controlForOwner(owner: string, defaultOwner: string) {
 
 function getDirectory() {
   return exports.Directory.getByName("directory");
+}
+
+/** How an agent that no other agent started is shared: as the workspace's default says. */
+async function sharingOfNew(owner: string): Promise<Sharing> {
+  const directory = getDirectory();
+  const sharing = await directory.defaultSharing();
+  if (sharing !== "private") {
+    await directory.addSharer(owner);
+  }
+  return sharing;
+}
+
+type ReachedAgent = {
+  record: AgentRecord;
+  access: AgentAccess;
+  /** Its owner's. */
+  control: ReturnType<typeof controlForOwner>;
+};
+
+/** Agent `id` for `person`: their own, or one another member shared with the workspace. */
+async function reachAgent(
+  person: string,
+  id: string,
+  defaultOwner: string,
+): Promise<ReachedAgent | undefined> {
+  const own = controlForOwner(person, defaultOwner);
+  const record = await own.agent(person, id);
+  if (record !== undefined) {
+    return { record, access: "owner", control: own };
+  }
+  const shared = await Promise.all(
+    (await getDirectory().sharers(person)).map(async (sharer) => {
+      const control = controlForOwner(sharer, defaultOwner);
+      const theirs = await control.agent(sharer, id);
+      const access = theirs === undefined ? undefined : accessTo(theirs, person);
+      return theirs === undefined || access === undefined
+        ? undefined
+        : { record: theirs, access, control };
+    }),
+  );
+  return shared.find((reached) => reached !== undefined);
 }
 
 /**
@@ -140,7 +190,9 @@ async function signedIn(request: Request, env: Env): Promise<AuthPrincipal | und
     emails: env.ACCESS_EMAILS,
   });
   const email = settings === undefined ? undefined : await accessEmail(request, settings);
-  return email === undefined ? undefined : { owner: env.OWNER, role: "member" };
+  return settings === undefined || email === undefined
+    ? undefined
+    : pagePrincipal(email, await getDirectory().userByEmail(email), settings, env.OWNER);
 }
 
 async function answerApi(
@@ -161,8 +213,35 @@ async function answerApi(
         owner,
         role: principal.role,
         displayName: user?.displayName ?? owner,
+        email: user?.email ?? null,
         slackUserId: user?.slackUserId ?? null,
       });
+    }
+    if (parts[0] === "workspace" && parts.length === 1) {
+      if (request.method === "PUT") {
+        if (!isAdmin) {
+          return json({ error: "admin role required" }, 403);
+        }
+        const sharing = parseSharing((await readJsonObject(request))?.["sharing"]);
+        if (sharing === undefined) {
+          return json({ error: "sharing is required: private, view or prompt" }, 400);
+        }
+        await directory.setDefaultSharing(sharing);
+      }
+      if (request.method === "GET" || request.method === "PUT") {
+        const members = await directory.listUsers();
+        return json({
+          me: { owner, role: principal.role },
+          sharing: await directory.defaultSharing(),
+          members: members.map((member) => ({
+            owner: member.owner,
+            displayName: member.displayName,
+            role: member.role,
+            email: member.email ?? null,
+            disabled: member.disabledAt !== undefined,
+          })),
+        });
+      }
     }
     if (parts[0] === "users") {
       if (!isAdmin) {
@@ -182,13 +261,20 @@ async function answerApi(
         if (typeof body["displayName"] === "string") {
           input.displayName = body["displayName"];
         }
+        if (typeof body["email"] === "string") {
+          input.email = body["email"];
+        }
         if (typeof body["slackUserId"] === "string") {
           input.slackUserId = body["slackUserId"];
         }
         if (role !== undefined) {
           input.role = role;
         }
-        return json(await directory.upsertUser(input), 201);
+        try {
+          return json(await directory.upsertUser(input), 201);
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
       }
       const targetOwner = parts[1];
       if (request.method === "DELETE" && parts.length === 2 && targetOwner !== undefined) {
@@ -348,6 +434,33 @@ async function answerApi(
         return json(result);
       }
     }
+    if (parts[0] === "push") {
+      if (request.method === "GET" && parts.length === 1) {
+        const endpoint = url.searchParams.get("endpoint");
+        return json({
+          key: await control.pushKey(),
+          on: endpoint !== null && (await control.hasPushDevice(endpoint)),
+        });
+      }
+      const body = request.method === "POST" ? await readJsonObject(request) : undefined;
+      if (body !== undefined && parts.length === 1) {
+        const device = parsePushDevice(body);
+        if (device === undefined) {
+          return json({ error: "not a browser's push subscription" }, 400);
+        }
+        const told = await control.addPushDevice(device);
+        return told.kind === "delivered"
+          ? json({ ok: true })
+          : json({ error: `The first notification could not be sent: ${told.why}` }, 502);
+      }
+      if (body !== undefined && parts.length === 2 && parts[1] === "remove") {
+        if (typeof body["endpoint"] !== "string") {
+          return json({ error: "endpoint is required" }, 400);
+        }
+        await control.removePushDevice(body["endpoint"]);
+        return json({ ok: true });
+      }
+    }
     if (parts[0] === "approvals") {
       if (request.method === "GET" && parts.length === 1) {
         const rows = await control.approvals(url.searchParams.get("all") !== "1");
@@ -410,8 +523,16 @@ async function answerApi(
       return json(await control.repositories());
     }
     if (parts[0] === "files") {
+      const ofAgent = url.searchParams.get("agent");
+      const reached = ofAgent === null ? undefined : await reachAgent(owner, ofAgent, env.OWNER);
+      if (ofAgent !== null && reached === undefined) {
+        return json({ error: "no such agent" }, 404);
+      }
       if (request.method === "POST" && parts.length === 1) {
-        return await uploadFile(request, url, owner, env);
+        if (reached !== undefined && !mayCall(reached.access, "POST", "messages")) {
+          return json({ error: "its owner shared this agent to read only" }, 403);
+        }
+        return await uploadFile(request, url, { owner, to: reached?.record }, env);
       }
       if (request.method === "GET" && parts.length === 1) {
         const agentId = url.searchParams.get("agentId") ?? undefined;
@@ -419,7 +540,10 @@ async function answerApi(
       }
       const fileId = parts[1];
       if (request.method === "GET" && parts.length === 2 && fileId !== undefined) {
-        const meta = await control.getFile(owner, fileId);
+        const meta =
+          reached === undefined || reached.access === "owner"
+            ? await control.getFile(owner, fileId)
+            : await reached.control.agentFile(reached.record.owner, reached.record.id, fileId);
         if (meta === undefined) {
           return json({ error: "no such file" }, 404);
         }
@@ -524,7 +648,7 @@ async function answerApi(
       if (opened === undefined) {
         return json({ error: "no such session" }, 404);
       }
-      await control.spawnAgent({ ...opened, status: "idle" });
+      await control.spawnAgent({ ...opened, status: "idle", sharing: await sharingOfNew(owner) });
       const socket = parts[2] === "machine" ? `machine${url.search}` : `pi?session=${sessionId}`;
       return await agent.fetch(
         new Request(`https://agent.internal/${socket}`, {
@@ -534,7 +658,19 @@ async function answerApi(
     }
     if (parts[0] === "agents") {
       if (request.method === "GET" && parts.length === 1) {
-        return json(await control.listAgents(owner, url.searchParams.get("all") === "1"));
+        const own = await control.listAgents(owner, url.searchParams.get("all") === "1");
+        if (url.searchParams.get("shared") !== "1") {
+          return json(own);
+        }
+        const shared = await Promise.all(
+          (await directory.sharers(owner)).map(async (sharer) =>
+            (await controlForOwner(sharer, env.OWNER).sharedAgents(sharer)).flatMap((record) => {
+              const access = accessTo(record, owner);
+              return access === undefined || access === "owner" ? [] : [forMember(record, access)];
+            }),
+          ),
+        );
+        return json([...own, ...shared.flat()]);
       }
       if (request.method === "POST" && parts.length === 1) {
         const body = await readJsonObject(request);
@@ -560,6 +696,11 @@ async function answerApi(
         };
         if (typeof body["parentId"] === "string" && body["parentId"] !== "") {
           spawnInput.parentId = body["parentId"];
+        }
+        const sharing = parseSharing(body["sharing"]);
+        spawnInput.sharing = sharing ?? (await sharingOfNew(owner));
+        if (sharing !== undefined && sharing !== "private") {
+          await directory.addSharer(owner);
         }
         if (typeof body["requestId"] === "string" && body["requestId"] !== "") {
           spawnInput.requestId = body["requestId"];
@@ -654,6 +795,11 @@ async function answerApi(
           first.thinking = thinking;
         }
         const { record, created, usesSandboxSettings } = await control.spawnAgent(spawnInput);
+        await control.bindFiles(
+          owner,
+          files.map((file) => file.id),
+          record.id,
+        );
         first.usesSandboxSettings = usesSandboxSettings;
         const { operationId } = await exports.Agent.getByName(record.id).start(
           record,
@@ -663,12 +809,33 @@ async function answerApi(
         return json({ ...record, operationId }, created ? 201 : 200);
       }
       const id = parts[1];
-      const agentRecord = id === undefined ? undefined : await control.agent(owner, id);
-      if (id === undefined || agentRecord === undefined) {
+      const reached = id === undefined ? undefined : await reachAgent(owner, id, env.OWNER);
+      if (id === undefined || reached === undefined) {
         return json({ error: "no such agent" }, 404);
       }
-      const agent = exports.Agent.getByName(id);
+      const agentRecord = reached.record;
       const action = parts[2];
+      if (!mayCall(reached.access, request.method, action)) {
+        return json(
+          {
+            error: mayCall("prompt", request.method, action)
+              ? "its owner shared this agent to read only"
+              : "only its owner can do this",
+          },
+          403,
+        );
+      }
+      const agent = exports.Agent.getByName(id);
+      if (request.method === "POST" && action === "sharing") {
+        const sharing = parseSharing((await readOptionalJsonObject(request))["sharing"]);
+        if (sharing === undefined) {
+          return json({ error: "sharing is required: private, view or prompt" }, 400);
+        }
+        if (sharing !== "private") {
+          await directory.addSharer(owner);
+        }
+        return json({ sharing, agents: await control.shareAgentTree(owner, id, sharing) });
+      }
       if (action === "profile" && parts.length === 3) {
         if (agentRecord.target?.startsWith("runner:")) {
           return json({ error: "not a sandbox" }, 409);
@@ -774,15 +941,18 @@ async function answerApi(
         if (body === undefined || typeof body["text"] !== "string") {
           return json({ error: "text is required" }, 400);
         }
-        const source = isMessageSource(body["source"]) ? body["source"] : "user";
+        const isOwner = reached.access === "owner";
+        const source = isOwner && isMessageSource(body["source"]) ? body["source"] : "user";
         const requester =
-          typeof body["requester"] === "string" && body["requester"] !== ""
+          isOwner && typeof body["requester"] === "string" && body["requester"] !== ""
             ? body["requester"]
             : owner;
         const author =
-          typeof body["author"] === "string" && body["author"] !== "" ? body["author"] : requester;
+          isOwner && typeof body["author"] === "string" && body["author"] !== ""
+            ? body["author"]
+            : requester;
         const envelope: MessageEnvelope = {
-          owner,
+          owner: agentRecord.owner,
           requester,
           author,
           source,
@@ -793,12 +963,26 @@ async function answerApi(
         if (typeof body["id"] === "string" && body["id"] !== "") {
           envelope.id = body["id"];
         }
-        const files = await filesOf(body, control, owner);
-        if (files === undefined) {
+        const files = await filesOf(body, reached.control, agentRecord.owner);
+        const areOfAgent =
+          isOwner ||
+          (
+            await Promise.all(
+              (files ?? []).map((file) =>
+                reached.control.agentFile(agentRecord.owner, id, file.id),
+              ),
+            )
+          ).every((file) => file !== undefined);
+        if (files === undefined || !areOfAgent) {
           return json({ error: "no such file" }, 400);
         }
         if (files.length > 0) {
           envelope.files = files;
+          await reached.control.bindFiles(
+            agentRecord.owner,
+            files.map((file) => file.id),
+            id,
+          );
         }
         return json(await agent.deliver(envelope));
       }
@@ -953,8 +1137,14 @@ async function answerApi(
 // agent-default (not a user rule): 2026-12-22 — largest file a message may bring; it is held in memory once.
 const MAX_UPLOAD_BYTES = 25_000_000;
 
-/** `POST /files?name=`, with the file as its body: kept for a message to bring. */
-async function uploadFile(request: Request, url: URL, owner: string, env: Env): Promise<Response> {
+/** `POST /files?name=`, with the file as its body: kept for a message to bring, by `agent`'s owner when one is named. */
+async function uploadFile(
+  request: Request,
+  url: URL,
+  by: { owner: string; to: Pick<AgentRecord, "id" | "owner"> | undefined },
+  env: Env,
+): Promise<Response> {
+  const owner = by.to?.owner ?? by.owner;
   const name = (url.searchParams.get("name") ?? "").replaceAll(/[\p{Cc}/\\]/gu, "_").slice(0, 200);
   if (name === "") {
     return json({ error: "name is required" }, 400);
@@ -981,8 +1171,9 @@ async function uploadFile(request: Request, url: URL, owner: string, env: Env): 
   await exports.Control.getByName(controlNameForOwner(owner, env.OWNER)).registerFile({
     ...file,
     owner,
-    requester: owner,
+    requester: by.owner,
     agentId: "",
+    ...(by.to !== undefined && { targetAgentId: by.to.id }),
     r2Key,
     createdAt: Date.now(),
   });
@@ -1205,6 +1396,7 @@ async function dispatchSlackMessage(
   const { record, created } = await control.spawnAgent({
     owner,
     requester: owner,
+    sharing: await sharingOfNew(owner),
     requestId: `slack:${event.channel}:${event.threadTs}`,
     name: automaticName(command.text),
     task: command.text,
