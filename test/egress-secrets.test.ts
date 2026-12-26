@@ -18,7 +18,9 @@ const control = vi.hoisted(() => ({
   agentSecretHosts: vi.fn<(agentId: string) => Promise<Array<string>>>(),
   agentSecretHeaders: vi.fn<(...of: [string, string, string]) => Promise<Array<object>>>(),
   agentSecretExports: vi.fn<(agentId: string) => Promise<string>>(),
-  secret: vi.fn<() => Promise<string>>(async () => "github-value"),
+  secret: vi.fn<(owner: string, provider: string) => Promise<string>>(
+    async (_, provider) => `${provider}-value`,
+  ),
 }));
 
 vi.mock("cloudflare:workers", () => ({
@@ -120,6 +122,15 @@ describe("a sandbox's requests", () => {
     );
     const { request } = await send("https://api.github.com/user");
     expect(request?.headers.get("authorization")).toBe("Bearer own-value");
+  });
+
+  it("get the login for test copies by its placeholder only, whatever secrets there are", async () => {
+    const scripts = "https://api.cloudflare.com/client/v4/accounts/a/workers/scripts";
+    const authorization = "Bearer set-by-cloud-agents";
+    const { request } = await send(`${scripts}/cloud-agents-test-a`, { authorization });
+    expect(request?.headers.get("authorization")).toBe("Bearer cloudflare-deploy-value");
+    const other = await send(`${scripts}/cloud-agents-test-a`, { authorization: "Bearer own" });
+    expect(other.request?.headers.get("authorization")).toBe("Bearer own");
   });
 
   it("fail when Control can't say which secrets there are", async () => {
