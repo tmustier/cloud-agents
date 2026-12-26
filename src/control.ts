@@ -9,7 +9,8 @@ import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { Lifecycle } from "agents/lifecycle";
 import { parseSharing } from "./sharing";
-import type { Sharing } from "./sharing";
+import type { ProjectSharing, Sharing } from "./sharing";
+import { ProjectSharings } from "./project-sharing";
 import { approvalToDecide, onlyCall, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
@@ -138,11 +139,13 @@ export class Control extends DurableObject<Env> {
   readonly #secrets: SecretStore;
   readonly #usage: UsageLedger;
   readonly #logins = new Map<string, Logins>();
+  readonly #projects: ProjectSharings;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     objectName(ctx);
     this.#secrets = new SecretStore(ctx.storage.sql);
+    this.#projects = new ProjectSharings(ctx.storage.sql);
     this.connectors = new Connectors(
       ctx.storage,
       () => this.#origin(),
@@ -1405,6 +1408,31 @@ export class Control extends DurableObject<Env> {
       )
       .toArray()
       .map(toAgentRecord);
+  }
+
+  /** How this owner shares the agents of single repositories, where they said so. */
+  projectSharings(): Array<ProjectSharing> {
+    return this.#projects.all();
+  }
+
+  /** How a new agent in `repo` is shared, when its owner said so for that repository. */
+  projectSharing(repo: string): Sharing | undefined {
+    return this.#projects.of(repo);
+  }
+
+  /**
+   * Says how the agents of `repo` are shared: those that start in it from now on, and those that did before with the
+   * agents they started. Without `sharing` the repository follows the workspace again, and nothing that exists changes.
+   */
+  setProjectSharing(owner: string, repo: string, sharing: Sharing | undefined): Array<string> {
+    this.#projects.set(repo, sharing);
+    if (sharing === undefined) {
+      return [];
+    }
+    const trees = this.#projects
+      .startedIn(owner, repo)
+      .flatMap((id) => this.shareAgentTree(owner, id, sharing));
+    return [...new Set(trees)];
   }
 
   /** Shares `rootId` and every agent below it as `sharing` says. */

@@ -59,6 +59,9 @@ const USAGE = `cloud-agents <command>
   workspace                     Show the members and how new agents are shared
   workspace sharing private|view|prompt
                                 Choose how new agents are shared (admin only)
+  workspace project <owner/name> private|view|prompt|default
+                                Share your agents of one repository, those there and each new one; default
+                                follows the workspace again
   users disable <owner>         Disable a user and revoke their tokens (admin only)
   tokens [--owner O]            List API tokens (hashes only, never raw secrets)
   tokens create [--owner O] [--label L]
@@ -172,11 +175,26 @@ async function main(argv: Array<string>): Promise<void> {
     case "workspace": {
       if (rest[0] === "sharing") {
         await api("PUT", "/workspace", { sharing: sharingOf(rest[1]) });
+      } else if (rest[0] === "project") {
+        const sharing = rest[2] === "default" ? null : sharingOf(rest[2]);
+        const path = `/workspace/project?repo=${encodeURIComponent(need(rest[1]))}`;
+        const shared = await apiObject("PUT", path, { sharing });
+        const count = Array.isArray(shared["agents"]) ? shared["agents"].length : 0;
+        console.log(
+          sharing === null
+            ? `${String(shared["repo"])} follows the workspace again`
+            : `${String(shared["repo"])}: ${sharing}, also for the ${count} agent${count === 1 ? "" : "s"} already there`,
+        );
+        return;
       } else if (rest[0] !== undefined) {
         throw new Error(USAGE);
       }
       const workspace = await apiObject("GET", "/workspace");
       console.log(`New agents: ${String(workspace["sharing"])}`);
+      const projects = Array.isArray(workspace["projects"]) ? workspace["projects"] : [];
+      for (const project of projects.filter(isJsonObject)) {
+        console.log(`New agents in ${String(project["repo"])}: ${String(project["sharing"])}`);
+      }
       const members = Array.isArray(workspace["members"]) ? workspace["members"] : [];
       for (const member of members.filter(isJsonObject)) {
         console.log(

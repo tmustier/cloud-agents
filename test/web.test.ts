@@ -194,6 +194,9 @@ describe("what the page may ask for", () => {
     expect(ask("GET", "/api/agents?all=1&shared=1")).toBeUndefined();
     expect(ask("GET", "/api/files/f1?agent=a1")).toBeUndefined();
     expect(ask("PUT", "/api/workspace", own)).toBeUndefined();
+    expect(ask("PUT", "/api/workspace/project?repo=me%2Ftrip", own)).toBeUndefined();
+    expect(ask("PUT", "/api/workspace/project?repo=me%2Ftrip")).toBe("sent from another site");
+    expect(ask("PUT", "/api/workspace/members", own)).toBe("not available here");
     expect(ask("POST", "/api/agents/a1/sharing", own)).toBeUndefined();
     expect(ask("POST", "/api/files?name=a.png&agent=a1", own)).toBeUndefined();
     expect(ask("POST", "/api/users", own)).toBeUndefined();
