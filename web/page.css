@@ -940,6 +940,57 @@ button {
   gap: 8px;
 }
 
+.subs {
+  list-style: none;
+}
+
+.fold .subs {
+  margin-inline-start: 7px;
+  padding-inline-start: 6px;
+  border-inline-start: var(--line);
+}
+
+.sub {
+  display: grid;
+  grid-template-columns: auto fit-content(60%) minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  min-block-size: 40px;
+  border-radius: 8px;
+  color: inherit;
+  font-size: 15px;
+  text-decoration: none;
+}
+
+a.sub:active {
+  background: var(--pressed);
+}
+
+.sub .name[data-unread="true"] {
+  font-weight: 600;
+}
+
+.sub .line,
+.sub time {
+  color: var(--quiet);
+  font-size: 14px;
+}
+
+.sub .line {
+  grid-column: auto;
+}
+
+.sub time {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.below {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .recording {
   display: block;
   max-inline-size: min(100%, 640px);

@@ -14,7 +14,7 @@ import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { Changes, ChangesStat, useChanges } from "./changes.tsx";
-import { AgentsContext, ChatRow, Said } from "./chat-rows.tsx";
+import { AgentsContext, Below, ChatRow, NodesContext, nodesOf, Said } from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
 import type { LineComment } from "./line-comment.ts";
 import { Desktop } from "./desktop.tsx";
@@ -318,6 +318,7 @@ export function Chat({
       : []),
   ]);
   const parent = agents.find((one) => one.id === agent?.parentId);
+  const nodes = useMemo(() => nodesOf(agents), [agents]);
   const news = useMemo(() => withNews(agents, id), [agents, id]);
   const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
@@ -447,18 +448,20 @@ export function Chat({
             )}
             {live === undefined && problem === undefined && <p className="quiet">Loading…</p>}
             <AgentsContext value={agents}>
-              {rows.map((row, index) => (
-                <ChatRow
-                  key={row.key}
-                  row={row}
-                  agent={id}
-                  reader={reader}
-                  onQuote={quote}
-                  going={busy && index === newestRow}
-                  whole={whole}
-                  target={target}
-                />
-              ))}
+              <NodesContext value={nodes}>
+                {rows.map((row, index) => (
+                  <ChatRow
+                    key={row.key}
+                    row={row}
+                    agent={id}
+                    reader={reader}
+                    onQuote={quote}
+                    going={busy && index === newestRow}
+                    whole={whole}
+                    target={target}
+                  />
+                ))}
+              </NodesContext>
             </AgentsContext>
             <ApprovalCards approvals={asked} />
             {live?.queued.map((message) => (
@@ -489,6 +492,7 @@ export function Chat({
                 </p>
               )}
             <Notice problem={action.problem} />
+            <Below started={nodes.get(id)?.children ?? []} />
             {isMine && (
               <WatchChips
                 watches={agent?.watches ?? []}

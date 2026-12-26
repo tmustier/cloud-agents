@@ -1,12 +1,15 @@
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
-import { SmartToyIcon } from "@earendil-works/elanor-icons-react/smart-toy";
 import { imageLinks, Markdown } from "@earendil-works/elanor-markdown/react";
 import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
 import { createContext, memo, useContext, useState } from "react";
 import type { ReactNode } from "react";
+import { signOf } from "../clients/pi-roam/agent-groups.ts";
+import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { familyOf, treeOf } from "../clients/pi-roam/agent-tree.ts";
+import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { didOf, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
 import type {
   Call,
@@ -22,6 +25,7 @@ import { watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
 import { AgentLink } from "./agent-link.tsx";
+import { ago, lineOf, MarkSign, Marks } from "./agent-list.tsx";
 import { BeforeAfter } from "./before-after.tsx";
 import { fileUrl, imageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
@@ -32,6 +36,7 @@ import { Pictures, PictureStrip, Recording } from "./pictures.tsx";
 import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
 import { withoutPictureMarks } from "./sending.ts";
+import { startedWords } from "./started.ts";
 
 type Whole = (entries: ReadonlyArray<number>) => Promise<Array<TimelineEntry>>;
 
@@ -229,9 +234,7 @@ function MadeRow({ agent, made }: { agent: string; made: Made }) {
       ))}
       <PictureStrip shots={made.pictures.map((picture) => shotOf(agent, picture))} />
       <Files agent={agent} files={made.files} />
-      {made.agents.map((started) => (
-        <StartedCard key={started.callId} parent={agent} started={started} />
-      ))}
+      <StartedAgents parent={agent} started={made.agents} />
     </div>
   );
 }
@@ -239,38 +242,99 @@ function MadeRow({ agent, made }: { agent: string; made: Made }) {
 /** Every agent, for rows that show another agent's name and state. */
 export const AgentsContext = createContext<ReadonlyArray<AgentRow>>([]);
 
-const STATES = new Map([
-  ["running", "Working"],
-  ["waiting_approval", "Waiting for approval"],
-  ["failed", "Failed"],
-  ["stopped", "Stopped"],
-  ["idle", "Finished"],
-]);
+/** Every agent with those it started, by id. */
+export function nodesOf(agents: ReadonlyArray<AgentRow>): Map<string, AgentNode> {
+  const nodes = new Map<string, AgentNode>();
+  const keep = (node: AgentNode) => {
+    nodes.set(node.agent.id, node);
+    node.children.forEach(keep);
+  };
+  treeOf(agents).forEach(keep);
+  return nodes;
+}
 
-function StartedCard({ parent, started }: { parent: string; started: StartedAgent }) {
-  const requestId = deriveChildRequestId(parent, started.callId);
-  const agent = useContext(AgentsContext).find((one) => one.requestId === requestId);
+export const NodesContext = createContext<ReadonlyMap<string, AgentNode>>(new Map());
+
+/** The agents a step started, behind one line when there are several. */
+function StartedAgents({
+  parent,
+  started,
+}: {
+  parent: string;
+  started: ReadonlyArray<StartedAgent>;
+}) {
+  const agents = useContext(AgentsContext);
+  const nodes = useContext(NodesContext);
+  if (started.length === 0) {
+    return null;
+  }
+  const lines = started.map(({ callId, name }) => {
+    const requestId = deriveChildRequestId(parent, callId);
+    const found = agents.find((one) => one.requestId === requestId);
+    return { key: callId, name, node: found === undefined ? undefined : nodes.get(found.id) };
+  });
+  return lines.length === 1 ? (
+    <AgentLines lines={lines} />
+  ) : (
+    <Fold title={`Started ${lines.length} agents`}>
+      <AgentLines lines={lines} />
+    </Fold>
+  );
+}
+
+const FIRST: ReadonlyArray<Mark> = ["needsYou", "failed", "working", "unread", "done", "none"];
+
+/** What the agents an agent `started`, and those below them, are up to: one line that opens to a line for each. */
+export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
+  if (started.length === 0) {
+    return null;
+  }
+  // As in the list: those that need their owner first, then those at work.
+  const children = started.toSorted((a, b) => FIRST.indexOf(signOf(a)) - FIRST.indexOf(signOf(b)));
   return (
-    <FileCard.Root>
-      <FileCard.Icon>
-        <SmartToyIcon />
-      </FileCard.Icon>
-      {agent === undefined ? (
-        <FileCard.Title>{started.name}</FileCard.Title>
-      ) : (
-        <>
-          <FileCard.Title render={<AgentLink agent={agent.id} />}>{agent.name}</FileCard.Title>
-          <FileCard.Description>
-            {agent.status === "running" && (
-              <>
-                <span className="working" aria-hidden="true" />{" "}
-              </>
-            )}
-            {STATES.get(agent.status) ?? agent.status}
-          </FileCard.Description>
-        </>
-      )}
-    </FileCard.Root>
+    <Fold
+      title={
+        <span className="below">
+          <Marks nodes={children} />
+          {startedWords(children.flatMap(familyOf))}
+        </span>
+      }
+    >
+      <AgentLines
+        lines={children.map((node) => ({ key: node.agent.id, name: node.agent.name, node }))}
+      />
+    </Fold>
+  );
+}
+
+/** A line for each agent: its mark, as in the list, its name, what it last did and when. */
+function AgentLines({
+  lines,
+}: {
+  lines: ReadonlyArray<{ key: string; name: string; node: AgentNode | undefined }>;
+}) {
+  return (
+    <ul className="subs">
+      {lines.map(({ key, name, node }) => (
+        <li key={key}>
+          {node === undefined ? (
+            <span className="sub">
+              <MarkSign mark="none" />
+              <span className="name">{name}</span>
+            </span>
+          ) : (
+            <AgentLink agent={node.agent.id} className="sub">
+              <MarkSign mark={signOf(node)} />
+              <span className="name" data-unread={node.agent.unread}>
+                {node.agent.name}
+              </span>
+              <span className="line">{lineOf(node.agent)}</span>
+              {node.agent.status !== "running" && <time>{ago(node.agent.updatedAt)}</time>}
+            </AgentLink>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 

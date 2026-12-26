@@ -110,6 +110,7 @@ const agents = [
   agent("child", "Check the old browsers", MINUTE, {
     repo: APP,
     parentId: "works",
+    requestId: "start:works:s0",
     status: "running",
     activity: "Reading src/offline.ts",
   }),
@@ -117,8 +118,10 @@ const agents = [
     agent(`reader-${at}`, `Try ${browser}`, (at + 2) * 20 * MINUTE, {
       repo: APP,
       parentId: "works",
+      requestId: `start:works:s${at + 1}`,
       activity:
         at === 2 ? "Asks whether to go on without a device" : `Offline mode works in ${browser}`,
+      ...(at === 2 && { needsYou: "question" }),
     }),
   ),
   agent("merged", "Dark mode for the charts", 2 * HOUR, {
@@ -351,6 +354,46 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
         .slice(1, 3)
         .map((entry, index) => ({ ...entry, id: 4 + index })),
       { ...answered(6, REPORT, updatedAt), context: 477_300 },
+    ];
+  }
+  if (id === "works") {
+    const started = agents.filter((one) => one.parentId === id);
+    return [
+      said(1, task, start),
+      {
+        id: 2,
+        role: "assistant",
+        parts: started.map((one, at) => ({
+          type: "tool_call",
+          callId: `s${at}`,
+          name: "agent_start",
+          arguments: { name: one.name, task: one.task },
+        })),
+        at: start + MINUTE,
+      },
+      {
+        id: 3,
+        role: "tool",
+        parts: started.map((one, at) => ({
+          type: "tool_result",
+          callId: `s${at}`,
+          name: "agent_start",
+          text: `Started child agent ${one.id}`,
+          isError: false,
+        })),
+        at: start + MINUTE,
+      },
+      answered(
+        4,
+        "I started an agent for each old browser, and one to read how the page is cached. I go on with the tests meanwhile.",
+        start + 2 * MINUTE,
+      ),
+      said(
+        5,
+        'Child agent "Try Safari 15" (reader-0) finished operation start:works:s1:\n\nOffline mode works in Safari 15: the page opens without a connection and sends what was written once it is back.',
+        updatedAt - MINUTE,
+        { source: "child_result" },
+      ),
     ];
   }
   const asks =
