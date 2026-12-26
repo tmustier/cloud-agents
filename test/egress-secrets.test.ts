@@ -3,6 +3,11 @@ import { Egress } from "../src/egress.ts";
 import type { EgressProps } from "../src/egress.ts";
 import { parseSecretUse, secretExports, secretHeaders, secretHosts } from "../src/secrets.ts";
 
+const deployment = {
+  CLOUD_AGENTS_DOMAIN: "agents.test",
+  ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
+};
+
 const secrets = [
   {
     name: "PAY",
@@ -64,7 +69,7 @@ async function send(
   };
   const egress = new Egress(
     fake<ExecutionContext<EgressProps>>(context),
-    fake<Env>({ OWNER: "ada", ACCOUNT_ID: "a" }),
+    fake<Env>({ OWNER: "ada", ACCOUNT_ID: "a", ...deployment }),
   );
   const response = await egress.fetch(
     typeof url === "string" ? new Request(url, { headers }) : url,
@@ -93,6 +98,36 @@ describe("a sandbox's requests", () => {
       const { request } = await send("https://example.org/", {}, props);
       expect(request?.url).toBe("https://example.org/");
     }
+    expect(control.forwarding).not.toHaveBeenCalled();
+  });
+
+  it("refuses the deployment's sign-in hosts before forwarding an ordinary request or CONNECT", async () => {
+    control.forwarding.mockClear();
+    const hosts = Object.values(deployment);
+    for (const host of hosts) {
+      const { request, response } = await send(`https://${host}/`);
+      expect(request).toBeUndefined();
+      expect(response.status).toBe(403);
+    }
+    const reply = vi.fn();
+    vi.stubGlobal(
+      "WebSocketPair",
+      class {
+        0 = {};
+        1 = { accept: vi.fn(), send: reply, close: vi.fn() };
+      },
+    );
+    // Node's Response rejects status 101; Workers return it with the browser WebSocket.
+    vi.stubGlobal("Response", class {});
+    for (const host of hosts) {
+      await send(
+        "http://192.0.2.1/browser-connect",
+        { upgrade: "websocket", "x-browser-connect": `${host}:443` },
+        { routingOff: false },
+      );
+      expect(reply).toHaveBeenLastCalledWith(JSON.stringify({ status: 403 }));
+    }
+    expect(reply).toHaveBeenCalledTimes(hosts.length);
     expect(control.forwarding).not.toHaveBeenCalled();
   });
 
