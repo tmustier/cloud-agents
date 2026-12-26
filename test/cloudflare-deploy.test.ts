@@ -366,6 +366,16 @@ describe("Cloudflare test copy deployments", () => {
     );
   });
 
+  it("starts, cancels and clears Workers Builds, but changes none of their settings", async () => {
+    await allowed("POST", `builds/triggers/${id}/builds`, '{"branch":"release"}');
+    await allowed("POST", `builds/triggers/${id}/purge_build_cache`);
+    await allowed("POST", `builds/workers/${id}/builds`, '{"branch":"main"}');
+    await allowed("PUT", `builds/builds/${id}/cancel`);
+    await refused("PATCH", `builds/triggers/${id}`, "{}");
+    await refused("PATCH", `builds/triggers/${id}/environment_variables`, "{}");
+    await refused("POST", "builds/tokens", "{}");
+  });
+
   it("sends canonical settings and refuses changes in another account", async () => {
     const result = await allowed(
       "PATCH",

@@ -592,7 +592,7 @@ export function Chat({
             <MessageBox
               key={id}
               draft={id}
-              model={choice.model}
+              model={picked === undefined ? model : undefined}
               onTask={(text, reply) => {
                 delegated.current = { text, reply, since: known?.entries.at(-1)?.id ?? 0 };
                 return post({ text, files: [], key: crypto.randomUUID() }, false, false);
