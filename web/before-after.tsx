@@ -27,8 +27,8 @@ function pauseTogether({ currentTarget: paused }: SyntheticEvent<HTMLVideoElemen
   }
 }
 
-// agent-default (not a user rule): 2026-12-26 — from this width for each of height, two fit one above the other at a glance.
-const STRIP = 2;
+// agent-default (not a user rule): 2026-12-26 — from this width for each of height, two are in view at once, one above the other.
+const STRIP = 3;
 
 const shapeOf = (width: number, height: number) =>
   width >= STRIP * height ? "strip" : width > height ? "wide" : "tall";

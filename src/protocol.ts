@@ -1,4 +1,3 @@
-import type { JsonObject } from "@earendil-works/pi-durable";
 import { contentTypeOf } from "./content-type.ts";
 import type { Project } from "./project";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
@@ -263,41 +262,38 @@ export function formatSentFile(file: FileRef, toAgent?: string): string {
   return `Uploaded file "${file.name}" (${file.size} bytes, ${file.contentType}). fileId=${file.id}${told}`;
 }
 
-export type ShownChange = {
-  what: string;
-  before: { path: string; contentType: string };
-  after: { path: string; contentType: string };
-};
+/** Whether a file of `type` is a picture or a recording; undefined for anything else. */
+const kind = (type: string) => /^(?:image|video)(?=\/)/.exec(type)?.[0];
 
-/** What `show_change` was asked to show, or why it can't be shown as before and after. */
-export function parseShownChange(args: JsonObject): ShownChange | { error: string } {
-  const text = (key: string) => (typeof args[key] === "string" ? args[key].trim() : "");
-  const what = text("what").replaceAll(/\s+/g, " ");
+/**
+ * What `send_file` shows before a file of `contentType`, under `note`: the type of the file at `path`, or why the two
+ * can't be shown as before and after.
+ */
+export function parseBefore(
+  path: string,
+  note: string | undefined,
+  contentType: string,
+): { what: string; contentType: string } | { error: string } {
+  const what = (note ?? "").replaceAll(/\s+/g, " ").trim();
   if (what === "") {
-    return { error: "Say in `what` what the two show." };
+    return { error: "Say in `note` what the two show." };
   }
-  const side = (key: "before" | "after") => {
-    const path = text(key);
-    const contentType = contentTypeOf(path) ?? "";
-    return /^(?:image|video)\//.test(contentType) ? { path, contentType } : undefined;
-  };
-  const before = side("before");
-  const after = side("after");
-  if (before === undefined || after === undefined) {
+  const before = contentTypeOf(path) ?? "";
+  if (kind(before) === undefined || kind(contentType) === undefined) {
     return {
       error:
-        "`before` and `after` are each the path of a picture (png, jpg, webp, gif) or a recording (mp4, webm).",
+        "Before and after are each a picture (png, jpg, webp, gif) or a recording (mp4, webm).",
     };
   }
-  if (before.contentType.slice(0, 5) !== after.contentType.slice(0, 5)) {
+  if (kind(before) !== kind(contentType)) {
     return { error: "Show two pictures or two recordings, not one of each." };
   }
-  return { what, before, after };
+  return { what, contentType: before };
 }
 
-/** `show_change`'s answer. Clients read the two files from it, so old transcripts keep this form. */
-export function formatShownChange(what: string, before: FileRef, after: FileRef): string {
-  return `Showing before and after: ${what}\nBefore: ${formatSentFile(before)}\nAfter: ${formatSentFile(after)}`;
+/** What `send_file` adds to its answer for a file it shows after `before`. Clients read both from it, so old transcripts keep this form. */
+export function formatSentBefore(what: string, before: FileRef): string {
+  return `Before it: ${formatSentFile(before)}\nShown before and after: ${what}`;
 }
 
 export type FleetTreeEntry = {
