@@ -115,7 +115,9 @@ import {
   explainReason,
   explainRunFailure,
   hostKeptStopping,
+  collectDescendants,
   formatFleetTree,
+  isAgentBusy,
 } from "./protocol";
 import type {
   AgentFleetReport,
@@ -225,6 +227,7 @@ Other agents and files:
 - agent_start starts a child agent (on a cloud sandbox or on a paired \`runner:<id>\`). By default it returns immediately and the child's reply arrives later as a message that wakes you; pass wait=true to park until it finishes and receive the result inline.
 - agent_send messages an existing agent (with optional steer=true or wait=true).
 - agent_stop stops an agent (pass tree=true to stop it and all of its descendants).
+- agent_archive puts finished agents away, yourself included, when your owner or your task asks for it.
 - send_file uploads a file from your execution environment or inline content to R2, returning a fileId and optionally notifying another agent. Your owner sees the file in this conversation, a picture as a picture and a recording as one to play, so send what you made and they should look at, such as a report or a picture of something new; read_file_ref reads a fileId or saves it locally.
 
 Showing a change: when your work changes what something looks like or how it behaves on screen, such as a page, a layout, a chart or a document, show your owner how it was before and how it is now, so that they see what changed without running it: send_file takes both, with \`before\`. Do it before your last message. Take the picture of before as you start, when you can. Nobody has to ask for it; a change nobody can see needs none.
@@ -789,7 +792,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, task) without waking other agents. Archived agents are left out. Your own id is marked.",
+          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, task) without waking other agents. Archived agents are left out. Your own id is marked.",
         parameters: { type: "object", properties: {} },
         replay: "safe",
         execute: async () => {
@@ -802,7 +805,11 @@ export class Agent extends DurableObject<Env> {
               const sandboxTag = a.sandbox ? " sandbox:on" : "";
               const costTag = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
               const selfTag = a.id === self ? " (you)" : "";
-              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  task: ${a.task.slice(0, 300)}`;
+              const wakeTag = [
+                a.schedules === undefined ? "" : ` schedules:${a.schedules.length}`,
+                a.watches === undefined ? "" : ` watches:${a.watches.length}`,
+              ].join("");
+              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  task: ${a.task.slice(0, 300)}`;
             })
             .join("\n");
           return { output: [{ type: "text", text: text || "No agents." }] };
@@ -1434,6 +1441,60 @@ export class Agent extends DurableObject<Env> {
               },
             ],
           };
+        },
+      },
+      {
+        name: "agent_archive",
+        description:
+          "Put finished cloud agents away: they and the agents they started leave your owner's list. Nothing is deleted, and a message brings one back, but their schedules and watches end for good. Leave out `ids` to archive yourself once this turn has ended, unless it fails, asks your owner something or gets another message. Use it when your owner or your task asks for it, not merely because you are done: an archived agent's last message counts as read. An agent that is still at work, or has one below it at work, is not archived.",
+        parameters: {
+          type: "object",
+          properties: {
+            ids: {
+              type: "array",
+              items: { type: "string" },
+              description: "Agent ids from agents_list. Default: yourself.",
+            },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs) => {
+          const given = isJsonObject(rawArgs) ? rawArgs["ids"] : undefined;
+          const ids = given === undefined ? [self] : given;
+          if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) {
+            return {
+              output: [{ type: "text", text: "ids must be a list of agent ids." }],
+              isError: true,
+            };
+          }
+          const owner = await this.#owner();
+          const ctrl = this.#controlFor(owner);
+          const lines: Array<string> = [];
+          let isError = false;
+          for (const id of new Set(ids)) {
+            const agent = await ctrl.agent(owner, id);
+            if (agent === undefined) {
+              isError = true;
+              lines.push(`No agent ${id}. Use agents_list.`);
+              continue;
+            }
+            const { archived, busy } =
+              id === self
+                ? { archived: [], busy: await this.#archiveOnceDone(owner) }
+                : await ctrl.archive(owner, id);
+            if (busy.length > 0) {
+              isError = true;
+              lines.push(`Not archived: ${agent.name} (${id}). Still at work: ${busy.join(", ")}.`);
+            } else if (id === self) {
+              lines.push("You will be archived once this turn has ended.");
+            } else {
+              const below = archived.length - 1;
+              lines.push(
+                `Archived ${agent.name} (${id})${below > 0 ? ` and ${below} below it` : ""}.`,
+              );
+            }
+          }
+          return { output: [{ type: "text", text: lines.join("\n") }], isError };
         },
       },
       {
@@ -2133,6 +2194,7 @@ export class Agent extends DurableObject<Env> {
   /** A session starts without a task, so its first message names it. */
   async #nameFromMessage(text: string): Promise<void> {
     await this.ctx.storage.delete("stopped");
+    this.ctx.storage.kv.delete("archiveOnceDone");
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record === undefined || record.task !== PI_SESSION_NAME) {
       return;
@@ -2486,6 +2548,39 @@ export class Agent extends DurableObject<Env> {
       owed: owed || before?.owed === true,
     });
     kv.delete("outcome");
+    kv.delete("archiveOnceDone");
+  }
+
+  /** The agents below this one that are still at work, which keep it from being archived. */
+  async #archiveOnceDone(owner: string): Promise<Array<string>> {
+    const rows = await this.#controlFor(owner).listAgents(owner, true);
+    const below = new Set(collectDescendants(rows, this.#selfId()));
+    below.delete(this.#selfId());
+    const busy = rows.filter(({ id, status }) => below.has(id) && isAgentBusy(status));
+    if (busy.length === 0) {
+      this.ctx.storage.kv.put("archiveOnceDone", true);
+    }
+    return busy.map(({ name }) => name);
+  }
+
+  /** Archives this agent if it asked for that and its run left nothing for its owner to answer. */
+  async #archiveIfAsked(
+    record: AgentRecord,
+    end: "answered" | "failed" | "aborted",
+  ): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const outcome = kv.get<Outcome>("outcome");
+    if (kv.get<boolean>("archiveOnceDone") !== true) {
+      return;
+    }
+    if (end === "answered" && outcome === undefined) {
+      return;
+    }
+    const asksOwner = outcome?.needsAnswer === true && outcome.unsure !== true;
+    if (end === "answered" && !asksOwner) {
+      await this.#controlFor(record.owner).archive(record.owner, record.id);
+    }
+    kv.delete("archiveOnceDone");
   }
 
   /** The answer to the last message, and when the conversation last grew. */
@@ -2821,6 +2916,11 @@ export class Agent extends DurableObject<Env> {
           needsRetry = true;
         }
       }
+    }
+    if (ended && !needsRetry) {
+      await this.#archiveIfAsked(record, how).catch(() => {
+        needsRetry = true;
+      });
     }
     const again = [
       settled,

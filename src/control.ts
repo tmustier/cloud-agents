@@ -1470,6 +1470,18 @@ export class Control extends DurableObject<Env> {
     return { archived: [...tree], busy: [] };
   }
 
+  /** Archives an agent and every agent below it, and ends what would wake them. */
+  async archive(owner: string, rootId: string): Promise<ArchiveResult> {
+    const result = this.archiveAgentTree(owner, rootId);
+    for (const id of result.archived) {
+      await this.unwatch(id);
+      if (this.agent(owner, id)?.schedules !== undefined) {
+        await exports.Agent.getByName(id).unschedule();
+      }
+    }
+    return result;
+  }
+
   restoreAgents(owner: string, ids: ReadonlyArray<string>): void {
     for (const id of ids) {
       this.ctx.storage.sql.exec(
