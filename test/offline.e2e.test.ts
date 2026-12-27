@@ -927,6 +927,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("shows the email a draft's number stands for, and sends it unless the press is taken back", async () => {
+    const task = [
+      '/tool_search {"query":"superhuman draft email"}',
+      '/superhuman__create_or_update_draft {"to":"venue@example.com","subject":"Saturday","body":"<p>40 of us &amp; a dog</p>"}',
+      '/superhuman__send_draft {"draft_id":"draft1"}',
+    ];
+    const id = await start(task.join("\n"));
+    await approval(id);
+    const { page, until } = await openPage(`/a/${id}`);
+    const card = `document.querySelector(".chat .approval")`;
+    const pressed = (label: string) =>
+      until(
+        `(() => { const button = [...(${card}?.querySelectorAll("button") ?? [])].find((one) => one.innerText.startsWith(${JSON.stringify(label)})); button?.click(); return button !== undefined; })()`,
+      );
+    await until(
+      `["Send this email?", "venue@example.com", "Saturday", "40 of us & a dog"].every((text) => ${card}?.innerText.includes(text))`,
+    );
+    expect((await page.run(`${card}.innerText.includes("draft1")`)).value).toBe(false);
+    await pressed("Approve");
+    await until(`${card}?.innerText.startsWith("Approved")`);
+    await pressed("Undo");
+    await until(`${card}?.innerText.includes("Send this email?")`);
+    expect(await approval(id)).toBeTypeOf("string");
+    await pressed("Approve");
+    await says(id, "assistant", "It returned: Sent draft1");
+    await until(`${card} === null`);
+    await page.close();
+  });
+
   it("says in words what a command does, how long it has run, and what it printed last", async () => {
     await onRunner("clock", async (cwd) => {
       const id = await start(

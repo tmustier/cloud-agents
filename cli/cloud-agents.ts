@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { askLines, askView } from "../src/ask-view.ts";
 import { parseWorkspaceChanges } from "../src/changes.ts";
 import { formatError, isJsonObject, isJsonValue } from "../src/parse.ts";
 import type { JsonValue } from "../src/parse.ts";
@@ -448,13 +449,18 @@ async function main(argv: Array<string>): Promise<void> {
         const decision = isJsonObject(a["decision"]) ? a["decision"] : undefined;
         const until =
           typeof a["until"] === "number" ? new Date(a["until"]).toISOString() : "unknown";
+        const view = askView(
+          String(a["tool"]),
+          isJsonObject(a["arguments"]) ? a["arguments"] : {},
+          isJsonObject(a["draft"]) ? a["draft"] : undefined,
+        );
         const state = decision
           ? decision["allow"] === true
             ? "approved"
             : "refused"
           : `waiting until ${until}`;
         console.log(
-          `${String(a["key"]).slice(0, 8)}\t${String(a["tool"])}\tagent ${String(a["agentId"])}\t${state}\n${JSON.stringify(a["arguments"], null, 2)}\n`,
+          `${String(a["key"]).slice(0, 8)}\t${view.title}\tagent ${String(a["agentId"])}\t${state}\n${askLines(view)}\n`,
         );
       }
       return;

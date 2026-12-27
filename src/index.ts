@@ -21,7 +21,7 @@ import { answerCloudflare } from "./cloudflare-events";
 import { accountLinkIn, accountsIn, parseAddedConnector } from "./connector-policy";
 import { ConnectorProxyPool } from "./connectors";
 import { SIGN_IN_PATH, answerSignInLink, signInLink } from "./sign-in-page";
-import { readAskingCall } from "./approvals";
+import { readAskingCall, viewOf } from "./approvals";
 import { fileAnswer, noSuchPart, partOf } from "./downloads";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
@@ -629,9 +629,10 @@ async function answerApi(
       if (request.method === "GET" && parts.length === 1) {
         const rows = await control.approvals(url.searchParams.get("all") !== "1");
         return json(
-          rows.map(({ argumentsJson, ...rest }) => ({
+          rows.map(({ argumentsJson, draftJson, ...rest }) => ({
             ...rest,
             arguments: parseJsonObject(argumentsJson),
+            ...(draftJson !== undefined && { draft: parseJsonObject(draftJson) }),
           })),
         );
       }
@@ -1595,11 +1596,10 @@ async function dispatchSlackMessage(
         agentName: agent?.name ?? item.agentId,
         agentId: item.agentId,
         taskId: item.taskId,
-        tool: item.tool,
-        argumentsJson: item.argumentsJson,
+        view: viewOf(item),
         key: item.key,
       });
-      await reply(`Pending approval for ${item.tool}`, JSON.stringify(blocks));
+      await reply(viewOf(item).title, JSON.stringify(blocks));
     }
     return;
   }
@@ -1716,15 +1716,14 @@ async function handleSlackInteractions(
     if (action.responseUrl !== undefined) {
       const resolvedBlocks = buildApprovalResolvedBlocks({
         agentName: agentRecord?.name ?? approval.agentId,
-        tool: approval.tool,
-        argumentsJson: approval.argumentsJson,
+        view: viewOf(approval),
         allow,
         actor: action.userId,
       });
       ctx.waitUntil(
         slackRespondToInteraction({
           responseUrl: action.responseUrl,
-          text: `${approval.tool}: ${allow ? "approved" : "refused"}`,
+          text: `${allow ? "Approved" : "Refused"}: ${viewOf(approval).title}`,
           blocks: resolvedBlocks,
         }).catch(() => {}),
       );

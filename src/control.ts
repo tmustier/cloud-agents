@@ -12,7 +12,7 @@ import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";
 import type { AgentProject, ProjectChange } from "./agent-projects";
-import { approvalToDecide, onlyCall, WHOLE_KEY } from "./approvals";
+import { approvalToDecide, onlyCall, viewOf, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
@@ -107,6 +107,7 @@ export type DecidedApproval = {
   key: string;
   tool: string;
   argumentsJson: string;
+  draftJson?: string;
 };
 
 export type { AgentFleetReport, AgentRecord, AgentRunState, CredentialSummary, FileRecord };
@@ -365,6 +366,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "approvals", "delivered_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "approvals", "draft", "TEXT");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
 				owner TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
 				PRIMARY KEY (owner, key))`);
@@ -953,12 +955,13 @@ export class Control extends DurableObject<Env> {
 
   async requestApproval(agentId: string, ask: ApprovalAsk): Promise<ApprovalDecision | undefined> {
     const inserted = this.ctx.storage.sql.exec(
-      `INSERT OR IGNORE INTO approvals (key, agent_id, task_id, tool, arguments, until, created_at, owner, requester) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO approvals (key, agent_id, task_id, tool, arguments, draft, until, created_at, owner, requester) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ask.key,
       agentId,
       ask.taskId,
       ask.tool,
       ask.argumentsJson,
+      ask.draftJson ?? null,
       ask.until,
       Date.now(),
       ask.owner,
@@ -995,6 +998,7 @@ export class Control extends DurableObject<Env> {
         task_id: string;
         tool: string;
         arguments: string;
+        draft: string | null;
         until: number;
         created_at: number;
         decision: string | null;
@@ -1019,6 +1023,9 @@ export class Control extends DurableObject<Env> {
           until: row.until,
           createdAt: row.created_at,
         };
+        if (row.draft !== null) {
+          record.draftJson = row.draft;
+        }
         if (row.decision !== null) {
           const decision = parseDecision(row.decision);
           if (decision !== undefined) {
@@ -1047,7 +1054,7 @@ export class Control extends DurableObject<Env> {
 
   decide(prefix: string, allow: boolean, reason?: string, of?: AskingCall): DecidedApproval {
     const now = Date.now();
-    const { agentId, taskId, key, tool, argumentsJson, decision } = approvalToDecide(
+    const { agentId, taskId, key, tool, argumentsJson, draftJson, decision } = approvalToDecide(
       { pending: this.approvals(true), recent: this.approvals(false) },
       { prefix, allow, of: of ?? this.#onlyCall(prefix) },
       now,
@@ -1066,7 +1073,14 @@ export class Control extends DurableObject<Env> {
       );
       this.#syncAgentApprovalCount(agentId);
     }
-    return { agentId, taskId, key, tool, argumentsJson };
+    return {
+      agentId,
+      taskId,
+      key,
+      tool,
+      argumentsJson,
+      ...(draftJson !== undefined && { draftJson }),
+    };
   }
 
   markApprovalDelivered(agentId: string, taskId: string, key: string): void {
@@ -1330,18 +1344,20 @@ export class Control extends DurableObject<Env> {
 
   async #notify(agentId: string, ask: ApprovalAsk): Promise<void> {
     const name = this.agent(this.#owner(), agentId)?.name ?? agentId;
+    const view = viewOf(ask);
     const blocks = buildApprovalBlocks({
       agentName: name,
       agentId,
       taskId: ask.taskId,
-      tool: ask.tool,
-      argumentsJson: ask.argumentsJson,
+      view,
       key: ask.key,
     });
     await this.#messageOwner(agentId, {
-      text: `${name} wants to run ${ask.tool}`,
+      text: `${name}: ${view.title}`,
       blocks,
-      words: `Waits for your approval of ${ask.tool}`,
+      words: pushedWords(
+        [view.title, ...view.fields.map(({ name, value }) => `${name}: ${value}`)].join("\n"),
+      ),
     });
   }
 

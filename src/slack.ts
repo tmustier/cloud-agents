@@ -1,4 +1,6 @@
 import type { AskingCall } from "./approvals";
+import { askLines } from "./ask-view.ts";
+import type { AskView } from "./ask-view.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
 
@@ -277,8 +279,7 @@ export function buildApprovalBlocks(input: {
   agentName: string;
   agentId: string;
   taskId: string;
-  tool: string;
-  argumentsJson: string;
+  view: AskView;
   key: string;
 }): Array<SlackBlock> {
   const value = `${input.key}/${input.agentId}/${input.taskId}`;
@@ -288,7 +289,7 @@ export function buildApprovalBlocks(input: {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: approvalText(input, "wants to run"),
+        text: approvalText(input),
       },
     },
     {
@@ -313,7 +314,7 @@ export function buildApprovalBlocks(input: {
         },
         {
           type: "button",
-          text: { type: "plain_text", text: "Refuse" },
+          text: { type: "plain_text", text: "Don’t" },
           style: "danger",
           action_id: "approval_refuse",
           value,
@@ -325,8 +326,7 @@ export function buildApprovalBlocks(input: {
 
 export function buildApprovalResolvedBlocks(input: {
   agentName: string;
-  tool: string;
-  argumentsJson: string;
+  view: AskView;
   allow: boolean;
   actor: string;
   reason?: string;
@@ -338,7 +338,7 @@ export function buildApprovalResolvedBlocks(input: {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: approvalText(input, "—"),
+        text: approvalText(input),
       },
     },
     {
@@ -451,6 +451,7 @@ export async function slackRespondToInteraction(input: {
 const MAX_SECTION = 3000;
 // agent-default (not a user rule): 2026-12-26 — leaves room for the arguments beside a long name.
 const MAX_NAME = 200;
+const CUT = "\n*Cut short here.* Read all of it on the page before you approve.";
 
 /** `text` escaped for Slack and at most `most` long, without half an escaped character at its end. */
 function escapedWithin(text: string, most: number): string {
@@ -458,20 +459,14 @@ function escapedWithin(text: string, most: number): string {
   return escaped.length <= most ? escaped : escaped.slice(0, most).replace(/&[a-z]*$/, "");
 }
 
-function approvalText(
-  { agentName, tool, argumentsJson }: { agentName: string; tool: string; argumentsJson: string },
-  verb: string,
-): string {
-  const head = `*Cloud agent "${escapedWithin(agentName, MAX_NAME)}" ${verb} \`${escapedWithin(tool, MAX_NAME)}\`*\n\`\`\`\n`;
+function approvalText({ agentName, view }: { agentName: string; view: AskView }): string {
+  const head = `*${escapedWithin(view.title, MAX_NAME)}*\nfrom ${escapedWithin(agentName, MAX_NAME)}\n\`\`\`\n`;
   const foot = "\n```";
+  // Three backticks in the text would end the block it is quoted in, and let it pass for ours.
+  const lines = askLines(view).replaceAll("```", "'''");
   const room = MAX_SECTION - head.length - foot.length;
-  return `${head}${escapedWithin(readableArguments(argumentsJson), room)}${foot}`;
-}
-
-function readableArguments(argumentsJson: string): string {
-  try {
-    return JSON.stringify(JSON.parse(argumentsJson), null, 2);
-  } catch {
-    return argumentsJson;
-  }
+  const said = slackEscape(lines);
+  return said.length <= room
+    ? `${head}${said}${foot}`
+    : `${head}${escapedWithin(lines, room - CUT.length)}${foot}${CUT}`;
 }

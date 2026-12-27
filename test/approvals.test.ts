@@ -1,6 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { approvalToDecide, onlyCall, readAskingCall, WHOLE_KEY } from "../src/approvals";
+import { approvalToDecide, onlyCall, readAskingCall, viewOf, WHOLE_KEY } from "../src/approvals";
 import type { ApprovalRecord } from "../src/approvals";
 import { isJsonObject } from "../src/parse";
 import { buildApprovalBlocks, parseSlackInteractionPayload } from "../src/slack";
@@ -29,8 +29,8 @@ function decide(rows: Array<ApprovalRecord>, of?: { agentId: string; taskId: str
 
 /** What Slack sends when Approve is pressed on the card for `row`. */
 function pressed(row: ApprovalRecord) {
-  const buttons = buildApprovalBlocks({ agentName: "A", ...row }).flatMap(({ elements }) =>
-    Array.isArray(elements) ? elements : [],
+  const buttons = buildApprovalBlocks({ agentName: "A", view: viewOf(row), ...row }).flatMap(
+    ({ elements }) => (Array.isArray(elements) ? elements : []),
   );
   const button = buttons.find((one) => isJsonObject(one) && one["action_id"] === "approval_allow");
   const payload = JSON.stringify({ type: "block_actions", user: { id: "U1" }, actions: [button] });

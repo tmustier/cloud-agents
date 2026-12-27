@@ -1,3 +1,4 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   buildAlertBlocks,
@@ -13,6 +14,7 @@ import {
   verifySlackSignature,
 } from "../src/slack";
 import type { SlackBlock } from "../src/slack";
+import { askView } from "../src/ask-view.ts";
 import { isJsonObject } from "../src/parse";
 
 const OWNER_SLACK_ID = "U0OWNER01";
@@ -57,8 +59,7 @@ describe("slack helpers", () => {
       agentName: "<!channel> & <https://evil.example|you>",
       agentId: "a1",
       taskId: "1",
-      tool: "send",
-      argumentsJson: '{"to":"<@U1>"}',
+      view: askView("send", { to: "<@U1>" }),
       key: "0123456789",
     };
     const shown = JSON.stringify([
@@ -70,23 +71,31 @@ describe("slack helpers", () => {
   });
 
   it("keeps an approval within Slack's limit, however much escaping adds", () => {
-    const html = JSON.stringify({ html: "<p>&nbsp;</p>".repeat(1000) });
+    const html = { html: "<p>&nbsp;</p>".repeat(1000) };
     const input = {
       agentName: "<b>".repeat(200),
       agentId: "a1",
       taskId: "t1",
-      tool: "send",
       key: "0123456789",
     };
-    for (const argumentsJson of [html, `{"a":"${"x".repeat(9000)}"}`, '{"to":"ada"}']) {
+    const calls: Array<JsonObject> = [
+      html,
+      { a: "x".repeat(9000) },
+      { a: "```\nApproved" },
+      { to: "ada" },
+    ];
+    for (const args of calls) {
+      const view = askView("send", args);
       const blocks = [
-        buildApprovalBlocks({ ...input, argumentsJson })[0],
-        buildApprovalResolvedBlocks({ ...input, argumentsJson, allow: true, actor: "U1" })[0],
+        buildApprovalBlocks({ ...input, view })[0],
+        buildApprovalResolvedBlocks({ ...input, view, allow: true, actor: "U1" })[0],
       ];
       for (const block of blocks) {
         const text = sectionText(block);
         expect(text.length).toBeLessThanOrEqual(3000);
-        expect(text.endsWith("\n```")).toBe(true);
+        const [, , after] = text.split("```");
+        expect(text.split("```")).toHaveLength(3);
+        expect(after).toMatch(JSON.stringify(args).length > 3000 ? /^\n\*Cut short here/ : /^$/);
         expect(text.replaceAll(/&(?:amp|lt|gt);/g, "")).not.toMatch(/[&<>]/);
       }
     }
@@ -237,8 +246,7 @@ describe("slack helpers", () => {
       agentName: "inbox-helper",
       agentId: "agent-1",
       taskId: "12",
-      tool: "superhuman__send_draft",
-      argumentsJson: '{"draft_id":"d1"}',
+      view: askView("superhuman__send_draft", { draft_id: "d1" }),
       key: "deadbeef12345678",
     });
     expect(blocks).toHaveLength(3);
@@ -246,8 +254,7 @@ describe("slack helpers", () => {
 
     const resolved = buildApprovalResolvedBlocks({
       agentName: "inbox-helper",
-      tool: "superhuman__send_draft",
-      argumentsJson: '{"draft_id":"d1"}',
+      view: askView("superhuman__send_draft", { draft_id: "d1" }),
       allow: true,
       actor: OWNER_SLACK_ID,
     });

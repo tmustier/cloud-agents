@@ -50,6 +50,7 @@ import { Lifecycle, LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
 import { objectName } from "./object-name.ts";
 import { Approval, approvalExtension } from "./approvals";
+import { draftIn } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { pictureAnswer } from "./downloads";
 import {
@@ -654,9 +655,13 @@ export class Agent extends DurableObject<Env> {
                 requester: latest?.requester ?? resolvedOwner,
               };
             },
-            async (ask) => {
+            async (ask, args) => {
               const ctrl = await this.#control();
-              return ctrl.requestApproval(agentId, ask);
+              const draft = await this.#draftOf(ask.tool, args);
+              return ctrl.requestApproval(
+                agentId,
+                draft === undefined ? ask : { ...ask, draftJson: JSON.stringify(draft) },
+              );
             },
           ),
         );
@@ -3285,6 +3290,30 @@ export class Agent extends DurableObject<Env> {
       written.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n") ||
       written.flatMap((part) => (part.type === "thinking" ? [part.thinking] : [])).join("\n");
     return { first: Number(live.run.first), running, partial };
+  }
+
+  /** The draft that a call of `tool` names by its number, as the same service last returned it to this agent. */
+  async #draftOf(tool: string, args: JsonObject): Promise<JsonObject | undefined> {
+    const id = args["draft_id"];
+    const service = tool.slice(0, tool.indexOf("__") + 2);
+    if (typeof id !== "string" || service === "") {
+      return undefined;
+    }
+    for await (const { model = [] } of this.#entriesBack()) {
+      for (const message of model.toReversed()) {
+        if (message.role !== "toolResult" || !message.toolName.startsWith(service)) {
+          continue;
+        }
+        const said = message.content
+          .map((part) => (part.type === "text" ? part.text : ""))
+          .join("");
+        const draft = message.isError ? undefined : draftIn(said, id);
+        if (draft !== undefined) {
+          return draft;
+        }
+      }
+    }
+    return undefined;
   }
 
   /** A call of the current round. */

@@ -197,7 +197,7 @@ function toApproval(value: unknown): ApprovalRow | undefined {
 		agentId: text(r.agentId),
 		taskId: r.taskId,
 		tool: text(r.tool),
-		arguments: JSON.stringify(r.arguments ?? {}, null, 2),
+		arguments: JSON.stringify({ ...record(r.draft), ...record(r.arguments) }, null, 2),
 		createdAt: number(r.createdAt),
 		until: number(r.until),
 	};

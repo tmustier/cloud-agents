@@ -1,7 +1,9 @@
 import { defineExtension, defineSignal, hook, ToolTask } from "@earendil-works/pi-durable";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
-import { isJsonObject } from "./parse";
+import { askView } from "./ask-view.ts";
+import type { AskView } from "./ask-view.ts";
+import { isJsonObject, parseJsonObject } from "./parse";
 
 /** The owner's decision for a gated tool call, keyed by the digest of tool name and arguments. */
 export const Approval = defineSignal({
@@ -26,8 +28,22 @@ export type ApprovalAsk = {
   key: string;
   tool: string;
   argumentsJson: string;
+  /** The saved draft the arguments name, as its service last returned it. */
+  draftJson?: string;
   until: number;
 };
+
+/** What an approval shows of the call that waits for it. */
+export const viewOf = ({
+  tool,
+  argumentsJson,
+  draftJson,
+}: Pick<ApprovalAsk, "tool" | "argumentsJson" | "draftJson">): AskView =>
+  askView(
+    tool,
+    parseJsonObject(argumentsJson),
+    draftJson === undefined ? undefined : parseJsonObject(draftJson),
+  );
 
 export type ApprovalRecord = ApprovalAsk & {
   agentId: string;
@@ -42,7 +58,7 @@ export type ApprovalRecord = ApprovalAsk & {
 export function approvalExtension(
   gated: ReadonlySet<string>,
   identity: () => Promise<{ owner: string; requester: string }>,
-  ask: (request: ApprovalAsk) => Promise<ApprovalDecision | undefined>,
+  ask: (request: ApprovalAsk, args: JsonObject) => Promise<ApprovalDecision | undefined>,
 ) {
   return defineExtension({
     name: "approvals",
@@ -60,15 +76,11 @@ export function approvalExtension(
           if (state === undefined) {
             const { owner, requester } = await identity();
             // Runs again on every wake; Control deduplicates by (agent_id, task_id, key) and returns any committed decision.
-            const existing = await ask({
-              owner,
-              requester,
-              taskId: String(api.taskId),
-              key,
-              tool: call.name,
-              argumentsJson,
-              until,
-            });
+            const taskId = String(api.taskId);
+            const existing = await ask(
+              { owner, requester, taskId, key, tool: call.name, argumentsJson, until },
+              args,
+            );
             if (existing !== undefined) {
               return existing.allow
                 ? undefined

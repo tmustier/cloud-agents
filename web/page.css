@@ -1170,19 +1170,47 @@ a.sub:active {
   margin: 4px 12px 8px;
 }
 
-.gist-of {
-  display: -webkit-box;
-  overflow: hidden;
-  padding: 0;
-  text-align: start;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+.approval .plain {
+  align-self: start;
+  min-block-size: 36px;
 }
 
-.approval .plain {
-  min-block-size: 36px;
-  margin-inline-start: auto;
+.approval.held {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.approval .left {
+  min-inline-size: 2ch;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.approval h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.approval .warning {
+  color: var(--semantic-color-text-warning);
+}
+
+.letter {
+  max-block-size: 60vh;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--fill);
+  white-space: pre-wrap;
+}
+
+.letter[data-cut] {
+  max-block-size: 9lh;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 70%, transparent);
 }
 
 .list .approval a {
@@ -1195,16 +1223,20 @@ a.sub:active {
 .approval dl {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   max-block-size: 50vh;
   margin: 0;
-  padding-block: 8px;
   overflow: auto;
-  border-block: var(--line);
+}
+
+.approval dl div {
+  display: grid;
+  grid-template-columns: minmax(5.5ch, auto) 1fr;
+  gap: 8px;
 }
 
 .approval dt {
-  font-size: 13px;
+  color: var(--quiet);
 }
 
 .approval dd {

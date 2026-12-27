@@ -72,12 +72,15 @@ async function write<T>(
   body: unknown = {},
   timeout = TIMEOUT_MS,
   method = "POST",
+  /** Goes on when the page is closed; for a small body. */
+  isKept = false,
 ): Promise<T> {
   const response = await call(path, {
     method,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeout),
+    keepalive: isKept,
   });
   return answerOf<T>(response);
 }
@@ -89,6 +92,8 @@ export type Approval = {
   taskId: string;
   tool: string;
   arguments: JsonObject;
+  /** The saved draft the arguments name, as its service last returned it. */
+  draft?: JsonObject;
   until: number;
 };
 
@@ -211,8 +216,10 @@ export const api = {
       keepalive: outlivesPage,
     });
   },
-  decide: ({ key, agentId, taskId }: Approval, allow: boolean) =>
-    change(`/approvals/${key}`, { allow, agentId, taskId }),
+  decide: async ({ key, agentId, taskId }: Approval, allow: boolean): Promise<void> => {
+    const decision = { allow, agentId, taskId };
+    await write<object>(`/approvals/${key}`, decision, TIMEOUT_MS, "POST", true);
+  },
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
