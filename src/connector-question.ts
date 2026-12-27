@@ -68,23 +68,66 @@ function formsOf({ requests }: ConnectorQuestion): Array<Form> | undefined {
   return known.length === 0 || known.length < forms.length ? undefined : known;
 }
 
-/** The question in the server's words, with every box that a yes ticks. */
-export function questionText(question: ConnectorQuestion): string {
-  return (formsOf(question) ?? [])
-    .flatMap(({ message, required }) => [
-      message,
-      ...required.map(({ name, schema }) => {
-        const label = typeof schema["title"] === "string" ? schema["title"] : name;
-        return `${label}: ${schema["type"] === "boolean" ? "yes" : JSON.stringify(schema["default"])}`;
-      }),
-    ])
-    .filter((line) => line !== "")
-    .join("\n");
+type Choice = { value: string; label: string };
+
+function choicesOf(schema: JsonObject): Array<Choice> {
+  const { enum: values, enumNames: names, oneOf } = schema;
+  if (Array.isArray(oneOf)) {
+    return oneOf.flatMap((one) =>
+      isJsonObject(one) && typeof one["const"] === "string"
+        ? [{ value: one["const"], label: String(one["title"] ?? one["const"]) }]
+        : [],
+    );
+  }
+  return Array.isArray(values)
+    ? values.flatMap((value, at) =>
+        typeof value === "string"
+          ? [{ value, label: String((Array.isArray(names) ? names[at] : undefined) ?? value) }]
+          : [],
+      )
+    : [];
+}
+
+/** A yes to one call is not a yes to later ones, so an option such as Gmail's `ALLOW_TOOL_ALWAYS` is never taken. */
+const YES_ONCE = /^(allow|approve|accept|confirm|yes)([ _-]?(once|this[ _-]time))?$/i;
+
+/** What a yes puts in one required field; undefined when it says nothing about it. */
+function filledIn(schema: JsonObject): { value: JsonObject[string]; label: string } | undefined {
+  if (schema["type"] === "boolean") {
+    return { value: true, label: "Yes" };
+  }
+  const choices = choicesOf(schema);
+  if (choices.length > 0) {
+    const yes = choices.filter(({ value }) => YES_ONCE.test(value));
+    return yes.find(({ value }) => /once|time/i.test(value)) ?? yes[0];
+  }
+  const value = schema["default"];
+  return value === undefined ? undefined : { value, label: JSON.stringify(value) };
+}
+
+const lines = (all: Array<string>): string => all.filter((line) => line !== "").join("\n");
+
+/** What a server asks, in its own words, and each field with what a yes puts there. */
+export type QuestionText = { message: string; answers: string };
+
+export function questionText(question: ConnectorQuestion): QuestionText {
+  const forms = formsOf(question) ?? [];
+  return {
+    message: lines(forms.map(({ message }) => message)),
+    answers: lines(
+      forms.flatMap(({ required }) =>
+        required.map(({ name, schema }) => {
+          const label = typeof schema["title"] === "string" ? schema["title"] : name;
+          return `${label}${/[?:.]$/.test(label) ? "" : ":"} ${filledIn(schema)?.label ?? ""}`;
+        }),
+      ),
+    ),
+  };
 }
 
 /**
- * The owner's yes, as the server takes it: a required box is ticked, and any other required field keeps the server's own
- * default. Undefined when a yes is not enough to answer it.
+ * The owner's yes, as the server takes it: a required box is ticked, a choice is allowed this once, and any other required
+ * field keeps the server's own default. Undefined when a yes is not enough to answer it.
  */
 export function yesTo(question: ConnectorQuestion): ConnectorAnswer | undefined {
   const inputResponses: JsonObject = {};
@@ -95,11 +138,11 @@ export function yesTo(question: ConnectorQuestion): ConnectorAnswer | undefined 
   for (const { key, required } of forms) {
     const content: JsonObject = {};
     for (const { name, schema } of required) {
-      const value = schema["type"] === "boolean" ? true : schema["default"];
-      if (value === undefined) {
+      const filled = filledIn(schema);
+      if (filled === undefined) {
         return undefined;
       }
-      content[name] = value;
+      content[name] = filled.value;
     }
     inputResponses[key] = { action: "accept", content };
   }

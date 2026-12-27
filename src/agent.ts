@@ -3740,7 +3740,7 @@ export class Agent extends DurableObject<Env> {
     if (!("question" in outcome)) {
       return { output: outcome.content, isError: outcome.isError };
     }
-    const text = questionText(outcome.question);
+    const question = questionText(outcome.question);
     const answer = yesTo(outcome.question);
     if (answer === undefined) {
       return notRun(
@@ -3749,7 +3749,7 @@ export class Agent extends DurableObject<Env> {
     }
     const name = toolName(tool);
     const argumentsJson = JSON.stringify(args);
-    const key = await digest(name, `${argumentsJson}\n${text}`);
+    const key = await digest(name, `${argumentsJson}\n${JSON.stringify(question)}`);
     const state = await api.readSignal(Approval, key, context);
     if (state?.kind === "expired") {
       return notRun(UNANSWERED);
@@ -3767,7 +3767,7 @@ export class Agent extends DurableObject<Env> {
         key,
         tool: name,
         argumentsJson,
-        draftJson: JSON.stringify({ ...draft, question: text }),
+        draftJson: JSON.stringify({ ...draft, question }),
         until,
       });
       if (decision === undefined) {

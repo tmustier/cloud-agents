@@ -40,7 +40,8 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
   const isLetter = letter["to"] !== undefined && letter["body"] !== undefined;
   const isSeen = draft?.["body"] !== undefined;
   const isUnseen = DRAFT_IDS.some((key) => args[key] !== undefined) && !isSeen;
-  const asked = draft?.["question"];
+  const asked = isJsonObject(draft?.["question"]) ? draft["question"] : {};
+  const message = typeof asked["message"] === "string" ? asked["message"].trim() : "";
   const others = Object.entries(args).filter(
     ([key]) => !(isLetter && SAID.has(key)) && !(isSeen && DRAFT_IDS.includes(key)),
   );
@@ -57,15 +58,17 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
         return value === "" ? [] : [{ name: label, value }];
       }),
       ...others.map(([key, value]) => ({ name: sentence(key), value: words(value) })),
-      ...(typeof asked === "string" && asked !== ""
-        ? [{ name: `${sentence(service ?? "The service")} asks`, value: asked }]
+      ...(typeof asked["answers"] === "string" && asked["answers"] !== ""
+        ? [{ name: `${sentence(service ?? "The service")} asks`, value: asked["answers"] }]
         : []),
     ],
   };
   if (isLetter) {
     view.body = plain(words(letter["body"] ?? ""));
   }
-  if (isUnseen) {
+  if (message !== "" && !repeats(message, view.body)) {
+    view.body = [message, view.body].filter((part) => part !== undefined).join("\n\n");
+  } else if (isUnseen) {
     view.warning =
       "The text of this draft can’t be shown here. Read it in your drafts before you approve.";
   }
@@ -73,6 +76,14 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
     view.url = draft["open_url"];
   }
   return view;
+}
+
+const flat = (text: string) =>
+  text.normalize("NFKC").replaceAll(/[\s\\\u200B-\u200D\u2060\uFEFF]+/g, "");
+
+/** Whether a service's question only says again what the letter says, in which Gmail breaks up addresses and links. */
+function repeats(message: string, body: string | undefined): boolean {
+  return body !== undefined && body !== "" && flat(message).includes(flat(body));
 }
 
 /** `view` as plain lines, for where there is no page. */
