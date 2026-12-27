@@ -77,7 +77,7 @@ export function Figures(values: FigureValues) {
           </Meter.Track>
         </Meter.Root>
         <span>{contextText(values)}</span>
-        <span className="only-wide">CH {rate}</span>
+        <span className="only-wide">{rate} cached</span>
         <span>{costText(spent)}</span>
       </Popover.Trigger>
       <Popover.Portal>

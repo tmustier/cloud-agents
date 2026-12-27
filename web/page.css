@@ -13,6 +13,19 @@
   --pressed: var(--semantic-color-background-fill-ghost-neutral-hover);
   --accent: var(--semantic-color-background-fill-primary);
   --on-accent: var(--semantic-color-text-on-primary-fill);
+
+  /* All the text there is: a page's title, a card's, what is read, what is listed, and what stands beside it. */
+  --text-title: 22px;
+  --text-head: 17px;
+  --text-body: 16px;
+  --text-dense: 14px;
+  --text-label: 13px;
+
+  /* Small things and pictures; cards, bubbles and sheets; buttons and marks. */
+  --round-small: 8px;
+  --round-card: 12px;
+  --round-full: 999px;
+
   --press:
     scale var(--semantic-transition-movement-press),
     background-color var(--semantic-transition-feedback);
@@ -25,7 +38,7 @@ body {
   background: var(--semantic-color-background-canvas);
   color: var(--semantic-color-text-primary);
   font-family: "Niphra Sans", system-ui, sans-serif;
-  font-size: 16px;
+  font-size: var(--text-body);
   line-height: 1.45;
   -webkit-text-size-adjust: 100%;
 }
@@ -131,7 +144,7 @@ button {
 
 .bar h1 {
   overflow: hidden;
-  font-size: 16px;
+  font-size: var(--text-body);
   font-weight: 600;
   line-height: 20px;
   text-overflow: ellipsis;
@@ -151,7 +164,7 @@ button {
 
 .changes .bar > .quiet {
   padding-inline-end: 12px;
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .title {
@@ -164,7 +177,7 @@ button {
   overflow: hidden;
   padding: 0;
   color: var(--quiet);
-  font-size: 13px;
+  font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
   line-height: 16px;
   text-align: start;
@@ -209,9 +222,9 @@ p.under {
   min-block-size: 30px;
   margin-inline: 4px 2px;
   padding-inline: 10px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
   background: var(--fill);
-  font-size: 13px;
+  font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   transition: var(--press);
@@ -237,7 +250,7 @@ p.under {
   display: block;
   color: var(--quiet);
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--text-label);
   text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -249,7 +262,7 @@ p.under {
   place-items: center;
   inline-size: 44px;
   block-size: 44px;
-  border-radius: 50%;
+  border-radius: var(--round-full);
   color: inherit;
   transition: var(--press);
 }
@@ -258,9 +271,9 @@ p.under {
   flex: none;
   min-block-size: 44px;
   padding-inline: 10px;
-  border-radius: 8px;
+  border-radius: var(--round-small);
   color: var(--quiet);
-  font-size: 15px;
+  font-size: var(--text-dense);
 }
 
 .icon:active,
@@ -321,7 +334,7 @@ p.under {
 .tries {
   display: block;
   color: var(--quiet);
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .hidden {
@@ -344,7 +357,7 @@ p.under {
 
 .found > .quiet {
   padding: 12px 12px 4px;
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .found button {
@@ -363,12 +376,12 @@ p.under {
 }
 
 .found .result > :first-child {
-  font-size: 16px;
+  font-size: var(--text-body);
 }
 
 .result > :last-child {
   flex: none;
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 @media (hover: none) {
@@ -391,7 +404,7 @@ p.under {
 }
 
 .total strong {
-  font-size: 24px;
+  font-size: var(--text-title);
   font-weight: 600;
 }
 
@@ -473,7 +486,7 @@ p.under {
   display: flex;
   justify-content: space-between;
   padding-block-start: 6px;
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .used {
@@ -500,7 +513,7 @@ p.under {
 
 .used thead th {
   color: var(--quiet);
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .usage .detail + .used,
@@ -519,7 +532,7 @@ p.under {
 
 .group h2 {
   padding-block-start: 8px;
-  font-size: 14px;
+  font-size: var(--text-dense);
   font-weight: 400;
 }
 
@@ -553,10 +566,10 @@ p.under {
   min-block-size: 32px;
   margin-inline: auto 16px;
   padding: 4px 12px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
   background: var(--fill);
   color: var(--semantic-color-text-primary);
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .group .sweep:active {
@@ -580,7 +593,7 @@ p.under {
   inline-size: 32px;
   block-size: 32px;
   margin: 8px 8px 0 0;
-  border-radius: 8px;
+  border-radius: var(--round-small);
   color: var(--quiet);
   opacity: 0;
   transition: opacity 120ms;
@@ -619,7 +632,7 @@ p.under {
 .drags[data-dragging] {
   position: relative;
   z-index: 10;
-  border-radius: 50%;
+  border-radius: var(--round-full);
   background: var(--accent);
   color: var(--on-accent);
   box-shadow: var(--semantic-shadow-popup);
@@ -637,7 +650,7 @@ p.under {
 }
 
 .group[data-drop] {
-  border-radius: 10px;
+  border-radius: var(--round-card);
   background: var(--fill);
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -660,7 +673,7 @@ p.under {
 }
 
 .list ul ul .name {
-  font-size: 15px;
+  font-size: var(--text-dense);
 }
 
 .list ul ul .line {
@@ -679,7 +692,7 @@ p.under {
   min-block-size: 32px;
   padding-inline: 16px;
   color: var(--quiet);
-  font-size: 14px;
+  font-size: var(--text-dense);
   text-align: start;
 }
 
@@ -757,7 +770,7 @@ p.under {
     justify-self: end;
     margin-block-start: 3px;
     margin-inline-end: 6px;
-    border-radius: 8px;
+    border-radius: var(--round-small);
     background: linear-gradient(var(--pressed) 0 0), var(--semantic-color-background-canvas);
   }
 
@@ -787,7 +800,7 @@ p.under {
   display: flex;
   align-items: stretch;
   background: var(--fill);
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .behind .mark {
@@ -824,7 +837,7 @@ p.under {
 .line {
   grid-column: 1 / -1;
   color: var(--quiet);
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .line[data-kind] {
@@ -843,7 +856,7 @@ p.under {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .line .stage {
@@ -858,7 +871,7 @@ p.under {
   inline-size: 7px;
   block-size: 7px;
   margin-inline-start: -11px;
-  border-radius: 50%;
+  border-radius: var(--round-full);
   background: var(--semantic-color-focus-ring);
 }
 
@@ -872,7 +885,7 @@ p.under {
   inline-size: 8px;
   block-size: 8px;
   margin-inline: 2px;
-  border-radius: 50%;
+  border-radius: var(--round-full);
   background: var(--semantic-color-text-positive);
   animation: working 1.4s ease-in-out infinite;
 }
@@ -896,7 +909,7 @@ p.under {
   gap: 12px;
   margin: 8px 16px;
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: var(--round-small);
   background: var(--semantic-color-background-fill-ghost-negative-active);
   overflow-wrap: anywhere;
 }
@@ -910,10 +923,10 @@ p.under {
   min-block-size: 40px;
   margin-inline: auto;
   padding: 6px 16px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
   background: var(--accent);
   color: var(--on-accent);
-  font-size: 14px;
+  font-size: var(--text-dense);
   box-shadow: 0 2px 12px rgb(0 0 0 / 0.25);
 }
 
@@ -964,7 +977,7 @@ p.under {
   align-self: flex-end;
   max-inline-size: 88%;
   padding: 8px 14px;
-  border-radius: 18px;
+  border-radius: var(--round-card);
   background: var(--fill);
   overflow-wrap: anywhere;
 }
@@ -993,7 +1006,7 @@ p.under {
   display: flex;
   gap: 8px;
   color: var(--quiet);
-  font-size: 15px;
+  font-size: var(--text-dense);
 }
 
 .event .gist {
@@ -1004,7 +1017,7 @@ p.under {
 .event time,
 .fold > summary time {
   flex: none;
-  font-size: 13px;
+  font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
   line-height: 22px;
 }
@@ -1047,9 +1060,9 @@ p.under {
   align-items: center;
   column-gap: 8px;
   min-block-size: 40px;
-  border-radius: 8px;
+  border-radius: var(--round-small);
   color: inherit;
-  font-size: 15px;
+  font-size: var(--text-dense);
   text-decoration: none;
 }
 
@@ -1064,7 +1077,7 @@ a.sub:active {
 .sub .line,
 .sub time {
   color: var(--quiet);
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .sub .line {
@@ -1072,7 +1085,7 @@ a.sub:active {
 }
 
 .sub time {
-  font-size: 13px;
+  font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1087,7 +1100,7 @@ a.sub:active {
   max-inline-size: min(100%, 640px);
   max-block-size: 480px;
   border: var(--line);
-  border-radius: 6px;
+  border-radius: var(--round-small);
 }
 
 .live-page {
@@ -1128,7 +1141,7 @@ a.sub:active {
 }
 
 .side .quiet {
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .side button {
@@ -1141,7 +1154,7 @@ a.sub:active {
   display: block;
   max-block-size: 480px;
   border: var(--line);
-  border-radius: 6px;
+  border-radius: var(--round-small);
 }
 
 .side img,
@@ -1176,7 +1189,7 @@ a.sub:active {
   block-size: 96px;
   max-inline-size: 180px;
   border: var(--line);
-  border-radius: 6px;
+  border-radius: var(--round-small);
   object-fit: cover;
   object-position: top;
 }
@@ -1190,7 +1203,7 @@ a.sub:active {
 [data-linked] {
   outline: 2px solid var(--semantic-color-focus-ring);
   outline-offset: 6px;
-  border-radius: 8px;
+  border-radius: var(--round-small);
 }
 
 .approval {
@@ -1199,7 +1212,7 @@ a.sub:active {
   gap: 8px;
   padding: 12px 14px;
   border: var(--line);
-  border-radius: 14px;
+  border-radius: var(--round-card);
   overflow-wrap: anywhere;
 }
 
@@ -1227,7 +1240,7 @@ a.sub:active {
 
 .approval h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--text-head);
   font-weight: 600;
 }
 
@@ -1239,7 +1252,7 @@ a.sub:active {
   max-block-size: 60vh;
   padding: 10px 12px;
   overflow: auto;
-  border-radius: 8px;
+  border-radius: var(--round-small);
   background: var(--fill);
   white-space: pre-wrap;
 }
@@ -1296,7 +1309,7 @@ a.sub:active {
 }
 
 .approval .buttons .quiet {
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .questions {
@@ -1305,7 +1318,7 @@ a.sub:active {
   gap: 18px;
   padding: 14px;
   border: var(--line);
-  border-radius: 14px;
+  border-radius: var(--round-card);
   overflow-wrap: anywhere;
 }
 
@@ -1328,12 +1341,12 @@ a.sub:active {
 }
 
 .question h3 {
-  font-size: 17px;
+  font-size: var(--text-head);
   font-weight: 600;
 }
 
 .questions[data-brief] h3 {
-  font-size: 15px;
+  font-size: var(--text-dense);
   font-weight: 500;
 }
 
@@ -1350,7 +1363,7 @@ a.sub:active {
   justify-content: center;
   padding: 8px 14px;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--round-card);
   background: var(--fill);
   text-align: start;
 }
@@ -1358,7 +1371,7 @@ a.sub:active {
 .questions[data-brief] .option {
   min-block-size: 38px;
   padding: 6px 14px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
 }
 
 .option:active {
@@ -1378,7 +1391,7 @@ a.sub:active {
 
 .option .quiet,
 .option .pick {
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .option .pick {
@@ -1406,11 +1419,11 @@ a.sub:active {
   min-block-size: 44px;
   padding: 8px 12px;
   border: var(--line);
-  border-radius: 12px;
+  border-radius: var(--round-card);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 16px;
+  font-size: var(--text-body);
 }
 
 .questions .buttons {
@@ -1423,7 +1436,7 @@ a.sub:active {
 }
 
 .said .quiet {
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .hand-back {
@@ -1440,8 +1453,8 @@ a.sub:active {
   margin: 0;
   padding: 12px 14px;
   border: var(--line);
-  border-radius: 12px;
-  font-size: 15px;
+  border-radius: var(--round-card);
+  font-size: var(--text-dense);
 }
 
 .proof dt {
@@ -1450,7 +1463,7 @@ a.sub:active {
   justify-content: space-between;
   gap: 12px;
   color: var(--quiet);
-  font-size: 13px;
+  font-size: var(--text-label);
   line-height: 21px;
 }
 
@@ -1460,7 +1473,7 @@ a.sub:active {
 }
 
 .proof .answer :is(div, p, li) {
-  font-size: 15px;
+  font-size: var(--text-dense);
   line-height: 21px;
 }
 
@@ -1477,7 +1490,7 @@ a.sub:active {
   min-block-size: 0;
   padding: 0;
   color: var(--semantic-color-text-link);
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .proof .plain::after {
@@ -1504,7 +1517,7 @@ a.sub:active {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .proof > div + .track {
@@ -1540,7 +1553,7 @@ a.sub:active {
   inset-inline-start: 0;
   inline-size: 9px;
   block-size: 9px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
   background: var(--semantic-color-text-positive);
   content: "";
 }
@@ -1585,7 +1598,7 @@ a.sub:active {
   gap: 8px;
   min-block-size: 32px;
   color: var(--quiet);
-  font-size: 15px;
+  font-size: var(--text-dense);
   list-style: none;
   cursor: pointer;
 }
@@ -1642,7 +1655,7 @@ a.sub:active {
 .code,
 .diff {
   font-family: "Niphra Mono", ui-monospace, monospace;
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .code {
@@ -1650,7 +1663,7 @@ a.sub:active {
   margin: 0;
   padding: 10px 12px;
   overflow: auto;
-  border-radius: 8px;
+  border-radius: var(--round-small);
   background: var(--fill);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1683,7 +1696,7 @@ a.sub:active {
   inline-size: 36px;
   block-size: 36px;
   border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-edge);
-  border-radius: 50%;
+  border-radius: var(--round-full);
   background: var(--semantic-color-background-canvas);
   box-shadow: var(--semantic-shadow-sticky);
   transition: var(--press);
@@ -1707,8 +1720,8 @@ a.sub:active {
 
 .job {
   border: var(--line);
-  border-radius: 12px;
-  font-size: 15px;
+  border-radius: var(--round-card);
+  font-size: var(--text-dense);
 }
 
 .job > summary {
@@ -1729,7 +1742,7 @@ a.sub:active {
   flex: none;
   inline-size: 8px;
   block-size: 8px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
   background: var(--semantic-color-text-positive);
 }
 
@@ -1792,7 +1805,7 @@ a.sub:active {
 .job .why {
   display: block;
   color: var(--quiet);
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .job .script {
@@ -1825,7 +1838,7 @@ a.sub:active {
 }
 
 .watches > * {
-  border-radius: 999px;
+  border-radius: var(--round-full);
 }
 
 .awaited {
@@ -1901,9 +1914,9 @@ a.sub:active {
   max-inline-size: min(78vw, 420px);
   min-block-size: 36px;
   padding-inline: 14px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
   background: var(--fill);
-  font-size: 15px;
+  font-size: var(--text-dense);
   white-space: nowrap;
   transition: var(--press);
 }
@@ -1967,10 +1980,10 @@ a.sub:active {
   inset: 4px auto auto 28px;
   min-inline-size: 16px;
   padding-inline: 4px;
-  border-radius: 8px;
+  border-radius: var(--round-small);
   background: var(--semantic-color-focus-ring);
   color: var(--semantic-color-background-canvas);
-  font-size: 11px;
+  font-size: var(--text-label);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 16px;
@@ -2095,7 +2108,7 @@ a.sub:active {
   overflow-wrap: anywhere;
   overflow-y: auto;
   max-height: 6lh;
-  font-size: 16px;
+  font-size: var(--text-body);
   line-height: 1.4;
 }
 
@@ -2104,7 +2117,7 @@ a.sub:active {
   align-items: center;
   gap: 8px;
   margin: 0 6px 8px;
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 .voice > svg {
   color: var(--semantic-color-text-negative);
@@ -2141,7 +2154,7 @@ a.sub:active {
   flex: none;
   inline-size: 36px;
   block-size: 36px;
-  border-radius: 50%;
+  border-radius: var(--round-full);
 }
 
 .field > button::before {
@@ -2201,7 +2214,7 @@ a.sub:active {
   margin-inline-start: auto;
   padding-inline: 8px 4px;
   color: var(--quiet);
-  font-size: 14px;
+  font-size: var(--text-dense);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2230,7 +2243,7 @@ a.sub:active {
 
 .limit {
   padding: 8px 12px;
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .usage > .limit {
@@ -2251,7 +2264,7 @@ dialog {
   inline-size: min(420px, calc(100vw - 32px));
   padding: 16px;
   border: var(--line);
-  border-radius: 8px;
+  border-radius: var(--round-small);
   background: var(--semantic-color-background-canvas);
   color: inherit;
 }
@@ -2303,7 +2316,7 @@ dialog form {
 .acts time,
 .said time {
   color: var(--quiet);
-  font-size: 13px;
+  font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2321,7 +2334,7 @@ dialog form {
 }
 .start h2 {
   margin-block-end: 8px;
-  font-size: 24px;
+  font-size: var(--text-title);
   font-weight: 600;
   line-height: 1.2;
 }
@@ -2332,7 +2345,7 @@ dialog form {
   margin: 0;
   padding: 4px;
   border: var(--line);
-  border-radius: 8px;
+  border-radius: var(--round-small);
   background: var(--semantic-color-background-canvas);
   color: inherit;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.14);
@@ -2343,7 +2356,7 @@ dialog form {
   inline-size: 100%;
   min-block-size: 44px;
   padding-inline: 14px;
-  border-radius: 6px;
+  border-radius: var(--round-small);
   text-align: start;
 }
 
@@ -2362,7 +2375,7 @@ dialog form {
 .files h2 {
   padding: 8px 16px;
   color: var(--quiet);
-  font-size: 14px;
+  font-size: var(--text-dense);
   font-weight: 400;
 }
 
@@ -2379,7 +2392,7 @@ dialog form {
   min-block-size: 44px;
   padding: 8px 16px;
   background: var(--semantic-color-background-canvas);
-  font-size: 15px;
+  font-size: var(--text-dense);
   list-style: none;
   cursor: pointer;
 }
@@ -2458,9 +2471,9 @@ button.number {
   margin: 4px 12px 8px 54px;
   padding: 8px 12px;
   border: var(--line);
-  border-radius: 8px;
+  border-radius: var(--round-small);
   font-family: "Niphra Sans", system-ui, sans-serif;
-  font-size: 15px;
+  font-size: var(--text-dense);
 }
 
 .diff > p.comment {
@@ -2468,7 +2481,7 @@ button.number {
 }
 
 .comment textarea {
-  font-size: 16px;
+  font-size: var(--text-body);
 }
 
 .comment .buttons {
@@ -2517,7 +2530,7 @@ button.number {
   .palette {
     inset-block-start: calc(8px + env(safe-area-inset-top));
     max-block-size: calc(var(--page-height, 100dvh) - 16px - env(safe-area-inset-top));
-    border-radius: 14px;
+    border-radius: var(--round-card);
   }
 
   .palette [data-icon-button]::after {
@@ -2562,7 +2575,7 @@ button.number {
   }
 
   .list .bar h1 {
-    font-size: 22px;
+    font-size: var(--text-title);
     line-height: 28px;
   }
 
@@ -2630,7 +2643,7 @@ button.number {
   place-items: center;
   inline-size: 56px;
   block-size: 56px;
-  border-radius: 50%;
+  border-radius: var(--round-full);
   background: var(--accent);
   color: var(--on-accent);
   box-shadow: var(--semantic-shadow-popup);
@@ -2652,7 +2665,7 @@ button.number {
   border: 0;
   border-block-start: var(--semantic-dimension-border-width-small) solid
     var(--semantic-color-border-edge);
-  border-radius: 20px 20px 0 0;
+  border-radius: var(--round-card) var(--round-card) 0 0;
   box-shadow: var(--semantic-shadow-popup);
 }
 
@@ -2667,7 +2680,7 @@ button.number {
 .sheet .name {
   margin: 0;
   overflow: hidden;
-  font-size: 17px;
+  font-size: var(--text-head);
   font-weight: 600;
   line-height: 22px;
   text-overflow: ellipsis;
@@ -2675,7 +2688,7 @@ button.number {
 }
 
 .sheet .name + .quiet {
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .sheet .picks {
@@ -2692,7 +2705,7 @@ button.number {
 .sheet .pick {
   min-block-size: 36px;
   padding-inline: 14px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
   background: var(--fill);
 }
 
@@ -2702,7 +2715,7 @@ button.number {
 
 .sheet .levels,
 .sheet .levels > * {
-  border-radius: 999px;
+  border-radius: var(--round-full);
 }
 
 .pick > svg {
@@ -2726,9 +2739,9 @@ button.number {
   gap: 8px;
   inline-size: 100%;
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: var(--round-card);
   background: var(--fill);
-  font-size: 15px;
+  font-size: var(--text-dense);
   text-align: start;
   transition: var(--press);
 }
@@ -2764,7 +2777,7 @@ button.number {
   justify-content: center;
   gap: 8px;
   min-block-size: 48px;
-  border-radius: 14px;
+  border-radius: var(--round-card);
   background: var(--fill);
   transition: var(--press);
 }
@@ -2787,14 +2800,14 @@ button.number {
 .act {
   min-block-size: 46px;
   padding-inline: 12px;
-  border-radius: 14px;
+  border-radius: var(--round-card);
   text-align: start;
 }
 
 .act:is([data-kind="archive"], [data-kind="restore"]) {
   margin-block-start: 4px;
   border-block-start: var(--line);
-  border-radius: 0 0 14px 14px;
+  border-radius: 0 0 var(--round-card) var(--round-card);
 }
 
 .act:active {
@@ -2812,7 +2825,7 @@ button.number {
 .notify button[data-hierarchy]:not([data-icon-button]),
 .toasts button[data-hierarchy]:not([data-icon-button]),
 dialog button[data-hierarchy]:not([data-icon-button]) {
-  border-radius: 999px;
+  border-radius: var(--round-full);
   padding-inline: 16px;
 }
 
@@ -2914,9 +2927,9 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   flex: none;
   min-block-size: 32px;
   padding-inline: 12px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
   color: var(--quiet);
-  font-size: 15px;
+  font-size: var(--text-dense);
 }
 
 .tabs button[aria-current] {
@@ -2931,7 +2944,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 .keys h3 {
   margin: 0 0 4px;
   color: var(--quiet);
-  font-size: 13px;
+  font-size: var(--text-label);
   font-weight: 400;
 }
 
@@ -3020,7 +3033,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 }
 
 .part > h2 {
-  font-size: 18px;
+  font-size: var(--text-head);
   font-weight: 600;
   line-height: 24px;
 }
@@ -3028,13 +3041,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 .part > .quiet,
 .item .what .quiet,
 .fields .quiet {
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .part .place > h3 {
   margin: 14px 0 0;
   color: var(--quiet);
-  font-size: 13px;
+  font-size: var(--text-label);
   font-weight: 600;
   line-height: 18px;
 }
@@ -3082,7 +3095,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   gap: 10px;
   margin-block: 6px 12px;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: var(--round-card);
   background: var(--fill);
 }
 
@@ -3093,7 +3106,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 }
 
 .fields > p:not(.quiet) {
-  font-size: 15px;
+  font-size: var(--text-dense);
 }
 
 .fields label {
@@ -3101,7 +3114,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   flex-direction: column;
   gap: 4px;
   inline-size: 100%;
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .fields .address {
@@ -3121,7 +3134,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 /* A smaller text makes a phone zoom in on the field. */
 .fields input {
-  font-size: 16px;
+  font-size: var(--text-body);
 }
 
 .fields .typed {
@@ -3132,7 +3145,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 .fields .typed code {
   font-family: "Niphra Mono", ui-monospace, monospace;
-  font-size: 24px;
+  font-size: var(--text-title);
   font-weight: 600;
   letter-spacing: 0.06em;
   user-select: all;
@@ -3155,7 +3168,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 .service .what .quiet,
 .service > .quiet {
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .service > .plain,
@@ -3177,7 +3190,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   place-items: center;
   inline-size: 32px;
   block-size: 32px;
-  border-radius: 8px;
+  border-radius: var(--round-small);
   background: var(--fill);
   object-fit: contain;
   font-weight: 600;
@@ -3202,33 +3215,33 @@ img.logo {
   margin-inline-start: 42px;
 }
 
-.steps {
+.how-to {
   display: flex;
   flex-direction: column;
   gap: 12px;
   margin: 0;
   padding-inline-start: 20px;
-  font-size: 15px;
+  font-size: var(--text-dense);
 }
 
-.steps li > * {
+.how-to li > * {
   display: block;
   margin-block-start: 6px;
 }
 
-.steps li > a {
+.how-to li > a {
   display: flex;
   inline-size: fit-content;
 }
 
-.steps code {
+.how-to code {
   overflow-wrap: anywhere;
-  font-size: 13px;
+  font-size: var(--text-label);
   user-select: all;
   -webkit-user-select: all;
 }
 
-.steps .plain {
+.how-to .plain {
   margin: 0 0 -8px -10px;
   color: inherit;
   font-weight: 600;
@@ -3263,9 +3276,9 @@ img.logo {
   flex: none;
   min-block-size: 32px;
   padding: 4px 8px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
   background: var(--fill);
-  font-size: 13px;
+  font-size: var(--text-label);
 }
 
 .filters .count {
@@ -3307,8 +3320,8 @@ img.logo {
   place-items: center;
   inline-size: 18px;
   block-size: 18px;
-  border-radius: 50%;
-  font-size: 13px;
+  border-radius: var(--round-full);
+  font-size: var(--text-label);
   font-weight: 700;
   line-height: 1;
 }
@@ -3316,7 +3329,7 @@ img.logo {
 .sign::before {
   inline-size: 10px;
   block-size: 10px;
-  border-radius: 50%;
+  border-radius: var(--round-full);
 }
 
 .sign[data-mark="unread"]::before {
@@ -3399,7 +3412,7 @@ img.logo {
   min-block-size: 36px;
   padding-inline: 14px;
   color: var(--quiet);
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .resting button:first-child {
@@ -3442,7 +3455,7 @@ img.logo {
   padding: 0;
   border: 0;
   opacity: 0;
-  font-size: 16px;
+  font-size: var(--text-body);
   pointer-events: none;
 }
 
@@ -3474,7 +3487,7 @@ img.logo {
   gap: 8px;
   padding: 8px 14px;
   border: var(--line);
-  border-radius: 14px;
+  border-radius: var(--round-card);
 }
 
 .toasts .notice {
@@ -3485,7 +3498,7 @@ img.logo {
 .agent-chip {
   display: inline-block;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: var(--round-full);
   background: var(--fill);
   color: inherit;
   text-decoration: none;
@@ -3494,4 +3507,81 @@ img.logo {
 
 .agent-chip:hover {
   text-decoration: underline;
+}
+
+/* A finger needs 44 pixels: what looks smaller takes presses around it too. */
+@media (pointer: coarse) {
+  :is(.questions, .job) .buttons button,
+  .own-words button,
+  .toasts button,
+  .part button[data-hierarchy],
+  .questions[data-brief] .option,
+  .group h2 button,
+  .resting button,
+  .started,
+  .sub {
+    min-block-size: 44px;
+  }
+
+  :is(.questions, .job) .buttons button {
+    padding-inline: 18px;
+  }
+
+  .filters {
+    margin-block-end: -2px;
+    padding-block-end: 6px;
+  }
+
+  .fold > summary,
+  .filters button,
+  .group .sweep,
+  .job .script summary,
+  .approval > a,
+  .approval .agent-link,
+  .awaited .when,
+  .track a,
+  .used th > :is(a, button) {
+    position: relative;
+  }
+
+  .fold > summary::after,
+  .filters button::after,
+  .group .sweep::after {
+    position: absolute;
+    inset: -6px 0;
+    content: "";
+  }
+
+  .job .script summary::after,
+  .approval > a::after,
+  .approval .agent-link::after,
+  .awaited .when::after,
+  .used th > :is(a, button)::after {
+    position: absolute;
+    inset: -12px 0;
+    content: "";
+  }
+
+  .track a::after {
+    position: absolute;
+    inset: -14px -10px;
+    content: "";
+  }
+
+  .acts [data-icon-button] {
+    inline-size: 40px;
+  }
+
+  .spoken > .acts {
+    margin-inline-start: -10px;
+  }
+
+  .to-end {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+
+  .usage .choices button {
+    min-block-size: 40px;
+  }
 }
