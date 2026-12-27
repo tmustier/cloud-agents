@@ -1,12 +1,14 @@
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
+import { setTimeout } from "node:timers/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { startOffline } from "../offline/start.ts";
@@ -747,7 +749,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   /** Pairs this machine as the runner `name`, working in a folder of its own, for as long as `steps` take. */
-  const onRunner = async (name: string, steps: (cwd: string) => Promise<void>) => {
+  const onRunner = async (
+    name: string,
+    steps: (cwd: string, runner: ChildProcess) => Promise<void>,
+  ) => {
     const cwd = mkdtempSync(join(folder, "runner-"));
     const { json } = await worker.api("POST", "/runners", { id: name, defaultCwd: cwd });
     const token = isJsonObject(json) ? String(json["token"]) : "";
@@ -761,7 +766,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         async () => (await rows("/runners")).find((row) => row["id"] === name)?.["online"] === true,
         WAIT,
       );
-      await steps(cwd);
+      await steps(cwd, runner);
     } finally {
       runner.kill();
     }
@@ -788,6 +793,41 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const same = '/bash {"command":"sleep 0.4; echo again"}';
       const loops = await start(Array.from({ length: 60 }, () => same).join("\n"), here);
       await says(loops, "assistant", "it makes the same call again and again");
+    });
+  });
+
+  it("reads a message that arrives while its run is being stopped", async () => {
+    await onRunner("stopping", async (cwd, runner) => {
+      const id = await start('/bash {"command":"touch begun.txt; sleep 600"}', {
+        target: "runner:stopping",
+        cwd,
+      });
+      await vi.waitUntil(() => existsSync(join(cwd, "begun.txt")), WAIT);
+      runner.kill("SIGSTOP");
+      const stopped = worker.api("POST", `/agents/${id}/abort`);
+      await setTimeout(500);
+      const sent = worker.api("POST", `/agents/${id}/messages`, { text: "Still there?" });
+      await setTimeout(500);
+      runner.kill("SIGCONT");
+      await Promise.all([stopped, sent]);
+      await says(id, "assistant", "You said: Still there?");
+    });
+  });
+
+  it("tells an agent that waits for an answer when the other is stopped before it read the message", async () => {
+    await onRunner("waited-for", async (cwd) => {
+      const child = await start('/bash {"command":"touch begun.txt; sleep 600"}', {
+        target: "runner:waited-for",
+        cwd,
+      });
+      await vi.waitUntil(() => existsSync(join(cwd, "begun.txt")), WAIT);
+      const parent = await start(`/agent_send {"id":"${child}","text":"Which fruit?","wait":true}`);
+      await vi.waitFor(async () => {
+        const { json } = await worker.api("GET", `/agents/${child}`);
+        expect(JSON.stringify(json)).toContain('"status":"queued"');
+      }, WAIT);
+      await worker.api("POST", `/agents/${child}/stop`);
+      await says(parent, "assistant", "aborted");
     });
   });
 

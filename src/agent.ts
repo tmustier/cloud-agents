@@ -449,6 +449,7 @@ export class Agent extends DurableObject<Env> {
   #limits: ClaudeLimits | undefined;
   readonly #retries: ModelRetries;
   #networkChange = Promise.resolve();
+  #aborting = Promise.resolve();
 
   constructor(
     ctx: DurableObjectState,
@@ -1546,7 +1547,7 @@ export class Agent extends DurableObject<Env> {
             source: "agent",
             text,
             steer: args["steer"] === true,
-            keepOnAbort: true,
+            keepOnAbort: !wait,
             replyTo,
           });
           if (wait) {
@@ -2454,6 +2455,8 @@ export class Agent extends DurableObject<Env> {
    * Single unified message delivery path that wakes the agent (user, peer agent, child result, approval, schedule, webhook).
    */
   async deliver(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
+    // Pi queues an input that arrives while it aborts a run, and starts no run with it before the next input.
+    await this.#aborting;
     const { kv } = this.ctx.storage;
     const settled =
       sent.answers === undefined ? undefined : settle(kv.get("asks") ?? [], sent.answers);
@@ -2693,14 +2696,23 @@ export class Agent extends DurableObject<Env> {
     return result;
   }
 
+  async #abortRun(): Promise<void> {
+    const aborting = this.harness.abort();
+    this.#aborting = aborting.then(
+      () => {},
+      () => {},
+    );
+    await this.#antigravity.stopWith(aborting);
+  }
+
   async abort(): Promise<void> {
-    await this.#antigravity.stopWith(this.harness.abort());
+    await this.#abortRun();
     this.sync.trigger();
   }
 
   async stop(_reason?: string): Promise<string | undefined> {
     await this.ctx.storage.put("stopped", true);
-    await this.#antigravity.stopWith(this.harness.abort());
+    await this.#abortRun();
     await this.#runnerTarget?.stop();
     await this.schedules.remove();
     await this.portals.close();
