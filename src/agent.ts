@@ -3472,6 +3472,17 @@ export class Agent extends DurableObject<Env> {
     return { ...rowsOf(items), through: Number(items.at(-1)?.id ?? after) };
   }
 
+  /** The newest entries and live state as a single snapshot, without holding a stream open. */
+  async timelineSnapshot(): Promise<Extract<TimelineEvent, { type: "snapshot" }>> {
+    const watch = await this.harness.session().watch();
+    try {
+      const event = new TimelineFeed().snapshot(watch.value);
+      return { ...event, live: await this.#withTimes(event.live) };
+    } finally {
+      await watch.stop();
+    }
+  }
+
   /** The newest entries and live state, then every change, as server-sent `TimelineEvent`s until the reader leaves. */
   async timelineStream(): Promise<ReadableStream<Uint8Array>> {
     const watch = await this.harness.session().watch();

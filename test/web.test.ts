@@ -102,10 +102,12 @@ describe("what the page may ask for", () => {
   const own = { origin: "https://agents.example" };
 
   it("reads and works agents", () => {
+    expect(ask("GET", "/api/list")).toBeUndefined();
     for (const path of [
       "",
       "/a1",
       "/a1/stream",
+      "/a1/snapshot",
       "/a1/entries",
       "/a1/entries/4",
       "/a1/changes",

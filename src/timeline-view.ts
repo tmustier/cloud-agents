@@ -249,10 +249,10 @@ export class TimelineFeed {
   #newest = -1;
   #live: TimelineLive = IDLE;
 
-  snapshot(view: SourceView): TimelineEvent {
+  snapshot(view: SourceView): Extract<TimelineEvent, { type: "snapshot" }> {
     this.#newest = newestId(view);
     this.#live = readView(view);
-    const event: TimelineEvent = {
+    const event: Extract<TimelineEvent, { type: "snapshot" }> = {
       type: "snapshot",
       entries: toTimelineEntries(view.entries),
       live: this.#live,

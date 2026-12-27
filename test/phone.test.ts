@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Row } from "../clients/pi-roam/chat-model.ts";
 import { figureLine } from "../web/figure-text.ts";
-import { keep, kept } from "../web/kept.ts";
+import { claimWarmStream, forgetAll, keep, kept, warmStream } from "../web/kept.ts";
 import { withNews } from "../web/news.ts";
 import { startedWords } from "../web/started.ts";
 import { hasArrived } from "../web/sending.ts";
@@ -103,6 +103,31 @@ describe("chats kept for another visit", () => {
       busy: true,
       model: "anthropic/claude-opus-5-5",
     });
+  });
+
+  it("hands off a stream warmed on touch-down and aborts superseded ones", () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = () => new Promise(() => {});
+    try {
+      warmStream("w1");
+      const first = claimWarmStream("w1");
+      expect(first?.id).toBe("w1");
+      expect(claimWarmStream("w1")).toBeUndefined();
+      first?.controller.abort();
+
+      warmStream("w2");
+      warmStream("w3");
+      expect(claimWarmStream("w2")).toBeUndefined();
+      const third = claimWarmStream("w3");
+      expect(third?.id).toBe("w3");
+      third?.controller.abort();
+
+      warmStream("w4");
+      forgetAll();
+      expect(claimWarmStream("w4")).toBeUndefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 

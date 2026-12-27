@@ -69,8 +69,9 @@ import { parsePushDevice } from "./web-push";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
 import { parseTileRequest, tileAnswer } from "./tiles";
-import { withList, webRefusal, webRequest, assetAnswer } from "./web";
+import { withBoot, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
+import type { ApprovalRecord } from "./approvals";
 
 export { Agent } from "./agent";
 export { Control } from "./control";
@@ -222,30 +223,86 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     web.kind === "page" &&
     request.method === "GET" &&
     request.headers.get("sec-fetch-mode") === "navigate";
-  const list = isOpened ? listFor(request, principal, env) : undefined;
+  const boot = isOpened ? bootFor(request, principal, env) : undefined;
   const answer = assetAnswer(
     await env.ASSETS.fetch(request),
     web.kind,
     new URL(request.url).pathname.startsWith("/assets/"),
     env.PORTAL_DOMAIN,
   );
-  return list === undefined ? answer : withList(answer, list);
+  return boot === undefined ? answer : withBoot(answer, boot);
 }
 
-// agent-default (not a user rule): 2026-12-27 — a page never waits longer than this for the list it brings.
+// agent-default (not a user rule): 2026-12-27 — a page never waits longer than this for the initial state it brings.
 const LIST_MS = 1000;
 
-/** The list of agents as the page would ask for it; undefined when that fails or takes too long. */
-async function listFor(
+function formatApprovals(rows: ReadonlyArray<ApprovalRecord>) {
+  return rows.map(({ argumentsJson, draftJson, ...rest }) => ({
+    ...rest,
+    arguments: parseJsonObject(argumentsJson),
+    ...(draftJson !== undefined && { draft: parseJsonObject(draftJson) }),
+  }));
+}
+
+async function sharedWith(
+  owner: string,
+  sharers: ReadonlyArray<string>,
+  defaultOwner: string,
+): Promise<Array<AgentRecord>> {
+  if (sharers.length === 0) {
+    return [];
+  }
+  const batches = await Promise.all(
+    sharers.map(async (sharer) =>
+      (await controlForOwner(sharer, defaultOwner).sharedAgents(sharer)).flatMap((record) => {
+        const access = accessTo(record, owner);
+        return access === undefined || access === "owner" ? [] : [forMember(record, access)];
+      }),
+    ),
+  );
+  return batches.flat();
+}
+
+/** Initial agents, approvals, models, workspace and (when opening `/a/:id`) chat snapshot for first paint. */
+async function bootFor(
   request: Request,
   principal: AuthPrincipal,
   env: Env,
 ): Promise<string | undefined> {
-  const url = new URL("/agents", request.url);
-  const answer = answerApi(new Request(url), url, principal, env).then((response) =>
-    response.ok ? response.text() : undefined,
-  );
-  return Promise.race([answer, scheduler.wait(LIST_MS).then(() => undefined)]).catch(
+  const { owner, role } = principal;
+  const chatId = /^\/a\/([\w-]{1,100})(?:\/|$)/.exec(new URL(request.url).pathname)?.[1];
+  const load = async (): Promise<string> => {
+    const [boot, info] = await Promise.all([
+      controlForOwner(owner, env.OWNER).pageBoot(owner),
+      getDirectory().pageInfo(owner),
+    ]);
+    const shared = await sharedWith(owner, info.sharers, env.OWNER);
+    const agents = [...boot.agents, ...shared];
+    const snapshot =
+      chatId !== undefined && agents.some((agent) => agent.id === chatId)
+        ? await exports.Agent.getByName(chatId)
+            .timelineSnapshot()
+            .catch(() => undefined)
+        : undefined;
+    return JSON.stringify({
+      agents,
+      approvals: formatApprovals(boot.approvals),
+      models: boot.models,
+      workspace: {
+        me: { owner, role },
+        sharing: info.sharing,
+        members: info.members.map((member) => ({
+          owner: member.owner,
+          displayName: member.displayName,
+          role: member.role,
+          email: member.email ?? null,
+          disabled: member.disabledAt !== undefined,
+        })),
+      },
+      ...(chatId !== undefined && snapshot !== undefined && { chat: { id: chatId, snapshot } }),
+    });
+  };
+  return Promise.race([load(), scheduler.wait(LIST_MS).then(() => undefined)]).catch(
     () => undefined,
   );
 }
@@ -688,16 +745,21 @@ async function answerApi(
         return json({ ok: true });
       }
     }
+    if (parts[0] === "list" && request.method === "GET" && parts.length === 1) {
+      const [{ agents: own, approvals }, sharers] = await Promise.all([
+        control.pageList(owner, true),
+        directory.sharers(owner),
+      ]);
+      const shared = await sharedWith(owner, sharers, env.OWNER);
+      return json({
+        agents: [...own, ...shared],
+        approvals: formatApprovals(approvals),
+      });
+    }
     if (parts[0] === "approvals") {
       if (request.method === "GET" && parts.length === 1) {
         const rows = await control.approvals(url.searchParams.get("all") !== "1");
-        return json(
-          rows.map(({ argumentsJson, draftJson, ...rest }) => ({
-            ...rest,
-            arguments: parseJsonObject(argumentsJson),
-            ...(draftJson !== undefined && { draft: parseJsonObject(draftJson) }),
-          })),
-        );
+        return json(formatApprovals(rows));
       }
       const keyPrefix = parts[1];
       if (request.method === "POST" && parts.length === 2 && keyPrefix !== undefined) {
@@ -922,20 +984,16 @@ async function answerApi(
     }
     if (parts[0] === "agents") {
       if (request.method === "GET" && parts.length === 1) {
-        await control.archiveQuiet(owner);
-        const own = await control.listAgents(owner, url.searchParams.get("all") === "1");
+        const includeArchived = url.searchParams.get("all") === "1";
         if (url.searchParams.get("shared") !== "1") {
+          const { agents: own } = await control.pageList(owner, includeArchived);
           return json(own);
         }
-        const shared = await Promise.all(
-          (await directory.sharers(owner)).map(async (sharer) =>
-            (await controlForOwner(sharer, env.OWNER).sharedAgents(sharer)).flatMap((record) => {
-              const access = accessTo(record, owner);
-              return access === undefined || access === "owner" ? [] : [forMember(record, access)];
-            }),
-          ),
-        );
-        return json([...own, ...shared.flat()]);
+        const [{ agents: own }, sharers] = await Promise.all([
+          control.pageList(owner, includeArchived),
+          directory.sharers(owner),
+        ]);
+        return json([...own, ...(await sharedWith(owner, sharers, env.OWNER))]);
       }
       if (request.method === "POST" && parts.length === 1) {
         const body = await readJsonObject(request);
@@ -1177,6 +1235,9 @@ async function answerApi(
         return new Response(await agent.timelineStream(), {
           headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
         });
+      }
+      if (request.method === "GET" && action === "snapshot") {
+        return json(await agent.timelineSnapshot());
       }
       if (request.method === "GET" && (action === "terminal" || action === "machine")) {
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {

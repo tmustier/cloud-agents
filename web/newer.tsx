@@ -9,10 +9,15 @@ export function Newer() {
   const [isOut, setOut] = useState(false);
   useEffect(() => {
     const mine = scriptIn(document.documentElement.outerHTML);
+    let lastAsked = Date.now();
     const ask = async () => {
       if (mine === undefined || document.visibilityState !== "visible") {
         return;
       }
+      if (Date.now() - lastAsked < ASK_MS) {
+        return;
+      }
+      lastAsked = Date.now();
       try {
         const answer = await fetch("/", { redirect: "manual", cache: "no-store" });
         const newest = answer.ok ? scriptIn(await answer.text()) : undefined;

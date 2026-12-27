@@ -98,15 +98,24 @@ async function clear(): Promise<void> {
   }
 }
 
+const PUSH_RENEWED = "push-renewed";
+// agent-default (not a user rule): 2026-12-27 — defer non-critical push registration check after initial paint.
+const DEFER_PUSH_MS = 1500;
+
 /** Tells the Worker that a device with notifications is signed in: it says what waits only to those that are. */
 async function renew(): Promise<void> {
-  if (!isSupported() || Notification.permission !== "granted") {
+  if (
+    !isSupported() ||
+    Notification.permission !== "granted" ||
+    sessionStorage.getItem(PUSH_RENEWED) === "1"
+  ) {
     return;
   }
   const registration = await navigator.serviceWorker.getRegistration("/notifications.js");
   const subscription = await registration?.pushManager.getSubscription();
   if (subscription !== undefined && subscription !== null) {
     await subscribe(true);
+    sessionStorage.setItem(PUSH_RENEWED, "1");
   }
 }
 
@@ -116,9 +125,18 @@ async function renew(): Promise<void> {
  */
 export function useNotificationsWhileSignedIn(isSignedOut: boolean, isSignedIn: boolean): void {
   useEffect(() => {
-    const work = isSignedOut ? clear : isSignedIn ? renew : undefined;
-    // Turning them on by hand says what is wrong.
-    work?.().catch(() => {});
+    if (isSignedOut) {
+      sessionStorage.removeItem(PUSH_RENEWED);
+      clear().catch(() => {});
+      return undefined;
+    }
+    if (!isSignedIn) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      renew().catch(() => {});
+    }, DEFER_PUSH_MS);
+    return () => clearTimeout(timer);
   }, [isSignedOut, isSignedIn]);
 }
 
@@ -153,7 +171,7 @@ export function Notifications() {
     }
   }, []);
   useEffect(() => {
-    const first = setTimeout(() => void look());
+    const first = setTimeout(() => void look(), DEFER_PUSH_MS);
     return () => clearTimeout(first);
   }, [look]);
   const change = (work: () => Promise<void>) =>

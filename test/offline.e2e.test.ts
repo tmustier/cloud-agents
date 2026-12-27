@@ -1240,10 +1240,30 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     expect(opened.headers["cache-control"]).toBe("no-store");
     const html = await text(opened);
-    const list =
-      /<script type="application\/json" id="list">(.*?)<\/script>/s.exec(html)?.[1] ?? "";
-    expect(list).not.toContain("<");
-    expect(JSON.parse(list)).toContainEqual(expect.objectContaining({ id: other }));
+    const boot =
+      /<script type="application\/json" id="boot">(.*?)<\/script>/s.exec(html)?.[1] ?? "";
+    expect(boot).not.toContain("<");
+    const parsed: unknown = JSON.parse(boot);
+    expect(parsed).toMatchObject({
+      agents: expect.arrayContaining([expect.objectContaining({ id: other })]),
+      approvals: expect.any(Array),
+      models: expect.objectContaining({ models: expect.any(Array) }),
+      workspace: expect.objectContaining({ members: expect.any(Array) }),
+    });
+
+    const openedChat = await new Promise<IncomingMessage>((resolve, reject) => {
+      const headers = { authorization: `Bearer ${worker.token}`, "sec-fetch-mode": "navigate" };
+      request(`${worker.url}/a/${other}`, { headers }, resolve).on("error", reject).end();
+    });
+    const chatHtml = await text(openedChat);
+    const chatBoot =
+      /<script type="application\/json" id="boot">(.*?)<\/script>/s.exec(chatHtml)?.[1] ?? "";
+    expect(JSON.parse(chatBoot)).toMatchObject({
+      chat: {
+        id: other,
+        snapshot: { type: "snapshot", entries: expect.any(Array) },
+      },
+    });
   });
 
   it("draws what an answer checked and chose as a strip, folds the rest, and opens a new one at its start", async () => {

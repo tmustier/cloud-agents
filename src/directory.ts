@@ -108,6 +108,15 @@ export class Directory extends DurableObject<Env> {
     return this.#members.sharers(except);
   }
 
+  /** Sharers, default sharing, and workspace members in one call for the web page. */
+  pageInfo(except: string) {
+    return {
+      sharers: this.#members.sharers(except),
+      sharing: this.defaultSharing(),
+      members: this.#members.list(),
+    };
+  }
+
   async createToken(owner: string, label: string): Promise<CreatedTokenResult> {
     const user = this.user(owner);
     if (user === undefined || user.disabledAt !== undefined) {

@@ -24,7 +24,7 @@ import type { AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { ClaudeLimits } from "../src/claude-limits.ts";
 import type { Found } from "../src/said.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
-import type { TimelineEntry, TimelineFile, TimelinePage } from "../src/timeline.ts";
+import type { TimelineEntry, TimelineEvent, TimelineFile, TimelinePage } from "../src/timeline.ts";
 
 import type { Message } from "./draft.ts";
 /** Cloudflare Access wants the person to sign in again. */
@@ -191,6 +191,18 @@ export const api = {
     await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
   },
   agents: (): Promise<Array<AgentRow>> => read<Array<AgentRecord>>("/agents?all=1&shared=1"),
+  list: () => read<{ agents: Array<AgentRow>; approvals: Array<Approval> }>("/list"),
+  snapshot: async (
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<Extract<TimelineEvent, { type: "snapshot" }>> => {
+    const response = await call(`/agents/${id}/snapshot`, {
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
+        : AbortSignal.timeout(TIMEOUT_MS),
+    });
+    return answerOf<Extract<TimelineEvent, { type: "snapshot" }>>(response);
+  },
   stream: async (id: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> => {
     const { body } = await call(`/agents/${id}/stream`, { signal });
     if (body === null) {

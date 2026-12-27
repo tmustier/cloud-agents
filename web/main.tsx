@@ -4,29 +4,76 @@ import "@earendil-works/elanor-fonts/niphra-mono.css";
 import "@earendil-works/design-tokens/pi.css";
 import "@earendil-works/elanor-react/elanor.min.css";
 import "@earendil-works/elanor-markdown/markdown.css";
-import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  StrictMode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { AgentList } from "./agent-list.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
-import { Chat } from "./chat.tsx";
 import { tidyDevice } from "./device.ts";
 import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
 import { applyLiveBusy } from "./list-motion.ts";
 import type { LiveBusy } from "./list-motion.ts";
-import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
-import { NewAgent } from "./new-agent.tsx";
+import { back, useAgents, useModels, useNarrow, useRoute, useSignInAgain } from "./hooks.ts";
+import { BackIcon } from "./icons.tsx";
 import { Newer } from "./newer.tsx";
 import { useNotificationPresses, useNotificationsWhileSignedIn } from "./notifications.tsx";
 import { Palette } from "./palette.tsx";
-import { Settings } from "./settings.tsx";
 import { useSwipeBack } from "./swipe-back.ts";
-import { Usage } from "./usage.tsx";
+
+const loadChat = () => import("./chat.tsx");
+const loadNewAgent = () => import("./new-agent.tsx");
+const loadSettings = () => import("./settings.tsx");
+const loadUsage = () => import("./usage.tsx");
+const Chat = lazy(() => loadChat().then((m) => ({ default: m.Chat })));
+const NewAgent = lazy(() => loadNewAgent().then((m) => ({ default: m.NewAgent })));
+const Settings = lazy(() => loadSettings().then((m) => ({ default: m.Settings })));
+const Usage = lazy(() => loadUsage().then((m) => ({ default: m.Usage })));
+
+if (location.pathname.startsWith("/a/")) {
+  void loadChat();
+} else if (location.pathname === "/new") {
+  void loadNewAgent();
+} else if (location.pathname === "/settings") {
+  void loadSettings();
+} else if (location.pathname === "/usage") {
+  void loadUsage();
+}
+
+function LoadingView({ title }: { title: string }) {
+  return (
+    <section className="chat" aria-label={title}>
+      <header className="bar">
+        <button
+          type="button"
+          className="icon only-narrow"
+          aria-label="All agents"
+          onClick={() => back("/")}
+        >
+          <BackIcon />
+        </button>
+        <h1>{title}</h1>
+      </header>
+      <div className="scroll">
+        <p className="quiet pad">Loading…</p>
+      </div>
+    </section>
+  );
+}
 
 function Page() {
   const route = useRoute();
-  const { agents: listed, approvals: rawApprovals, problem, refresh } = useAgents();
+  const narrow = useNarrow();
+  const { agents: listed, approvals: rawApprovals, problem, refresh, markRead } = useAgents();
   const withoutAway = useWithoutAway(listed);
   const { sent } = useHeld();
   const [liveBusy, setLiveBusy] = useState<LiveBusy>();
@@ -65,6 +112,13 @@ function Page() {
   useEffect(() => {
     document.title = name ?? (route.usage ? "Usage" : route.settings ? "Settings" : "Agents");
   }, [name, route.usage, route.settings]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      void loadChat();
+      void loadNewAgent();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   useNotificationPresses();
   useNotificationsWhileSignedIn(
     problem?.signedOut === true,
@@ -90,32 +144,43 @@ function Page() {
         problem={problem}
         selected={route.id}
         refresh={refresh}
+        onPrefetchUsage={() => void loadUsage()}
+        onPrefetchSettings={() => void loadSettings()}
       />
       {route.id !== undefined ? (
-        <Chat
-          key={route.id}
-          id={route.id}
-          agents={withoutAway ?? []}
-          approvals={approvals}
-          models={models}
-          showChanges={route.changes}
-          showDesktop={route.desktop}
-          portal={route.portal}
-          refresh={refresh}
-          onLiveBusy={onLiveBusy}
-        />
+        <Suspense fallback={<LoadingView title={name ?? "Agent"} />}>
+          <Chat
+            key={route.id}
+            id={route.id}
+            agents={withoutAway ?? []}
+            approvals={approvals}
+            models={models}
+            showChanges={route.changes}
+            showDesktop={route.desktop}
+            portal={route.portal}
+            refresh={refresh}
+            markRead={markRead}
+            onLiveBusy={onLiveBusy}
+          />
+        </Suspense>
       ) : route.usage ? (
-        <Usage agents={agents ?? []} />
+        <Suspense fallback={<LoadingView title="Usage" />}>
+          <Usage agents={agents ?? []} />
+        </Suspense>
       ) : route.settings ? (
-        <Settings />
-      ) : (
-        <NewAgent
-          key={`${route.fresh} ${route.project ?? ""}`}
-          models={models}
-          project={route.project}
-          onStarted={refresh}
-        />
-      )}
+        <Suspense fallback={<LoadingView title="Settings" />}>
+          <Settings />
+        </Suspense>
+      ) : route.fresh || !narrow ? (
+        <Suspense fallback={<LoadingView title="New agent" />}>
+          <NewAgent
+            key={`${route.fresh} ${route.project ?? ""}`}
+            models={models}
+            project={route.project}
+            onStarted={refresh}
+          />
+        </Suspense>
+      ) : null}
     </main>
   );
 }

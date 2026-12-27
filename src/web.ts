@@ -14,7 +14,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:models|limits|usage-report|search|repositories|projects|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+      String.raw`^\/(?:list|models|limits|usage-report|search|repositories|projects|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|agents|${AGENT}(?:\/(?:stream|snapshot|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
     ),
   ],
   [
@@ -137,17 +137,17 @@ export function assetAnswer(
 }
 
 /**
- * `page` with the list of agents at its end, so that it can draw it without asking first. The browser starts on the
- * page's script meanwhile. The page is not stored, so nothing of the list stays on the device.
+ * `page` with initial state at its end, so that it can draw the list (and an open chat) without asking first. The
+ * browser starts on the page's script meanwhile. The page is not stored, so nothing of the state stays on the device.
  */
-export function withList(page: Response, list: Promise<string | undefined>): Response {
+export function withBoot(page: Response, boot: Promise<string | undefined>): Response {
   return new HTMLRewriter()
     .on("body", {
       element: (body) => {
         body.onEndTag(async (end) => {
-          const json = await list;
+          const json = await boot;
           if (json !== undefined) {
-            end.before(`<script type="application/json" id="list">${inScript(json)}</script>`, {
+            end.before(`<script type="application/json" id="boot">${inScript(json)}</script>`, {
               html: true,
             });
           }
