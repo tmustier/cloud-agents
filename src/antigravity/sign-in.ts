@@ -1,4 +1,5 @@
 import type { AuthInteraction } from "@earendil-works/pi-ai";
+import type { AgentRecord } from "../protocol";
 import type { SignIn } from "../models";
 
 export const ANTIGRAVITY = "antigravity";
@@ -101,11 +102,34 @@ timeout 20 ${AGY} models 2>/dev/null | head -n 60
 rm -rf ${WAITING} .gemini`;
 }
 
-/** Bash that signs the CLI in this sandbox in with what its owner stored, or leaves it as it is when they stored none. */
+export const SIGN_IN_HEADER = "X-Antigravity-Start";
+
+// agent-rule (not a user rule): 2026-12-27 — Thomas agreed to isolation; only the owner's Antigravity sandbox starting its CLI gets the sign-in.
+export function usesAntigravity(
+  owner: string,
+  agentId: string,
+  record: Pick<AgentRecord, "id" | "owner" | "model" | "target" | "archivedAt"> | undefined,
+): boolean {
+  return (
+    record !== undefined &&
+    record.id === agentId &&
+    record.owner === owner &&
+    record.archivedAt === undefined &&
+    (record.target ?? "sandbox") === "sandbox" &&
+    record.model.startsWith(`${ANTIGRAVITY}/`) &&
+    record.model.slice(ANTIGRAVITY.length + 1).trim() !== ""
+  );
+}
+
+/** Bash that stops startup if the owner's current sign-in cannot be installed. */
 export function takeSignIn(ca: string, host: string): string {
-  return `if curl -fsS --noproxy '*' --retry 2 --cacert ${ca} -o /run/antigravity.b64 https://${host}${SIGN_IN_PATH}; then
-  base64 -d /run/antigravity.b64 | tar -xz -C /root
+  return `if ! curl -fsS --noproxy '*' --cacert ${ca} -H "${SIGN_IN_HEADER}: $AGY_START" -o /run/antigravity.b64 https://${host}${SIGN_IN_PATH} ||
+   ! (set -o pipefail; base64 -d /run/antigravity.b64 | tar -xz -C /root); then
+  rm -f /run/antigravity.b64
+  echo "FAILED The Antigravity CLI could not load your sign-in."
+  exit 0
 fi
+unset AGY_START
 rm -f /run/antigravity.b64`;
 }
 

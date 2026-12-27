@@ -313,6 +313,7 @@ describe("Cloudflare test copy deployments", () => {
     };
     const request = await allowed("PUT", other, upload(metadata));
     expect((await request.formData()).get("metadata")).toBe(JSON.stringify(metadata));
+    await allowed("PUT", `${other}/content`, upload({ main_module: "index.js" }));
     await allowed("DELETE", `${other}?force=true`);
     await allowed("PUT", `${other}/secrets`, '{"type":"secret_text","name":"K","text":"v"}');
     await allowed("POST", `${other}/deployments`, "{}");
@@ -364,6 +365,99 @@ describe("Cloudflare test copy deployments", () => {
       undefined,
       "cloud-agents itself",
     );
+  });
+
+  it("requires canonical API paths for credentialed reads and writes", async () => {
+    for (const path of [
+      "workers//scripts/other",
+      "workers/scripts/other/",
+      "workers/scripts/%6fther",
+      "workers/scripts/other%252Fsettings",
+      "workers/scripts/other;param",
+      "workers/scripts/other#fragment",
+    ]) {
+      for (const method of ["GET", "HEAD", "DELETE"]) {
+        await refused(method, path);
+      }
+    }
+    await refused("DELETE", "workers/scripts/CLOUD-AGENTS");
+    await allowed("GET", "workers/scripts/other/versions?page=1");
+  });
+
+  it("checks other Worker resource references across upload and settings formats", async () => {
+    const other = "workers/scripts/other";
+    await allowed(
+      "POST",
+      `${other}/versions`,
+      upload({
+        bindings: [
+          { name: "API", type: "service", service: "backend" },
+          { name: "CACHE", type: "kv_namespace", namespace_id: id },
+          { name: "SELF", type: "durable_object_namespace", class_name: "State" },
+          { name: "MODEL", type: "ai" },
+        ],
+        migrations: { steps: [{ new_sqlite_classes: ["State"] }] },
+        tail_consumers: [{ service: "logs" }],
+      }),
+    );
+    for (const binding of [
+      { type: "future_binding" },
+      { type: "inherit" },
+      { type: "service", service: "CLOUD-AGENTS" },
+      { type: "service", service: "backend", namespace_id: id },
+      { type: "durable_object_namespace", namespace_id: "bad" },
+      { type: "kv_namespace", namespace_id: "bad" },
+      { type: "r2_bucket", bucket_name: "cloud-agents-kb" },
+      { type: "workflow", script_name: "cloud-agents-preview" },
+    ]) {
+      const settings = { bindings: [{ name: "RESOURCE", ...binding }] };
+      await refused("POST", `${other}/versions`, upload(settings));
+      await refused("PATCH", `${other}/settings`, upload(settings, "settings"));
+      await refused("PATCH", `${other}/bindings`, JSON.stringify(settings));
+    }
+    for (const metadata of [
+      { migrations: { steps: [{ transferred_classes: [{ from_script: "cloud-agents" }] }] } },
+      { streaming_tail_consumers: [{ service: "cloud-agents" }] },
+      { containers: [{ name: "cloud-agents-agent", images: {} }] },
+      { exports: { State: { type: "durable-object", container: "cloud-agents-jobs" } } },
+      { keep_bindings: ["service"] },
+      { unknown: [] },
+    ]) {
+      await refused("PUT", other, upload(metadata));
+    }
+  });
+
+  it("resolves Durable Object namespace IDs and requires a matching, unprotected owner", async () => {
+    const read = vi.fn();
+    vi.stubGlobal("fetch", read);
+    const path = "workers/scripts/other/bindings";
+    const body = (script_name?: string) =>
+      JSON.stringify({
+        bindings: [
+          { type: "durable_object_namespace", name: "STATE", namespace_id: id, script_name },
+        ],
+      });
+    read.mockResolvedValueOnce(Response.json({ result: { script: "backend", id } }));
+    await allowed("PATCH", path, body("backend"));
+    expect(read).toHaveBeenCalledWith(`${root}workers/durable_objects/namespaces/${id}`, {
+      headers: { authorization: "Bearer test-token" },
+      redirect: "manual",
+    });
+    for (const result of [
+      { script: "cloud-agents" },
+      { script: "cloud-agents-staging" },
+      { script: "backend", id: "b".repeat(32) },
+      {},
+    ]) {
+      read.mockResolvedValueOnce(Response.json({ result }));
+      await refused("PATCH", path, body());
+    }
+    read.mockResolvedValueOnce(Response.json({ result: { script: "different" } }));
+    await refused("PATCH", path, body("backend"));
+    read.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await refused("PATCH", path, body());
+    read.mockResolvedValueOnce(Response.json({ result: {} }));
+    await refused("DELETE", `workers/workers/${id}`);
   });
 
   it("sends canonical settings and refuses changes in another account", async () => {

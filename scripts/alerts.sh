@@ -43,13 +43,13 @@ console.log(JSON.stringify({
 }));
 JS
 )"
-  id="$(npx cf alerting policies list | NAME="$name" node -e '
+  id="$(./node_modules/.bin/cf alerting policies list | NAME="$name" node -e '
     const found = JSON.parse(require("fs").readFileSync(0)).find((p) => p.name === process.env.NAME);
     process.stdout.write(found?.id ?? "")')"
   if [ -n "$id" ]; then
-    npx cf alerting policies update "$id" --body "$body"
+    ./node_modules/.bin/cf alerting policies update "$id" --body "$body"
   else
-    npx cf alerting policies create --body "$body"
+    ./node_modules/.bin/cf alerting policies create --body "$body"
   fi
 }
 

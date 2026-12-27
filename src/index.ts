@@ -30,6 +30,7 @@ import { ConnectorProxyPool } from "./connectors";
 import { readAskingCall, viewOf } from "./approvals";
 import { readAnswers } from "./asks";
 import { fileAnswer, noSuchPart, partOf } from "./downloads";
+import { routeWebhook } from "./webhook-routing";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
 import { automaticName } from "./outcome";
@@ -157,17 +158,19 @@ export default {
     if (url.pathname === "/slack/events" && request.method === "POST") {
       return handleSlackEvents(request, env, ctx);
     }
-    const gitHubOwner = /^\/github\/events\/([^/]+)$/.exec(url.pathname)?.[1];
-    if (gitHubOwner !== undefined && request.method === "POST") {
-      return answerGitHub(
-        request,
-        controlForOwner(decodeURIComponent(gitHubOwner), env.OWNER),
-        ctx,
+    const webhook = /^\/(github|cloudflare)\/events\/([^/]+)$/.exec(url.pathname);
+    if (webhook?.[2] !== undefined && request.method === "POST") {
+      return routeWebhook(
+        webhook[2],
+        env.OWNER,
+        (owner) => getDirectory().user(owner),
+        (owner) => {
+          const control = controlForOwner(owner, env.OWNER);
+          return webhook[1] === "github"
+            ? answerGitHub(request, control, ctx)
+            : answerCloudflare(request, control);
+        },
       );
-    }
-    const alertsOwner = /^\/cloudflare\/events\/([^/]+)$/.exec(url.pathname)?.[1];
-    if (alertsOwner !== undefined && request.method === "POST") {
-      return answerCloudflare(request, controlForOwner(decodeURIComponent(alertsOwner), env.OWNER));
     }
     if (url.pathname === "/slack/interactions" && request.method === "POST") {
       return handleSlackInteractions(request, env, ctx);

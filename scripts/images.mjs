@@ -43,7 +43,10 @@ function fingerprint(context) {
 }
 
 function wrangler(args, stdio) {
-  return execFileSync("npx", ["wrangler", "containers", ...args], { encoding: "utf8", stdio });
+  return execFileSync("./node_modules/.bin/wrangler", ["containers", ...args], {
+    encoding: "utf8",
+    stdio,
+  });
 }
 
 const REGISTRY = "registry.cloudflare.com";

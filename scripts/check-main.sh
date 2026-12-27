@@ -37,13 +37,13 @@ timing_sensitive() {
   }
 }
 suite() {
-  run npm ci --no-audit --no-fund
+  run npm ci --ignore-scripts --no-audit --no-fund
   (cd clients/pi-roam && run npm ci --ignore-scripts --no-audit --no-fund)
   run npm run check
   timing_sensitive npm test
   run npm run check:specs
   run npm run check:clients
-  VITEST=1 run npx vp build --outDir "$work/page"
+  VITEST=1 run ./node_modules/.bin/vp build --outDir "$work/page"
   timing_sensitive npm run test:offline
 }
 

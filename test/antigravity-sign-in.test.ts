@@ -8,6 +8,7 @@ import {
   signInMachine,
   signInToAntigravity,
   takeSignIn,
+  usesAntigravity,
 } from "../src/antigravity/sign-in.ts";
 import { signIns } from "../src/models.ts";
 
@@ -107,5 +108,26 @@ describe("signing in to Antigravity", () => {
     expect(failureIn("OK\nGemini")).toBeUndefined();
     expect(modelsIn("OK\n")).toBeUndefined();
     expect(signInMachine("thomas")).toBe("antigravity-sign-in:thomas");
+  });
+});
+
+describe("Antigravity sign-in delivery", () => {
+  it("requires the owner's matching unarchived Antigravity sandbox", () => {
+    const active = { owner: "owner", id: "agent", model: "antigravity/default" };
+    expect(usesAntigravity("owner", "agent", active)).toBe(true);
+    expect(usesAntigravity("owner", "agent", { ...active, target: "sandbox" })).toBe(true);
+    expect(usesAntigravity("owner", "agent", undefined)).toBe(false);
+    for (const change of [
+      { owner: "other" },
+      { id: "other" },
+      { archivedAt: 0 },
+      { target: "runner:a" },
+      { target: "unknown" },
+      { model: "antigravity/" },
+      { model: "other/antigravity/default" },
+      { model: "antigravity-other/default" },
+    ]) {
+      expect(usesAntigravity("owner", "agent", { ...active, ...change })).toBe(false);
+    }
   });
 });
