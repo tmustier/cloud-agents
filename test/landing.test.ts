@@ -25,11 +25,23 @@ const branch = (more: Partial<BranchHead> = {}): BranchHead => ({
 
 type Pull = { number: number; state: string; head: string; mergedAs?: string };
 
+const day = (n: number) => `2026-12-${n}T10:00:00Z`;
+
+type Commit = { sha: string; title: string; date: string; patch: string };
+
+const listed = ({ sha: id, title, date }: Commit) => ({
+  sha: id,
+  commit: { message: `${title}\n\nWhy.`, author: { email: "ada@example.com", date } },
+});
+
 /** GitHub with one repository: which commits each branch or commit holds, and its pull requests. */
 function github(has: {
   holds?: Record<string, Array<string>>;
   pulls?: Array<Pull>;
   release?: boolean;
+  /** The commits `main` lacks up to `HEAD`, and the ones on it, newest first. */
+  missing?: Array<Commit>;
+  main?: Array<Commit>;
   /** Commits that share no history with any branch. */
   apart?: Array<string>;
   down?: boolean;
@@ -57,6 +69,23 @@ function github(has: {
         })),
       );
     }
+    if (path.startsWith(`/repos/${REPO}/commits?sha=main&since=`)) {
+      const query = new URLSearchParams(path.slice(path.indexOf("?")));
+      const since = query.get("since") ?? "";
+      const page = Number(query.get("page")) - 1;
+      const found = (has.main ?? []).filter(({ date }) => date >= since);
+      return Response.json(found.slice(page * 100, (page + 1) * 100).map(listed));
+    }
+    const [, one] = /\/commits\/([0-9a-f]+)$/.exec(path) ?? [];
+    if (one !== undefined) {
+      const commit = [...(has.missing ?? []), ...(has.main ?? [])].find(
+        ({ sha: id }) => id === one,
+      );
+      return Response.json({
+        stats: { total: 1 },
+        files: [{ filename: "a.md", status: "modified", patch: commit?.patch, sha: one }],
+      });
+    }
     const [, base, commit] = /\/compare\/(.+)\.\.\.([0-9a-f]+)\?/.exec(path) ?? [];
     if (commit !== undefined && has.apart?.includes(commit) === true) {
       return Response.json(
@@ -69,7 +98,11 @@ function github(has: {
     if (commit === undefined || !known.includes(commit)) {
       return new Response("", { status: 404 });
     }
-    return Response.json({ status: held?.includes(commit) === true ? "behind" : "diverged" });
+    return Response.json({
+      status: held?.includes(commit) === true ? "behind" : "diverged",
+      commits: (has.missing ?? []).map(listed),
+      total_commits: has.missing?.length ?? 1,
+    });
   };
   const ask: AskGitHub = (path) => {
     asked.push(path);
@@ -105,13 +138,60 @@ describe("the branches a sandbox names", () => {
 });
 
 describe("how far a branch has got", () => {
-  it("is unpushed without asking GitHub while the sandbox knows of no copy there", async () => {
-    const { ask, asked } = github({});
+  it("asks GitHub for a commit the sandbox knows no copy of", async () => {
+    const { ask, asked } = github({ holds: { main: [] } });
     expect(await findLanding(branch({ pushed: false }), { main: "main" }, ask)).toEqual({
       stage: "unpushed",
       over: false,
     });
-    expect(asked).toEqual([]);
+    expect(asked).toHaveLength(1);
+    const sent = { holds: { main: [], fix: [HEAD] } };
+    expect(await landing(sent, branch({ pushed: false }))).toEqual({
+      stage: "pushed",
+      over: false,
+    });
+  });
+
+  it("takes commits that were copied to the main branch for merged", async () => {
+    const first = { sha: sha("c"), title: "One", date: day(20), patch: "@@ -1 +1 @@\n+one" };
+    const last = { sha: HEAD, title: "Two", date: day(21), patch: "@@ -5 +5 @@ f()\n+two" };
+    const copies = [
+      { ...last, sha: sha("2"), patch: "@@ -9 +9 @@ g()\n+two" },
+      { ...first, sha: sha("1") },
+    ];
+    const others = Array.from({ length: 120 }, (_, n) => ({
+      ...first,
+      sha: n.toString(16).padStart(40, "f"),
+      title: `Other ${n}`,
+      date: day(22),
+    }));
+    const has = {
+      holds: { main: [], fix: [HEAD] },
+      missing: [first, last],
+      main: [...others, ...copies],
+    };
+    expect(await landing(has)).toEqual({ stage: "merged", over: true });
+    const known = { main: [sha("2")], fix: [HEAD] };
+    expect(await landing({ ...has, release: true, holds: { ...known, release: [] } })).toEqual({
+      stage: "merged",
+      over: false,
+    });
+    expect(
+      await landing({ ...has, release: true, holds: { ...known, release: [sha("2")] } }),
+    ).toEqual({ stage: "released", over: true });
+
+    const pushed = { stage: "pushed", over: false };
+    expect(await landing({ ...has, main: [...others, ...copies.slice(1)] })).toEqual(pushed);
+    const [changed, rest] = copies;
+    expect(
+      await landing({
+        ...has,
+        main: [
+          { ...last, ...changed, patch: "@@ -9 +9 @@\n+2" },
+          { ...first, ...rest },
+        ],
+      }),
+    ).toEqual(pushed);
   });
 
   it("follows a pull request from open to merged, and to released where a release branch exists", async () => {
@@ -264,7 +344,7 @@ describe("the book of branches", () => {
     expect(kept.all().get("a1")).toEqual([
       { repo: REPO, branch: "fix", stage: "unpushed", over: false },
     ]);
-    expect(kept.nextLookAt()).toBeUndefined();
+    expect(kept.nextLookAt()).toBe(900);
     kept.report("a1", [branch({ head: sha("e") })], 950);
     expect(kept.all().get("a1")).toBeUndefined();
     expect(kept.nextLookAt()).toBe(950);
@@ -280,6 +360,20 @@ describe("the book of branches", () => {
       { repo: REPO, branch: "fix", stage: "pushed", over: false },
     ]);
     expect(kept.all().get("a2")).toHaveLength(1);
+  });
+
+  it("finds a push the sandbox has no record of, and keeps it when the sandbox drops the branch", async () => {
+    const { kept, state } = book({ holds: { main: [] } });
+    kept.report("a1", [branch({ pushed: false })], 0);
+    await kept.look(0);
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("unpushed");
+    state.has = { holds: { main: [], fix: [HEAD] } };
+    await kept.look(2 * MINUTE);
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("pushed");
+    kept.report("a1", [branch({ pushed: false })], 3 * MINUTE);
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("pushed");
+    kept.report("a1", [], 4 * MINUTE);
+    expect(kept.all().get("a1")).toHaveLength(1);
   });
 
   it("leaves an archived agent's branches as they are", async () => {

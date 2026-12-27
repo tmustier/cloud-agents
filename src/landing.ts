@@ -10,7 +10,7 @@ export type BranchHead = {
   repo: string;
   branch: string;
   head: string;
-  /** Whether the sandbox knows of a branch on GitHub with that commit. */
+  /** Whether the sandbox knows of a branch on GitHub with that commit. A clone of one branch doesn't, for the others it pushed. */
   pushed: boolean;
 };
 
@@ -70,6 +70,14 @@ export function parseBranchHeads(text: string): Array<BranchHead> {
   return heads;
 }
 
+async function listFrom(response: Response, about: string): Promise<Array<JsonObject>> {
+  const found: unknown = response.ok ? await response.json() : undefined;
+  if (!Array.isArray(found)) {
+    throw new Error(`GitHub answered ${response.status} about ${about}`);
+  }
+  return found.filter(isJsonObject);
+}
+
 async function objectFrom(response: Response, about: string): Promise<JsonObject> {
   const found: unknown = response.ok ? await response.json() : undefined;
   if (!isJsonObject(found)) {
@@ -109,6 +117,103 @@ async function holds(
   }
   const { status } = await objectFrom(response, `${sha} in ${repo}`);
   return status === "identical" || status === "behind";
+}
+
+const GITHUB_PAGE = 100;
+
+/** A cherry-pick or a rebase keeps who wrote a commit, when, and the message. */
+type Authored = { sha: string; date: string; key: string };
+
+function authoredOf(entry: JsonObject): Authored | undefined {
+  const { sha, commit } = entry;
+  const { author, message } = isJsonObject(commit) ? commit : {};
+  if (typeof sha !== "string" || !isJsonObject(author) || typeof message !== "string") {
+    return undefined;
+  }
+  // `cherry-pick -x` adds a line at the end.
+  const [title] = message.split("\n", 1);
+  const date = String(author["date"]);
+  return { sha, date, key: JSON.stringify([author["email"], date, title]) };
+}
+
+/** What a commit changes, whatever the lines it is at. */
+async function changeOf(repo: string, sha: string, ask: AskGitHub): Promise<string> {
+  const commit = await objectFrom(await ask(`/repos/${repo}/commits/${sha}`), sha);
+  const files = Array.isArray(commit["files"]) ? commit["files"].filter(isJsonObject) : [];
+  return JSON.stringify([
+    commit["stats"],
+    files.map(({ filename, status, patch, sha: blob }) => [
+      filename,
+      status,
+      // GitHub gives no patch for a binary or very large file.
+      typeof patch === "string" ? patch.replaceAll(/^@@ .*$/gm, "@@") : blob,
+    ]),
+  ]);
+}
+
+/** The commits `branch` lacks up to `sha`; undefined when there are more than GitHub names at once. */
+async function missingFrom(
+  repo: string,
+  branch: string,
+  sha: string,
+  ask: AskGitHub,
+): Promise<Array<Authored> | undefined> {
+  const response = await ask(
+    `/repos/${repo}/compare/${encodeURIComponent(branch)}...${sha}?per_page=${GITHUB_PAGE}`,
+  );
+  if (response.status === 404) {
+    return undefined;
+  }
+  const { commits, total_commits: total } = await objectFrom(response, `${sha} in ${repo}`);
+  const found = Array.isArray(commits) ? commits.filter(isJsonObject).map(authoredOf) : [];
+  const known = found.filter((one) => one !== undefined);
+  return known.length === total ? known : undefined;
+}
+
+/**
+ * The newest commit on `branch` that `sha` came in by, if every commit `branch` lacks up to `sha` is there as a copy
+ * that changes the same.
+ */
+async function copyOn(
+  repo: string,
+  branch: string,
+  sha: string,
+  ask: AskGitHub,
+): Promise<string | undefined> {
+  const missing = await missingFrom(repo, branch, sha, ask);
+  if (missing === undefined || missing.length === 0) {
+    return undefined;
+  }
+  const since = missing.map(({ date }) => date).reduce((a, b) => (a < b ? a : b));
+  const there: Array<Authored> = [];
+  for (let page = 1; ; page++) {
+    const query = `sha=${encodeURIComponent(branch)}&since=${since}&per_page=${GITHUB_PAGE}&page=${page}`;
+    const entries = await listFrom(
+      await ask(`/repos/${repo}/commits?${query}`),
+      `the commits of ${repo}`,
+    );
+    there.push(...entries.map(authoredOf).filter((one) => one !== undefined));
+    if (entries.length < GITHUB_PAGE) {
+      break;
+    }
+  }
+  const pairs = missing.map(({ sha: own, key }) => ({
+    own,
+    copy: there.findIndex((one) => one.key === key),
+  }));
+  if (pairs.some(({ copy }) => copy === -1)) {
+    return undefined;
+  }
+  for (const { own, copy } of pairs) {
+    const [mine, theirs] = await Promise.all([
+      changeOf(repo, own, ask),
+      changeOf(repo, String(there[copy]?.sha), ask),
+    ]);
+    if (mine !== theirs) {
+      return undefined;
+    }
+  }
+  return there[Math.min(...pairs.map(({ copy }) => copy))]?.sha;
 }
 
 type Pull = { number: number; isOpen: boolean; head: string; mergedAs?: string };
@@ -159,18 +264,20 @@ export async function findLanding(
   line: FinishLine,
   ask: AskGitHub,
 ): Promise<Found> {
-  if (!branch.pushed) {
+  const { repo } = branch;
+  if (!branch.pushed && (await holds(repo, line.main, branch.head, ask)) === undefined) {
     return { stage: "unpushed", over: false };
   }
-  const { repo } = branch;
   const pull = await pullOf(branch, ask);
   const numbered = pull === undefined ? {} : { pull: pull.number };
   if (pull?.isOpen === true) {
     return { stage: "open", over: false, ...numbered };
   }
-  const sha = pull?.mergedAs ?? branch.head;
-  const isOnMain = await holds(repo, line.main, sha, ask);
-  if (isOnMain !== true) {
+  const own = pull?.mergedAs ?? branch.head;
+  const isOnMain = await holds(repo, line.main, own, ask);
+  const copy = isOnMain === false ? await copyOn(repo, line.main, own, ask) : undefined;
+  const sha = isOnMain === true ? own : copy;
+  if (sha === undefined) {
     if (pull !== undefined && pull.mergedAs === undefined) {
       return { stage: "closed", over: true, ...numbered };
     }
@@ -246,8 +353,8 @@ export class LandingBook {
   /**
    * Takes what an agent's sandbox says its branches are now. A branch it no longer names stays as it was if GitHub
    * had its commit, and is forgotten if the commit was only ever in the sandbox. A commit that was pushed stays
-   * pushed: the sandbox forgets where GitHub had it when the branch is deleted there after a merge. One that was never
-   * pushed needs no question to GitHub, so it is known also to an owner without a GitHub login.
+   * pushed: the sandbox forgets where GitHub had it when the branch is deleted there after a merge. One the
+   * sandbox knows no copy of counts as not pushed until GitHub says it has it.
    */
   report(agentId: string, heads: ReadonlyArray<BranchHead>, now: number): void {
     const named = new Set(heads.map(({ repo, branch }) => `${repo} ${branch}`));
@@ -318,12 +425,13 @@ export class LandingBook {
       try {
         const found = await findLanding(head, await line, ask);
         this.#sql.exec(
-          `UPDATE landings SET checked_at = ?, stage = ?, pull = ?, over = ?
+          `UPDATE landings SET checked_at = ?, stage = ?, pull = ?, over = ?, pushed = ?
            WHERE agent_id = ? AND repo = ? AND branch = ? AND head = ?`,
           now,
           found.stage,
           found.pull ?? null,
           found.over ? 1 : 0,
+          row.pushed === 1 || found.stage !== UNPUSHED ? 1 : 0,
           ...at,
         );
       } catch {
@@ -336,11 +444,9 @@ export class LandingBook {
     }
   }
 
-  /** The branches GitHub may yet say something new about. One that was never pushed changes only when its agent reports again. */
+  /** The branches GitHub may yet say something new about. */
   #open(): Array<LandingRow> {
-    return this.#rows().filter(
-      (row) => row.over === 0 && row.pushed === 1 && !this.#isArchived(row.agent_id),
-    );
+    return this.#rows().filter((row) => row.over === 0 && !this.#isArchived(row.agent_id));
   }
 
   #rows(agentId?: string): Array<LandingRow> {

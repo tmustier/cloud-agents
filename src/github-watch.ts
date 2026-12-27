@@ -27,6 +27,9 @@ export type Check = {
   conclusion?: string;
 };
 
+// agent-default (not a user rule): 2026-12-27 — checks start within seconds, a Cloudflare build within a minute or two.
+export const NO_CHECKS_MS = 10 * 60_000;
+
 export type ChecksNews = {
   text: string;
   key: string;
@@ -193,6 +196,35 @@ export function checksNews(
     text: silent.length === 0 ? result : `${result}. No checks from ${silent.join(", ")} so far`,
     // A check that reports again gets a higher id.
     key: `checks:${sha}:${checks.reduce((sum, { id }) => sum + id, 0)}`,
+    isOver: true,
+  };
+}
+
+/** What GitHub says of one app's checks of a commit. */
+export type Suite = { app: string; slug: string; isOver: boolean; runs: number };
+
+/** Apps GitHub asked for checks that have not reported any. */
+export function silentApps(suites: ReadonlyArray<Suite>): Array<string> {
+  return suites.flatMap(({ app, isOver, runs }) => (!isOver && runs === 0 ? [app] : []));
+}
+
+/**
+ * That no check of a commit is to be expected; undefined while one may yet come. GitHub opens a suite for every app
+ * that may check a repository, and it stays queued when the app has nothing to say. Actions opens its own only for a
+ * workflow that runs, which can wait for another without showing a check.
+ */
+export function noChecksNews(
+  sha: string,
+  suites: ReadonlyArray<Suite>,
+  waitedMs: number,
+): ChecksNews | undefined {
+  const isWorkflowWaiting = suites.some(({ slug, isOver }) => slug === "github-actions" && !isOver);
+  if (waitedMs < NO_CHECKS_MS || isWorkflowWaiting) {
+    return undefined;
+  }
+  return {
+    text: `No check has started on ${sha.slice(0, 7)} in ${NO_CHECKS_MS / 60_000} minutes, so there seem to be none to wait for`,
+    key: `none:${sha}`,
     isOver: true,
   };
 }

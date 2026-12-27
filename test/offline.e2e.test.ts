@@ -1137,6 +1137,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("runs, pauses and ends a schedule from the chat, with a moment to take the end back", async () => {
+    const id = await start(
+      '/schedule {"action":"add","every_minutes":600,"message":"Time for tea"}',
+    );
+    await says(id, "assistant", "Scheduled");
+    const only = async () => (await rows(`/agents/${id}/schedules`))[0];
+    const { press, shows, during, until } = await openPage(`/a/${id}`);
+    const button = (label: string) =>
+      until(
+        `(() => { const one = [...document.querySelectorAll(".job .buttons button")].find((button) => button.innerText === ${JSON.stringify(label)} && !button.disabled); one?.click(); return one !== undefined; })()`,
+      );
+    await during(async () => {
+      await press(".job summary");
+      await shows("Has not run yet");
+      await button("Pause");
+      await button("Run now");
+      await says(id, "user", "Time for tea");
+      await vi.waitFor(async () => {
+        expect(await only()).toMatchObject({
+          isPaused: true,
+          last: { result: "woke" },
+          runs: { all: 1, woke: 1 },
+        });
+      }, WAIT);
+      await shows("Ran once");
+      await button("Resume");
+      await vi.waitFor(async () => expect(await only()).not.toHaveProperty("isPaused"), WAIT);
+      await button("End");
+      await until(`document.querySelector(".toasts .held")?.innerText.startsWith("Ended")`);
+      await press(".toasts .held button");
+      await until(`document.querySelector(".job") !== null`);
+      expect(await only()).toBeDefined();
+      await press(".job summary");
+      await button("End");
+      await vi.waitFor(async () => expect(await only()).toBeUndefined(), WAIT);
+    });
+    const path = `/agents/${id}/schedules`;
+    await expect(worker.api("POST", path, { run: "gone" })).rejects.toThrow("has ended");
+  });
+
   it("says in words what a command does, how long it has run, and what it printed last", async () => {
     await onRunner("clock", async (cwd) => {
       const id = await start(
