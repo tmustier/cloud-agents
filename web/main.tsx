@@ -4,15 +4,17 @@ import "@earendil-works/elanor-fonts/niphra-mono.css";
 import "@earendil-works/design-tokens/pi.css";
 import "@earendil-works/elanor-react/elanor.min.css";
 import "@earendil-works/elanor-markdown/markdown.css";
-import { StrictMode, useEffect, useRef } from "react";
+import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentList } from "./agent-list.tsx";
-import { useApprovals } from "./approvals.tsx";
+import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { Chat } from "./chat.tsx";
 import { tidyDevice } from "./device.ts";
-import { HeldPresses } from "./held.tsx";
+import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
+import { applyLiveBusy } from "./list-motion.ts";
+import type { LiveBusy } from "./list-motion.ts";
 import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
 import { Newer } from "./newer.tsx";
@@ -24,9 +26,39 @@ import { Usage } from "./usage.tsx";
 
 function Page() {
   const route = useRoute();
-  const { agents: listed, problem, refresh } = useAgents();
-  const agents = useWithoutAway(listed);
-  const approvals = useApprovals(agents);
+  const { agents: listed, approvals: rawApprovals, problem, refresh } = useAgents();
+  const withoutAway = useWithoutAway(listed);
+  const { sent } = useHeld();
+  const [liveBusy, setLiveBusy] = useState<LiveBusy>();
+  const currentLive = liveBusy?.id === route.id ? liveBusy : undefined;
+  const agents = useMemo(
+    () => (withoutAway === undefined ? undefined : applyLiveBusy(withoutAway, currentLive)),
+    [withoutAway, currentLive],
+  );
+  const approvals = useMemo<Approvals>(() => {
+    const asking = new Set(agents?.flatMap((one) => (one.pendingApprovals > 0 ? [one.id] : [])));
+    return {
+      waiting: rawApprovals.waiting.filter(
+        (approval) =>
+          asking.has(approval.agentId) &&
+          !sent.has(`${approval.agentId}/${approval.taskId}/${approval.key}`),
+      ),
+      problem: asking.size > 0 ? rawApprovals.problem : undefined,
+    };
+  }, [agents, rawApprovals, sent]);
+  const onLiveBusy = useCallback(
+    (busy: boolean | undefined) => {
+      if (busy === undefined || route.id === undefined) {
+        setLiveBusy(undefined);
+        return;
+      }
+      const id = route.id;
+      setLiveBusy((previous) =>
+        previous?.id === id && previous.busy === busy ? previous : { id, busy },
+      );
+    },
+    [route.id],
+  );
   const models = useModels();
   useSignInAgain(problem?.signedOut === true);
   const name = agents?.find((agent) => agent.id === route.id)?.name;
@@ -63,13 +95,14 @@ function Page() {
         <Chat
           key={route.id}
           id={route.id}
-          agents={agents ?? []}
+          agents={withoutAway ?? []}
           approvals={approvals}
           models={models}
           showChanges={route.changes}
           showDesktop={route.desktop}
           portal={route.portal}
           refresh={refresh}
+          onLiveBusy={onLiveBusy}
         />
       ) : route.usage ? (
         <Usage agents={agents ?? []} />

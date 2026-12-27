@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentChanges } from "../src/changes.ts";
 import { changedLines } from "./changes.tsx";
+import { usePresence, useRetained } from "./held.tsx";
 import { useAction } from "./hooks.ts";
 import { ChevronIcon, SendIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
@@ -15,6 +16,16 @@ const AT_ONCE: ReadonlySet<string> = new Set(["Yes", "No"]);
 
 // agent-default (not a user rule): 2026-12-26 — how long Ship waits for its second press.
 const SURE_MS = 5000;
+const EXIT_MS = 200;
+const NO_REPLIES: ReadonlyArray<string> = [];
+
+type StepsSnapshot = {
+  offered: ReadonlyArray<string>;
+  lands: boolean;
+  shipping: boolean;
+  onward: { id: string; name: string } | undefined;
+  hasArchive: boolean;
+};
 
 /** What the person is likely to do next, one press away. */
 export function NextSteps({
@@ -73,81 +84,93 @@ export function NextSteps({
   const { inRepository } = changedLines(changes);
   // Once something is sent, nothing that sends takes its place under the same finger.
   const isAnswered = about !== undefined && answered === about;
-  const offered = busy || isAnswered ? [] : replies;
+  const offered = busy || isAnswered ? NO_REPLIES : replies;
   const lands = inRepository && !busy && !isAnswered;
   const onward = offered.length === 0 ? next : undefined;
   const archive = busy || isAnswered ? undefined : onArchive;
-  if (
-    !lands &&
-    offered.length === 0 &&
-    onward === undefined &&
-    archive === undefined &&
-    problem === undefined
-  ) {
+  const hasArchive = archive !== undefined;
+  const hasContent =
+    lands || offered.length > 0 || onward !== undefined || hasArchive || problem !== undefined;
+  const { mounted, shown } = usePresence(hasContent, EXIT_MS);
+  const currentView = useMemo<StepsSnapshot | undefined>(
+    () => (hasContent ? { offered, lands, shipping, onward, hasArchive } : undefined),
+    [hasContent, offered, lands, shipping, onward, hasArchive],
+  );
+  const view = useRetained(currentView, mounted);
+  if (!mounted || view === undefined) {
     return null;
   }
   return (
-    <div className="next">
-      <Notice problem={problem} />
-      <div className="steps" role="group" aria-label="Next steps">
-        {offered.map((reply) => (
-          <button
-            key={reply}
-            type="button"
-            className="step"
-            disabled={pending}
-            onClick={() => (AT_ONCE.has(reply) ? void said(reply) : onEdit(reply))}
-          >
-            {AT_ONCE.has(reply) && <SendIcon />}
-            <span className="gist">{reply}</span>
-          </button>
-        ))}
-        {archive !== undefined && (
-          <button
-            type="button"
-            className="step"
-            disabled={pending}
-            onClick={() => void run(archive)}
-          >
-            Archive
-          </button>
-        )}
-        {lands && offered.length > 0 && <span className="rule" aria-hidden="true" />}
-        {lands && !shipping && (
-          <button
-            type="button"
-            className="step"
-            data-sure={sure ? "" : undefined}
-            disabled={pending}
-            onClick={() => {
-              setSure(!sure);
-              if (sure) {
-                void said(SHIP);
-              }
-            }}
-          >
-            {sure && <SendIcon />}
-            {sure ? "Press again to ship" : "Ship"}
-          </button>
-        )}
-        {lands && (
-          <button
-            type="button"
-            className="step"
-            disabled={pending}
-            onClick={() => void said(REVIEW)}
-          >
-            <SendIcon />
-            Review
-          </button>
-        )}
-        {onward !== undefined && (
-          <button type="button" className="step onward" onClick={() => onNext(onward.id)}>
-            <span className="quiet">Next</span>
-            <span className="gist">{onward.name}</span>
-            <ChevronIcon />
-          </button>
-        )}
+    <div className="next-wrap" data-open={shown ? "" : undefined} inert={!hasContent}>
+      <div className="next-inner">
+        <div className="next">
+          <Notice problem={problem} />
+          <div className="steps" role="group" aria-label="Next steps">
+            {view.offered.map((reply) => (
+              <button
+                key={reply}
+                type="button"
+                className="step"
+                disabled={pending || !hasContent}
+                onClick={() => (AT_ONCE.has(reply) ? void said(reply) : onEdit(reply))}
+              >
+                {AT_ONCE.has(reply) && <SendIcon />}
+                <span className="gist">{reply}</span>
+              </button>
+            ))}
+            {view.hasArchive && (
+              <button
+                type="button"
+                className="step"
+                disabled={pending || !hasContent}
+                onClick={() => archive !== undefined && void run(archive)}
+              >
+                Archive
+              </button>
+            )}
+            {view.lands && view.offered.length > 0 && <span className="rule" aria-hidden="true" />}
+            {view.lands && !view.shipping && (
+              <button
+                type="button"
+                className="step"
+                data-sure={sure ? "" : undefined}
+                disabled={pending || !hasContent}
+                onClick={() => {
+                  setSure(!sure);
+                  if (sure) {
+                    void said(SHIP);
+                  }
+                }}
+              >
+                {sure && <SendIcon />}
+                {sure ? "Press again to ship" : "Ship"}
+              </button>
+            )}
+            {view.lands && (
+              <button
+                type="button"
+                className="step"
+                disabled={pending || !hasContent}
+                onClick={() => void said(REVIEW)}
+              >
+                <SendIcon />
+                Review
+              </button>
+            )}
+            {view.onward !== undefined && (
+              <button
+                type="button"
+                className="step onward"
+                disabled={!hasContent}
+                onClick={() => view.onward !== undefined && onNext(view.onward.id)}
+              >
+                <span className="quiet">Next</span>
+                <span className="gist">{view.onward.name}</span>
+                <ChevronIcon />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

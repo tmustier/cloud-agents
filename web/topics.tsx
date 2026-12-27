@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
 import { clockOf } from "../clients/pi-roam/schedule-label.ts";
+import { usePresence } from "./held.tsx";
 import { ChevronIcon, DoneIcon } from "./icons.tsx";
 import { GROUPS, topicsLine } from "./topics-line.ts";
 
 // agent-default (not a user rule): 2026-12-27 — a conversation about one thing says where it stands by itself.
 const FROM = 2;
+const POPUP_MS = 160;
 
 /** One line on what a conversation is about, which opens over it to where each thing stands. */
 export function Topics({
@@ -17,6 +19,7 @@ export function Topics({
   onGoOn: ((topic: AgentTopic) => void) | undefined;
 }) {
   const [isOpen, setOpen] = useState(false);
+  const { mounted, shown } = usePresence(isOpen, POPUP_MS);
   const [now] = useState(Date.now);
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -54,8 +57,8 @@ export function Topics({
         <span className="gist">{topicsLine(list)}</span>
         <ChevronIcon />
       </button>
-      {isOpen && (
-        <div className="topics-list">
+      {mounted && (
+        <div className="topics-list" data-open={shown ? "" : undefined} inert={!isOpen}>
           {GROUPS.map(({ state, heading }) => {
             const inIt = list.filter((topic) => topic.state === state);
             return inIt.length === 0 ? null : (

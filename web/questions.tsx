@@ -3,13 +3,14 @@ import { useRef, useState } from "react";
 import type { AgentAsk, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { asksLine } from "../clients/pi-roam/whose-move.ts";
 import { api } from "./api.ts";
-import { HeldPress, useHeld } from "./held.tsx";
+import { HeldPress, useHeightMorph, useHeld, usePresence } from "./held.tsx";
 import { KeyHint } from "./keys.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
 
 // agent-default (not a user rule): 2026-12-27 — how long an answer can be taken back.
 const HOLD_MS = 5000;
+const EXIT_MS = 200;
 
 const NONE: ReadonlyMap<string, string> = new Map();
 
@@ -26,6 +27,7 @@ export function Questions({
 }) {
   const [picked, setPicked] = useState(NONE);
   const section = useRef<HTMLElement>(null);
+  const shell = useRef<HTMLDivElement>(null);
   const { presses, sent, problems, press, undo } = useHeld();
   const asks = (agent.asks ?? []).filter(({ id }) => !sent.has(id));
   const key = asks.map(({ id }) => id).join(" ");
@@ -58,6 +60,32 @@ export function Questions({
   };
   const ready = answersOf(picked).length;
   const isOver = asks.length === 0 || agent.access !== undefined || sent.has(key);
+  const isHeld = !isOver && held !== undefined;
+  const [prevKey, setPrevKey] = useState(key);
+  const [prevHeld, setPrevHeld] = useState(isHeld);
+  const [hasSwapped, setSwapped] = useState(false);
+  if (key !== prevKey) {
+    setPrevKey(key);
+    setPrevHeld(isHeld);
+    setSwapped(false);
+  } else if (prevHeld !== isHeld) {
+    setPrevHeld(isHeld);
+    setSwapped(true);
+  }
+  const [lastHeld, setLastHeld] = useState<{ said: string; about: string }>();
+  const heldView =
+    isHeld && held !== undefined ? { said: held.said, about: asksLine(asks) } : undefined;
+  if (
+    heldView !== undefined &&
+    (lastHeld?.said !== heldView.said || lastHeld.about !== heldView.about)
+  ) {
+    setLastHeld(heldView);
+  } else if (!isOver && !isHeld && lastHeld !== undefined) {
+    setLastHeld(undefined);
+  }
+  const exit = usePresence(!isOver, EXIT_MS);
+  const leaving = isOver && exit.mounted ? lastHeld : undefined;
+  useHeightMorph(shell, isHeld);
   const next = asks.find(({ id }) => (picked.get(id) ?? "") === "");
   const isAnswerable = !isOver && held === undefined;
   useOffered(
@@ -78,55 +106,68 @@ export function Questions({
       : [],
   );
   if (isOver) {
-    return null;
-  }
-  if (held !== undefined) {
-    return <HeldPress press={held} about={asksLine(asks)} onUndo={() => undo(key)} />;
+    return leaving === undefined ? null : (
+      <div className="card-collapse" data-leaving="" aria-hidden="true">
+        <div className="card-collapse-inner">
+          <div className="approval held-leaving">
+            <span>
+              <b>{leaving.said}</b> · <span className="quiet">{leaving.about}</span>
+            </span>
+          </div>
+        </div>
+      </div>
+    );
   }
   const picks = asks.flatMap((ask) =>
     ask.pick === undefined ? [] : [[ask.id, ask.pick] as const],
   );
   return (
-    <section
-      ref={section}
-      className="questions"
-      aria-label={asks.length === 1 ? "Question" : "Questions"}
-    >
-      {asks.map((ask, index) => (
-        <Question
-          key={ask.id}
-          ask={ask}
-          number={asks.length > 1 ? index + 1 : undefined}
-          hasKeys={isAnswerable && ask.id === next?.id}
-          answer={picked.get(ask.id) ?? ""}
-          onPick={(text) => pick(ask.id, text)}
-          onWrite={(text) => setPicked(new Map([...picked, [ask.id, text]]))}
-          onSend={() => answer(picked)}
-        />
-      ))}
-      <Notice problem={problems.get(key)} />
-      {asks.length > 1 && (
-        <div className="buttons">
-          <Button disabled={ready === 0} onClick={() => answer(picked)}>
-            {ready === 0
-              ? "Send"
-              : ready === asks.length
-                ? "Send all"
-                : `Send ${ready} of ${asks.length}`}
-          </Button>
-          {picks.length > 0 && (
-            <Button
-              hierarchy="secondary"
-              onClick={() =>
-                setPicked(new Map([...picks, ...[...picked].filter(([, text]) => text !== "")]))
-              }
-            >
-              Take the agent’s picks
-            </Button>
+    <div ref={shell} className="card-morph" data-swapped={hasSwapped ? "" : undefined}>
+      {held !== undefined ? (
+        <HeldPress press={held} about={asksLine(asks)} onUndo={() => undo(key)} />
+      ) : (
+        <section
+          ref={section}
+          className="questions"
+          aria-label={asks.length === 1 ? "Question" : "Questions"}
+        >
+          {asks.map((ask, index) => (
+            <Question
+              key={ask.id}
+              ask={ask}
+              number={asks.length > 1 ? index + 1 : undefined}
+              hasKeys={isAnswerable && ask.id === next?.id}
+              answer={picked.get(ask.id) ?? ""}
+              onPick={(text) => pick(ask.id, text)}
+              onWrite={(text) => setPicked(new Map([...picked, [ask.id, text]]))}
+              onSend={() => answer(picked)}
+            />
+          ))}
+          <Notice problem={problems.get(key)} />
+          {asks.length > 1 && (
+            <div className="buttons">
+              <Button disabled={ready === 0} onClick={() => answer(picked)}>
+                {ready === 0
+                  ? "Send"
+                  : ready === asks.length
+                    ? "Send all"
+                    : `Send ${ready} of ${asks.length}`}
+              </Button>
+              {picks.length > 0 && (
+                <Button
+                  hierarchy="secondary"
+                  onClick={() =>
+                    setPicked(new Map([...picks, ...[...picked].filter(([, text]) => text !== "")]))
+                  }
+                >
+                  Take the agent’s picks
+                </Button>
+              )}
+            </div>
           )}
-        </div>
+        </section>
       )}
-    </section>
+    </div>
   );
 }
 

@@ -1,0 +1,142 @@
+.list > .scroll {
+  position: relative;
+  overflow-x: hidden;
+}
+
+.list .bar h1 .heading-jump {
+  display: inline;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  transition: color var(--semantic-transition-feedback);
+}
+
+.list .bar h1 .heading-jump:hover {
+  color: var(--semantic-color-text-warning);
+}
+
+.list .bar h1[data-urgent-bump] {
+  animation: list-urgent-heading 900ms var(--primitive-cubic-bezier-ease-out);
+}
+
+.list a {
+  transition:
+    translate var(--semantic-transition-movement-press),
+    background-color var(--semantic-transition-feedback);
+}
+
+.list .line {
+  transition: color var(--semantic-transition-feedback);
+}
+
+.list .sign {
+  transition:
+    background-color var(--semantic-transition-feedback),
+    color var(--semantic-transition-feedback);
+}
+
+.list .group h2 svg,
+.list .started > svg,
+.list .resting svg {
+  transition: rotate var(--semantic-transition-movement-indicator);
+}
+
+.list .group .count {
+  display: inline-block;
+}
+
+.list [data-flip-id][data-gliding] {
+  position: relative;
+  z-index: 1;
+}
+
+.list li[data-gliding] {
+  background: var(--semantic-color-background-canvas);
+}
+
+/* Chromium composites fractional-height overflow:hidden rows with a 1px dark seam during WAAPI transforms. */
+.list li[data-gliding] > .row {
+  overflow: visible;
+}
+
+.list li[data-gliding] .behind {
+  visibility: hidden;
+}
+
+.list [data-flip-id][data-moving] {
+  position: relative;
+  z-index: 3;
+  border-radius: var(--round-small);
+  background: var(--semantic-color-background-canvas);
+  box-shadow: var(--semantic-shadow-sticky);
+}
+
+.list [data-flip-ghost] {
+  position: absolute;
+  z-index: 0;
+  margin: 0;
+  list-style: none;
+  pointer-events: none;
+}
+
+.list li[data-arrived="needsYou"] > .row > a {
+  --arrival-wash: var(--semantic-color-background-fill-ghost-warning-active);
+  animation: list-arrival-wash 1100ms var(--primitive-cubic-bezier-ease-out);
+}
+
+.list li[data-arrived="failed"] > .row > a {
+  --arrival-wash: var(--semantic-color-background-fill-ghost-negative-active);
+  animation: list-arrival-wash 1100ms var(--primitive-cubic-bezier-ease-out);
+}
+
+.list li[data-arrived="new"] > .row > a {
+  --arrival-wash: var(--semantic-color-background-fill-ghost-information-active);
+  animation: list-arrival-wash 900ms var(--primitive-cubic-bezier-ease-out);
+}
+
+.list li[data-arrived="working"] > .row > a {
+  --arrival-wash: var(--semantic-color-background-fill-ghost-positive-hover);
+  animation: list-arrival-wash 700ms var(--primitive-cubic-bezier-ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .list li > ul {
+    animation: list-sub-enter var(--semantic-transition-movement-indicator) both;
+  }
+}
+
+@keyframes list-arrival-wash {
+  0% {
+    box-shadow: inset 0 0 0 200px var(--arrival-wash);
+  }
+  20% {
+    box-shadow: inset 0 0 0 200px var(--arrival-wash);
+  }
+  100% {
+    box-shadow: inset 0 0 0 200px transparent;
+  }
+}
+
+@keyframes list-urgent-heading {
+  0% {
+    color: var(--semantic-color-text-warning);
+  }
+  30% {
+    color: var(--semantic-color-text-warning);
+  }
+  100% {
+    color: inherit;
+  }
+}
+
+@keyframes list-sub-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

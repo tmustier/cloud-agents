@@ -34,6 +34,7 @@ import { ago, lineOf, MarkSign, Marks, NodeSign } from "./agent-list.tsx";
 import { BeforeAfter } from "./before-after.tsx";
 import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
+import { usePresence, useRetained } from "./held.tsx";
 import { useAction, useNow } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
@@ -123,34 +124,7 @@ export const ChatRow = memo(function ChatRow({
     }
     case "answer":
       return (
-        <div
-          className="spoken"
-          id={`m${row.key}`}
-          data-linked={row.key === target ? "" : undefined}
-        >
-          <HandBackAnswer
-            text={row.text}
-            writing={row.writing}
-            landings={landings}
-            onQuote={onQuote}
-          />
-          {row.at !== undefined && (
-            <div className="acts">
-              <CopyButton value={row.text} aria-label="Copy answer" hierarchy="tertiary" />
-              <ReadAloud text={row.text} />
-              <IconButton
-                density="compact"
-                hierarchy="tertiary"
-                aria-label="Quote answer"
-                onClick={() => onQuote(row.text)}
-              >
-                <ReplyIcon />
-              </IconButton>
-              <LinkButton agent={agent} id={row.key} />
-              <Clock at={row.at} />
-            </div>
-          )}
-        </div>
+        <AnswerRow row={row} agent={agent} target={target} landings={landings} onQuote={onQuote} />
       );
     case "steps":
       return <StepsRow steps={row.steps} going={going} whole={whole} />;
@@ -474,15 +448,21 @@ export function Said({
       data-acts={showsActs || linked ? "" : undefined}
       onClick={() => setShowsActs(!showsActs)}
     >
-      {note !== undefined && <span className="quiet">{note}</span>}
+      {note !== undefined && !isLeaving && <span className="quiet">{note}</span>}
       {children}
       {quotesOf(withSpokenQuote(text)).map(({ quoted, words }, index) =>
         quoted ? <blockquote key={index}>{words}</blockquote> : <p key={index}>{words}</p>,
       )}
-      {at !== undefined && (
+      {(at !== undefined || (isLeaving && note !== undefined)) && (
         <div className="acts">
-          {agent !== undefined && id !== undefined && <LinkButton agent={agent} id={id} />}
-          <Clock at={at} />
+          {at !== undefined ? (
+            <>
+              {agent !== undefined && id !== undefined && <LinkButton agent={agent} id={id} />}
+              <Clock at={at} />
+            </>
+          ) : (
+            <span className="quiet">{note}</span>
+          )}
         </div>
       )}
     </div>
@@ -588,6 +568,47 @@ function size(bytes: number): string {
   return bytes < 1_000_000
     ? `${Math.max(1, Math.round(bytes / 1000))} KB`
     : `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+function AnswerRow({
+  row,
+  agent,
+  target,
+  landings,
+  onQuote,
+}: {
+  row: Extract<Row, { kind: "answer" }>;
+  agent: string;
+  target: string | undefined;
+  landings: ReadonlyArray<AgentLanding>;
+  onQuote: (text: string) => void;
+}) {
+  const [wasWriting, setWasWriting] = useState(row.writing);
+  if (row.writing && !wasWriting) {
+    setWasWriting(true);
+  }
+  const arrived = row.at !== undefined && wasWriting;
+  return (
+    <div className="spoken" id={`m${row.key}`} data-linked={row.key === target ? "" : undefined}>
+      <HandBackAnswer text={row.text} writing={row.writing} landings={landings} onQuote={onQuote} />
+      {row.at !== undefined && (
+        <div className="acts" data-arrived={arrived ? "" : undefined}>
+          <CopyButton value={row.text} aria-label="Copy answer" hierarchy="tertiary" />
+          <ReadAloud text={row.text} />
+          <IconButton
+            density="compact"
+            hierarchy="tertiary"
+            aria-label="Quote answer"
+            onClick={() => onQuote(row.text)}
+          >
+            <ReplyIcon />
+          </IconButton>
+          <LinkButton agent={agent} id={row.key} />
+          <Clock at={row.at} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 function Answer({ text, writing }: { text: string; writing: boolean }) {
@@ -707,6 +728,8 @@ function didWords(steps: ReadonlyArray<Step>): string {
   return said === "" ? "Thought" : said.charAt(0).toUpperCase() + said.slice(1);
 }
 
+const TAIL_EXIT_MS = 180;
+
 function StepsRow({
   steps,
   going,
@@ -717,10 +740,17 @@ function StepsRow({
   whole: Whole;
 }) {
   const last = steps.at(-1);
-  if (steps.length === 1 && last !== undefined && !going) {
+  const running = steps.findLast((step) => step.kind === "call" && isGoing(step));
+  const tailText =
+    running?.kind === "call" && running.output !== ""
+      ? running.output.trimEnd().split("\n").slice(-6).join("\n")
+      : "";
+  const hasTail = tailText !== "";
+  const tailPresence = usePresence(hasTail, TAIL_EXIT_MS);
+  const shownTail = useRetained(hasTail ? tailText : undefined, tailPresence.mounted);
+  if (steps.length === 1 && last !== undefined && !going && !tailPresence.mounted) {
     return <StepRow step={last} whole={whole} />;
   }
-  const running = steps.findLast((step) => step.kind === "call" && isGoing(step));
   const now = running ?? last;
   const { failed } = didOf(steps);
   return (
@@ -746,8 +776,12 @@ function StepsRow({
           <StepRow key={step.key} step={step} whole={whole} />
         ))}
       </Fold>
-      {running?.kind === "call" && running.output !== "" && (
-        <pre className="code tail">{running.output.trimEnd().split("\n").slice(-6).join("\n")}</pre>
+      {tailPresence.mounted && (
+        <div className="reveal tail-wrap" data-open={tailPresence.shown ? "" : undefined}>
+          <div className="reveal-inner">
+            <pre className="code tail">{shownTail}</pre>
+          </div>
+        </div>
       )}
       {going && running?.kind === "call" && running.name === "bash" && (
         <Silence key={running.key} call={running} />

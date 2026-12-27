@@ -9,13 +9,14 @@ import {
 } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
-import { useHeld } from "./held.tsx";
+import { useHeld, usePresence } from "./held.tsx";
 import { useAction, useNow } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 
 // agent-default (not a user rule): 2026-12-27 — how long ending a schedule, which can't be undone after, can be taken back.
 const HOLD_MS = 5000;
+const EXIT_MS = 200;
 
 /** What an agent does again and again: when, what came of it last, and when next, with what its owner can do about it. */
 export function Standing({
@@ -27,16 +28,39 @@ export function Standing({
   schedules: ReadonlyArray<ScheduleRow>;
   refresh: () => Promise<void>;
 }) {
-  const { presses, sent } = useHeld();
-  const shown = schedules.filter(({ id }) => !presses.has(keyOf(id)) && !sent.has(keyOf(id)));
-  return shown.length === 0 ? null : (
+  if (schedules.length === 0) {
+    return null;
+  }
+  return (
     <ul className="standing" aria-label="Schedules">
-      {shown.map((row) => (
-        <li key={row.id}>
-          <Job agent={agent} row={row} refresh={refresh} />
-        </li>
+      {schedules.map((row) => (
+        <JobItem key={row.id} agent={agent} row={row} refresh={refresh} />
       ))}
     </ul>
+  );
+}
+
+function JobItem({
+  agent,
+  row,
+  refresh,
+}: {
+  agent: string;
+  row: ScheduleRow;
+  refresh: () => Promise<void>;
+}) {
+  const { presses, sent } = useHeld();
+  const visible = !presses.has(keyOf(row.id)) && !sent.has(keyOf(row.id));
+  const { mounted, shown } = usePresence(visible, EXIT_MS);
+  if (!mounted) {
+    return null;
+  }
+  return (
+    <li className="job-item" data-leaving={shown ? undefined : ""} inert={!visible}>
+      <div className="job-item-inner">
+        <Job agent={agent} row={row} refresh={refresh} />
+      </div>
+    </li>
   );
 }
 

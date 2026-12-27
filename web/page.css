@@ -122,6 +122,21 @@ main[data-inside] > .agent {
   display: none;
 }
 
+.agent:not([data-beside]) > .beside-slot {
+  display: none;
+}
+
+.agent[data-beside] > .beside-slot {
+  display: flex;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.beside-slot > :is(.changes, .desktop, .portal) {
+  flex: 1;
+  min-inline-size: 0;
+}
+
 .bar,
 .list,
 .facts,
@@ -189,6 +204,14 @@ button {
   position: relative;
 }
 
+.move {
+  transition: color var(--semantic-transition-feedback);
+}
+
+.move-text {
+  display: inline-block;
+}
+
 .move[data-state="needsYou"] {
   color: var(--semantic-color-text-warning);
 }
@@ -227,7 +250,16 @@ p.under {
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  transition: var(--press);
+  transition:
+    var(--press),
+    opacity var(--semantic-transition-fade);
+}
+
+@starting-style {
+  .stat {
+    opacity: 0;
+    scale: 0.92;
+  }
 }
 
 .stat::after {
@@ -916,6 +948,16 @@ p.under {
   border-radius: var(--round-small);
   background: var(--semantic-color-background-fill-ghost-negative-active);
   overflow-wrap: anywhere;
+  transition:
+    opacity var(--semantic-transition-fade),
+    translate var(--semantic-transition-movement-popup);
+}
+
+@starting-style {
+  .notice {
+    opacity: 0;
+    translate: 0 -4px;
+  }
 }
 
 .newer {
@@ -932,6 +974,18 @@ p.under {
   color: var(--on-accent);
   font-size: var(--text-dense);
   box-shadow: 0 2px 12px rgb(0 0 0 / 0.25);
+  transition:
+    var(--press),
+    opacity var(--semantic-transition-fade),
+    translate var(--semantic-transition-movement-popup);
+}
+
+@starting-style {
+  .newer {
+    opacity: 0;
+    translate: 0 -10px;
+    scale: 0.96;
+  }
 }
 
 .newer b {
@@ -984,10 +1038,35 @@ p.under {
   border-radius: var(--round-card);
   background: var(--fill);
   overflow-wrap: anywhere;
+  transition: opacity var(--semantic-transition-fade);
 }
 
 .said[data-leaving] {
   opacity: var(--semantic-number-opacity-message-pending);
+}
+
+.reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--semantic-transition-movement-indicator),
+    opacity var(--semantic-transition-fade),
+    margin-block-start var(--semantic-transition-movement-indicator);
+}
+
+.rows > .reveal:not([data-open]) {
+  margin-block-start: -14px;
+}
+
+.reveal[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.reveal-inner {
+  min-block-size: 0;
+  overflow: hidden;
 }
 
 .agent-link {
@@ -1964,10 +2043,62 @@ a.sub:active {
   min-block-size: 36px;
 }
 
-.approval.held {
+.approval.held,
+.approval.held-leaving {
+  position: relative;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
+  overflow: hidden;
+}
+
+.card-morph {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  border-radius: var(--round-card);
+}
+
+.card-morph > :is(.approval, .questions) {
+  flex: 1;
+}
+
+.card-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.card-collapse-inner {
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.countdown {
+  position: absolute;
+  inset: auto 0 0;
+  block-size: 2px;
+  background: var(--accent);
+  opacity: 0.45;
+  transform-origin: left;
+  pointer-events: none;
+  animation: countdown-drain linear forwards;
+}
+
+@keyframes countdown-drain {
+  from {
+    transform: scaleX(var(--countdown-from, 1));
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .countdown {
+    animation: none;
+    transform: scaleX(var(--countdown-from, 1));
+  }
 }
 
 .approval .left {
@@ -1994,6 +2125,7 @@ a.sub:active {
   border-radius: var(--round-small);
   background: var(--fill);
   white-space: pre-wrap;
+  transition: max-block-size var(--semantic-transition-movement-disclosure);
 }
 
 .letter[data-cut] {
@@ -2089,6 +2221,10 @@ a.sub:active {
   border-radius: var(--round-card);
   background: var(--fill);
   text-align: start;
+  transition:
+    var(--press),
+    border-color var(--semantic-transition-feedback),
+    color var(--semantic-transition-feedback);
 }
 
 .option:active {
@@ -2124,6 +2260,16 @@ a.sub:active {
 .own-words {
   display: flex;
   gap: 8px;
+  transition:
+    opacity var(--semantic-transition-fade),
+    translate var(--semantic-transition-movement-popup);
+}
+
+@starting-style {
+  .own-words {
+    opacity: 0;
+    translate: 0 -4px;
+  }
 }
 
 .own-words input {
@@ -2183,6 +2329,13 @@ a.sub:active {
   z-index: 3;
   flex: none;
   border-block-end: var(--line);
+  transition: opacity var(--semantic-transition-fade);
+}
+
+@starting-style {
+  .topics {
+    opacity: 0;
+  }
 }
 
 .topics-line {
@@ -2212,6 +2365,7 @@ a.sub:active {
   block-size: 16px;
   color: var(--quiet);
   rotate: 90deg;
+  transition: rotate var(--semantic-transition-movement-indicator);
 }
 
 .topics-line[aria-expanded="true"] svg {
@@ -2229,6 +2383,18 @@ a.sub:active {
   border-block: var(--line);
   background: var(--semantic-color-background-canvas);
   box-shadow: var(--semantic-shadow-popup);
+  opacity: 0;
+  translate: 0 -6px;
+  pointer-events: none;
+  transition:
+    opacity var(--semantic-transition-fade),
+    translate var(--semantic-transition-movement-popup);
+}
+
+.topics-list[data-open] {
+  opacity: 1;
+  translate: 0 0;
+  pointer-events: auto;
 }
 
 @media (width >= 860px) {
@@ -2468,6 +2634,7 @@ a.sub:active {
   flex: none;
   inline-size: 16px;
   block-size: 16px;
+  transition: rotate var(--semantic-transition-movement-indicator);
 }
 
 .fold[open] > summary > svg {
@@ -2526,8 +2693,11 @@ a.sub:active {
 }
 
 .tail {
-  margin-block-start: -8px;
   color: var(--quiet);
+}
+
+.tail-wrap[data-open] {
+  margin-block-start: -8px;
 }
 
 .dock {
@@ -2555,7 +2725,21 @@ a.sub:active {
   border-radius: var(--round-full);
   background: var(--semantic-color-background-canvas);
   box-shadow: var(--semantic-shadow-sticky);
-  transition: var(--press);
+  opacity: 0;
+  translate: 0 8px;
+  scale: 0.92;
+  pointer-events: none;
+  transition:
+    var(--press),
+    opacity var(--semantic-transition-fade),
+    translate var(--semantic-transition-movement-popup);
+}
+
+.to-end[data-visible] {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  pointer-events: auto;
 }
 
 .to-end:active {
@@ -2572,6 +2756,32 @@ a.sub:active {
   flex-direction: column;
   gap: 8px;
   list-style: none;
+}
+
+.standing:empty {
+  display: none;
+}
+
+.job-item {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--semantic-transition-movement-indicator),
+    opacity var(--semantic-transition-fade),
+    margin-block-end var(--semantic-transition-movement-indicator);
+}
+
+.job-item[data-leaving] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-block-end: -8px;
+  pointer-events: none;
+}
+
+.job-item-inner {
+  min-block-size: 0;
+  overflow: hidden;
 }
 
 .job {
@@ -2615,6 +2825,7 @@ a.sub:active {
   inline-size: 16px;
   block-size: 16px;
   color: var(--quiet);
+  transition: rotate var(--semantic-transition-movement-indicator);
 }
 
 .job[open] > summary svg,
@@ -2695,6 +2906,16 @@ a.sub:active {
 
 .watches > * {
   border-radius: var(--round-full);
+  transition:
+    opacity var(--semantic-transition-fade),
+    scale var(--semantic-transition-movement-popup);
+}
+
+@starting-style {
+  .watches > * {
+    opacity: 0;
+    scale: 0.94;
+  }
 }
 
 .awaited {
@@ -2710,6 +2931,16 @@ a.sub:active {
   display: flex;
   align-items: baseline;
   gap: 6px;
+  transition:
+    opacity var(--semantic-transition-fade),
+    translate var(--semantic-transition-movement-popup);
+}
+
+@starting-style {
+  .awaited li {
+    opacity: 0;
+    translate: 0 4px;
+  }
 }
 
 .awaited .sign {
@@ -2737,6 +2968,30 @@ a.sub:active {
   block-size: 16px;
 }
 
+.next-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--semantic-transition-movement-indicator),
+    opacity var(--semantic-transition-fade),
+    visibility var(--semantic-transition-movement-indicator-duration) allow-discrete;
+}
+
+.next-wrap[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.next-inner {
+  min-block-size: 0;
+  overflow: hidden;
+}
+
 .next {
   inline-size: 100%;
   max-inline-size: 760px;
@@ -2752,7 +3007,7 @@ a.sub:active {
   align-items: center;
   gap: 8px;
   overflow-x: auto;
-  padding: 0 12px 8px;
+  padding: 2px 12px 8px;
   scrollbar-width: none;
   mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
@@ -2774,7 +3029,9 @@ a.sub:active {
   background: var(--fill);
   font-size: var(--text-dense);
   white-space: nowrap;
-  transition: var(--press);
+  transition:
+    var(--press),
+    color var(--semantic-transition-feedback);
 }
 
 .step[data-sure] {
@@ -2819,8 +3076,11 @@ a.sub:active {
   padding-inline-end: 8px;
 }
 
-.dock:has(.field:not([data-empty])) .next {
-  display: none;
+.dock:has(.field:not([data-empty])) .next-wrap {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .step.onward svg {
@@ -3129,10 +3389,43 @@ dialog {
   border-radius: var(--round-small);
   background: var(--semantic-color-background-canvas);
   color: inherit;
+  opacity: 0;
+  scale: 0.96;
+  transition:
+    opacity var(--semantic-transition-fade),
+    scale var(--semantic-transition-movement-popup),
+    translate var(--semantic-transition-movement-navigation),
+    overlay var(--semantic-transition-fade-duration) allow-discrete,
+    display var(--semantic-transition-fade-duration) allow-discrete;
+}
+
+dialog[open] {
+  opacity: 1;
+  scale: 1;
 }
 
 dialog::backdrop {
   background: rgb(0 0 0 / 0.35);
+  opacity: 0;
+  transition:
+    opacity var(--semantic-transition-fade),
+    overlay var(--semantic-transition-fade-duration) allow-discrete,
+    display var(--semantic-transition-fade-duration) allow-discrete;
+}
+
+dialog[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog[open] {
+    opacity: 0;
+    scale: 0.96;
+  }
+
+  dialog[open]::backdrop {
+    opacity: 0;
+  }
 }
 
 dialog form {
@@ -3217,6 +3510,20 @@ dialog.later {
     border: 0;
     border-radius: var(--round-card) var(--round-card) 0 0;
     padding-block-end: env(safe-area-inset-bottom);
+    scale: 1;
+    translate: 0 100%;
+  }
+
+  dialog.later[open] {
+    translate: 0 0;
+  }
+
+  @starting-style {
+    dialog.later[open] {
+      opacity: 1;
+      scale: 1;
+      translate: 0 100%;
+    }
   }
 
   .later .choices-until > button {
@@ -3236,7 +3543,7 @@ dialog.later {
 }
 
 @media (hover: none) {
-  .said:not([data-acts]) > .acts {
+  .said:not([data-acts]):not([data-leaving]) > .acts {
     display: none;
   }
 }
@@ -3295,6 +3602,30 @@ dialog.later {
   background: var(--semantic-color-background-canvas);
   color: inherit;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.14);
+  opacity: 0;
+  translate: 0 -6px;
+  scale: 0.97;
+  transform-origin: top right;
+  transition:
+    opacity var(--semantic-transition-fade),
+    translate var(--semantic-transition-movement-popup),
+    scale var(--semantic-transition-movement-popup),
+    overlay var(--semantic-transition-fade-duration) allow-discrete,
+    display var(--semantic-transition-fade-duration) allow-discrete;
+}
+
+.menu:popover-open {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+}
+
+@starting-style {
+  .menu:popover-open {
+    opacity: 0;
+    translate: 0 -6px;
+    scale: 0.97;
+  }
 }
 
 .menu button {
@@ -3835,12 +4166,37 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 }
 
 @media (width >= 1200px) {
+  .agent {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0fr);
+    transition: grid-template-columns var(--semantic-transition-movement-navigation);
+  }
+
   .agent[data-beside] {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 
   .agent[data-beside] > .chat {
     display: flex;
+  }
+
+  .agent:not([data-beside]) > .beside-slot {
+    display: flex;
+  }
+
+  .agent > .beside-slot {
+    display: flex;
+    min-block-size: 0;
+    min-inline-size: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--semantic-transition-fade);
+  }
+
+  .agent[data-beside] > .beside-slot {
+    opacity: 1;
+    pointer-events: auto;
+    transition: opacity var(--semantic-transition-fade-content);
   }
 
   .changes,
@@ -3874,6 +4230,9 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   border-radius: var(--round-full);
   color: var(--quiet);
   font-size: var(--text-dense);
+  transition:
+    var(--press),
+    color var(--semantic-transition-feedback);
 }
 
 .tabs button[aria-current] {
@@ -3925,6 +4284,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   min-block-size: 0;
   overflow: hidden;
   padding-block-end: env(safe-area-inset-bottom);
+  transition: opacity var(--semantic-transition-fade-content);
 }
 
 .desktop .screen[data-dim] {
@@ -3946,6 +4306,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   inset-block-start: 50%;
   inset-inline: 16px;
   text-align: center;
+  transition: opacity var(--semantic-transition-fade);
+}
+
+@starting-style {
+  .desktop .note {
+    opacity: 0;
+  }
 }
 
 .portal h1 {
@@ -4416,35 +4783,67 @@ img.logo {
   pointer-events: none;
 }
 
-.toast {
+.toast,
+.toast-ghost {
+  position: relative;
   display: flex;
   align-items: center;
   max-inline-size: 100%;
   min-block-size: 40px;
   padding-inline: 16px 4px;
+  overflow: hidden;
   border-radius: var(--round-full);
   background: var(--semantic-color-background-fill-secondary);
   box-shadow: var(--semantic-shadow-popup);
   font-size: var(--text-dense);
-  pointer-events: auto;
-  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.toast .gist {
+.toast {
+  pointer-events: auto;
+  touch-action: none;
+  transition:
+    translate var(--semantic-transition-movement-indicator),
+    opacity var(--semantic-transition-fade),
+    scale var(--semantic-transition-movement-popup);
+}
+
+.toast[data-dragging] {
+  transition: none;
+}
+
+@starting-style {
+  .toast {
+    opacity: 0;
+    translate: 0 10px;
+    scale: 0.96;
+  }
+}
+
+.toast-ghost {
+  position: fixed;
+  z-index: 6;
+  margin: 0;
+  pointer-events: none;
+}
+
+.toast .gist,
+.toast-ghost .gist {
   flex: 1;
   min-inline-size: 0;
 }
 
-.toast .notice {
+.toast .notice,
+.toast-ghost .notice {
   flex: 1;
   margin: 0;
   padding: 8px 0;
   background: none;
 }
 
-.toast button {
+.toast button,
+.toast-ghost button {
   position: relative;
   flex: none;
   min-block-size: 40px;
@@ -4453,14 +4852,16 @@ img.logo {
   font-weight: 600;
 }
 
-.toast button[aria-label] {
+.toast button[aria-label],
+.toast-ghost button[aria-label] {
   display: grid;
   place-items: center;
   padding-inline: 8px 12px;
   color: var(--quiet);
 }
 
-.toast svg {
+.toast svg,
+.toast-ghost svg {
   inline-size: 16px;
   block-size: 16px;
 }
@@ -4470,6 +4871,12 @@ img.logo {
     inset-block: calc(env(safe-area-inset-top) + 60px) auto;
     inset-inline: 16px;
     align-items: center;
+  }
+
+  @starting-style {
+    main[data-inside] ~ .toasts .toast {
+      translate: 0 -10px;
+    }
   }
 }
 
@@ -4567,5 +4974,163 @@ img.logo {
 
   .usage .choices button {
     min-block-size: 40px;
+  }
+}
+
+.card-morph:not([data-swapped]) > :is(.approval:not(.held), .questions) {
+  animation: needs-you-settle 500ms var(--semantic-transition-fade-timing-function);
+}
+
+@keyframes needs-you-settle {
+  0% {
+    border-color: var(--semantic-color-text-warning);
+    box-shadow: 0 0 0 3px var(--semantic-color-background-fill-ghost-warning-active);
+  }
+  100% {
+    border-color: var(--semantic-color-border-secondary);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .move-text {
+    animation: move-settle var(--semantic-transition-movement-indicator-duration)
+      var(--semantic-transition-movement-indicator-timing-function) backwards;
+  }
+
+  .said[data-leaving] {
+    animation: said-enter var(--semantic-transition-movement-indicator-duration)
+      var(--semantic-transition-movement-indicator-timing-function) backwards;
+  }
+
+  .spoken > .acts[data-arrived] {
+    animation: acts-arrive var(--semantic-transition-fade-content-duration)
+      var(--semantic-transition-fade-content-timing-function) backwards;
+  }
+
+  .card-morph:not([data-swapped]) > :is(.approval:not(.held), .questions) {
+    animation:
+      card-enter 250ms var(--semantic-transition-movement-navigation-timing-function) backwards,
+      needs-you-settle 500ms var(--semantic-transition-fade-timing-function);
+  }
+
+  .card-morph[data-swapped] > :is(.approval, .questions) > :not(.countdown) {
+    animation: card-swap var(--semantic-transition-fade-duration)
+      var(--semantic-transition-fade-timing-function) backwards;
+  }
+
+  .card-collapse[data-leaving] {
+    animation: collapse-away var(--semantic-transition-movement-indicator-duration)
+      var(--semantic-transition-movement-indicator-timing-function) forwards;
+  }
+
+  .rows > .card-collapse[data-leaving] {
+    animation: collapse-away-row var(--semantic-transition-movement-indicator-duration)
+      var(--semantic-transition-movement-indicator-timing-function) forwards;
+  }
+
+  .fold > .inside {
+    animation: fold-reveal var(--semantic-transition-fade-duration)
+      var(--semantic-transition-fade-timing-function) backwards;
+  }
+
+  .step[data-sure] svg,
+  .field > :is(.send, .stop)[data-swap] {
+    animation: action-swap var(--semantic-transition-movement-popup-duration)
+      var(--semantic-transition-movement-popup-timing-function) backwards;
+  }
+
+  @supports (interpolate-size: allow-keywords) {
+    :is(.fold, .job, .job .script, .file) {
+      interpolate-size: allow-keywords;
+    }
+
+    :is(.fold, .job, .job .script, .file)::details-content {
+      block-size: 0;
+      overflow-y: clip;
+      opacity: 0;
+      transition:
+        block-size var(--semantic-transition-movement-disclosure),
+        opacity var(--semantic-transition-fade),
+        content-visibility var(--semantic-transition-movement-disclosure-duration) allow-discrete;
+    }
+
+    :is(.fold, .job, .job .script, .file)[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
+  }
+}
+
+@keyframes move-settle {
+  from {
+    opacity: 0.45;
+    translate: 0 2px;
+  }
+}
+
+@keyframes said-enter {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+@keyframes acts-arrive {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+@keyframes card-enter {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+@keyframes card-swap {
+  from {
+    opacity: 0.25;
+    translate: 0 3px;
+  }
+}
+
+@keyframes collapse-away {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@keyframes collapse-away-row {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    margin-block-start: 0;
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    margin-block-start: -14px;
+  }
+}
+
+@keyframes fold-reveal {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+
+@keyframes action-swap {
+  from {
+    opacity: 0;
+    scale: 0.85;
   }
 }

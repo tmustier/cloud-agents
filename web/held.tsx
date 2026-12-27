@@ -4,10 +4,12 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import type { CSSProperties, RefObject } from "react";
 import { problemOf, useNow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { CloseIcon } from "./icons.tsx";
@@ -15,7 +17,7 @@ import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
 
 /** A press that has not been sent yet. */
-type Press = { said: string; about?: string | undefined; until: number };
+type Press = { said: string; about?: string | undefined; ms: number; until: number };
 type ToPress = { said: string; about?: string; ms: number; send: () => Promise<void> };
 type Timed = Press & { send: () => Promise<void>; timer: ReturnType<typeof setTimeout> };
 
@@ -35,6 +37,157 @@ export const ARCHIVE = "archive ";
 export const LATER = "later ";
 
 const isAboutList = (key: string) => key.startsWith(ARCHIVE) || key.startsWith(LATER);
+
+const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+export const prefersReducedMotion = (): boolean => REDUCED_MOTION.matches;
+
+/** Keeps an element mounted for `ms` after `open` turns false so exit CSS transitions can run. */
+export function usePresence(open: boolean, ms: number) {
+  const [mounted, setMounted] = useState(open);
+  const [shown, setShown] = useState(open);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setMounted(true);
+      if (prefersReducedMotion()) {
+        setShown(true);
+      }
+    } else {
+      setShown(false);
+      if (prefersReducedMotion() || ms <= 0) {
+        setMounted(false);
+      }
+    }
+  }
+  useEffect(() => {
+    if (open) {
+      if (shown) {
+        return undefined;
+      }
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setShown(true));
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    if (!mounted) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setMounted(false), ms);
+    return () => clearTimeout(timer);
+  }, [open, shown, mounted, ms]);
+  return { mounted, shown };
+}
+
+/** Retains the last defined `value` while `keep` stays true so an exiting view keeps its content. */
+export function useRetained<T>(value: T | undefined, keep: boolean): T | undefined {
+  const [kept, setKept] = useState(value);
+  if (value !== undefined && value !== kept) {
+    setKept(value);
+  } else if (!keep && kept !== undefined) {
+    setKept(undefined);
+  }
+  return value ?? (keep ? kept : undefined);
+}
+
+/** Glides an element's block size via WAAPI whenever `state` flips between layouts of different height. */
+export function useHeightMorph(ref: RefObject<HTMLElement | null>, state: unknown): void {
+  const last = useRef<{ state: unknown; height: number }>({ state, height: 0 });
+  const active = useRef<Animation | undefined>(undefined);
+  useEffect(() => () => active.current?.cancel(), []);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element === null) {
+      active.current?.cancel();
+      active.current = undefined;
+      last.current = { state, height: 0 };
+      return;
+    }
+    const prev = last.current;
+    if (prev.state === state) {
+      if (active.current === undefined) {
+        last.current = { state, height: element.getBoundingClientRect().height };
+      }
+      return;
+    }
+    let fromHeight = prev.height;
+    if (active.current !== undefined) {
+      fromHeight = element.getBoundingClientRect().height;
+      active.current.cancel();
+      active.current = undefined;
+    }
+    const nextHeight = element.getBoundingClientRect().height;
+    last.current = { state, height: nextHeight };
+    if (fromHeight <= 0 || Math.abs(fromHeight - nextHeight) <= 2 || prefersReducedMotion()) {
+      return;
+    }
+    const animation = element.animate(
+      [
+        { blockSize: `${fromHeight}px`, overflow: "hidden" },
+        { blockSize: `${nextHeight}px`, overflow: "hidden" },
+      ],
+      { duration: 240, easing: "cubic-bezier(0.65, 0, 0.35, 1)" },
+    );
+    active.current = animation;
+    const clear = () => {
+      if (active.current === animation) {
+        active.current = undefined;
+      }
+    };
+    animation.addEventListener("finish", clear, { once: true });
+    animation.addEventListener("cancel", clear, { once: true });
+  });
+}
+
+function spawnToastGhost(element: HTMLElement | null, dx = 0, dy = 8): void {
+  if (element === null || prefersReducedMotion()) {
+    return;
+  }
+  const rect = element.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) {
+    return;
+  }
+  const clone = document.createElement("div");
+  clone.className = "toast-ghost";
+  clone.setAttribute("aria-hidden", "true");
+  clone.inert = true;
+  clone.append(...[...element.childNodes].map((child) => child.cloneNode(true)));
+  clone.style.left = `${rect.left}px`;
+  clone.style.top = `${rect.top}px`;
+  clone.style.width = `${rect.width}px`;
+  clone.style.height = `${rect.height}px`;
+  clone.style.translate = "0 0";
+  document.body.append(clone);
+  const animation = clone.animate(
+    [
+      { opacity: 1, translate: "0 0", scale: "1" },
+      { opacity: 0, translate: `${dx}px ${dy}px`, scale: "0.96" },
+    ],
+    { duration: 160, easing: "cubic-bezier(0.33, 1, 0.68, 1)", fill: "forwards" },
+  );
+  const cleanup = () => clone.remove();
+  animation.addEventListener("finish", cleanup, { once: true });
+  animation.addEventListener("cancel", cleanup, { once: true });
+}
+
+export function CountdownBar({ ms, until }: { ms: number; until: number }) {
+  const [initial] = useState(() => {
+    const left = Math.max(0, until - Date.now());
+    return {
+      left,
+      from: ms > 0 ? Math.min(1, left / ms) : 0,
+    };
+  });
+  if (initial.left <= 0 || initial.from <= 0) {
+    return null;
+  }
+  const style: CSSProperties & { "--countdown-from": string } = {
+    animationDuration: `${initial.left}ms`,
+    "--countdown-from": String(initial.from),
+  };
+  return <span className="countdown" style={style} aria-hidden="true" />;
+}
 
 const HeldContext = createContext<Held | undefined>(undefined);
 
@@ -81,7 +234,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     (key, { said, about, ms, send: work }) => {
       undo(key);
       const timer = setTimeout(() => void send(key), ms);
-      timed.current.set(key, { said, about, until: Date.now() + ms, send: work, timer });
+      timed.current.set(key, { said, about, ms, until: Date.now() + ms, send: work, timer });
       setPresses(new Map(timed.current));
     },
     [undo, send],
@@ -108,8 +261,8 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       ? []
       : [{ name: "undo", label: `Undo: ${newest[1].said}`, run: () => undo(newest[0]) }],
   );
-  const shown = [...presses].flatMap(([key, { said, about }]) =>
-    about === undefined ? [] : [{ key, said, about }],
+  const shown = [...presses].flatMap(([key, { said, about, ms, until }]) =>
+    about === undefined ? [] : [{ key, said, about, ms, until }],
   );
   const failed = [...problems].filter(([key]) => isAboutList(key));
   return (
@@ -122,12 +275,18 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
               <Notice problem={problem} />
             </Toast>
           ))}
-          {shown.map(({ key, said, about }) => (
-            <Toast key={key} onGone={() => void send(key)}>
+          {shown.map(({ key, said, about, ms, until }) => (
+            <Toast key={key} ms={ms} until={until} onGone={() => void send(key)}>
               <span className="gist">
                 <b>{said}</b> {about}
               </span>
-              <button type="button" onClick={() => undo(key)}>
+              <button
+                type="button"
+                onClick={(event) => {
+                  spawnToastGhost(event.currentTarget.closest<HTMLElement>(".toast"), 0, 8);
+                  undo(key);
+                }}
+              >
                 Undo
               </button>
             </Toast>
@@ -142,20 +301,36 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
 const PUSH = 40;
 
 /** A line about what was just done, which goes by itself, by its button, or with a push to any side. */
-function Toast({ onGone, children }: { onGone: () => void; children: React.ReactNode }) {
+function Toast({
+  ms,
+  until,
+  onGone,
+  children,
+}: {
+  ms?: number;
+  until?: number;
+  onGone: () => void;
+  children: React.ReactNode;
+}) {
+  const root = useRef<HTMLDivElement>(null);
   const from = useRef<{ x: number; y: number }>(undefined);
   const [by, setBy] = useState({ x: 0, y: 0 });
+  const [isDragging, setDragging] = useState(false);
   const settle = () => {
     from.current = undefined;
+    setDragging(false);
     setBy({ x: 0, y: 0 });
   };
   return (
     <div
+      ref={root}
       className="toast"
       role="status"
-      style={{ translate: `${by.x}px ${by.y}px` }}
+      data-dragging={isDragging ? "" : undefined}
+      style={by.x !== 0 || by.y !== 0 ? { translate: `${by.x}px ${by.y}px` } : undefined}
       onPointerDown={({ clientX: x, clientY: y }) => {
         from.current = { x, y };
+        setDragging(true);
       }}
       onPointerMove={({ clientX, clientY }) => {
         if (from.current !== undefined) {
@@ -164,8 +339,11 @@ function Toast({ onGone, children }: { onGone: () => void; children: React.React
       }}
       onPointerUp={() => {
         const isPushed = Math.hypot(by.x, by.y) > PUSH;
+        const dx = by.x;
+        const dy = by.y;
         settle();
         if (isPushed) {
+          spawnToastGhost(root.current, dx * 1.4, dy * 1.4);
           onGone();
         }
       }}
@@ -173,9 +351,17 @@ function Toast({ onGone, children }: { onGone: () => void; children: React.React
       onPointerLeave={settle}
     >
       {children}
-      <button type="button" aria-label="Dismiss" onClick={onGone}>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        onClick={() => {
+          spawnToastGhost(root.current, 0, 8);
+          onGone();
+        }}
+      >
         <CloseIcon />
       </button>
+      {ms !== undefined && until !== undefined && <CountdownBar ms={ms} until={until} />}
     </div>
   );
 }
@@ -190,7 +376,7 @@ export function useHeld(): Held {
 
 /** What was pressed, until it is sent: with the seconds left to take it back. */
 export function HeldPress({
-  press: { said, until },
+  press: { said, ms, until },
   about,
   onUndo,
 }: {
@@ -207,6 +393,7 @@ export function HeldPress({
       <Button hierarchy="secondary" onClick={onUndo}>
         Undo <span className="left">{Math.max(1, Math.ceil((until - now) / 1000))}</span>
       </Button>
+      <CountdownBar ms={ms} until={until} />
     </section>
   );
 }

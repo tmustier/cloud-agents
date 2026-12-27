@@ -31,6 +31,7 @@ import { lineWords } from "./line-comment.ts";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import type { LineComment } from "./line-comment.ts";
+import { prefersReducedMotion, usePresence, useRetained } from "./held.tsx";
 import { Desktop } from "./desktop.tsx";
 import {
   back,
@@ -83,6 +84,15 @@ const BESIDE = "beside";
 // agent-default (not a user rule): 2026-12-27 — a new answer, or questions, longer than the screen open at their start, with this much of what is above it.
 const ABOVE_ANSWER = 44;
 
+const PANEL_EXIT_MS = 300;
+const WORKING_EXIT_MS = 180;
+const TO_END_EXIT_MS = 160;
+
+type ActivePanel =
+  | { kind: "changes" }
+  | { kind: "desktop" }
+  | { kind: "portal"; port: number; title: string | undefined };
+
 export function Chat({
   id,
   agents,
@@ -92,6 +102,7 @@ export function Chat({
   showDesktop,
   portal,
   refresh,
+  onLiveBusy,
 }: {
   id: string;
   agents: ReadonlyArray<AgentRow>;
@@ -101,6 +112,7 @@ export function Chat({
   showDesktop: boolean;
   portal: number | undefined;
   refresh: () => Promise<void>;
+  onLiveBusy?: ((busy: boolean | undefined) => void) | undefined;
 }) {
   const agent = agents.find((one) => one.id === id);
   const { live, known, problem, earlier, fresh, isFromBefore } = useTimeline(id);
@@ -110,6 +122,10 @@ export function Chat({
     live === undefined || (isFromBefore && agent !== undefined)
       ? agent?.status === "running"
       : live.busy;
+  const reportedBusy = live !== undefined && fresh ? live.busy : undefined;
+  useEffect(() => {
+    onLiveBusy?.(reportedBusy);
+  }, [reportedBusy, onLiveBusy]);
   const workspace = useWorkspace();
   const access = agent?.access ?? "owner";
   const isMine = access === "owner";
@@ -187,7 +203,83 @@ export function Chat({
       element.scrollTop = element.scrollHeight;
     }
   }, []);
-  useLayoutEffect(toEnd, [toEnd, rows, onTheirWay.length]);
+  const wasOpen = useRef(isOpen);
+  const answerAnchor = useRef<{ key: string; relTop: number } | undefined>(undefined);
+  const skipNextToEnd = useRef(false);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    const prevOpen = wasOpen.current;
+    wasOpen.current = isOpen;
+    if (element === null) {
+      return;
+    }
+    const lastRow = rows.findLast((row) => row.kind !== "made");
+    if (isOpen) {
+      if (lastRow?.kind === "answer") {
+        const node = element.querySelector<HTMLElement>(`#m${CSS.escape(lastRow.key)}`);
+        if (node !== null) {
+          const relTop =
+            node.getBoundingClientRect().top -
+            element.getBoundingClientRect().top +
+            element.scrollTop;
+          answerAnchor.current = { key: lastRow.key, relTop };
+        }
+      } else {
+        answerAnchor.current = undefined;
+      }
+      return;
+    }
+    if (!prevOpen) {
+      return;
+    }
+    const anchor = answerAnchor.current;
+    answerAnchor.current = undefined;
+    if (anchor === undefined) {
+      return;
+    }
+    const node = element.querySelector<HTMLElement>(`#m${CSS.escape(anchor.key)}`);
+    if (node === null) {
+      return;
+    }
+    const nextRelTop =
+      node.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
+    const delta = nextRelTop - anchor.relTop;
+    if (Math.abs(delta) <= 2) {
+      return;
+    }
+    const beforeScroll = element.scrollTop;
+    const targetScroll = Math.max(0, beforeScroll + delta);
+    element.scrollTop = targetScroll;
+    const absorbed = element.scrollTop - beforeScroll;
+    const remaining = delta - absorbed;
+    if (Math.abs(remaining) > 2 && !prefersReducedMotion()) {
+      const clamped = Math.max(-140, Math.min(140, -remaining));
+      const nodes: Array<Element> = [];
+      let cursor: Element | null = node;
+      while (cursor !== null) {
+        nodes.push(cursor);
+        cursor = cursor.nextElementSibling;
+      }
+      for (const item of nodes) {
+        item.animate([{ translate: `0 ${clamped}px` }, { translate: "0 0" }], {
+          duration: 260,
+          easing: "cubic-bezier(0.25, 1, 0.5, 1)",
+        });
+      }
+    }
+    const viewBottom = element.getBoundingClientRect().bottom;
+    if (node.getBoundingClientRect().bottom > viewBottom + AT_END) {
+      atEnd.current = false;
+      skipNextToEnd.current = true;
+    }
+  }, [isOpen, rows]);
+  useLayoutEffect(() => {
+    if (skipNextToEnd.current) {
+      skipNextToEnd.current = false;
+      return;
+    }
+    toEnd();
+  }, [toEnd, rows, onTheirWay.length]);
   // The list, which knows what is unread, may be read after the chat.
   const [wasUnread, setWasUnread] = useState(agent && agent.unread === true);
   if (wasUnread === undefined && agent !== undefined) {
@@ -452,8 +544,15 @@ export function Chat({
   const isLanded = landedOf(landingsOf(family))?.over === true;
   const post = ({ text, files, key }: Sent, steer: boolean, sendsDraft: boolean) => {
     atEnd.current = true;
+    onLiveBusy?.(true);
     return send(key, text, async () => {
-      await api.send(id, { text, files, steer, id: key, sendsDraft });
+      try {
+        await api.send(id, { text, files, steer, id: key, sendsDraft });
+      } catch (error) {
+        onLiveBusy?.(reportedBusy);
+        throw error;
+      }
+      void refresh();
     });
   };
   const figures = {
@@ -524,8 +623,32 @@ export function Chat({
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
   const isRetrying = busy && (live?.retry !== undefined || lastKind === "error");
+  const showsWorking = busy && !isRetrying && lastKind !== "steps";
+  const workingPresence = usePresence(showsWorking, WORKING_EXIT_MS);
+  const workingLabel = useRetained(
+    showsWorking ? (live?.compacting === true ? "Making room in memory…" : "Working…") : undefined,
+    workingPresence.mounted,
+  );
+  const toEndPresence = usePresence(away, TO_END_EXIT_MS);
+  const hasAgent = agent !== undefined;
+  const portalTitle =
+    portal === undefined ? undefined : agent?.portals?.find(({ port }) => port === portal)?.title;
+  const activePanel: ActivePanel | undefined = useMemo(
+    () =>
+      seesChanges
+        ? { kind: "changes" }
+        : showDesktop
+          ? { kind: "desktop" }
+          : portal !== undefined && hasAgent
+            ? { kind: "portal", port: portal, title: portalTitle }
+            : undefined,
+    [seesChanges, showDesktop, portal, hasAgent, portalTitle],
+  );
+  const seesPanel = activePanel !== undefined;
+  const panelPresence = usePresence(seesPanel && isRoomy, PANEL_EXIT_MS);
+  const renderedPanel = useRetained(activePanel, seesPanel || (isRoomy && panelPresence.mounted));
   return (
-    <div className="agent" data-beside={seesChanges || hasPanel ? "" : undefined}>
+    <div className="agent" data-beside={seesPanel ? "" : undefined}>
       <section className="chat" aria-label={agent?.name ?? "Agent"}>
         <header className="bar">
           <button
@@ -549,12 +672,20 @@ export function Chat({
                 aria-label={`About this agent: ${[move && moveLine(move), facts].filter(Boolean).join(", ")}`}
                 onClick={() => setShowMore(true)}
               >
-                {move === undefined ? "\u00a0" : moveLine(move)}
+                {move === undefined ? (
+                  "\u00a0"
+                ) : (
+                  <span key={move.state} className="move-text">
+                    {moveLine(move)}
+                  </span>
+                )}
               </button>
             )}
             {!narrow && move !== undefined && (
               <p className="under move" data-state={move.state}>
-                {moveLine(move)}
+                <span key={move.state} className="move-text">
+                  {moveLine(move)}
+                </span>
               </p>
             )}
           </div>
@@ -671,11 +802,14 @@ export function Chat({
                 }
               />
             )}
-            {busy && !isRetrying && lastKind !== "steps" && (
-              <p className="quiet">
-                <span className="working" aria-hidden="true" />{" "}
-                {live?.compacting === true ? "Making room in memory…" : "Working…"}
-              </p>
+            {workingPresence.mounted && (
+              <div className="reveal" data-open={workingPresence.shown ? "" : undefined}>
+                <div className="reveal-inner">
+                  <p className="quiet">
+                    <span className="working" aria-hidden="true" /> {workingLabel}
+                  </p>
+                </div>
+              </div>
             )}
             {!busy &&
               lastKind !== "error" &&
@@ -719,14 +853,22 @@ export function Chat({
         </div>
         <Notice problem={problem} />
         <div className="dock">
-          {away && (
+          {toEndPresence.mounted && (
             <button
               type="button"
               className="to-end"
+              data-visible={toEndPresence.shown ? "" : undefined}
+              inert={!away}
               aria-label="Scroll to the end"
               onClick={() => {
                 atEnd.current = true;
-                toEnd();
+                const element = scroller.current;
+                if (element !== null) {
+                  element.scrollTo({
+                    top: element.scrollHeight,
+                    behavior: prefersReducedMotion() ? "auto" : "smooth",
+                  });
+                }
               }}
             >
               <ArrowDownwardIcon />
@@ -876,16 +1018,20 @@ export function Chat({
       </section>
       <PictureViewer />
       <PanelContext value={isRoomy ? { tabs, close: () => showWork(false) } : undefined}>
-        {seesChanges && <Changes id={id} read={changes} onComment={comment} />}
-        {showDesktop && <Desktop key={id} id={id} />}
-        {portal !== undefined && agent !== undefined && (
-          <Portal
-            key={`${id}-${portal}`}
-            id={id}
-            port={portal}
-            title={agent.portals?.find(({ port }) => port === portal)?.title}
-          />
-        )}
+        <div className="beside-slot" inert={!seesPanel && isRoomy}>
+          {renderedPanel?.kind === "changes" && (
+            <Changes id={id} read={changes} onComment={comment} />
+          )}
+          {renderedPanel?.kind === "desktop" && <Desktop key={id} id={id} />}
+          {renderedPanel?.kind === "portal" && (
+            <Portal
+              key={`${id}-${renderedPanel.port}`}
+              id={id}
+              port={renderedPanel.port}
+              title={renderedPanel.title}
+            />
+          )}
+        </div>
       </PanelContext>
     </div>
   );

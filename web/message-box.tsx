@@ -80,6 +80,13 @@ export function MessageBox({
   const [failed, setFailed] = useState<Problem>();
   const tried = useRef<{ said: string; key: string }>(undefined);
   const [hasJustSent, setJustSent] = useState(false);
+  const isStopShown = onStop !== undefined && message.length === 0 && !hasJustSent;
+  const [prevStop, setPrevStop] = useState(isStopShown);
+  const [hasSwappedAction, setSwappedAction] = useState(false);
+  if (prevStop !== isStopShown) {
+    setPrevStop(isStopShown);
+    setSwappedAction(true);
+  }
   useEffect(() => {
     if (!hasJustSent) {
       return undefined;
@@ -265,10 +272,11 @@ export function MessageBox({
           <Composer.Attach multiple />
           <Composer.Prompt aria-label={placeholder} placeholder={placeholder} maxRows={12} />
           {voice.buttons}
-          {onStop !== undefined && message.length === 0 && !hasJustSent ? (
+          {isStopShown ? (
             <Composer.Stop
               key="stop"
               className="stop"
+              data-swap={hasSwappedAction ? "" : undefined}
               disabled={pending}
               onClick={() =>
                 void run(async () => {
@@ -281,6 +289,7 @@ export function MessageBox({
             <Composer.Submit
               key="send"
               className="send"
+              data-swap={hasSwappedAction ? "" : undefined}
               disabled={pending || text === "" || waiting}
             />
           )}

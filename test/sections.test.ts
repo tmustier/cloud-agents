@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { keep, projectsIn, sectionsOf } from "../web/sections.ts";
+import { keep, keepsSection, projectsIn, sectionsOf } from "../web/sections.ts";
 
 const DAY = 24 * 3_600_000;
 const NOW = 100 * DAY;
@@ -93,11 +93,32 @@ describe("the list's sections", () => {
     expect(namesOf(agents)).toEqual({ needsYou: ["parent"] });
   });
 
-  it("leaves the open agent where it was as it is read, unless it asks", () => {
+  it("leaves the open agent where it was as it is read, unless it asks or starts working", () => {
     const unread = agent("a", { unread: true });
-    const kept = keep([unread], "a");
-    expect(namesOf([agent("a")], kept)).toEqual({ new: ["a"] });
-    expect(namesOf([agent("a", { needsYou: "question" })], kept)).toEqual({ needsYou: ["a"] });
+    const keptNew = keep([unread], "a");
+    expect(namesOf([agent("a")], keptNew)).toEqual({ new: ["a"] });
+    expect(namesOf([agent("a", { needsYou: "question" })], keptNew)).toEqual({ needsYou: ["a"] });
+    expect(namesOf([agent("a", { status: "running" })], keptNew)).toEqual({ working: ["a"] });
+
+    const done = agent("b");
+    const keptDone = keep([done], "b");
+    expect(namesOf([agent("b", { status: "running" })], keptDone)).toEqual({ working: ["b"] });
+
+    const asking = agent("c", { needsYou: "question" });
+    const keptAsking = keep([asking], "c");
+    expect(namesOf([agent("c", { status: "running" })], keptAsking)).toEqual({ working: ["c"] });
+
+    const working = agent("d", { status: "running" });
+    const keptWorking = keep([working], "d");
+    expect(namesOf([agent("d")], keptWorking)).toEqual({ working: ["d"] });
+    expect(namesOf([agent("d", { unread: true })], keptWorking)).toEqual({ working: ["d"] });
+    expect(namesOf([agent("d", { needsYou: "question" })], keptWorking)).toEqual({
+      needsYou: ["d"],
+    });
+
+    expect(keepsSection(keptNew, "a", "done")).toBe(true);
+    expect(keepsSection(keptNew, "a", "working")).toBe(false);
+    expect(keepsSection(keptAsking, "c", "working")).toBe(false);
   });
 
   it("names the projects its agents are in, the last one written to first", () => {

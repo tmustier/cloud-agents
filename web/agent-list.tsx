@@ -7,9 +7,20 @@ import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { BarChartIcon } from "@earendil-works/elanor-icons-react/bar-chart";
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { ReactNode, RefObject } from "react";
 import { isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
-import type { ReactNode } from "react";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -24,16 +35,27 @@ import { useArchive } from "./away.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
 import { useDragNew } from "./drag-new.ts";
-import { go, newIn, useAction } from "./hooks.ts";
+import { go, newIn, useAction, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { fetchAhead } from "./kept.ts";
 import { dueWords } from "./later.ts";
 import { askLater } from "./later-dialog.tsx";
+import "./list-motion.css";
+import { FlipScope, InteractionGate } from "./list-motion.ts";
+import type { AgentMeta } from "./list-motion.ts";
 import { Notice } from "./notice.tsx";
 import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
-import { dueOf, inProject, keep, projectsIn, sectionsOf } from "./sections.ts";
+import {
+  dueOf,
+  inProject,
+  keep,
+  keepsSection,
+  projectsIn,
+  SECTIONS,
+  sectionsOf,
+} from "./sections.ts";
 import type { InProject, Kept, SectionName } from "./sections.ts";
 import { startedWords } from "./started.ts";
 import { followSwipes } from "./swipe.ts";
@@ -86,9 +108,65 @@ export function ago(at: number, now = Date.now()): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+// agent-default (not a user rule): 2026-12-27 — maximum time a pointer press defers incoming list polls.
+const POINTER_HOLD_MS = 1500;
+
+type ListData = {
+  readonly agents: ReadonlyArray<AgentRow> | undefined;
+  readonly approvals: Approvals;
+};
+
+const sameListData = (a: ListData, b: ListData) =>
+  a.agents === b.agents && a.approvals === b.approvals;
+
+function useDeferredListData(
+  agents: ReadonlyArray<AgentRow> | undefined,
+  approvals: Approvals,
+  scroller: RefObject<HTMLDivElement | null>,
+  isSwiping: boolean,
+): ListData {
+  const [gate] = useState(() => new InteractionGate<ListData>({ agents, approvals }, sameListData));
+  useLayoutEffect(() => {
+    gate.receive({ agents, approvals });
+  }, [gate, agents, approvals]);
+  useEffect(() => {
+    gate.setSwiping(isSwiping);
+  }, [gate, isSwiping]);
+  useEffect(() => {
+    const element = scroller.current;
+    if (element === null) {
+      return undefined;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const release = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      gate.setPressed(false);
+    };
+    const down = (event: PointerEvent) => {
+      if (event.button !== 0 || !event.isPrimary) {
+        return;
+      }
+      clearTimeout(timer);
+      gate.setPressed(true);
+      timer = setTimeout(release, POINTER_HOLD_MS);
+    };
+    element.addEventListener("pointerdown", down);
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    return () => {
+      clearTimeout(timer);
+      element.removeEventListener("pointerdown", down);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+    };
+  }, [gate, scroller]);
+  return useSyncExternalStore(gate.subscribe, gate.getSnapshot);
+}
+
 export function AgentList({
-  agents,
-  approvals,
+  agents: incomingAgents,
+  approvals: incomingApprovals,
   problem,
   selected,
   refresh,
@@ -99,7 +177,19 @@ export function AgentList({
   selected: string | undefined;
   refresh: () => Promise<void>;
 }) {
-  const sections = useSections(agents, useKept(agents, selected));
+  const reducedMotion = useReducedMotion();
+  const swipes = useRowSwipes(incomingAgents ?? [], refresh);
+  const isSwiping = swipes.context.swiped !== undefined && !swipes.context.swiped.isOpen;
+  const { agents, approvals } = useDeferredListData(
+    incomingAgents,
+    incomingApprovals,
+    swipes.scroller,
+    isSwiping,
+  );
+  const { sections, now } = useSections(agents, useKept(agents, selected));
+  const [folds, toggleFold] = useFolds();
+  const [layoutVersion, setLayoutVersion] = useState(0);
+  const bumpLayout = useCallback(() => setLayoutVersion((version) => version + 1), []);
   const projects = projectsIn(sections);
   const [picked, setPicked] = useState<{ id: string | undefined }>();
   const project = picked && projects.find(({ id }) => id === picked.id);
@@ -123,7 +213,50 @@ export function AgentList({
     const inIt = { nodes: nodes.filter(isShown), resting: resting.filter(isShown) };
     return inIt.nodes.length + inIt.resting.length === 0 ? [] : [{ ...section, ...inIt }];
   });
+  const { meta, sectionCounts } = useMemo(() => {
+    const nextMeta = new Map<string, AgentMeta>();
+    const counts = new Map<SectionName, number>();
+    for (const { name, nodes, resting } of shown) {
+      const folded = folds.has(name);
+      counts.set(name, nodes.length + resting.length);
+      for (const node of [...nodes, ...resting]) {
+        nextMeta.set(node.agent.id, { section: name, mark: signOf(node), folded });
+      }
+    }
+    return { meta: nextMeta, sectionCounts: counts };
+  }, [shown, folds]);
   const asking = sections.find(({ name }) => name === "needsYou")?.nodes.length ?? 0;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const prevAsking = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (agents === undefined) {
+      return;
+    }
+    if (prevAsking.current !== undefined && asking > prevAsking.current) {
+      const heading = headingRef.current;
+      if (heading !== null) {
+        delete heading.dataset["urgentBump"];
+        void heading.offsetWidth;
+        heading.dataset["urgentBump"] = "";
+      }
+    }
+    prevAsking.current = asking;
+  }, [agents, asking]);
+  const knownIds = useRef<ReadonlySet<string> | undefined>(undefined);
+  useEffect(() => {
+    if (agents === undefined) {
+      return;
+    }
+    const previous = knownIds.current;
+    const current = new Set(agents.map((agent) => agent.id));
+    knownIds.current = current;
+    if (previous !== undefined && selected !== undefined && !previous.has(selected)) {
+      const row = swipes.scroller.current?.querySelector<HTMLElement>(
+        `a[data-agent="${CSS.escape(selected)}"]`,
+      );
+      row?.scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+    }
+  }, [agents, selected, reducedMotion, swipes.scroller]);
   const news = (agents ?? [])
     .filter((agent) => agent.unread === true && agent.archivedAt === undefined)
     .toSorted((a, b) => b.updatedAt - a.updatedAt)
@@ -135,14 +268,34 @@ export function AgentList({
       fetchAhead(id);
     }
   }, [news]);
-  const swipes = useRowSwipes(agents ?? [], refresh);
   const start = project === undefined ? "/new" : newIn(project.id);
   const startLabel = project?.id === undefined ? "New agent" : `New agent in ${project.name}`;
   const dragNew = useDragNew(swipes.scroller, () => go(start));
+  const filterKey = project === undefined ? "all" : (project.id ?? "none");
+  const approvalsKey = `${cards.waiting.map(({ agentId, taskId, key }) => `${agentId}/${taskId}/${key}`).join(",")}#${cards.problem?.text ?? ""}`;
+  const scrollToTop = () => {
+    swipes.scroller.current?.scrollTo({
+      top: 0,
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  };
   return (
     <section className="list" aria-label="Agents">
       <header className="bar">
-        <h1>{asking === 0 ? "Agents" : `${asking} need${asking === 1 ? "s" : ""} you`}</h1>
+        <h1
+          ref={headingRef}
+          onAnimationEnd={(event) => {
+            delete event.currentTarget.dataset["urgentBump"];
+          }}
+        >
+          {asking === 0 ? (
+            "Agents"
+          ) : (
+            <button type="button" className="heading-jump" onClick={scrollToTop}>
+              {`${asking} need${asking === 1 ? "s" : ""} you`}
+            </button>
+          )}
+        </h1>
         <div className="buttons">
           <button
             type="button"
@@ -181,28 +334,49 @@ export function AgentList({
         <Notice problem={problem ?? swipes.problem} />
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
-        {!shown.some(({ name }) => name === "needsYou") && (
-          <ApprovalCards approvals={cards} agents={agents ?? []} />
-        )}
-        <SwipedContext value={swipes.context}>
-          {shown.map(({ name, heading, nodes, resting }) => (
-            <Group
-              key={name}
-              id={name}
-              heading={heading}
-              nodes={nodes}
-              resting={resting}
-              selected={selected}
-              refresh={refresh}
-              cards={
-                name === "needsYou" ? (
-                  <ApprovalCards approvals={cards} agents={agents ?? []} />
-                ) : undefined
-              }
-              onCards={onCards}
-            />
-          ))}
-        </SwipedContext>
+        <FlipScope
+          scroller={swipes.scroller}
+          meta={meta}
+          sectionCounts={sectionCounts}
+          approvalsKey={approvalsKey}
+          filterKey={filterKey}
+          selected={selected}
+          reducedMotion={reducedMotion}
+          layoutVersion={layoutVersion}
+        >
+          {!shown.some(({ name }) => name === "needsYou") &&
+            (cards.waiting.length > 0 || cards.problem !== undefined) && (
+              <div data-flip-id="approvals:top" data-flip-section="needsYou">
+                <ApprovalCards approvals={cards} agents={agents ?? []} />
+              </div>
+            )}
+          <SwipedContext value={swipes.context}>
+            {shown.map(({ name, heading, nodes, resting }) => (
+              <Group
+                key={name}
+                id={name}
+                heading={heading}
+                nodes={nodes}
+                resting={resting}
+                selected={selected}
+                now={now}
+                folded={folds.has(name)}
+                onToggle={() => toggleFold(name)}
+                onLayoutChange={bumpLayout}
+                refresh={refresh}
+                cards={
+                  name === "needsYou" &&
+                  (cards.waiting.length > 0 || cards.problem !== undefined) ? (
+                    <div data-flip-id="approvals:needsYou" data-flip-section="needsYou">
+                      <ApprovalCards approvals={cards} agents={agents ?? []} />
+                    </div>
+                  ) : undefined
+                }
+                onCards={onCards}
+              />
+            ))}
+          </SwipedContext>
+        </FlipScope>
       </div>
       <button type="button" className="new only-narrow drags" aria-label={startLabel} {...dragNew}>
         <NewIcon />
@@ -215,6 +389,8 @@ export function AgentList({
 const isOnlyOnCard = (node: AgentNode, onCards: ReadonlySet<string>): boolean =>
   node.children.length === 0 && node.agent.needsYou === "approval" && onCards.has(node.agent.id);
 
+const projectKey = (id: string | undefined) => id ?? "none";
+
 /** The projects agents are in: pressing one shows only its agents, and a + dragged onto it starts one there. */
 function Projects({
   projects,
@@ -225,17 +401,50 @@ function Projects({
   picked: InProject | undefined;
   onPick: (project: { id: string | undefined } | undefined) => void;
 }) {
+  const [hovered, setHovered] = useState(false);
+  const [order, setOrder] = useState<ReadonlyArray<string>>([]);
+  const stabilized = hovered || picked !== undefined;
+  const displayed = useMemo(() => {
+    if (!stabilized || order.length === 0) {
+      return projects;
+    }
+    const byKey = new Map(projects.map((item) => [projectKey(item.id), item]));
+    const kept = order.flatMap((key) => {
+      const found = byKey.get(key);
+      if (found === undefined) {
+        return [];
+      }
+      byKey.delete(key);
+      return [found];
+    });
+    return [...kept, ...byKey.values()];
+  }, [projects, stabilized, order]);
+  const freezeOrder = () => setOrder(displayed.map(({ id }) => projectKey(id)));
   return projects.length < 2 ? null : (
-    <div className="filters" role="group" aria-label="Projects">
-      {projects.map(({ id, name, count }) => {
+    <div
+      className="filters"
+      role="group"
+      aria-label="Projects"
+      onPointerEnter={() => {
+        freezeOrder();
+        setHovered(true);
+      }}
+      onPointerLeave={() => setHovered(false)}
+    >
+      {displayed.map(({ id, name, count }) => {
         const isPicked = picked !== undefined && picked.id === id;
         return (
           <button
-            key={id ?? "none"}
+            key={projectKey(id)}
             type="button"
             data-new={newIn(id)}
             aria-pressed={isPicked}
-            onClick={() => onPick(isPicked ? undefined : { id })}
+            onClick={() => {
+              if (!isPicked) {
+                freezeOrder();
+              }
+              onPick(isPicked ? undefined : { id });
+            }}
           >
             {name} <span className="count">{count}</span>
           </button>
@@ -440,20 +649,32 @@ function Behind({ agent }: { agent: AgentRow }) {
   );
 }
 
-/** Whether a group is folded, as last left on this device. */
-function useFold(id: string): [boolean, (folded: boolean) => void] {
-  const key = `folded/${markOf(id)}`;
-  const [folded, setFolded] = useState(() => {
-    const kept = localStorage.getItem(key);
-    return kept === null ? FOLDED.has(id) : kept === "true";
+/** Which groups are folded, as last left on this device. */
+function useFolds(): [ReadonlySet<SectionName>, (id: SectionName) => void] {
+  const [folded, setFolded] = useState<ReadonlySet<SectionName>>(() => {
+    const initial = new Set<SectionName>();
+    for (const { name } of SECTIONS) {
+      const kept = localStorage.getItem(`folded/${markOf(name)}`);
+      if (kept === null ? FOLDED.has(name) : kept === "true") {
+        initial.add(name);
+      }
+    }
+    return initial;
   });
-  return [
-    folded,
-    (next) => {
-      setFolded(next);
-      localStorage.setItem(key, String(next));
-    },
-  ];
+  const toggle = useCallback((id: SectionName) => {
+    setFolded((previous) => {
+      const next = new Set(previous);
+      const isFolded = !next.has(id);
+      if (isFolded) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      localStorage.setItem(`folded/${markOf(id)}`, String(isFolded));
+      return next;
+    });
+  }, []);
+  return [folded, toggle];
 }
 
 function Group({
@@ -462,6 +683,10 @@ function Group({
   nodes,
   resting,
   selected,
+  now,
+  folded,
+  onToggle,
+  onLayoutChange,
   refresh,
   cards,
   onCards,
@@ -475,14 +700,17 @@ function Group({
   nodes: ReadonlyArray<AgentNode>;
   resting: ReadonlyArray<AgentNode>;
   selected: string | undefined;
+  now: number;
+  folded: boolean;
+  onToggle: () => void;
+  onLayoutChange: () => void;
   refresh: () => Promise<void>;
 }) {
-  const [folded, setFolded] = useFold(id);
   return (
     <div className="group" data-section={id}>
-      <div className="head">
+      <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
         <h2>
-          <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+          <button type="button" aria-expanded={!folded} onClick={onToggle}>
             {folded && id !== "later" && <Marks nodes={nodes} />}
             {heading}
             <span className="count">{nodes.length + resting.length}</span>
@@ -494,14 +722,24 @@ function Group({
       {!folded && cards}
       {!folded && (
         <Rows
+          section={id}
           nodes={nodes.filter((node) => !isOnlyOnCard(node, onCards))}
           selected={selected}
+          now={now}
+          onLayoutChange={onLayoutChange}
           refresh={refresh}
           isAway={id === "later"}
         />
       )}
       {!folded && resting.length > 0 && (
-        <Resting id={id} nodes={resting} selected={selected} refresh={refresh} />
+        <Resting
+          id={id}
+          nodes={resting}
+          selected={selected}
+          now={now}
+          onLayoutChange={onLayoutChange}
+          refresh={refresh}
+        />
       )}
     </div>
   );
@@ -529,11 +767,15 @@ function Resting({
   id,
   nodes,
   selected,
+  now,
+  onLayoutChange,
   refresh,
 }: {
-  id: string;
+  id: SectionName;
   nodes: ReadonlyArray<AgentNode>;
   selected: string | undefined;
+  now: number;
+  onLayoutChange: () => void;
   refresh: () => Promise<void>;
 }) {
   const key = `resting/${markOf(id)}`;
@@ -541,20 +783,30 @@ function Resting({
   const shows = isOpen || nodes.flatMap(familyOf).some((agent) => agent.id === selected);
   return (
     <>
-      <div className="resting">
+      <div className="resting" data-flip-id={`resting:${id}`} data-flip-section={id}>
         <button
           type="button"
           aria-expanded={shows}
           onClick={() => {
             setOpen(!shows);
             localStorage.setItem(key, shows ? "closed" : "open");
+            onLayoutChange();
           }}
         >
           <ChevronIcon />
           {nodes.length} quiet for days
         </button>
       </div>
-      {shows && <Rows nodes={nodes} selected={selected} refresh={refresh} />}
+      {shows && (
+        <Rows
+          section={id}
+          nodes={nodes}
+          selected={selected}
+          now={now}
+          onLayoutChange={onLayoutChange}
+          refresh={refresh}
+        />
+      )}
     </>
   );
 }
@@ -601,7 +853,7 @@ export function Marks({ nodes }: { nodes: ReadonlyArray<AgentNode> }) {
   );
 }
 
-/** The section of the agent on screen, as it was when it was opened. */
+/** The section of the agent on screen, as it was when it was opened, cleared once it moves out of it. */
 function useKept(
   agents: ReadonlyArray<AgentRow> | undefined,
   selected: string | undefined,
@@ -612,6 +864,22 @@ function useKept(
     setKept({ of: selected, at });
     return at;
   }
+  if (
+    agents !== undefined &&
+    selected !== undefined &&
+    kept?.of === selected &&
+    kept.at !== undefined
+  ) {
+    const current = keep(agents, selected);
+    if (
+      current !== undefined &&
+      current.section !== kept.at.section &&
+      !keepsSection(kept.at, selected, current.section)
+    ) {
+      setKept({ of: selected, at: undefined });
+      return undefined;
+    }
+  }
   return kept?.of === selected ? kept?.at : undefined;
 }
 
@@ -621,17 +889,24 @@ function useSections(agents: ReadonlyArray<AgentRow> | undefined, kept: Kept | u
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  return useMemo(() => sectionsOf(agents ?? [], now, kept), [agents, now, kept]);
+  const sections = useMemo(() => sectionsOf(agents ?? [], now, kept), [agents, now, kept]);
+  return { sections, now };
 }
 
 /** The agents `node`'s agent started, behind one line until it is pressed or one of them is open. */
 function Started({
+  section,
   node,
   selected,
+  now,
+  onLayoutChange,
   refresh,
 }: {
+  section: SectionName;
   node: AgentNode;
   selected: string | undefined;
+  now: number;
+  onLayoutChange: () => void;
   refresh: () => Promise<void>;
 }) {
   const key = `started/${markOf(node.agent.id)}`;
@@ -647,6 +922,7 @@ function Started({
         onClick={() => {
           setOpen(!shows);
           localStorage.setItem(key, shows ? "closed" : "open");
+          onLayoutChange();
         }}
       >
         <ChevronIcon />
@@ -659,20 +935,36 @@ function Started({
         {below.some((agent) => agent.retry !== undefined) && <MarkSign mark="retrying" />}
         {startedWords(below)}
       </button>
-      {shows && <Rows nodes={node.children} selected={selected} refresh={refresh} isBelow />}
+      {shows && (
+        <Rows
+          section={section}
+          nodes={node.children}
+          selected={selected}
+          now={now}
+          onLayoutChange={onLayoutChange}
+          refresh={refresh}
+          isBelow
+        />
+      )}
     </>
   );
 }
 
 function Rows({
+  section,
   nodes,
   selected,
+  now,
+  onLayoutChange,
   refresh,
   isBelow = false,
   isAway = false,
 }: {
+  section: SectionName;
   nodes: ReadonlyArray<AgentNode>;
   selected: string | undefined;
+  now: number;
+  onLayoutChange: () => void;
   refresh: () => Promise<void>;
   /** Under the agent that started them, which has said what project they are in. */
   isBelow?: boolean;
@@ -683,7 +975,12 @@ function Rows({
   return (
     <ul>
       {nodes.map((node) => (
-        <li key={node.agent.id}>
+        <li
+          key={node.agent.id}
+          data-flip-id={isBelow ? undefined : `agent:${node.agent.id}`}
+          data-flip-section={isBelow ? undefined : section}
+          data-flip-mark={isBelow ? undefined : signOf(node)}
+        >
           <div
             className="row"
             data-open={swiped?.id === node.agent.id && swiped.isOpen ? "" : undefined}
@@ -703,12 +1000,19 @@ function Rows({
                 }
               }}
             >
-              <Row node={node} isBelow={isBelow} isAway={isAway} />
+              <Row node={node} now={now} isBelow={isBelow} isAway={isAway} />
             </a>
             <Under agent={node.agent} />
           </div>
           {node.children.length > 0 && (
-            <Started node={node} selected={selected} refresh={refresh} />
+            <Started
+              section={section}
+              node={node}
+              selected={selected}
+              now={now}
+              onLayoutChange={onLayoutChange}
+              refresh={refresh}
+            />
           )}
         </li>
       ))}
@@ -716,16 +1020,26 @@ function Rows({
   );
 }
 
-function kindOf(agent: AgentRow, asker: AgentRow | undefined): string | undefined {
+function kindOf(agent: AgentRow, asker: AgentRow | undefined, now: number): string | undefined {
   if (agent.retry !== undefined) {
     return "retry";
   }
-  const isAmiss = moveOf(agent).state === "standing" && isOff(agent.schedules ?? [], Date.now());
+  const isAmiss = moveOf(agent).state === "standing" && isOff(agent.schedules ?? [], now);
   return isAmiss ? "amiss" : (asker ?? agent).needsYou;
 }
 
 /** One agent: what it asks, does, waits for or came to, and the project it is in. */
-function Row({ node, isBelow, isAway }: { node: AgentNode; isBelow: boolean; isAway: boolean }) {
+function Row({
+  node,
+  now,
+  isBelow,
+  isAway,
+}: {
+  node: AgentNode;
+  now: number;
+  isBelow: boolean;
+  isAway: boolean;
+}) {
   const { agent } = node;
   const workspace = useWorkspace();
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
@@ -738,7 +1052,6 @@ function Row({ node, isBelow, isAway }: { node: AgentNode; isBelow: boolean; isA
       : undefined;
   const said =
     asker === undefined ? lineOf(agent) : [`${asker.name}: ${lineOf(asker).join(" · ")}`];
-  const [now] = useState(Date.now);
   const comesBack = !isAway && agent.later !== undefined && isBack(agent, familyOf(node), now);
   const due = isAway ? dueOf(node) : undefined;
   const parts = [
@@ -758,13 +1071,13 @@ function Row({ node, isBelow, isAway }: { node: AgentNode; isBelow: boolean; isA
         {isAway ? (
           <time>{due === undefined ? "when new" : dueWords(due, now)}</time>
         ) : (
-          <State agent={agent} />
+          <State agent={agent} now={now} />
         )}
       </span>
       {parts.length > 0 && (
         <span
           className="line"
-          data-kind={isAway ? undefined : kindOf(agent, asker)}
+          data-kind={isAway ? undefined : kindOf(agent, asker, now)}
           title={parts.map(({ text }) => text).join(" · ")}
         >
           {parts.map(({ name, text }, index) => (
@@ -813,14 +1126,14 @@ export function lineOf(agent: AgentRow): Array<string> {
 const LONG_STEP_MS = 2 * 60_000;
 const isLongAgo = (at: number, now = Date.now()) => now - at >= LONG_STEP_MS;
 
-function State({ agent }: { agent: AgentRow }) {
+function State({ agent, now }: { agent: AgentRow; now: number }) {
   const { status, updatedAt } = agent;
   if (status !== "running") {
     const isStanding = moveOf(agent).state === "standing";
     const runs = isStanding ? (agent.schedules ?? []).map(({ last }) => last?.at ?? 0) : [];
-    return <time>{ago(Math.max(updatedAt, ...runs))}</time>;
+    return <time>{ago(Math.max(updatedAt, ...runs), now)}</time>;
   }
-  return !isLongAgo(updatedAt) ? null : (
-    <time title="How long its current step has taken">{ago(updatedAt)}</time>
+  return !isLongAgo(updatedAt, now) ? null : (
+    <time title="How long its current step has taken">{ago(updatedAt, now)}</time>
   );
 }

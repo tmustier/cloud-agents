@@ -1,0 +1,722 @@
+import { Component } from "react";
+import type { ReactNode, RefObject } from "react";
+import type { Mark } from "../clients/pi-roam/agent-groups.ts";
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { SECTIONS } from "./sections.ts";
+import type { SectionName } from "./sections.ts";
+
+export const SECTION_RANK: Readonly<Record<SectionName, number>> = {
+  needsYou: 0,
+  pinned: 1,
+  working: 2,
+  new: 3,
+  waiting: 4,
+  done: 5,
+  standing: 6,
+  shared: 7,
+  later: 8,
+  archived: 9,
+};
+
+export type ArrivalKind = "needsYou" | "failed" | "new" | "working";
+
+export type AgentMeta = {
+  readonly section: SectionName;
+  readonly mark: Mark;
+  readonly folded: boolean;
+};
+
+export type LiveBusy = {
+  readonly id: string;
+  readonly busy: boolean;
+};
+
+/**
+ * Holds incoming list snapshots while the user has a pointer pressed or a row swipe active,
+ * flushing on release only if an update actually arrived during the gesture.
+ */
+export class InteractionGate<T> {
+  private pressed = false;
+  private swiping = false;
+  private pending = false;
+  private shown: T;
+  private latest: T;
+  private readonly isEqual: (a: T, b: T) => boolean;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(initial: T, isEqual: (a: T, b: T) => boolean) {
+    this.shown = initial;
+    this.latest = initial;
+    this.isEqual = isEqual;
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getSnapshot = (): T => this.shown;
+
+  receive(next: T): void {
+    this.latest = next;
+    if (this.isEqual(this.shown, next)) {
+      this.pending = false;
+      return;
+    }
+    if (this.pressed || this.swiping) {
+      this.pending = true;
+      return;
+    }
+    this.pending = false;
+    this.shown = next;
+    this.notify();
+  }
+
+  setPressed(value: boolean): void {
+    if (this.pressed === value) {
+      return;
+    }
+    this.pressed = value;
+    this.flush();
+  }
+
+  setSwiping(value: boolean): void {
+    if (this.swiping === value) {
+      return;
+    }
+    this.swiping = value;
+    this.flush();
+  }
+
+  private flush(): void {
+    if (!this.pressed && !this.swiping && this.pending) {
+      this.pending = false;
+      this.shown = this.latest;
+      this.notify();
+    }
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+}
+
+export type MeasuredItem = {
+  readonly id: string;
+  readonly relTop: number;
+  readonly viewportTop: number;
+  readonly section: SectionName | undefined;
+};
+
+export type RowMotion =
+  | { readonly kind: "none" }
+  | { readonly kind: "glide"; readonly dy: number; readonly elevated: boolean }
+  | { readonly kind: "enter"; readonly fromY: number };
+
+const MAX_TRAVEL_PX = 600;
+const MAX_GHOSTS = 6;
+const EASE_OUT_QUART = "cubic-bezier(0.25, 1, 0.5, 1)";
+const EASE_OUT_CUBIC = "cubic-bezier(0.33, 1, 0.68, 1)";
+const EASE_OUT_BACK = "cubic-bezier(0.2, 1.37, 0.4, 1)";
+const ARRIVAL_CLEAR_MS = 1150;
+
+/** Applies an open chat's live busy state ahead of the list's next poll without dropping pending approvals. */
+export function applyLiveBusy(
+  agents: ReadonlyArray<AgentRow>,
+  live: LiveBusy | undefined,
+): ReadonlyArray<AgentRow> {
+  if (live === undefined) {
+    return agents;
+  }
+  let changed = false;
+  const next = agents.map((agent) => {
+    if (agent.id !== live.id) {
+      return agent;
+    }
+    if (live.busy) {
+      const canRun =
+        agent.status === "idle" ||
+        agent.status === "running" ||
+        agent.status === "failed" ||
+        agent.status === "stopped";
+      if (!canRun) {
+        return agent;
+      }
+      const clearsAsk =
+        agent.pendingApprovals === 0 &&
+        (agent.needsYou === "question" || agent.needsYou === "failure");
+      if (agent.status === "running" && !clearsAsk) {
+        return agent;
+      }
+      changed = true;
+      return {
+        ...agent,
+        status: "running",
+        ...(clearsAsk && { needsYou: undefined }),
+      };
+    }
+    if (agent.status !== "running") {
+      return agent;
+    }
+    changed = true;
+    return { ...agent, status: "idle" };
+  });
+  return changed ? next : agents;
+}
+
+/** Which semantic arrival wash to show for an agent whose state changed, or undefined for calm/routine moves. */
+export function classifyArrival(
+  prevSection: SectionName | undefined,
+  nextSection: SectionName,
+  prevMark: Mark | undefined,
+  nextMark: Mark,
+  isKeptRelease: boolean,
+): ArrivalKind | undefined {
+  if (isKeptRelease) {
+    return undefined;
+  }
+  if (nextMark === "failed" && prevMark !== "failed") {
+    return "failed";
+  }
+  if (
+    (nextSection === "needsYou" && prevSection !== "needsYou") ||
+    (nextMark === "needsYou" && prevMark !== "needsYou")
+  ) {
+    return "needsYou";
+  }
+  if (
+    (nextSection === "new" && prevSection !== "new") ||
+    (nextMark === "unread" && prevMark !== "unread")
+  ) {
+    return "new";
+  }
+  if (nextSection === "working" && prevSection !== "working") {
+    return "working";
+  }
+  return undefined;
+}
+
+/** Scroll adjustment that keeps visible stable rows anchored when sections change height above the viewport. */
+export function computeScrollCompensation(
+  scrollerTop: number,
+  scrollTop: number,
+  prevItems: ReadonlyMap<string, MeasuredItem>,
+  nextItems: ReadonlyMap<string, MeasuredItem>,
+): number {
+  if (scrollTop <= 4) {
+    return 0;
+  }
+  let anchor: { readonly prev: MeasuredItem; readonly next: MeasuredItem } | undefined;
+  for (const [id, prev] of prevItems) {
+    if (prev.viewportTop < scrollerTop - 8) {
+      continue;
+    }
+    const next = nextItems.get(id);
+    if (next === undefined || prev.section !== next.section) {
+      continue;
+    }
+    if (anchor === undefined || prev.viewportTop < anchor.prev.viewportTop) {
+      anchor = { prev, next };
+    }
+  }
+  return anchor === undefined ? 0 : anchor.next.relTop - anchor.prev.relTop;
+}
+
+/** How a tracked sidebar element should move from its previous position to its new one. */
+export function computeRowMotion(
+  prevRelTop: number | undefined,
+  nextRelTop: number,
+  sectionChanged: boolean,
+  prevSection?: SectionName,
+  nextSection?: SectionName,
+  maxTravel = MAX_TRAVEL_PX,
+): RowMotion {
+  if (prevRelTop === undefined) {
+    const movedUp =
+      prevSection !== undefined &&
+      nextSection !== undefined &&
+      SECTION_RANK[nextSection] < SECTION_RANK[prevSection];
+    const movedDown =
+      prevSection !== undefined &&
+      nextSection !== undefined &&
+      SECTION_RANK[nextSection] > SECTION_RANK[prevSection];
+    return { kind: "enter", fromY: movedUp ? 20 : movedDown ? -20 : -6 };
+  }
+  const dy = prevRelTop - nextRelTop;
+  if (Math.abs(dy) < 1) {
+    return { kind: "none" };
+  }
+  if (Math.abs(dy) > maxTravel) {
+    return { kind: "enter", fromY: dy > 0 ? 20 : -20 };
+  }
+  return { kind: "glide", dy, elevated: sectionChanged };
+}
+
+type GhostSpec = {
+  readonly clone: HTMLElement;
+  readonly relTop: number;
+  readonly relLeft: number;
+  readonly width: number;
+  readonly height: number;
+};
+
+type Snapshot =
+  | { readonly kind: "filter"; readonly width: number }
+  | {
+      readonly kind: "layout";
+      readonly width: number;
+      readonly scrollerTop: number;
+      readonly scrollTop: number;
+      readonly items: ReadonlyMap<string, MeasuredItem>;
+      readonly ghosts: ReadonlyArray<GhostSpec>;
+    };
+
+export type FlipScopeProps = {
+  readonly scroller: RefObject<HTMLDivElement | null>;
+  readonly meta: ReadonlyMap<string, AgentMeta>;
+  readonly sectionCounts: ReadonlyMap<SectionName, number>;
+  readonly approvalsKey: string;
+  readonly filterKey: string;
+  readonly selected: string | undefined;
+  readonly reducedMotion: boolean;
+  readonly layoutVersion: number;
+  readonly children: ReactNode;
+};
+
+function asSection(value: string | undefined): SectionName | undefined {
+  return SECTIONS.find(({ name }) => name === value)?.name;
+}
+
+function isHtmlElement(node: Node): node is HTMLElement {
+  return node.nodeType === Node.ELEMENT_NODE && "inert" in node;
+}
+
+function makeGhost(element: HTMLElement, id: string): HTMLElement | undefined {
+  const cloned = element.cloneNode(true);
+  if (!isHtmlElement(cloned)) {
+    return undefined;
+  }
+  const section = element.dataset["flipSection"];
+  cloned.removeAttribute("id");
+  cloned.removeAttribute("data-flip-id");
+  cloned.removeAttribute("data-moving");
+  cloned.removeAttribute("data-gliding");
+  cloned.removeAttribute("data-arrived");
+  for (const node of cloned.querySelectorAll(
+    "[data-agent], [aria-current], [id], [data-flip-id]",
+  )) {
+    node.removeAttribute("data-agent");
+    node.removeAttribute("aria-current");
+    node.removeAttribute("id");
+    node.removeAttribute("data-flip-id");
+  }
+  let ghost = cloned;
+  if (id.startsWith("head:")) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "group";
+    if (section !== undefined) {
+      wrapper.dataset["section"] = section;
+    }
+    wrapper.append(cloned);
+    ghost = wrapper;
+  }
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.setAttribute("data-flip-ghost", "");
+  ghost.inert = true;
+  return ghost;
+}
+
+function isSwipingRow(element: HTMLElement): boolean {
+  const link = element.querySelector<HTMLElement>("a[data-agent]");
+  return link !== null && link.style.translate !== "";
+}
+
+/**
+ * Captures live sidebar item geometry immediately before each React commit and animates cross-section
+ * glides, displaced siblings, exiting ghosts, scroll anchoring, and semantic arrival washes.
+ */
+export class FlipScope extends Component<FlipScopeProps> {
+  private readonly animations = new Set<Animation>();
+  private readonly spatialAnimations = new Map<Animation, HTMLElement>();
+  private readonly movingAnimations = new WeakMap<HTMLElement, Animation>();
+  private readonly glidingAnimations = new WeakMap<HTMLElement, Animation>();
+  private readonly ghosts = new Set<HTMLElement>();
+  private readonly arrivalTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+
+  override componentWillUnmount(): void {
+    this.clearEffects();
+  }
+
+  private cancelSpatialAnimations(): void {
+    for (const [animation, target] of this.spatialAnimations) {
+      animation.cancel();
+      if (this.movingAnimations.get(target) === animation) {
+        this.movingAnimations.delete(target);
+        delete target.dataset["moving"];
+      }
+      if (this.glidingAnimations.get(target) === animation) {
+        this.glidingAnimations.delete(target);
+        delete target.dataset["gliding"];
+      }
+    }
+    this.spatialAnimations.clear();
+  }
+
+  private clearSpatialAndGhosts(): void {
+    this.cancelSpatialAnimations();
+    for (const ghost of this.ghosts) {
+      ghost.remove();
+    }
+    this.ghosts.clear();
+  }
+
+  private clearEffects(): void {
+    this.clearSpatialAndGhosts();
+    for (const animation of this.animations) {
+      animation.cancel();
+    }
+    this.animations.clear();
+    for (const [element, timer] of this.arrivalTimers) {
+      clearTimeout(timer);
+      delete element.dataset["arrived"];
+    }
+    this.arrivalTimers.clear();
+  }
+
+  private track(animation: Animation, onDone?: () => void, spatialTarget?: HTMLElement): void {
+    this.animations.add(animation);
+    if (spatialTarget !== undefined) {
+      this.spatialAnimations.set(animation, spatialTarget);
+    }
+    const finish = () => {
+      this.animations.delete(animation);
+      this.spatialAnimations.delete(animation);
+      onDone?.();
+    };
+    animation.addEventListener("finish", finish, { once: true });
+    animation.addEventListener("cancel", finish, { once: true });
+  }
+
+  private markArrival(element: HTMLElement, arrival: ArrivalKind): void {
+    const existing = this.arrivalTimers.get(element);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+    }
+    delete element.dataset["arrived"];
+    void element.offsetWidth;
+    element.dataset["arrived"] = arrival;
+    const timer = setTimeout(() => {
+      this.arrivalTimers.delete(element);
+      delete element.dataset["arrived"];
+    }, ARRIVAL_CLEAR_MS);
+    this.arrivalTimers.set(element, timer);
+  }
+
+  override getSnapshotBeforeUpdate(prevProps: FlipScopeProps): Snapshot | null {
+    if (prevProps.meta.size === 0) {
+      return null;
+    }
+    if (
+      prevProps.meta === this.props.meta &&
+      prevProps.sectionCounts === this.props.sectionCounts &&
+      prevProps.approvalsKey === this.props.approvalsKey &&
+      prevProps.filterKey === this.props.filterKey &&
+      prevProps.layoutVersion === this.props.layoutVersion &&
+      prevProps.selected === this.props.selected
+    ) {
+      return null;
+    }
+    const scroller = this.props.scroller.current;
+    if (scroller === null || scroller.offsetParent === null || scroller.clientHeight === 0) {
+      return null;
+    }
+    if (
+      document.documentElement.dataset["nav"] !== undefined ||
+      scroller.closest("main")?.dataset["peek"] !== undefined
+    ) {
+      return null;
+    }
+    const width = scroller.clientWidth;
+    if (prevProps.filterKey !== this.props.filterKey) {
+      return { kind: "filter", width };
+    }
+    const scrollerRect = scroller.getBoundingClientRect();
+    const scrollTop = scroller.scrollTop;
+    const scrollLeft = scroller.scrollLeft;
+    const items = new Map<string, MeasuredItem>();
+    const ghosts: Array<GhostSpec> = [];
+
+    for (const element of scroller.querySelectorAll<HTMLElement>("[data-flip-id]")) {
+      if (element.hasAttribute("data-flip-ghost")) {
+        continue;
+      }
+      const id = element.dataset["flipId"];
+      if (id === undefined) {
+        continue;
+      }
+      const rect = element.getBoundingClientRect();
+      const relTop = rect.top - scrollerRect.top + scrollTop - scroller.clientTop;
+      const section = asSection(element.dataset["flipSection"]);
+      items.set(id, { id, relTop, viewportTop: rect.top, section });
+
+      if (this.props.reducedMotion || ghosts.length >= MAX_GHOSTS) {
+        continue;
+      }
+      const isVisible = rect.bottom > scrollerRect.top && rect.top < scrollerRect.bottom;
+      if (!isVisible) {
+        continue;
+      }
+      const exitingAgent =
+        id.startsWith("agent:") &&
+        (() => {
+          const agentId = id.slice("agent:".length);
+          const next = this.props.meta.get(agentId);
+          return next === undefined || next.folded;
+        })();
+      const exitingHead =
+        id.startsWith("head:") &&
+        (() => {
+          const name = asSection(id.slice("head:".length));
+          return name !== undefined && !this.props.sectionCounts.has(name);
+        })();
+      if (exitingAgent || exitingHead) {
+        const clone = makeGhost(element, id);
+        if (clone !== undefined) {
+          ghosts.push({
+            clone,
+            relTop,
+            relLeft: rect.left - scrollerRect.left + scrollLeft - scroller.clientLeft,
+            width: rect.width,
+            height: rect.height,
+          });
+        }
+      }
+    }
+
+    return {
+      kind: "layout",
+      width,
+      scrollerTop: scrollerRect.top,
+      scrollTop,
+      items,
+      ghosts,
+    };
+  }
+
+  override componentDidUpdate(
+    prevProps: FlipScopeProps,
+    _prevState: Readonly<object>,
+    snapshot: Snapshot | null,
+  ): void {
+    if (snapshot === null) {
+      return;
+    }
+    const scroller = this.props.scroller.current;
+    if (scroller === null || scroller.clientWidth !== snapshot.width) {
+      return;
+    }
+    if (snapshot.kind === "filter") {
+      this.clearSpatialAndGhosts();
+      if (!this.props.reducedMotion) {
+        for (const group of scroller.querySelectorAll<HTMLElement>(".group")) {
+          const animation = group.animate([{ opacity: 0.45 }, { opacity: 1 }], {
+            duration: 150,
+            easing: EASE_OUT_CUBIC,
+          });
+          this.track(animation);
+        }
+      }
+      return;
+    }
+
+    const elements = new Map<string, HTMLElement>();
+    for (const element of scroller.querySelectorAll<HTMLElement>("[data-flip-id]")) {
+      if (element.hasAttribute("data-flip-ghost")) {
+        continue;
+      }
+      const id = element.dataset["flipId"];
+      if (id !== undefined) {
+        elements.set(id, element);
+      }
+    }
+
+    for (const [id, nextMeta] of this.props.meta) {
+      const prevMeta = prevProps.meta.get(id);
+      const isKeptRelease = prevProps.selected === id && this.props.selected !== id;
+      const arrival = classifyArrival(
+        prevMeta?.section,
+        nextMeta.section,
+        prevMeta?.mark,
+        nextMeta.mark,
+        isKeptRelease,
+      );
+      const element = elements.get(`agent:${id}`);
+      if (element === undefined) {
+        continue;
+      }
+      if (arrival !== undefined) {
+        this.markArrival(element, arrival);
+      }
+      if (!this.props.reducedMotion && prevMeta !== undefined && prevMeta.mark !== nextMeta.mark) {
+        const sign = element.querySelector<HTMLElement>(".sign");
+        if (sign !== null) {
+          this.track(
+            sign.animate(
+              [
+                { transform: "scale(0.65)", opacity: 0.5 },
+                { transform: "scale(1.12)", opacity: 1, offset: 0.65 },
+                { transform: "none", opacity: 1 },
+              ],
+              { duration: 240, easing: EASE_OUT_BACK },
+            ),
+          );
+        }
+      }
+    }
+
+    if (!this.props.reducedMotion) {
+      for (const [section, count] of this.props.sectionCounts) {
+        if (count <= (prevProps.sectionCounts.get(section) ?? 0)) {
+          continue;
+        }
+        const head = elements.get(`head:${section}`);
+        const button = head?.querySelector<HTMLButtonElement>("button[aria-expanded='false']");
+        const badge = button?.querySelector<HTMLElement>(".count");
+        if (badge !== null && badge !== undefined) {
+          this.track(
+            badge.animate(
+              [{ transform: "scale(1)" }, { transform: "scale(1.22)" }, { transform: "scale(1)" }],
+              { duration: 240, easing: EASE_OUT_CUBIC },
+            ),
+          );
+        }
+      }
+    }
+
+    if (this.props.reducedMotion) {
+      return;
+    }
+
+    this.cancelSpatialAnimations();
+
+    const scrollerRect = scroller.getBoundingClientRect();
+    const scrollTop = scroller.scrollTop;
+    const nextItems = new Map<string, MeasuredItem>();
+    for (const [id, element] of elements) {
+      const rect = element.getBoundingClientRect();
+      nextItems.set(id, {
+        id,
+        relTop: rect.top - scrollerRect.top + scrollTop - scroller.clientTop,
+        viewportTop: rect.top,
+        section: asSection(element.dataset["flipSection"]),
+      });
+    }
+
+    const compensation = computeScrollCompensation(
+      snapshot.scrollerTop,
+      snapshot.scrollTop,
+      snapshot.items,
+      nextItems,
+    );
+    if (Math.abs(compensation) >= 1) {
+      scroller.scrollTop = snapshot.scrollTop + compensation;
+    }
+    const actualScrollDelta = scroller.scrollTop - snapshot.scrollTop;
+
+    for (const spec of snapshot.ghosts) {
+      const { clone } = spec;
+      clone.style.top = `${spec.relTop + actualScrollDelta}px`;
+      clone.style.left = `${spec.relLeft}px`;
+      clone.style.width = `${spec.width}px`;
+      clone.style.height = `${spec.height}px`;
+      scroller.prepend(clone);
+      this.ghosts.add(clone);
+      const animation = clone.animate(
+        [
+          { opacity: 1, transform: "scale(1)" },
+          { opacity: 0, transform: "scale(0.985)" },
+        ],
+        { duration: 180, easing: EASE_OUT_CUBIC, fill: "forwards" },
+      );
+      this.track(animation, () => {
+        this.ghosts.delete(clone);
+        clone.remove();
+      });
+    }
+
+    for (const [id, element] of elements) {
+      const next = nextItems.get(id);
+      if (next === undefined) {
+        continue;
+      }
+      if (id.startsWith("agent:") && isSwipingRow(element)) {
+        continue;
+      }
+      const prev = snapshot.items.get(id);
+      const agentId = id.startsWith("agent:") ? id.slice("agent:".length) : undefined;
+      const prevMeta = agentId === undefined ? undefined : prevProps.meta.get(agentId);
+      const nextMeta = agentId === undefined ? undefined : this.props.meta.get(agentId);
+      const sectionChanged =
+        agentId !== undefined &&
+        prevMeta !== undefined &&
+        nextMeta !== undefined &&
+        prevMeta.section !== nextMeta.section;
+      const motion = computeRowMotion(
+        prev === undefined ? undefined : prev.relTop + actualScrollDelta,
+        next.relTop,
+        sectionChanged,
+        prevMeta?.section,
+        nextMeta?.section,
+      );
+      if (motion.kind === "none") {
+        continue;
+      }
+      if (motion.kind === "enter") {
+        const animation = element.animate(
+          [
+            { opacity: 0, transform: `translateY(${motion.fromY}px)` },
+            { opacity: 1, transform: "none" },
+          ],
+          { duration: 230, easing: EASE_OUT_CUBIC },
+        );
+        this.track(animation, undefined, element);
+        continue;
+      }
+      const animation = element.animate(
+        [{ transform: `translateY(${motion.dy}px)` }, { transform: "none" }],
+        {
+          duration: motion.elevated ? 310 : 260,
+          easing: motion.elevated ? EASE_OUT_QUART : EASE_OUT_CUBIC,
+        },
+      );
+      element.dataset["gliding"] = "";
+      this.glidingAnimations.set(element, animation);
+      if (motion.elevated) {
+        element.dataset["moving"] = "";
+        this.movingAnimations.set(element, animation);
+      }
+      this.track(
+        animation,
+        () => {
+          if (this.glidingAnimations.get(element) === animation) {
+            this.glidingAnimations.delete(element);
+            delete element.dataset["gliding"];
+          }
+          if (motion.elevated && this.movingAnimations.get(element) === animation) {
+            this.movingAnimations.delete(element);
+            delete element.dataset["moving"];
+          }
+        },
+        element,
+      );
+    }
+  }
+
+  override render(): ReactNode {
+    return this.props.children;
+  }
+}

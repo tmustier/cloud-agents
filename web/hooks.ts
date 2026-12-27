@@ -6,6 +6,7 @@ import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
+import type { Approvals } from "./approvals.tsx";
 import { holdKeyboard } from "./keyboard.ts";
 import { forgetAll, keep, kept, storeAgents, storedAgents } from "./kept.ts";
 
@@ -55,6 +56,9 @@ export const useNarrow = (): boolean => useMedia(NARROW);
 
 /** Whether an agent's work fits beside its chat. */
 export const useRoomy = (): boolean => useMedia(ROOMY);
+
+/** Whether the reader asks for reduced motion. */
+export const useReducedMotion = (): boolean => useMedia(STILL);
 
 const told = () => moved.dispatchEvent(new Event("move"));
 
@@ -228,17 +232,45 @@ export function useRead<T>(read: () => Promise<T>) {
   return { value: found?.value, problem, refresh };
 }
 
-/** Every agent, read again while the page shows. */
+const NO_APPROVALS: Approvals = { waiting: [], problem: undefined };
+
+/** Every agent, read again while the page shows, with pending approvals fetched in the same pass. */
 export function useAgents() {
   const [agents, setAgents] = useState<ReadonlyArray<AgentRow> | undefined>(storedAgents);
+  const [approvals, setApprovals] = useState<Approvals>(NO_APPROVALS);
   const [problem, setProblem] = useState<Problem>();
+  const latest = useRef(0);
   const refresh = useCallback(async () => {
+    const request = ++latest.current;
     try {
       const found = await api.agents();
+      if (request !== latest.current) {
+        return;
+      }
+      const hasPending = found.some((agent) => agent.pendingApprovals > 0);
+      let nextApprovals = NO_APPROVALS;
+      if (hasPending) {
+        try {
+          nextApprovals = { waiting: await api.approvals(), problem: undefined };
+        } catch (error) {
+          nextApprovals = { waiting: [], problem: problemOf(error) };
+        }
+      }
+      if (request !== latest.current) {
+        return;
+      }
       setAgents(found);
+      setApprovals((previous) =>
+        hasPending && nextApprovals.problem !== undefined
+          ? { waiting: previous.waiting, problem: nextApprovals.problem }
+          : nextApprovals,
+      );
       storeAgents(found);
       setProblem(undefined);
     } catch (error) {
+      if (request !== latest.current) {
+        return;
+      }
       const problem = problemOf(error);
       if (problem.signedOut) {
         forgetAll();
@@ -259,7 +291,7 @@ export function useAgents() {
       clearInterval(timer);
     };
   }, [refresh]);
-  return { agents, problem, refresh };
+  return { agents, approvals, problem, refresh };
 }
 
 /**

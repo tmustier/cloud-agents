@@ -89,6 +89,15 @@ const treesOf = (agents: ReadonlyArray<AgentRow>): ReadonlyArray<AgentNode> => [
   ...treeOf(agents.filter(({ archivedAt }) => archivedAt !== undefined)),
 ];
 
+/** Whether `kept` still holds an agent in `kept.section` when its live state would place it in `section`. */
+export function keepsSection(kept: Kept | undefined, id: string, section: SectionName): boolean {
+  return (
+    kept?.id === id &&
+    (kept.section === "new" || kept.section === "working") &&
+    (section === "new" || section === "waiting" || section === "done" || section === "standing")
+  );
+}
+
 export function keep(
   agents: ReadonlyArray<AgentRow>,
   id: string,
@@ -122,8 +131,7 @@ export function sectionsOf(
 ): Array<Section> {
   const placed = treesOf(agents).map((node) => {
     const section = sectionOf(node, now);
-    const moves = section === "needsYou" || section === "archived" || section === "later";
-    const isKept = kept?.id === node.agent.id && kept.section !== "later" && !moves;
+    const isKept = kept !== undefined && keepsSection(kept, node.agent.id, section);
     return { node, section: isKept ? kept.section : section };
   });
   const isAmiss = (node: AgentNode) =>
