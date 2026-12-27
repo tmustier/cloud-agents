@@ -41,6 +41,7 @@ import type { BranchHead } from "./landing";
 import { Landings } from "./landings";
 import { quietFamilies } from "./quiet";
 import { writeReport, writeSeen, writeStep } from "./agent-rows";
+import { writeEgress } from "./egress-rows";
 import { agentPage, deliverToOwner, slackPerson, tellOwner } from "./owner-message";
 import type { Notified } from "./owner-message";
 import type { Delivery } from "./owner-message";
@@ -148,9 +149,6 @@ export type RegisteredRunnerResult = {
   runner: RunnerRecord;
   token: string;
 };
-
-// agent-default (not a user rule): 2026-12-09 — cap retained egress log entries per owner in Control SQLite.
-const MAX_EGRESS_LOG_ROWS = 2000;
 
 /** An account API token that can only read Cloudflare's analytics ("Account Analytics Read"). */
 const CLOUDFLARE_KEY = "cloudflare-analytics";
@@ -2275,31 +2273,7 @@ export class Control extends DurableObject<Env> {
   }
 
   recordEgress(entry: EgressLogEntry): void {
-    this.ctx.storage.sql.exec(
-      `INSERT INTO egress_logs (
-				owner, agent_id, ts, method, scheme, host, path, status, allowed, credential, duration_ms, bytes
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      entry.owner,
-      entry.agentId,
-      entry.ts,
-      entry.method,
-      entry.scheme,
-      entry.host,
-      entry.path,
-      entry.status,
-      entry.allowed ? 1 : 0,
-      entry.credential ?? null,
-      entry.durationMs,
-      entry.bytes ?? null,
-    );
-    this.ctx.storage.sql.exec(
-      `DELETE FROM egress_logs WHERE owner = ? AND id NOT IN (
-				SELECT id FROM egress_logs WHERE owner = ? ORDER BY id DESC LIMIT ?
-			)`,
-      entry.owner,
-      entry.owner,
-      MAX_EGRESS_LOG_ROWS,
-    );
+    writeEgress(this.ctx.storage.sql, entry);
   }
 
   listEgress(owner: string, agentId?: string, limit = 100): Array<EgressLogEntry> {
