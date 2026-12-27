@@ -47,7 +47,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       at-spi2-core dbus-daemon foot grim libcairo2 libdisplay-info2 libegl-mesa0 libegl1 libinput10 libliftoff0 libnss3-tools \
       libpangocairo-1.0-0 libpixman-1-0 libseat1 libxcb-composite0 libxcb-ewmh2 libxcb-icccm4 libxcb-res0 libxcb-xfixes0 libxkbcommon0 \
-      libxml2 wlr-randr xwayland \
+      libxml2 wlr-randr wtype xwayland \
  && rm -rf /var/lib/apt/lists/* \
  && npm install --global agent-browser@0.45.1 \
  && npm cache clean --force
