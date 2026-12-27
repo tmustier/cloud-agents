@@ -3798,6 +3798,15 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
+  /** The model that says what `answer` came to: its maker's small one, or for the Antigravity CLI, which is no model to ask, the watchdog's. */
+  async #judgeOf(answer: AssistantMessage, record: AgentRecord): Promise<typeof LUNA | undefined> {
+    if (answer.provider !== ANTIGRAVITY) {
+      return judgeModelFor(answer);
+    }
+    const signIn = await this.#controlFor(record.owner).credential(record.owner, LUNA.provider);
+    return signIn === undefined ? undefined : LUNA;
+  }
+
   /** Decides once what an ended run came to, unless the agent is at work again by then. */
   async #judgeRun(asked: Asked, ended: Ended, signal: AbortSignal): Promise<void> {
     const { kv } = this.ctx.storage;
@@ -3816,7 +3825,7 @@ export class Agent extends DurableObject<Env> {
       return;
     }
     const open = asks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
-    const small = answer === undefined ? undefined : judgeModelFor(answer.message);
+    const small = answer === undefined ? undefined : await this.#judgeOf(answer.message, record);
     const model = small === undefined ? undefined : this.#models.getModel(small.provider, small.id);
     const { title, isStillOpen, ...judged } = await judge(
       model === undefined
