@@ -374,12 +374,12 @@ describe("workspace backups", () => {
   it("renews the profile timer on prepared sandbox activity but not on backups alone", async () => {
     const { sandbox, state } = setUp({ withProfile: true });
     await sandbox.ready();
-    await vi.advanceTimersByTimeAsync(28 * 60_000);
+    await vi.advanceTimersByTimeAsync(13 * 60_000);
     await sandbox.ready();
-    await vi.advanceTimersByTimeAsync(4 * 60_000);
-    expect(state.profileSaves).toBe(16);
-    await vi.advanceTimersByTimeAsync(32 * 60_000);
-    expect(state.profileSaves).toBe(29);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(state.profileSaves).toBe(7);
+    await vi.advanceTimersByTimeAsync(17 * 60_000);
+    expect(state.profileSaves).toBe(14);
   });
 
   it("drops a deleted selection rather than saving an empty replacement or suppressing future snapshots", async () => {

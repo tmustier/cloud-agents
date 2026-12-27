@@ -1,0 +1,76 @@
+/** What started a sandbox. */
+export type WakeReason =
+  | "tools"
+  | "script"
+  | "terminal"
+  | "daemon"
+  | "desktop"
+  | "files"
+  | "prepare";
+
+const PEAK = "/run/sandbox-peak-anon";
+const STAT = "/sys/fs/cgroup/memory.stat";
+
+/**
+ * Keeps the highest memory that programs held, without the file cache that fills the rest and that the kernel gives
+ * back when they need it: the memory a smaller machine would have to have. Part of the container's entrypoint.
+ */
+// agent-default (not a user rule): 2026-12-27 — every 5 seconds; a briefer peak goes unseen.
+export const SAMPLE_MEMORY = `(while :; do a=$(sed -n 's/^anon //p' ${STAT}); p=$(cat ${PEAK} 2>/dev/null || echo 0); [ "\${a:-0}" -gt "$p" ] && echo "$a" > ${PEAK}; sleep 5; done) >/dev/null 2>&1 &`;
+
+/** Prints `key value` lines that `parseUsage` reads. */
+export const READ_USAGE = [
+  `echo "peak $(cat ${PEAK} 2>/dev/null || echo 0)"`,
+  `sed -n 's/^\\(anon\\|file\\) /\\1 /p' ${STAT}`,
+  `sed -n 's/^oom_kill /oom /p' /sys/fs/cgroup/memory.events`,
+  `echo "disk $(df -B1 --output=used / | tail -1)"`,
+].join("; ");
+
+export type SandboxUsage = {
+  peakAnon: number;
+  anon: number;
+  file: number;
+  oomKills: number;
+  diskUsed: number;
+};
+
+export function parseUsage(output: string): SandboxUsage {
+  const values = new Map<string, number>();
+  for (const line of output.split("\n")) {
+    const [key, value] = line.trim().split(/\s+/);
+    const number = Number(value);
+    if (key !== undefined && key !== "" && Number.isFinite(number)) {
+      values.set(key, number);
+    }
+  }
+  const anon = values.get("anon") ?? 0;
+  return {
+    peakAnon: Math.max(values.get("peak") ?? 0, anon),
+    anon,
+    file: values.get("file") ?? 0,
+    oomKills: values.get("oom") ?? 0,
+    diskUsed: values.get("disk") ?? 0,
+  };
+}
+
+export function logUsage(agentId: string, instance: string, output: string): void {
+  // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+  console.log(JSON.stringify({ event: "sandbox_usage", agentId, instance, ...parseUsage(output) }));
+}
+
+export type SandboxStart = {
+  agentId: string;
+  instance: string;
+  reason: WakeReason;
+  /** What the machine started from: its own snapshot, a project's shared setup, or the bare image. */
+  from: "snapshot" | "setup" | "image";
+  hasBackup: boolean;
+  totalMs: number;
+  restoreMs: number;
+  launchMs: number;
+};
+
+export function logStart(start: SandboxStart): void {
+  // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+  console.log(JSON.stringify({ event: "sandbox_started", ...start }));
+}

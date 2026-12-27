@@ -38,6 +38,8 @@ import type { Project } from "./project";
 import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
+import { logStart, logUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
+import type { WakeReason } from "./sandbox-usage";
 
 export const SANDBOX_CWD = "/workspace";
 
@@ -48,8 +50,9 @@ export function parseDesktopChannel(value: string | undefined): DesktopChannel |
   return value === "stream" || value === "control" ? value : undefined;
 }
 
-// agent-default (not a user rule): 2026-12-08 — keep an idle sandbox alive this long after its agent goes quiet.
-const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-27 — keep an idle sandbox alive this long after its agent goes quiet; Thomas
+// picked 15 minutes over 30, which cost about $3 a day of idle sandboxes for about 1.5 minutes saved on a late reply.
+const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-08 — close the daemon connection after this long without tool calls so the DO can hibernate.
 const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-09 — 1 vCPU, 6 GiB, 12 GB disk; `lite` could not unpack and index the knowledge base.
@@ -379,7 +382,7 @@ export class Sandbox {
     this.#loadAllowedDomains = options.loadAllowedDomains ?? (async () => undefined);
     this.terminal = new SandboxTerminal({
       open: async (size) => {
-        await this.#enter();
+        await this.#enter("terminal");
         this.#untouched = undefined;
         return this.#container.exec(
           [
@@ -466,7 +469,7 @@ export class Sandbox {
 
   /** Starts a `pi-env` daemon for a client outside, waking the sandbox. Call `clientLeft` once it ended. */
   async openDaemon(token: string): Promise<DaemonProcess> {
-    await this.#enter();
+    await this.#enter("daemon");
     await this.#linkNextFolder();
     this.#untouched = undefined;
     this.#markUnsaved();
@@ -495,7 +498,7 @@ export class Sandbox {
 
   /** Starts the sandbox and its desktop, if need be; the token its gateway asks for. */
   async startDesktop(): Promise<string> {
-    await this.#enter();
+    await this.#enter("desktop");
     this.#untouched = undefined;
     this.#markUnsaved();
     const proc = await this.#container.exec(["sh", "-c", `${AWAIT_READY}; exec desktop`], {
@@ -663,7 +666,7 @@ export class Sandbox {
 
   /** Starts a script that goes on by itself, waking the sandbox. */
   async startScript(id: string, script: string, seconds: number): Promise<void> {
-    await this.#enter(true);
+    await this.#enter("script");
     this.#untouched = undefined;
     const folder = scriptFolder(id);
     const run = [
@@ -846,7 +849,7 @@ export class Sandbox {
   /** What the agent changed in `/workspace`, from the running container; never starts one. */
   /** The workspace's files by path, without those git ignores. Wakes the sandbox. */
   async listFiles(): Promise<Array<string>> {
-    await this.#start(this.#epoch);
+    await this.#start(this.#epoch, "files");
     const list = `${AWAIT_READY}; ${AWAIT_CODE}; rg --files --hidden --glob '!.git' --sort path | head -n ${MAX_LISTED}`;
     const proc = await this.#container.exec(["sh", "-c", list], { cwd: this.#folder() });
     if (proc.stdout === null) {
@@ -932,11 +935,27 @@ export class Sandbox {
     this.#active = 0;
   }
 
+  async #logUsage(): Promise<void> {
+    try {
+      logUsage(this.#agentId, this.#instance, await this.#read(READ_USAGE));
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "sandbox_usage_failed",
+          agentId: this.#agentId,
+          error: formatError(error),
+        }),
+      );
+    }
+  }
+
   async #doSaveWorkspace(isRoutine: boolean): Promise<WorkspaceSnapshotRecord | undefined> {
     if (this.#restoring.get()) {
       throw new Error("The sandbox does not have its files yet");
     }
     const begun = Date.now();
+    await this.#logUsage();
     const marks = this.#marks;
     const wasBusy = this.#active > 0;
     const existing = await this.#loadWorkspace();
@@ -1047,7 +1066,8 @@ export class Sandbox {
     return Number(new TextDecoder().decode(stdout).trim());
   }
 
-  async #start(epoch: number, isForScript = false): Promise<void> {
+  async #start(epoch: number, reason: WakeReason): Promise<void> {
+    const isForScript = reason === "script";
     if (!isForScript) {
       this.#onlyScripts = false;
     } else if (!this.#container.running && this.#starting === undefined) {
@@ -1062,6 +1082,7 @@ export class Sandbox {
     // A container still marked as being restored was cut off at it, for example by a deploy.
     if (!this.#container.running || this.#restoring.get()) {
       const run = (async () => {
+        const begun = Date.now();
         this.#isPrepared = false;
         this.#isLaunched = false;
         this.#isCheckoutTold = false;
@@ -1094,7 +1115,7 @@ export class Sandbox {
         const entrypoint = [
           "sh",
           "-c",
-          `${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; exec sleep infinity`,
+          `${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} exec sleep infinity`,
         ];
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
@@ -1122,6 +1143,7 @@ export class Sandbox {
           }
         };
         let restoredFromSnapshot = false;
+        let restoreMs = 0;
         if (
           saved?.containerSnapshotId !== undefined &&
           saved.image === image &&
@@ -1172,7 +1194,9 @@ export class Sandbox {
             await this.#linkFolder();
           }
           if (saved?.r2Key !== undefined) {
+            const restoring = Date.now();
             await this.#restoreWorkspace({ r2Key: saved.r2Key, savedAt: saved.savedAt });
+            restoreMs = Date.now() - restoring;
           }
         }
         try {
@@ -1192,7 +1216,18 @@ export class Sandbox {
         }
         // A profile's sign-ins are the owner's, so the machine that has one is for its agent alone.
         const isKeeping = setups !== undefined && !this.#profile.selected;
+        const launching = Date.now();
         await this.#launch(isKeeping);
+        logStart({
+          agentId: this.#agentId,
+          instance: this.#instance,
+          reason,
+          from: restoredFromSnapshot ? "snapshot" : snapshot !== undefined ? "setup" : "image",
+          hasBackup: saved?.r2Key !== undefined,
+          totalMs: Date.now() - begun,
+          restoreMs,
+          launchMs: Date.now() - launching,
+        });
         if (isKeeping) {
           void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
@@ -1227,7 +1262,7 @@ export class Sandbox {
 
   /** Starts the machine ahead of the agent's first command, as its project may take a while to set up. */
   async prepare(): Promise<void> {
-    await this.#start(this.#epoch);
+    await this.#start(this.#epoch, "prepare");
   }
 
   #launch(isShared = false): Promise<void> {
@@ -1242,8 +1277,8 @@ export class Sandbox {
   }
 
   /** Starts the machine, if need be, for something that may use the agent's code and secrets as they are now. */
-  async #enter(isForScript = false): Promise<void> {
-    await this.#start(this.#epoch, isForScript);
+  async #enter(reason: WakeReason): Promise<void> {
+    await this.#start(this.#epoch, reason);
     if (!this.#isCheckoutTold && this.#project.get() !== undefined) {
       await this.#project.checkedOut((await this.#read(READ_CHECKOUT)) === "");
       this.#isCheckoutTold = true;
@@ -1288,7 +1323,7 @@ export class Sandbox {
     }
     this.#waiting++;
     try {
-      await this.#enter();
+      await this.#enter("tools");
       if (this.#project.get() !== undefined) {
         this.#project.prepared(await this.#read(AWAIT_PROJECT));
       }
@@ -1467,7 +1502,7 @@ export class Sandbox {
   }
 
   async #open(epoch: number, token: string, events: TransportEvents): Promise<Transport> {
-    await this.#start(epoch);
+    await this.#start(epoch, "tools");
     this.#untouched = undefined;
     const serve = `${AWAIT_READY}; exec ${PI_ENV} serve --token ${token}`;
     const process = await this.#container.exec(["sh", "-c", serve], {
