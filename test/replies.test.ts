@@ -1,0 +1,135 @@
+import { expect, it, vi } from "vite-plus/test";
+import { flushReplies } from "../src/replies.ts";
+import type { PendingReplyRow } from "../src/replies.ts";
+import type { ChildResultPayload } from "../src/protocol.ts";
+
+function fixture() {
+  const rows = new Map<string, PendingReplyRow>();
+  const answers = new Map<string, number>();
+  const inbox = new Map<string, string>();
+  function add(id: string, answer: number, fields: Partial<PendingReplyRow> = {}) {
+    rows.set(id, {
+      operation_id: id,
+      parent_id: "parent",
+      task_id: null,
+      signal_key: null,
+      slack_channel: null,
+      slack_thread_ts: null,
+      ...fields,
+    });
+    answers.set(id, answer);
+  }
+  const replies = {
+    outstanding: () => [...rows.values()],
+    wait: vi.fn(async (operationId: string): Promise<ChildResultPayload> => ({
+      childId: "kid",
+      childName: "Bo",
+      operationId,
+      status: "done",
+      text: "All done",
+    })),
+    answer: async (id: string) => answers.get(id),
+    message: vi.fn(async (parent: string, id: string, text: string) => {
+      const key = `${parent}:${id}`;
+      if (!inbox.has(key)) {
+        inbox.set(key, text);
+      }
+    }),
+    signal: vi.fn(async () => {}),
+    slack: vi.fn(async () => {}),
+    delivered: vi.fn((ids: Array<string>) => {
+      for (const id of ids) {
+        rows.delete(id);
+      }
+    }),
+  };
+  const flush = (...pending: Array<string>) => flushReplies(replies, new Set(pending));
+  return { add, rows, answers, replies, inbox, flush };
+}
+
+it("includes steers registered while waiting and those in a stale pending snapshot", async () => {
+  const { add, replies, inbox, rows, flush } = fixture();
+  add("task:kid", 12);
+  add("msg:p:1", 12);
+  replies.wait.mockImplementationOnce(async (operationId) => {
+    add("msg:p:2", 12);
+    return { childId: "kid", childName: "Bo", operationId, status: "done", text: "All done" };
+  });
+  expect(await flush("msg:p:1")).toBe(false);
+  expect([...inbox.values()]).toEqual([
+    'Child agent "Bo" (kid) finished operations task:kid, msg:p:1, msg:p:2:\n\nAll done',
+  ]);
+  expect(rows.size).toBe(0);
+});
+
+it("separates identical answers, recipients, waiting calls and Slack threads", async () => {
+  const { add, replies, inbox, rows, flush } = fixture();
+  add("a", 1);
+  add("b", 1);
+  add("c", 2);
+  add("d", 1, { parent_id: "other" });
+  for (const id of ["e", "f"]) {
+    add(id, 1, { task_id: "10", signal_key: id });
+  }
+  for (const id of ["g", "h"]) {
+    add(id, 1, { parent_id: null, slack_channel: "channel", slack_thread_ts: id });
+  }
+  expect(await flush()).toBe(false);
+  expect([...inbox.keys()]).toEqual([
+    "parent:result:kid:answer:1",
+    "parent:result:kid:answer:2",
+    "other:result:kid:answer:1",
+  ]);
+  expect([...inbox.values()].map((text) => text.split(":\n\n")[0])).toEqual([
+    'Child agent "Bo" (kid) finished operations a, b',
+    'Child agent "Bo" (kid) finished operation c',
+    'Child agent "Bo" (kid) finished operation d',
+  ]);
+  expect(replies.signal).toHaveBeenCalledTimes(2);
+  expect(replies.slack).toHaveBeenCalledTimes(2);
+  expect(rows.size).toBe(0);
+});
+
+it("keeps failures per operation", async () => {
+  const { add, replies, inbox, flush } = fixture();
+  add("a", 1);
+  add("b", 1);
+  replies.wait.mockImplementation(async (operationId) => ({
+    childId: "kid",
+    childName: "Bo",
+    operationId,
+    status: "unanswered",
+    reason: "aborted",
+  }));
+  expect(await flush()).toBe(false);
+  expect([...inbox.keys()]).toEqual(["parent:result:kid:a", "parent:result:kid:b"]);
+});
+
+it("retries timeouts and a lost acknowledgement without waking the recipient twice", async () => {
+  const { add, replies, rows, inbox, flush } = fixture();
+  add("a", 5);
+  add("b", 5);
+  replies.message.mockRejectedValueOnce(new Error("timeout"));
+  expect(await flush()).toBe(true);
+  expect(inbox.size).toBe(0);
+  replies.delivered.mockImplementationOnce(() => {
+    throw new Error("restart");
+  });
+  expect(await flush()).toBe(true);
+  expect(inbox.size).toBe(1);
+  expect(rows.size).toBe(2);
+  expect(await flush("a")).toBe(false);
+  expect(rows.size).toBe(0);
+  expect(inbox.size).toBe(1);
+  expect(replies.message).toHaveBeenCalledTimes(3);
+});
+
+it("uses the original delivery key even for a row discovered after delivery", async () => {
+  const { add, rows, inbox, flush } = fixture();
+  add("a", 5);
+  await flush();
+  add("late", 5);
+  await flush();
+  expect([...inbox.keys()]).toEqual(["parent:result:kid:answer:5"]);
+  expect(rows.size).toBe(0);
+});

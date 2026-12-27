@@ -327,6 +327,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
     },
   );
 
+  it("returns one answer for a task and a steer admitted while a tool waits", async () => {
+    const parent = await start(`/agent_start {"task":${JSON.stringify(mail("join@example.com"))}}`);
+    await says(parent, "tool result", "Started child agent");
+    const child = (await rows("/agents")).find((row) => row["parentId"] === parent)?.["id"];
+    if (typeof child !== "string") {
+      throw new Error("Child not started");
+    }
+    const key = await approval(child);
+    await worker.api("POST", `/agents/${parent}/messages`, {
+      text: `/agent_send {"id":"${child}","text":"Include a summary","steer":true}`,
+    });
+    await says(parent, "tool result", "Delivered message");
+    await worker.api("POST", `/approvals/${String(key)}`, { allow: false, reason: "not today" });
+    await says(parent, "assistant", `finished operations task:${child}, msg:${parent}:`);
+    const messages = (await rows(`/agents/${parent}/transcript`)).filter((line) =>
+      String(line["role"]).startsWith("message (child_result"),
+    );
+    expect(messages).toHaveLength(1);
+  });
+
   it("starts an agent and waits for its answer, and archives both", async () => {
     const id = await start('/agent_start {"task":"Say cheese","wait":true}');
     await says(id, "assistant", "It returned: Child agent");

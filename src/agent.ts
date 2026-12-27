@@ -127,6 +127,8 @@ import {
   providerWithModes,
   selectModel,
 } from "./models";
+import { flushReplies } from "./replies";
+import type { PendingReplyRow } from "./replies";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject } from "./parse";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
@@ -140,7 +142,6 @@ import type { Choice, SessionConnection } from "./pi-session/session-host";
 import {
   deriveAgentRunState,
   deriveChildRequestId,
-  deriveChildResultOperationId,
   deriveSendOperationId,
   formatChildResultMessage,
   formatDeliveredMessage,
@@ -292,7 +293,7 @@ Other agents and files:
 - agent_transcript reads any of your owner's agent transcripts, with times (omit id for your own); sessions_sql queries all of them as a database, for questions across agents and over time.
 - When you mention another agent to your owner, write its id (the whole id, or its first eight characters): their page shows it as that agent's name, which opens it.
 - agent_start starts a child agent (on a cloud sandbox or on a paired \`runner:<id>\`). By default it returns immediately and the child's reply arrives later as a message that wakes you; pass wait=true to park until it finishes and receive the result inline.
-- agent_send messages an existing agent (with optional steer=true or wait=true).
+- agent_send messages an existing agent (with optional steer=true or wait=true). When one answer settles several of your asynchronous requests, you get one message listing their operation IDs.
 - agent_stop stops an agent (pass tree=true to stop it and all of its descendants).
 - agent_archive puts finished agents away, yourself included, when your owner or your task asks for it.
 - send_file uploads a file from your execution environment or inline content to R2, returning a fileId and optionally notifying another agent. Your owner sees the file in this conversation, a picture as a picture, a recording as one to play and an HTML file as a live page they can use, so send what you made and they should look at, such as a report or a picture of something new; read_file_ref reads a fileId or saves it locally.
@@ -336,15 +337,6 @@ export type AgentStatus = {
 };
 
 export type TranscriptLine = { role: string; text: string; at?: number };
-
-type PendingReplyRow = {
-  operation_id: string;
-  parent_id: string | null;
-  task_id: string | null;
-  signal_key: string | null;
-  slack_channel: string | null;
-  slack_thread_ts: string | null;
-};
 
 /**
  * Coalesced Lifecycle capability that reports fleet state to Control and durably delivers settled child replies.
@@ -1478,7 +1470,8 @@ export class Agent extends DurableObject<Env> {
             text: { type: "string", description: "Message to deliver." },
             steer: {
               type: "boolean",
-              description: "If true, join a running agent after its current tool round.",
+              description:
+                "If true, join a running agent after its current tool round. Requests answered together share one asynchronous reply.",
             },
             wait: {
               type: "boolean",
@@ -2389,17 +2382,15 @@ export class Agent extends DurableObject<Env> {
       onAbort: envelope.keepOnAbort ? "keep" : "withdraw",
       entry: { kind: "cloud.message", data: entryData },
     };
-    const submitOptions: PiSubmitOptions =
-      envelope.id !== undefined && envelope.id !== ""
-        ? { ...baseSubmitOptions, operationId: envelope.id }
-        : baseSubmitOptions;
-    if (envelope.replyTo !== undefined && submitOptions.operationId !== undefined) {
-      this.#recordPendingReply(submitOptions.operationId, envelope.replyTo);
+    const input = await this.#inputOf(envelope);
+    const operationId = envelope.id || crypto.randomUUID();
+    if (envelope.replyTo !== undefined) {
+      this.#recordPendingReply(operationId, envelope.replyTo);
     }
-    const receipt = await this.harness.submit(await this.#inputOf(envelope), submitOptions);
-    if (envelope.replyTo !== undefined && submitOptions.operationId === undefined) {
-      this.#recordPendingReply(receipt.operationId, envelope.replyTo);
-    }
+    const receipt = await this.harness.submit(input, {
+      ...baseSubmitOptions,
+      operationId,
+    });
     if (receipt.accepted) {
       const isUser = envelope.source === "user";
       const record = await this.ctx.storage.get<AgentRecord>("record");
@@ -3574,80 +3565,76 @@ export class Agent extends DurableObject<Env> {
     }
     const control = this.#controlFor(record.owner);
 
-    const undelivered = this.ctx.storage.sql
-      .exec<PendingReplyRow>(
-        `SELECT operation_id, parent_id, task_id, signal_key, slack_channel, slack_thread_ts
-         FROM pending_replies WHERE delivered_at IS NULL`,
-      )
-      .toArray();
-    let needsRetry = false;
-    for (const row of undelivered) {
-      if (pendingOps.has(row.operation_id)) {
-        continue;
-      }
-      try {
-        const settled = await this.harness.wait(row.operation_id, {
-          signal: AbortSignal.timeout(5000),
-        });
-        const payload: ChildResultPayload = {
-          childId: record.id,
-          childName: record.name,
-          operationId: row.operation_id,
-          status: settled.status,
-        };
-        if (settled.text !== undefined) {
-          payload.text = settled.text;
-        }
-        if (settled.reason !== undefined) {
-          payload.reason = explainReason(settled.reason);
-        }
-        if (row.parent_id !== null && row.parent_id !== "") {
-          const parent = exports.Agent.getByName(row.parent_id);
-          if (row.task_id !== null && row.signal_key !== null) {
-            await parent.signalChildResult(row.task_id, row.signal_key, payload);
-          } else {
-            await parent.deliver({
-              id: deriveChildResultOperationId(record.id, row.operation_id),
-              owner: record.owner,
-              requester: record.id,
-              author: record.name,
-              source: "child_result",
-              text: formatChildResultMessage(payload),
-              keepOnAbort: true,
-            });
+    const { sql } = this.ctx.storage;
+    const submission = (id: string) =>
+      this.#submissions?.submissionByRequest(ROOT_CONVERSATION_ID, id, BACKGROUND_CONTEXT);
+    let needsRetry = await flushReplies(
+      {
+        outstanding: () =>
+          sql
+            .exec<PendingReplyRow>(
+              `SELECT operation_id, parent_id, task_id, signal_key, slack_channel, slack_thread_ts
+         FROM pending_replies WHERE delivered_at IS NULL ORDER BY rowid`,
+            )
+            .toArray(),
+        wait: async (operationId) => {
+          const result = await this.harness.wait(operationId, {
+            signal: AbortSignal.timeout(5000),
+          });
+          if (result.reason === "not_found") {
+            return undefined;
           }
-        }
-        if (row.slack_channel !== null && row.slack_thread_ts !== null) {
-          const slackText =
-            settled.status === "done"
-              ? settled.text?.trim() || "(finished with no text answer)"
-              : `Agent ended unanswered (${explainReason(settled.reason ?? "unknown")}). Run \`!status\` for details.`;
-          const isPosted = await control.postSlackReply(
-            record.owner,
-            row.slack_channel,
-            row.slack_thread_ts,
-            slackText,
-          );
-          const input = await this.#submissions?.submissionByRequest(
-            ROOT_CONVERSATION_ID,
-            row.operation_id,
-            BACKGROUND_CONTEXT,
-          );
-          if (isPosted && input !== undefined) {
+          return {
+            childId: record.id,
+            childName: record.name,
+            operationId,
+            status: result.status,
+            ...(result.text !== undefined && { text: result.text }),
+            ...(result.reason !== undefined && { reason: explainReason(result.reason) }),
+          };
+        },
+        answer: async (id) => {
+          const input = await submission(id);
+          return input?.type === "input" ? input.answer : undefined;
+        },
+        signal: async (parent, task, key, payload) => {
+          await exports.Agent.getByName(parent).signalChildResult(task, key, payload);
+        },
+        message: async (parent, id, text) => {
+          await exports.Agent.getByName(parent).deliver({
+            id,
+            owner: record.owner,
+            requester: record.id,
+            author: record.name,
+            source: "child_result",
+            text,
+            keepOnAbort: true,
+          });
+        },
+        slack: async (channel, thread, payload) => {
+          const text =
+            payload.status === "done"
+              ? payload.text?.trim() || "(finished with no text answer)"
+              : `Agent ended unanswered (${payload.reason ?? "unknown"}). Run \`!status\` for details.`;
+          const posted = await control.postSlackReply(record.owner, channel, thread, text);
+          const input = await submission(payload.operationId);
+          if (posted && input !== undefined) {
             this.#noteTold([input.id]);
           }
-        }
-        this.ctx.storage.sql.exec(
-          "UPDATE pending_replies SET delivered_at = ? WHERE operation_id = ?",
-          Date.now(),
-          row.operation_id,
-        );
-      } catch (error: unknown) {
-        if (!/timeout|aborted/i.test(formatError(error))) {
-          needsRetry = true;
-        }
-      }
-    }
+        },
+        delivered: (ids) =>
+          this.ctx.storage.transactionSync(() => {
+            for (const id of ids) {
+              sql.exec(
+                "UPDATE pending_replies SET delivered_at = ? WHERE operation_id = ?",
+                Date.now(),
+                id,
+              );
+            }
+          }),
+      },
+      pendingOps,
+    );
     if (ended && !needsRetry) {
       await this.#archiveIfAsked(record, how).catch(() => {
         needsRetry = true;

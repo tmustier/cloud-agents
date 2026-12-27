@@ -194,7 +194,7 @@ it("shows a message from another client as its author wrote it", () => {
 	);
 	assert.ok(mine?.kind === "message");
 	assert.deepEqual([mine.text, mine.files], ["hi", [file]]);
-	const child = 'Child agent "Bo" (b-1) finished operation o:\n\nAll done';
+	const child = 'Child agent "Bo" (b-1) finished operations task:b-1, msg:t:1:\n\nAll done';
 	const envelope = "[source=child_result author=b-1 requester=t]";
 	const report = sentRow({ id: 4, model: [{ content: `${envelope}\n\n${child}` }] }, { source: "child_result" });
 	assert.ok(report?.kind === "report");
