@@ -143,7 +143,7 @@ Store keys on the page under Settings, or with `cloud-agents creds key <name>`.
 
 ## Checks and tests
 
-AGENTS.md lists them and says which to run when. `.github/workflows/checks.yml` runs all but the e2e tests on pull requests and on `main`. The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.json` and the GitHub token from `gh auth token`. A cloud agent can run them: see [docs/overnight/devloop/e2e.md](docs/overnight/devloop/e2e.md).
+AGENTS.md lists them and says which to run when. `.github/workflows/checks.yml` runs all but the e2e tests on pull requests and on `main`; `images.yml` builds both images, without pushing them, when something that goes into them changed. The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.json` and the GitHub token from `gh auth token`. A cloud agent can run them: see [docs/overnight/devloop/e2e.md](docs/overnight/devloop/e2e.md).
 
 ## Local development
 
