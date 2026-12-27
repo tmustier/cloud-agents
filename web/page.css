@@ -746,6 +746,43 @@ p.under {
   translate: -168px 0;
 }
 
+.under-mouse {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:is(:hover, :focus-within) > .under-mouse {
+    display: flex;
+    align-self: start;
+    justify-self: end;
+    margin-block-start: 3px;
+    margin-inline-end: 6px;
+    border-radius: 8px;
+    background: linear-gradient(var(--pressed) 0 0), var(--semantic-color-background-canvas);
+  }
+
+  .row:hover > a:not([aria-current]) {
+    background: linear-gradient(var(--pressed) 0 0), var(--semantic-color-background-canvas);
+  }
+
+  .under-mouse .icon {
+    inline-size: 30px;
+    min-inline-size: 0;
+    block-size: 30px;
+    min-block-size: 0;
+    color: var(--quiet);
+  }
+
+  .under-mouse .icon:hover {
+    color: var(--semantic-color-text-primary);
+  }
+
+  .under-mouse svg {
+    inline-size: 18px;
+    block-size: 18px;
+  }
+}
+
 .behind {
   display: flex;
   align-items: stretch;
@@ -2864,6 +2901,60 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   white-space: pre-wrap;
 }
 
+.tabs {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs button {
+  flex: none;
+  min-block-size: 32px;
+  padding-inline: 12px;
+  border-radius: 999px;
+  color: var(--quiet);
+  font-size: 15px;
+}
+
+.tabs button[aria-current] {
+  background: var(--fill);
+  color: var(--semantic-color-text-primary);
+}
+
+.keys section {
+  margin-block-start: 14px;
+}
+
+.keys h3 {
+  margin: 0 0 4px;
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.keys dl {
+  margin: 0;
+}
+
+.keys dl > div {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  min-block-size: 32px;
+}
+
+.keys dd {
+  margin: 0;
+}
+
+.option .only-keys,
+.approval .buttons .only-keys {
+  margin-inline-start: 8px;
+}
+
 .desktop {
   position: relative;
 }
@@ -3011,6 +3102,32 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   gap: 4px;
   inline-size: 100%;
   font-size: 14px;
+}
+
+.fields .address {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fields .address legend {
+  margin-block-end: 8px;
+  padding: 0;
+  color: var(--quiet);
+  font-size: 14px;
+}
+
+.fields .address label {
+  min-inline-size: 0;
+}
+
+.fields .address [data-wide] {
+  grid-column: 1 / -1;
 }
 
 /* A smaller text makes a phone zoom in on the field. */

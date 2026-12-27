@@ -9,7 +9,9 @@ import type { Approval } from "./api.ts";
 import { HeldPress, useHeld } from "./held.tsx";
 import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import { KeyHint } from "./keys.tsx";
 import { Notice } from "./notice.tsx";
+import { useOffered } from "./offered.ts";
 
 export type Approvals = {
   waiting: ReadonlyArray<Approval>;
@@ -68,10 +70,11 @@ export function ApprovalCards({
   return (
     <>
       <Notice problem={problem} />
-      {waiting.map((approval) => (
+      {waiting.map((approval, index) => (
         <ApprovalCard
           key={callOf(approval)}
           approval={approval}
+          isFirst={index === 0}
           asker={agents?.find((agent) => agent.id === approval.agentId)}
         />
       ))}
@@ -80,7 +83,15 @@ export function ApprovalCards({
 }
 
 /** What an agent would do, drawn as what it is, with the buttons that let it or don't. */
-function ApprovalCard({ approval, asker }: { approval: Approval; asker: AgentRow | undefined }) {
+function ApprovalCard({
+  approval,
+  asker,
+  isFirst,
+}: {
+  approval: Approval;
+  asker: AgentRow | undefined;
+  isFirst: boolean;
+}) {
   const { title, fields, body, warning, url } = askView(
     approval.tool,
     approval.arguments,
@@ -91,15 +102,24 @@ function ApprovalCard({ approval, asker }: { approval: Approval; asker: AgentRow
   const key = callOf(approval);
   const { presses, problems, press, undo } = useHeld();
   const held = presses.get(key);
-  if (held !== undefined) {
-    return <HeldPress press={held} about={title.replace(/\?$/, "")} onUndo={() => undo(key)} />;
-  }
   const decide = (allow: boolean) =>
     press(key, {
       said: allow ? "Approved" : "Refused",
       ms: allow ? HOLD_MS.yes : HOLD_MS.no,
       send: () => api.decide(approval, allow),
     });
+  const hasKeys = asker === undefined && isFirst && held === undefined;
+  useOffered(
+    hasKeys
+      ? [
+          { name: "approve", label: `Approve: ${title}`, run: () => decide(true) },
+          { name: "refuse", label: `Don’t: ${title}`, run: () => decide(false) },
+        ]
+      : [],
+  );
+  if (held !== undefined) {
+    return <HeldPress press={held} about={title.replace(/\?$/, "")} onUndo={() => undo(key)} />;
+  }
   return (
     <section className="approval" aria-label={title}>
       {asker !== undefined && (
@@ -137,9 +157,11 @@ function ApprovalCard({ approval, asker }: { approval: Approval; asker: AgentRow
       )}
       <Notice problem={problems.get(key)} />
       <div className="buttons">
-        <Button onClick={() => decide(true)}>Approve</Button>
+        <Button onClick={() => decide(true)}>
+          Approve {hasKeys && <KeyHint name="approve" />}
+        </Button>
         <Button hierarchy="secondary" onClick={() => decide(false)}>
-          Don’t
+          Don’t {hasKeys && <KeyHint name="refuse" />}
         </Button>
         <span className="quiet">Until {moment(approval.until, "en")}</span>
       </div>

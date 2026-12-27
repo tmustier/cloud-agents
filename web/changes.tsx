@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
+import { PanelHead } from "./panel.tsx";
 import type { AgentChanges, ChangedFile } from "../src/changes.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
 import { Diff } from "./diff.tsx";
-import { back, useAction } from "./hooks.ts";
-import { BackIcon } from "./icons.tsx";
+import { useAction } from "./hooks.ts";
 import type { LineComment } from "./line-comment.ts";
 import { Notice } from "./notice.tsx";
 
@@ -90,20 +90,11 @@ export function Changes({
   const { changes, problem } = read;
   return (
     <section className="changes" aria-label="Changes">
-      <header className="bar">
-        <button
-          type="button"
-          className="icon"
-          aria-label="Back to the chat"
-          onClick={() => back(`/a/${id}`)}
-        >
-          <BackIcon />
-        </button>
-        <h1>Changes</h1>
+      <PanelHead agent={id} title="Changes">
         {changes?.state === "saved" && (
           <span className="quiet">as of {ago(changes.capturedAt)} ago</span>
         )}
-      </header>
+      </PanelHead>
       <div className="scroll files">
         <Notice problem={problem} />
         {changes === undefined && problem === undefined && <p className="quiet">Loading…</p>}

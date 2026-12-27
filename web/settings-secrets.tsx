@@ -1,6 +1,7 @@
 import { Button, Input, SegmentedControl } from "@earendil-works/elanor-react";
 import { useEffect, useId, useState } from "react";
 import type { SecretUse } from "../src/secrets.ts";
+import type { AddressPart, BillingAddress } from "../src/typed-secrets.ts";
 import { api } from "./api.ts";
 import type { SecretRow } from "./api.ts";
 import { useAction, useRead } from "./hooks.ts";
@@ -183,23 +184,41 @@ function CardFields({ card, onChange }: { card: CardEntry; onChange: (card: Card
   );
 }
 
-function AddressField({
+const ADDRESS_FIELDS: ReadonlyArray<{
+  part: AddressPart;
+  label: string;
+  fills: string;
+  isWide?: boolean;
+}> = [
+  { part: "street", label: "Street", fills: "address-line1", isWide: true },
+  { part: "unit", label: "Apartment or unit, if any", fills: "address-line2", isWide: true },
+  { part: "city", label: "City", fills: "address-level2" },
+  { part: "region", label: "State or region", fills: "address-level1" },
+  { part: "postcode", label: "ZIP or postcode", fills: "postal-code" },
+  { part: "country", label: "Country", fills: "country-name" },
+];
+
+function AddressFields({
   address,
   onChange,
 }: {
-  address: string;
-  onChange: (address: string) => void;
+  address: BillingAddress;
+  onChange: (address: BillingAddress) => void;
 }) {
   return (
-    <label>
-      <span>Billing address, as your bank has it. Agents can read it</span>
-      <Input
-        autoComplete="billing street-address"
-        placeholder="1 Main St, Apt 2, New York, NY 10001, USA"
-        value={address}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
+    <fieldset className="address">
+      <legend>Billing address, as your bank has it. Agents can read it.</legend>
+      {ADDRESS_FIELDS.map(({ part, label, fills, isWide }) => (
+        <label key={part} data-wide={isWide === true ? "" : undefined}>
+          <span>{label}</span>
+          <Input
+            autoComplete={`billing ${fills}`}
+            value={address[part] ?? ""}
+            onChange={(event) => onChange({ ...address, [part]: event.target.value })}
+          />
+        </label>
+      ))}
+    </fieldset>
   );
 }
 
@@ -213,7 +232,7 @@ function AddressForm({
   onClose: () => void;
 }) {
   const action = useAction();
-  const [address, setAddress] = useState(use.address ?? "");
+  const [address, setAddress] = useState(use.address ?? {});
   return (
     <form
       className="fields"
@@ -222,7 +241,7 @@ function AddressForm({
         void action.run(() => save({ ...use, address })).then((saved) => saved && onClose());
       }}
     >
-      <AddressField address={address} onChange={setAddress} />
+      <AddressFields address={address} onChange={setAddress} />
       <Notice problem={action.problem} />
       <div className="does">
         <Button type="submit" disabled={action.pending}>
@@ -274,7 +293,7 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
   const [repo, setRepo] = useState("");
   const [kind, setKind] = useState<Kind>("proxy");
   const [form, setForm] = useState<Form>("card");
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState<BillingAddress>({});
   const [card, setCard] = useState(NO_CARD);
   const [hosts, setHosts] = useState("");
   const [header, setHeader] = useState("");
@@ -390,7 +409,7 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
           {isCard && (
             <>
               <CardFields card={card} onChange={setCard} />
-              <AddressField address={address} onChange={setAddress} />
+              <AddressFields address={address} onChange={setAddress} />
             </>
           )}
         </>

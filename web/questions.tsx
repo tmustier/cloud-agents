@@ -1,10 +1,12 @@
 import { Button } from "@earendil-works/elanor-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { AgentAsk, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { asksLine } from "../clients/pi-roam/whose-move.ts";
 import { api } from "./api.ts";
 import { HeldPress, useHeld } from "./held.tsx";
+import { KeyHint } from "./keys.tsx";
 import { Notice } from "./notice.tsx";
+import { useOffered } from "./offered.ts";
 
 // agent-default (not a user rule): 2026-12-27 — how long an answer can be taken back.
 const HOLD_MS = 5000;
@@ -27,27 +29,11 @@ export function Questions({
 }) {
   const [picked, setPicked] = useState(NONE);
   const [isOpen, setOpen] = useState(false);
+  const section = useRef<HTMLElement>(null);
   const { presses, sent, problems, press, undo } = useHeld();
   const asks = (agent.asks ?? []).filter(({ id }) => !sent.has(id));
   const key = asks.map(({ id }) => id).join(" ");
   const held = presses.get(key);
-  if (asks.length === 0 || agent.access !== undefined || sent.has(key)) {
-    return null;
-  }
-  if (held !== undefined) {
-    return <HeldPress press={held} about={asksLine(asks)} onUndo={() => undo(key)} />;
-  }
-  if (isBrief && asks.length > 1 && !isOpen) {
-    return (
-      <section className="questions" data-brief="">
-        <div className="options">
-          <button type="button" className="option" onClick={() => setOpen(true)}>
-            Answer {asks.length} questions
-          </button>
-        </div>
-      </section>
-    );
-  }
   const answersOf = (of: ReadonlyMap<string, string>) =>
     asks.flatMap(({ id }) => {
       const text = of.get(id)?.trim() ?? "";
@@ -75,11 +61,49 @@ export function Questions({
     }
   };
   const ready = answersOf(picked).length;
+  const isOver = asks.length === 0 || agent.access !== undefined || sent.has(key);
+  const next = asks.find(({ id }) => (picked.get(id) ?? "") === "");
+  const isAnswerable = !isOver && !isBrief && held === undefined;
+  useOffered(
+    isAnswerable
+      ? [
+          ...(next?.options ?? []).map(({ label }, index) => ({
+            name: `answer-${index + 1}`,
+            label: `Answer: ${label}`,
+            run: () => {
+              pick(next?.id ?? "", label);
+              section.current?.scrollIntoView({ block: "nearest" });
+            },
+          })),
+          ...(ready > 0
+            ? [{ name: "send-answers", label: "Send the answers", run: () => answer(picked) }]
+            : []),
+        ]
+      : [],
+  );
+  if (isOver) {
+    return null;
+  }
+  if (held !== undefined) {
+    return <HeldPress press={held} about={asksLine(asks)} onUndo={() => undo(key)} />;
+  }
+  if (isBrief && asks.length > 1 && !isOpen) {
+    return (
+      <section className="questions" data-brief="">
+        <div className="options">
+          <button type="button" className="option" onClick={() => setOpen(true)}>
+            Answer {asks.length} questions
+          </button>
+        </div>
+      </section>
+    );
+  }
   const picks = asks.flatMap((ask) =>
     ask.pick === undefined ? [] : [[ask.id, ask.pick] as const],
   );
   return (
     <section
+      ref={section}
       className="questions"
       data-brief={isBrief ? "" : undefined}
       aria-label={asks.length === 1 ? "Question" : "Questions"}
@@ -91,6 +115,7 @@ export function Questions({
           number={asks.length > 1 ? index + 1 : undefined}
           isSaid={isBrief && asks.length === 1}
           isBrief={isBrief}
+          hasKeys={isAnswerable && ask.id === next?.id}
           answer={picked.get(ask.id) ?? ""}
           onPick={(text) => pick(ask.id, text)}
           onWrite={(text) => setPicked(new Map([...picked, [ask.id, text]]))}
@@ -128,6 +153,7 @@ function Question({
   number,
   isSaid,
   isBrief,
+  hasKeys,
   answer,
   onPick,
   onWrite,
@@ -137,6 +163,8 @@ function Question({
   number: number | undefined;
   isSaid: boolean;
   isBrief: boolean;
+  /** Whether a number alone picks one of its answers. */
+  hasKeys: boolean;
   answer: string;
   onPick: (text: string) => void;
   onWrite: (text: string) => void;
@@ -152,7 +180,7 @@ function Question({
       )}
       {why !== undefined && !isBrief && <p>{why}</p>}
       <div className="options">
-        {options.map(({ label, effect }) => (
+        {options.map(({ label, effect }, index) => (
           <button
             key={label}
             type="button"
@@ -167,6 +195,7 @@ function Question({
             <span>
               {label}
               {label === pick && <span className="pick">agent pick</span>}
+              {hasKeys && <KeyHint name={`answer-${index + 1}`} />}
             </span>
             {effect !== undefined && !isBrief && <span className="quiet">{effect}</span>}
           </button>

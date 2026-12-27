@@ -11,6 +11,7 @@ import {
 import { problemOf, useNow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
+import { useOffered } from "./offered.ts";
 
 /** A press that has not been sent yet. */
 type Press = { said: string; about?: string | undefined; until: number };
@@ -95,6 +96,12 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   const held = useMemo(
     () => ({ presses, sent, problems, press, undo }),
     [presses, sent, problems, press, undo],
+  );
+  const [newest] = [...presses].slice(-1);
+  useOffered(
+    newest === undefined
+      ? []
+      : [{ name: "undo", label: `Undo: ${newest[1].said}`, run: () => undo(newest[0]) }],
   );
   const shown = [...presses].flatMap(([key, { said, about, until }]) =>
     about === undefined ? [] : [{ key, said, about, until }],

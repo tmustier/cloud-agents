@@ -61,6 +61,9 @@ function freePort(): Promise<number> {
 const sorted = (ids: ReadonlyArray<unknown>) =>
   ids.map(String).toSorted((a, b) => a.localeCompare(b));
 
+const drinkQuestion = (question: string) =>
+  `/ask_owner ${JSON.stringify({ questions: [{ question, options: [{ label: "Tea" }, { label: "Coffee" }] }] })}`;
+
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
   const state = join(folder, "state");
@@ -1123,7 +1126,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const isShown = `[...document.querySelectorAll('[data-agent="${id}"]')].length > 0`;
     await press(".chat", '[aria-label="Archive"]');
     await until(`document.querySelector(".toasts .held")?.innerText.startsWith("Archived")`);
-    await until(`location.pathname === "/" && !(${isShown})`);
+    await until(`location.pathname !== "/a/${id}" && !(${isShown})`);
     await press(".toasts", ".held button");
     await until(isShown);
     expect(await listing(id)).not.toHaveProperty("archivedAt");
@@ -1222,6 +1225,68 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     const path = `/agents/${id}/schedules`;
     await expect(worker.api("POST", path, { run: "gone" })).rejects.toThrow("has ended");
+  });
+
+  it("moves, answers and archives with single keys, which a message box keeps to itself", async () => {
+    const first = await start(drinkQuestion("What to drink first?"));
+    const second = await start(drinkQuestion("What to drink second?"));
+    for (const id of [first, second]) {
+      await vi.waitFor(async () => {
+        expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+      }, WAIT);
+    }
+    const { page, shows, during, until } = await openPage(`/a/${second}`);
+    const key = (name: string) =>
+      page.run(
+        `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(name)}, bubbles: true, cancelable: true }))`,
+      );
+    const at = (path: string) => until(`location.pathname === ${JSON.stringify(path)}`);
+    await during(async () => {
+      await shows("What to drink second?");
+      await until(`document.querySelectorAll(".list a[data-agent]").length >= 2`);
+      await until(`document.querySelectorAll(".chat .option .only-keys").length === 2`);
+      await key("j");
+      await until(`location.pathname !== "/a/${second}"`);
+      await key("k");
+      await at(`/a/${second}`);
+      await shows("What to drink second?");
+
+      await key("r");
+      await until(`document.activeElement === ${BOX}`);
+      await page.type("j2e");
+      expect((await page.run(`${BOX}.innerText`)).value).toContain("j2e");
+      await key("Escape");
+      await until(`document.activeElement !== ${BOX}`);
+
+      await until(`document.querySelectorAll(".chat .option").length > 1`);
+      await key("2");
+      await until(`document.querySelector(".chat .held")?.innerText.startsWith("Coffee")`);
+      await key("z");
+      await until(`document.querySelector(".chat .held") === null`);
+      expect((await listing(second))?.["asks"]).toHaveLength(1);
+      await key("1");
+      await vi.waitFor(async () => {
+        expect((await listing(second))?.["asks"] ?? []).toHaveLength(0);
+      }, WAIT);
+      await says(second, "assistant", "Tea");
+
+      await key("?");
+      await shows("They work while you aren’t writing.");
+      await key("j");
+      await at(`/a/${second}`);
+      await page.run(`document.querySelector(".keys button").click()`);
+      await until(`document.querySelector(".keys") === null`);
+      await vi.waitFor(async () => {
+        expect(await listing(second)).toMatchObject({ status: "idle" });
+      }, WAIT);
+      await until(`document.querySelector('.chat [aria-label="Archive"]') !== null`);
+      await key("e");
+      await until(`location.pathname.startsWith("/a/") && location.pathname !== "/a/${second}"`);
+      await until(`document.querySelector(".toasts .held")?.innerText.startsWith("Archived")`);
+      await key("z");
+      await until(`document.querySelector(".toasts") === null`);
+      expect(await listing(second)).toBeDefined();
+    });
   });
 
   it("says in words what a command does, how long it has run, and what it printed last", async () => {

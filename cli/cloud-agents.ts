@@ -15,6 +15,7 @@ import { parseSharing } from "../src/sharing.ts";
 import type { Sharing } from "../src/sharing.ts";
 import { runOutboundRunner } from "./runner.ts";
 import { login } from "./login.ts";
+import { ADDRESS_PARTS } from "../src/typed-secrets.ts";
 import { readCard, readSecretValue } from "./secrets.ts";
 import { runShell } from "./shell.ts";
 
@@ -97,12 +98,13 @@ const USAGE = `cloud-agents <command>
                                 WARNING: agents get the value itself, in the sandbox's environment. They, and all
                                 they run, can read it and leak it. Prefer --host; use this only for a tool that
                                 must hold the value
-  secrets set <NAME> [--repo owner/name] (--card [--address "<billing address>"] | --typed)
+  secrets set <NAME> [--repo owner/name] (--card [--street S] [--unit U] [--city C] [--region R] [--postcode P] [--country C] | --typed)
                                 For web forms. Agents can't read it: when one needs it on a page it asks you, and
                                 once you approve it is typed there, shown as dots and kept out of what the agent
                                 reads. --card asks for number, expiry, security code and name, or takes them as
-                                JSON; leave the number empty to keep the card and set its billing address, which
-                                agents can read. --typed is one line of text, such as a passport number
+                                JSON; leave the number empty to keep the card and set its billing address, --street
+                                to --country, which agents can read. --typed is one line of text, such as a
+                                passport number
                                 All: without --repo it is for every agent. The value is asked for, piped in
                                 or printed by --value-cmd "<command>". Set again to change the value or the use
   secrets rm <NAME> [--repo owner/name]
@@ -1029,7 +1031,12 @@ async function secretsCommand(args: Array<string>): Promise<void> {
   const isEnv = flag(args, "--env");
   const isCard = flag(args, "--card");
   const isText = flag(args, "--typed");
-  const address = option(args, "--address");
+  const parts = Object.keys(ADDRESS_PARTS).flatMap((part): Array<[string, string]> => {
+    const value = option(args, `--${part}`);
+    return value === undefined ? [] : [[part, value]];
+  });
+  const address: Record<string, string> | undefined =
+    parts.length === 0 ? undefined : Object.fromEntries(parts);
   if (repo?.trim() === "") {
     throw new Error("--repo is empty. Leave it out for a secret every agent gets.");
   }
@@ -1063,7 +1070,7 @@ async function secretsCommand(args: Array<string>): Promise<void> {
     (!isCard && address !== undefined)
   ) {
     throw new Error(
-      'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card [--address "<billing address>"] | --typed) [--value-cmd "<command>"]',
+      'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card [--street S] [--unit U] [--city C] [--region R] [--postcode P] [--country C] | --typed) [--value-cmd "<command>"]',
     );
   }
   const secret = await apiObject("PUT", `/secrets/${encodeURIComponent(name)}${query}`, {
