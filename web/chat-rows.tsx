@@ -39,7 +39,9 @@ import { handBackOf } from "./hand-back.ts";
 import type { ProofKind } from "./hand-back.ts";
 import { Tracks } from "./tracks.tsx";
 import { isLivePage } from "../src/live-page.ts";
+import { isMapView } from "../src/map-view.ts";
 import { LivePage } from "./live-page.tsx";
+import { MapView } from "./map-view.tsx";
 import { Pictures, PictureStrip, Recording } from "./pictures.tsx";
 import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
@@ -289,13 +291,20 @@ function MadeRow({ agent, made }: { agent: string; made: Made }) {
   const urlOf = useFileUrl(agent);
   const shared = useSharedAgent(agent);
   const pages = made.files.filter((file) => isLivePage(file.contentType));
+  const maps = made.files.filter((file) => isMapView(file.contentType));
   return (
     <div className="made">
       {made.changes.map((change) => (
         <BeforeAfter key={change.after.id} change={change} urlOf={urlOf} />
       ))}
       <PictureStrip shots={made.pictures.map((picture) => shotOf(agent, picture))} />
-      <Files agent={agent} files={made.files.filter((file) => !pages.includes(file))} />
+      <Files
+        agent={agent}
+        files={made.files.filter((file) => !pages.includes(file) && !maps.includes(file))}
+      />
+      {maps.map((map) => (
+        <MapView key={map.id} id={map.id} name={map.name} shared={shared} />
+      ))}
       {pages.map((page) => (
         <LivePage key={page.id} id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />
       ))}

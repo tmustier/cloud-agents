@@ -21,6 +21,14 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       return answerGmail(request);
     case "mcp.mail.superhuman.com":
       return answerSuperhuman(request);
+    case "server.arcgisonline.com": {
+      const isDark = pathname.includes("World_Dark_Gray_Base");
+      const bg = isDark ? "#232528" : "#f4f2ec";
+      const line = isDark ? "#2f3338" : "#e3dfd5";
+      const road = isDark ? "#383d44" : "#ffffff";
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><rect width="256" height="256" fill="${bg}"/><path d="M0 64H256M0 192H256M64 0V256M192 0V256" stroke="${line}" stroke-width="1"/><path d="M0 128H256M128 0V256" stroke="${road}" stroke-width="3"/></svg>`;
+      return new Response(svg, { headers: { "content-type": "image/svg+xml" } });
+    }
     default:
       return Response.json({ error: `${host} has no stand-in in offline/` }, { status: 503 });
   }

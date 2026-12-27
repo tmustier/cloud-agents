@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
 import { APPS, directory } from "../src/connector-directory.ts";
+import { MAP_VIEW_TYPE } from "../src/map-view.ts";
+import { parseTileRequest, tileAnswer } from "../src/tiles.ts";
 
 const root = join(import.meta.dirname, "..");
 const folder = join(tmpdir(), "cloud-agents-page");
@@ -83,6 +85,14 @@ const agents = [
     parentId: "devloop",
     requester: "devloop",
     repo: APP,
+  }),
+  agent("sydney-dinner", "Sydney dinner tonight", 1 * MINUTE, {
+    project: inProject("p-trip"),
+    task: "Find amazing spots open for dinner tonight near Potts Point.",
+  }),
+  agent("sydney-itinerary", "Two days in Sydney", 3 * MINUTE, {
+    project: inProject("p-trip"),
+    task: "Plan Mon 28 and Tue 29 Dec around Bondi, the harbour, and Surry Hills.",
   }),
   agent("devloop", "overnight-devloop", 2 * MINUTE, {
     repo: APP,
@@ -477,8 +487,265 @@ const ran = (row) => ({
   runs: { all: (row.runs?.all ?? 0) + 1, woke: row.runs?.woke ?? 0 },
 });
 
+const PREVIEW_FILES = new Map([
+  [
+    "map-sydney-dinner",
+    JSON.stringify({
+      version: 1,
+      title: "Sydney Dinner Tonight · Sun 27 Dec",
+      subtitle: "6 spots open late near Spicers Potts Point",
+      mode: "places",
+      route: false,
+      pickPrompt: "Pick for tonight",
+      anchor: { name: "Spicers Potts Point", lat: -33.8698, lng: 151.2244, note: "Your hotel" },
+      places: [
+        {
+          id: "odenbar",
+          name: "O'denbar UMAMI",
+          lat: -33.8707,
+          lng: 151.2254,
+          category: "food",
+          area: "Potts Point",
+          address: "119 Macleay St, Potts Point",
+          rating: "4.9★",
+          price: "$$",
+          hours: "Open to 10:30pm",
+          distance: "2 min walk",
+          status: "Happy hour 9–10pm right now · walk-in",
+          statusTone: "positive",
+          note: "Cozy dashi-broth oden counter (daikon, egg, sashimi, sake) right up the street.",
+          tags: ["Walkable", "Japanese", "Walk-in"],
+          url: "https://odenbarumami.com.au/",
+          phone: "+61 2 9357 4555",
+        },
+        {
+          id: "labuvette",
+          name: "La Buvette",
+          lat: -33.8701,
+          lng: 151.2237,
+          category: "drink",
+          area: "Potts Point",
+          address: "Challis Ave, Potts Point",
+          rating: "1 Hat",
+          price: "$$$",
+          hours: "Open to midnight",
+          distance: "3 min walk",
+          status: "Street tables walk-in until midnight",
+          statusTone: "positive",
+          note: "Tiny French wine bar from the Bar Copains team: comté gougères, snails, steak au poivre.",
+          tags: ["Walkable", "French", "Walk-in"],
+        },
+        {
+          id: "chochosan",
+          name: "Cho Cho San",
+          lat: -33.8712,
+          lng: 151.2251,
+          category: "food",
+          area: "Potts Point",
+          address: "73 Macleay St, Potts Point",
+          rating: "1 Hat",
+          price: "$$$",
+          hours: "Open to 11pm",
+          distance: "3 min walk",
+          status: "Bar seats available now",
+          statusTone: "positive",
+          note: "Sleek white-tiled izakaya: kingfish sashimi, hibachi skewers, eggplant miso.",
+          tags: ["Walkable", "Japanese"],
+        },
+        {
+          id: "apollo",
+          name: "The Apollo",
+          lat: -33.8719,
+          lng: 151.2248,
+          category: "food",
+          area: "Potts Point",
+          address: "44 Macleay St, Potts Point",
+          rating: "4.7★",
+          price: "$$$",
+          hours: "Open to 11pm",
+          distance: "4 min walk",
+          status: "Walk-in bar · kitchen closes 10pm",
+          statusTone: "warning",
+          note: "Lively Greek taverna: saganaki with honey & oregano, taramasalata, slow-cooked lamb.",
+          tags: ["Walkable", "Greek"],
+        },
+        {
+          id: "elevenbarrack",
+          name: "Eleven Barrack",
+          lat: -33.8673,
+          lng: 151.2063,
+          category: "food",
+          area: "CBD",
+          address: "11 Barrack St, Sydney",
+          rating: "2 Hats",
+          price: "$$$$",
+          hours: "Open to 11pm",
+          distance: "8 min Uber",
+          status: "Live tables at 21:30, 21:45 on SevenRooms",
+          statusTone: "positive",
+          note: "Grand dining room in a former bank with silver pots of béarnaise and a deep wine list.",
+          tags: ["Short Uber", "Bookable"],
+          bookingUrl: "https://www.sevenrooms.com/",
+        },
+        {
+          id: "vincenzos",
+          name: "Vin-Cenzo's",
+          lat: -33.8777,
+          lng: 151.2156,
+          category: "food",
+          area: "Darlinghurst",
+          address: "Liverpool St, Darlinghurst",
+          rating: "2 Hats",
+          price: "$$$",
+          hours: "Open to midnight",
+          distance: "12 min walk",
+          status: "Counter seating walk-in",
+          statusTone: "positive",
+          note: "Critics' favourite Italian: chicken & mortadella agnolotti in brodo, scampi, cellar list.",
+          tags: ["Walkable", "Italian", "Walk-in"],
+        },
+      ],
+    }),
+  ],
+  [
+    "map-sydney-itinerary",
+    JSON.stringify({
+      version: 1,
+      title: "Two Days in Sydney",
+      subtitle: "Coastal walk, harbour ferry & Surry Hills dining",
+      mode: "itinerary",
+      route: true,
+      pickPrompt: "Update stops",
+      anchor: { name: "Spicers Potts Point", lat: -33.8698, lng: 151.2244, note: "Base" },
+      days: [
+        { id: "mon", label: "Mon 28", summary: "Bondi to Bronte coastal walk & Paddington" },
+        { id: "tue", label: "Tue 29", summary: "Art Gallery, harbour ferry & Kiln rooftop" },
+      ],
+      places: [
+        {
+          id: "icebergs",
+          name: "Bondi Icebergs Pool",
+          lat: -33.8951,
+          lng: 151.2744,
+          category: "sight",
+          area: "Bondi",
+          day: "mon",
+          order: 1,
+          time: "09:00",
+          duration: "1.5 hr",
+          status: "Open 6am–6:30pm · A$10 entry",
+          statusTone: "positive",
+          note: "Ocean lap pool + sauna right above the surf before starting the cliff walk.",
+        },
+        {
+          id: "bronte",
+          name: "Bronte Baths & Coastal Walk",
+          lat: -33.9038,
+          lng: 151.2683,
+          category: "activity",
+          area: "Bronte",
+          day: "mon",
+          order: 2,
+          time: "10:45",
+          duration: "1 hr",
+          travel: "35 min cliffside walk from Bondi",
+          note: "Dramatic sandstone headlands past Tamarama down to Bronte rock pool.",
+        },
+        {
+          id: "seans",
+          name: "Sean's Panaroma",
+          lat: -33.8906,
+          lng: 151.2815,
+          category: "food",
+          area: "North Bondi",
+          day: "mon",
+          order: 3,
+          time: "12:30",
+          duration: "1.5 hr",
+          travel: "10 min Uber back to North Bondi",
+          rating: "1 Hat · 4.8★",
+          price: "$$$",
+          status: "Lunch table held for 2",
+          statusTone: "positive",
+          booked: true,
+          note: "Iconic farm-to-table beachside dining room overlooking Bondi.",
+        },
+        {
+          id: "agnsw",
+          name: "Art Gallery of NSW (Sydney Modern)",
+          lat: -33.8688,
+          lng: 151.2174,
+          category: "sight",
+          area: "The Domain",
+          day: "tue",
+          order: 1,
+          time: "10:30",
+          duration: "2 hr",
+          travel: "12 min walk through Woolloomooloo",
+          note: "SANAA-designed glass pavilions and the subterranean Tank gallery.",
+        },
+        {
+          id: "kiln",
+          name: "Kiln at Ace Hotel",
+          lat: -33.8782,
+          lng: 151.2116,
+          category: "food",
+          area: "Surry Hills",
+          day: "tue",
+          order: 2,
+          time: "19:30",
+          duration: "2 hr",
+          travel: "15 min walk or 5 min Uber",
+          rating: "1 Hat",
+          price: "$$$",
+          status: "Confirmed #7GC2YKAH · à la carte",
+          statusTone: "positive",
+          booked: true,
+          note: "Level 18 wood-fired kitchen and terrace overlooking Surry Hills.",
+          bookingUrl: "https://www.sevenrooms.com/explore/kiln/",
+        },
+      ],
+    }),
+  ],
+]);
+
 function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
   const start = updatedAt - 6 * MINUTE;
+  if (id === "sydney-dinner" || id === "sydney-itinerary") {
+    const fileId = id === "sydney-dinner" ? "map-sydney-dinner" : "map-sydney-itinerary";
+    const bytes = PREVIEW_FILES.get(fileId)?.length ?? 0;
+    return [
+      said(1, task, start, { author: owner ?? "ada" }),
+      {
+        id: 2,
+        role: "assistant",
+        parts: [{ type: "tool_call", callId: "m1", name: "show_map", arguments: { title: id } }],
+        at: start + 10_000,
+      },
+      {
+        id: 3,
+        role: "tool",
+        parts: [
+          {
+            type: "tool_result",
+            callId: "m1",
+            name: "show_map",
+            text: `Uploaded file "${id}.map.json" (${bytes} bytes, ${MAP_VIEW_TYPE}). fileId=${fileId}`,
+            isError: false,
+            durationMs: 120,
+          },
+        ],
+        at: start + 11_000,
+      },
+      answered(
+        4,
+        id === "sydney-dinner"
+          ? "**O'denbar UMAMI** is a 2-minute walk up Macleay St with happy hour until 10pm; **La Buvette** and **Cho Cho San** are right next door if you want French wine or izakaya instead."
+          : "Mapped **Mon 28** (Bondi coastal walk → Sean's lunch) and **Tue 29** (Sydney Modern → **Kiln** at 19:30). Tap any stop to inspect or shortlist changes.",
+        updatedAt,
+      ),
+    ];
+  }
   if (id === "theirs-prompt") {
     const envelope = "[source=user author=ada requester=ada]\n\n";
     return [
@@ -1303,6 +1570,26 @@ const serve = async (request, response) => {
       setTimeout(resolve, slowMs);
     });
     const path = pathname.slice("/api".length);
+    const tile = parseTileRequest(path.split("/").filter(Boolean));
+    if (tile !== undefined && request.method === "GET") {
+      const tileResponse = await tileAnswer(tile);
+      response.writeHead(tileResponse.status, {
+        "content-type": tileResponse.headers.get("content-type") ?? "image/png",
+        "cache-control": tileResponse.headers.get("cache-control") ?? "no-store",
+      });
+      response.end(Buffer.from(await tileResponse.arrayBuffer()));
+      return;
+    }
+    const previewFileId = /^\/files\/([\w-]+)$/.exec(path)?.[1];
+    if (
+      previewFileId !== undefined &&
+      request.method === "GET" &&
+      PREVIEW_FILES.has(previewFileId)
+    ) {
+      response.writeHead(200, { "content-type": MAP_VIEW_TYPE, "cache-control": "no-store" });
+      response.end(PREVIEW_FILES.get(previewFileId));
+      return;
+    }
     const followed = /^\/agents\/([\w-]+)\/stream$/.exec(path)?.[1];
     const one = agents.find(({ id }) => id === followed);
     if (one !== undefined) {

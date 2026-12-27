@@ -55,6 +55,7 @@ import type { Ask } from "./asks";
 import { draftIn } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { pictureAnswer } from "./downloads";
+import { MAP_VIEW_TYPE, parseMapView } from "./map-view";
 import {
   automaticName,
   failureLine,
@@ -313,8 +314,9 @@ Other agents and files:
 - agent_stop stops an agent (pass tree=true to stop it and all of its descendants).
 - agent_archive puts finished agents away, yourself included, when your owner or your task asks for it.
 - send_file uploads a file from your execution environment or inline content to R2, returning a fileId and optionally notifying another agent. Your owner sees the file in this conversation, a picture as a picture, a recording as one to play and an HTML file as a live page they can use, so send what you made and they should look at, such as a report or a picture of something new; read_file_ref reads a fileId or saves it locally.
+- show_map shows an interactive map with place cards, filters, routes and day tabs right inside the conversation, with a full-screen mobile view and links to Apple Maps, Google Maps, booking pages and phone numbers. What your owner picks there goes into their message box for them to send.
 
-Showing something to use: when a page your owner can work with says it better than text, such as decisions to make, options to compare, a list to sort or a plan to mark up, write that page for them and send it with send_file; its description says how. For plain questions, use ask_owner.
+Showing something to use: for places, restaurants, hotels, routes or itineraries, use show_map. When another page your owner can work with says it better than text, such as decisions to make, options to compare, a list to sort or a plan to mark up, write that page for them and send it with send_file; its description says how. For plain questions, use ask_owner.
 
 Showing a change: when your work changes what something looks like or how it behaves on screen, such as a page, a layout, a chart or a document, show your owner how it was before and how it is now, so that they see what changed without running it: send_file takes both, with \`before\`. Do it before your last message. Take the picture of before as you start, when you can. Nobody has to ask for it; a change nobody can see needs none.
 
@@ -2195,6 +2197,236 @@ export class Agent extends DurableObject<Env> {
           }
           return {
             output: [{ type: "text", text: `${formatSentFile(record, toAgent)}${shownBefore}` }],
+          };
+        },
+      },
+      {
+        name: "show_map",
+        description:
+          "Show an interactive map of places or a day-by-day itinerary right inside the conversation, styled for mobile and desktop with real map tiles, pan/zoom, full-screen sheet, pin-to-card sync, tag filters, day tabs, connecting routes, and direct Apple Maps / Google Maps / booking / call buttons. Whatever your owner picks or shortlists goes into their message box as a chip for them to send back to you. Each place can optionally include sandbox image paths in `photos` (or `photo`), which are stored automatically.",
+        parameters: {
+          type: "object",
+          required: ["title", "places"],
+          properties: {
+            title: { type: "string", description: "Short heading shown above the map." },
+            subtitle: { type: "string", description: "Optional one-line context below the title." },
+            mode: {
+              type: "string",
+              enum: ["places", "itinerary"],
+              description:
+                "Optional layout mode: 'places' for finding/comparing spots, 'itinerary' for a timed or multi-day plan. Inferred automatically when `days` or `place.day` is provided.",
+            },
+            route: {
+              type: "boolean",
+              description:
+                "Draw a route line connecting stops in order (defaults to true in itinerary mode, false in places mode).",
+            },
+            pickPrompt: {
+              type: "string",
+              description:
+                "Optional short verb for what picking places means in the reply chip, e.g. 'Book' or 'Shortlist'.",
+            },
+            anchor: {
+              type: "object",
+              description:
+                "Optional starting point or base location shown with a home pin, e.g. the hotel.",
+              required: ["name", "lat", "lng"],
+              properties: {
+                name: { type: "string" },
+                lat: { type: "number" },
+                lng: { type: "number" },
+                note: { type: "string" },
+              },
+            },
+            days: {
+              type: "array",
+              description: "Optional days for an itinerary; drives the day switcher tabs.",
+              items: {
+                type: "object",
+                required: ["label"],
+                properties: {
+                  id: { type: "string" },
+                  label: { type: "string" },
+                  summary: { type: "string" },
+                },
+              },
+            },
+            places: {
+              type: "array",
+              description: "Places or itinerary stops to plot on the map.",
+              items: {
+                type: "object",
+                required: ["name", "lat", "lng"],
+                properties: {
+                  id: { type: "string" },
+                  name: { type: "string" },
+                  lat: { type: "number" },
+                  lng: { type: "number" },
+                  category: {
+                    type: "string",
+                    enum: [
+                      "food",
+                      "drink",
+                      "coffee",
+                      "stay",
+                      "sight",
+                      "shop",
+                      "activity",
+                      "transit",
+                      "other",
+                    ],
+                  },
+                  area: { type: "string", description: "Neighbourhood or district." },
+                  address: { type: "string" },
+                  rating: { type: "string", description: "e.g. '4.9★' or '1 Hat · 4.8★'." },
+                  price: { type: "string", description: "e.g. '$$$' or 'A$420/night'." },
+                  hours: { type: "string", description: "e.g. 'Open to 10:30pm'." },
+                  status: {
+                    type: "string",
+                    description: "Availability or live cue, e.g. 'Live 21:30 on SevenRooms'.",
+                  },
+                  statusTone: { type: "string", enum: ["positive", "warning", "neutral"] },
+                  distance: { type: "string", description: "e.g. '3 min walk' or '8 min Uber'." },
+                  note: { type: "string", description: "Concise reason to go or what to order." },
+                  tags: {
+                    type: "array",
+                    items: { type: "string" },
+                    description: "Filter pills shown above the map, e.g. ['Walkable', 'Japanese'].",
+                  },
+                  url: { type: "string", description: "Website URL (https://)." },
+                  bookingUrl: { type: "string", description: "Direct reservation URL (https://)." },
+                  phone: { type: "string", description: "Phone number for one-tap Call." },
+                  photo: {
+                    type: "string",
+                    description: "Optional sandbox image path or existing fileId.",
+                  },
+                  photos: {
+                    type: "array",
+                    description:
+                      "Optional list of sandbox image paths, fileIds, or { path|fileId, caption } objects.",
+                    items: {},
+                  },
+                  day: { type: "string", description: "Matching day id or label in an itinerary." },
+                  order: { type: "number" },
+                  time: { type: "string", description: "Time slot, e.g. '19:30' or 'Morning'." },
+                  duration: { type: "string", description: "e.g. '1.5 hr'." },
+                  travel: {
+                    type: "string",
+                    description: "How to get here from the previous stop, e.g. '12 min walk'.",
+                  },
+                  booked: { type: "boolean", description: "True when already reserved/confirmed." },
+                },
+              },
+            },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs, api, context) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const rawPlaces = Array.isArray(args["places"]) ? args["places"] : undefined;
+          const resolvedPlaces: Array<unknown> = [];
+          if (rawPlaces !== undefined) {
+            for (const [placeIndex, rawPlace] of rawPlaces.entries()) {
+              if (!isJsonObject(rawPlace)) {
+                resolvedPlaces.push(rawPlace);
+                continue;
+              }
+              const items: Array<unknown> = [];
+              if (Array.isArray(rawPlace["photos"])) {
+                items.push(...rawPlace["photos"]);
+              } else if (rawPlace["photo"] !== undefined) {
+                items.push(rawPlace["photo"]);
+              }
+              if (items.length === 0) {
+                resolvedPlaces.push(rawPlace);
+                continue;
+              }
+              const uploaded: Array<{ fileId: string; caption?: string }> = [];
+              for (const [photoIndex, item] of items.slice(0, 6).entries()) {
+                let fileId: string | undefined;
+                let photoPath: string | undefined;
+                let caption: string | undefined;
+                if (typeof item === "string") {
+                  const trimmed = item.trim();
+                  if (
+                    /^[\w-]{1,100}$/.test(trimmed) &&
+                    !/\.(?:png|jpe?g|webp|gif)$/i.test(trimmed)
+                  ) {
+                    fileId = trimmed;
+                  } else if (trimmed !== "") {
+                    photoPath = trimmed;
+                  }
+                } else if (isJsonObject(item)) {
+                  if (typeof item["caption"] === "string" && item["caption"].trim() !== "") {
+                    caption = item["caption"].trim();
+                  }
+                  if (typeof item["fileId"] === "string" && item["fileId"].trim() !== "") {
+                    fileId = item["fileId"].trim();
+                  } else if (typeof item["path"] === "string" && item["path"].trim() !== "") {
+                    photoPath = item["path"].trim();
+                  }
+                }
+                if (photoPath !== undefined) {
+                  const read = await this.#fileAt(photoPath, context);
+                  if ("error" in read) {
+                    return {
+                      output: [{ type: "text", text: `photo ${photoPath}: ${read.error}` }],
+                      isError: true,
+                    };
+                  }
+                  const mime = contentTypeOf(read.name) ?? "";
+                  if (!/^image\/(?:png|jpeg|webp|gif)$/.test(mime)) {
+                    return {
+                      output: [
+                        {
+                          type: "text",
+                          text: `photo ${photoPath}: must be png, jpg, webp or gif.`,
+                        },
+                      ],
+                      isError: true,
+                    };
+                  }
+                  const photoId = await api.memo(
+                    `map.photo.${api.callId}.${placeIndex}.${photoIndex}`,
+                    crypto.randomUUID(),
+                    context,
+                  );
+                  await this.#keepFile(self, photoId, {
+                    bytes: read.bytes,
+                    name: read.name,
+                    contentType: mime,
+                  });
+                  fileId = photoId;
+                }
+                if (fileId !== undefined) {
+                  uploaded.push(caption === undefined ? { fileId } : { fileId, caption });
+                }
+              }
+              resolvedPlaces.push({ ...rawPlace, photos: uploaded });
+            }
+          }
+          const parsed = parseMapView(
+            rawPlaces === undefined ? args : { ...args, places: resolvedPlaces },
+          );
+          if ("error" in parsed) {
+            return { output: [{ type: "text", text: parsed.error }], isError: true };
+          }
+          const bytes = new TextEncoder().encode(JSON.stringify(parsed.spec));
+          const fileId = await api.memo(`file.id.${api.callId}`, crypto.randomUUID(), context);
+          const slug =
+            parsed.spec.title
+              .toLowerCase()
+              .replaceAll(/[^a-z0-9]+/g, "-")
+              .replaceAll(/^-|-$/g, "")
+              .slice(0, 48) || "map";
+          const record = await this.#keepFile(self, fileId, {
+            bytes,
+            name: `${slug}.map.json`,
+            contentType: MAP_VIEW_TYPE,
+            note: parsed.spec.title,
+          });
+          return {
+            output: [{ type: "text", text: formatSentFile(record) }],
           };
         },
       },

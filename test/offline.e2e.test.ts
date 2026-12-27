@@ -1399,6 +1399,68 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("renders a native interactive map from show_map, filters places, expands full-screen and sends picks", async () => {
+    const mapSpec = {
+      title: "Sydney Dinner Tonight",
+      subtitle: "Open late near Potts Point",
+      pickPrompt: "Book",
+      anchor: { name: "Spicers Potts Point", lat: -33.8698, lng: 151.2244, note: "Your hotel" },
+      places: [
+        {
+          id: "odenbar",
+          name: "O'denbar UMAMI",
+          lat: -33.8707,
+          lng: 151.2254,
+          category: "food",
+          area: "Potts Point",
+          distance: "2 min walk",
+          rating: "4.9★",
+          price: "$$",
+          status: "Happy hour 9–10pm",
+          statusTone: "positive",
+          note: "Cozy dashi oden counter up the street.",
+          tags: ["Walkable", "Japanese"],
+          url: "https://odenbarumami.com.au/",
+        },
+        {
+          id: "kiln",
+          name: "Kiln",
+          lat: -33.8782,
+          lng: 151.2116,
+          category: "food",
+          area: "Surry Hills",
+          distance: "8 min Uber",
+          rating: "1 Hat",
+          price: "$$$",
+          status: "Live 21:30 on SevenRooms",
+          statusTone: "positive",
+          note: "Wood-fired rooftop at Ace Hotel.",
+          tags: ["Short Uber"],
+          bookingUrl: "https://www.sevenrooms.com/explore/kiln/reservations/create/search",
+        },
+      ],
+    };
+    const id = await start(`/show_map ${JSON.stringify(mapSpec)}`);
+    await says(id, "assistant", "Uploaded file");
+    const { until, press, shows, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(`document.querySelectorAll(".map-view .map-pin").length === 2`);
+      await until(
+        `[...document.querySelectorAll(".slippy-tiles img")].some((img) => img.complete && img.naturalWidth > 0)`,
+      );
+      await press(`.map-view .place-act-pick`);
+      await until(
+        `document.querySelector(".field")?.innerText.includes("Book: O'denbar UMAMI (Potts Point)") === true`,
+      );
+      await press(`.map-view .map-expand-btn`);
+      await until(`document.querySelector(".map-sheet") !== null`);
+      await press(`.map-sheet .map-done-btn`);
+      await until(`document.querySelector(".map-sheet") === null`);
+      await press(".field .send");
+      await shows("You said: Book: O'denbar UMAMI (Potts Point)");
+    });
+  });
+
   it("shows a change before and after on the page, and sends a part of a file that is asked for", async () => {
     await onRunner("shows", async (cwd) => {
       writeFileSync(join(cwd, "before.png"), DOT);

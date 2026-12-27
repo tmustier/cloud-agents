@@ -68,6 +68,7 @@ import type { SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
+import { parseTileRequest, tileAnswer } from "./tiles";
 import { withList, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 
@@ -277,6 +278,13 @@ async function answerApi(
   const control = controlForOwner(owner, env.OWNER);
   const directory = getDirectory();
   try {
+    if (parts[0] === "tiles" && request.method === "GET") {
+      const tile = parseTileRequest(parts);
+      if (tile === undefined) {
+        return json({ error: "invalid tile coordinates" }, 400);
+      }
+      return await tileAnswer(tile);
+    }
     if (url.pathname === "/voice/call" && request.method === "POST") {
       const offer = await readOptionalJsonObject(request);
       return await liveCall(offer["sdp"], () => control.renewedSecret(owner, "openai-codex"));
