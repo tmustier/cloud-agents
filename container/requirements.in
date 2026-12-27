@@ -1,0 +1,13 @@
+defusedxml
+lxml
+markitdown[docx,xlsx]
+openpyxl
+pandas
+pdf2image
+pdfplumber
+pillow
+pypdf
+pypdfium2
+pytesseract
+reportlab
+uv

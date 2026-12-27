@@ -195,6 +195,7 @@ So new code must read what the previous release stored, and work with the previo
 
 ## Notes for maintainers
 
+- [Refresh container image inputs](docs/image-inputs.md) (base digests and npm and Python locks).
 - `marked-cjk-friendly` is held at 0.1.3 because 0.1.4 breaks bold and italics in `@earendil-works/elanor-markdown` 0.3.0.
 - `@earendil-works/pi-roam` has an exact version because `vite.config.ts` uses source files it does not export. Try a Pi session after upgrading it (`npm run dev:pi`).
 - `clients/pi-roam/timeline.ts` is a copy of `src/timeline.ts`, as Pi Roam plugins can't import files outside their folder; `npm run check:clients` fails when they differ.

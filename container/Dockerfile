@@ -1,4 +1,4 @@
-FROM --platform=linux/amd64 debian:trixie-slim AS compositor
+FROM --platform=linux/amd64 debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea AS compositor
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates g++ gcc git hwdata libcairo2-dev libdisplay-info-dev libdrm-dev libinput-dev libliftoff-dev libpango1.0-dev libpixman-1-dev \
@@ -16,7 +16,7 @@ RUN git clone --depth 1 --branch 0.9.8 https://github.com/labwc/labwc.git /src/l
       -Dxwayland=enabled -Dsvg=disabled -Dicon=disabled -Dnls=disabled -Dman-pages=disabled \
  && ninja -C /src/labwc/build && strip /src/labwc/build/labwc
 
-FROM --platform=linux/amd64 debian:trixie-slim
+FROM --platform=linux/amd64 debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       bash build-essential ca-certificates curl file git gh jq less libatomic1 procps python3 python3-pip python3-venv ripgrep sudo unzip xz-utils zstd \
@@ -24,9 +24,7 @@ RUN apt-get update \
 RUN curl -fsSL -o /tmp/node.tar.xz https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz \
  && echo "382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae  /tmp/node.tar.xz" | sha256sum -c - \
  && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components 1 --exclude CHANGELOG.md --exclude LICENSE --exclude README.md \
- && rm /tmp/node.tar.xz \
- && npm install --global pnpm \
- && npm cache clean --force
+ && rm /tmp/node.tar.xz
 RUN curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.27.5.linux-amd64.tar.gz \
  && echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  /tmp/go.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/go.tar.gz -C /usr/local --exclude go/test --exclude go/doc --exclude go/api \
@@ -37,20 +35,26 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       fonts-dejavu-core fonts-liberation libreoffice-calc-nogui libreoffice-impress-nogui libreoffice-writer-nogui \
       pandoc poppler-utils python-is-python3 qpdf tesseract-ocr zip \
- && rm -rf /var/lib/apt/lists/* \
- && pip install --no-cache-dir --break-system-packages \
-      defusedxml uv lxml 'markitdown[docx,xlsx]' openpyxl pandas pdf2image pdfplumber pillow pypdf pypdfium2 pytesseract reportlab \
- && npm install --global docx pdf-lib \
+ && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt /opt/tools/
+RUN pip install --no-cache-dir --break-system-packages --ignore-installed --only-binary=:all: --require-hashes -r /opt/tools/requirements.txt
+COPY package.json package-lock.json /opt/tools/
+RUN npm ci --prefix /opt/tools --ignore-scripts --no-audit --no-fund \
  && npm cache clean --force \
- && ln -s "$(npm root --global)" /node_modules
+ && cd /opt/tools/node_modules \
+ && ln -s /opt/tools/node_modules/agent-browser /opt/tools/node_modules/docx /opt/tools/node_modules/pdf-lib /opt/tools/node_modules/pnpm /usr/local/lib/node_modules/ \
+ && ln -s /usr/local/lib/node_modules /node_modules \
+ && for cmd in pnpm pn pnpx pnx; do ln -f @pnpm/exe.linux-x64/pnpm pnpm/$cmd && ln -s ../lib/node_modules/pnpm/$cmd /usr/local/bin/$cmd || exit 1; done \
+ && ln @agent-browser/cli-linux-x64-gnu/bin/agent-browser agent-browser/bin/agent-browser-linux-x64 \
+ && ln -s ../lib/node_modules/agent-browser/bin/agent-browser-linux-x64 /usr/local/bin/agent-browser \
+ && cd / && pnpm --version && /usr/local/bin/agent-browser --version \
+ && node -e 'require("docx"); require("pdf-lib")'
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       at-spi2-core dbus-daemon foot grim libcairo2 libdisplay-info2 libegl-mesa0 libegl1 libinput10 libliftoff0 libnss3-tools \
       libpangocairo-1.0-0 libpixman-1-0 libseat1 libxcb-composite0 libxcb-ewmh2 libxcb-icccm4 libxcb-res0 libxcb-xfixes0 libxkbcommon0 \
       libxml2 wlr-randr wtype xwayland \
- && rm -rf /var/lib/apt/lists/* \
- && npm install --global agent-browser@0.45.1 \
- && npm cache clean --force
+ && rm -rf /var/lib/apt/lists/*
 # Cua Driver reports its use and checks for updates unless its config turns both off.
 RUN curl -fsSL -o /tmp/cua-driver.tar.gz \
       https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-linux-x86_64-cli.tar.gz \
@@ -62,9 +66,10 @@ RUN curl -fsSL -o /tmp/cua-driver.tar.gz \
 # Debian's Chromium trails Chrome's security fixes. The version file changes with each release, so a cached layer can't.
 COPY chrome-version /tmp/chrome-version
 RUN curl -fsSL -o /etc/apt/keyrings/google.asc https://dl.google.com/linux/linux_signing_key.pub \
- && echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google.asc] https://dl.google.com/linux/chrome/deb/ stable main' \
+ && echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google.asc,EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796] https://dl.google.com/linux/chrome/deb/ stable main' \
       > /etc/apt/sources.list.d/google-chrome.list \
  && apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends google-chrome-stable \
  && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL -o /tmp/waymote.tar.gz \
