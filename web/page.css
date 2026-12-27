@@ -3109,17 +3109,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   grid-template-columns: 1fr 1fr;
   gap: 10px;
   inline-size: 100%;
-  min-inline-size: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.fields .address legend {
-  margin-block-end: 8px;
-  padding: 0;
-  color: var(--quiet);
-  font-size: 14px;
 }
 
 .fields .address label {
