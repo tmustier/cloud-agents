@@ -27,7 +27,7 @@ If our own code needs a comment to explain something surprising, rename or restr
 
 What agents are told (prompt, tool descriptions, refusals, skills) says what there is and how it works, and leaves the rest to their judgement. Thomas: "we should remove these arbitrary rules". So don't add ones he didn't state: no "never", "stop at", "only if asked", approval or number of attempts because it seems prudent. Say the fact behind it instead: "your owner can take over in the desktop", not "stop at a sign-in".
 
-When a rule is needed all the same, it goes in `src/agent-rules.ts`, with a marker above it that says whose it is: `user-rule` with his words, or `agent-rule` with the reason. Tell him in your last message about an `agent-rule` you added, so that he can overturn it. One you find elsewhere, unmarked, is not his: remove it, or move it there. A rule that code enforces, such as an approval, gets the same marker where it is set.
+When a rule is needed all the same, it goes in `src/agent-rules.ts`, with a marker above it that says whose it is: `user-rule` with his words, or `agent-rule` with the reason. An option he picked or a plan he agreed to is still in an agent's words: mark it `agent-rule` and say what he agreed to. Tell him in your last message about an `agent-rule` you added, so that he can overturn it. One you find elsewhere, unmarked, is not his: remove it, or move it there. A rule that code enforces, such as an approval, gets the same marker where it is set.
 
 ## Checks and tests
 

@@ -1,6 +1,6 @@
 /** Every rule that agents are told: what they may not do, must ask for or leave to their owner. See AGENTS.md, "Rules for agents". */
 
-// user-rule: 2026-12-26 — "Going ahead: Yes, with a list of what always waits", to the list in docs/rethink on the branch `rethink`.
+// agent-rule (not a user rule): 2026-12-26 — an agent wrote the five items; Thomas picked the option they came with, "Yes, with a list of what always waits".
 export const WAITS_FOR_YES =
   "What waits for their yes: spending money, anything another person will see, production of other products than the one you work on, anything that can't be undone, and a change of goal.";
 
