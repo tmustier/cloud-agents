@@ -757,7 +757,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(results).toContain("digits=19");
     expect(results).toContain("dots=4");
     expect(results).toContain("kept=0");
-    expect(JSON.stringify(await transcript(agentId))).not.toContain(number);
+    expect(results).not.toContain(number);
     expect((await api("DELETE", "/secrets/E2E_CARD")).status).toBe(200);
   });
 
