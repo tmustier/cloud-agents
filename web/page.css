@@ -2070,6 +2070,28 @@ a.sub:active {
   line-height: 1.4;
 }
 
+.call-captions strong {
+  color: var(--quiet);
+  font-size: var(--text-label);
+  margin-inline-end: 4px;
+}
+.call-captions div + div {
+  margin-top: 4px;
+}
+.mic-level {
+  width: 52px;
+  height: 10px;
+  border-radius: var(--round-full);
+  overflow: hidden;
+  background: var(--fill);
+}
+.mic-level > div {
+  height: 100%;
+  transform: scaleX(0);
+  transform-origin: left;
+  background: var(--semantic-color-text-positive);
+}
+
 .voice {
   display: flex;
   align-items: center;

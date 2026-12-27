@@ -8,6 +8,7 @@ import { dictation, record, voiceSamples, wav } from "./record.ts";
 import { liveDictation } from "./dictation.ts";
 import { microphone } from "./microphone.ts";
 import { startCall } from "./voice-call.ts";
+import type { Captions } from "./voice-call.ts";
 import { AUDIO_MODEL } from "./draft.ts";
 import { api } from "./api.ts";
 
@@ -21,19 +22,93 @@ type Voice = {
 
 type Active = { calling: boolean; status: string; finish?: () => void };
 
+function micAnalyser(signal: AbortSignal) {
+  if (!window.AudioContext) {
+    return undefined;
+  }
+  try {
+    const audio = new AudioContext();
+    signal.addEventListener("abort", () => void audio.close(), { once: true });
+    const analyser = audio.createAnalyser();
+    return (stream: MediaStream) => {
+      audio.createMediaStreamSource(stream).connect(analyser);
+      return analyser;
+    };
+  } catch (error) {
+    if (!(error instanceof DOMException)) {
+      throw error;
+    }
+    return undefined;
+  }
+}
+
+function CallMeter({ analyser }: { analyser: AnalyserNode }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [silent, setSilent] = useState(false);
+  const [available, setAvailable] = useState(false);
+  useLayoutEffect(() => {
+    const audio = analyser.context;
+    const samples = new Float32Array(analyser.fftSize);
+    let frame: number;
+    let detected = false;
+    // agent-default (not a user rule): 2026-12-27
+    const quiet = setTimeout(() => setSilent(true), 5000);
+    const measure = () => {
+      analyser.getFloatTimeDomainData(samples);
+      let power = 0;
+      for (const value of samples) {
+        power += value * value;
+      }
+      const rms = Math.sqrt(power / samples.length);
+      if (!detected && rms > 0) {
+        detected = true;
+        clearTimeout(quiet);
+        setSilent(false);
+      }
+      if (bar.current) {
+        // agent-default (not a user rule): 2026-12-27
+        bar.current.style.transform = `scaleX(${Math.min(1, Math.sqrt(rms * 5))})`;
+      }
+      frame = requestAnimationFrame(measure);
+    };
+    const changed = () => setAvailable(audio.state === "running");
+    audio.addEventListener("statechange", changed);
+    changed();
+    measure();
+    return () => {
+      clearTimeout(quiet);
+      cancelAnimationFrame(frame);
+      audio.removeEventListener("statechange", changed);
+    };
+  }, [analyser]);
+  if (!available) {
+    return null;
+  }
+  return silent ? (
+    <small>No mic sound</small>
+  ) : (
+    <div className="mic-level" aria-label="Microphone level" role="img">
+      <div ref={bar} />
+    </div>
+  );
+}
+
 export function useVoice(options: Voice) {
   const latest = useRef(options);
   useLayoutEffect(() => {
     latest.current = options;
   });
   const [words, setWords] = useState("");
+  const [captions, setCaptions] = useState<Captions>();
+  const [meter, setMeter] = useState<AnalyserNode>();
+  const [play, setPlay] = useState<() => void>();
   const transcript = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = transcript.current;
     if (box) {
       box.scrollTop = box.scrollHeight;
     }
-  }, [words]);
+  }, [words, captions]);
   const [saved, setSaved] = useState<File>();
   const [active, setActive] = useState<Active>();
   const current = useRef<AbortController>(undefined);
@@ -42,6 +117,9 @@ export function useVoice(options: Voice) {
     current.current = undefined;
     setActive(undefined);
     setWords("");
+    setCaptions(undefined);
+    setPlay(undefined);
+    setMeter(undefined);
   };
   useLayoutEffect(() => {
     window.addEventListener("pagehide", cancel);
@@ -69,9 +147,9 @@ export function useVoice(options: Voice) {
       if (calling) {
         update("Connecting…");
         let speak: ((reply: string) => void) | undefined;
-        await startCall(
-          signal,
-          (text) => {
+        const analyse = micAnalyser(signal);
+        await startCall(signal, {
+          task: (text) => {
             if (!signal.aborted && text.trim()) {
               latest.current
                 .task?.(text, (answer) => speak?.(answer))
@@ -84,14 +162,17 @@ export function useVoice(options: Voice) {
                 });
             }
           },
-          update,
-          (publish) => {
+          status: update,
+          microphone: (stream) => setMeter(analyse?.(stream)),
+          captions: setCaptions,
+          playback: (retry) => setPlay(() => retry),
+          subscribe: (publish) => {
             speak = publish;
             return () => {
               speak = undefined;
             };
           },
-        );
+        });
         return;
       }
       update("Waiting for microphone…");
@@ -215,8 +296,30 @@ export function useVoice(options: Voice) {
               {words}
             </div>
           )}
+          {captions && (captions.user || captions.assistant) && (
+            <div className="dictation call-captions" ref={transcript} aria-live="polite">
+              {captions.user && (
+                <div>
+                  <strong>You</strong> {captions.user}
+                </div>
+              )}
+              {captions.assistant && (
+                <div>
+                  <strong>Codex</strong> {captions.assistant}
+                </div>
+              )}
+            </div>
+          )}
+          {play && (
+            <div className="voice">
+              <span>Call audio is blocked.</span>
+              <Button density="compact" onClick={play}>
+                Enable sound
+              </Button>
+            </div>
+          )}
           <div className="voice">
-            {active.calling ? <CallIcon /> : <MicIcon />}
+            {meter ? <CallMeter analyser={meter} /> : active.calling ? <CallIcon /> : <MicIcon />}
             <span role="status">{active.status}</span>
             <Button density="compact" hierarchy="tertiary" onClick={cancel}>
               {active.calling ? "Hang up" : "Cancel"}

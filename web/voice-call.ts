@@ -27,16 +27,32 @@ export function withSpokenQuote(text: string): string {
   return `${text.slice(0, at)}\n\n> ${words.replaceAll("\n", "\n> ")}`;
 }
 
-function conversation(
-  onTask: (text: string) => void,
-  onStatus: (text: string) => void,
-  channel: RTCDataChannel,
-  end: () => void,
-) {
+export type Captions = { user: string; assistant: string };
+
+type Call = {
+  task: (text: string) => void;
+  status: (text: string, expectingReply?: boolean) => void;
+  captions: (text: Captions) => void;
+  microphone: (stream: MediaStream) => void;
+  playback: (retry?: () => void) => void;
+  subscribe: (publish: (reply: string) => void) => () => void;
+};
+
+function conversation(call: Call, channel: RTCDataChannel, end: () => void) {
   const seen = new Set<string>();
   const words: Array<string> = [];
   let partial = "";
   let consumed = "";
+  let user = "";
+  let assistant = "";
+  let output = "";
+  const hearing = () => {
+    assistant = "";
+    output = "";
+    user = partial;
+    call.captions({ user, assistant });
+    call.status("Codex hears you");
+  };
   return (message: unknown) => {
     if (!isJsonObject(message)) {
       return;
@@ -49,24 +65,37 @@ function conversation(
     if (type === "session.closed") {
       end();
     }
+    if (type === "turn.created" && isJsonObject(turn) && turn.role === "user") {
+      hearing();
+    }
     if (type === "input_transcript.added" && isJsonObject(item) && typeof item.text === "string") {
       partial += item.text;
-      onStatus("Listening");
+      hearing();
     }
     if (type === "output_transcript.added") {
-      onStatus("Speaking");
+      if (isJsonObject(item) && typeof item.text === "string") {
+        output += item.text;
+        assistant = output;
+        call.captions({ user, assistant });
+      }
+      call.status("Codex speaking");
     }
     if (type === "turn.done" && isJsonObject(turn)) {
+      const final =
+        typeof turn.transcript === "string" && turn.transcript.trim() ? turn.transcript : "";
       if (turn.role === "assistant") {
-        onStatus("Listening");
+        assistant = final || output;
+        output = "";
+        call.captions({ user, assistant });
+        call.status("Mic on");
       }
       if (turn.role === "user") {
-        const final =
-          typeof turn.transcript === "string" && turn.transcript.trim() ? turn.transcript : partial;
-        words.push(final.startsWith(consumed) ? final.slice(consumed.length) : final);
+        user = final || partial;
+        words.push(user.startsWith(consumed) ? user.slice(consumed.length) : user);
         partial = "";
         consumed = "";
-        onStatus("Thinking");
+        call.captions({ user, assistant });
+        call.status("Waiting for Codex", true);
       }
     }
     if (
@@ -101,7 +130,7 @@ function conversation(
       // Codex Live can delegate a partial transcript before sending the final turn.done.
       words.push(partial.slice(consumed.length));
       consumed = partial;
-      onTask(taskWithTranscript(task, words.join("\n").trim()));
+      call.task(taskWithTranscript(task, words.join("\n").trim()));
       words.length = 0;
     }
     channel.send(
@@ -150,12 +179,30 @@ function speakReply(channel: RTCDataChannel, reply: string) {
   }
 }
 
-export async function startCall(
-  signal: AbortSignal,
-  onTask: (text: string) => void,
-  onStatus: (text: string) => void,
-  subscribe?: (publish: (reply: string) => void) => () => void,
-): Promise<void> {
+// The calls endpoint takes a single SDP offer, not trickled ICE candidates.
+async function gatheredOffer(peer: RTCPeerConnection, signal: AbortSignal) {
+  await peer.setLocalDescription(await peer.createOffer());
+  signal.throwIfAborted();
+  if (peer.iceGatheringState !== "complete") {
+    await new Promise<void>((resolve, reject) => {
+      const gathered = () => {
+        if (peer.iceGatheringState === "complete") {
+          peer.removeEventListener("icegatheringstatechange", gathered);
+          resolve();
+        }
+      };
+      peer.addEventListener("icegatheringstatechange", gathered, { signal });
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  }
+  const sdp = peer.localDescription?.sdp;
+  if (!sdp) {
+    throw new Error("No voice offer");
+  }
+  return sdp;
+}
+
+export async function startCall(signal: AbortSignal, call: Call): Promise<void> {
   if (signal.aborted) {
     return;
   }
@@ -169,9 +216,39 @@ export async function startCall(
   const end = () => ended.resolve();
   signal.addEventListener("abort", end, { once: true });
   let mic: MediaStream | undefined;
+  let connecting: ReturnType<typeof setTimeout> | undefined;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  // agent-default (not a user rule): 2026-12-27
+  const waitForConnection = () =>
+    setTimeout(
+      () =>
+        ended.reject(
+          new Error("Voice didn’t connect. Try a different network or start a new call."),
+        ),
+      15_000,
+    );
+  const play = () => {
+    audio.play().then(
+      () => {
+        if (!lifetime.signal.aborted) {
+          call.playback();
+        }
+      },
+      (error: unknown) => {
+        if (lifetime.signal.aborted) {
+          return;
+        }
+        if (error instanceof DOMException && error.name === "NotAllowedError") {
+          call.playback(play);
+        } else {
+          ended.reject(error);
+        }
+      },
+    );
+  };
   let unsubscribe: (() => void) | undefined;
   async function connect() {
-    onStatus("Requesting microphone");
+    call.status("Requesting microphone");
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
     });
@@ -187,29 +264,51 @@ export async function startCall(
       throw new Error("No microphone available");
     }
     input.enabled = false;
-    input.onended = end;
+    input.onended = () => ended.reject(new Error("Microphone disconnected. Start a new call."));
     peer.addTrack(input, stream);
     peer.ontrack = ({ track }) => {
       track.onended = end;
       audio.srcObject = new MediaStream([track]);
-      audio.play().catch(ended.reject);
+      play();
     };
+    const channel = peer.createDataChannel("oai-events");
+    let status = "Connecting";
+    const showStatus = () => {
+      call.status(
+        peer.connectionState === "disconnected"
+          ? "Reconnecting…"
+          : input.muted
+            ? "Mic muted"
+            : status,
+      );
+    };
+    const update = (next: string, expectingReply = false) => {
+      status = next;
+      showStatus();
+      clearTimeout(waiting);
+      if (expectingReply) {
+        // agent-default (not a user rule): 2026-12-27
+        waiting = setTimeout(() => update("No reply from Codex yet"), 8000);
+      }
+    };
+    input.onmute = input.onunmute = showStatus;
     peer.onconnectionstatechange = () => {
       if (peer.connectionState === "failed") {
         ended.reject(new Error("Voice connection failed"));
-      }
-      if (peer.connectionState === "closed") {
+      } else if (peer.connectionState === "closed") {
         end();
+      } else {
+        showStatus();
       }
     };
-    const channel = peer.createDataChannel("oai-events");
-    const receive = conversation(onTask, onStatus, channel, end);
+    const receive = conversation({ ...call, status: update }, channel, end);
     channel.onopen = () => {
       if (lifetime.signal.aborted || signal.aborted) {
         return;
       }
       try {
-        unsubscribe = subscribe?.((reply) => {
+        clearTimeout(connecting);
+        unsubscribe = call.subscribe((reply) => {
           if (lifetime.signal.aborted || signal.aborted || channel.readyState !== "open") {
             return;
           }
@@ -220,7 +319,12 @@ export async function startCall(
           }
         });
         input.enabled = true;
-        onStatus("Listening");
+        call.microphone(stream);
+        update("Mic on", true);
+        speakReply(
+          channel,
+          "The call just connected. The caller is waiting for a brief hello to check the sound.",
+        );
       } catch (error) {
         ended.reject(error);
       }
@@ -239,19 +343,21 @@ export async function startCall(
         ended.reject(error);
       }
     };
-    onStatus("Connecting");
-    const offer = await peer.createOffer();
-    await peer.setLocalDescription(offer);
-    if (!offer.sdp) {
-      throw new Error("No voice offer");
-    }
-    const sdp = await api.voiceAnswer(offer.sdp, lifetime.signal);
+    call.status("Connecting");
+    connecting = waitForConnection();
+    const offer = await gatheredOffer(peer, lifetime.signal);
+    clearTimeout(connecting);
+    const sdp = await api.voiceAnswer(offer, lifetime.signal);
+    lifetime.signal.throwIfAborted();
+    connecting = waitForConnection();
     await peer.setRemoteDescription({ type: "answer", sdp });
   }
   try {
     connect().catch(ended.reject);
     await ended.promise;
   } finally {
+    clearTimeout(connecting);
+    clearTimeout(waiting);
     lifetime.abort();
     signal.removeEventListener("abort", end);
     for (const track of mic?.getTracks() ?? []) {
