@@ -1,3 +1,4 @@
+import { NO_REPLY } from "./outcome";
 import { deriveChildResultOperationId, formatChildResultMessage } from "./protocol";
 import type { ChildResultPayload } from "./protocol";
 
@@ -50,6 +51,12 @@ async function sharingAnswer(
   return ids;
 }
 
+/** An agent with nothing to say to a message wakes nobody with that. Whoever started it still hears that it is done. */
+const isNothing = (payload: ChildResultPayload, ids: ReadonlyArray<string>): boolean =>
+  payload.status === "done" &&
+  payload.text === NO_REPLY &&
+  ids.every((id) => id.startsWith("msg:"));
+
 /** Returns whether delivery needs another attempt. */
 export async function flushReplies(
   replies: Replies,
@@ -87,11 +94,13 @@ export async function flushReplies(
             }
             key = `answer:${answer}`;
           }
-          await replies.message(
-            row.parent_id,
-            deriveChildResultOperationId(payload.childId, key),
-            formatChildResultMessage(payload, ids),
-          );
+          if (!isNothing(payload, ids)) {
+            await replies.message(
+              row.parent_id,
+              deriveChildResultOperationId(payload.childId, key),
+              formatChildResultMessage(payload, ids),
+            );
+          }
         }
       }
       if (row.slack_channel !== null && row.slack_thread_ts !== null) {

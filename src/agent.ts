@@ -1475,7 +1475,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agent_send",
         description:
-          "Send a message to another cloud agent. Returns immediately by default and delivers its reply back as a message when it settles; pass wait=true to park until it answers.",
+          "Send a message to another cloud agent. Returns immediately by default and delivers its reply back as a message when it settles, unless it has nothing to say; pass wait=true to park until it answers.",
         parameters: {
           type: "object",
           required: ["id", "text"],

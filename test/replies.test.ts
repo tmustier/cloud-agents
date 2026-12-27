@@ -133,3 +133,22 @@ it("uses the original delivery key even for a row discovered after delivery", as
   expect([...inbox.keys()]).toEqual(["parent:result:kid:answer:5"]);
   expect(rows.size).toBe(0);
 });
+
+it("wakes nobody to say that there is nothing to say, except whoever started the agent", async () => {
+  const { add, replies, inbox, rows, flush } = fixture();
+  replies.wait.mockImplementation(async (operationId) => ({
+    childId: "kid",
+    childName: "Bo",
+    operationId,
+    status: "done",
+    text: "NO_REPLY",
+  }));
+  add("msg:p:1", 12);
+  expect(await flush()).toBe(false);
+  expect(inbox.size).toBe(0);
+  expect(rows.size).toBe(0);
+  add("task:kid", 13);
+  add("msg:p:2", 13);
+  await flush();
+  expect(inbox.size).toBe(1);
+});
