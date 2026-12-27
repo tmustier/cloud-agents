@@ -1101,6 +1101,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(JSON.parse(list)).toContainEqual(expect.objectContaining({ id: other }));
   });
 
+  it("draws what an answer checked and chose as a strip, folds the rest, and opens a new one at its start", async () => {
+    const id = await start(
+      `The charts follow the theme.${"\n\nAnother line of the result.".repeat(20)}
+
+**Chose for you:** blue bars.
+
+**Checked**
+- 212 tests
+- **Not checked:** Safari
+
+**Good to know:** the old theme is one commit back.`,
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", unread: true });
+    }, WAIT);
+    const { page, press, during, until } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(
+        `[...document.querySelectorAll(".proof dt")].map((one) => one.firstChild.data).join() === "Chose for you,Checked,Not checked"`,
+      );
+      await until(`document.querySelector(".chat .to-end") !== null`);
+      const top = `document.querySelector(".spoken").getBoundingClientRect().top - document.querySelector(".chat .scroll").getBoundingClientRect().top`;
+      await until(`${top} >= 0 && ${top} < 100`);
+      expect((await listing(id))?.["unread"]).toBe(true);
+      const { value } = await page.run("document.querySelector('.hand-back').innerText");
+      expect(value).toContain("Good to know");
+      expect(value).not.toContain("one commit back");
+      await press(".hand-back .fold summary");
+      await until(
+        `document.querySelector(".hand-back").innerText.includes("one commit back") === true`,
+      );
+      await press(".proof dt button");
+      await until(`${BOX}.innerText.includes("Blue bars.")`);
+    });
+  });
+
   it("says in words what a command does, how long it has run, and what it printed last", async () => {
     await onRunner("clock", async (cwd) => {
       const id = await start(

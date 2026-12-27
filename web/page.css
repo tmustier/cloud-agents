@@ -1389,6 +1389,152 @@ a.sub:active {
   font-size: 13px;
 }
 
+.hand-back {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.proof {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 14px;
+  border: var(--line);
+  border-radius: 12px;
+  font-size: 15px;
+}
+
+.proof dt {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--quiet);
+  font-size: 13px;
+  line-height: 21px;
+}
+
+.proof dd {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.proof .answer :is(div, p, li) {
+  font-size: 15px;
+  line-height: 21px;
+}
+
+.proof .answer li {
+  margin-inline-start: 16px;
+}
+
+.proof .answer li + li {
+  margin-block-start: 4px;
+}
+
+.proof .plain {
+  position: relative;
+  min-block-size: 0;
+  padding: 0;
+  color: var(--semantic-color-text-link);
+  font-size: 13px;
+}
+
+.proof .plain::after {
+  position: absolute;
+  inset: -12px;
+  content: "";
+}
+
+@container (inline-size > 480px) {
+  .proof > div:not(.track) {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    column-gap: 16px;
+  }
+
+  .proof dt {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 0;
+  }
+}
+
+.track {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.proof > div + .track {
+  padding-block-start: 12px;
+  border-block-start: var(--line);
+}
+
+.proof .track + .track {
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+.track ol {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.track li {
+  position: relative;
+  flex: 1;
+  padding-block-start: 16px;
+}
+
+.track li:last-child {
+  flex: none;
+}
+
+.track li::before {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-start: 0;
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 999px;
+  background: var(--semantic-color-text-positive);
+  content: "";
+}
+
+.track li:not(:last-child)::after {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline: 15px 6px;
+  block-size: 1px;
+  background: var(--semantic-color-border-primary);
+  content: "";
+}
+
+.track li[data-state="next"] {
+  color: var(--quiet);
+}
+
+.track li[data-state="next"]::before {
+  border: 1.5px solid var(--quiet);
+  background: none;
+}
+
+.track li[data-state="ended"]::before {
+  background: var(--quiet);
+}
+
+.track a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
 .rows .answer {
   --semantic-typography-prose-primary-font-family: "Niphra Sans", system-ui, sans-serif;
   --semantic-typography-prose-secondary-font-family: "Niphra Sans", system-ui, sans-serif;

@@ -405,6 +405,30 @@ npm run test:e2e > /tmp/e2e.log 2>&1 &
 
 Shall I merge [pull request 12](https://github.com/ada/weather-app/pull/12)?`;
 
+const HANDED = `**The charts now follow the system theme, and it is released.** Reload the page to see it.
+
+**What I chose for you**
+- **Blue rain bars:** the same accent blue in both themes, so that they read the same by day and by night.
+- **No switch:** the page follows the phone's setting. A switch of its own would take one more commit.
+
+**What I checked**
+- **Tests:** 212 unit tests and the 14 browser tests pass.
+- **By eye:** both themes, at a phone's and a desktop's size.
+- **Not checked:** Safari on a real iPhone, as I have none here.
+
+**Left open:** the printed report still has a white background. Nobody has asked for it to follow.
+
+**What changed**
+- \`src/charts/theme.ts\` is new and holds every colour a chart uses. The nine charts read it and no longer name a colour themselves.
+- The axis labels had a contrast of 2.8 to 1 on the dark background. They now have 7.1 to 1.
+- The legend redraws when the theme changes while the page is open.
+
+**To go back:** revert \`4f1c9ab\`; nothing else depends on it.
+
+**Links**
+- [Pull request 38](https://github.com/ada/weather-app/pull/38)
+- [The build](https://example.com/build/381)`;
+
 function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
   const start = updatedAt - 6 * MINUTE;
   if (id === "theirs-prompt") {
@@ -417,6 +441,9 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
       said(3, `${envelope}Sintra, please: half of us fly in that morning.`, start + MINUTE),
       answered(4, "Sintra it is. I asked them for a price for 12 people.", updatedAt),
     ];
+  }
+  if (id === "merged") {
+    return [...chatOf({ task, updatedAt, activity }).slice(0, 3), answered(4, HANDED, updatedAt)];
   }
   if (id === "devloop") {
     return [
