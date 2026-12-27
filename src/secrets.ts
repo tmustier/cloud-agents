@@ -3,8 +3,15 @@ import { matchDomainPattern, normalizeAllowedDomains } from "./egress-policy";
 import { isUnambiguous, isUnderPrefix } from "./job-spec";
 import { formatError, isJsonObject } from "./parse";
 import { parseRepo } from "./project";
-import { cardLabel, checkTypedText, parseCard } from "./typed-secrets";
-import type { TypedSecret } from "./typed-secrets";
+import {
+  addressForForm,
+  addressLine,
+  cardLabel,
+  checkTypedText,
+  parseAddress,
+  parseCard,
+} from "./typed-secrets";
+import type { BillingAddress, TypedSecret } from "./typed-secrets";
 
 /** The header a proxy secret is sent in: a line with `{secret}` for the value, or Basic authentication. */
 export type SecretHeader = { header: string } | { basicUser: string };
@@ -27,8 +34,8 @@ export type SecretUse =
       kind: "typed";
       form: "card";
       card: string;
-      /** The billing address in one line. Agents read it, to fill in a form's own fields and menus. */
-      address?: string;
+      /** Agents read it, to fill in a form's own fields and menus. */
+      address?: BillingAddress;
     };
 
 /** A secret without its value (`GET /secrets`). */
@@ -114,14 +121,11 @@ export function parseSecretUse(value: unknown): SecretUse {
   }
   if (value["kind"] === "typed" && value["form"] === "card") {
     const { card, address } = value;
-    if (address !== undefined && (typeof address !== "string" || /[\r\n]/.test(address))) {
-      throw new Error("address is the billing address in one line");
-    }
     return {
       kind: "typed",
       form: "card",
       card: typeof card === "string" ? card : "",
-      ...(address !== undefined && { address: address.trim() }),
+      ...(address !== undefined && { address: parseAddress(address) }),
     };
   }
   const hosts = value["hosts"];
@@ -289,7 +293,7 @@ export function describeUse(use: SecretUse): string {
   }
   if (use.kind === "typed") {
     return use.form === "card"
-      ? `${use.card}, typed into payment forms when you approve; agents cannot read it. ${use.address ? `Billing address, which they can read: ${use.address}` : "No billing address"}`
+      ? `${use.card}, typed into payment forms when you approve; agents cannot read it. ${addressLine(use.address) === "" ? "No billing address" : `Billing address, which they can read: ${addressLine(use.address)}`}`
       : "typed into web pages when you approve; agents cannot read it";
   }
   const header = "basicUser" in use ? `Authorization: Basic ${use.basicUser}:${SLOT}` : use.header;
@@ -309,7 +313,7 @@ export function secretsText(
       use.kind === "env"
         ? `- $${name}`
         : use.kind === "typed"
-          ? `- ${name}: ${use.form === "card" ? `a payment card, ${use.card}. ${use.address ? `Its billing address, for you to fill in where a form asks: ${use.address}` : "Your owner has stored no billing address with it"}` : "one line of text"}`
+          ? `- ${name}: ${use.form === "card" ? `a payment card, ${use.card}. ${addressLine(use.address) === "" ? "Your owner has stored no billing address with it" : `Its billing address, for you to fill in where a form asks: ${addressForForm(use.address ?? {})}`}` : "one line of text"}`
           : `- ${name}: ${describeUse(use)}`,
     );
   const where = repo === undefined ? "" : ` --repo ${repo}`;

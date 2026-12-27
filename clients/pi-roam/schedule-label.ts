@@ -11,17 +11,29 @@ export type ScheduleRow = {
 	readonly nextAt: number;
 	/** How long its script may take. */
 	readonly maxMinutes?: number | undefined;
-	readonly last?:
-		| { readonly at: number; readonly result: string; readonly why?: string | undefined }
-		| undefined;
+	readonly last?: { readonly at: number; readonly result: string; readonly why?: string | undefined } | undefined;
 	/** How often it ran, and how many of those runs had something for the agent. */
 	readonly runs?: { readonly all: number; readonly woke: number } | undefined;
 	readonly isPaused?: boolean | undefined;
 };
 
 const WORDS = {
-	en: { every: "Every", at: "at", weekdays: "Weekdays", daily: "Daily", units: ["min", "h", "d"], single: ["Every minute", "Every hour", "Every day"] },
-	de: { every: "Alle", at: "um", weekdays: "Werktags", daily: "Täglich", units: ["Min.", "Std.", "T."], single: ["Jede Minute", "Jede Stunde", "Jeden Tag"] },
+	en: {
+		every: "Every",
+		at: "at",
+		weekdays: "Weekdays",
+		daily: "Daily",
+		units: ["min", "h", "d"],
+		single: ["Every minute", "Every hour", "Every day"],
+	},
+	de: {
+		every: "Alle",
+		at: "um",
+		weekdays: "Werktags",
+		daily: "Täglich",
+		units: ["Min.", "Std.", "T."],
+		single: ["Jede Minute", "Jede Stunde", "Jeden Tag"],
+	},
 } as const;
 
 /** What a schedule's last run came to, in words. */

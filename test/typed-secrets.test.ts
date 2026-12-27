@@ -122,16 +122,40 @@ describe("a secret that is typed into pages", () => {
     const use = { kind: "typed", form: "card" };
     const set = (change: Parameters<typeof parseSecretChange>[2]) =>
       secrets.set(parseSecretChange("CARD", "me/trip", change));
-    set({ use: { ...use, address: " 1 Main St, New York, NY 10001, USA " } });
+    set({
+      use: {
+        ...use,
+        address: {
+          street: " 1 Main St ",
+          unit: "",
+          city: "New York",
+          region: "NY",
+          postcode: "10001",
+        },
+      },
+    });
     expect(told()).toContain("Visa ending 4242. Its billing address");
-    expect(told()).toContain(": 1 Main St, New York, NY 10001, USA");
+    expect(told()).toContain(
+      ": street: 1 Main St; city: New York; state or region: NY; ZIP or postcode: 10001",
+    );
+    expect(
+      secrets
+        .all()
+        .map(({ use: one }) => describeUse(one))
+        .join(),
+    ).toContain("1 Main St, New York, NY, 10001");
     set({ value: card({ number: "5555555555554444" }), use });
     expect(told()).toContain("Mastercard ending 4444. Its billing address");
     set({ value: card() });
     expect(told()).toContain("1 Main St");
-    set({ use: { ...use, address: "" } });
+    set({ use: { ...use, address: { street: "" } } });
     expect(told()).toContain("no billing address");
-    expect(() => set({ use: { ...use, address: "1 Main St\nNew York" } })).toThrow("one line");
+    expect(() => set({ use: { ...use, address: { street: "1 Main St\nNew York" } } })).toThrow(
+      "one line",
+    );
+    expect(() => set({ use: { ...use, address: { town: "York" } } })).toThrow("street, unit, city");
+    set({ use: { ...use, address: "1 Main St, New York" } });
+    expect(told()).toContain("street: 1 Main St, New York");
   });
 
   it("is in no request, no environment and no list an agent or the page gets", () => {
