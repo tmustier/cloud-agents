@@ -53,6 +53,7 @@ describe("voice", () => {
     expect(send).toHaveBeenCalledWith(
       expect.stringMatching(/^https:\/\/chatgpt\.com\/backend-api\/codex\/realtime\/calls/),
       expect.objectContaining({
+        redirect: "manual",
         headers: expect.objectContaining({
           "chatgpt-account-id": "account-1",
           authorization: `Bearer ${await token()}`,
@@ -61,6 +62,11 @@ describe("voice", () => {
     );
     expect(await result.text()).toBe("v=0\r\nanswer");
     expect(result.headers.has("set-cookie")).toBe(false);
+    send.mockResolvedValue(Response.redirect("https://other.example", 307));
+    const redirect = await liveCall("v=0", token);
+    expect(redirect.status).toBe(502);
+    expect(redirect.headers.has("location")).toBe(false);
+    expect(send).toHaveBeenCalledTimes(2);
     send.mockResolvedValue(new Response("private upstream failure", { status: 500 }));
     expect(await (await liveCall("v=0", token)).text()).not.toContain("private");
   });
