@@ -1,4 +1,4 @@
-import { KeyboardKey, KeyboardShortcut, SearchDialog } from "@earendil-works/elanor-react";
+import { SearchDialog } from "@earendil-works/elanor-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { matching } from "../clients/pi-roam/agent-groups.ts";
@@ -8,7 +8,16 @@ import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
 import { go, newIn, problemOf, useNarrow } from "./hooks.ts";
 import { offeredNow, useOffers } from "./offered.ts";
-import { focusOf, isPressed, keyNames, mayAct, maySearch } from "./shortcuts.ts";
+import { AllKeys, KeysView, showKeys } from "./keys.tsx";
+import {
+  focusOf,
+  isPressed,
+  mayAct,
+  mayPress,
+  maySearch,
+  SINGLE,
+  singleKeyOf,
+} from "./shortcuts.ts";
 import type { Keys } from "./shortcuts.ts";
 import type { Command } from "./suggestions.tsx";
 
@@ -30,10 +39,22 @@ const KEYS = new Map<string, Keys>([
   ["archive", { key: "e", mod: true, shift: true }],
 ]);
 
+/** The rows of the list as it shows them now, and which of them is open. */
+function rowsNow() {
+  const rows = [...document.querySelectorAll<HTMLAnchorElement>(".list a[data-agent]")];
+  return { rows, at: rows.findIndex((row) => row.getAttribute("aria-current") === "page") };
+}
+
+/** Where to go once the agent on screen is out of the way: the one after it in the list, else the one before. */
+export function pathAfter(): string {
+  const { rows, at } = rowsNow();
+  const next = at === -1 ? undefined : (rows[at + 1] ?? rows[at - 1]);
+  return next?.getAttribute("href") ?? "/";
+}
+
 /** Opens the agent `by` rows further down the list, as the list shows them now. */
 function step(by: 1 | -1): void {
-  const rows = [...document.querySelectorAll<HTMLAnchorElement>(".list li > a")];
-  const at = rows.findIndex((row) => row.getAttribute("aria-current") === "page");
+  const { rows, at } = rowsNow();
   const row = rows[at === -1 ? (by === 1 ? 0 : rows.length - 1) : at + by];
   row?.click();
   row?.scrollIntoView({ block: "nearest" });
@@ -43,6 +64,7 @@ const ALWAYS: ReadonlyArray<Command> = [
   { name: "new", label: "New agent", run: () => go("/new") },
   { name: "next", label: "Next agent in the list", run: () => step(1) },
   { name: "previous", label: "Previous agent in the list", run: () => step(-1) },
+  { name: "keys", label: "Show all keys", run: () => showKeys(true) },
   { name: "all-usage", label: "Usage of all agents", run: () => go("/usage") },
   {
     name: "settings",
@@ -89,10 +111,20 @@ function toRun(event: KeyboardEvent): (() => void) | undefined {
         ? () => palette.open(null)
         : nothing;
   }
-  const command = [...ALWAYS, ...offeredNow()].find(({ name }) => {
+  const commands = [...offeredNow(), ...ALWAYS];
+  const held = commands.find(({ name }) => {
     const keys = KEYS.get(name);
     return keys !== undefined && isPressed(event, keys);
   });
+  const single = mayPress(focus)
+    ? singleKeyOf(
+        event,
+        commands.map(({ name }) => name),
+      )
+    : undefined;
+  // Enter on a button is for the button.
+  const isForButton = event.key === "Enter" && document.activeElement !== document.body;
+  const command = held ?? (isForButton ? undefined : commands.find(({ name }) => name === single));
   if (command === undefined) {
     return undefined;
   }
@@ -105,6 +137,15 @@ function onKey(event: KeyboardEvent): void {
     event.preventDefault();
     event.stopPropagation();
     run();
+  }
+}
+
+/** Esc leaves the message box, so that single keys work; one that closes a list of suggestions does only that. */
+function onEscape(event: KeyboardEvent): void {
+  const focus = focusOf(document);
+  const isWriting = focus === "message" || focus === "empty message";
+  if (event.key === "Escape" && !event.defaultPrevented && isWriting) {
+    document.querySelector<HTMLElement>(":focus")?.blur();
   }
 }
 
@@ -134,32 +175,39 @@ export function Palette({
   const narrow = useNarrow();
   useEffect(() => {
     window.addEventListener("keydown", onKey, { capture: true });
-    return () => window.removeEventListener("keydown", onKey, { capture: true });
+    window.addEventListener("keydown", onEscape);
+    return () => {
+      window.removeEventListener("keydown", onKey, { capture: true });
+      window.removeEventListener("keydown", onEscape);
+    };
   }, []);
   return (
-    <SearchDialog.Root
-      handle={palette}
-      onOpenChangeComplete={(isOpen) => {
-        if (!isOpen) {
-          setText("");
-        }
-      }}
-    >
-      <SearchDialog.Popup
-        aria-label="Search"
-        className="palette"
-        value={text}
-        onValueChange={setText}
+    <>
+      <AllKeys />
+      <SearchDialog.Root
+        handle={palette}
+        onOpenChangeComplete={(isOpen) => {
+          if (!isOpen) {
+            setText("");
+          }
+        }}
       >
-        <SearchDialog.Form onSubmit={(event) => event.preventDefault()}>
-          <SearchDialog.Input
-            placeholder={narrow ? "Search" : "Search agents, actions and what was said"}
-          />
-          <SearchDialog.Close aria-label="Close search" />
-        </SearchDialog.Form>
-        <Results agents={agents} selected={selected} query={text.trim()} />
-      </SearchDialog.Popup>
-    </SearchDialog.Root>
+        <SearchDialog.Popup
+          aria-label="Search"
+          className="palette"
+          value={text}
+          onValueChange={setText}
+        >
+          <SearchDialog.Form onSubmit={(event) => event.preventDefault()}>
+            <SearchDialog.Input
+              placeholder={narrow ? "Search" : "Search agents, actions and what was said"}
+            />
+            <SearchDialog.Close aria-label="Close search" />
+          </SearchDialog.Form>
+          <Results agents={agents} selected={selected} query={text.trim()} />
+        </SearchDialog.Popup>
+      </SearchDialog.Root>
+    </>
   );
 }
 
@@ -297,7 +345,8 @@ function AgentResult({
 }
 
 function ActionResult({ action }: { action: Command }) {
-  const keys = KEYS.get(action.name);
+  const single = SINGLE.get(action.name);
+  const keys = single === undefined ? KEYS.get(action.name) : { key: single };
   return (
     <SearchDialog.Result
       href=""
@@ -315,16 +364,6 @@ function ActionResult({ action }: { action: Command }) {
         {keys !== undefined && <KeysView keys={keys} />}
       </span>
     </SearchDialog.Result>
-  );
-}
-
-function KeysView({ keys }: { keys: Keys }) {
-  return (
-    <KeyboardShortcut className="only-keys">
-      {keyNames(keys).map((name) => (
-        <KeyboardKey key={name}>{name}</KeyboardKey>
-      ))}
-    </KeyboardShortcut>
   );
 }
 

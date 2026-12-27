@@ -23,7 +23,7 @@ import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import { Questions } from "./questions.tsx";
 import type { Approvals } from "./approvals.tsx";
-import { Changes, ChangesStat, useChanges } from "./changes.tsx";
+import { changedCount, Changes, ChangesStat, useChanges } from "./changes.tsx";
 import { AgentsContext } from "./agent-mentions.tsx";
 import { Below, ChatRow, NodesContext, nodesOf, Retrying, Said } from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
@@ -40,6 +40,7 @@ import {
   useEndSeen,
   useNarrow,
   useSeen,
+  useRoomy,
   useTarget,
   useTimeline,
 } from "./hooks.ts";
@@ -59,6 +60,9 @@ import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
+import { PanelContext } from "./panel.tsx";
+import type { PanelTab } from "./panel.tsx";
+import { pathAfter } from "./palette.tsx";
 import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
 import { hasArrived, useSending } from "./sending.ts";
@@ -69,6 +73,8 @@ import { Awaited, WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
+/** Kept while the changes stay open beside whichever chat shows. */
+const BESIDE = "beside";
 // agent-default (not a user rule): 2026-12-27 — an answer that is new and longer than the screen opens at its start, with this much of what is above it.
 const ABOVE_ANSWER = 44;
 
@@ -126,6 +132,25 @@ export function Chat({
   const { sending, send } = useSending(known?.entries.at(-1)?.id ?? 0);
   const onTheirWay = sending.filter((one) => !hasArrived(one, said, live?.queued ?? []));
   const changes = useChanges(id, String(busy));
+  const isRoomy = useRoomy();
+  const [keepsChanges, setKeepsChanges] = useState(() => localStorage.getItem(BESIDE) !== null);
+  const hasPanel = showDesktop || portal !== undefined;
+  const seesChanges =
+    showChanges || (isRoomy && keepsChanges && !hasPanel && changedCount(changes.changes) > 0);
+  const showWork = (shows: boolean) => {
+    if (isRoomy) {
+      setKeepsChanges(shows);
+      if (shows) {
+        localStorage.setItem(BESIDE, "changes");
+      } else {
+        localStorage.removeItem(BESIDE);
+      }
+    }
+    const path = shows ? `/a/${id}/changes` : `/a/${id}`;
+    if (location.pathname !== path) {
+      go(path);
+    }
+  };
 
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -318,8 +343,13 @@ export function Chat({
   const mayArchive = !archived && !busy && canArchive(agents, id);
   const putAway = useArchive(refresh);
   const archive = async () => {
+    const next = pathAfter();
     putAway([{ id, name: agent?.name ?? "this agent" }]);
-    toList();
+    if (narrow) {
+      toList();
+    } else {
+      go(next, true);
+    }
   };
   const usageItem = {
     name: "usage",
@@ -380,7 +410,12 @@ export function Chat({
             run: () => go(newIn(project.id)),
           },
         ]),
-    { name: "changes", label: "Show changed files", run: () => go(`/a/${id}/changes`) },
+    {
+      name: "changes",
+      label: seesChanges ? "Hide changed files" : "Show changed files",
+      run: () => showWork(!seesChanges),
+    },
+    { name: "reply", label: "Write a message", run: () => composer.current?.focus() },
     ...(hasDesktop
       ? [{ name: "desktop", label: "Show the desktop", run: () => go(`/a/${id}/desktop`) }]
       : []),
@@ -441,14 +476,35 @@ export function Chat({
       ? { watches: [], schedules: [] }
       : awaitedBy(agent);
   const once = (agent?.schedules ?? []).filter(({ time }) => "once" in time);
+  const tabs: Array<PanelTab> = [
+    {
+      key: "changes",
+      label: "Changes",
+      isOpen: seesChanges,
+      open: () => showWork(true),
+    },
+    ...(hasDesktop
+      ? [
+          {
+            key: "desktop",
+            label: "Desktop",
+            isOpen: showDesktop,
+            open: () => go(`/a/${id}/desktop`),
+          },
+        ]
+      : []),
+    ...(isMine ? (agent?.portals ?? []) : []).map(({ port, title }) => ({
+      key: `portal-${port}`,
+      label: title,
+      isOpen: portal === port,
+      open: () => go(`/a/${id}/portal/${port}`),
+    })),
+  ];
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
   const isRetrying = busy && (live?.retry !== undefined || lastKind === "error");
   return (
-    <div
-      className="agent"
-      data-beside={showChanges || showDesktop || portal !== undefined ? "" : undefined}
-    >
+    <div className="agent" data-beside={seesChanges || hasPanel ? "" : undefined}>
       <section className="chat" aria-label={agent?.name ?? "Agent"}>
         <header className="bar">
           <button
@@ -481,10 +537,7 @@ export function Chat({
               </p>
             )}
           </div>
-          <ChangesStat
-            changes={changes.changes}
-            onOpen={() => go(showChanges ? `/a/${id}` : `/a/${id}/changes`)}
-          />
+          <ChangesStat changes={changes.changes} onOpen={() => showWork(!seesChanges)} />
           {hasDesktop && !narrow && (
             <button
               type="button"
@@ -783,16 +836,18 @@ export function Chat({
         )}
       </section>
       <PictureViewer />
-      {showChanges && <Changes id={id} read={changes} onComment={comment} />}
-      {showDesktop && <Desktop key={id} id={id} />}
-      {portal !== undefined && agent !== undefined && (
-        <Portal
-          key={`${id}-${portal}`}
-          id={id}
-          port={portal}
-          title={agent.portals?.find(({ port }) => port === portal)?.title}
-        />
-      )}
+      <PanelContext value={isRoomy ? { tabs, close: () => showWork(false) } : undefined}>
+        {seesChanges && <Changes id={id} read={changes} onComment={comment} />}
+        {showDesktop && <Desktop key={id} id={id} />}
+        {portal !== undefined && agent !== undefined && (
+          <Portal
+            key={`${id}-${portal}`}
+            id={id}
+            port={portal}
+            title={agent.portals?.find(({ port }) => port === portal)?.title}
+          />
+        )}
+      </PanelContext>
     </div>
   );
 }

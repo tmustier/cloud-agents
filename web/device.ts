@@ -6,7 +6,7 @@ import { adoptOldDrafts, namesIn, saveDrafts } from "./draft.ts";
  * tab is open, in that tab.
  */
 const LASTING =
-  /^(?:last-choice|(?:folded|started|resting|last-project|last-repository)\/[\da-f]{8})$/;
+  /^(?:last-choice|beside|(?:folded|started|resting|last-project|last-repository)\/[\da-f]{8})$/;
 
 /** A short mark for `text` that tells it from others but not what it says. */
 export function markOf(text: string): string {

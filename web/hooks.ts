@@ -37,18 +37,24 @@ export type Route = {
 const moved = new EventTarget();
 
 const NARROW = window.matchMedia("(width < 860px)");
+const ROOMY = window.matchMedia("(width >= 1200px)");
 const STILL = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-/** Whether one screen shows at a time, as on a phone. */
-export function useNarrow(): boolean {
+function useMedia(media: MediaQueryList): boolean {
   return useSyncExternalStore(
     (listener) => {
-      NARROW.addEventListener("change", listener);
-      return () => NARROW.removeEventListener("change", listener);
+      media.addEventListener("change", listener);
+      return () => media.removeEventListener("change", listener);
     },
-    () => NARROW.matches,
+    () => media.matches,
   );
 }
+
+/** Whether one screen shows at a time, as on a phone. */
+export const useNarrow = (): boolean => useMedia(NARROW);
+
+/** Whether an agent's work fits beside its chat. */
+export const useRoomy = (): boolean => useMedia(ROOMY);
 
 const told = () => moved.dispatchEvent(new Event("move"));
 

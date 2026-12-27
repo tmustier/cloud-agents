@@ -2,9 +2,9 @@ import { OpenInNewIcon } from "@earendil-works/elanor-icons-react/open-in-new";
 import { RefreshIcon } from "@earendil-works/elanor-icons-react/refresh";
 import { CopyButton } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useState } from "react";
+import { PanelHead } from "./panel.tsx";
 import { api, portalUrl } from "./api.ts";
-import { back, useAction } from "./hooks.ts";
-import { BackIcon } from "./icons.tsx";
+import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 
 /** Lets the app do what it does in a tab, but not lead the page around it elsewhere. */
@@ -35,16 +35,7 @@ export function Portal({
   }, [isOpen, open]);
   return (
     <section className="portal" aria-label="Portal">
-      <header className="bar">
-        <button
-          type="button"
-          className="icon"
-          aria-label="Back to the chat"
-          onClick={() => back(`/a/${id}`)}
-        >
-          <BackIcon />
-        </button>
-        <h1>{title ?? "Portal"}</h1>
+      <PanelHead agent={id} title={title ?? "Portal"}>
         {isOpen && (
           <>
             <button
@@ -72,7 +63,7 @@ export function Portal({
             </a>
           </>
         )}
-      </header>
+      </PanelHead>
       <Notice problem={problem} />
       {!isOpen && (
         <p className="quiet pad">This portal is closed. Ask the agent to open it again.</p>

@@ -57,3 +57,36 @@ export function isPressed(event: KeyboardEvent, { key, mod, ctrl, alt, shift }: 
     event.shiftKey === (shift === true)
   );
 }
+
+/** Whether a letter alone is a shortcut: only while no field would take it. */
+export const mayPress = (focus: Focus): boolean => focus === "page";
+
+/** What single keys do, by the name of the command: those that Superhuman and Linear share, where they have one. */
+export const SINGLE: ReadonlyMap<string, string> = new Map([
+  ["next", "j"],
+  ["previous", "k"],
+  ["reply", "r"],
+  ["send-answers", "Enter"],
+  ["approve", "y"],
+  ["refuse", "d"],
+  ["archive", "e"],
+  ["unread", "u"],
+  ["undo", "z"],
+  ["changes", "c"],
+  ["new", "n"],
+  ["keys", "?"],
+  ...Array.from({ length: 9 }, (_, index): [string, string] => [
+    `answer-${index + 1}`,
+    String(index + 1),
+  ]),
+]);
+
+/** The command among `names` that a press of one key alone is for. */
+export function singleKeyOf(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">,
+  names: ReadonlyArray<string>,
+): string | undefined {
+  return event.metaKey || event.ctrlKey || event.altKey
+    ? undefined
+    : names.find((name) => SINGLE.get(name) === event.key);
+}

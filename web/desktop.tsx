@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { PanelHead } from "./panel.tsx";
 import { DesktopSession } from "../clients/pi-roam/desktop-session.ts";
 import type { DesktopState } from "../clients/pi-roam/desktop-session.ts";
 import { api } from "./api.ts";
-import { back } from "./hooks.ts";
-import { BackIcon, KeyboardIcon } from "./icons.tsx";
+import { KeyboardIcon } from "./icons.tsx";
 
 function said(state: DesktopState): string | undefined {
   switch (state.kind) {
@@ -45,16 +45,7 @@ export function Desktop({ id }: { id: string }) {
   const note = said(state);
   return (
     <section className="desktop" aria-label="Desktop">
-      <header className="bar">
-        <button
-          type="button"
-          className="icon"
-          aria-label="Back to the chat"
-          onClick={() => back(`/a/${id}`)}
-        >
-          <BackIcon />
-        </button>
-        <h1>Desktop</h1>
+      <PanelHead agent={id} title="Desktop">
         <button
           type="button"
           className="icon only-touch"
@@ -64,7 +55,7 @@ export function Desktop({ id }: { id: string }) {
         >
           <KeyboardIcon />
         </button>
-      </header>
+      </PanelHead>
       <div className="screen" data-dim={note === undefined ? undefined : ""}>
         <canvas ref={canvas} tabIndex={0} aria-label="The agent's desktop" />
       </div>

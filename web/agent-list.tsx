@@ -1,3 +1,8 @@
+import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
+import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
+import { KeepOffIcon } from "@earendil-works/elanor-icons-react/keep-off";
+import { MarkChatUnreadIcon } from "@earendil-works/elanor-icons-react/mark-chat-unread";
+import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { BarChartIcon } from "@earendil-works/elanor-icons-react/bar-chart";
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -365,6 +370,40 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
   return { scroller, context, problem };
 }
 
+/** What a swipe offers, under a mouse. */
+function Under({ agent }: { agent: AgentRow }) {
+  const { actsOf, markOf: marked, act } = useContext(SwipedContext);
+  const mark = marked(agent);
+  const acts = [...(mark === undefined ? [] : [mark]), ...actsOf(agent)];
+  return acts.length === 0 ? null : (
+    <div className="under-mouse">
+      {acts.map((one) => (
+        <button
+          key={one.label}
+          type="button"
+          className="icon"
+          aria-label={`${one.label}: ${agent.name}`}
+          title={one.label}
+          onClick={() => act(one)}
+        >
+          <ActIcon act={one} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ActIcon({ act: { name, label } }: { act: RowAct }) {
+  switch (name) {
+    case "mark":
+      return label === "Unread" ? <MarkChatUnreadIcon /> : <DoneIcon />;
+    case "pin":
+      return label === "Pin" ? <KeepIcon /> : <KeepOffIcon />;
+    default:
+      return label === "Archive" ? <ArchiveIcon /> : <UnarchiveIcon />;
+  }
+}
+
 /** What shows behind a row that a finger moves aside. */
 function Behind({ agent }: { agent: AgentRow }) {
   const { actsOf, markOf, act } = useContext(SwipedContext);
@@ -690,6 +729,7 @@ function Rows({
             >
               <Row node={node} isBelow={isBelow} />
             </a>
+            <Under agent={node.agent} />
           </div>
           {(node.agent.asks ?? []).length > 0 ? (
             node.agent.id !== selected && (
