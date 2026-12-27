@@ -42,7 +42,7 @@ import { handBackOf } from "./hand-back.ts";
 import type { ProofKind } from "./hand-back.ts";
 import { Tracks } from "./tracks.tsx";
 import { isLivePage } from "../src/live-page.ts";
-import { isMapView } from "../src/map-view.ts";
+import { uiViewKind } from "../src/ui-views.ts";
 import { LivePage } from "./live-page.tsx";
 import { Pictures, PictureStrip, Recording } from "./pictures.tsx";
 
@@ -288,11 +288,18 @@ const shotOf = (agent: string, { entry, index }: Picture): Shot => ({
   alt: "Picture",
 });
 
+export const SupersededViewsContext = createContext<ReadonlyMap<string, string>>(new Map());
+
 function MadeRow({ agent, made }: { agent: string; made: Made }) {
   const urlOf = useFileUrl(agent);
   const shared = useSharedAgent(agent);
+  const superseded = useContext(SupersededViewsContext);
   const pages = made.files.filter((file) => isLivePage(file.contentType));
-  const maps = made.files.filter((file) => isMapView(file.contentType));
+  const views = made.files.flatMap((file) => {
+    const kind = uiViewKind(file.contentType);
+    return kind === undefined ? [] : [{ file, kind }];
+  });
+  const viewIds = new Set(views.map(({ file }) => file.id));
   return (
     <div className="made">
       {made.changes.map((change) => (
@@ -301,13 +308,20 @@ function MadeRow({ agent, made }: { agent: string; made: Made }) {
       <PictureStrip shots={made.pictures.map((picture) => shotOf(agent, picture))} />
       <Files
         agent={agent}
-        files={made.files.filter((file) => !pages.includes(file) && !maps.includes(file))}
+        files={made.files.filter((file) => !pages.includes(file) && !viewIds.has(file.id))}
       />
-      {maps.map((map) => (
-        <Suspense key={map.id} fallback={<p className="quiet">Loading map…</p>}>
-          <MapView id={map.id} name={map.name} shared={shared} />
-        </Suspense>
-      ))}
+      {views.map(({ file, kind }) =>
+        kind === "map" ? (
+          <Suspense key={file.id} fallback={<p className="quiet">Loading map…</p>}>
+            <MapView
+              id={file.id}
+              name={file.name}
+              shared={shared}
+              updatedBy={superseded.get(file.id)}
+            />
+          </Suspense>
+        ) : null,
+      )}
       {pages.map((page) => (
         <LivePage key={page.id} id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />
       ))}
@@ -845,6 +859,17 @@ const VERBS = new Map([
 function CallWords({ call }: { call: Call }) {
   if (call.name === "ask_owner") {
     return <b>{isGoing(call) ? "Asking you" : "Asked you"}</b>;
+  }
+  if (call.name === "ui") {
+    const kind = call.arguments["kind"] ?? "view";
+    const isGuide = call.arguments["data"] === undefined;
+    return (
+      <b>
+        {isGuide
+          ? `${isGoing(call) ? "Reading" : "Read"} ${kind} UI guide`
+          : `${isGoing(call) ? "Showing" : "Showed"} ${kind}`}
+      </b>
+    );
   }
   const doing = call.name === "bash" ? call.arguments["doing"] : undefined;
   if (doing !== undefined && doing !== "") {

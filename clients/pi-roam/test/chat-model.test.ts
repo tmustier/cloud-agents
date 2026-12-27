@@ -246,8 +246,8 @@ it("keeps files, pictures and started agents out of the fold", () => {
 		...used(2, "send_file", 'Uploaded file "a (1).png" (12 bytes, image/png). fileId=f-1 (notified agent x)'),
 		...used(
 			3,
-			"show_map",
-			'Uploaded file "sydney.map.json" (99 bytes, application/vnd.cloud-agents.map+json). fileId=m-1',
+			"ui",
+			'Uploaded file "sydney.map.json" (99 bytes, application/vnd.cloud-agents.map+json). fileId=m-1\nPhotos: 1/1 places.',
 		),
 		said(4, "assistant", "Sent it."),
 		...used(5, "agent_start", 'Started child agent k-1 ("Kid", model m).', { task: "help", name: "Kid" }),

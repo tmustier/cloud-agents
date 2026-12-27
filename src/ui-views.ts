@@ -1,0 +1,170 @@
+/**
+ * Registry of native curated UI views rendered directly in the conversation (`ui` tool).
+ * Every view uses `application/vnd.cloud-agents.<kind>+json` in R2, shares `LiveAnswers`
+ * for pick-to-composer replies, and supports in-place updates via a stable `id`.
+ */
+
+import { MAP_VIEW_TYPE } from "./map-view.ts";
+
+export const UI_VIEW_KINDS = ["map"] as const;
+
+export type UiViewKind = (typeof UI_VIEW_KINDS)[number];
+
+const KIND_SET: ReadonlySet<string> = new Set(UI_VIEW_KINDS);
+
+export const isUiViewKind = (value: string): value is UiViewKind => KIND_SET.has(value);
+
+/** MIME type stored in R2 for a native view kind. */
+export function uiViewType(kind: UiViewKind): string {
+  switch (kind) {
+    case "map":
+      return MAP_VIEW_TYPE;
+  }
+}
+
+/** Returns the native view kind for an R2 content-type, or undefined when not a native view. */
+export function uiViewKind(contentType: string): UiViewKind | undefined {
+  const match = /^application\/vnd\.cloud-agents\.([a-z0-9-]+)\+json(?:$|;)/i.exec(
+    contentType.trim(),
+  );
+  const kind = match?.[1]?.toLowerCase();
+  return kind !== undefined && isUiViewKind(kind) ? kind : undefined;
+}
+
+export const isUiView = (contentType: string): boolean => uiViewKind(contentType) !== undefined;
+
+/** Normalizes a view id or title into a safe slug used for filenames and in-place updates. */
+export function normalizeViewId(raw: string | undefined, fallback: string): string {
+  const clean = (raw ?? "")
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-|-$/g, "")
+    .slice(0, 48);
+  return clean === "" ? fallback : clean;
+}
+
+/** Short catalog line included in every agent prompt so agents know what views exist without schema bloat. */
+export function uiMenuText(): string {
+  return [
+    "Showing something to use: call the `ui` tool for native mobile-first views — omit `data` first to read a kind's schema and guidelines, then pass `data` to render (reuse `id` to update an earlier view in place). Available kinds:",
+    "- `map`: places, restaurants, hotels, routes, and day-by-day itineraries (interactive tiles, pins, photos, filters, Google Maps links, full-screen mobile sheet, pick-to-reply).",
+    "For bespoke one-off interactive pages outside these kinds (such as a calculator, diagram, or walkthrough), write a single HTML file and send it with `send_file`. For plain decisions, use `ask_owner`.",
+  ].join("\n");
+}
+
+const MAP_GUIDE = `# UI view: map
+
+Renders a native interactive map + swipeable place cards (or chronological itinerary) right in the conversation, with a full-screen mobile sheet, pin-to-card sync, tag filters, day tabs, dashed routes, Google Maps links, and pick-to-reply chips.
+
+Call \`ui({ kind: "map", id: "<optional-slug>", data: { ... } })\`. Reuse the same \`id\` (e.g. \`"sydney-dinner"\`) when revising a shortlist or itinerary so the older map collapses to "Updated below".
+
+## Payload (\`data\`)
+- \`title\` (string, required): short heading.
+- \`subtitle\` (string, optional): one-line context.
+- \`mode\` ("places" | "itinerary", optional): inferred as \`"itinerary"\` when \`days\` or \`place.day\` is set.
+- \`route\` (boolean, optional): connect stops in order (defaults to true in itinerary mode, false in places mode).
+- \`pickPrompt\` (string, optional): short verb for the Pick button and reply chip, e.g. \`"Book"\` or \`"Shortlist"\`.
+- \`anchor\` (optional): \`{ name, lat, lng, note? }\` shown as a home pin (e.g. hotel).
+- \`days\` (optional): \`[{ id?, label, summary? }]\` for itinerary day tabs.
+- \`places\` (required, 1–60 items):
+  - \`name\` (required), \`lat\` (required), \`lng\` (required)
+  - \`id\` (optional), \`category\` (\`food\`|\`drink\`|\`coffee\`|\`stay\`|\`sight\`|\`shop\`|\`activity\`|\`transit\`|\`other\`)
+  - \`area\`, \`address\` (include address or area so Google Maps opens the real venue card), \`googleMapsUrl\` (optional direct Google Maps link)
+  - \`rating\` (e.g. \`"4.9★"\`), \`price\` (e.g. \`"$$$"\`), \`hours\`, \`distance\` (e.g. \`"3 min walk"\`)
+  - \`status\` (live cue, e.g. \`"Live 21:30 on SevenRooms"\`), \`statusTone\` (\`"positive"\`|\`"warning"\`|\`"neutral"\`)
+  - \`note\` (concise reason to go or what to order), \`tags\` (up to 8 filter pills)
+  - \`url\` (website), \`bookingUrl\` (direct booking link), \`phone\`
+  - \`photoUrl\` / \`photoUrls\` (https:// image URLs — mirrored into R2 automatically), \`photo\` / \`photos\` (sandbox image paths, existing R2 fileIds, or \`{ url | path | fileId, caption? }\`, up to 6 per place)
+  - Itinerary fields: \`day\`, \`order\`, \`time\`, \`duration\`, \`travel\` (from previous stop), \`booked\` (boolean)
+
+## Pictures and links
+- Include at least one real photo per place whenever you have one (\`photoUrl\` from venue websites/search, or local screenshots/images): cards with photos are much easier to scan on a phone.
+- Any \`photoUrl\` is fetched and mirrored into R2 automatically; unreachable URLs are skipped with a note rather than failing the map.
+- If the owner has configured \`GOOGLE_PLACES_API_KEY\` in Settings → Secrets, places without photos automatically get a Google Places photo and exact Google Maps link.
+- Include \`address\` (or \`area\`) on every place so the Maps button opens the real Google Maps venue page.
+
+## Minimal example
+\`\`\`json
+{
+  "kind": "map",
+  "id": "sydney-dinner",
+  "data": {
+    "title": "Dinner tonight",
+    "pickPrompt": "Book",
+    "anchor": { "name": "Spicers Potts Point", "lat": -33.8698, "lng": 151.2244 },
+    "places": [
+      {
+        "name": "O'denbar UMAMI",
+        "lat": -33.8707,
+        "lng": 151.2254,
+        "category": "food",
+        "area": "Potts Point",
+        "address": "119 Macleay St, Potts Point NSW 2011",
+        "rating": "4.9★",
+        "price": "$$",
+        "distance": "2 min walk",
+        "status": "Happy hour 9–10pm",
+        "statusTone": "positive",
+        "note": "Cozy dashi oden counter two doors up.",
+        "tags": ["Walkable", "Japanese"],
+        "photoUrl": "https://example.com/odenbar.jpg",
+        "url": "https://odenbarumami.com.au/"
+      }
+    ]
+  }
+}
+\`\`\``;
+
+/** Returns the on-demand schema and mobile design guide for a registered UI view kind. */
+export function uiGuide(kind: UiViewKind): string {
+  switch (kind) {
+    case "map":
+      return MAP_GUIDE;
+  }
+}
+
+export type UiViewRow =
+  | {
+      readonly kind: "made";
+      readonly files: ReadonlyArray<{
+        readonly id: string;
+        readonly name: string;
+        readonly contentType: string;
+      }>;
+    }
+  | { readonly kind: "turn"; readonly rows: ReadonlyArray<UiViewRow> }
+  | { readonly kind: string };
+
+/** Maps each superseded native UI view file id to the latest file id for the same `(contentType, name)`. */
+export function supersededUiViews(rows: ReadonlyArray<UiViewRow>): Map<string, string> {
+  const groups = new Map<string, Array<string>>();
+  const visit = (items: ReadonlyArray<UiViewRow>) => {
+    for (const row of items) {
+      if (row.kind === "made" && "files" in row) {
+        for (const file of row.files) {
+          if (uiViewKind(file.contentType) === undefined) {
+            continue;
+          }
+          const key = `${file.contentType}\0${file.name}`;
+          const list = groups.get(key) ?? [];
+          list.push(file.id);
+          groups.set(key, list);
+        }
+      } else if (row.kind === "turn" && "rows" in row) {
+        visit(row.rows);
+      }
+    }
+  };
+  visit(rows);
+  const superseded = new Map<string, string>();
+  for (const ids of groups.values()) {
+    const latest = ids.at(-1);
+    if (latest === undefined || ids.length < 2) {
+      continue;
+    }
+    for (const id of ids.slice(0, -1)) {
+      superseded.set(id, latest);
+    }
+  }
+  return superseded;
+}

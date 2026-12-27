@@ -3,6 +3,14 @@ import { uncompressed } from "../src/images.ts";
 import { answerCodex, answerModel } from "./model.ts";
 import { answerSuperhuman } from "./superhuman.ts";
 
+// Valid 1x1 PNG used by offline photo mirroring and Google Places photo stand-ins.
+const SAMPLE_PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  ),
+  (ch) => ch.charCodeAt(0),
+);
+
 /** Every request the Worker makes. A host without a stand-in is refused, so nothing leaves this machine. */
 export async function outside(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = new Request(input, uncompressed(init));
@@ -21,6 +29,33 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       return answerGmail(request);
     case "mcp.mail.superhuman.com":
       return answerSuperhuman(request);
+    case "photos.example.test":
+      if (pathname === "/not-an-image") {
+        return new Response("<html>not an image</html>", {
+          headers: { "content-type": "image/png" },
+        });
+      }
+      return new Response(SAMPLE_PNG, { headers: { "content-type": "image/png" } });
+    case "places.googleapis.com": {
+      if (request.headers.get("x-goog-api-key") !== "offline-places-key") {
+        return Response.json({ error: { message: "bad api key" } }, { status: 403 });
+      }
+      if (pathname === "/v1/places:searchText") {
+        return Response.json({
+          places: [
+            {
+              id: "ChIJ-offline-place",
+              googleMapsUri: "https://maps.google.com/?cid=1234567890",
+              photos: [{ name: "places/ChIJ-offline-place/photos/photo-1" }],
+            },
+          ],
+        });
+      }
+      if (pathname === "/v1/places/ChIJ-offline-place/photos/photo-1/media") {
+        return new Response(SAMPLE_PNG, { headers: { "content-type": "image/png" } });
+      }
+      return Response.json({ error: "not found" }, { status: 404 });
+    }
     case "server.arcgisonline.com": {
       const isDark = pathname.includes("World_Dark_Gray_Base");
       const bg = isDark ? "#232528" : "#f4f2ec";

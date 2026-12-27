@@ -387,10 +387,10 @@ function namedFile(text: string | undefined): TimelineFile | undefined {
 /** What a finished `send_file` adds for a file it showed after another, from the Worker's `formatSentBefore`. */
 const SENT_BEFORE = /\nBefore it: (.*)\nShown before and after: (.*)$/;
 
-/** The file a finished `send_file` or `show_map` kept, unless it showed it after another. */
+/** The file a finished `send_file`, `ui`, or legacy `show_map` kept, unless it showed it after another. */
 function sentFile(call: Call): TimelineFile[] {
 	if (
-		(call.name !== "send_file" && call.name !== "show_map") ||
+		(call.name !== "send_file" && call.name !== "ui" && call.name !== "show_map") ||
 		call.status !== "done" ||
 		SENT_BEFORE.test(call.output)
 	)

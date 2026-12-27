@@ -1,5 +1,5 @@
 /**
- * Schema and validation for native interactive map / places / itinerary views (`show_map`).
+ * Schema and validation for native interactive map / places / itinerary views (`ui({ kind: "map" })`).
  * Stored in R2 as `application/vnd.cloud-agents.map+json` and rendered natively in the web app (`web/map-view.tsx`).
  */
 
@@ -63,6 +63,7 @@ export type MapPlace = {
   tags?: Array<string>;
   url?: string;
   bookingUrl?: string;
+  googleMapsUrl?: string;
   phone?: string;
   photos?: Array<MapPhoto>;
   day?: string;
@@ -75,6 +76,7 @@ export type MapPlace = {
 
 export type MapViewSpec = {
   version: 1;
+  viewId?: string;
   title: string;
   subtitle?: string;
   mode: "places" | "itinerary";
@@ -319,6 +321,7 @@ export function parseMapView(raw: unknown): { spec: MapViewSpec } | { error: str
     const tags = parseTags(entry["tags"]);
     const url = safeUrl(entry["url"]);
     const bookingUrl = safeUrl(entry["bookingUrl"]);
+    const googleMapsUrl = safeUrl(entry["googleMapsUrl"]);
     const phone = safePhone(entry["phone"]);
     const photos = parsePhotos(entry["photos"]);
     const time = cleanText(entry["time"], 40);
@@ -343,6 +346,7 @@ export function parseMapView(raw: unknown): { spec: MapViewSpec } | { error: str
       ...(tags !== undefined && { tags }),
       ...(url !== undefined && { url }),
       ...(bookingUrl !== undefined && { bookingUrl }),
+      ...(googleMapsUrl !== undefined && { googleMapsUrl }),
       ...(phone !== undefined && { phone }),
       ...(photos !== undefined && { photos }),
       ...(day !== undefined && { day }),
@@ -364,10 +368,12 @@ export function parseMapView(raw: unknown): { spec: MapViewSpec } | { error: str
   const route = typeof raw["route"] === "boolean" ? raw["route"] : mode === "itinerary";
   const subtitle = cleanText(raw["subtitle"], MAX_SHORT);
   const pickPrompt = cleanText(raw["pickPrompt"], 60);
+  const viewId = cleanText(raw["viewId"], 60);
 
   return {
     spec: {
       version: 1,
+      ...(viewId !== undefined && { viewId }),
       title,
       ...(subtitle !== undefined && { subtitle }),
       mode,
@@ -378,6 +384,21 @@ export function parseMapView(raw: unknown): { spec: MapViewSpec } | { error: str
       ...(pickPrompt !== undefined && { pickPrompt }),
     },
   };
+}
+
+/** Returns the canonical Google Maps URL for a place, preferring its verified `googleMapsUrl` when present. */
+export function googleMapsHref(
+  place: Pick<MapPlace, "name" | "lat" | "lng" | "address" | "area" | "googleMapsUrl">,
+): string {
+  if (place.googleMapsUrl !== undefined) {
+    return place.googleMapsUrl;
+  }
+  const where = place.address ?? place.area;
+  const query =
+    where !== undefined
+      ? `${place.name}, ${where}`
+      : `${place.name} ${place.lat.toFixed(5)},${place.lng.toFixed(5)}`;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
 /** Formats the reader's picked places from a map view as plain text for the message box. */

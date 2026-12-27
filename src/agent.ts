@@ -67,7 +67,16 @@ import type { Topics } from "./topics";
 import { draftIn, gmailDraft } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { pictureAnswer } from "./downloads";
-import { MAP_VIEW_TYPE, parseMapView } from "./map-view";
+import { parseMapView } from "./map-view";
+import type { PlaceEnrichQuery } from "./map-media";
+import {
+  isUiViewKind,
+  normalizeViewId,
+  UI_VIEW_KINDS,
+  uiGuide,
+  uiMenuText,
+  uiViewType,
+} from "./ui-views";
 import {
   automaticName,
   failureLine,
@@ -333,9 +342,8 @@ Other agents and files:
 - agent_stop stops an agent (pass tree=true to stop it and all of its descendants).
 - agent_archive puts finished agents away, yourself included, when your owner or your task asks for it.
 - send_file uploads a file from your execution environment or inline content to R2, returning a fileId and optionally notifying another agent. Your owner sees the file in this conversation, a picture as a picture, a recording as one to play and an HTML file as a live page they can use, so send what you made and they should look at, such as a report or a picture of something new; read_file_ref reads a fileId or saves it locally.
-- show_map shows an interactive map with place cards, filters, routes and day tabs right inside the conversation, with a full-screen mobile view and links to Apple Maps, Google Maps, booking pages and phone numbers. What your owner picks there goes into their message box for them to send.
 
-Showing something to use: for places, restaurants, hotels, routes or itineraries, use show_map. When another page your owner can work with says it better than text, such as decisions to make, options to compare, a list to sort or a plan to mark up, write that page for them and send it with send_file; its description says how. For plain questions, use ask_owner.
+${uiMenuText()}
 
 Showing a change: when your work changes what something looks like or how it behaves on screen, such as a page, a layout, a chart or a document, show your owner how it was before and how it is now, so that they see what changed without running it: send_file takes both, with \`before\`. Do it before your last message. Take the picture of before as you start, when you can. Nobody has to ask for it; a change nobody can see needs none.
 
@@ -1152,6 +1160,348 @@ export class Agent extends DurableObject<Env> {
     };
     await this.#controlFor(owner).registerFile(record);
     return record;
+  }
+
+  /**
+   * Resolves sandbox paths, mirrors public `photoUrl`s into R2, optionally enriches missing photos and
+   * Google Maps links via `Egress` (Google Places), validates the map spec, and saves it as a native view.
+   */
+  async #renderMapView(
+    data: JsonObject,
+    explicitViewId: string | undefined,
+    self: string,
+    api: Parameters<ToolRegistration["execute"]>[1],
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<ReturnType<ToolRegistration["execute"]>> {
+    const rawPlaces = Array.isArray(data["places"]) ? data["places"] : undefined;
+    const owner = await this.#owner();
+    const selfRecord = await this.ctx.storage.get<AgentRecord>("record");
+    const egress = exports.Egress({
+      props: {
+        owner,
+        agentId: self,
+        ...(selfRecord?.allowedDomains !== undefined && {
+          allowedDomains: selfRecord.allowedDomains,
+        }),
+      },
+    });
+
+    type PhotoSlot =
+      | { kind: "fileId"; fileId: string; caption?: string }
+      | { kind: "path"; path: string; caption?: string }
+      | { kind: "url"; url: string; caption?: string };
+
+    const collectPhotoSlots = (rawPlace: JsonObject): Array<PhotoSlot> => {
+      const inputs: Array<unknown> = [];
+      if (Array.isArray(rawPlace["photos"])) {
+        inputs.push(...rawPlace["photos"]);
+      } else if (rawPlace["photo"] !== undefined) {
+        inputs.push(rawPlace["photo"]);
+      }
+      if (Array.isArray(rawPlace["photoUrls"])) {
+        inputs.push(...rawPlace["photoUrls"]);
+      } else if (typeof rawPlace["photoUrl"] === "string") {
+        inputs.push(rawPlace["photoUrl"]);
+      }
+      const slots: Array<PhotoSlot> = [];
+      const seen = new Set<string>();
+      for (const item of inputs) {
+        if (slots.length >= 6) {
+          break;
+        }
+        let slot: PhotoSlot | undefined;
+        if (typeof item === "string") {
+          const trimmed = item.trim();
+          if (/^https?:\/\//i.test(trimmed)) {
+            slot = { kind: "url", url: trimmed };
+          } else if (
+            /^[\w-]{1,100}$/.test(trimmed) &&
+            !/\.(?:png|jpe?g|webp|gif)$/i.test(trimmed)
+          ) {
+            slot = { kind: "fileId", fileId: trimmed };
+          } else if (trimmed !== "") {
+            slot = { kind: "path", path: trimmed };
+          }
+        } else if (isJsonObject(item)) {
+          const caption =
+            typeof item["caption"] === "string" && item["caption"].trim() !== ""
+              ? item["caption"].trim()
+              : undefined;
+          if (typeof item["fileId"] === "string" && item["fileId"].trim() !== "") {
+            slot = {
+              kind: "fileId",
+              fileId: item["fileId"].trim(),
+              ...(caption !== undefined && { caption }),
+            };
+          } else if (typeof item["url"] === "string" && item["url"].trim() !== "") {
+            slot = {
+              kind: "url",
+              url: item["url"].trim(),
+              ...(caption !== undefined && { caption }),
+            };
+          } else if (typeof item["path"] === "string" && item["path"].trim() !== "") {
+            slot = {
+              kind: "path",
+              path: item["path"].trim(),
+              ...(caption !== undefined && { caption }),
+            };
+          }
+        }
+        if (slot !== undefined) {
+          const key =
+            slot.kind === "url" ? slot.url : slot.kind === "fileId" ? slot.fileId : slot.path;
+          if (!seen.has(key)) {
+            seen.add(key);
+            slots.push(slot);
+          }
+        }
+      }
+      return slots;
+    };
+
+    const skippedPhotos: Array<string> = [];
+    const resolvedPlaces: Array<unknown> = [];
+    const perPlaceUploaded: Array<Array<{ fileId: string; caption?: string }>> = [];
+    const urlJobs: Array<{
+      placeIndex: number;
+      photoIndex: number;
+      placeName: string;
+      url: string;
+      caption?: string;
+    }> = [];
+
+    if (rawPlaces !== undefined) {
+      for (const [placeIndex, rawPlace] of rawPlaces.entries()) {
+        if (!isJsonObject(rawPlace)) {
+          resolvedPlaces.push(rawPlace);
+          perPlaceUploaded.push([]);
+          continue;
+        }
+        const placeName =
+          typeof rawPlace["name"] === "string" && rawPlace["name"].trim() !== ""
+            ? rawPlace["name"].trim()
+            : `place ${placeIndex + 1}`;
+        const slots = collectPhotoSlots(rawPlace);
+        const uploaded: Array<{ fileId: string; caption?: string }> = [];
+        for (const [photoIndex, slot] of slots.entries()) {
+          if (slot.kind === "fileId") {
+            uploaded.push(
+              slot.caption === undefined
+                ? { fileId: slot.fileId }
+                : { fileId: slot.fileId, caption: slot.caption },
+            );
+          } else if (slot.kind === "path") {
+            const read = await this.#fileAt(slot.path, context);
+            if ("error" in read) {
+              return {
+                output: [{ type: "text", text: `photo ${slot.path}: ${read.error}` }],
+                isError: true,
+              };
+            }
+            const mime = contentTypeOf(read.name) ?? "";
+            if (!/^image\/(?:png|jpeg|webp|gif)$/.test(mime)) {
+              return {
+                output: [
+                  {
+                    type: "text",
+                    text: `photo ${slot.path}: must be png, jpg, webp or gif.`,
+                  },
+                ],
+                isError: true,
+              };
+            }
+            const photoId = await api.memo(
+              `map.photo.${api.callId}.${placeIndex}.${photoIndex}`,
+              crypto.randomUUID(),
+              context,
+            );
+            await this.#keepFile(self, photoId, {
+              bytes: read.bytes,
+              name: read.name,
+              contentType: mime,
+            });
+            uploaded.push(
+              slot.caption === undefined
+                ? { fileId: photoId }
+                : { fileId: photoId, caption: slot.caption },
+            );
+          } else {
+            urlJobs.push({
+              placeIndex,
+              photoIndex,
+              placeName,
+              url: slot.url,
+              ...(slot.caption !== undefined && { caption: slot.caption }),
+            });
+          }
+        }
+        perPlaceUploaded.push(uploaded);
+        resolvedPlaces.push({ ...rawPlace });
+      }
+    }
+
+    // agent-default (not a user rule): 2026-12-27 — mirror remote photoUrls in small parallel batches.
+    const urlBatch = 6;
+    for (let start = 0; start < urlJobs.length; start += urlBatch) {
+      const slice = urlJobs.slice(start, start + urlBatch);
+      const fetched = await Promise.all(slice.map((job) => egress.fetchPublicImage(job.url)));
+      for (const [offset, result] of fetched.entries()) {
+        const job = slice[offset];
+        if (job === undefined) {
+          continue;
+        }
+        if ("error" in result) {
+          skippedPhotos.push(`${job.placeName}: ${result.error}`);
+          continue;
+        }
+        const photoId = await api.memo(
+          `map.photo.${api.callId}.${job.placeIndex}.${job.photoIndex}`,
+          crypto.randomUUID(),
+          context,
+        );
+        await this.#keepFile(self, photoId, {
+          bytes: result.bytes,
+          name: result.name,
+          contentType: result.contentType,
+        });
+        const list = perPlaceUploaded[job.placeIndex];
+        if (list !== undefined) {
+          list.push(
+            job.caption === undefined
+              ? { fileId: photoId }
+              : { fileId: photoId, caption: job.caption },
+          );
+        }
+      }
+    }
+
+    const enrichIndices: Array<number> = [];
+    const enrichQueries: Array<PlaceEnrichQuery> = [];
+    for (const [placeIndex, candidate] of resolvedPlaces.entries()) {
+      if (!isJsonObject(candidate)) {
+        continue;
+      }
+      const name = typeof candidate["name"] === "string" ? candidate["name"].trim() : "";
+      const lat = candidate["lat"];
+      const lng = candidate["lng"];
+      if (
+        name === "" ||
+        typeof lat !== "number" ||
+        !Number.isFinite(lat) ||
+        typeof lng !== "number" ||
+        !Number.isFinite(lng)
+      ) {
+        continue;
+      }
+      const wantPhoto = (perPlaceUploaded[placeIndex]?.length ?? 0) === 0;
+      const wantLink =
+        typeof candidate["googleMapsUrl"] !== "string" || candidate["googleMapsUrl"].trim() === "";
+      if (!wantPhoto && !wantLink) {
+        continue;
+      }
+      const address =
+        typeof candidate["address"] === "string" && candidate["address"].trim() !== ""
+          ? candidate["address"].trim()
+          : undefined;
+      const area =
+        typeof candidate["area"] === "string" && candidate["area"].trim() !== ""
+          ? candidate["area"].trim()
+          : undefined;
+      enrichIndices.push(placeIndex);
+      enrichQueries.push({
+        name,
+        lat,
+        lng,
+        ...(address !== undefined && { address }),
+        ...(area !== undefined && { area }),
+        wantPhoto,
+      });
+    }
+
+    let enrichedPhotos = 0;
+    if (enrichQueries.length > 0) {
+      const enriched = await egress.enrichPlaces(enrichQueries);
+      for (const [offset, result] of enriched.entries()) {
+        const placeIndex = enrichIndices[offset];
+        if (placeIndex === undefined || result === undefined) {
+          continue;
+        }
+        const existing = resolvedPlaces[placeIndex];
+        if (!isJsonObject(existing)) {
+          continue;
+        }
+        if (result.googleMapsUrl !== undefined && existing["googleMapsUrl"] === undefined) {
+          resolvedPlaces[placeIndex] = { ...existing, googleMapsUrl: result.googleMapsUrl };
+        }
+        if (result.photo !== undefined && (perPlaceUploaded[placeIndex]?.length ?? 0) === 0) {
+          const photoId = await api.memo(
+            `map.places.${api.callId}.${placeIndex}`,
+            crypto.randomUUID(),
+            context,
+          );
+          await this.#keepFile(self, photoId, {
+            bytes: result.photo.bytes,
+            name: result.photo.name,
+            contentType: result.photo.contentType,
+          });
+          perPlaceUploaded[placeIndex]?.push({ fileId: photoId });
+          enrichedPhotos++;
+        }
+      }
+    }
+
+    const finalPlaces = resolvedPlaces.map((candidate, index) => {
+      if (!isJsonObject(candidate)) {
+        return candidate;
+      }
+      const photos = perPlaceUploaded[index] ?? [];
+      return photos.length > 0 ? { ...candidate, photos } : candidate;
+    });
+
+    const parsed = parseMapView({
+      ...data,
+      ...(explicitViewId !== undefined && { viewId: explicitViewId }),
+      ...(rawPlaces !== undefined && { places: finalPlaces }),
+    });
+    if ("error" in parsed) {
+      return {
+        output: [
+          {
+            type: "text",
+            text: `${parsed.error}\nCall ui({ kind: "map" }) without data to read the schema.`,
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const bytes = new TextEncoder().encode(JSON.stringify(parsed.spec));
+    const fileId = await api.memo(`file.id.${api.callId}`, crypto.randomUUID(), context);
+    const slug = normalizeViewId(
+      explicitViewId ?? parsed.spec.viewId,
+      normalizeViewId(parsed.spec.title, "map"),
+    );
+    const record = await this.#keepFile(self, fileId, {
+      bytes,
+      name: `${slug}.map.json`,
+      contentType: uiViewType("map"),
+      note: parsed.spec.title,
+    });
+    const withPhotos = parsed.spec.places.filter(
+      (place) => place.photos !== undefined && place.photos.length > 0,
+    ).length;
+    const notes: Array<string> = [formatSentFile(record)];
+    if (withPhotos > 0 || enrichedPhotos > 0) {
+      notes.push(
+        `Photos: ${withPhotos}/${parsed.spec.places.length} places${enrichedPhotos > 0 ? ` (${enrichedPhotos} via Google Places)` : ""}.`,
+      );
+    }
+    if (skippedPhotos.length > 0) {
+      notes.push(`Skipped photo URLs: ${skippedPhotos.join("; ")}.`);
+    }
+    return {
+      output: [{ type: "text", text: notes.join("\n") }],
+    };
   }
 
   /** What a call of `type_secret` asks for, once it names a secret of the agent's that is typed into pages. */
@@ -2280,233 +2630,63 @@ export class Agent extends DurableObject<Env> {
         },
       },
       {
-        name: "show_map",
+        name: "ui",
         description:
-          "Show an interactive map of places or a day-by-day itinerary right inside the conversation, styled for mobile and desktop with real map tiles, pan/zoom, full-screen sheet, pin-to-card sync, tag filters, day tabs, connecting routes, and direct Apple Maps / Google Maps / booking / call buttons. Whatever your owner picks or shortlists goes into their message box as a chip for them to send back to you. Each place can optionally include sandbox image paths in `photos` (or `photo`), which are stored automatically.",
+          "Render a native interactive view inside the conversation, or inspect its schema first. Omit `data` to read the schema and mobile guide for `kind`. Pass `data` to validate, mirror any photo URLs, and render it. Reuse `id` to update an earlier view in place.",
         parameters: {
           type: "object",
-          required: ["title", "places"],
+          required: ["kind"],
           properties: {
-            title: { type: "string", description: "Short heading shown above the map." },
-            subtitle: { type: "string", description: "Optional one-line context below the title." },
-            mode: {
+            kind: {
               type: "string",
-              enum: ["places", "itinerary"],
+              enum: [...UI_VIEW_KINDS],
               description:
-                "Optional layout mode: 'places' for finding/comparing spots, 'itinerary' for a timed or multi-day plan. Inferred automatically when `days` or `place.day` is provided.",
+                "View kind to inspect or render: 'map' (interactive places explorer or day-by-day itinerary).",
             },
-            route: {
-              type: "boolean",
-              description:
-                "Draw a route line connecting stops in order (defaults to true in itinerary mode, false in places mode).",
-            },
-            pickPrompt: {
+            id: {
               type: "string",
               description:
-                "Optional short verb for what picking places means in the reply chip, e.g. 'Book' or 'Shortlist'.",
+                "Optional stable slug (e.g. 'sydney-dinner'). Reusing an id updates the earlier view in place.",
             },
-            anchor: {
+            data: {
               type: "object",
               description:
-                "Optional starting point or base location shown with a home pin, e.g. the hotel.",
-              required: ["name", "lat", "lng"],
-              properties: {
-                name: { type: "string" },
-                lat: { type: "number" },
-                lng: { type: "number" },
-                note: { type: "string" },
-              },
-            },
-            days: {
-              type: "array",
-              description: "Optional days for an itinerary; drives the day switcher tabs.",
-              items: {
-                type: "object",
-                required: ["label"],
-                properties: {
-                  id: { type: "string" },
-                  label: { type: "string" },
-                  summary: { type: "string" },
-                },
-              },
-            },
-            places: {
-              type: "array",
-              description: "Places or itinerary stops to plot on the map.",
-              items: {
-                type: "object",
-                required: ["name", "lat", "lng"],
-                properties: {
-                  id: { type: "string" },
-                  name: { type: "string" },
-                  lat: { type: "number" },
-                  lng: { type: "number" },
-                  category: {
-                    type: "string",
-                    enum: [
-                      "food",
-                      "drink",
-                      "coffee",
-                      "stay",
-                      "sight",
-                      "shop",
-                      "activity",
-                      "transit",
-                      "other",
-                    ],
-                  },
-                  area: { type: "string", description: "Neighbourhood or district." },
-                  address: { type: "string" },
-                  rating: { type: "string", description: "e.g. '4.9★' or '1 Hat · 4.8★'." },
-                  price: { type: "string", description: "e.g. '$$$' or 'A$420/night'." },
-                  hours: { type: "string", description: "e.g. 'Open to 10:30pm'." },
-                  status: {
-                    type: "string",
-                    description: "Availability or live cue, e.g. 'Live 21:30 on SevenRooms'.",
-                  },
-                  statusTone: { type: "string", enum: ["positive", "warning", "neutral"] },
-                  distance: { type: "string", description: "e.g. '3 min walk' or '8 min Uber'." },
-                  note: { type: "string", description: "Concise reason to go or what to order." },
-                  tags: {
-                    type: "array",
-                    items: { type: "string" },
-                    description: "Filter pills shown above the map, e.g. ['Walkable', 'Japanese'].",
-                  },
-                  url: { type: "string", description: "Website URL (https://)." },
-                  bookingUrl: { type: "string", description: "Direct reservation URL (https://)." },
-                  phone: { type: "string", description: "Phone number for one-tap Call." },
-                  photo: {
-                    type: "string",
-                    description: "Optional sandbox image path or existing fileId.",
-                  },
-                  photos: {
-                    type: "array",
-                    description:
-                      "Optional list of sandbox image paths, fileIds, or { path|fileId, caption } objects.",
-                    items: {},
-                  },
-                  day: { type: "string", description: "Matching day id or label in an itinerary." },
-                  order: { type: "number" },
-                  time: { type: "string", description: "Time slot, e.g. '19:30' or 'Morning'." },
-                  duration: { type: "string", description: "e.g. '1.5 hr'." },
-                  travel: {
-                    type: "string",
-                    description: "How to get here from the previous stop, e.g. '12 min walk'.",
-                  },
-                  booked: { type: "boolean", description: "True when already reserved/confirmed." },
-                },
-              },
+                "View payload matching the schema for `kind`. Omit to fetch the schema and design guide first.",
             },
           },
         },
         replay: "safe",
         execute: async (rawArgs, api, context) => {
           const args = isJsonObject(rawArgs) ? rawArgs : {};
-          const rawPlaces = Array.isArray(args["places"]) ? args["places"] : undefined;
-          const resolvedPlaces: Array<unknown> = [];
-          if (rawPlaces !== undefined) {
-            for (const [placeIndex, rawPlace] of rawPlaces.entries()) {
-              if (!isJsonObject(rawPlace)) {
-                resolvedPlaces.push(rawPlace);
-                continue;
-              }
-              const items: Array<unknown> = [];
-              if (Array.isArray(rawPlace["photos"])) {
-                items.push(...rawPlace["photos"]);
-              } else if (rawPlace["photo"] !== undefined) {
-                items.push(rawPlace["photo"]);
-              }
-              if (items.length === 0) {
-                resolvedPlaces.push(rawPlace);
-                continue;
-              }
-              const uploaded: Array<{ fileId: string; caption?: string }> = [];
-              for (const [photoIndex, item] of items.slice(0, 6).entries()) {
-                let fileId: string | undefined;
-                let photoPath: string | undefined;
-                let caption: string | undefined;
-                if (typeof item === "string") {
-                  const trimmed = item.trim();
-                  if (
-                    /^[\w-]{1,100}$/.test(trimmed) &&
-                    !/\.(?:png|jpe?g|webp|gif)$/i.test(trimmed)
-                  ) {
-                    fileId = trimmed;
-                  } else if (trimmed !== "") {
-                    photoPath = trimmed;
-                  }
-                } else if (isJsonObject(item)) {
-                  if (typeof item["caption"] === "string" && item["caption"].trim() !== "") {
-                    caption = item["caption"].trim();
-                  }
-                  if (typeof item["fileId"] === "string" && item["fileId"].trim() !== "") {
-                    fileId = item["fileId"].trim();
-                  } else if (typeof item["path"] === "string" && item["path"].trim() !== "") {
-                    photoPath = item["path"].trim();
-                  }
-                }
-                if (photoPath !== undefined) {
-                  const read = await this.#fileAt(photoPath, context);
-                  if ("error" in read) {
-                    return {
-                      output: [{ type: "text", text: `photo ${photoPath}: ${read.error}` }],
-                      isError: true,
-                    };
-                  }
-                  const mime = contentTypeOf(read.name) ?? "";
-                  if (!/^image\/(?:png|jpeg|webp|gif)$/.test(mime)) {
-                    return {
-                      output: [
-                        {
-                          type: "text",
-                          text: `photo ${photoPath}: must be png, jpg, webp or gif.`,
-                        },
-                      ],
-                      isError: true,
-                    };
-                  }
-                  const photoId = await api.memo(
-                    `map.photo.${api.callId}.${placeIndex}.${photoIndex}`,
-                    crypto.randomUUID(),
-                    context,
-                  );
-                  await this.#keepFile(self, photoId, {
-                    bytes: read.bytes,
-                    name: read.name,
-                    contentType: mime,
-                  });
-                  fileId = photoId;
-                }
-                if (fileId !== undefined) {
-                  uploaded.push(caption === undefined ? { fileId } : { fileId, caption });
-                }
-              }
-              resolvedPlaces.push({ ...rawPlace, photos: uploaded });
-            }
+          const rawKind = typeof args["kind"] === "string" ? args["kind"].trim().toLowerCase() : "";
+          if (!isUiViewKind(rawKind)) {
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: `Unknown ui kind "${rawKind}". Available kinds: ${UI_VIEW_KINDS.join(", ")}.`,
+                },
+              ],
+              isError: true,
+            };
           }
-          const parsed = parseMapView(
-            rawPlaces === undefined ? args : { ...args, places: resolvedPlaces },
-          );
-          if ("error" in parsed) {
-            return { output: [{ type: "text", text: parsed.error }], isError: true };
+          if (args["data"] === undefined) {
+            return { output: [{ type: "text", text: uiGuide(rawKind) }] };
           }
-          const bytes = new TextEncoder().encode(JSON.stringify(parsed.spec));
-          const fileId = await api.memo(`file.id.${api.callId}`, crypto.randomUUID(), context);
-          const slug =
-            parsed.spec.title
-              .toLowerCase()
-              .replaceAll(/[^a-z0-9]+/g, "-")
-              .replaceAll(/^-|-$/g, "")
-              .slice(0, 48) || "map";
-          const record = await this.#keepFile(self, fileId, {
-            bytes,
-            name: `${slug}.map.json`,
-            contentType: MAP_VIEW_TYPE,
-            note: parsed.spec.title,
-          });
-          return {
-            output: [{ type: "text", text: formatSentFile(record) }],
-          };
+          if (!isJsonObject(args["data"])) {
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: `data must be a JSON object. Call ui({ kind: "${rawKind}" }) without data to read the schema.`,
+                },
+              ],
+              isError: true,
+            };
+          }
+          const rawId = typeof args["id"] === "string" ? args["id"].trim() : "";
+          const explicitViewId = rawId === "" ? undefined : normalizeViewId(rawId, "view");
+          return this.#renderMapView(args["data"], explicitViewId, self, api, context);
         },
       },
       {

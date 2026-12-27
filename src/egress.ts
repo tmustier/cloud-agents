@@ -20,6 +20,8 @@ import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 import { relayTunnel } from "./worker-tunnel";
 import { SIGN_IN_HEADER, MOST_SIGN_IN_CHARS, SIGN_IN_PATH } from "./antigravity/sign-in";
+import { enrichPlaceWithGooglePlaces, fetchPublicImage } from "./map-media";
+import type { MirroredImage, PlaceEnrichQuery, PlaceEnrichResult } from "./map-media";
 
 export type EgressProps = {
   readonly owner: string;
@@ -440,6 +442,53 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
     }
     return fetch(request, { redirect: "manual" });
+  }
+
+  /** Fetches a public https image for native UI views while enforcing egress host boundaries. */
+  async fetchPublicImage(url: string): Promise<MirroredImage | { error: string }> {
+    return fetchPublicImage(url, {
+      blockedHosts: [this.env.CLOUD_AGENTS_DOMAIN, this.env.ACCESS_TEAM_DOMAIN],
+      hostAllowed: (host) => sandboxDomainAllowed(host, this.ctx.props.allowedDomains, this.env),
+    });
+  }
+
+  /**
+   * Optional Google Places enrichment for map views. Reads `GOOGLE_PLACES_API_KEY` from `Control`
+   * inside stateless `Egress` so the key never enters `Agent` or sandboxes.
+   */
+  async enrichPlaces(
+    queries: ReadonlyArray<PlaceEnrichQuery>,
+  ): Promise<Array<PlaceEnrichResult | undefined>> {
+    const { agentId, allowedDomains } = this.ctx.props;
+    if (
+      agentId === undefined ||
+      queries.length === 0 ||
+      !sandboxDomainAllowed("places.googleapis.com", allowedDomains, this.env)
+    ) {
+      return [];
+    }
+    const apiKey = await this.#control().agentSecretValue(agentId, "GOOGLE_PLACES_API_KEY");
+    if (apiKey === undefined || apiKey.trim() === "") {
+      return [];
+    }
+    const key = apiKey.trim();
+    const blockedHosts = [this.env.CLOUD_AGENTS_DOMAIN, this.env.ACCESS_TEAM_DOMAIN];
+    // agent-default (not a user rule): 2026-12-27 — keeps Places enrichment bounded in wall time and fan-out.
+    const batch = 5;
+    const results: Array<PlaceEnrichResult | undefined> = Array.from(
+      { length: queries.length },
+      () => undefined,
+    );
+    for (let start = 0; start < queries.length; start += batch) {
+      const slice = queries.slice(start, start + batch);
+      const settled = await Promise.all(
+        slice.map((query) => enrichPlaceWithGooglePlaces(query, key, { blockedHosts })),
+      );
+      for (const [offset, item] of settled.entries()) {
+        results[start + offset] = item;
+      }
+    }
+    return results;
   }
 
   #logEgress(entry: EgressLogEntry): void {

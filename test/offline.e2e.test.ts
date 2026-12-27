@@ -1533,7 +1533,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("renders a native interactive map from show_map, filters places, expands full-screen and sends picks", async () => {
+  it("renders a native interactive map via the unified ui tool, mirrors photoUrls, enriches via Google Places, uses Google Maps links, and supersedes earlier versions", async () => {
+    await worker.api("PUT", "/secrets/GOOGLE_PLACES_API_KEY", {
+      value: "offline-places-key",
+      use: { kind: "env" },
+    });
     const mapSpec = {
       title: "Sydney Dinner Tonight",
       subtitle: "Open late near Potts Point",
@@ -1547,6 +1551,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           lng: 151.2254,
           category: "food",
           area: "Potts Point",
+          address: "119 Macleay St, Potts Point",
           distance: "2 min walk",
           rating: "4.9★",
           price: "$$",
@@ -1554,6 +1559,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           statusTone: "positive",
           note: "Cozy dashi oden counter up the street.",
           tags: ["Walkable", "Japanese"],
+          photoUrl: "https://photos.example.test/odenbar.png",
           url: "https://odenbarumami.com.au/",
         },
         {
@@ -1574,25 +1580,62 @@ describe("the Worker and its page, without containers and with a stand-in model"
         },
       ],
     };
-    const id = await start(`/show_map ${JSON.stringify(mapSpec)}`);
-    await says(id, "assistant", "Uploaded file");
-    const { until, press, shows, during } = await openPage(`/a/${id}`);
-    await during(async () => {
-      await until(`document.querySelectorAll(".map-view .map-pin").length === 2`);
-      await until(
-        `[...document.querySelectorAll(".slippy-tiles img")].some((img) => img.complete && img.naturalWidth > 0)`,
-      );
-      await press(`.map-view .place-act-pick`);
-      await until(
-        `document.querySelector(".field")?.innerText.includes("Book: O'denbar UMAMI (Potts Point)") === true`,
-      );
-      await press(`.map-view .map-expand-btn`);
-      await until(`document.querySelector(".map-sheet") !== null`);
-      await press(`.map-sheet .map-done-btn`);
-      await until(`document.querySelector(".map-sheet") === null`);
-      await press(".field .send");
-      await shows("You said: Book: O'denbar UMAMI (Potts Point)");
-    });
+    try {
+      const id = await start(`/ui ${JSON.stringify({ kind: "map" })}`);
+      await says(id, "assistant", "# UI view: map");
+      await worker.api("POST", `/agents/${id}/messages`, {
+        text: `/ui ${JSON.stringify({ kind: "map", id: "sydney-dinner", data: mapSpec })}`,
+      });
+      await says(id, "assistant", "Photos: 2/2 places (1 via Google Places).");
+
+      const updatedSpec = {
+        ...mapSpec,
+        subtitle: "Updated shortlist with 2 spots",
+        places: [
+          {
+            ...mapSpec.places[0],
+            photoUrls: [
+              "https://photos.example.test/odenbar.png",
+              "https://photos.example.test/not-an-image",
+            ],
+          },
+          mapSpec.places[1],
+        ],
+      };
+      await worker.api("POST", `/agents/${id}/messages`, {
+        text: `/ui ${JSON.stringify({ kind: "map", id: "sydney-dinner", data: updatedSpec })}`,
+      });
+      await says(id, "assistant", "Skipped photo URLs:");
+
+      const { until, press, shows, during } = await openPage(`/a/${id}`);
+      await during(async () => {
+        await until(`document.querySelectorAll(".map-view-superseded").length === 1`);
+        await until(
+          `document.querySelectorAll(".map-view:not(.map-view-superseded) .map-pin").length === 2`,
+        );
+        await until(
+          `[...document.querySelectorAll(".map-view:not(.map-view-superseded) .place-photo-btn img")].filter((img) => img.complete && img.naturalWidth > 0).length === 2`,
+        );
+        await until(
+          `[...document.querySelectorAll(".map-view:not(.map-view-superseded) a.place-act")].some((a) => a.href.includes("maps.google.com/?cid=1234567890"))`,
+        );
+        await until(
+          `[...document.querySelectorAll(".slippy-tiles img")].some((img) => img.complete && img.naturalWidth > 0)`,
+        );
+        await press(`.map-view:not(.map-view-superseded) .place-act-pick`);
+        await until(
+          `document.querySelector(".field")?.innerText.includes("Book: O'denbar UMAMI (Potts Point)") === true`,
+        );
+        await press(`.map-view:not(.map-view-superseded) .map-expand-btn`);
+        await until(`document.querySelector(".map-sheet") !== null`);
+        await press(`.map-sheet .map-done-btn`);
+        await until(`document.querySelector(".map-sheet") === null`);
+        await press(".field .send");
+        await shows("You said: Book: O'denbar UMAMI (Potts Point)");
+      });
+    } finally {
+      await worker.api("DELETE", "/secrets/GOOGLE_PLACES_API_KEY");
+    }
   });
 
   it("shows a change before and after on the page, and sends a part of a file that is asked for", async () => {
