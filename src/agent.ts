@@ -125,7 +125,7 @@ import { audioBlock, readAudio } from "./audio";
 import { imageBlock } from "./message-images";
 import { claudeLimits, providerWithHeaders } from "./claude-limits";
 import type { ClaudeLimits } from "./claude-limits";
-import { ModelRetries, whyRetrying } from "./model-retry";
+import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
   DEFAULT_MODEL,
@@ -457,6 +457,7 @@ export class Agent extends DurableObject<Env> {
   #runnerTarget: RunnerTarget | undefined;
   #limits: ClaudeLimits | undefined;
   readonly #retries: ModelRetries;
+  readonly #afterFailedRun = new AfterFailedRun();
   #networkChange = Promise.resolve();
   #aborting = Promise.resolve();
 
@@ -727,6 +728,7 @@ export class Agent extends DurableObject<Env> {
               hook(GenerationTask, {
                 afterResponse: (message, { taskId }) => {
                   this.#retries.answered(String(taskId), message, Date.now());
+                  this.#afterFailedRun.modelAnswered();
                 },
               }),
               hook(ToolTask, {
@@ -791,7 +793,7 @@ export class Agent extends DurableObject<Env> {
           env: () => this.#executionEnv(),
           settings: () => ({
             retry: this.#retries.policy(Date.now()),
-            afterFailedRun: "continue",
+            afterFailedRun: this.#afterFailedRun.policy(),
           }),
         });
         const baseOnWake = instrumented.onWake;
@@ -810,6 +812,11 @@ export class Agent extends DurableObject<Env> {
           },
           context,
         );
+        pi.observeCommits({
+          advance: ({ changes }) => this.#afterFailedRun.observe(changes),
+          end: () => {},
+        });
+        this.#afterFailedRun.initialize(await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context));
         await removeTurnLimits(pi, context);
         return pi;
       },

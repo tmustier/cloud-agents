@@ -1,5 +1,19 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import {
+  GenerationTask,
+  Harness,
+  LiveDoc,
+  MemoryStorage,
+  ROOT_CONVERSATION_ID,
+  createRegistry,
+  defineExtension,
+  hook,
+} from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { HOLD_OUT_MS, ModelRetries, whyRetrying } from "../src/model-retry.ts";
+import { AfterFailedRun, HOLD_OUT_MS, ModelRetries, whyRetrying } from "../src/model-retry.ts";
 
 const LIMITED = {
   stopReason: "error" as const,
@@ -87,5 +101,170 @@ describe("when a model is asked again", () => {
     expect(whyRetrying(LIMITED.errorMessage)).toBe("Rate limited");
     expect(whyRetrying(OVERLOADED.errorMessage)).toBe("Model overloaded");
     expect(whyRetrying(BROKEN.errorMessage)).toBe("500 Internal server error");
+  });
+});
+
+describe("after a failed run", () => {
+  it("keeps queued messages instead of looping when blocking compaction fails", async () => {
+    const afterFailedRun = new AfterFailedRun();
+    const seenMaxTokens: Array<number | undefined> = [];
+    let compactions = 0;
+    let firstTurnDone = false;
+    const faux = fauxProvider({
+      provider: "faux",
+      models: [{ id: "small", contextWindow: 1000, maxTokens: 500 }],
+    });
+    const base = faux.provider;
+    const models = createModels();
+    models.setProvider({
+      ...base,
+      streamSimple: (model, context, options) => {
+        if (options?.cacheRetention === "none") {
+          compactions++;
+          seenMaxTokens.push(options.maxTokens);
+        }
+        return base.streamSimple(model, context, options);
+      },
+    });
+    const registry = createRegistry();
+    registry.install(
+      defineExtension({
+        name: "after-failed-run-test",
+        hooks: [
+          hook(GenerationTask, {
+            afterResponse: () => {
+              afterFailedRun.modelAnswered();
+            },
+          }),
+        ],
+      }),
+    );
+    const pi = await Harness.open(
+      new MemoryStorage(),
+      {
+        models,
+        registry,
+        settings: () => ({
+          retry: { enabled: false, maxRetries: 0, baseDelayMs: 0 },
+          compaction: {
+            enabled: true,
+            reserveTokens: 200,
+            keepRecentTokens: 1,
+            backgroundTokens: 0,
+          },
+          afterFailedRun: afterFailedRun.policy(),
+        }),
+      },
+      BACKGROUND_CONTEXT,
+    );
+    pi.observeCommits({
+      advance: ({ changes }) => afterFailedRun.observe(changes),
+      end: () => {},
+    });
+    const model = faux.getModel();
+    const conversation = await pi.root(BACKGROUND_CONTEXT, {
+      agent: { model: { provider: model.provider, modelId: model.id } },
+    });
+
+    const firstReply = fauxAssistantMessage("ok");
+    const truncatedSummary: AssistantMessage = {
+      ...fauxAssistantMessage("partial"),
+      stopReason: "length",
+    };
+    faux.setResponses([
+      () => {
+        firstTurnDone = true;
+        return firstReply;
+      },
+      truncatedSummary,
+      truncatedSummary,
+      truncatedSummary,
+    ]);
+
+    await conversation.submit({ type: "input", content: "x".repeat(3200) }, BACKGROUND_CONTEXT);
+    await conversation.waitForIdle(BACKGROUND_CONTEXT);
+    expect(firstTurnDone).toBe(true);
+
+    // Next message crosses the blocking threshold (910 > 1000 - 200); queue two more behind it.
+    const second = await conversation.submit(
+      { type: "input", content: "second" },
+      BACKGROUND_CONTEXT,
+    );
+    const third = await conversation.submit(
+      { type: "input", content: "third", whenBusy: "followUp" },
+      BACKGROUND_CONTEXT,
+    );
+    const fourth = await conversation.submit(
+      { type: "input", content: "fourth", whenBusy: "followUp" },
+      BACKGROUND_CONTEXT,
+    );
+    await conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(compactions).toBe(1);
+    expect(seenMaxTokens).toEqual([undefined]);
+    const live = await pi.snapshot(LiveDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
+    expect(live?.runFailure?.detail).toContain("Compaction failed:");
+    expect((await second.status(BACKGROUND_CONTEXT)).status).toBe("unanswered");
+    expect((await third.status(BACKGROUND_CONTEXT)).status).toBe("queued");
+    expect((await fourth.status(BACKGROUND_CONTEXT)).status).toBe("queued");
+    await pi.close(BACKGROUND_CONTEXT);
+  });
+
+  it("still continues to queued messages after an ordinary model error", async () => {
+    const afterFailedRun = new AfterFailedRun();
+    const faux = fauxProvider({ provider: "faux", models: [{ id: "faux" }] });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const registry = createRegistry();
+    registry.install(
+      defineExtension({
+        name: "after-failed-run-test",
+        hooks: [
+          hook(GenerationTask, {
+            afterResponse: () => {
+              afterFailedRun.modelAnswered();
+            },
+          }),
+        ],
+      }),
+    );
+    const pi = await Harness.open(
+      new MemoryStorage(),
+      {
+        models,
+        registry,
+        settings: () => ({
+          retry: { enabled: false, maxRetries: 0, baseDelayMs: 0 },
+          afterFailedRun: afterFailedRun.policy(),
+        }),
+      },
+      BACKGROUND_CONTEXT,
+    );
+    pi.observeCommits({
+      advance: ({ changes }) => afterFailedRun.observe(changes),
+      end: () => {},
+    });
+    const model = faux.getModel();
+    const conversation = await pi.root(BACKGROUND_CONTEXT, {
+      agent: { model: { provider: model.provider, modelId: model.id } },
+    });
+
+    const badRequest: AssistantMessage = {
+      ...fauxAssistantMessage(""),
+      stopReason: "error",
+      errorMessage: "400 invalid_request_error",
+    };
+    faux.setResponses([badRequest, fauxAssistantMessage("recovered")]);
+
+    const first = await conversation.submit({ type: "input", content: "bad" }, BACKGROUND_CONTEXT);
+    const next = await conversation.submit(
+      { type: "input", content: "good", whenBusy: "followUp" },
+      BACKGROUND_CONTEXT,
+    );
+    await conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect((await first.status(BACKGROUND_CONTEXT)).status).toBe("unanswered");
+    expect((await next.status(BACKGROUND_CONTEXT)).status).toBe("done");
+    await pi.close(BACKGROUND_CONTEXT);
   });
 });

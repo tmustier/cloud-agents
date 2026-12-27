@@ -1,5 +1,8 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { CompactionTask } from "@earendil-works/pi-durable";
+import type { CommitChange, LiveState, TaskId } from "@earendil-works/pi-durable";
 import { failureLine } from "./outcome.ts";
+import { isJsonObject } from "./parse.ts";
 
 // agent-default (not a user rule): 2026-12-08 — retries of a failure that may be the request's own before a run gives up.
 const RETRIES = 5;
@@ -110,4 +113,56 @@ export function whyRetrying(error: string): string {
     return "Rate limited";
   }
   return OVERLOADED.test(error) ? "Model overloaded" : failureLine(error);
+}
+
+/**
+ * Whether a failed run continues to the next queued message or keeps the inbox intact.
+ * A run whose blocking compaction failed leaves the context above its threshold, so continuing
+ * would append more messages and repeat the same compaction failure for every queued item.
+ */
+export class AfterFailedRun {
+  #blockedRun: TaskId | undefined;
+
+  initialize(live: Readonly<LiveState> | undefined): void {
+    if (live?.run !== undefined && live.compactionFailure !== undefined) {
+      this.#blockedRun = live.run.taskId;
+    }
+  }
+
+  observe(changes: ReadonlyArray<CommitChange>): void {
+    for (const change of changes) {
+      if (change.type !== "task") {
+        continue;
+      }
+      const task = change.value;
+      if (
+        task.kind === CompactionTask.definition.name &&
+        task.owner !== undefined &&
+        task.state.status === "terminal" &&
+        (task.state.outcome.status !== "completed" ||
+          (isJsonObject(task.input) &&
+            task.input["reason"] === "overflow" &&
+            !(
+              isJsonObject(task.state.outcome.result) &&
+              task.state.outcome.result["entryId"] !== undefined
+            )))
+      ) {
+        this.#blockedRun = task.owner;
+      } else if (
+        this.#blockedRun !== undefined &&
+        task.id === this.#blockedRun &&
+        task.state.status === "terminal"
+      ) {
+        this.#blockedRun = undefined;
+      }
+    }
+  }
+
+  modelAnswered(): void {
+    this.#blockedRun = undefined;
+  }
+
+  policy(): "continue" | "keep" {
+    return this.#blockedRun === undefined ? "continue" : "keep";
+  }
 }
