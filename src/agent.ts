@@ -198,7 +198,7 @@ import type { KeptBridge } from "./antigravity/machine";
 import { offeredIn, planModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { antigravityProvider, providerWithoutSteps } from "./antigravity/provider";
-import { ANTIGRAVITY, signInMachine } from "./antigravity/sign-in";
+import { ANTIGRAVITY, signInMachine, usesAntigravity } from "./antigravity/sign-in";
 import { stepTool, withSteps } from "./antigravity/steps";
 import type { StepSource } from "./antigravity/steps";
 import type { DesktopChannel, WorkspaceSnapshotRecord } from "./sandbox";
@@ -904,6 +904,13 @@ export class Agent extends DurableObject<Env> {
         this.ctx.storage.sql.exec("ALTER TABLE pending_replies ADD COLUMN slack_thread_ts TEXT");
       }
     });
+  }
+
+  consumeAntigravityStart(owner: string, ticket: string): boolean {
+    return (
+      usesAntigravity(owner, this.#selfId(), this.ctx.storage.kv.get<AgentRecord>("record")) &&
+      this.#antigravity.consumeSignInTicket(ticket)
+    );
   }
 
   #antigravityProvider(images: SqlImageStore) {

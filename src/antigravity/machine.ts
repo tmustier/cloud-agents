@@ -72,6 +72,7 @@ async function versionOf(code: string): Promise<string> {
 /** The bridge on an agent's machine: started when it is not there, with a token only the agent's object knows. */
 export class BridgeMachine {
   readonly #host: BridgeHost;
+  #signInTicket: string | undefined;
   #starting: Promise<Bridge> | undefined;
   #stopping: Promise<void> = Promise.resolve();
 
@@ -125,14 +126,29 @@ export class BridgeMachine {
     return this.#starting;
   }
 
+  consumeSignInTicket(ticket: string): boolean {
+    if (this.#signInTicket === undefined || ticket !== this.#signInTicket) {
+      return false;
+    }
+    this.#signInTicket = undefined;
+    return true;
+  }
+
   async #start(before: KeptBridge | undefined, version: string): Promise<Bridge> {
     const next: KeptBridge = { token: randomHex(24), epoch: randomHex(4), version };
     const isReplaced = before?.isStale === true || before?.version !== version;
-    const said = await this.#host.run(START_BRIDGE, {
-      BRIDGE_TOKEN: next.token,
-      BRIDGE_KEPT: isReplaced ? "" : before.token,
-      BRIDGE_SOURCE: source,
-    });
+    this.#signInTicket = crypto.randomUUID();
+    let said: string;
+    try {
+      said = await this.#host.run(START_BRIDGE, {
+        AGY_START: this.#signInTicket,
+        BRIDGE_TOKEN: next.token,
+        BRIDGE_KEPT: isReplaced ? "" : before.token,
+        BRIDGE_SOURCE: source,
+      });
+    } finally {
+      this.#signInTicket = undefined;
+    }
     if (before !== undefined && /^RUNNING$/m.test(said)) {
       return this.#bridgeOf(before);
     }
@@ -184,6 +200,7 @@ export class BridgeMachine {
 
   /** Stops the CLI's turn beside the agent's own run, which `abort` ends. The next turn waits for the CLI's. */
   async stopWith(abort: Promise<unknown>): Promise<void> {
+    this.#signInTicket = undefined;
     this.#stopping = this.stopTurn();
     await Promise.all([abort, this.#stopping]);
   }
