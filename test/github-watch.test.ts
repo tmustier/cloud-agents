@@ -2,8 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   AGENT_MARK,
   checksNews,
+  noChecksNews,
+  NO_CHECKS_MS,
   parseWatchTarget,
   readGitHubDelivery,
+  silentApps,
   verifyGitHubSignature,
 } from "../src/github-watch";
 
@@ -149,6 +152,20 @@ describe("checks", () => {
   it("waits while none has failed", () => {
     expect(checksNews(SHA, [], [])).toBeUndefined();
     expect(checksNews(SHA, [check(1, "success"), check(2)], [])).toBeUndefined();
+  });
+
+  it("gives up on a commit that nothing checks, but not on a workflow that waits", () => {
+    const docker = { app: "Docker", slug: "docker", isOver: false, runs: 0 };
+    const actions = { app: "GitHub Actions", slug: "github-actions", isOver: false, runs: 0 };
+    expect(silentApps([docker, { ...docker, app: "Lint", runs: 1 }])).toEqual(["Docker"]);
+    expect(noChecksNews(SHA, [docker], NO_CHECKS_MS - 1)).toBeUndefined();
+    expect(noChecksNews(SHA, [docker], NO_CHECKS_MS)).toMatchObject({
+      text: "No check has started on abc1234 in 10 minutes, so there seem to be none to wait for",
+      isOver: true,
+    });
+    expect(noChecksNews(SHA, [], NO_CHECKS_MS)?.isOver).toBe(true);
+    expect(noChecksNews(SHA, [docker, actions], NO_CHECKS_MS)).toBeUndefined();
+    expect(noChecksNews(SHA, [{ ...actions, isOver: true }], NO_CHECKS_MS)?.isOver).toBe(true);
   });
 
   it("tells the first failure at once, and once", () => {
