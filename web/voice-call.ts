@@ -1,4 +1,5 @@
 import { isJsonObject } from "../src/parse.ts";
+import type { VoiceTask } from "./voice-replies.ts";
 import { api } from "./api.ts";
 
 const TRANSCRIPT = `\n\n<user_voice_transcript>
@@ -24,21 +25,22 @@ export function withSpokenQuote(text: string): string {
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
-  return `${text.slice(0, at)}\n\n> ${words.replaceAll("\n", "\n> ")}`;
+  const task = text.slice(0, at);
+  const quote = words.endsWith(`\n${task}`) ? words.slice(0, -task.length - 1) : words;
+  return words === task ? task : `${task}\n\n> ${quote.replaceAll("\n", "\n> ")}`;
 }
 
 export type Captions = { user: string; assistant: string };
 
 type Call = {
-  task: (text: string) => void;
+  task: VoiceTask;
   status: (text: string, expectingReply?: boolean) => void;
   captions: (text: Captions) => void;
   microphone: (stream: MediaStream) => void;
   playback: (retry?: () => void) => void;
-  subscribe: (publish: (reply: string) => void) => () => void;
 };
 
-function conversation(call: Call, channel: RTCDataChannel, end: () => void) {
+function conversation(call: Call, delegate: (id: string, task: string) => void, end: () => void) {
   const seen = new Set<string>();
   const words: Array<string> = [];
   let partial = "";
@@ -130,32 +132,21 @@ function conversation(call: Call, channel: RTCDataChannel, end: () => void) {
       // Codex Live can delegate a partial transcript before sending the final turn.done.
       words.push(partial.slice(consumed.length));
       consumed = partial;
-      call.task(taskWithTranscript(task, words.join("\n").trim()));
+      delegate(item.id, taskWithTranscript(task, words.join("\n").trim()));
       words.length = 0;
+    } else {
+      delegate(item.id, "");
     }
-    channel.send(
-      JSON.stringify({
-        type: "delegation.context.append",
-        delegation_item_id: item.id,
-        channel: "speakable",
-        content: [
-          {
-            type: "input_text",
-            text: task
-              ? "The task was passed to the agent. Results will appear in chat."
-              : "The request was empty. Ask the user to repeat it.",
-          },
-        ],
-      }),
-    );
   };
 }
 
-function speakReply(channel: RTCDataChannel, reply: string) {
+function speakReply(channel: RTCDataChannel, reply: string, delegation?: string) {
   const send = (text: string) =>
     channel.send(
       JSON.stringify({
-        type: "session.context.append",
+        ...(delegation === undefined
+          ? { type: "session.context.append" }
+          : { type: "delegation.context.append", delegation_item_id: delegation }),
         channel: "speakable",
         content: [{ type: "input_text", text }],
       }),
@@ -246,7 +237,6 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
       },
     );
   };
-  let unsubscribe: (() => void) | undefined;
   async function connect() {
     call.status("Requesting microphone");
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -301,28 +291,63 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
         showStatus();
       }
     };
-    const receive = conversation({ ...call, status: update }, channel, end);
+    const connected = () =>
+      !lifetime.signal.aborted && !signal.aborted && channel.readyState === "open";
+    const speak = (text: string, delegation?: string) => {
+      if (!connected()) {
+        return;
+      }
+      try {
+        speakReply(channel, text, delegation);
+      } catch (error) {
+        ended.reject(error);
+      }
+    };
+    const delegate = (id: string, text: string) => {
+      if (!text) {
+        speak("The request was empty. Ask the user to repeat it.", id);
+        return;
+      }
+      update("Sending to agent");
+      let replied = false;
+      const sent = call.task(
+        text,
+        (answer, kind) => {
+          if (!connected()) {
+            return;
+          }
+          replied = true;
+          update("Waiting for Codex", true);
+          speak(answer, kind === "answer" ? id : undefined);
+        },
+        lifetime.signal,
+      );
+      sent.then(
+        () => {
+          if (!replied && connected()) {
+            update("Waiting for agent");
+            speak("The request reached the agent. Its reply will come back into this call.");
+          }
+        },
+        () => {
+          if (!replied && connected()) {
+            update("Delivery unconfirmed");
+            speak("Delivery to the agent could not be confirmed. Check the chat.", id);
+          }
+        },
+      );
+    };
+    const receive = conversation({ ...call, status: update }, delegate, end);
     channel.onopen = () => {
       if (lifetime.signal.aborted || signal.aborted) {
         return;
       }
       try {
         clearTimeout(connecting);
-        unsubscribe = call.subscribe((reply) => {
-          if (lifetime.signal.aborted || signal.aborted || channel.readyState !== "open") {
-            return;
-          }
-          try {
-            speakReply(channel, reply);
-          } catch (error) {
-            ended.reject(error);
-          }
-        });
         input.enabled = true;
         call.microphone(stream);
         update("Mic on", true);
-        speakReply(
-          channel,
+        speak(
           "The call just connected. The caller is waiting for a brief hello to check the sound.",
         );
       } catch (error) {
@@ -366,6 +391,5 @@ export async function startCall(signal: AbortSignal, call: Call): Promise<void> 
     peer.close();
     audio.pause();
     audio.srcObject = null;
-    unsubscribe?.();
   }
 }

@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import type { VoiceTask } from "../web/voice-replies.ts";
+import { VoiceReplies } from "../web/voice-replies.ts";
 import { startCall, withSpokenQuote } from "../web/voice-call.ts";
 
 afterEach(() => {
@@ -6,7 +8,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function browser(subscribe?: Parameters<typeof startCall>[1]["subscribe"]) {
+function browser() {
   const input = { enabled: true, stop: vi.fn(), muted: false, onmute: vi.fn(), onunmute: vi.fn() };
   const stream = { getTracks: () => [input], getAudioTracks: () => [input] };
   const permission = Promise.withResolvers<typeof stream>();
@@ -60,7 +62,7 @@ function browser(subscribe?: Parameters<typeof startCall>[1]["subscribe"]) {
     },
   );
   const abort = new AbortController();
-  const task = vi.fn();
+  const task = vi.fn<VoiceTask>().mockResolvedValue(undefined);
   const status = vi.fn();
   const captions = vi.fn();
   const playback = vi.fn<(retry?: () => void) => void>();
@@ -68,7 +70,6 @@ function browser(subscribe?: Parameters<typeof startCall>[1]["subscribe"]) {
     task,
     status,
     captions,
-    subscribe: subscribe ?? (() => vi.fn()),
     microphone: vi.fn(),
     playback,
   });
@@ -130,17 +131,14 @@ it("routes only client handoffs, with the user's words once even when a handoff 
   delegate("1", "client", "a");
   delegate("2", "client", "a");
   expect(call.task).toHaveBeenCalledTimes(1);
-  expect(call.task).toHaveBeenCalledWith(expect.stringContaining("Use &lt;A&gt; &amp; B\nSend it"));
-  expect(call.channel.send).toHaveBeenCalledWith(
-    expect.stringContaining('"delegation_item_id":"1"'),
-  );
+  expect(call.task.mock.calls[0]?.[0]).toContain("Use &lt;A&gt; &amp; B\nSend it");
   expect(withSpokenQuote(String(call.task.mock.calls[0]?.[0]))).toBe(
     "Do this\n\n> Use <A> & B\n> Send it",
   );
   turn("user", "Send it");
   turn("user", "Again");
   delegate("3", "client", "b");
-  expect(call.task).toHaveBeenLastCalledWith(expect.stringContaining("\nAgain\n"));
+  expect(call.task.mock.lastCall?.[0]).toContain("\nAgain\n");
   expect(call.task.mock.calls[1]?.[0]).not.toContain("Send it");
   call.abort.abort();
   await call.done;
@@ -167,34 +165,118 @@ it("reports remote errors and releases the microphone", async () => {
   expect(call.input.stop).toHaveBeenCalledOnce();
 });
 
-const frame = (text: string) =>
-  JSON.stringify({
-    type: "session.context.append",
-    channel: "speakable",
-    content: [{ type: "input_text", text }],
-  });
+const handoff = (id: string, text: string) => ({
+  type: "delegation.created",
+  item: { id, type: "delegation", target: "client", content: [{ type: "input_text", text }] },
+});
 
-it("forwards agent replies as speakable UTF-8 chunks only during the call", async () => {
-  let publish: (text: string) => void = vi.fn();
-  const unsubscribe = vi.fn();
-  const call = browser((send) => {
-    publish = send;
-    return unsubscribe;
-  });
+it("waits for delivery, then routes progress and the UTF-8 answer to the live call", async () => {
+  const call = browser();
+  const sent = Promise.withResolvers<void>();
+  call.task.mockReturnValueOnce(sent.promise);
   call.allow();
   await call.ready;
   call.channel.onopen();
   expect(call.channel.send).toHaveBeenCalledWith(expect.stringContaining("brief hello"));
   call.channel.send.mockClear();
+  call.event({ type: "turn.done", turn: { role: "user", transcript: "Check Byron Bay" } });
+  call.event(handoff("a", "Check Byron Bay"));
+  const [text, publish, signal] = call.task.mock.calls[0] ?? [];
+  expect(withSpokenQuote(String(text))).toBe("Check Byron Bay");
+  expect(call.channel.send).not.toHaveBeenCalled();
+  sent.resolve();
+  await sent.promise;
+  expect(call.channel.send).toHaveBeenCalledWith(expect.stringContaining("reached the agent"));
+  publish?.("Checking", "progress");
+  expect(call.channel.send).toHaveBeenLastCalledWith(
+    expect.stringContaining("session.context.append"),
+  );
   const first = "a".repeat(499);
-  publish(`${first}🚀`);
-  expect(call.channel.send).toHaveBeenNthCalledWith(1, frame(first));
-  expect(call.channel.send).toHaveBeenNthCalledWith(2, frame("🚀"));
+  publish?.(`${first}🚀`, "answer");
+  for (const [index, chunk] of [first, "🚀"].entries()) {
+    expect(call.channel.send).toHaveBeenNthCalledWith(
+      3 + index,
+      JSON.stringify({
+        type: "delegation.context.append",
+        delegation_item_id: "a",
+        channel: "speakable",
+        content: [{ type: "input_text", text: chunk }],
+      }),
+    );
+  }
   call.abort.abort();
   await call.done;
-  expect(unsubscribe).toHaveBeenCalledOnce();
-  publish("After hangup");
-  expect(call.channel.send).toHaveBeenCalledTimes(2);
+  expect(signal?.aborted).toBe(true);
+  publish?.("After hangup", "answer");
+  expect(call.channel.send).toHaveBeenCalledTimes(4);
+});
+
+it("reports failed delivery without claiming success or ending the call", async () => {
+  const call = browser();
+  call.allow();
+  await call.ready;
+  call.channel.onopen();
+  call.channel.send.mockClear();
+  call.task.mockRejectedValueOnce(new Error("offline"));
+  call.event(handoff("a", "Go"));
+  await Promise.resolve();
+  expect(call.channel.send).toHaveBeenCalledOnce();
+  expect(call.channel.send).toHaveBeenCalledWith(expect.stringContaining("could not be confirmed"));
+  expect(call.close).not.toHaveBeenCalled();
+  call.abort.abort();
+  await call.done;
+});
+
+const question = (id: number, messageId: string) => ({
+  id,
+  messageId,
+  role: "user" as const,
+  parts: [{ type: "text" as const, text: "Check" }],
+});
+const answer = (id: number, text: string) => ({
+  id,
+  role: "assistant" as const,
+  parts: [{ type: "text" as const, text }],
+});
+
+it("matches overlapping requests by ID across snapshots and speaks a joint answer once", () => {
+  const replies = new VoiceReplies();
+  const call = new AbortController();
+  const first = vi.fn();
+  const second = vi.fn();
+  replies.watch("a", first, call.signal);
+  replies.watch("b", second, call.signal);
+  const entries = [
+    question(1, "typed"),
+    answer(2, "Other"),
+    question(3, "a"),
+    {
+      id: 4,
+      role: "assistant" as const,
+      parts: [
+        { type: "thinking" as const, text: "private" },
+        { type: "text" as const, text: "Looking" },
+        { type: "tool_call" as const, callId: "t", name: "read", arguments: {} },
+      ],
+    },
+  ];
+  replies.read(entries);
+  expect(first).toHaveBeenCalledWith("Looking", "progress");
+  replies.read([...entries, answer(5, "Yes"), question(6, "b"), answer(7, "No")]);
+  expect(first).toHaveBeenCalledTimes(2);
+  expect(first).toHaveBeenLastCalledWith("Yes", "answer");
+  expect(second).toHaveBeenCalledExactlyOnceWith("No", "answer");
+  replies.watch("c", first, call.signal);
+  replies.watch("d", second, call.signal);
+  replies.read([question(8, "c"), question(9, "d"), answer(10, "Together")]);
+  expect(first).toHaveBeenCalledTimes(2);
+  expect(second).toHaveBeenCalledTimes(2);
+  expect(second).toHaveBeenLastCalledWith("Together", "answer");
+  replies.watch("e", first, call.signal);
+  replies.read([question(11, "e")]);
+  call.abort();
+  replies.read([answer(12, "Too late")]);
+  expect(first).toHaveBeenCalledTimes(2);
 });
 
 it("sends the gathered offer and distinguishes a live mic from speech recognized by Codex", async () => {

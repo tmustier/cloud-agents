@@ -73,6 +73,7 @@ import { hasArrived, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
+import { VoiceReplies } from "./voice-replies.ts";
 import { Awaited, WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
@@ -163,27 +164,12 @@ export function Chat({
   const atEnd = useRef(target === undefined);
   const end = useRef<HTMLDivElement>(null);
   const newest = settledEntry(known, live, !fresh);
-  const delegated = useRef<{ text: string; since: number; reply: (answer: string) => void }>(
-    undefined,
-  );
+  const [voiceReplies] = useState(() => new VoiceReplies());
   useEffect(() => {
-    const task = delegated.current;
-    if (!task || newest === undefined || newest <= task.since) {
-      return;
+    if (known) {
+      voiceReplies.read(known.entries);
     }
-    const question = said.findLast((row) => row.kind === "message");
-    const answer = said.at(-1);
-    if (
-      question?.kind === "message" &&
-      question.entry > task.since &&
-      question.text === task.text &&
-      answer?.kind === "answer" &&
-      !answer.writing
-    ) {
-      delegated.current = undefined;
-      task.reply(answer.text);
-    }
-  }, [newest, said]);
+  }, [known, voiceReplies]);
   const [arrived, setArrived] = useState<string>();
   const isJumping = target !== undefined && target !== arrived;
   const read = useEndSeen(end, isJumping ? undefined : newest) ? newest : undefined;
@@ -777,9 +763,15 @@ export function Chat({
               key={id}
               draft={id}
               model={picked === undefined ? model : undefined}
-              onTask={(text, reply) => {
-                delegated.current = { text, reply, since: known?.entries.at(-1)?.id ?? 0 };
-                return post({ text, files: [], key: crypto.randomUUID() }, false, false);
+              onTask={async (text, reply, signal) => {
+                const key = crypto.randomUUID();
+                const forget = voiceReplies.watch(key, reply, signal);
+                try {
+                  await post({ text, files: [], key }, true, false);
+                } catch (error) {
+                  forget();
+                  throw error;
+                }
               }}
               placeholder={isMine ? "Message this agent" : `Message ${ownerName}’s agent`}
               uploadTo={isMine ? undefined : id}

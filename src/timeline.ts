@@ -38,6 +38,8 @@ export type TimelineEntry = {
   parts: Array<TimelinePart>;
   /** Who sent a `user` entry, such as `user`, `agent` or `child_result`. */
   source?: string;
+  /** The sender’s idempotency key for a user message. */
+  messageId?: string;
   author?: string;
   files?: Array<TimelineFile>;
   at?: number;

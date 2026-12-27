@@ -118,6 +118,9 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
     if (typeof entry.data["source"] === "string") {
       result.source = entry.data["source"];
     }
+    if (typeof entry.data["messageId"] === "string") {
+      result.messageId = entry.data["messageId"];
+    }
     if (typeof entry.data["author"] === "string") {
       result.author = entry.data["author"];
     }

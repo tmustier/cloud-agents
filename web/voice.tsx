@@ -7,6 +7,7 @@ import type { Problem } from "./hooks.ts";
 import { dictation, record, voiceSamples, wav } from "./record.ts";
 import { liveDictation } from "./dictation.ts";
 import { microphone } from "./microphone.ts";
+import type { VoiceTask } from "./voice-replies.ts";
 import { startCall } from "./voice-call.ts";
 import type { Captions } from "./voice-call.ts";
 import { AUDIO_MODEL } from "./draft.ts";
@@ -16,7 +17,7 @@ type Voice = {
   model: string | undefined;
   pending: boolean;
   insert: (result: File | string) => void;
-  task: ((text: string, reply: (answer: string) => void) => Promise<void>) | undefined;
+  task: VoiceTask | undefined;
   report: (problem: Problem | undefined) => void;
 };
 
@@ -146,32 +147,27 @@ export function useVoice(options: Voice) {
     try {
       if (calling) {
         update("Connecting…");
-        let speak: ((reply: string) => void) | undefined;
         const analyse = micAnalyser(signal);
         await startCall(signal, {
-          task: (text) => {
-            if (!signal.aborted && text.trim()) {
-              latest.current
-                .task?.(text, (answer) => speak?.(answer))
-                .catch((error: unknown) => {
-                  speak?.("Delivery failed. The task was not sent to the agent.");
-                  options.report({
-                    ...problemOf(error),
-                    text: `Couldn’t send “${text}”: ${problemOf(error).text}`,
-                  });
-                });
+          task: async (text, reply, lifetime) => {
+            try {
+              const task = latest.current.task;
+              if (!task) {
+                throw new Error("Agent unavailable");
+              }
+              await task(text, reply, lifetime);
+            } catch (error) {
+              options.report({
+                ...problemOf(error),
+                text: `Couldn’t confirm delivery of “${text}”: ${problemOf(error).text}`,
+              });
+              throw error;
             }
           },
           status: update,
           microphone: (stream) => setMeter(analyse?.(stream)),
           captions: setCaptions,
           playback: (retry) => setPlay(() => retry),
-          subscribe: (publish) => {
-            speak = publish;
-            return () => {
-              speak = undefined;
-            };
-          },
         });
         return;
       }

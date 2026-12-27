@@ -40,7 +40,7 @@ export async function dictate(
   }
 }
 
-// https://github.com/IgorWarzocha/howaboua-agent-stuff/tree/main/packages/pi-live-voice
+// https://github.com/IgorWarzocha/howaboua-agent-stuff/tree/main/shared/live-voice/openai
 const SDP_BYTES = 262_144;
 const CALL =
   "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas";
@@ -81,7 +81,7 @@ export async function liveCall(
         sdp,
         session: {
           model: "gpt-live-1.2-codex",
-          instructions: `You are the voice interface to the user's cloud agent. Talk naturally and briefly. Delegate work and questions about the chat to the connected agent. Include all relevant details and corrections in each delegation. Tell the user when you have passed on a request, not that it is done. The user can see the agent's results in chat. Only report results actually received from the agent.`,
+          instructions: `You are the voice interface to the user's cloud agent. Talk naturally and briefly. Delegate work and questions about the chat to the connected agent. Include all relevant details and corrections in each delegation. The agent receives delegations even while working, after its current step. A delivery receipt means the request was sent, not completed. Its progress and answers come back into this call and appear in chat. Relay them to the caller.`,
           // agent-default (not a user rule): 2026-12-26
           audio: { output: { voice: "cove" } },
           delegation: { type: "client", ack_filler: true },
