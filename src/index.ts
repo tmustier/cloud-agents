@@ -61,7 +61,7 @@ import type { SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
-import { webRefusal, webRequest, assetAnswer } from "./web";
+import { withList, webRefusal, webRequest, assetAnswer } from "./web";
 import type { WebRequest } from "./web";
 
 export { Agent } from "./agent";
@@ -211,11 +211,35 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
           headers: { location: opened.url, "cache-control": "no-store" },
         });
   }
-  return assetAnswer(
+  const isOpened =
+    web.kind === "page" &&
+    request.method === "GET" &&
+    request.headers.get("sec-fetch-mode") === "navigate";
+  const list = isOpened ? listFor(request, principal, env) : undefined;
+  const answer = assetAnswer(
     await env.ASSETS.fetch(request),
     web.kind,
     new URL(request.url).pathname.startsWith("/assets/"),
     env.PORTAL_DOMAIN,
+  );
+  return list === undefined ? answer : withList(answer, list);
+}
+
+// agent-default (not a user rule): 2026-12-27 — a page never waits longer than this for the list it brings.
+const LIST_MS = 1000;
+
+/** The list of agents as the page would ask for it; undefined when that fails or takes too long. */
+async function listFor(
+  request: Request,
+  principal: AuthPrincipal,
+  env: Env,
+): Promise<string | undefined> {
+  const url = new URL("/agents", request.url);
+  const answer = answerApi(new Request(url), url, principal, env).then((response) =>
+    response.ok ? response.text() : undefined,
+  );
+  return Promise.race([answer, scheduler.wait(LIST_MS).then(() => undefined)]).catch(
+    () => undefined,
   );
 }
 

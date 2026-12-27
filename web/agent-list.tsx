@@ -11,6 +11,7 @@ import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
+import { useArchive } from "./away.ts";
 import { Questions } from "./questions.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
@@ -234,6 +235,7 @@ function Projects({
  * time; a press anywhere else puts it back.
  */
 function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<void>) {
+  const archive = useArchive(refresh);
   const scroller = useRef<HTMLDivElement>(null);
   const [swiped, setSwiped] = useState<Swiped>();
   const { problem, run } = useAction();
@@ -261,7 +263,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
             ...(agent.archivedAt !== undefined
               ? [{ name: "archive", label: "Restore", run: () => api.restore(agent.id) }]
               : canArchive(agents, agent.id)
-                ? [{ name: "archive", label: "Archive", run: () => api.archive(agent.id) }]
+                ? [{ name: "archive", label: "Archive", run: async () => archive([agent]) }]
                 : []),
           ];
     const markOf = (agent: AgentRow): RowAct | undefined => {
@@ -278,7 +280,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
     };
     const justClosed = () => Date.now() - closedAt.current < CLOSED_MS;
     return { swiped, actsOf, markOf, act, justClosed };
-  }, [agents, swiped, run, refresh]);
+  }, [agents, swiped, run, refresh, archive]);
   const latestContext = useRef(context);
   useEffect(() => {
     latestContext.current = context;
@@ -452,21 +454,12 @@ function Sweep({
   nodes: ReadonlyArray<AgentNode>;
   refresh: () => Promise<void>;
 }) {
-  const { pending, problem, run } = useAction();
-  const landed = nodes.filter((node) => signOf(node) === "done");
-  const archive = async () => {
-    for (const { agent } of landed) {
-      await api.archive(agent.id);
-    }
-    await refresh();
-  };
+  const archive = useArchive(refresh);
+  const landed = nodes.flatMap((node) => (signOf(node) === "done" ? [node.agent] : []));
   return landed.length === 0 ? null : (
-    <>
-      <Notice problem={problem} />
-      <button type="button" className="sweep" disabled={pending} onClick={() => void run(archive)}>
-        Archive {landed.length} merged
-      </button>
-    </>
+    <button type="button" className="sweep" onClick={() => archive(landed)}>
+      Archive {landed.length} merged
+    </button>
   );
 }
 

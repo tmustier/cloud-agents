@@ -10,9 +10,11 @@ import {
 } from "react";
 import { problemOf, useNow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import { Notice } from "./notice.tsx";
 
 /** A press that has not been sent yet. */
-type Press = { said: string; until: number };
+type Press = { said: string; about?: string | undefined; until: number };
+type ToPress = { said: string; about?: string; ms: number; send: () => Promise<void> };
 type Timed = Press & { send: () => Promise<void>; timer: ReturnType<typeof setTimeout> };
 
 type Held = {
@@ -20,10 +22,13 @@ type Held = {
   /** Sent, and maybe not in the list yet. */
   sent: ReadonlySet<string>;
   problems: ReadonlyMap<string, Problem>;
-  /** Sends once `ms` are over in which it can be taken back. */
-  press: (key: string, of: { said: string; ms: number; send: () => Promise<void> }) => void;
+  /** Sends once `ms` are over in which it can be taken back. With `about`, the page itself shows it meanwhile. */
+  press: (key: string, of: ToPress) => void;
   undo: (key: string) => void;
 };
+
+/** What the keys of presses that archive begin with, before the ids of the agents. */
+export const ARCHIVE = "archive ";
 
 const HeldContext = createContext<Held | undefined>(undefined);
 
@@ -41,6 +46,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     clearTimeout(timed.current.get(key)?.timer);
     timed.current.delete(key);
     setPresses(new Map(timed.current));
+    setProblems((before) => without(before, key));
   }, []);
   const send = useCallback(
     async (key: string) => {
@@ -50,21 +56,26 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       }
       setSent((before) => new Set([...before, key]));
       undo(key);
+      const forget = () =>
+        setSent((before) => new Set([...before].filter((other) => other !== key)));
       try {
         await one.send();
+        if (key.startsWith(ARCHIVE)) {
+          // The list has been read again by now, and the agent may come back later.
+          forget();
+        }
       } catch (error) {
         setProblems((before) => new Map([...before, [key, problemOf(error)]]));
-        setSent((before) => new Set([...before].filter((other) => other !== key)));
+        forget();
       }
     },
     [undo],
   );
   const press = useCallback<Held["press"]>(
-    (key, { said, ms, send: work }) => {
+    (key, { said, about, ms, send: work }) => {
       undo(key);
-      setProblems((before) => without(before, key));
       const timer = setTimeout(() => void send(key), ms);
-      timed.current.set(key, { said, until: Date.now() + ms, send: work, timer });
+      timed.current.set(key, { said, about, until: Date.now() + ms, send: work, timer });
       setPresses(new Map(timed.current));
     },
     [undo, send],
@@ -85,7 +96,30 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     () => ({ presses, sent, problems, press, undo }),
     [presses, sent, problems, press, undo],
   );
-  return <HeldContext value={held}>{children}</HeldContext>;
+  const shown = [...presses].flatMap(([key, { said, about, until }]) =>
+    about === undefined ? [] : [{ key, said, about, until }],
+  );
+  const failed = [...problems].filter(([key]) => key.startsWith(ARCHIVE));
+  return (
+    <HeldContext value={held}>
+      {children}
+      {shown.length + failed.length > 0 && (
+        <div className="toasts">
+          {failed.map(([key, problem]) => (
+            <div key={key} className="toast">
+              <Notice problem={problem} />
+              <Button hierarchy="secondary" onClick={() => undo(key)}>
+                Close
+              </Button>
+            </div>
+          ))}
+          {shown.map(({ key, said, about, until }) => (
+            <HeldPress key={key} press={{ said, until }} about={about} onUndo={() => undo(key)} />
+          ))}
+        </div>
+      )}
+    </HeldContext>
+  );
 }
 
 export function useHeld(): Held {

@@ -133,3 +133,27 @@ export function assetAnswer(
   headers.set("cache-control", hashed ? FILE_CACHE : "no-store");
   return new Response(response.body, { status: response.status, headers });
 }
+
+/**
+ * `page` with the list of agents at its end, so that it can draw it without asking first. The browser starts on the
+ * page's script meanwhile. The page is not stored, so nothing of the list stays on the device.
+ */
+export function withList(page: Response, list: Promise<string | undefined>): Response {
+  return new HTMLRewriter()
+    .on("body", {
+      element: (body) => {
+        body.onEndTag(async (end) => {
+          const json = await list;
+          if (json !== undefined) {
+            end.before(`<script type="application/json" id="list">${inScript(json)}</script>`, {
+              html: true,
+            });
+          }
+        });
+      },
+    })
+    .transform(page);
+}
+
+/** JSON that can't end the element it stands in. */
+export const inScript = (json: string): string => json.replaceAll("<", String.raw`\u003c`);

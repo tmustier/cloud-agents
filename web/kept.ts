@@ -83,18 +83,28 @@ function isRow(row: unknown): row is AgentRow {
   return TEXTS.every((name) => has(name, "string")) && NUMBERS.every((name) => has(name, "number"));
 }
 
-/**
- * The list as it was last read in this tab or installed page, shown until it is read again. It goes when that is
- * closed and when the sign-in ends.
- */
-export function storedAgents(): ReadonlyArray<AgentRow> | undefined {
+function readList(json: string | null | undefined): ReadonlyArray<AgentRow> | undefined {
   try {
-    localStorage.removeItem(OUTLIVED);
-    const stored: unknown = JSON.parse(sessionStorage.getItem(AGENTS) ?? "null");
-    return Array.isArray(stored) && stored.every(isRow) ? stored : undefined;
+    const list: unknown = JSON.parse(json ?? "null");
+    return Array.isArray(list) && list.every(isRow) ? list : undefined;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The list to show until it is read again: the one the page came with, or else as it was last read in this tab or
+ * installed page. That one goes when the tab is closed and when the sign-in ends.
+ */
+export function storedAgents(): ReadonlyArray<AgentRow> | undefined {
+  localStorage.removeItem(OUTLIVED);
+  const brought = document.querySelector("#list");
+  const list = readList(brought?.textContent);
+  brought?.remove();
+  if (list !== undefined) {
+    storeAgents(list);
+  }
+  return list ?? readList(sessionStorage.getItem(AGENTS));
 }
 
 let stored: string | undefined;

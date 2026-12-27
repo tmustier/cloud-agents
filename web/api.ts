@@ -107,6 +107,11 @@ const change = async (path: string, body: unknown = {}, method = "POST"): Promis
   await write<object>(path, body, TIMEOUT_MS, method);
 };
 
+/** A change that goes on when the page is closed. */
+const changeForSure = async (path: string, body: unknown = {}): Promise<void> => {
+  await write<object>(path, body, TIMEOUT_MS, "POST", true);
+};
+
 const remove = (path: string): Promise<void> => change(path, {}, "DELETE");
 
 /** Who the page's login is (`GET /whoami`). */
@@ -216,10 +221,8 @@ export const api = {
       keepalive: outlivesPage,
     });
   },
-  decide: async ({ key, agentId, taskId }: Approval, allow: boolean): Promise<void> => {
-    const decision = { allow, agentId, taskId };
-    await write<object>(`/approvals/${key}`, decision, TIMEOUT_MS, "POST", true);
-  },
+  decide: ({ key, agentId, taskId }: Approval, allow: boolean) =>
+    changeForSure(`/approvals/${key}`, { allow, agentId, taskId }),
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
@@ -253,14 +256,8 @@ export const api = {
     },
   ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
   /** Answers questions of the agent's; also when it works, and also when the page is closed right after. */
-  answer: async (
-    agent: string,
-    answers: ReadonlyArray<{ id: string; text: string }>,
-    id: string,
-  ): Promise<void> => {
-    const of = { answers, id, steer: true };
-    await write<object>(`/agents/${agent}/messages`, of, TIMEOUT_MS, "POST", true);
-  },
+  answer: (agent: string, answers: ReadonlyArray<{ id: string; text: string }>, id: string) =>
+    changeForSure(`/agents/${agent}/messages`, { answers, id, steer: true }),
   models: () => read<Models>("/models"),
   repositories: () => read<Array<RepositoryOption>>("/repositories"),
   /** What an agent in `repo` gets, or one in none. */
@@ -289,7 +286,7 @@ export const api = {
   /** The conversation was seen up to entry `through`; 0 marks it as unread. */
   seen: (id: string, through: number) => change(`/agents/${id}/seen`, { through }),
   pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
-  archive: (id: string) => change(`/agents/${id}/archive`),
+  archive: (id: string) => changeForSure(`/agents/${id}/archive`),
   unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),
   unschedule: (id: string, schedule: string) =>
     change(`/agents/${id}/schedules`, { stop: schedule }),

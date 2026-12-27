@@ -1,3 +1,4 @@
+import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
 import { Button, Drawer, Input } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
@@ -16,7 +17,7 @@ import {
   writtenBy,
 } from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
-import { ArchiveButton } from "./archive-button.tsx";
+import { useArchive } from "./away.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
@@ -288,9 +289,9 @@ export function Chat({
   const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
   const mayArchive = !archived && !busy && canArchive(agents, id);
+  const putAway = useArchive(refresh);
   const archive = async () => {
-    await api.archive(id);
-    await refresh();
+    putAway([{ id, name: agent?.name ?? "this agent" }]);
     toList();
   };
   const usageItem = {
@@ -458,7 +459,15 @@ export function Chat({
             </button>
           )}
           {isMine && mayArchive && (
-            <ArchiveButton disabled={action.pending} onArchive={() => void action.run(archive)} />
+            <button
+              type="button"
+              className="icon"
+              aria-label="Archive"
+              title="Archive"
+              onClick={() => void archive()}
+            >
+              <ArchiveIcon />
+            </button>
           )}
           {narrow ? (
             <button
@@ -605,8 +614,7 @@ export function Chat({
               onArchive={
                 isLanded && !archived && canArchive(agents, id)
                   ? async () => {
-                      await api.archive(id);
-                      await refresh();
+                      putAway([{ id, name: agent?.name ?? "this agent" }]);
                       go(news[0] === undefined ? "/" : `/a/${news[0].id}`, true);
                     }
                   : undefined

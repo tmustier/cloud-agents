@@ -2,9 +2,11 @@ import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { startOffline } from "../offline/start.ts";
@@ -1019,6 +1021,44 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       expect(await listing(other)).not.toHaveProperty("asks");
     }, WAIT);
+  });
+
+  it("archives in one press that can be taken back, and brings the list with the page", async () => {
+    const id = await start("Tidy me <b>away</b>");
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle" });
+    }, WAIT);
+    const { page, until } = await openPage(`/a/${id}`);
+    const press = (scope: string, selector: string) =>
+      until(
+        `(() => { const button = document.querySelector(${JSON.stringify(`${scope} ${selector}`)}); button?.click(); return button !== null; })()`,
+      );
+    const isShown = `[...document.querySelectorAll('[data-agent="${id}"]')].length > 0`;
+    await press(".chat", '[aria-label="Archive"]');
+    await until(`document.querySelector(".toasts .held")?.innerText.startsWith("Archived")`);
+    await until(`location.pathname === "/" && !(${isShown})`);
+    await press(".toasts", ".held button");
+    await until(isShown);
+    expect(await listing(id)).not.toHaveProperty("archivedAt");
+    await page.run(`window.navigation.navigate("/a/${id}")`);
+    await press(".chat", '[aria-label="Archive"]');
+    await until(`document.querySelector(".toasts") !== null`);
+    await until(`document.querySelector(".toasts") === null`);
+    expect(await listing(id)).toBeUndefined();
+    await page.close();
+
+    const other = await start("Tidy me <b>away</b>");
+    // Node's `fetch` says itself what mode it is in.
+    const opened = await new Promise<IncomingMessage>((resolve, reject) => {
+      const headers = { authorization: `Bearer ${worker.token}`, "sec-fetch-mode": "navigate" };
+      request(worker.url, { headers }, resolve).on("error", reject).end();
+    });
+    expect(opened.headers["cache-control"]).toBe("no-store");
+    const html = await text(opened);
+    const list =
+      /<script type="application\/json" id="list">(.*?)<\/script>/s.exec(html)?.[1] ?? "";
+    expect(list).not.toContain("<");
+    expect(JSON.parse(list)).toContainEqual(expect.objectContaining({ id: other }));
   });
 
   it("says in words what a command does, how long it has run, and what it printed last", async () => {

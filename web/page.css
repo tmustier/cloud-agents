@@ -2507,6 +2507,7 @@ button.number {
 .list button[data-hierarchy]:not([data-icon-button]),
 .changes button[data-hierarchy]:not([data-icon-button]),
 .notify button[data-hierarchy]:not([data-icon-button]),
+.toasts button[data-hierarchy]:not([data-icon-button]),
 dialog button[data-hierarchy]:not([data-icon-button]) {
   border-radius: 999px;
   padding-inline: 16px;
@@ -2516,6 +2517,7 @@ dialog button[data-hierarchy]:not([data-icon-button]) {
 .list button[data-hierarchy="secondary"]:not([data-icon-button]),
 .changes button[data-hierarchy="secondary"]:not([data-icon-button]),
 .notify button[data-hierarchy="secondary"]:not([data-icon-button]),
+.toasts button[data-hierarchy="secondary"]:not([data-icon-button]),
 dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   --button-fill: var(--fill);
   --button-fill-hover: var(--semantic-color-background-fill-secondary-hover);
@@ -2977,30 +2979,40 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   pointer-events: none;
 }
 
-.archive {
+.toasts {
+  position: fixed;
+  z-index: 6;
+  /* Above the + of the list and the message box of a chat. */
+  inset-block-end: calc(env(safe-area-inset-bottom) + 104px);
+  inset-inline: 16px;
   display: flex;
-  flex: none;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-inline-size: 44px;
-  block-size: 44px;
-  border-radius: 22px;
-  color: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  transition: var(--press);
+  gap: 8px;
+  pointer-events: none;
 }
 
-.archive:active {
-  background: var(--pressed);
-  scale: 0.95;
+.toasts > * {
+  inline-size: 100%;
+  max-inline-size: 420px;
+  background: var(--semantic-color-background-canvas);
+  box-shadow: 0 4px 24px rgb(0 0 0 / 0.35);
+  pointer-events: auto;
 }
 
-.archive[data-armed] {
-  padding-inline: 12px 16px;
-  background: var(--accent);
-  color: var(--on-accent);
+.toasts .toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border: var(--line);
+  border-radius: 14px;
+}
+
+.toasts .notice {
+  flex: 1;
+  margin: 0;
 }
 
 .agent-chip {

@@ -8,6 +8,7 @@ import { StrictMode, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentList } from "./agent-list.tsx";
 import { useApprovals } from "./approvals.tsx";
+import { useWithoutAway } from "./away.ts";
 import { Chat } from "./chat.tsx";
 import { tidyDevice } from "./device.ts";
 import { HeldPresses } from "./held.tsx";
@@ -22,7 +23,8 @@ import { Usage } from "./usage.tsx";
 
 function Page() {
   const route = useRoute();
-  const { agents, problem, refresh } = useAgents();
+  const { agents: listed, problem, refresh } = useAgents();
+  const agents = useWithoutAway(listed);
   const approvals = useApprovals(agents);
   const models = useModels();
   useSignInAgain(problem?.signedOut === true);
