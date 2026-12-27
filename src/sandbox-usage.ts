@@ -74,3 +74,14 @@ export function logStart(start: SandboxStart): void {
   // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
   console.log(JSON.stringify({ event: "sandbox_started", ...start }));
 }
+
+/** How long after a start its project was set up and the knowledge base loaded, which commands may wait for. */
+export function logReady(ready: {
+  agentId: string;
+  reason: WakeReason;
+  projectMs: number | undefined;
+  kbMs: number | undefined;
+}): void {
+  // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+  console.log(JSON.stringify({ event: "sandbox_ready", ...ready }));
+}

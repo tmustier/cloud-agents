@@ -72,6 +72,15 @@ console.log(
   `  what started them: ${[...reasons].map(([reason, group]) => `${reason} ${group.length}`).join(", ")}`,
 );
 
+const ready = await events("sandbox_ready");
+const withProject = ready.filter((r) => r.projectMs !== undefined);
+console.log(
+  `  project set up, s after the start: ${quantiles(withProject.map((r) => seconds(r.projectMs)))}`,
+);
+console.log(
+  `  knowledge base loaded, s after the start: ${quantiles(ready.filter((r) => r.kbMs !== undefined).map((r) => seconds(r.kbMs)))}`,
+);
+
 const usage = await events("sandbox_usage");
 const peaks = new Map();
 for (const sample of usage) {

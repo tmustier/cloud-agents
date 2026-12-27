@@ -38,7 +38,7 @@ import type { Project } from "./project";
 import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
-import { logStart, logUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
+import { logReady, logStart, logUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
 import type { WakeReason } from "./sandbox-usage";
 
 export const SANDBOX_CWD = "/workspace";
@@ -1231,7 +1231,20 @@ export class Sandbox {
         if (isKeeping) {
           void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
-        void this.#loadKb().catch(() => {});
+        const kb = this.#loadKb().then(
+          () => Date.now() - begun,
+          () => undefined,
+        );
+        const project =
+          this.#project.get() === undefined
+            ? Promise.resolve(undefined)
+            : this.#read(AWAIT_PROJECT).then(
+                () => Date.now() - begun,
+                () => undefined,
+              );
+        void Promise.all([project, kb]).then(([projectMs, kbMs]) =>
+          logReady({ agentId: this.#agentId, reason, projectMs, kbMs }),
+        );
         if (!isForScript) {
           this.#markUnsaved();
         }
