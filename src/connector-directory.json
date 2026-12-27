@@ -78,12 +78,6 @@
     "url": "https://openai-mcp-696419881849.us-central1.run.app/mcp"
   },
   {
-    "id": "biorender",
-    "name": "BioRender",
-    "about": "Scientific figures and icons",
-    "url": "https://mcp.services.biorender.com/mcp"
-  },
-  {
     "id": "bitly",
     "name": "Bitly",
     "about": "Short links and QR codes",
@@ -111,7 +105,7 @@
     "id": "canny",
     "name": "Canny",
     "about": "Customer feedback and feature requests",
-    "url": "https://canny.io/api/mcp/v1"
+    "url": "https://api.canny.io/api/mcp/v1"
   },
   {
     "id": "capacities",
@@ -148,12 +142,6 @@
     "name": "Circleback",
     "about": "Meeting notes, action items and calendar",
     "url": "https://app.circleback.ai/api/mcp"
-  },
-  {
-    "id": "clarify",
-    "name": "Clarify",
-    "about": "CRM records and pipeline",
-    "url": "https://api.clarify.ai/mcp"
   },
   {
     "id": "clay",
@@ -360,12 +348,6 @@
     "url": "https://mcp.habitify.me/mcp"
   },
   {
-    "id": "happenstance",
-    "name": "Happenstance",
-    "about": "Searches your professional network",
-    "url": "https://happenstance.ai/mcp"
-  },
-  {
     "id": "harmonic",
     "name": "Harmonic",
     "about": "Startups, companies and founders",
@@ -502,12 +484,6 @@
     "name": "Make",
     "about": "Runs and edits your Make scenarios",
     "url": "https://mcp.make.com"
-  },
-  {
-    "id": "mapify",
-    "name": "Mapify",
-    "about": "Mind maps",
-    "url": "https://mapify.so/mcp"
   },
   {
     "id": "mem",
@@ -768,12 +744,6 @@
     "url": "https://mcp.serpstat.com/mcp"
   },
   {
-    "id": "similarweb",
-    "name": "Similarweb",
-    "about": "Website traffic and market data",
-    "url": "https://mcp.similarweb.com"
-  },
-  {
     "id": "splice",
     "name": "Splice",
     "about": "Music samples and sounds",
@@ -832,12 +802,6 @@
     "name": "Tavily",
     "about": "Web search and page extraction",
     "url": "https://mcp.tavily.com/mcp"
-  },
-  {
-    "id": "thoughtspot",
-    "name": "ThoughtSpot",
-    "about": "Answers from business data",
-    "url": "https://agent.thoughtspot.app/mcp"
   },
   {
     "id": "ticket-tailor",

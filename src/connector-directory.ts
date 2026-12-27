@@ -81,7 +81,7 @@ const GOOGLE: ReadonlyArray<Service> = [
   ]),
 ];
 
-/** Those of `connector-directory.json` accepted a registration of ours on 2026-12-27, or need no sign-in. */
+/** Each of these led to its sign-in, or connected without one, from a Worker on 2026-12-27. */
 export const SERVICES: ReadonlyArray<Service> = [...GOOGLE, ...listed];
 
 /** The names of the built-in connectors, whose rules are in `connector-policy.ts`. */
