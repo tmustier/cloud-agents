@@ -60,6 +60,8 @@ import { Standing } from "./standing.tsx";
 import { Topics } from "./topics.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
+import { isPutOffIn } from "../clients/pi-roam/later.ts";
+import { askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
 import { PanelContext } from "./panel.tsx";
@@ -359,15 +361,30 @@ export function Chat({
   const archived = agent?.archivedAt !== undefined;
   const mayArchive = !archived && !busy && canArchive(agents, id);
   const putAway = useArchive(refresh);
-  const archive = async () => {
-    const next = pathAfter();
-    putAway([{ id, name: agent?.name ?? "this agent" }]);
+  const leaveTo = (next: string) => {
     if (narrow) {
       toList();
     } else {
       go(next, true);
     }
   };
+  const archive = async () => {
+    const next = pathAfter();
+    putAway([{ id, name: agent?.name ?? "this agent" }]);
+    leaveTo(next);
+  };
+  const isHideable = agent !== undefined && !archived && ancestorsOf(agents, id).length === 0;
+  const isHidden = agent !== undefined && isPutOffIn(agents, agent);
+  const laterItem = isHidden
+    ? { name: "later", label: "Show in the list again", run: () => api.later(id, null) }
+    : {
+        name: "later",
+        label: "Hide until later…",
+        run: async () => {
+          const next = pathAfter();
+          askLater({ id, name: agent?.name ?? "this agent" }, () => leaveTo(next));
+        },
+      };
   const usageItem = {
     name: "usage",
     label: "Tokens and cost",
@@ -404,6 +421,7 @@ export function Chat({
           },
         ]
       : [{ name: "compact", label: "Compact the conversation", run: () => api.compact(id) }]),
+    ...(isHideable ? [laterItem] : []),
     ...(archived ? [{ name: "restore", label: "Restore", run: () => api.restore(id) }] : []),
     ...(mayArchive ? [{ name: "archive", label: "Archive", run: archive }] : []),
   ];

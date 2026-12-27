@@ -20,7 +20,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:voice\/(?:transcribe|call)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/accounts)?|projects|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|desktop|watches|schedules|portals|sharing|project))$`,
+      String.raw`^\/(?:voice\/(?:transcribe|call)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/accounts)?|projects|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|later|desktop|watches|schedules|portals|sharing|project))$`,
     ),
   ],
   [

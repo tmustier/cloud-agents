@@ -70,6 +70,7 @@ export const SINGLE: ReadonlyMap<string, string> = new Map([
   ["approve", "y"],
   ["refuse", "d"],
   ["archive", "e"],
+  ["later", "h"],
   ["unread", "u"],
   ["undo", "z"],
   ["changes", "c"],

@@ -1,5 +1,5 @@
 import { isAgentBusy } from "./protocol.ts";
-import type { AgentFleetReport, AgentRunState } from "./protocol.ts";
+import type { AgentFleetReport, AgentRecord, AgentRunState } from "./protocol.ts";
 
 type Sql = { exec: (query: string, ...bindings: Array<string | number | null>) => object };
 
@@ -21,8 +21,12 @@ export function writeReport(
   owner: string,
   id: string,
   report: AgentFleetReport & { status: AgentRunState },
+  now: number,
 ): void {
   const busy = isAgentBusy(report.status) ? 1 : 0;
+  const isNews = report.owed === true && report.quietSince === undefined;
+  const needs = report.needsAnswer === true || report.status === "failed";
+  const askedAt = Math.max(0, ...(report.asks ?? []).map(({ at }) => at));
   sql.exec(
     `UPDATE agents
      SET activity = CASE WHEN ? AND status IN ('running', 'waiting_approval') THEN activity ELSE ? END,
@@ -30,6 +34,11 @@ export function writeReport(
          usage_input = ?, usage_output = ?, usage_cost = ?,
          updated_at = MAX(COALESCE(updated_at, 0), ?),
          seen_through = CASE WHEN seen_through >= ? THEN MAX(seen_through, ?) ELSE seen_through END,
+         needs_at = MAX(COALESCE(needs_at, 0), ?, CASE
+           WHEN ? > COALESCE(pending_approvals, 0) THEN ?
+           WHEN ? AND (said_through IS NOT ? OR COALESCE(needs_answer, 0) = 0 AND status IS NOT 'failed') THEN ?
+           ELSE 0 END),
+         said_at = CASE WHEN ? AND said_through IS NOT ? THEN ? ELSE said_at END,
          said_through = ?, owed = ?, needs_answer = ?, replies = ?, asks = ?, topics = ?, retry = ?,
          archived_at = CASE WHEN ? THEN NULL ELSE archived_at END
      WHERE owner = ? AND id = ?`,
@@ -44,6 +53,15 @@ export function writeReport(
     report.updatedAt,
     report.quietSince ?? null,
     report.saidThrough ?? null,
+    askedAt,
+    report.pendingApprovals,
+    now,
+    needs && report.quietSince === undefined ? 1 : 0,
+    report.saidThrough ?? null,
+    now,
+    isNews ? 1 : 0,
+    report.saidThrough ?? null,
+    now,
     report.saidThrough ?? null,
     report.owed === true ? 1 : 0,
     report.needsAnswer === true ? 1 : 0,
@@ -52,6 +70,21 @@ export function writeReport(
     report.topics === undefined ? null : JSON.stringify(report.topics),
     report.retry === undefined ? null : JSON.stringify(report.retry),
     busy,
+    owner,
+    id,
+  );
+}
+
+/** The owner puts it out of sight at `at` until a time, or until it has something new; undefined takes it back. */
+export function writeLater(
+  sql: Sql,
+  owner: string,
+  id: string,
+  later: AgentRecord["later"] | undefined,
+): void {
+  sql.exec(
+    "UPDATE agents SET later = ? WHERE owner = ? AND id = ?",
+    later === undefined ? null : JSON.stringify(later),
     owner,
     id,
   );

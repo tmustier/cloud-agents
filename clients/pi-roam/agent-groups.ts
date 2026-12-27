@@ -2,6 +2,7 @@ import { landedOf, landingsOf } from "./agent-landing.ts";
 import type { AgentRow } from "./agent-row.ts";
 import { type AgentNode, familyOf, lastActive, treeOf } from "./agent-tree.ts";
 import { awaitedBy } from "./awaited.ts";
+import { isPutOff } from "./later.ts";
 
 export type AgentGroup = {
 	readonly kind: "pinned" | "project" | "shared" | "archived";
@@ -76,6 +77,7 @@ const lastAsked = ({ agent }: AgentNode): number => agent.askedAt ?? agent.creat
 
 function isResting(node: AgentNode, now: number): boolean {
 	const family = familyOf(node);
+	if (isPutOff(node.agent, family, now)) return true;
 	const lastSeen = Math.max(lastActive(node), ...family.map((agent) => agent.seenAt ?? 0));
 	const isQuiet = now - lastSeen > QUIET_MS;
 	const mark = signOf(node);

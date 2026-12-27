@@ -53,6 +53,7 @@ const GROUPS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [strin
     title: "Tidy",
     keys: [
       ["archive", "Archive"],
+      ["later", "Hide until later"],
       ["unread", "Mark as unread"],
       ["undo", "Undo, while it can be"],
     ],

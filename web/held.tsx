@@ -31,6 +31,10 @@ type Held = {
 
 /** What the keys of presses that archive begin with, before the ids of the agents. */
 export const ARCHIVE = "archive ";
+/** The same for one that puts an agent off, before its id and until when. */
+export const LATER = "later ";
+
+const isAboutList = (key: string) => key.startsWith(ARCHIVE) || key.startsWith(LATER);
 
 const HeldContext = createContext<Held | undefined>(undefined);
 
@@ -62,7 +66,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
         setSent((before) => new Set([...before].filter((other) => other !== key)));
       try {
         await one.send();
-        if (key.startsWith(ARCHIVE)) {
+        if (isAboutList(key)) {
           // The list has been read again by now, and the agent may come back later.
           forget();
         }
@@ -107,7 +111,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   const shown = [...presses].flatMap(([key, { said, about }]) =>
     about === undefined ? [] : [{ key, said, about }],
   );
-  const failed = [...problems].filter(([key]) => key.startsWith(ARCHIVE));
+  const failed = [...problems].filter(([key]) => isAboutList(key));
   return (
     <HeldContext value={held}>
       {children}

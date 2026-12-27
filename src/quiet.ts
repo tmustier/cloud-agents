@@ -1,3 +1,4 @@
+import { isPutOff } from "../clients/pi-roam/later.ts";
 import { collectDescendants, isAgentBusy } from "./protocol.ts";
 import type { AgentRecord } from "./protocol.ts";
 
@@ -15,6 +16,10 @@ type Resting = Pick<
   | "unread"
   | "needsYou"
   | "pinned"
+  | "later"
+  | "askedAt"
+  | "needsAt"
+  | "saidAt"
   | "watches"
   | "schedules"
   | "landings"
@@ -44,7 +49,7 @@ function keeps({
 
 /**
  * The agents to archive with those below them: each one that nobody among `agents` started, once it and all below it
- * are read, at rest, ask and wait for nothing, and have neither done anything nor been looked at for seven days.
+ * are read, at rest, not put off, ask and wait for nothing, and have neither done anything nor been looked at for seven days.
  */
 export function quietFamilies(agents: ReadonlyArray<Resting>, now: number): Array<string> {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
@@ -53,7 +58,15 @@ export function quietFamilies(agents: ReadonlyArray<Resting>, now: number): Arra
       return [];
     }
     const family = collectDescendants(agents, id).flatMap((member) => byId.get(member) ?? []);
-    const last = Math.max(...family.map((agent) => Math.max(agent.updatedAt, agent.seenAt ?? 0)));
-    return !family.some(keeps) && now - last > ARCHIVE_AFTER_MS ? [id] : [];
+    const last = Math.max(
+      ...family.flatMap(({ updatedAt, seenAt = 0, later }) => [
+        updatedAt,
+        seenAt,
+        later?.until ?? 0,
+      ]),
+    );
+    const root = byId.get(id);
+    const isKept = family.some(keeps) || (root !== undefined && isPutOff(root, family, now));
+    return !isKept && now - last > ARCHIVE_AFTER_MS ? [id] : [];
   });
 }

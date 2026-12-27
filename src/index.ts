@@ -1351,6 +1351,21 @@ async function answerApi(
         await control.pinAgent(owner, id, pinned);
         return json({ ok: true });
       }
+      if (request.method === "POST" && action === "later") {
+        const { until, heldFor = 0 } = await readOptionalJsonObject(request);
+        if (typeof heldFor !== "number" || !(heldFor >= 0)) {
+          return json({ error: "heldFor is how many milliseconds ago it was asked" }, 400);
+        }
+        const at = Date.now() - heldFor;
+        if (until === null || until === "news") {
+          await control.putOffAgent(owner, id, until === null ? undefined : { at });
+        } else if (typeof until === "number" && Number.isSafeInteger(until) && until > at) {
+          await control.putOffAgent(owner, id, { at, until });
+        } else {
+          return json({ error: 'until is required: a time to come, "news", or null for now' }, 400);
+        }
+        return json({ ok: true });
+      }
       if (action === "watches" && parts.length === 3) {
         if (request.method === "GET") {
           return json([...(await control.gitHubWatches(id)), ...(await control.workerWatches(id))]);

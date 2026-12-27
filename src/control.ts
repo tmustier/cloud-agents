@@ -40,7 +40,7 @@ import { LandingBook } from "./landing";
 import type { BranchHead } from "./landing";
 import { Landings } from "./landings";
 import { quietFamilies } from "./quiet";
-import { writeReport, writeSeen, writeStep } from "./agent-rows";
+import { writeLater, writeReport, writeSeen, writeStep } from "./agent-rows";
 import { writeEgress } from "./egress-rows";
 import { agentPage, deliverToOwner, slackPerson, tellOwner } from "./owner-message";
 import type { Notified } from "./owner-message";
@@ -353,6 +353,9 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "topics", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "retry", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "later", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "needs_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "agents", "said_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "portals", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "sharing", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
@@ -1555,7 +1558,9 @@ export class Control extends DurableObject<Env> {
       .toArray()[0];
     const count = row?.count ?? 0;
     this.ctx.storage.sql.exec(
-      "UPDATE agents SET pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN 'running' ELSE status END, updated_at = ? WHERE id = ?",
+      "UPDATE agents SET needs_at = CASE WHEN ? > COALESCE(pending_approvals, 0) THEN ? ELSE needs_at END, pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN 'running' ELSE status END, updated_at = ? WHERE id = ?",
+      count,
+      Date.now(),
       count,
       count,
       Date.now(),
@@ -1693,7 +1698,13 @@ export class Control extends DurableObject<Env> {
     const pendingApprovals = Math.max(report.pendingApprovals, pendingRow?.count ?? 0);
     const status: AgentRunState =
       pendingApprovals > 0 && report.status !== "stopped" ? "waiting_approval" : report.status;
-    writeReport(this.ctx.storage.sql, owner, id, { ...report, status, pendingApprovals });
+    writeReport(
+      this.ctx.storage.sql,
+      owner,
+      id,
+      { ...report, status, pendingApprovals },
+      Date.now(),
+    );
     const agent = this.ctx.storage.sql
       .exec<{ created_at: number }>(
         "SELECT created_at FROM agents WHERE owner = ? AND id = ?",
@@ -1890,6 +1901,10 @@ export class Control extends DurableObject<Env> {
       owner,
       id,
     );
+  }
+
+  putOffAgent(owner: string, id: string, later: AgentRecord["later"] | undefined): void {
+    writeLater(this.ctx.storage.sql, owner, id, later);
   }
 
   /** Newest first; archived agents only when asked for. */
@@ -2105,7 +2120,7 @@ export class Control extends DurableObject<Env> {
   restoreAgents(owner: string, ids: ReadonlyArray<string>): void {
     for (const id of ids) {
       this.ctx.storage.sql.exec(
-        "UPDATE agents SET archived_at = NULL WHERE owner = ? AND id = ?",
+        "UPDATE agents SET archived_at = NULL, later = NULL WHERE owner = ? AND id = ?",
         owner,
         id,
       );
@@ -2760,6 +2775,9 @@ type AgentSqlRow = {
   topics: string | null;
   retry: string | null;
   pinned: number | null;
+  later: string | null;
+  needs_at: number | null;
+  said_at: number | null;
   portals: string | null;
   sharing: string | null;
   project: string | null;
@@ -2858,6 +2876,16 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   }
   if (row.pinned === 1) {
     record.pinned = true;
+  }
+  if (row.later !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `writeLater` alone.
+    record.later = JSON.parse(row.later);
+  }
+  if (row.needs_at !== null && row.needs_at > 0) {
+    record.needsAt = row.needs_at;
+  }
+  if (row.said_at !== null) {
+    record.saidAt = row.said_at;
   }
   if (row.asked_at !== null) {
     record.askedAt = row.asked_at;

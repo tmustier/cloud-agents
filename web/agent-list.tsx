@@ -2,6 +2,8 @@ import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
 import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
 import { KeepOffIcon } from "@earendil-works/elanor-icons-react/keep-off";
 import { MarkChatUnreadIcon } from "@earendil-works/elanor-icons-react/mark-chat-unread";
+import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
+import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { BarChartIcon } from "@earendil-works/elanor-icons-react/bar-chart";
 import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
@@ -11,8 +13,9 @@ import type { ReactNode } from "react";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
+import { ancestorsOf, canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
+import { isBack, isPutOffIn } from "../clients/pi-roam/later.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isOff, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
@@ -25,17 +28,19 @@ import { go, newIn, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { fetchAhead } from "./kept.ts";
+import { dueWords } from "./later.ts";
+import { askLater } from "./later-dialog.tsx";
 import { Notice } from "./notice.tsx";
 import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
-import { inProject, keep, projectsIn, sectionsOf } from "./sections.ts";
+import { dueOf, inProject, keep, projectsIn, sectionsOf } from "./sections.ts";
 import type { InProject, Kept, SectionName } from "./sections.ts";
 import { startedWords } from "./started.ts";
 import { followSwipes } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
 
-// agent-default (not a user rule): 2026-12-26 — what is over starts folded.
-const FOLDED: ReadonlySet<string> = new Set(["archived"]);
+// agent-default (not a user rule): 2026-12-26 — what is over or put off starts folded.
+const FOLDED: ReadonlySet<string> = new Set(["archived", "later"]);
 
 // agent-default (not a user rule): 2026-12-26 — how many chats with news are read before they are opened.
 const MOST_AHEAD = 4;
@@ -48,7 +53,11 @@ const CLOSED_MS = 400;
 /** The row a finger moved aside, and whether its buttons stay in view. */
 type Swiped = { id: string; isOpen: boolean };
 
-type RowAct = { name: string; label: string; run: () => Promise<void> };
+/** `run` asks the Worker for something; `ask` only opens what asks the person more. */
+type RowAct = { name: string; label: string } & (
+  | { run: () => Promise<void> }
+  | { ask: () => void }
+);
 
 const SwipedContext = createContext<{
   swiped: Swiped | undefined;
@@ -100,8 +109,10 @@ export function AgentList({
   };
   const isShown = (node: AgentNode) => project === undefined || inProject(node, project.id);
   const others = sections
-    .flatMap(({ nodes, resting }) => [...nodes, ...resting])
-    .filter((node) => !isShown(node))
+    .flatMap(({ name, nodes, resting }) => [
+      ...nodes.filter((node) => name === "later" || !isShown(node)),
+      ...resting.filter((node) => !isShown(node)),
+    ])
     .flatMap(familyOf);
   const cards = {
     ...elsewhere,
@@ -250,10 +261,14 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
   }, [agents, swiped]);
 
   const context = useMemo(() => {
-    const act = ({ run: work }: RowAct) => {
+    const act = (one: RowAct) => {
       setSwiped(undefined);
+      if ("ask" in one) {
+        one.ask();
+        return;
+      }
       void run(async () => {
-        await work();
+        await one.run();
         await refresh();
       });
     };
@@ -261,6 +276,11 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
       agent.access !== undefined
         ? []
         : [
+            ...(agent.archivedAt !== undefined || ancestorsOf(agents, agent.id).length > 0
+              ? []
+              : isPutOffIn(agents, agent)
+                ? [{ name: "later", label: "Show", run: () => api.later(agent.id, null) }]
+                : [{ name: "later", label: "Later", ask: () => askLater(agent) }]),
             agent.pinned === true
               ? { name: "pin", label: "Unpin", run: () => api.pin(agent.id, false) }
               : { name: "pin", label: "Pin", run: () => api.pin(agent.id, true) },
@@ -395,6 +415,8 @@ function ActIcon({ act: { name, label } }: { act: RowAct }) {
   switch (name) {
     case "mark":
       return label === "Unread" ? <MarkChatUnreadIcon /> : <DoneIcon />;
+    case "later":
+      return label === "Later" ? <SnoozeIcon /> : <VisibilityIcon />;
     case "pin":
       return label === "Pin" ? <KeepIcon /> : <KeepOffIcon />;
     default:
@@ -461,7 +483,7 @@ function Group({
       <div className="head">
         <h2>
           <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
-            {folded && <Marks nodes={nodes} />}
+            {folded && id !== "later" && <Marks nodes={nodes} />}
             {heading}
             <span className="count">{nodes.length + resting.length}</span>
             <ChevronIcon />
@@ -475,6 +497,7 @@ function Group({
           nodes={nodes.filter((node) => !isOnlyOnCard(node, onCards))}
           selected={selected}
           refresh={refresh}
+          isAway={id === "later"}
         />
       )}
       {!folded && resting.length > 0 && (
@@ -528,7 +551,7 @@ function Resting({
           }}
         >
           <ChevronIcon />
-          {nodes.length} {id === "waiting" ? "later" : "quiet for days"}
+          {nodes.length} quiet for days
         </button>
       </div>
       {shows && <Rows nodes={nodes} selected={selected} refresh={refresh} />}
@@ -646,12 +669,15 @@ function Rows({
   selected,
   refresh,
   isBelow = false,
+  isAway = false,
 }: {
   nodes: ReadonlyArray<AgentNode>;
   selected: string | undefined;
   refresh: () => Promise<void>;
   /** Under the agent that started them, which has said what project they are in. */
   isBelow?: boolean;
+  /** Out of sight until a time, which stands where the others say how long ago they did something. */
+  isAway?: boolean;
 }) {
   const { swiped, actsOf, justClosed } = useContext(SwipedContext);
   return (
@@ -677,7 +703,7 @@ function Rows({
                 }
               }}
             >
-              <Row node={node} isBelow={isBelow} />
+              <Row node={node} isBelow={isBelow} isAway={isAway} />
             </a>
             <Under agent={node.agent} />
           </div>
@@ -699,7 +725,7 @@ function kindOf(agent: AgentRow, asker: AgentRow | undefined): string | undefine
 }
 
 /** One agent: what it asks, does, waits for or came to, and the project it is in. */
-function Row({ node, isBelow }: { node: AgentNode; isBelow: boolean }) {
+function Row({ node, isBelow, isAway }: { node: AgentNode; isBelow: boolean; isAway: boolean }) {
   const { agent } = node;
   const workspace = useWorkspace();
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
@@ -712,7 +738,11 @@ function Row({ node, isBelow }: { node: AgentNode; isBelow: boolean }) {
       : undefined;
   const said =
     asker === undefined ? lineOf(agent) : [`${asker.name}: ${lineOf(asker).join(" · ")}`];
+  const [now] = useState(Date.now);
+  const comesBack = !isAway && agent.later !== undefined && isBack(agent, familyOf(node), now);
+  const due = isAway ? dueOf(node) : undefined;
   const parts = [
+    comesBack ? { name: "back", text: "Back, as you asked" } : undefined,
     isBelow ? undefined : agent.project && { name: "project", text: agent.project.name },
     whose === undefined ? undefined : { name: "whose", text: whose },
     landed === undefined ? undefined : { name: "stage", text: landed.label },
@@ -720,17 +750,21 @@ function Row({ node, isBelow }: { node: AgentNode; isBelow: boolean }) {
   ].filter((part) => part !== undefined);
   return (
     <>
-      <NodeSign node={node} />
-      <span className="name" data-unread={agent.unread}>
+      {isAway ? <span className="sign" /> : <NodeSign node={node} />}
+      <span className="name" data-unread={!isAway && (comesBack || agent.unread)}>
         {agent.name}
       </span>
       <span className="state">
-        <State agent={agent} />
+        {isAway ? (
+          <time>{due === undefined ? "when new" : dueWords(due, now)}</time>
+        ) : (
+          <State agent={agent} />
+        )}
       </span>
       {parts.length > 0 && (
         <span
           className="line"
-          data-kind={kindOf(agent, asker)}
+          data-kind={isAway ? undefined : kindOf(agent, asker)}
           title={parts.map(({ text }) => text).join(" · ")}
         >
           {parts.map(({ name, text }, index) => (

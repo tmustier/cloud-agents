@@ -48,12 +48,41 @@ describe("the list's sections", () => {
       pinned: ["kept"],
       working: ["runs"],
       new: ["said"],
-      waiting: ["waits", "(far)"],
+      waiting: ["waits"],
       done: ["over", "(old)"],
       standing: ["keeper"],
       shared: ["theirs"],
+      later: ["far"],
       archived: ["away"],
     });
+  });
+
+  it("keeps what is put off out of sight until its time, those due first at the top", () => {
+    const asks = { needsYou: "question", needsAt: NOW - 9 } as const;
+    const agents = [
+      agent("news", { later: { at: NOW - 5 }, unread: true, saidAt: NOW - 9 }),
+      agent("asks", { later: { at: NOW - 5, until: NOW + DAY }, ...asks }),
+      agent("far", { schedules: once(NOW + 30 * DAY) }),
+      agent("soon", { later: { at: NOW - 5, until: NOW + 1 }, status: "running" }),
+    ];
+    expect(namesOf(agents)).toEqual({ later: ["soon", "asks", "far", "news"] });
+  });
+
+  it("brings it back when its time comes, until it is looked at", () => {
+    const later = { at: NOW - 5, until: NOW - 1 };
+    expect(namesOf([agent("a", { later })])).toEqual({ new: ["a"] });
+    expect(namesOf([agent("a", { later, needsYou: "question" })])).toEqual({ needsYou: ["a"] });
+    expect(namesOf([agent("a", { later, seenAt: NOW })])).toEqual({ done: ["a"] });
+  });
+
+  it("brings it back sooner when it or a helper asks something new, or its owner writes to it", () => {
+    const put = agent("a", { later: { at: NOW - 5, until: NOW + DAY }, saidAt: NOW });
+    const helper = { parentId: "a", needsYou: "question" } as const;
+    expect(namesOf([put])).toEqual({ later: ["a"] });
+    expect(namesOf([{ ...put, askedAt: NOW }])).toEqual({ done: ["a"] });
+    expect(namesOf([put, agent("b", { ...helper, needsAt: NOW - 9 })])).toEqual({ later: ["a"] });
+    expect(namesOf([put, agent("b", { ...helper, needsAt: NOW })])).toEqual({ needsYou: ["a"] });
+    expect(namesOf([{ ...put, later: { at: NOW - 5 }, unread: true }])).toEqual({ new: ["a"] });
   });
 
   it("goes by a whole family: a parent whose helper asks needs you", () => {

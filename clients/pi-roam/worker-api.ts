@@ -147,10 +147,19 @@ function toAgent(value: unknown): AgentRow | undefined {
 		...(isNeed(r.needsYou) ? { needsYou: r.needsYou } : {}),
 		...(Array.isArray(r.replies) ? { replies: r.replies.filter((reply) => typeof reply === "string") } : {}),
 		...(typeof r.pinned === "boolean" ? { pinned: r.pinned } : {}),
+		...toLater(record(r.later)),
+		...(typeof r.needsAt === "number" ? { needsAt: r.needsAt } : {}),
+		...(typeof r.saidAt === "number" ? { saidAt: r.saidAt } : {}),
+		...(typeof r.askedAt === "number" ? { askedAt: r.askedAt } : {}),
 		...(typeof r.owner === "string" ? { owner: r.owner } : {}),
 		...(r.sharing === "private" || r.sharing === "view" || r.sharing === "prompt" ? { sharing: r.sharing } : {}),
 		...(r.access === "view" || r.access === "prompt" ? { access: r.access } : {}),
 	};
+}
+
+function toLater(r: Record<string, unknown> | undefined): Pick<AgentRow, "later"> {
+	if (typeof r?.at !== "number") return {};
+	return { later: { at: r.at, ...(typeof r.until === "number" ? { until: r.until } : {}) } };
 }
 
 const isNeed = (v: unknown): v is NonNullable<AgentRow["needsYou"]> =>

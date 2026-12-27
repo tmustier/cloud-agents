@@ -184,6 +184,12 @@ export type AgentRecord = {
   topics?: Topics;
   retry?: ModelRetry;
   pinned?: boolean;
+  /** Its owner put it out of sight `at` this time, `until` that one or until it has something new. */
+  later?: { at: number; until?: number };
+  /** When it last came to need its owner. */
+  needsAt?: number;
+  /** When it last said something its owner was to hear. */
+  saidAt?: number;
   /** When its owner last had its newest answer on screen. */
   seenAt?: number;
   /** When a person last wrote to it; missing until they do after it started. */

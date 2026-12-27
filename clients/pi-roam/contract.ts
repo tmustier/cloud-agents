@@ -68,6 +68,12 @@ export const AgentRow = obj({
 	/** Answers its owner is likely to give, the likeliest first. */
 	replies: opt(arr(str())),
 	pinned: opt(bool()),
+	/** Its owner put it out of sight `at` this time, `until` that one or until it has something new. */
+	later: opt(obj({ at: num(), until: opt(num()) })),
+	needsAt: opt(num()),
+	saidAt: opt(num()),
+	/** When the person last wrote to it. */
+	askedAt: opt(num()),
 	owner: opt(str()),
 	/** Who besides its owner reaches it; left out when nobody does. */
 	sharing: opt(oneOf("private", "view", "prompt")),

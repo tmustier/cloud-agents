@@ -12,6 +12,7 @@ import { useWithoutAway } from "./away.ts";
 import { Chat } from "./chat.tsx";
 import { tidyDevice } from "./device.ts";
 import { HeldPresses } from "./held.tsx";
+import { LaterDialog } from "./later-dialog.tsx";
 import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
 import { Newer } from "./newer.tsx";
@@ -50,6 +51,7 @@ function Page() {
   return (
     <main ref={main} data-inside={isInside ? "" : undefined}>
       <Palette agents={agents ?? []} selected={route.id} />
+      <LaterDialog refresh={refresh} />
       <AgentList
         agents={agents}
         approvals={approvals}

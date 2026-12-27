@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, expect, it } from "vite-plus/test";
 import { attentionOf } from "../src/outcome.ts";
-import { writeReport, writeSeen, writeStep } from "../src/agent-rows.ts";
+import { writeLater, writeReport, writeSeen, writeStep } from "../src/agent-rows.ts";
 
 let database = new DatabaseSync(":memory:");
 const sql = {
@@ -18,14 +18,15 @@ const REPORT = {
   usageCost: 0,
   updatedAt: 100,
 } as const;
-const report = (more: Partial<Parameters<typeof writeReport>[3]> = {}) =>
-  writeReport(sql, "ada", "a1", { ...REPORT, ...more });
+const report = (more: Partial<Parameters<typeof writeReport>[3]> = {}, now = 1000) =>
+  writeReport(sql, "ada", "a1", { ...REPORT, ...more }, now);
 
 beforeEach(() => {
   database = new DatabaseSync(":memory:");
   database.exec(`CREATE TABLE agents (id TEXT, owner TEXT, status TEXT, activity TEXT, topics TEXT, sandbox INTEGER,
     pending_approvals INTEGER, usage_input INTEGER, usage_output INTEGER, usage_cost REAL, updated_at INTEGER,
-    archived_at INTEGER, said_through INTEGER, owed INTEGER, seen_through INTEGER, needs_answer INTEGER, replies TEXT, asks TEXT, retry TEXT, seen_at INTEGER)`);
+    archived_at INTEGER, said_through INTEGER, owed INTEGER, seen_through INTEGER, needs_answer INTEGER, replies TEXT, asks TEXT, retry TEXT, seen_at INTEGER,
+    needs_at INTEGER, said_at INTEGER, later TEXT)`);
   database.exec("INSERT INTO agents (id, owner, status) VALUES ('a1', 'ada', 'idle')");
 });
 
@@ -91,4 +92,31 @@ it("stays seen when the run read in the chat is judged afterwards, and waits if 
   expect(attention()).toEqual({ needsYou: "question" });
   report({ ...ended, needsAnswer: true, saidThrough: 11 });
   expect(attention()).toEqual({ unread: true, needsYou: "question" });
+});
+
+it("knows when an agent came to need its owner, and not again while nothing new is asked", () => {
+  const ended = { status: "idle", saidThrough: 7, owed: true } as const;
+  report(ended, 10);
+  expect(row()).toMatchObject({ needs_at: 0, said_at: 10 });
+  report({ ...ended, needsAnswer: true }, 20);
+  report({ ...ended, needsAnswer: true }, 30);
+  expect(row()).toMatchObject({ needs_at: 20, said_at: 10 });
+  report({ ...ended, saidThrough: 9, needsAnswer: true, quietSince: 7 }, 40);
+  expect(row()).toMatchObject({ needs_at: 20, said_at: 10 });
+  report({ ...ended, saidThrough: 11, needsAnswer: true }, 50);
+  expect(row()).toMatchObject({ needs_at: 50, said_at: 50 });
+  report({ status: "waiting_approval", pendingApprovals: 1 }, 60);
+  report({ status: "waiting_approval", pendingApprovals: 1 }, 70);
+  expect(row()).toMatchObject({ needs_at: 60 });
+  report({ asks: [{ id: "q", question: "Merge?", options: [], at: 65 }] }, 80);
+  expect(row()).toMatchObject({ needs_at: 65 });
+});
+
+it("keeps until when its owner put it off", () => {
+  writeLater(sql, "ada", "a1", { at: 1, until: 5 });
+  expect(row()).toMatchObject({ later: '{"at":1,"until":5}' });
+  writeLater(sql, "eve", "a1", undefined);
+  expect(row()).toMatchObject({ later: '{"at":1,"until":5}' });
+  writeLater(sql, "ada", "a1", undefined);
+  expect(row()).toMatchObject({ later: null });
 });

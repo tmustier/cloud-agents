@@ -1130,6 +1130,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
   });
 
+  it("hides an agent until later, and shows it sooner when it asks something new", async () => {
+    const id = await start(ask({ question: "Tea or coffee?" }));
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" });
+    }, WAIT);
+    const { page, until } = await openPage("/");
+    const row = `.row:has([data-agent="${id}"])`;
+    const press = (selector: string, text = "") =>
+      until(
+        `(() => { const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find((one) => one.innerText.includes(${JSON.stringify(text)})); button?.click(); return button !== undefined; })()`,
+      );
+    const isIn = (section: string) =>
+      until(`document.querySelector('[data-section="${section}"] ${row}') !== null`);
+    await isIn("needsYou");
+    await press(`${row} [aria-label^="Later"]`);
+    await press("dialog.later button", "Tomorrow");
+    await until(`document.querySelector(${JSON.stringify(row)}) === null`);
+    await press(".toast button", "Undo");
+    await isIn("needsYou");
+    await press(`${row} [aria-label^="Later"]`);
+    await press("dialog.later button", "It has something new");
+    await press('.toast [aria-label="Dismiss"]');
+    await vi.waitFor(async () => expect(await listing(id)).toHaveProperty("later"), WAIT);
+    await press('[data-section="later"] .head button');
+    await isIn("later");
+    expect(
+      (await page.run(`document.querySelector(${JSON.stringify(`${row} .state`)}).innerText`))
+        .value,
+    ).toBe("when new");
+    await press(`${row} [aria-label^="Show"]`);
+    await isIn("needsYou");
+
+    await worker.api("POST", `/agents/${id}/later`, { until: Date.now() + 3_600_000 });
+    await isIn("later");
+    await worker.api("POST", `/agents/${id}/messages`, { text: ask({ question: "Milk?" }) });
+    await isIn("needsYou");
+    expect(await worker.api("POST", `/agents/${id}/later`, { until: 5 }).catch(String)).toMatch(
+      /time to come/,
+    );
+    await page.close();
+  });
+
   it("archives in one press that can be taken back, and brings the list with the page", async () => {
     const id = await start("Tidy me <b>away</b>");
     await vi.waitFor(async () => {

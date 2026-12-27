@@ -295,6 +295,9 @@ export const api = {
   /** The conversation was seen up to entry `through`; 0 marks it as unread. */
   seen: (id: string, through: number) => change(`/agents/${id}/seen`, { through }),
   pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
+  /** Out of sight until a time, or `news` for when it has some; null takes it back. It was asked `heldFor` ms ago. */
+  later: (id: string, until: number | "news" | null, heldFor = 0) =>
+    change(`/agents/${id}/later`, { until, heldFor }),
   archive: (id: string) => changeForSure(`/agents/${id}/archive`),
   unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),
   schedule: (id: string, what: "run" | "pause" | "resume" | "stop", schedule: string) =>

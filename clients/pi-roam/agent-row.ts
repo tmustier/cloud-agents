@@ -76,6 +76,12 @@ export type AgentRow = {
 	/** Its model turned it away, and it asks again at `at` by itself. */
 	readonly retry?: { readonly at: number; readonly why: string } | undefined;
 	readonly pinned?: boolean | undefined;
+	/** Its owner put it out of sight `at` this time, `until` that one or until it has something new. */
+	readonly later?: { readonly at: number; readonly until?: number | undefined } | undefined;
+	/** When it last came to need its owner. */
+	readonly needsAt?: number | undefined;
+	/** When it last said something its owner was to hear. */
+	readonly saidAt?: number | undefined;
 	/** When its owner last had its newest answer on screen. */
 	readonly seenAt?: number | undefined;
 	/** Left out when it committed to no branch. */

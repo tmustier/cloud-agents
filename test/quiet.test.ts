@@ -47,6 +47,13 @@ it("keeps what is unread, pinned, at work, waiting for something or not as far a
   ).toEqual(["merged"]);
 });
 
+it("keeps what is put off, and starts over once it is back", () => {
+  const put = (until: number, more: Partial<Agent> = {}) =>
+    agent(String(until - NOW), 30, { later: { at: NOW - 20 * DAY, until }, ...more });
+  const agents = [put(NOW + DAY), put(NOW - DAY), put(NOW - 9 * DAY)];
+  expect(quietFamilies(agents, NOW)).toEqual([String(-9 * DAY)]);
+});
+
 it("goes by the whole family, and names only the agent at its top", () => {
   expect(
     quietFamilies(

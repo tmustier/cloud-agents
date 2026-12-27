@@ -208,6 +208,15 @@ const agents = [
     activity: "Ready for you to merge, pull request 9",
     landings: [{ repo: SITE, branch: "footer", stage: "merged", pull: 9, over: true }],
   }),
+  agent("gift", "A present for Grace", 5 * HOUR, {
+    needsYou: "question",
+    activity: "Asks whether the green scarf or the teapot",
+    later: { at: now - HOUR, until: now + 20 * HOUR },
+  }),
+  agent("visa", "Visa rules for Australia", 2 * DAY, {
+    activity: "An eVisitor takes about a day",
+    later: { at: now - DAY, until: now - 10 * MINUTE },
+  }),
   agent("trains", "Trains to Lisbon", 2 * DAY, { activity: "Found 2 routes under 24 hours" }),
   agent("pull", "Faster start-up", 3 * HOUR, {
     repo: APP,
@@ -1126,6 +1135,13 @@ const WRITES = {
   seen: (one, { through }) =>
     Object.assign(one, { unread: through === 0, ...(through > 0 && { seenAt: Date.now() }) }),
   pin: (one, { pinned }) => Object.assign(one, { pinned }),
+  later: (one, { until }) =>
+    Object.assign(one, {
+      later:
+        until === null
+          ? undefined
+          : { at: Date.now(), until: until === "news" ? undefined : until },
+    }),
   name: (one, { name }) => Object.assign(one, { name }),
   abort: (one) => Object.assign(one, { status: "idle", activity: undefined }),
   stop: (one) => Object.assign(one, { status: "stopped", activity: undefined }),
