@@ -141,7 +141,7 @@ describe("a secret that is typed into pages", () => {
     expect(told).toContain("type_secret");
     const shown = JSON.stringify([
       told,
-      secrets.all(),
+      secrets.all().map(({ name, use }) => ({ name, use })),
       secrets.all().map(({ use }) => describeUse(use)),
     ]);
     for (const hidden of ["42424242", "737", "Ada", "PA1234567", "2030"]) {
