@@ -18,15 +18,13 @@ import { isOff, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import { useArchive } from "./away.ts";
-import { Questions } from "./questions.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
 import { useDragNew } from "./drag-new.ts";
 import { go, newIn, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { ChevronIcon, DoneIcon, NewIcon, SearchIcon, SendIcon } from "./icons.tsx";
+import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { fetchAhead } from "./kept.ts";
-import { AT_ONCE } from "./next-steps.tsx";
 import { Notice } from "./notice.tsx";
 import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
@@ -603,54 +601,6 @@ function useSections(agents: ReadonlyArray<AgentRow> | undefined, kept: Kept | u
   return useMemo(() => sectionsOf(agents ?? [], now, kept), [agents, now, kept]);
 }
 
-/** Yes and No under an agent that asks, to answer it without opening it. */
-function Answers({ agent, refresh }: { agent: AgentRow; refresh: () => Promise<void> }) {
-  const { pending, problem, run } = useAction();
-  const tried = useRef<{ text: string; about: number | undefined; key: string }>(undefined);
-  const [answered, setAnswered] = useState<number>();
-  const about = agent.saidThrough;
-  const replies =
-    agent.needsYou === "question" && (about === undefined || answered !== about)
-      ? (agent.replies ?? []).filter((reply) => AT_ONCE.has(reply))
-      : [];
-  const say = (text: string) => {
-    if (tried.current?.text !== text || tried.current.about !== about) {
-      tried.current = { text, about, key: crypto.randomUUID() };
-    }
-    const { key } = tried.current;
-    setAnswered(about);
-    void run(async () => {
-      try {
-        await api.send(agent.id, { text, files: [], steer: false, id: key });
-      } catch (error) {
-        setAnswered(undefined);
-        throw error;
-      }
-      await refresh();
-    });
-  };
-  if (replies.length === 0 && problem === undefined) {
-    return null;
-  }
-  return (
-    <div className="answers">
-      {replies.map((reply) => (
-        <button
-          key={reply}
-          type="button"
-          className="step"
-          disabled={pending}
-          onClick={() => say(reply)}
-        >
-          <SendIcon />
-          {reply}
-        </button>
-      ))}
-      <Notice problem={problem} />
-    </div>
-  );
-}
-
 /** The agents `node`'s agent started, behind one line until it is pressed or one of them is open. */
 function Started({
   node,
@@ -731,13 +681,6 @@ function Rows({
             </a>
             <Under agent={node.agent} />
           </div>
-          {(node.agent.asks ?? []).length > 0 ? (
-            node.agent.id !== selected && (
-              <Questions agent={node.agent} isBrief onAnswered={refresh} />
-            )
-          ) : (
-            <Answers agent={node.agent} refresh={refresh} />
-          )}
           {node.children.length > 0 && (
             <Started node={node} selected={selected} refresh={refresh} />
           )}

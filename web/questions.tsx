@@ -19,16 +19,12 @@ const NONE: ReadonlyMap<string, string> = new Map();
  */
 export function Questions({
   agent,
-  isBrief = false,
   onAnswered,
 }: {
   agent: AgentRow;
-  /** Under the agent's row in the list, which says a lone question already. */
-  isBrief?: boolean;
   onAnswered: () => Promise<void>;
 }) {
   const [picked, setPicked] = useState(NONE);
-  const [isOpen, setOpen] = useState(false);
   const section = useRef<HTMLElement>(null);
   const { presses, sent, problems, press, undo } = useHeld();
   const asks = (agent.asks ?? []).filter(({ id }) => !sent.has(id));
@@ -63,7 +59,7 @@ export function Questions({
   const ready = answersOf(picked).length;
   const isOver = asks.length === 0 || agent.access !== undefined || sent.has(key);
   const next = asks.find(({ id }) => (picked.get(id) ?? "") === "");
-  const isAnswerable = !isOver && !isBrief && held === undefined;
+  const isAnswerable = !isOver && held === undefined;
   useOffered(
     isAnswerable
       ? [
@@ -87,17 +83,6 @@ export function Questions({
   if (held !== undefined) {
     return <HeldPress press={held} about={asksLine(asks)} onUndo={() => undo(key)} />;
   }
-  if (isBrief && asks.length > 1 && !isOpen) {
-    return (
-      <section className="questions" data-brief="">
-        <div className="options">
-          <button type="button" className="option" onClick={() => setOpen(true)}>
-            Answer {asks.length} questions
-          </button>
-        </div>
-      </section>
-    );
-  }
   const picks = asks.flatMap((ask) =>
     ask.pick === undefined ? [] : [[ask.id, ask.pick] as const],
   );
@@ -105,7 +90,6 @@ export function Questions({
     <section
       ref={section}
       className="questions"
-      data-brief={isBrief ? "" : undefined}
       aria-label={asks.length === 1 ? "Question" : "Questions"}
     >
       {asks.map((ask, index) => (
@@ -113,8 +97,6 @@ export function Questions({
           key={ask.id}
           ask={ask}
           number={asks.length > 1 ? index + 1 : undefined}
-          isSaid={isBrief && asks.length === 1}
-          isBrief={isBrief}
           hasKeys={isAnswerable && ask.id === next?.id}
           answer={picked.get(ask.id) ?? ""}
           onPick={(text) => pick(ask.id, text)}
@@ -151,8 +133,6 @@ export function Questions({
 function Question({
   ask: { question, why, options, pick },
   number,
-  isSaid,
-  isBrief,
   hasKeys,
   answer,
   onPick,
@@ -161,8 +141,6 @@ function Question({
 }: {
   ask: AgentAsk;
   number: number | undefined;
-  isSaid: boolean;
-  isBrief: boolean;
   /** Whether a number alone picks one of its answers. */
   hasKeys: boolean;
   answer: string;
@@ -173,12 +151,10 @@ function Question({
   const [writes, setWrites] = useState(options.length === 0);
   return (
     <div className="question" role="group" aria-label={question}>
-      {!isSaid && (
-        <h3>
-          {number !== undefined && <span className="quiet">{number}</span>} {question}
-        </h3>
-      )}
-      {why !== undefined && !isBrief && <p>{why}</p>}
+      <h3>
+        {number !== undefined && <span className="quiet">{number}</span>} {question}
+      </h3>
+      {why !== undefined && <p>{why}</p>}
       <div className="options">
         {options.map(({ label, effect }, index) => (
           <button
@@ -197,7 +173,7 @@ function Question({
               {label === pick && <span className="pick">agent pick</span>}
               {hasKeys && <KeyHint name={`answer-${index + 1}`} />}
             </span>
-            {effect !== undefined && !isBrief && <span className="quiet">{effect}</span>}
+            {effect !== undefined && <span className="quiet">{effect}</span>}
           </button>
         ))}
         {options.length > 0 && !writes && (

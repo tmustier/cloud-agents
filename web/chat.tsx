@@ -75,7 +75,7 @@ import { Awaited, WatchChips } from "./watch-chips.tsx";
 const AT_END = 60;
 /** Kept while the changes stay open beside whichever chat shows. */
 const BESIDE = "beside";
-// agent-default (not a user rule): 2026-12-27 — an answer that is new and longer than the screen opens at its start, with this much of what is above it.
+// agent-default (not a user rule): 2026-12-27 — a new answer, or questions, longer than the screen open at their start, with this much of what is above it.
 const ABOVE_ANSWER = 44;
 
 export function Chat({
@@ -210,15 +210,25 @@ export function Chat({
       return;
     }
     isPlaced.current = true;
+    const { top } = element.getBoundingClientRect();
+    const goTo = (start: number) => {
+      atEnd.current = false;
+      element.scrollTop += start - top - ABOVE_ANSWER;
+    };
+    const ask = element.querySelector(".questions, .approval")?.getBoundingClientRect();
+    if (ask !== undefined) {
+      if (ask.top < top + ABOVE_ANSWER) {
+        goTo(ask.top);
+      }
+      return;
+    }
     const answer = rows.findLast((row) => row.kind !== "made");
     const start =
       wasUnread && answer?.kind === "answer"
         ? element.querySelector(`#m${CSS.escape(answer.key)}`)?.getBoundingClientRect().top
         : undefined;
-    const { top } = element.getBoundingClientRect();
     if (start !== undefined && start < top) {
-      atEnd.current = false;
-      element.scrollTop += start - top - ABOVE_ANSWER;
+      goTo(start);
     }
   }, [newest, rows, wasUnread]);
   const { run } = action;

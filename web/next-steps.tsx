@@ -11,7 +11,7 @@ const REVIEW =
   "Review all your changes as someone who sees them for the first time. Look for mistakes, missing tests and anything that isn't needed. Fix what you find and tell me what you fixed.";
 
 /** A model wrote the replies after reading what may come from anywhere; only these are sent as they are. */
-export const AT_ONCE: ReadonlySet<string> = new Set(["Yes", "No"]);
+const AT_ONCE: ReadonlySet<string> = new Set(["Yes", "No"]);
 
 // agent-default (not a user rule): 2026-12-26 — how long Ship waits for its second press.
 const SURE_MS = 5000;
