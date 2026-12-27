@@ -1130,7 +1130,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await press(".toasts", ".held button");
     await until(isShown);
     expect(await listing(id)).not.toHaveProperty("archivedAt");
-    await page.run(`window.navigation.navigate("/a/${id}")`);
+    await press(".list", `[data-agent="${id}"]`);
+    await until(`location.pathname === "/a/${id}"`);
     await press(".chat", '[aria-label="Archive"]');
     await until(`document.querySelector(".toasts") !== null`);
     await until(`document.querySelector(".toasts") === null`);
