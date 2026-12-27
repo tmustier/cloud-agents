@@ -1,4 +1,4 @@
 boto3>=1.36,<2
-pillow==12.0.0
+pillow==13.0.0
 trafilatura==2.4.0
 uv
