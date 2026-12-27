@@ -23,7 +23,13 @@ export type SecretUse =
   | { kind: "env" }
   | { kind: "typed"; form: "text" }
   /** `card` names it without giving it away, such as "Visa ending 4242"; it is read from the value when that is set. */
-  | { kind: "typed"; form: "card"; card: string };
+  | {
+      kind: "typed";
+      form: "card";
+      card: string;
+      /** The billing address in one line. Agents read it, to fill in a form's own fields and menus. */
+      address?: string;
+    };
 
 /** A secret without its value (`GET /secrets`). */
 export type SecretSummary = {
@@ -107,8 +113,16 @@ export function parseSecretUse(value: unknown): SecretUse {
     return { kind: "typed", form: "text" };
   }
   if (value["kind"] === "typed" && value["form"] === "card") {
-    const card = value["card"];
-    return { kind: "typed", form: "card", card: typeof card === "string" ? card : "" };
+    const { card, address } = value;
+    if (address !== undefined && (typeof address !== "string" || /[\r\n]/.test(address))) {
+      throw new Error("address is the billing address in one line");
+    }
+    return {
+      kind: "typed",
+      form: "card",
+      card: typeof card === "string" ? card : "",
+      ...(address !== undefined && { address: address.trim() }),
+    };
   }
   const hosts = value["hosts"];
   if (
@@ -275,7 +289,7 @@ export function describeUse(use: SecretUse): string {
   }
   if (use.kind === "typed") {
     return use.form === "card"
-      ? `${use.card}, typed into payment forms when you approve; agents cannot read it`
+      ? `${use.card}, typed into payment forms when you approve; agents cannot read it. ${use.address ? `Billing address, which they can read: ${use.address}` : "No billing address"}`
       : "typed into web pages when you approve; agents cannot read it";
   }
   const header = "basicUser" in use ? `Authorization: Basic ${use.basicUser}:${SLOT}` : use.header;
@@ -295,7 +309,7 @@ export function secretsText(
       use.kind === "env"
         ? `- $${name}`
         : use.kind === "typed"
-          ? `- ${name}: ${use.form === "card" ? `a payment card, ${use.card}` : "one line of text"}`
+          ? `- ${name}: ${use.form === "card" ? `a payment card, ${use.card}. ${use.address ? `Its billing address, for you to fill in where a form asks: ${use.address}` : "Your owner has stored no billing address with it"}` : "one line of text"}`
           : `- ${name}: ${describeUse(use)}`,
     );
   const where = repo === undefined ? "" : ` --repo ${repo}`;
@@ -323,12 +337,21 @@ export function secretsText(
   ].join("\n");
 }
 
+/** A card set again without its billing address keeps the one it has; an empty one takes it away. */
+function withAddress(
+  use: SecretUse | undefined,
+  before: SecretUse | undefined,
+): SecretUse | undefined {
+  const isCard = (one: SecretUse | undefined) => one?.kind === "typed" && one.form === "card";
+  return isCard(use) && isCard(before) ? { ...before, ...use } : use;
+}
+
 /** Throws what to tell whoever asked. */
 export function changedSecret(
   change: SecretChange,
   existing: SecretSetting | undefined,
 ): SecretSetting {
-  const use = change.use ?? existing?.use;
+  const use = withAddress(change.use, existing?.use) ?? existing?.use;
   const value = change.value ?? existing?.value;
   if (use === undefined) {
     throw new Error(

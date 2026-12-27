@@ -887,7 +887,7 @@ const settings = {
     {
       name: "CARD",
       use: { kind: "typed", form: "card", card: "Visa ending 4242" },
-      how: "Visa ending 4242, typed into payment forms when you approve; agents cannot read it",
+      how: "Visa ending 4242, typed into payment forms when you approve; agents cannot read it. No billing address",
       updatedAt: now - 2 * HOUR,
     },
     {
@@ -1029,7 +1029,7 @@ function settingsAnswer(method, kind, id, body, query) {
       use.kind === "env"
         ? "environment variable, readable by agents"
         : use.kind === "typed"
-          ? `${use.form === "card" ? `Visa ending ${JSON.parse(body.value).number.slice(-4)}, typed into payment forms` : "typed into web pages"} when you approve; agents cannot read it`
+          ? `${use.form === "card" ? `Visa ending ${body.value ? JSON.parse(body.value).number.slice(-4) : "4242"}, typed into payment forms` : "typed into web pages"} when you approve; agents cannot read it${use.form !== "card" ? "" : use.address ? `. Billing address, which they can read: ${use.address}` : ". No billing address"}`
           : `added to HTTPS requests to ${use.hosts.join(", ")} as "${use.header ?? "Authorization: Bearer {secret}"}"`;
     const kept = { name: id, ...(repo && { repo }), use, how, updatedAt: now };
     settings.secrets = [...others, kept];
