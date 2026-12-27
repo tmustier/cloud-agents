@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import process from "node:process";
+import { APPS, directory } from "../src/connector-directory.ts";
 
 const root = join(import.meta.dirname, "..");
 const folder = join(tmpdir(), "cloud-agents-page");
@@ -973,6 +974,31 @@ function settingsAnswer(method, kind, id, body, query) {
     return { ok: true };
   }
   if (kind === "connectors") {
+    if (method === "GET" && id === "directory") {
+      return directory();
+    }
+    if (method === "PUT" && settings.connectors.some((one) => one.id === id)) {
+      return Object.assign(
+        settings.connectors.find((one) => one.id === id),
+        { access: body.access },
+      );
+    }
+    if (method === "PUT" && body.service !== undefined) {
+      settings.connectors.push({
+        id,
+        service: body.service,
+        account: body.account,
+        description: id,
+        auth: "oauth",
+        access: "write",
+        added: "https://mcp.example/mcp",
+        state: "not connected",
+        tools: 0,
+        offered: 0,
+        approval: 0,
+      });
+      return { id };
+    }
     if (method === "PUT") {
       const { url, description, auth, access } = body;
       const added = {
@@ -1007,8 +1033,18 @@ function settingsAnswer(method, kind, id, body, query) {
       Object.assign(row, { state: "ready", tools: 12, offered: 9 });
       return { state: "ready" };
     }
-    Object.assign(row, { state: "authenticating", authUrl: `https://${id}.example/sign-in` });
-    return { state: row.state, authUrl: row.authUrl };
+    if (/^(?:gmail|google)/.test(row.service ?? "") && body.app === undefined) {
+      return {
+        state: "not connected",
+        needsApp: {
+          ...APPS.google,
+          redirectUri: "https://cloud-agents.example.workers.dev/connectors/callback",
+          hasOther: row.account !== undefined,
+        },
+      };
+    }
+    Object.assign(row, { state: "ready", tools: 30, offered: 30, approval: 18 });
+    return { state: "ready" };
   }
   if (kind === "secrets") {
     const asked = query.get("repo");
@@ -1155,7 +1191,7 @@ async function bodyOf(request) {
   return text.startsWith("{") ? JSON.parse(text) : {};
 }
 
-createServer(async (request, response) => {
+const serve = async (request, response) => {
   const { pathname, searchParams } = new URL(request.url ?? "/", "http://preview");
   if (pathname.startsWith("/api/")) {
     const body = await bodyOf(request).catch(() => undefined);
@@ -1195,4 +1231,8 @@ createServer(async (request, response) => {
   } catch {
     response.writeHead(404).end();
   }
-}).listen(port, () => console.log(`http://localhost:${port}`));
+};
+
+createServer((request, response) => void serve(request, response)).listen(port, () =>
+  console.log(`http://localhost:${port}`),
+);

@@ -5,7 +5,9 @@ import type {
   ConnectResult,
   ConnectorAccount,
   ConnectorStatusRow,
+  OwnApp,
 } from "../src/connector-policy.ts";
+import type { ClosedService } from "../src/connector-directory.ts";
 import type { LoginStep } from "../src/logins.ts";
 import type { SignInRow } from "../src/models.ts";
 import type {
@@ -36,6 +38,12 @@ export class SignedOut extends Error {
 const TIMEOUT_MS = 30_000;
 // agent-default (not a user rule): 2026-12-23 — a sandbox may have to wake first.
 const DESKTOP_TIMEOUT_MS = 90_000;
+/** The services that can be connected with a press, and those that turn us away. */
+export type Directory = {
+  services: Array<{ id: string; name: string; about: string }>;
+  closed: Array<ClosedService>;
+};
+
 // agent-default (not a user rule): 2026-12-26 — a sign-in or a connector may wait for its provider to answer.
 const PROVIDER_TIMEOUT_MS = 60_000;
 
@@ -327,24 +335,21 @@ export const api = {
     change(`/credentials/${encodeURIComponent(name)}`, { type: "api_key", key }, "PUT"),
   removeCredential: (name: string) => remove(`/credentials/${encodeURIComponent(name)}`),
   connectors: () => read<Array<ConnectorStatusRow>>("/connectors"),
-  connect: (id: string, key?: string) =>
-    write<ConnectResult>(
-      `/connectors/${id}`,
-      key === undefined ? {} : { key },
-      PROVIDER_TIMEOUT_MS,
-    ),
+  directory: () => read<Directory>("/connectors/directory"),
+  /** With `returns`, the sign-in ends on the settings instead of on a page that says how it went. */
+  connect: (id: string, of: { key?: string; app?: OwnApp | "other"; returns: boolean }) =>
+    write<ConnectResult>(`/connectors/${id}`, of, PROVIDER_TIMEOUT_MS),
   disconnect: (id: string) => remove(`/connectors/${id}`),
   accounts: (id: string) => read<Array<ConnectorAccount>>(`/connectors/${id}/accounts`),
   addAccount: (id: string) =>
-    write<Pick<ConnectResult, "authUrl" | "signInUrl">>(
-      `/connectors/${id}/accounts`,
-      {},
-      PROVIDER_TIMEOUT_MS,
-    ),
-  /** Adds an MCP server of your own, or changes one you added. */
+    write<Pick<ConnectResult, "authUrl">>(`/connectors/${id}/accounts`, {}, PROVIDER_TIMEOUT_MS),
+  /** Adds a service of the directory or an MCP server by its address, or changes what agents may do with one added. */
   addConnector: (
     id: string,
-    of: { url: string; description: string; auth: string; access: string },
+    of:
+      | { url: string; description: string; auth: string; access: string }
+      | { service: string; account?: string }
+      | { access: string },
   ) => change(`/connectors/${encodeURIComponent(id)}`, of, "PUT"),
   allSecrets: () => read<Array<SecretRow>>("/secrets"),
   /** Left out, `value` and `use` stay as they are. */

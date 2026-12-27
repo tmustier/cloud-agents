@@ -1,0 +1,944 @@
+[
+  {
+    "id": "accessowl",
+    "name": "AccessOwl",
+    "about": "Access requests for the company's apps",
+    "url": "https://mcp.accessowl.com/mcp"
+  },
+  {
+    "id": "advanced-web-ranking",
+    "name": "Advanced Web Ranking",
+    "about": "Search rankings",
+    "url": "https://api.advancedwebranking.com/mcp"
+  },
+  {
+    "id": "ahrefs",
+    "name": "Ahrefs",
+    "about": "Backlinks, keywords and site audits",
+    "url": "https://api.ahrefs.com/mcp/mcp"
+  },
+  {
+    "id": "airops",
+    "name": "AirOps",
+    "about": "Content workflows and AI search analytics",
+    "url": "https://app.airops.com/mcp"
+  },
+  {
+    "id": "airtable",
+    "name": "Airtable",
+    "about": "Bases, tables and records",
+    "url": "https://mcp.airtable.com/mcp"
+  },
+  {
+    "id": "alltrails",
+    "name": "AllTrails",
+    "about": "Hiking trails",
+    "url": "https://www.alltrails.com/mcp"
+  },
+  {
+    "id": "alpic",
+    "name": "Alpic",
+    "about": "MCP servers you host with Alpic",
+    "url": "https://mcp.alpic.ai"
+  },
+  {
+    "id": "amplitude",
+    "name": "Amplitude",
+    "about": "Product analytics and experiments",
+    "url": "https://mcp.amplitude.com/mcp"
+  },
+  {
+    "id": "apollo",
+    "name": "Apollo",
+    "about": "Prospecting, contacts and sequences",
+    "url": "https://mcp.apollo.io/mcp"
+  },
+  {
+    "id": "attio",
+    "name": "Attio",
+    "about": "CRM: contacts, companies, deals and notes",
+    "url": "https://mcp.attio.com/mcp"
+  },
+  {
+    "id": "aweber",
+    "name": "AWeber",
+    "about": "Email marketing",
+    "url": "https://mcp.aweber.com/mcp"
+  },
+  {
+    "id": "axiom",
+    "name": "Axiom",
+    "about": "Logs, traces and monitors",
+    "url": "https://mcp.axiom.co/mcp"
+  },
+  {
+    "id": "beautiful-ai",
+    "name": "Beautiful.ai",
+    "about": "Presentations",
+    "url": "https://openai-mcp-696419881849.us-central1.run.app/mcp"
+  },
+  {
+    "id": "biorender",
+    "name": "BioRender",
+    "about": "Scientific figures and icons",
+    "url": "https://mcp.services.biorender.com/mcp"
+  },
+  {
+    "id": "bitly",
+    "name": "Bitly",
+    "about": "Short links and QR codes",
+    "url": "https://api-ssl.bitly.com/v4/mcp"
+  },
+  {
+    "id": "brand24",
+    "name": "Brand24",
+    "about": "Brand mentions and sentiment",
+    "url": "https://mcp.brand24.com/v1/mcp"
+  },
+  {
+    "id": "brex",
+    "name": "Brex",
+    "about": "Card spend, expenses and accounts",
+    "url": "https://api.brex.com/mcp"
+  },
+  {
+    "id": "calendly",
+    "name": "Calendly",
+    "about": "Scheduling links and booked meetings",
+    "url": "https://mcp.calendly.com"
+  },
+  {
+    "id": "canny",
+    "name": "Canny",
+    "about": "Customer feedback and feature requests",
+    "url": "https://canny.io/api/mcp/v1"
+  },
+  {
+    "id": "capacities",
+    "name": "Capacities",
+    "about": "Notes and linked objects",
+    "url": "https://api.capacities.io/mcp"
+  },
+  {
+    "id": "carta-crm",
+    "name": "Carta CRM",
+    "about": "Deal flow for investors",
+    "url": "https://mcp.listalpha.com/mcp"
+  },
+  {
+    "id": "cb-insights",
+    "name": "CB Insights",
+    "about": "Private companies and markets",
+    "url": "https://mcp.cbinsights.com"
+  },
+  {
+    "id": "cdata",
+    "name": "CData Connect",
+    "about": "Hundreds of business data sources, such as Salesforce and Snowflake",
+    "url": "https://mcp.cloud.cdata.com/mcp"
+  },
+  {
+    "id": "chronograph",
+    "name": "Chronograph",
+    "about": "Private-equity portfolio data",
+    "url": "https://ai.chronograph.pe/mcp"
+  },
+  {
+    "id": "circleback",
+    "name": "Circleback",
+    "about": "Meeting notes, action items and calendar",
+    "url": "https://app.circleback.ai/api/mcp"
+  },
+  {
+    "id": "clarify",
+    "name": "Clarify",
+    "about": "CRM records and pipeline",
+    "url": "https://api.clarify.ai/mcp"
+  },
+  {
+    "id": "clay",
+    "name": "Clay",
+    "about": "Company and contact research",
+    "url": "https://api.clay.com/v3/mcp"
+  },
+  {
+    "id": "clickup",
+    "name": "ClickUp",
+    "about": "Tasks, docs and time tracking",
+    "url": "https://mcp.clickup.com/mcp"
+  },
+  {
+    "id": "close",
+    "name": "Close",
+    "about": "CRM for sales: leads, calls and emails",
+    "url": "https://mcp.close.com/mcp"
+  },
+  {
+    "id": "cloudflare",
+    "name": "Cloudflare",
+    "about": "Workers, KV, R2 and D1",
+    "url": "https://bindings.mcp.cloudflare.com/mcp"
+  },
+  {
+    "id": "cloudinary",
+    "name": "Cloudinary",
+    "about": "Images and video",
+    "url": "https://asset-management.mcp.cloudinary.com/sse"
+  },
+  {
+    "id": "common-room",
+    "name": "Common Room",
+    "about": "Buyer signals, accounts and contacts",
+    "url": "https://mcp.commonroom.io/mcp"
+  },
+  {
+    "id": "consensus",
+    "name": "Consensus",
+    "about": "Peer-reviewed research",
+    "url": "https://mcp.consensus.app/mcp"
+  },
+  {
+    "id": "contentsquare",
+    "name": "Contentsquare",
+    "about": "Website behaviour and experience data",
+    "url": "https://api.contentsquare.com/mcp"
+  },
+  {
+    "id": "context7",
+    "name": "Context7",
+    "about": "Current documentation of code libraries",
+    "url": "https://mcp.context7.com/mcp"
+  },
+  {
+    "id": "craft",
+    "name": "Craft",
+    "about": "Documents, notes and tasks",
+    "url": "https://mcp.craft.do/my/mcp"
+  },
+  {
+    "id": "crossbeam",
+    "name": "Crossbeam",
+    "about": "Partner account overlaps",
+    "url": "https://mcp.crossbeam.com"
+  },
+  {
+    "id": "cube",
+    "name": "Cube",
+    "about": "Budgets, forecasts and actuals",
+    "url": "https://mcp.cubesoftware.com/"
+  },
+  {
+    "id": "daloopa",
+    "name": "Daloopa",
+    "about": "Company fundamentals from filings",
+    "url": "https://mcp.daloopa.com/server/mcp"
+  },
+  {
+    "id": "day-ai",
+    "name": "Day AI",
+    "about": "CRM built from emails and meetings",
+    "url": "https://day.ai/api/mcp"
+  },
+  {
+    "id": "deepwiki",
+    "name": "DeepWiki",
+    "about": "Answers about public GitHub repositories",
+    "url": "https://mcp.deepwiki.com/mcp"
+  },
+  {
+    "id": "depositphotos",
+    "name": "DepositPhotos",
+    "about": "Stock photos and video",
+    "url": "https://search.mcp.depositphotos.com/mcp"
+  },
+  {
+    "id": "digits",
+    "name": "Digits",
+    "about": "Bookkeeping and financial statements",
+    "url": "https://api.digits.com/mcp"
+  },
+  {
+    "id": "egnyte",
+    "name": "Egnyte",
+    "about": "Files and document search",
+    "url": "https://mcp-server.egnyte.com/mcp"
+  },
+  {
+    "id": "enterpret",
+    "name": "Enterpret",
+    "about": "Customer feedback analysis",
+    "url": "https://wisdom-api.enterpret.com/server/mcp"
+  },
+  {
+    "id": "enzo-reader",
+    "name": "Enzo Reader",
+    "about": "RSS feeds",
+    "url": "https://chatgpt.enzoreader.com/mcp"
+  },
+  {
+    "id": "excalidraw",
+    "name": "Excalidraw",
+    "about": "Hand-drawn diagrams",
+    "url": "https://mcp.excalidraw.com/mcp"
+  },
+  {
+    "id": "factset",
+    "name": "FactSet",
+    "about": "Prices, fundamentals and estimates",
+    "url": "https://mcp.factset.com/content/v1"
+  },
+  {
+    "id": "fathom",
+    "name": "Fathom",
+    "about": "Meeting recordings and summaries",
+    "url": "https://api.fathom.ai/mcp"
+  },
+  {
+    "id": "featurebase",
+    "name": "Featurebase",
+    "about": "Customer feedback, support and help centre",
+    "url": "https://mcp.featurebase.app"
+  },
+  {
+    "id": "fellow",
+    "name": "Fellow",
+    "about": "Meeting notes and transcripts",
+    "url": "https://fellow.app/mcp"
+  },
+  {
+    "id": "fever",
+    "name": "Fever",
+    "about": "Events and things to do",
+    "url": "https://data-search.apigw.feverup.com/mcp"
+  },
+  {
+    "id": "fireflies",
+    "name": "Fireflies",
+    "about": "Meeting transcripts and summaries",
+    "url": "https://api.fireflies.ai/mcp"
+  },
+  {
+    "id": "fiscal-ai",
+    "name": "Fiscal.ai",
+    "about": "Company financials and ratios",
+    "url": "https://api.fiscal.ai/mcp/sse"
+  },
+  {
+    "id": "gainsight",
+    "name": "Gainsight Staircase",
+    "about": "Customer health and sentiment",
+    "url": "https://mcp.staircase.ai/mcp"
+  },
+  {
+    "id": "gocardless",
+    "name": "GoCardless",
+    "about": "Direct debit payments and docs",
+    "url": "https://mcp.gocardless.com"
+  },
+  {
+    "id": "grain",
+    "name": "Grain",
+    "about": "Recorded meetings and transcripts",
+    "url": "https://api.grain.com/_/mcp"
+  },
+  {
+    "id": "guru",
+    "name": "Guru",
+    "about": "Company knowledge base",
+    "url": "https://mcp.api.getguru.com/mcp"
+  },
+  {
+    "id": "gusto",
+    "name": "Gusto",
+    "about": "Payroll and people",
+    "url": "https://mcp.api.gusto.com/anthropic"
+  },
+  {
+    "id": "habitify",
+    "name": "Habitify",
+    "about": "Habits",
+    "url": "https://mcp.habitify.me/mcp"
+  },
+  {
+    "id": "happenstance",
+    "name": "Happenstance",
+    "about": "Searches your professional network",
+    "url": "https://happenstance.ai/mcp"
+  },
+  {
+    "id": "harmonic",
+    "name": "Harmonic",
+    "about": "Startups, companies and founders",
+    "url": "https://mcp.api.harmonic.ai"
+  },
+  {
+    "id": "hex",
+    "name": "Hex",
+    "about": "Data notebooks and answers from your data",
+    "url": "https://app.hex.tech/mcp"
+  },
+  {
+    "id": "heygen",
+    "name": "HeyGen",
+    "about": "Videos with avatars",
+    "url": "https://mcp.heygen.com/mcp"
+  },
+  {
+    "id": "highlevel",
+    "name": "HighLevel",
+    "about": "CRM and marketing for agencies",
+    "url": "https://services.leadconnectorhq.com/mcp/chatgpt"
+  },
+  {
+    "id": "honeycomb",
+    "name": "Honeycomb",
+    "about": "Traces and observability queries",
+    "url": "https://mcp.honeycomb.io/mcp"
+  },
+  {
+    "id": "hugging-face",
+    "name": "Hugging Face",
+    "about": "Models, datasets, papers and Spaces",
+    "url": "https://huggingface.co/mcp?login&gradio=none"
+  },
+  {
+    "id": "incident-io",
+    "name": "incident.io",
+    "about": "Incidents, on-call and follow-ups",
+    "url": "https://mcp.incident.io/mcp"
+  },
+  {
+    "id": "jam",
+    "name": "Jam",
+    "about": "Bug recordings",
+    "url": "https://mcp.jam.dev/mcp"
+  },
+  {
+    "id": "atlassian",
+    "name": "Jira and Confluence",
+    "about": "Jira issues and Confluence pages",
+    "url": "https://mcp.atlassian.com/v1/mcp"
+  },
+  {
+    "id": "jotform",
+    "name": "Jotform",
+    "about": "Forms and submissions",
+    "url": "https://mcp.jotform.com/mcp-app"
+  },
+  {
+    "id": "ketryx",
+    "name": "Ketryx",
+    "about": "Compliance for medical software",
+    "url": "https://app.ketryx.com/api/mcp"
+  },
+  {
+    "id": "kiwi",
+    "name": "Kiwi.com",
+    "about": "Flights",
+    "url": "https://mcp.kiwi.com"
+  },
+  {
+    "id": "klaviyo",
+    "name": "Klaviyo",
+    "about": "Email and SMS marketing",
+    "url": "https://mcp.klaviyo.com/mcp?include-mcp-app=true"
+  },
+  {
+    "id": "krisp",
+    "name": "Krisp",
+    "about": "Meeting transcripts and notes",
+    "url": "https://mcp.krisp.ai/mcp"
+  },
+  {
+    "id": "lambus",
+    "name": "Lambus",
+    "about": "Trip plans, bookings and expenses",
+    "url": "https://mcp.lambus.ai/mcp"
+  },
+  {
+    "id": "lifttrack",
+    "name": "LiftTrack",
+    "about": "Strength workouts for Garmin",
+    "url": "https://mcp.lifttrackapp.com/"
+  },
+  {
+    "id": "lilt",
+    "name": "LILT",
+    "about": "Translation",
+    "url": "https://mcp.lilt.com/mcp"
+  },
+  {
+    "id": "lucid",
+    "name": "Lucid",
+    "about": "Lucidchart diagrams and boards",
+    "url": "https://mcp.lucid.app/mcp"
+  },
+  {
+    "id": "lumin",
+    "name": "Lumin",
+    "about": "PDFs and signatures",
+    "url": "https://mcp.luminpdf.com/mcp"
+  },
+  {
+    "id": "lunarcrush",
+    "name": "LunarCrush",
+    "about": "Social data on stocks and crypto",
+    "url": "https://lunarcrush.ai/mcp"
+  },
+  {
+    "id": "magic-patterns",
+    "name": "Magic Patterns",
+    "about": "Interface designs and prototypes",
+    "url": "https://mcp.magicpatterns.com/mcp"
+  },
+  {
+    "id": "mailerlite",
+    "name": "MailerLite",
+    "about": "Email campaigns and subscribers",
+    "url": "https://mcp.mailerlite.com/mcp"
+  },
+  {
+    "id": "make",
+    "name": "Make",
+    "about": "Runs and edits your Make scenarios",
+    "url": "https://mcp.make.com"
+  },
+  {
+    "id": "mapify",
+    "name": "Mapify",
+    "about": "Mind maps",
+    "url": "https://mapify.so/mcp"
+  },
+  {
+    "id": "mem",
+    "name": "Mem",
+    "about": "Notes",
+    "url": "https://mcp.mem.ai/mcp"
+  },
+  {
+    "id": "mercury",
+    "name": "Mercury",
+    "about": "Bank balances, transactions and statements",
+    "url": "https://mcp.mercury.com/mcp"
+  },
+  {
+    "id": "metaview",
+    "name": "Metaview",
+    "about": "Interview notes and hiring data",
+    "url": "https://mcp.metaview.ai/mcp"
+  },
+  {
+    "id": "microsoft-learn",
+    "name": "Microsoft Learn",
+    "about": "Microsoft documentation",
+    "url": "https://learn.microsoft.com/api/mcp"
+  },
+  {
+    "id": "midpage",
+    "name": "Midpage",
+    "about": "US case law",
+    "url": "https://app.midpage.ai/mcp"
+  },
+  {
+    "id": "miro",
+    "name": "Miro",
+    "about": "Whiteboards",
+    "url": "https://mcp.miro.com/"
+  },
+  {
+    "id": "mixmax",
+    "name": "Mixmax",
+    "about": "Email sequences and engagement",
+    "url": "https://mcp.mixmax.com/mcp"
+  },
+  {
+    "id": "mixpanel",
+    "name": "Mixpanel",
+    "about": "Product analytics",
+    "url": "https://mcp.mixpanel.com/mcp"
+  },
+  {
+    "id": "monday",
+    "name": "monday.com",
+    "about": "Boards, items and updates",
+    "url": "https://mcp.monday.com/mcp"
+  },
+  {
+    "id": "morningstar",
+    "name": "Morningstar",
+    "about": "Fund and stock research",
+    "url": "https://mcp.morningstar.com/mcp"
+  },
+  {
+    "id": "motherduck",
+    "name": "MotherDuck",
+    "about": "DuckDB data warehouse",
+    "url": "https://api.motherduck.com/mcp"
+  },
+  {
+    "id": "motion",
+    "name": "Motion",
+    "about": "Ad creative performance",
+    "url": "https://projects.motionapp.com/mcp"
+  },
+  {
+    "id": "motra",
+    "name": "Motra",
+    "about": "Your workouts and training history",
+    "url": "https://mcp.motra.com/mcp"
+  },
+  {
+    "id": "movie-pick",
+    "name": "Movie Pick",
+    "about": "Films to watch",
+    "url": "https://moviepick.app/mcp"
+  },
+  {
+    "id": "mt-newswires",
+    "name": "MT Newswires",
+    "about": "Real-time financial news",
+    "url": "https://vast-mcp.blueskyapi.com/mcp"
+  },
+  {
+    "id": "neon",
+    "name": "Neon",
+    "about": "Serverless Postgres projects and branches",
+    "url": "https://mcp.neon.tech/mcp"
+  },
+  {
+    "id": "netlify",
+    "name": "Netlify",
+    "about": "Sites, builds and deploys",
+    "url": "https://netlify-mcp.netlify.app/mcp"
+  },
+  {
+    "id": "otter",
+    "name": "Otter",
+    "about": "Meeting transcripts",
+    "url": "https://mcp.otter.ai/mcp"
+  },
+  {
+    "id": "outreach",
+    "name": "Outreach",
+    "about": "Sales sequences and accounts",
+    "url": "https://api.outreach.io/mcp/"
+  },
+  {
+    "id": "pane",
+    "name": "Pane",
+    "about": "Your bank accounts, cards and investments",
+    "url": "https://mcp.pane.money"
+  },
+  {
+    "id": "paypal",
+    "name": "PayPal",
+    "about": "Invoices, payments and disputes",
+    "url": "https://mcp.paypal.com/mcp"
+  },
+  {
+    "id": "peec-ai",
+    "name": "Peec AI",
+    "about": "Your brand's visibility in AI search",
+    "url": "https://api.peec.ai/mcp"
+  },
+  {
+    "id": "pendo",
+    "name": "Pendo",
+    "about": "Product usage and visitor data",
+    "url": "https://app.pendo.io/mcp/v0/shttp"
+  },
+  {
+    "id": "plaid",
+    "name": "Plaid",
+    "about": "Plaid Link insights and usage",
+    "url": "https://api.dashboard.plaid.com/mcp/sse"
+  },
+  {
+    "id": "planetscale",
+    "name": "PlanetScale",
+    "about": "MySQL and Postgres databases, schemas and insights",
+    "url": "https://mcp.pscale.dev/mcp/planetscale"
+  },
+  {
+    "id": "policynote",
+    "name": "PolicyNote",
+    "about": "Legislation and regulation",
+    "url": "https://data.policynote.com/v0/mcp"
+  },
+  {
+    "id": "posthog",
+    "name": "PostHog",
+    "about": "Product analytics, feature flags and experiments",
+    "url": "https://mcp.posthog.com/mcp"
+  },
+  {
+    "id": "postman",
+    "name": "Postman",
+    "about": "API collections, environments and workspaces",
+    "url": "https://mcp.postman.com/minimal"
+  },
+  {
+    "id": "process-street",
+    "name": "Process Street",
+    "about": "Workflows, runs and tasks",
+    "url": "https://mcp.process.st"
+  },
+  {
+    "id": "profit-co",
+    "name": "Profit.co",
+    "about": "Goals and key results",
+    "url": "https://integrations.profit.co/mcp"
+  },
+  {
+    "id": "pylon",
+    "name": "Pylon",
+    "about": "Customer support tickets and accounts",
+    "url": "https://mcp.usepylon.com/"
+  },
+  {
+    "id": "quicknode",
+    "name": "Quicknode",
+    "about": "Blockchain endpoints and usage",
+    "url": "https://mcp.quicknode.com/mcp"
+  },
+  {
+    "id": "quo",
+    "name": "Quo",
+    "about": "Business phone: calls, texts and contacts",
+    "url": "https://mcp.quo.com/mcp"
+  },
+  {
+    "id": "ramp",
+    "name": "Ramp",
+    "about": "Card spend, transactions and reimbursements",
+    "url": "https://ramp-mcp-remote.ramp.com/mcp"
+  },
+  {
+    "id": "read-ai",
+    "name": "Read AI",
+    "about": "Meeting reports and transcripts",
+    "url": "https://api.read.ai/mcp"
+  },
+  {
+    "id": "readwise",
+    "name": "Readwise",
+    "about": "Highlights and saved reading",
+    "url": "https://mcp2.readwise.io/mcp"
+  },
+  {
+    "id": "rillet",
+    "name": "Rillet",
+    "about": "General ledger and accounting",
+    "url": "https://api.rillet.com/mcp"
+  },
+  {
+    "id": "sp-global",
+    "name": "S&P Global",
+    "about": "Company financials and estimates",
+    "url": "https://kfinance.kensho.com/integrations/mcp"
+  },
+  {
+    "id": "sanity",
+    "name": "Sanity",
+    "about": "Structured content",
+    "url": "https://mcp.sanity.io"
+  },
+  {
+    "id": "scholar-gateway",
+    "name": "Scholar Gateway",
+    "about": "Peer-reviewed papers with citations",
+    "url": "https://connector.scholargateway.ai/mcp"
+  },
+  {
+    "id": "scite",
+    "name": "Scite",
+    "about": "Research papers and how they are cited",
+    "url": "https://api.scite.ai/mcp"
+  },
+  {
+    "id": "sentry",
+    "name": "Sentry",
+    "about": "Errors, issues and traces",
+    "url": "https://mcp.sentry.dev/mcp"
+  },
+  {
+    "id": "serpstat",
+    "name": "Serpstat",
+    "about": "Search rankings and keywords",
+    "url": "https://mcp.serpstat.com/mcp"
+  },
+  {
+    "id": "similarweb",
+    "name": "Similarweb",
+    "about": "Website traffic and market data",
+    "url": "https://mcp.similarweb.com"
+  },
+  {
+    "id": "splice",
+    "name": "Splice",
+    "about": "Music samples and sounds",
+    "url": "https://mcp.splice.com/mcp"
+  },
+  {
+    "id": "statsig",
+    "name": "Statsig",
+    "about": "Feature gates and experiments",
+    "url": "https://api.statsig.com/v1/mcp"
+  },
+  {
+    "id": "streak",
+    "name": "Streak",
+    "about": "CRM inside Gmail",
+    "url": "https://api.streak.com/mcp"
+  },
+  {
+    "id": "stripe",
+    "name": "Stripe",
+    "about": "Payments: customers, invoices, subscriptions and docs",
+    "url": "https://mcp.stripe.com"
+  },
+  {
+    "id": "stytch",
+    "name": "Stytch",
+    "about": "Sign-in projects and settings",
+    "url": "https://mcp.stytch.dev/mcp"
+  },
+  {
+    "id": "supabase",
+    "name": "Supabase",
+    "about": "Postgres databases, auth and edge functions",
+    "url": "https://mcp.supabase.com/mcp"
+  },
+  {
+    "id": "supermetrics",
+    "name": "Supermetrics",
+    "about": "Marketing and advertising data",
+    "url": "https://mcp.supermetrics.com/mcp"
+  },
+  {
+    "id": "sybill",
+    "name": "Sybill",
+    "about": "Sales calls, deals and follow-ups",
+    "url": "https://mcp.sybill.ai/mcp"
+  },
+  {
+    "id": "synapse",
+    "name": "Synapse",
+    "about": "Research datasets in the life sciences",
+    "url": "https://mcp.synapse.org/mcp"
+  },
+  {
+    "id": "tavily",
+    "name": "Tavily",
+    "about": "Web search and page extraction",
+    "url": "https://mcp.tavily.com/mcp"
+  },
+  {
+    "id": "thoughtspot",
+    "name": "ThoughtSpot",
+    "about": "Answers from business data",
+    "url": "https://agent.thoughtspot.app/mcp"
+  },
+  {
+    "id": "ticket-tailor",
+    "name": "Ticket Tailor",
+    "about": "Event tickets and orders",
+    "url": "https://mcp.tickettailor.ai/mcp"
+  },
+  {
+    "id": "todoist",
+    "name": "Todoist",
+    "about": "Tasks and projects",
+    "url": "https://ai.todoist.net/mcp"
+  },
+  {
+    "id": "triggercmd",
+    "name": "TRIGGERcmd",
+    "about": "Runs commands on your own computers",
+    "url": "https://www.triggercmd.com/mcp"
+  },
+  {
+    "id": "tripadvisor",
+    "name": "Tripadvisor",
+    "about": "Hotels, restaurants and reviews",
+    "url": "https://production.ai-mcp-extensibility-prd.tamg.cloud/ogMvjY4De1G7CiHanMOAgddl/mcp"
+  },
+  {
+    "id": "trivago",
+    "name": "Trivago",
+    "about": "Hotel prices",
+    "url": "https://mcp.trivago.com/mcp"
+  },
+  {
+    "id": "turkish-airlines",
+    "name": "Turkish Airlines",
+    "about": "Flights and flight status",
+    "url": "https://mcp-app.turkishtechlab.com/mcp"
+  },
+  {
+    "id": "udemy-business",
+    "name": "Udemy Business",
+    "about": "Courses and learning",
+    "url": "https://api.udemy.com/mcp"
+  },
+  {
+    "id": "unthread",
+    "name": "Unthread",
+    "about": "Support conversations and SLAs",
+    "url": "https://app.unthread.io/api/mcp"
+  },
+  {
+    "id": "vantage",
+    "name": "Vantage",
+    "about": "Cloud costs",
+    "url": "https://mcp.vantage.sh/mcp"
+  },
+  {
+    "id": "veed",
+    "name": "VEED",
+    "about": "Talking-head videos",
+    "url": "https://www.veed.io/api/v1/mcp"
+  },
+  {
+    "id": "webflow",
+    "name": "Webflow",
+    "about": "Site pages, CMS and design",
+    "url": "https://mcp.webflow.com/mcp"
+  },
+  {
+    "id": "whimsical",
+    "name": "Whimsical",
+    "about": "Flowcharts, wireframes and docs",
+    "url": "https://mcp.whimsical.com/mcp"
+  },
+  {
+    "id": "windsor-ai",
+    "name": "Windsor.ai",
+    "about": "Marketing and sales data",
+    "url": "https://mcp.windsor.ai"
+  },
+  {
+    "id": "wix",
+    "name": "Wix",
+    "about": "Sites, stores and bookings",
+    "url": "https://mcp.wix.com/mcp"
+  },
+  {
+    "id": "wordpress",
+    "name": "WordPress.com",
+    "about": "Posts, pages and site statistics",
+    "url": "https://public-api.wordpress.com/wpcom/v2/mcp/v1"
+  },
+  {
+    "id": "zapier",
+    "name": "Zapier",
+    "about": "Actions in the thousands of apps on Zapier",
+    "url": "https://mcp.zapier.com/api/v1/connect"
+  },
+  {
+    "id": "zomato",
+    "name": "Zomato",
+    "about": "Restaurants and food orders",
+    "url": "https://mcp-server.zomato.com/mcp"
+  }
+]

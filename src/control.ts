@@ -16,6 +16,9 @@ import { approvalToDecide, onlyCall, viewOf, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
+import { APPS } from "./connector-directory";
+import { readOwnApp } from "./connector-policy";
+import type { ConnectResult, OwnApp } from "./connector-policy";
 import type { CatalogTool, Connector } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
@@ -224,7 +227,7 @@ export class Control extends DurableObject<Env> {
     this.connectors = new Connectors(
       ctx.storage,
       () => this.#origin(),
-      (id) => this.secret(this.#owner(), `connector:${id}`),
+      (connector) => this.#ownApp(connector),
       () => this.connectorList(),
     );
     const since = ctx.storage.kv.get<number>("usageSince") ?? Date.now();
@@ -254,8 +257,12 @@ export class Control extends DurableObject<Env> {
       exports.Agent.getByName(agentId).hear("Cloudflare", id, text),
     );
     this.connectors.mcp.configureOAuthCallback({
-      customHandler: (result) =>
-        new Response(
+      customHandler: (result) => {
+        const settings = this.ctx.storage.kv.get<string>(`connectorReturn:${result.serverId}`);
+        if (result.authSuccess && settings !== undefined) {
+          return new Response(null, { status: 303, headers: { location: settings } });
+        }
+        return new Response(
           connectedPage(
             result.authSuccess
               ? `${result.serverId} is connected.`
@@ -266,7 +273,8 @@ export class Control extends DurableObject<Env> {
             status: result.authSuccess ? 200 : 400,
             headers: { "content-type": "text/html; charset=utf-8" },
           },
-        ),
+        );
+      },
     });
     this.#jobWatches = new JobWatches({
       storage: ctx.storage,
@@ -853,8 +861,14 @@ export class Control extends DurableObject<Env> {
     return origin;
   }
 
-  async connectConnector(origin: string, id: string, key?: string) {
-    this.ctx.storage.kv.put("origin", origin);
+  /** `returnsTo` is where the sign-in ends once it worked, instead of on a page that says so. */
+  async connectConnector(
+    origin: string,
+    id: string,
+    { key, app, returnsTo }: { key?: string; app?: OwnApp | "other"; returnsTo?: string } = {},
+  ): Promise<ConnectResult> {
+    const { kv } = this.ctx.storage;
+    kv.put("origin", origin);
     await this.lifecycle.start();
     const owner = this.#owner();
     const connector = this.connector(id);
@@ -862,35 +876,51 @@ export class Control extends DurableObject<Env> {
       const known = this.connectorList().map((one) => one.id);
       throw new Error(`Unknown connector ${id}; known: ${known.join(", ")}`);
     }
-    let resolvedKey = key;
-    if (
-      connector.auth === "client" &&
-      !resolvedKey &&
-      this.secret(owner, `connector:${id}`) === undefined &&
-      owner !== this.env.OWNER
-    ) {
-      resolvedKey = await exports.Control.getByName("control").secret(
-        this.env.OWNER,
-        `connector:${id}`,
-      );
+    if (returnsTo === undefined) {
+      kv.delete(`connectorReturn:${id}`);
+    } else {
+      kv.put(`connectorReturn:${id}`, returnsTo);
     }
-    if (
-      connector.auth !== "oauth" &&
-      !resolvedKey &&
-      this.secret(owner, `connector:${id}`) === undefined
-    ) {
-      throw new Error(
-        `${id} needs ${connector.auth === "bearer" ? "an API key" : "its OAuth client secret"} (--key-cmd)`,
-      );
+    if (connector.client !== undefined) {
+      const given = app === "other" ? this.#otherApp(connector) : app;
+      if (given !== undefined) {
+        this.#write(owner, appKey(connector), { type: "api_key", key: JSON.stringify(given) });
+      }
+      if (this.#ownApp(connector) === undefined) {
+        const { name, setup, guide } = APPS[connector.client.app];
+        const hasOther = this.#otherApp(connector) !== undefined;
+        const redirectUri = this.connectors.callbackUrl();
+        return { state: "not connected", needsApp: { name, setup, guide, redirectUri, hasOther } };
+      }
+      return this.connectors.connect(connector);
     }
-    if ((connector.auth === "client" || connector.auth === "bearer") && resolvedKey) {
-      this.#write(owner, `connector:${id}`, { type: "api_key", key: resolvedKey });
+    if (connector.auth !== "bearer") {
+      return this.connectors.connect(connector);
     }
-    const bearer =
-      connector.auth === "bearer"
-        ? (resolvedKey ?? this.secret(owner, `connector:${id}`))
-        : undefined;
+    const bearer = key ?? this.secret(owner, `connector:${id}`);
+    if (bearer === undefined) {
+      throw new Error(`${id} needs an API key (--key-cmd)`);
+    }
+    this.#write(owner, `connector:${id}`, { type: "api_key", key: bearer });
     return this.connectors.connect(connector, bearer);
+  }
+
+  /** The owner's app that a connection's sign-in goes through. One account's connections share it. */
+  #ownApp(connector: Connector): OwnApp | undefined {
+    return parseOwnApp(this.secret(this.#owner(), appKey(connector)));
+  }
+
+  /** One they gave for another account at the same provider. */
+  #otherApp(connector: Connector): OwnApp | undefined {
+    const other = this.ctx.storage.sql
+      .exec<{ provider: string }>(
+        "SELECT provider FROM credentials WHERE owner = ? AND provider LIKE ? AND provider <> ? ORDER BY updated_at DESC LIMIT 1",
+        this.#owner(),
+        `connector:app:${connector.client?.app}%`,
+        appKey(connector),
+      )
+      .toArray()[0]?.provider;
+    return other === undefined ? undefined : parseOwnApp(this.secret(this.#owner(), other));
   }
 
   /** Ends a connector's sign-in. One the owner added goes altogether. */
@@ -2956,6 +2986,12 @@ function toFileRecord(row: FileSqlRow): FileRecord {
   }
   return record;
 }
+
+const appKey = ({ client, account }: Connector): string =>
+  `connector:app:${client?.app}${account === undefined ? "" : `:${account.toLowerCase()}`}`;
+
+const parseOwnApp = (stored: string | undefined): OwnApp | undefined =>
+  stored === undefined ? undefined : readOwnApp(JSON.parse(stored));
 
 const escapeHtml = (text: string): string =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

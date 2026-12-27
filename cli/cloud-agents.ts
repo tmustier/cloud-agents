@@ -109,6 +109,9 @@ const USAGE = `cloud-agents <command>
   instructions                  Show what new agents are told besides their task
   instructions push <file>      Store your own part, such as an AGENTS.md (an empty file removes it)
   connectors                    List connectors, their state and tool counts
+  connectors directory [words]  Services that connect with a sign-in
+  connectors add <service> [--account name]
+                                Add one of them, or another account there
   connectors add <id> <https://server/mcp> [--auth oauth|bearer] [--access read|write|open] [--description "…"]
                                 Add an MCP server of your own. By default it signs in with OAuth, and agents
                                 read it freely and ask before they change anything (write)
@@ -116,9 +119,10 @@ const USAGE = `cloud-agents <command>
   approve <key>                 Let a waiting call run (key prefix is enough)
   refuse <key> [reason...]      Refuse it; the agent sees the reason
   connector-tools               Tools agents are offered (after the read-only filter)
-  connect <id> [--key-cmd "<command>"]
+  connect <id> [--key-cmd "<command>"] [--app-id <id> --app-secret-cmd "<command>"]
                                 Connect a connector. OAuth ones print a sign-in link;
-                                bearer ones read their key from --key-cmd (e.g. a Keychain lookup)
+                                bearer ones read their key from --key-cmd (e.g. a Keychain lookup);
+                                Google's go through an app of yours, whose id and secret it takes once
   accounts <id> [add]           The accounts a connector reaches, such as each Gmail account in superhuman;
                                 add prints the link to sign in to one more
   disconnect <id>               Remove a connector's sign-in tokens and stored key, and one you added altogether
@@ -420,6 +424,28 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "connectors": {
+      if (rest[0] === "directory") {
+        const { services, closed } = await apiObject("GET", "/connectors/directory");
+        const words = rest.slice(1).join(" ").toLowerCase();
+        for (const one of [services, closed].flat()) {
+          const line = isJsonObject(one)
+            ? `${String(one["id"] ?? "-")}\t${String(one["name"])}\t${String(one["about"] ?? one["why"])}`
+            : "";
+          if (line.toLowerCase().includes(words)) {
+            console.log(line);
+          }
+        }
+        return;
+      }
+      if (rest[0] === "add" && !(rest[2] ?? "").startsWith("https:")) {
+        const service = need(rest[1]);
+        const account = option(rest, "--account");
+        const slug = account?.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
+        const id = slug === undefined ? service : `${service}-${slug}`;
+        await apiObject("PUT", `/connectors/${id}`, { service, ...optional("account", account) });
+        console.log(`Added ${id}. Connect it: cloud-agents connect ${id}`);
+        return;
+      }
       if (rest[0] === "add") {
         const added = await apiObject("PUT", `/connectors/${need(rest[1])}`, {
           url: need(rest[2]),
@@ -489,12 +515,20 @@ async function main(argv: Array<string>): Promise<void> {
     case "connect": {
       const keyCommand = option(rest, "--key-cmd");
       const id = need(rest[0]);
-      let key: string | undefined;
-      if (keyCommand) {
-        const { execSync } = await import("node:child_process");
-        key = execSync(keyCommand, { encoding: "utf8" }).trim();
+      const appId = option(rest, "--app-id");
+      const result = await apiObject("POST", `/connectors/${id}`, {
+        ...(keyCommand && { key: await printed(keyCommand) }),
+        ...(appId && {
+          app: { id: appId, secret: await printed(need(option(rest, "--app-secret-cmd"))) },
+        }),
+      });
+      if (isJsonObject(result["needsApp"])) {
+        const { name, setup, redirectUri } = result["needsApp"];
+        console.log(
+          `${String(name)} needs an app of yours. Make it at ${String(setup)}\nwith the redirect URI ${String(redirectUri)}, then run this again with --app-id and --app-secret-cmd.`,
+        );
+        return;
       }
-      const result = await apiObject("POST", `/connectors/${id}`, key ? { key } : {});
       const errorSuffix = typeof result["error"] === "string" ? ` (${result["error"]})` : "";
       console.log(`${id}: ${String(result["state"])}${errorSuffix}`);
       if (typeof result["authUrl"] === "string") {
@@ -1342,6 +1376,11 @@ function need(value: string | undefined): string {
     throw new Error("missing argument");
   }
   return value;
+}
+
+async function printed(shellCommand: string): Promise<string> {
+  const { execSync } = await import("node:child_process");
+  return execSync(shellCommand, { encoding: "utf8" }).trim();
 }
 
 try {

@@ -2913,6 +2913,101 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   -webkit-user-select: all;
 }
 
+.service {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.service .what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.service .what .quiet,
+.service > .quiet {
+  font-size: 14px;
+}
+
+.service > .plain,
+.service > button {
+  flex: none;
+}
+
+.directory .service > button {
+  background: var(--semantic-color-background-canvas);
+}
+
+.item > .service + .does {
+  margin-inline-start: 34px;
+}
+
+.logo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: 8px;
+  background: var(--fill);
+  object-fit: contain;
+  font-weight: 600;
+}
+
+img.logo {
+  background: #fff;
+  padding: 3px;
+}
+
+.directory ul {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  inline-size: 100%;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.directory li > .quiet {
+  margin-inline-start: 42px;
+}
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding-inline-start: 20px;
+  font-size: 15px;
+}
+
+.steps li > * {
+  display: block;
+  margin-block-start: 6px;
+}
+
+.steps li > a {
+  display: flex;
+  inline-size: fit-content;
+}
+
+.steps code {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.steps .plain {
+  margin: 0 0 -8px -10px;
+  color: inherit;
+  font-weight: 600;
+}
+
 .part > .add {
   align-self: flex-start;
   margin-inline-start: -10px;

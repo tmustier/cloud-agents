@@ -1,4 +1,7 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
+import { directory } from "../src/connector-directory.ts";
 import {
   accountLinkIn,
   accountsIn,
@@ -9,9 +12,10 @@ import {
   isRead,
   normalizeCallResult,
   parseAddedConnector,
+  readOwnApp,
+  withAccess,
 } from "../src/connector-policy.ts";
 import { isJsonObject, parseCredential } from "../src/parse.ts";
-import { answerSignInLink, signInLink } from "../src/sign-in-page.ts";
 
 describe("connector gating", () => {
   it("allows only read tools on read-only connectors", () => {
@@ -195,24 +199,72 @@ describe("several accounts over one connection", () => {
   });
 });
 
-describe("the page that opens a sign-in in the browser", () => {
-  const url = 'https://sign-in.example/a?b="</script><b>&c=d';
-
-  it("goes there from a sandboxed frame, whose loads iOS gives to no app", async () => {
-    const link = new URL(await signInLink("https://agents.example", url, "secret"));
-    const answer = await answerSignInLink(link, "secret");
-    expect(answer.status).toBe(200);
-    const page = await answer.text();
-    expect(page).toContain('sandbox="allow-scripts allow-top-navigation"');
-    expect(page).toContain("top.location.replace(");
-    expect(page).not.toContain("</script><b>");
+describe("a service of the directory", () => {
+  it("is one there is, under a name of its own", () => {
+    const { services, closed } = directory();
+    const names = services.map(({ name }) => name);
+    expect(new Set(services.map(({ id }) => id)).size).toBe(services.length);
+    expect(new Set([...names, ...closed.map(({ name }) => name)]).size).toBe(
+      names.length + closed.length,
+    );
+    for (const { id } of services) {
+      const added = connectorById(id) ?? parseAddedConnector(id, { service: id });
+      expect(new URL(added.url).protocol).toBe("https:");
+      expect(existsSync(join(import.meta.dirname, `../web/public/connector-icons/${id}.png`))).toBe(
+        true,
+      );
+    }
+    for (const { id } of CONNECTORS) {
+      expect(services.map((one) => one.id)).toContain(id);
+    }
   });
 
-  it("opens only what we signed", async () => {
-    const link = new URL(await signInLink("https://agents.example", url, "secret"));
-    expect((await answerSignInLink(link, "another")).status).toBe(400);
-    expect((await answerSignInLink(link, "")).status).toBe(400);
-    link.searchParams.set("to", "https://elsewhere.example/");
-    expect((await answerSignInLink(link, "secret")).status).toBe(400);
+  it("asks before it changes anything, but lets Gmail write drafts", () => {
+    const attio = parseAddedConnector("attio", { service: "attio" });
+    expect(attio).toMatchObject({ auth: "oauth", access: "write", service: "attio" });
+    expect(gate(attio, { name: "create_note" })).toBe("approve");
+    const gmail = parseAddedConnector("gmail", { service: "gmail" });
+    expect(gmail.auth).toBe("client");
+    expect(gate(gmail, { name: "create_draft" })).toBe("run");
+    expect(gate(gmail, { name: "send_message" })).toBe("approve");
+  });
+
+  it("can be had once for each account, which agents are told", () => {
+    const work = parseAddedConnector("gmail-work", { service: "gmail", account: " Work " });
+    expect(work).toMatchObject({ id: "gmail-work", account: "Work" });
+    expect(addedConnectorsText([work])).toContain("Their account “Work”");
+    const second = parseAddedConnector("linear-home", { service: "linear", account: "home" });
+    expect(second).toMatchObject({ url: connectorById("linear")?.url, access: "open" });
+    for (const body of [
+      { service: "nowhere" },
+      { service: "gmail", account: "a\nb" },
+      { service: "gmail", access: "all" },
+    ]) {
+      expect(() => parseAddedConnector("other", body)).toThrow();
+    }
+  });
+
+  it("keeps all but its access when that is changed", () => {
+    const gmail = parseAddedConnector("gmail", { service: "gmail" });
+    expect(withAccess(gmail, "read")).toEqual({ ...gmail, access: "read" });
+    expect(() => withAccess(gmail, "all")).toThrow();
+    expect(() => withAccess(parseLinear(), "read")).toThrow("fixed");
+  });
+});
+
+function parseLinear() {
+  const linear = connectorById("linear");
+  if (linear === undefined) {
+    throw new Error("no Linear");
+  }
+  return linear;
+}
+
+describe("an app of the owner's at a provider", () => {
+  it("is an id and a secret, without the blanks of a paste", () => {
+    expect(readOwnApp({ id: " a\n", secret: "b " })).toEqual({ id: "a", secret: "b" });
+    for (const value of [undefined, "a", {}, { id: "a" }, { id: "a", secret: " " }]) {
+      expect(readOwnApp(value)).toBeUndefined();
+    }
   });
 });

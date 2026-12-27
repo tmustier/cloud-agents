@@ -1,4 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { SERVICES } from "./connector-directory";
+import type { APPS } from "./connector-directory";
 import { isJsonObject, parseJsonObject } from "./parse";
 
 /**
@@ -16,16 +18,45 @@ export type Connector = {
   readonly access: "read" | "write" | "open";
   readonly free?: ReadonlyArray<string>;
   readonly blocked?: ReadonlyArray<string>;
-  readonly client?: { readonly id: string; readonly scope: string };
+  /** The owner's own app that sign-ins go through, for `client`, and what they ask for. */
+  readonly client?: { readonly app: keyof typeof APPS; readonly scope: string };
   /** The server's own tools for signing in to more accounts over one connection. Only its owner runs `add`. */
   readonly accountTools?: { readonly list: string; readonly add: string };
+  /** The service in the directory that it is a connection to, and which of the owner's accounts there. */
+  readonly service?: string;
+  readonly account?: string;
 };
 
-/** `signInUrl` opens `authUrl` in the browser even where an app claims it. */
+/** The owner's own app at a provider, which `client` sign-ins go through. */
+export type OwnApp = { id: string; secret: string };
+
+/** Reads one from outside, with the blanks a paste brings taken off; undefined for anything else. */
+export function readOwnApp(value: unknown): OwnApp | undefined {
+  if (
+    !isJsonObject(value) ||
+    typeof value["id"] !== "string" ||
+    typeof value["secret"] !== "string"
+  ) {
+    return undefined;
+  }
+  const [id, secret] = [value["id"].trim(), value["secret"].trim()];
+  return id === "" || secret === "" ? undefined : { id, secret };
+}
+
+/** What the owner has to do at a provider before they can sign in there. */
+export type NeededApp = {
+  name: string;
+  setup: string;
+  guide: string;
+  redirectUri: string;
+  /** Whether they gave one for another account, which this one can go through too. */
+  hasOther: boolean;
+};
+
 export type ConnectResult = {
   state: string;
   authUrl?: string;
-  signInUrl?: string;
+  needsApp?: NeededApp;
   error?: string;
 };
 
@@ -40,6 +71,8 @@ export type ConnectorStatusRow = {
   access: Connector["access"];
   /** Its address, for a server the owner added. */
   added?: string;
+  service?: string;
+  account?: string;
   state: string;
   tools: number;
   offered: number;
@@ -47,7 +80,6 @@ export type ConnectorStatusRow = {
   /** Whether more accounts can be added to the connection. */
   takesAccounts?: boolean;
   authUrl?: string;
-  signInUrl?: string;
 };
 
 // agent-default (not a user rule): 2026-12-09 — connectors, access levels and the free/blocked lists below.
@@ -116,17 +148,53 @@ export function connectorById(id: string): Connector | undefined {
 
 const ADDED_ID = /^[a-z][a-z0-9-]{1,30}$/;
 /** What follows `/connectors/` in the API besides a connector's name. */
-const API_WORDS: ReadonlySet<string> = new Set(["tools", "callback", "sign-in"]);
+const API_WORDS: ReadonlySet<string> = new Set(["tools", "callback", "directory"]);
 const AUTHS: ReadonlyArray<Connector["auth"]> = ["oauth", "bearer"];
 const ACCESSES: ReadonlyArray<Connector["access"]> = ["read", "write", "open"];
 // agent-default (not a user rule): 2026-12-26 — a server its owner added asks before it changes anything, unless they say otherwise.
 const ADDED_ACCESS: Connector["access"] = "write";
 // agent-default (not a user rule): 2026-12-26 — agents read a connector's description when they look for tools.
 const MOST_DESCRIPTION = 200;
+// agent-default (not a user rule): 2026-12-27
+const ACCOUNT = /^[\p{L}\p{N}][\p{L}\p{N} @._-]{0,39}$/u;
+
+/** A connection to a service of the directory, or a second one to a built-in server, for one account there. */
+function ofService(id: string, service: string, body: JsonObject): Connector {
+  const builtIn = connectorById(service);
+  const found = SERVICES.find((one) => one.id === service);
+  const account = typeof body["account"] === "string" ? body["account"].trim() : "";
+  const access = ACCESSES.find(
+    (one) => one === (body["access"] ?? builtIn?.access ?? ADDED_ACCESS),
+  );
+  if (account !== "" && !ACCOUNT.test(account)) {
+    throw new Error("name the account with up to 40 letters, digits, spaces and @ . _ -");
+  }
+  if (access === undefined) {
+    throw new Error("access is read, write or open");
+  }
+  const which = { id, access, service, ...(account !== "" && { account }) };
+  const describe = (text: string) =>
+    account === "" ? text : `${text}. Their account “${account}”`;
+  if (builtIn !== undefined) {
+    return { ...builtIn, ...which, description: describe(builtIn.description) };
+  }
+  if (found === undefined) {
+    throw new Error(`no service ${service} in the directory`);
+  }
+  return {
+    ...which,
+    url: found.url,
+    description: describe(`${found.name}: ${found.about}`),
+    auth: found.client === undefined ? "oauth" : "client",
+    ...(found.client !== undefined && { client: found.client }),
+    ...(found.free !== undefined && { free: found.free }),
+  };
+}
 
 /**
- * Reads an MCP server an owner adds beside the ones above (`PUT /connectors/:id`): where it is, how to sign in to it
- * and what agents may do there. Throws an Error saying what is wrong.
+ * Reads an MCP server an owner adds beside the ones above (`PUT /connectors/:id`): a `service` of the directory and
+ * which `account` there, or where it is and how to sign in to it; and what agents may do there. Throws an Error saying
+ * what is wrong.
  */
 export function parseAddedConnector(id: string, body: unknown): Connector {
   if (!ADDED_ID.test(id)) {
@@ -134,6 +202,9 @@ export function parseAddedConnector(id: string, body: unknown): Connector {
   }
   if (connectorById(id) !== undefined || API_WORDS.has(id)) {
     throw new Error(`${id} is built in; pick another name`);
+  }
+  if (isJsonObject(body) && typeof body["service"] === "string") {
+    return ofService(id, body["service"], body);
   }
   if (!isJsonObject(body) || typeof body["url"] !== "string") {
     throw new Error("url is required: the address of the MCP server");
@@ -161,6 +232,15 @@ export function parseAddedConnector(id: string, body: unknown): Connector {
     auth,
     access,
   };
+}
+
+/** A connection its owner added, with other access. Its sign-in stays. */
+export function withAccess(connector: Connector, access: unknown): Connector {
+  const found = ACCESSES.find((one) => one === access);
+  if (connectorById(connector.id) !== undefined || found === undefined) {
+    throw new Error("access is read, write or open, and that of a built-in connector is fixed");
+  }
+  return { ...connector, access: found };
 }
 
 const AGENT_MAY: Readonly<Record<Connector["access"], string>> = {

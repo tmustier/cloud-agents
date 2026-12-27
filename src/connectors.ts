@@ -16,8 +16,9 @@ import type {
   Connector,
   ConnectorStatusRow,
   McpTool,
+  OwnApp,
 } from "./connector-policy";
-import { isJsonObject, parseJsonObject } from "./parse";
+import { formatError, isJsonObject, parseJsonObject } from "./parse";
 
 export {
   CONNECTORS,
@@ -38,6 +39,9 @@ export type {
 } from "./connector-policy";
 
 type StaticClient = { client_id: string; client_secret: string; scope: string };
+
+/** Makes Google give a token that can be renewed, and ask which account, instead of taking the one signed in. */
+const GOOGLE_ASKS = { access_type: "offline", prompt: "consent select_account" };
 
 class ConnectorAuthProvider extends DurableObjectOAuthClientProvider {
   readonly #lookup: (serverId: string) => StaticClient | undefined;
@@ -82,8 +86,13 @@ class ConnectorAuthProvider extends DurableObjectOAuthClientProvider {
   override async redirectToAuthorization(url: URL): Promise<void> {
     const client = this.#lookup(this.serverId);
     if (client !== undefined) {
-      // Slack's OAuth endpoint requests every app scope unless `scope` is set explicitly.
+      // Without it, the sign-in asks for every scope the server knows.
       url.searchParams.set("scope", client.scope);
+      if (url.hostname === "accounts.google.com") {
+        for (const [name, value] of Object.entries(GOOGLE_ASKS)) {
+          url.searchParams.set(name, value);
+        }
+      }
     }
     return super.redirectToAuthorization(url);
   }
@@ -133,27 +142,17 @@ export class Connectors {
   constructor(
     storage: DurableObjectStorage,
     origin: () => string,
-    clientSecret: (connector: string) => string | undefined,
+    appOf: (connector: Connector) => OwnApp | undefined,
     all: () => ReadonlyArray<Connector>,
   ) {
     this.#origin = origin;
     this.#all = all;
     const lookup = (serverId: string): StaticClient | undefined => {
-      const connector = connectorById(serverId);
-      if (connector?.client === undefined) {
-        return undefined;
-      }
-      const secret = clientSecret(serverId);
-      if (secret === undefined) {
-        throw new Error(
-          `${serverId} needs its OAuth client secret: cloud-agents connect ${serverId} --key-cmd ...`,
-        );
-      }
-      return {
-        client_id: connector.client.id,
-        client_secret: secret,
-        scope: connector.client.scope,
-      };
+      const connector = all().find(({ id }) => id === serverId);
+      const app = connector?.client === undefined ? undefined : appOf(connector);
+      return connector?.client === undefined || app === undefined
+        ? undefined
+        : { client_id: app.id, client_secret: app.secret, scope: connector.client.scope };
     };
     this.mcp = new MCPClientManager("cloud-agents", "0.1.0", {
       createAuthProvider: (callbackUrl) => new ConnectorAuthProvider(storage, callbackUrl, lookup),
@@ -179,7 +178,11 @@ export class Connectors {
       callbackUrl: this.callbackUrl(),
       transport,
     });
-    const settled = await this.mcp.connectAndDiscover(connector.id);
+    let settled = await this.mcp.connectAndDiscover(connector.id);
+    if (settled.state === "ready" && connector.client !== undefined) {
+      const authUrl = await this.#askToSignIn(connector);
+      settled = { state: "authenticating", authUrl };
+    }
     const result: ConnectResult = { state: settled.state };
     if (settled.state === "authenticating" && settled.authUrl) {
       result.authUrl = settled.authUrl;
@@ -188,6 +191,27 @@ export class Connectors {
       result.error = settled.error;
     }
     return result;
+  }
+
+  /** Google's servers list their tools to anyone and ask for a sign-in at the first call, so this makes one. */
+  async #askToSignIn(connector: Connector): Promise<string> {
+    const tool = toMcpTools(this.mcp.listTools()).find(
+      (one) => one.serverId === connector.id && isRead(connector, one),
+    );
+    let problem = "it has no tool that reads";
+    if (tool !== undefined) {
+      try {
+        await this.mcp.callTool({ serverId: connector.id, name: tool.name, arguments: {} });
+        problem = "it answered without a sign-in";
+      } catch (error) {
+        problem = formatError(error);
+      }
+    }
+    const authUrl = this.mcp.listServers().find(({ id }) => id === connector.id)?.auth_url;
+    if (!authUrl) {
+      throw new Error(`${connector.id} gave no sign-in: ${problem}`);
+    }
+    return authUrl;
   }
 
   async status(): Promise<Array<ConnectorStatusRow>> {
@@ -204,6 +228,8 @@ export class Connectors {
         auth: connector.auth,
         access: connector.access,
         ...(connectorById(connector.id) === undefined && { added: connector.url }),
+        ...(connector.service !== undefined && { service: connector.service }),
+        ...(connector.account !== undefined && { account: connector.account }),
         ...(connector.accountTools !== undefined && { takesAccounts: true }),
         state:
           this.mcp.mcpConnections[connector.id]?.connectionState ??

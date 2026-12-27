@@ -18,9 +18,15 @@ import type { AuthPrincipal } from "./auth";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
-import { accountLinkIn, accountsIn, parseAddedConnector } from "./connector-policy";
+import { directory as serviceDirectory } from "./connector-directory";
+import {
+  accountLinkIn,
+  accountsIn,
+  parseAddedConnector,
+  readOwnApp,
+  withAccess,
+} from "./connector-policy";
 import { ConnectorProxyPool } from "./connectors";
-import { SIGN_IN_PATH, answerSignInLink, signInLink } from "./sign-in-page";
 import { readAskingCall, viewOf } from "./approvals";
 import { readAnswers } from "./asks";
 import { fileAnswer, noSuchPart, partOf } from "./downloads";
@@ -148,9 +154,6 @@ export default {
           : env.OWNER;
       return controlForOwner(owner, env.OWNER).fetch(request);
     }
-    if (url.pathname === SIGN_IN_PATH && request.method === "GET") {
-      return answerSignInLink(url, env.API_TOKEN ?? "");
-    }
     if (url.pathname === "/slack/events" && request.method === "POST") {
       return handleSlackEvents(request, env, ctx);
     }
@@ -246,16 +249,6 @@ async function listFor(
 /** Where a browser gets in without the page's login: a sign-in may end in another one, as from an iPhone's home screen. */
 const publicOrigin = (url: URL, env: Env): string =>
   env.WORKER_ORIGIN === "" ? url.origin : env.WORKER_ORIGIN;
-
-async function withSignInLink<T extends { authUrl?: string }>(
-  of: T,
-  url: URL,
-  env: Env,
-): Promise<T & { signInUrl?: string }> {
-  return of.authUrl === undefined || env.API_TOKEN === undefined || env.API_TOKEN === ""
-    ? of
-    : { ...of, signInUrl: await signInLink(publicOrigin(url, env), of.authUrl, env.API_TOKEN) };
-}
 
 async function signedIn(request: Request, env: Env): Promise<AuthPrincipal | undefined> {
   const settings = accessSettings({
@@ -542,8 +535,10 @@ async function answerApi(
     }
     if (parts[0] === "connectors") {
       if (request.method === "GET" && parts.length === 1) {
-        const rows = await control.connectorStatus();
-        return json(await Promise.all(rows.map((row) => withSignInLink(row, url, env))));
+        return json(await control.connectorStatus());
+      }
+      if (request.method === "GET" && parts[1] === "directory") {
+        return json(serviceDirectory());
       }
       if (request.method === "GET" && parts[1] === "tools") {
         const tools = await control.connectorCatalog();
@@ -561,7 +556,12 @@ async function answerApi(
       if (request.method === "PUT" && parts.length === 2 && connectorId !== undefined) {
         let added;
         try {
-          added = parseAddedConnector(connectorId, await request.json());
+          const body = await request.json();
+          const known = await control.connector(connectorId);
+          added =
+            known !== undefined && isJsonObject(body) && Object.keys(body).join() === "access"
+              ? withAccess(known, body["access"])
+              : parseAddedConnector(connectorId, body);
         } catch (error) {
           return json({ error: formatError(error) }, 400);
         }
@@ -571,7 +571,18 @@ async function answerApi(
       if (request.method === "POST" && parts.length === 2 && connectorId !== undefined) {
         const body = await readOptionalJsonObject(request);
         const key = typeof body["key"] === "string" ? body["key"] : undefined;
-        const result = await control.connectConnector(publicOrigin(url, env), connectorId, key);
+        const app = body["app"] === "other" ? "other" : readOwnApp(body["app"]);
+        if (body["app"] !== undefined && app === undefined) {
+          return json({ error: "app is its id and secret, or other" }, 400);
+        }
+        const settings = env.DOMAIN === "" ? url.origin : `https://${env.DOMAIN}`;
+        const result = await control.connectConnector(publicOrigin(url, env), connectorId, {
+          key,
+          app,
+          ...(body["returns"] === true && {
+            returnsTo: `${settings}/settings?connected=${connectorId}`,
+          }),
+        });
         if (result.authUrl !== undefined) {
           try {
             const state = new URL(result.authUrl).searchParams.get("state");
@@ -582,7 +593,7 @@ async function answerApi(
             // Ignore malformed authUrl; Control validates state on callback regardless.
           }
         }
-        return json(await withSignInLink(result, url, env));
+        return json(result);
       }
       if (connectorId !== undefined && parts.length === 3 && parts[2] === "accounts") {
         const accountTools = (await control.connector(connectorId))?.accountTools;
@@ -597,8 +608,9 @@ async function answerApi(
           return json(accountsIn(await pool.call(connectorId, accountTools.list, {})));
         }
         if (request.method === "POST") {
-          const authUrl = accountLinkIn(await pool.call(connectorId, accountTools.add, {}));
-          return json(await withSignInLink({ authUrl }, url, env));
+          return json({
+            authUrl: accountLinkIn(await pool.call(connectorId, accountTools.add, {})),
+          });
         }
       }
     }

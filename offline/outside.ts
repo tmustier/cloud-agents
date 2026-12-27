@@ -1,3 +1,4 @@
+import { answerGmail } from "./gmail.ts";
 import { uncompressed } from "../src/images.ts";
 import { answerCodex, answerModel } from "./model.ts";
 import { answerSuperhuman } from "./superhuman.ts";
@@ -11,6 +12,10 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       return answerCodex(request);
     case "api.anthropic.com":
       return answerModel(request);
+    case "gmailmcp.googleapis.com":
+    case "accounts.google.com":
+    case "oauth2.googleapis.com":
+      return answerGmail(request);
     case "mcp.mail.superhuman.com":
       return answerSuperhuman(request);
     default:

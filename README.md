@@ -92,7 +92,13 @@ Nothing goes to GitHub, a project file or a notification. Agents are asked to om
 
 ### Connectors
 
-`cloud-agents connectors`, `connect <id>`, `disconnect <id>`, or Settings → Connections. Linear, Notion, Granola, Monaco and Superhuman are built in, with rules in `src/connector-policy.ts`. Superhuman reaches several email accounts over one connection: add each there, or with `cloud-agents accounts superhuman add`. You can add any MCP server (`cloud-agents connectors add`). Whether one of its tools only reads is what that server says, so add only servers you trust.
+`cloud-agents connectors`, `connect <id>`, `disconnect <id>`, or Settings → Connections. Linear, Notion, Granola, Monaco and Superhuman are built in, with rules in `src/connector-policy.ts`. Superhuman reaches several email accounts over one connection: add each there, or with `cloud-agents accounts superhuman add`.
+
+**The directory** (`src/connector-directory.ts`, `cloud-agents connectors directory`) has about 160 more services that connect with a sign-in, each as often as you have accounts there. The ones listed accepted a registration of this Worker's on 2026-12-27; names and addresses come from [integrations.sh](https://github.com/UsefulSoftwareCo/integrations) (MIT). Some, such as Figma, only let in apps they approved, and the directory says so. Agents read freely in them and ask before a change, unless you pick otherwise.
+
+**Google** (Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Contacts) goes straight to [Google's own MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers), through an OAuth app of yours. Settings leads you through making it, once for each Google account.
+
+You can also add any MCP server by its address (`cloud-agents connectors add`). Whether one of its tools only reads is what that server says, so add only servers you trust.
 
 ### Sharing and members
 

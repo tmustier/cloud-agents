@@ -212,16 +212,63 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await rows("/connectors")).map((row) => row["id"])).not.toContain("post");
   });
 
-  it("adds an account to Superhuman, over a link no app takes", async () => {
+  it("signs in to Gmail through an app of its owner's, once for each account", async () => {
+    const setUp = async (id: string, body: JsonObject, of: JsonObject) => {
+      await worker.api("PUT", `/connectors/${id}`, { service: "gmail", ...body });
+      const { json } = await worker.api("POST", `/connectors/${id}`, of);
+      return isJsonObject(json) ? json : {};
+    };
+    expect(await setUp("gmail", {}, {})).toMatchObject({
+      needsApp: { redirectUri: `${worker.url}/connectors/callback`, hasOther: false },
+    });
+    const app = { id: "offline-app", secret: "offline-secret" };
+    const signIn = async ({ authUrl }: JsonObject) => {
+      const address = new URL(String(authUrl));
+      expect(address.origin).toBe("https://accounts.google.com");
+      const asked = address.searchParams;
+      expect(asked.get("client_id")).toBe(app.id);
+      expect(asked.get("access_type")).toBe("offline");
+      expect(asked.get("scope")).toContain("gmail.compose");
+      const state = encodeURIComponent(asked.get("state") ?? "");
+      return fetch(`${worker.url}/connectors/callback?code=offline&state=${state}`, {
+        redirect: "manual",
+      });
+    };
+    const back = await signIn(await setUp("gmail", {}, { app, returns: true }));
+    expect(back.status).toBe(303);
+    expect(back.headers.get("location")).toBe(`${worker.url}/settings?connected=gmail`);
+
+    const work = { account: "Work" };
+    expect(await setUp("gmail-work", work, {})).toMatchObject({ needsApp: { hasOther: true } });
+    const page = await signIn(await setUp("gmail-work", work, { app: "other" }));
+    expect(await page.text()).toContain("gmail-work is connected");
+    await vi.waitFor(async () => {
+      expect(await rows("/connectors")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "gmail", state: "ready", service: "gmail", approval: 1 }),
+          expect.objectContaining({ id: "gmail-work", state: "ready", account: "Work" }),
+        ]),
+      );
+    }, WAIT);
+
+    const id = await start(
+      '/tool_search {"query":"gmail-work labels draft"}\n/gmail-work__list_labels {}\n/gmail-work__create_draft {}',
+    );
+    await says(id, "assistant", "Gmail did create_draft");
+    await worker.api("PUT", "/connectors/gmail", { access: "read" });
+    const { json: tools } = await worker.api("GET", "/connectors/tools");
+    expect(tools).toContain("gmail.list_labels");
+    expect(tools).not.toContain("gmail.create_draft");
+    await worker.api("DELETE", "/connectors/gmail");
+    await worker.api("DELETE", "/connectors/gmail-work");
+  });
+
+  it("adds an account to Superhuman", async () => {
     const one = { email: "ada@example.com", isDefault: true };
     expect(await rows("/connectors/superhuman/accounts")).toEqual([one]);
     const { json } = await worker.api("POST", "/connectors/superhuman/accounts");
     const added = isJsonObject(json) ? json : {};
-    const link = "https://mail.superhuman.com/mcp/link?request_id=offline";
-    expect(added["authUrl"]).toBe(link);
-    const page = await fetch(String(added["signInUrl"]));
-    expect(page.status).toBe(200);
-    expect(await page.text()).toContain(link);
+    expect(added["authUrl"]).toBe("https://mail.superhuman.com/mcp/link?request_id=offline");
     expect(await rows("/connectors/superhuman/accounts")).toEqual([
       one,
       { email: "ada2@example.com", isDefault: false },
