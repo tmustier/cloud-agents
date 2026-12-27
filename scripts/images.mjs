@@ -3,7 +3,16 @@
 // share them.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 
 const account = process.env["CLOUDFLARE_ACCOUNT_ID"];
@@ -67,6 +76,49 @@ async function digestOf(name, tag) {
   return digest;
 }
 
+function buildAndPush(context, image) {
+  if (!process.env["WORKERS_CI"]) {
+    wrangler(["build", context, "--tag", image, "--push"], ["ignore", 2, "inherit"]);
+    return;
+  }
+  // Workers Builds uses Docker's containerd store. Its separate `docker push` gives the
+  // registry 30s to acknowledge a PUT; BuildKit's direct exporter can wait longer.
+  const credentials = JSON.parse(
+    wrangler(
+      ["registries", "credentials", REGISTRY, "--pull", "--push", "--json"],
+      ["ignore", "pipe", "inherit"],
+    ),
+  );
+  const config = mkdtempSync(join(tmpdir(), "docker-"));
+  try {
+    const auth = btoa(`${credentials.username}:${credentials.password}`);
+    writeFileSync(
+      join(config, "config.json"),
+      JSON.stringify({ auths: { [REGISTRY]: { auth } } }),
+      { mode: 0o600 },
+    );
+    execFileSync(
+      "docker",
+      [
+        "--config",
+        config,
+        "buildx",
+        "build",
+        "--network=host",
+        "--platform=linux/amd64",
+        "--provenance=false",
+        "--tag",
+        `${REGISTRY}/${account}/${image}`,
+        "--push",
+        context,
+      ],
+      { stdio: ["ignore", 2, "inherit"] },
+    );
+  } finally {
+    rmSync(config, { recursive: true, force: true });
+  }
+}
+
 for (const { variable, name, context } of IMAGES) {
   const tag = fingerprint(context);
   let digest = await digestOf(name, tag);
@@ -81,7 +133,7 @@ for (const { variable, name, context } of IMAGES) {
     for (let attempt = 1; ; attempt++) {
       console.error(`Building ${name}:${tag}${attempt > 1 ? `, attempt ${attempt}` : ""}`);
       try {
-        wrangler(["build", context, "--tag", `${name}:${tag}`, "--push"], ["ignore", 2, "inherit"]);
+        buildAndPush(context, `${name}:${tag}`);
         break;
       } catch (error) {
         // The registry sometimes times out on a layer's upload, and Docker gives up on the whole push. Built layers are

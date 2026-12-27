@@ -110,8 +110,8 @@ if ! chrome_running; then
     certutil -d "sql:$HOME/.pki/nssdb" -A -t C,, -n sandbox-egress -i /etc/cloudflare/certs/cloudflare-containers-ca.crt
   fi
   # Chrome's own sandbox refuses to run as root; --test-type hides its warning about that. Only TCP passes the egress
-  # proxy, so no QUIC.
-  run chrome google-chrome-stable --no-sandbox --test-type --no-first-run --no-default-browser-check \
+  # proxy, so no QUIC. ACCESSIBILITY_ENABLED makes Chrome show its controls to Cua Driver; it builds them only once asked.
+  run chrome env ACCESSIBILITY_ENABLED=1 google-chrome-stable --no-sandbox --test-type --no-first-run --no-default-browser-check \
     --password-store=basic --hide-crash-restore-bubble --disable-dev-shm-usage --disable-quic \
     "${proxy_args[@]}" \
     --ozone-platform=wayland --start-maximized --user-data-dir="$profile" --remote-debugging-port=9222 "$tabs"
