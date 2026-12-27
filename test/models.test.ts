@@ -1,3 +1,4 @@
+import { zstdDecompressSync } from "node:zlib";
 import { createModels, normalizeContext } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { imageBlock } from "../src/message-images";
@@ -152,6 +153,54 @@ describe("models", () => {
     expect(sent[0]?.beta).toContain("existing-beta");
     expect(sent[1]?.body).not.toHaveProperty("speed");
     expect(sent[1]?.beta).not.toContain("fast-mode");
+  });
+
+  it("keeps Fast speed on compaction requests without applying Persistent effort", async () => {
+    const provider = modelProviders().find(({ id }) => id === "openai-codex");
+    const model = provider?.getModels().find(({ id }) => id === "gpt-6.3-astra");
+    if (!provider || !model) {
+      throw new Error("missing GPT-6.3 Astra");
+    }
+    const wrapped = providerWithModes(provider, async () => ({
+      provider: provider.id,
+      modelId: model.id,
+      speed: "fast",
+      persistent: true,
+    }));
+    const models = createModels({ credentials: chatGptSignIn() });
+    models.setProvider(wrapped);
+    const bodies: Array<unknown> = [];
+    const ask = (cacheRetention?: "none") =>
+      models.completeSimple(
+        model,
+        { messages: [{ role: "user", content: "Hello", timestamp: 0 }] },
+        {
+          sessionId: "root",
+          reasoning: "medium",
+          ...(cacheRetention !== undefined && { cacheRetention }),
+          maxRetries: 0,
+          fetch: async (input, init) => {
+            const request = new Request(input, init);
+            const bytes = new Uint8Array(await request.arrayBuffer());
+            const decoded =
+              request.headers.get("content-encoding") === "zstd"
+                ? zstdDecompressSync(bytes)
+                : bytes;
+            bodies.push(JSON.parse(new TextDecoder().decode(decoded)));
+            return new Response("{}", { status: 400 });
+          },
+        },
+      );
+    await ask();
+    await ask("none");
+    expect(bodies[0]).toMatchObject({
+      service_tier: "priority",
+      reasoning: { effort: "disabled" },
+    });
+    expect(bodies[1]).toMatchObject({
+      service_tier: "priority",
+      reasoning: { effort: "medium" },
+    });
   });
 
   it("knows a thinking level from anything else", () => {

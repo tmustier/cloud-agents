@@ -178,7 +178,7 @@ export function selectModel(
   };
 }
 
-/** A conversation's selected speed and effort, including for its compaction requests. */
+/** A conversation's selected speed and effort; compaction keeps speed, not Persistent effort. */
 export function providerWithModes<TApi extends Api>(
   provider: Provider<TApi>,
   selected: (sessionId: string) => Promise<SelectedModel | undefined>,
@@ -201,7 +201,9 @@ export function providerWithModes<TApi extends Api>(
           const accelerated =
             speed !== undefined && speed !== "standard" && speedsOf(model).includes(speed);
           const claude = accelerated && model.api === "anthropic-messages";
-          const persistent = choice.persistent && supportsPersistent(model);
+          // pi-durable's CompactionTask marks summary requests with cacheRetention: "none".
+          const persistent =
+            choice.persistent && options?.cacheRetention !== "none" && supportsPersistent(model);
           // Pi records the mapped provider effort and replays changes as Codex configuration_update items.
           const requested = persistent
             ? { ...model, thinkingLevelMap: { ...model.thinkingLevelMap, medium: "disabled" } }
