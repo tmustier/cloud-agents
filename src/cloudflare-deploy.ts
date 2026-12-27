@@ -19,14 +19,45 @@ function onlyFields(value: JsonObject, fields: Array<string>, subject: string): 
   }
 }
 
-function checkBinding(binding: unknown, worker: string): void {
+type ReadResource = (resource: string) => Promise<JsonObject>;
+
+function resourceName(name: unknown): name is string {
+  return typeof name === "string" && /^[a-zA-Z0-9_-]+$/.test(name);
+}
+
+function checkWorker(name: unknown, subject: string): void {
+  ensureAllowed(
+    resourceName(name) && !isProtected(name.toLowerCase()),
+    `${subject}: invalid Worker or cloud-agents itself`,
+  );
+}
+
+function namespaceId(id: unknown): id is string {
+  return typeof id === "string" && /^[a-f0-9]{32}$/.test(id);
+}
+
+async function namespaceOwner(id: unknown, read: ReadResource): Promise<string> {
+  ensureAllowed(namespaceId(id), "Invalid namespace ID");
+  const namespace = await read(`workers/durable_objects/namespaces/${id}`);
+  const owner = namespace["script"];
+  ensureAllowed(
+    resourceName(owner) && (namespace["id"] === undefined || namespace["id"] === id),
+    "Invalid namespace owner",
+  );
+  return owner;
+}
+
+// agent-rule (not a user rule): 2026-12-27 — Thomas agreed to isolate production while keeping other Workers manageable.
+async function checkBinding(binding: unknown, worker: string, read: ReadResource): Promise<void> {
   ensureAllowed(isJsonObject(binding) && typeof binding["name"] === "string", "Invalid binding");
   const type = binding["type"];
   const subject = `Binding ${binding["name"]} (${String(type)})`;
   const fields = ["type", "name"];
+  const copy = isTestCopyName(worker);
   switch (type) {
     case "plain_text":
     case "secret_text":
+      ensureAllowed(typeof binding["text"] === "string", `${subject}: invalid text`);
       fields.push("text");
       break;
     case "json":
@@ -36,24 +67,102 @@ function checkBinding(binding: unknown, worker: string): void {
       break;
     case "r2_bucket": {
       const bucket = binding["bucket_name"];
-      ensureAllowed(
-        bucket === testStorage.FILES || bucket === testStorage.KB,
-        `${subject}: not a test bucket`,
-      );
+      if (copy) {
+        ensureAllowed(
+          bucket === testStorage.FILES || bucket === testStorage.KB,
+          `${subject}: not a test bucket`,
+        );
+      } else {
+        ensureAllowed(
+          typeof bucket === "string" && /^[a-z0-9-]+$/.test(bucket) && !LIVE_BUCKETS.has(bucket),
+          `${subject}: invalid bucket or cloud-agents bucket`,
+        );
+        fields.push("jurisdiction");
+      }
       fields.push("bucket_name");
       break;
     }
-    case "durable_object_namespace":
+    case "durable_object_namespace": {
+      const script = binding["script_name"];
+      if (copy) {
+        ensureAllowed(
+          script === undefined || script === worker,
+          `${subject}: must belong to this copy`,
+        );
+      } else {
+        if (script !== undefined) {
+          checkWorker(script, subject);
+        }
+        const id = binding["namespace_id"];
+        if (id !== undefined) {
+          const owner = await namespaceOwner(id, read);
+          checkWorker(owner, subject);
+          ensureAllowed(
+            script === undefined || owner === script,
+            `${subject}: namespace owner mismatch`,
+          );
+        }
+        fields.push("namespace_id", "environment");
+      }
       ensureAllowed(
-        binding["script_name"] === undefined || binding["script_name"] === worker,
-        `${subject}: must belong to this copy`,
+        binding["namespace_id"] !== undefined || typeof binding["class_name"] === "string",
+        `${subject}: expected class or namespace ID`,
       );
       fields.push("class_name", "script_name");
       break;
+    }
     default:
-      throw new Refused(`${subject} is not a test binding`);
+      ensureAllowed(!copy, `${subject} is not a test binding`);
+      switch (type) {
+        case "service":
+        case "tail_consumer":
+          checkWorker(binding["service"], subject);
+          fields.push("service", "environment", "entrypoint");
+          break;
+        case "workflow":
+          if (binding["script_name"] !== undefined) {
+            checkWorker(binding["script_name"], subject);
+          }
+          fields.push("workflow_name", "script_name", "class_name");
+          break;
+        case "kv_namespace":
+          ensureAllowed(namespaceId(binding["namespace_id"]), `${subject}: invalid KV namespace`);
+          fields.push("namespace_id");
+          break;
+        case "d1":
+        case "hyperdrive":
+          ensureAllowed(resourceName(binding["id"]), `${subject}: invalid ID`);
+          fields.push("id");
+          break;
+        case "analytics_engine":
+          fields.push("dataset");
+          break;
+        case "queue":
+          fields.push("queue_name", "delivery_delay");
+          break;
+        case "vectorize":
+          fields.push("index_name");
+          break;
+        case "data_blob":
+        case "text_blob":
+        case "wasm_module":
+          fields.push("part");
+          break;
+        case "ai":
+        case "browser":
+        case "images":
+        case "version_metadata":
+          break;
+        default:
+          throw new Refused(`${subject}: unsupported binding`);
+      }
   }
   onlyFields(binding, fields, subject);
+  for (const [key, value] of Object.entries(binding)) {
+    if (key !== "json" && key !== "delivery_delay") {
+      ensureAllowed(typeof value === "string", `${subject}: invalid ${key}`);
+    }
+  }
 }
 
 function isImage(image: unknown, account: string): image is string {
@@ -74,88 +183,39 @@ function isProtected(name: unknown): boolean {
 }
 
 const LIVE_BUCKETS = new Set(["cloud-agents-files", "cloud-agents-kb"]);
-const NAMING_KEYS = new Set(["script_name", "service", "from_script", "script"]);
 
-/** Refuses another Worker's settings that would reach into cloud-agents: its objects, services or buckets. */
-function checkOtherWorker(value: unknown, subject: string): void {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      checkOtherWorker(item, subject);
-    }
-    return;
-  }
-  if (!isJsonObject(value)) {
-    return;
-  }
-  for (const [key, inner] of Object.entries(value)) {
-    ensureAllowed(
-      !(NAMING_KEYS.has(key) && isProtected(inner)),
-      `${subject}: may not reach cloud-agents (${key})`,
-    );
-    ensureAllowed(
-      !(key === "bucket_name" && typeof inner === "string" && LIVE_BUCKETS.has(inner)),
-      `${subject}: may not bind cloud-agents' bucket ${String(inner)}`,
-    );
-    checkOtherWorker(inner, subject);
-  }
-}
-
-async function uploadOther(request: Request, part: string): Promise<Request> {
-  ensureAllowed(
-    request.headers.get("content-type")?.startsWith("multipart/form-data;") === true,
-    "Expected multipart upload",
+function checkMigrations(value: unknown): void {
+  ensureAllowed(isJsonObject(value), "Invalid migrations");
+  onlyFields(
+    value,
+    [
+      "old_tag",
+      "new_tag",
+      "steps",
+      "new_classes",
+      "new_sqlite_classes",
+      "renamed_classes",
+      "deleted_classes",
+      "transferred_classes",
+    ],
+    "Migrations",
   );
-  const form = await request.formData();
-  const values = form.getAll(part);
-  const value = values[0];
-  ensureAllowed(values.length === 1 && value !== undefined, `Expected exactly one ${part} part`);
-  const metadata = parseJsonObject(typeof value === "string" ? value : await value.text());
-  checkOtherWorker(metadata, "Worker metadata");
-  form.set(part, JSON.stringify(metadata));
-  return new Request(request.url, { method: request.method, body: form });
-}
-
-/** What an agent may do to a Worker that is not cloud-agents: deploy it, change its settings and secrets, delete it. */
-async function otherWorkerRequest(request: Request, url: URL, action: string): Promise<Request> {
-  const { method } = request;
-  if (action === "PUT /" || action === "POST /versions") {
-    return uploadOther(request, "metadata");
+  const steps = value["steps"];
+  if (steps !== undefined) {
+    ensureAllowed(Array.isArray(steps), "Invalid migration steps");
+    for (const step of steps) {
+      checkMigrations(step);
+    }
   }
-  if (
-    action === "PATCH /settings" &&
-    request.headers.get("content-type")?.startsWith("multipart/")
-  ) {
-    return uploadOther(request, "settings");
+  const transfers = value["transferred_classes"];
+  if (transfers !== undefined) {
+    ensureAllowed(Array.isArray(transfers), "Invalid transfers");
+    for (const transfer of transfers) {
+      ensureAllowed(isJsonObject(transfer), "Invalid transfer");
+      onlyFields(transfer, ["from", "from_script", "to"], "Transfer");
+      checkWorker(transfer["from_script"], "Transfer");
+    }
   }
-  if (["PATCH /settings", "PATCH /script-settings", "PATCH /bindings"].includes(action)) {
-    const metadata = parseJsonObject(await request.text());
-    checkOtherWorker(metadata, "Worker settings");
-    return new Request(url, {
-      method,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(metadata),
-    });
-  }
-  const plain = [
-    "DELETE /",
-    "PUT /secrets",
-    "PATCH /secrets-bulk",
-    "POST /deployments",
-    "PUT /schedules",
-    "POST /subdomain",
-    "POST /assets-upload-session",
-    "PUT /content",
-    "POST /tails",
-  ];
-  if (plain.includes(action) || /^DELETE \/(secrets|tails)\/[\w-]+$/.test(action)) {
-    const type = request.headers.get("content-type");
-    return new Request(url, {
-      method,
-      headers: type === null ? {} : { "content-type": type },
-      body: method === "DELETE" ? null : await request.arrayBuffer(),
-    });
-  }
-  throw new Refused(`Unsupported change to a Worker: ${action}`);
 }
 
 function applicationOwner(name: unknown): string | undefined {
@@ -163,10 +223,51 @@ function applicationOwner(name: unknown): string | undefined {
   return match && isTestCopyName(match[1]) ? match[1] : undefined;
 }
 
-function checkMetadata(metadata: JsonObject, worker: string, account: string): void {
+function allowedApplication(name: unknown, worker: string): boolean {
+  return isTestCopyName(worker)
+    ? applicationOwner(name) === worker
+    : resourceName(name) && !name.toLowerCase().startsWith("cloud-agents");
+}
+
+async function checkMetadata(
+  metadata: JsonObject,
+  worker: string,
+  account: string,
+  read: ReadResource,
+): Promise<void> {
+  const copy = isTestCopyName(worker);
+  const otherFields = [
+    "migrations",
+    "tail_consumers",
+    "streaming_tail_consumers",
+    "limits",
+    "placement",
+    "usage_model",
+    "keep_assets",
+    "smart_placement",
+    "capnp_schema",
+    "cache_options",
+  ];
+  if (!copy) {
+    if (metadata["migrations"] !== undefined) {
+      checkMigrations(metadata["migrations"]);
+    }
+    for (const field of ["tail_consumers", "streaming_tail_consumers"]) {
+      const consumers = metadata[field];
+      if (consumers !== undefined) {
+        ensureAllowed(Array.isArray(consumers), "Invalid tail consumers");
+        for (const consumer of consumers) {
+          ensureAllowed(isJsonObject(consumer), "Invalid tail consumer");
+          onlyFields(consumer, ["service", "environment", "entrypoint"], "Tail consumer");
+          checkWorker(consumer["service"], "Tail consumer");
+        }
+      }
+    }
+  }
   onlyFields(
     metadata,
     [
+      ...(copy ? [] : otherFields),
       "main_module",
       "body_part",
       "bindings",
@@ -186,7 +287,7 @@ function checkMetadata(metadata: JsonObject, worker: string, account: string): v
     "Worker metadata",
   );
   const observability = metadata["observability"];
-  if (observability !== undefined) {
+  if (copy && observability !== undefined) {
     ensureAllowed(isJsonObject(observability), "Invalid observability settings");
     onlyFields(observability, ["enabled", "issues"], "Observability");
   }
@@ -194,7 +295,7 @@ function checkMetadata(metadata: JsonObject, worker: string, account: string): v
   if (bindings !== undefined) {
     ensureAllowed(Array.isArray(bindings), "Invalid bindings");
     for (const binding of bindings) {
-      checkBinding(binding, worker);
+      await checkBinding(binding, worker, read);
     }
   }
   const keep = metadata["keep_bindings"];
@@ -219,7 +320,7 @@ function checkMetadata(metadata: JsonObject, worker: string, account: string): v
       );
       onlyFields(value, ["type", "storage", "container"], `Export ${name}`);
       ensureAllowed(
-        value["container"] === undefined || applicationOwner(value["container"]) === worker,
+        value["container"] === undefined || allowedApplication(value["container"], worker),
         `Export ${name}: not this copy's container`,
       );
     }
@@ -229,13 +330,14 @@ function checkMetadata(metadata: JsonObject, worker: string, account: string): v
     ensureAllowed(Array.isArray(containers), "Invalid containers");
     for (const app of containers) {
       ensureAllowed(
-        isJsonObject(app) && applicationOwner(app["name"]) === worker,
+        isJsonObject(app) && allowedApplication(app["name"], worker),
         "Not this copy's container",
       );
       onlyFields(app, ["name", "class_name", "images"], "Container");
       const images = app["images"];
       ensureAllowed(
-        isJsonObject(images) && Object.values(images).every((image) => isImage(image, account)),
+        isJsonObject(images) &&
+          Object.values(images).every((image) => !copy || isImage(image, account)),
         "Unsupported container image",
       );
     }
@@ -247,6 +349,7 @@ async function upload(
   worker: string,
   account: string,
   part: string,
+  read: ReadResource,
 ): Promise<Request> {
   ensureAllowed(
     request.headers.get("content-type")?.startsWith("multipart/form-data;") === true,
@@ -257,8 +360,11 @@ async function upload(
   const value = values[0];
   ensureAllowed(values.length === 1 && value !== undefined, `Expected exactly one ${part} part`);
   const metadata = parseJsonObject(typeof value === "string" ? value : await value.text());
-  checkMetadata(metadata, worker, account);
-  ensureAllowed(part !== "metadata" || metadata["bindings"] !== undefined, "Missing bindings");
+  await checkMetadata(metadata, worker, account, read);
+  ensureAllowed(
+    !isTestCopyName(worker) || part !== "metadata" || metadata["bindings"] !== undefined,
+    "Missing bindings",
+  );
   for (const [name, file] of form) {
     ensureAllowed(
       name === part ||
@@ -279,9 +385,12 @@ async function lookup(url: string, token: string): Promise<JsonObject> {
     headers: { authorization: `Bearer ${token}` },
     redirect: "manual",
   });
-  ensureAllowed(response.ok, "Cannot verify test resource ownership");
+  ensureAllowed(response.ok, "Cannot verify resource ownership");
   const data: unknown = await response.json();
-  ensureAllowed(isJsonObject(data) && isJsonObject(data["result"]), "Missing resource owner");
+  ensureAllowed(
+    isJsonObject(data) && data["success"] !== false && isJsonObject(data["result"]),
+    "Missing resource owner",
+  );
   return data["result"];
 }
 
@@ -289,6 +398,10 @@ async function checkedRequest(request: Request, account: string, token: string):
   const { method } = request;
   const url = new URL(request.url);
   ensureAllowed(url.origin === "https://api.cloudflare.com", "Not the Cloudflare API");
+  ensureAllowed(
+    /^\/client\/v4(?:\/[\w-]+(?:\.[\w-]+)*)+$/.test(url.pathname) && !url.hash,
+    "Noncanonical API path",
+  );
   if (method === "GET" || method === "HEAD") {
     return new Request(url, {
       method,
@@ -314,16 +427,19 @@ async function checkedRequest(request: Request, account: string, token: string):
   const empty = () => new Request(url, { method });
   const script = /^workers\/scripts\/([^/]+)(.*)$/.exec(path);
   const worker = script?.[1];
-  if (isTestCopyName(worker)) {
+  if (worker !== undefined) {
+    checkWorker(worker, worker);
+    const copy: boolean = isTestCopyName(worker);
+    ensureAllowed(copy || !isTestCopyName(worker.toLowerCase()), "Noncanonical copy name");
     const action = `${method} ${script?.[2] || "/"}`;
-    if (action === "PUT /" || action === "POST /versions") {
-      return upload(request, worker, account, "metadata");
+    if (action === "PUT /" || action === "POST /versions" || (!copy && action === "PUT /content")) {
+      return upload(request, worker, account, "metadata", read);
     }
     if (
       action === "PATCH /settings" &&
       request.headers.get("content-type")?.startsWith("multipart/")
     ) {
-      return upload(request, worker, account, "settings");
+      return upload(request, worker, account, "settings", read);
     }
     if (
       action === "PATCH /settings" ||
@@ -331,7 +447,7 @@ async function checkedRequest(request: Request, account: string, token: string):
       action === "PATCH /bindings"
     ) {
       const metadata = parseJsonObject(await request.text());
-      checkMetadata(metadata, worker, account);
+      await checkMetadata(metadata, worker, account, read);
       return json(metadata);
     }
     if (action === "DELETE /" || /^DELETE \/(secrets|tails)\/[\w-]+$/.test(action)) {
@@ -340,7 +456,7 @@ async function checkedRequest(request: Request, account: string, token: string):
     if (action === "PUT /secrets") {
       const secret = parseJsonObject(await request.text());
       ensureAllowed(secret["type"] === "secret_text", "Expected a text secret");
-      checkBinding(secret, worker);
+      await checkBinding(secret, worker, read);
       return json(secret);
     }
     if (action === "PATCH /secrets-bulk") {
@@ -353,7 +469,7 @@ async function checkedRequest(request: Request, account: string, token: string):
             isJsonObject(secret) && secret["type"] === "secret_text",
             "Expected a text secret",
           );
-          checkBinding(secret, worker);
+          await checkBinding(secret, worker, read);
         }
       }
       return json({ secrets }, "application/merge-patch+json");
@@ -369,10 +485,14 @@ async function checkedRequest(request: Request, account: string, token: string):
       }
       return json(body);
     }
-  }
-  if (worker !== undefined && !isTestCopyName(worker)) {
-    ensureAllowed(!isProtected(worker), `${worker} is cloud-agents itself`);
-    return otherWorkerRequest(request, url, `${method} ${script?.[2] || "/"}`);
+    if (!copy && (action === "POST /deployments" || action === "PUT /schedules")) {
+      const type = request.headers.get("content-type");
+      return new Request(url, {
+        method,
+        headers: type === null ? {} : { "content-type": type },
+        body: await request.arrayBuffer(),
+      });
+    }
   }
   if (
     /^POST workers\/observability\/telemetry\/(query|keys|values|live-tail|live-tail\/heartbeat)$/.test(
@@ -384,7 +504,7 @@ async function checkedRequest(request: Request, account: string, token: string):
   // `cf workers delete` resolves names to IDs, then deletes the Worker before its applications.
   if (/^DELETE workers\/workers\/[a-f0-9]{32}$/.test(operation)) {
     const target = await read(path);
-    ensureAllowed(!isProtected(target["name"]), "Not a Worker an agent may delete");
+    checkWorker(target["name"], "Worker deletion");
     return empty();
   }
   if (/^DELETE containers\/applications\/[a-f0-9]{32}$/.test(operation)) {
@@ -392,7 +512,7 @@ async function checkedRequest(request: Request, account: string, token: string):
     const name = target["name"];
     ensureAllowed(
       applicationOwner(name) !== undefined ||
-        (typeof name === "string" && !name.startsWith("cloud-agents")),
+        (resourceName(name) && !name.toLowerCase().startsWith("cloud-agents")),
       "Not an application an agent may delete",
     );
     return empty();
@@ -407,12 +527,7 @@ async function checkedRequest(request: Request, account: string, token: string):
     );
     onlyFields(objects, ["namespace_id"], "Container namespace");
     const id = objects["namespace_id"];
-    ensureAllowed(
-      typeof id === "string" && /^[a-f0-9]{32}$/.test(id),
-      "Invalid container namespace",
-    );
-    const namespace = await read(`workers/durable_objects/namespaces/${id}`);
-    const owner = namespace["script"];
+    const owner = await namespaceOwner(id, read);
     ensureAllowed(
       isTestCopyName(owner) && applicationOwner(body["name"]) === owner,
       "Container namespace must belong to this test copy",
