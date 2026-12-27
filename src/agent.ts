@@ -35,6 +35,9 @@ import type {
   JsonObject,
   SignalState,
   TaskId,
+  ToolExecutionApi,
+  ToolExecutionResult,
+  ToolPark,
   ToolRegistration,
   Storage,
   SubmissionId,
@@ -49,12 +52,19 @@ import type { PiSubmitOptions } from "agents/harness/pi";
 import { Lifecycle, LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
 import { objectName } from "./object-name.ts";
-import { Approval, approvalExtension } from "./approvals";
+import {
+  Approval,
+  approvalExtension,
+  digest,
+  refusal,
+  UNANSWERED,
+  WAIT_MS as APPROVAL_WAIT_MS,
+} from "./approvals";
 import { readAsks, settle } from "./asks";
 import type { Ask } from "./asks";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
-import { draftIn } from "./ask-view.ts";
+import { draftIn, gmailDraft } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { pictureAnswer } from "./downloads";
 import { MAP_VIEW_TYPE, parseMapView } from "./map-view";
@@ -97,6 +107,8 @@ import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
 import { addedConnectorsText } from "./connector-policy";
+import type { CatalogTool } from "./connector-policy";
+import { questionText, yesTo } from "./connector-question";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
@@ -248,6 +260,11 @@ const MAX_TOOL_CELL = 2000;
 const MAX_TOOL_OUTPUT = 60_000;
 // agent-default (not a user rule): 2026-12-26 — how much of its older part a shortened conversation on Antigravity keeps.
 const MAX_ANTIGRAVITY_SUMMARY = 60_000;
+
+const notRun = (text: string): ToolExecutionResult => ({
+  output: [{ type: "text", text }],
+  isError: true,
+});
 
 export const ChildResult = defineSignal({
   name: "agent.child_result",
@@ -610,8 +627,10 @@ export class Agent extends DurableObject<Env> {
         const control = this.#controlFor(owner);
         const catalog = await control.connectorCatalog().catch(() => []);
         const connectors = await control.connectorList().catch(() => [...CONNECTORS]);
-        for (const extension of connectorExtensions(connectors, catalog, (tool, args) =>
-          this.connectors.call(tool.connector, tool.name, args, { retryable: tool.read }),
+        for (const extension of connectorExtensions(
+          connectors,
+          catalog,
+          (tool, args, api, context) => this.#callConnector(tool, args, api, context),
         )) {
           this.registry.install(extension);
         }
@@ -3707,10 +3726,73 @@ export class Agent extends DurableObject<Env> {
     return { first: Number(live.run.first), running, partial };
   }
 
+  /** Runs a connector's tool. A question by its server goes to the owner as an approval, and the call sleeps until they answer. */
+  async #callConnector(
+    tool: CatalogTool,
+    args: JsonObject,
+    api: ToolExecutionApi,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ): Promise<ToolExecutionResult | ToolPark> {
+    let outcome = await this.connectors.ask(tool.connector, tool.name, args, {
+      retryable: tool.read,
+    });
+    if (!("question" in outcome)) {
+      return { output: outcome.content, isError: outcome.isError };
+    }
+    const text = questionText(outcome.question);
+    const answer = yesTo(outcome.question);
+    if (answer === undefined) {
+      return notRun(
+        `${tool.connector} asks for more than a yes, which your owner can't fill in here, so it was not run: ${JSON.stringify(outcome.question.requests)}`,
+      );
+    }
+    const name = toolName(tool);
+    const argumentsJson = JSON.stringify(args);
+    const key = await digest(name, `${argumentsJson}\n${text}`);
+    const state = await api.readSignal(Approval, key, context);
+    if (state?.kind === "expired") {
+      return notRun(UNANSWERED);
+    }
+    let decision: { allow: boolean; reason?: string | undefined } | undefined = state?.value;
+    if (decision === undefined) {
+      const until = await api.memo(`approvals.until.${key}`, api.now() + APPROVAL_WAIT_MS, context);
+      const record = await this.ctx.storage.get<AgentRecord>("record");
+      const owner = record?.owner ?? (await this.#owner());
+      const draft = await this.#draftOf(name, args);
+      decision = await this.#controlFor(owner).requestApproval(this.#selfId(), {
+        owner,
+        requester: record?.requester ?? owner,
+        taskId: String(api.taskId),
+        key,
+        tool: name,
+        argumentsJson,
+        draftJson: JSON.stringify({ ...draft, question: text }),
+        until,
+      });
+      if (decision === undefined) {
+        return { kind: "sleep", signals: [Approval.key(key)], until };
+      }
+    }
+    if (!decision.allow) {
+      return notRun(refusal(decision.reason));
+    }
+    outcome = await this.connectors.ask(tool.connector, tool.name, args, { answer });
+    return "question" in outcome
+      ? notRun(`${tool.connector} asked again after your owner said yes, so it may not have run.`)
+      : { output: outcome.content, isError: outcome.isError };
+  }
+
   /** The draft that a call of `tool` names by its number, as the same service last returned it to this agent. */
   async #draftOf(tool: string, args: JsonObject): Promise<JsonObject | undefined> {
     const id = args["draft_id"];
     const service = tool.slice(0, tool.indexOf("__") + 2);
+    if (typeof args["draftId"] === "string" && service !== "") {
+      const { isError, content } = await this.connectors
+        .call(service.slice(0, -2), "get_draft", { draftId: args["draftId"] }, { retryable: true })
+        .catch(() => ({ isError: true, content: [] }));
+      const said = content.map((part) => (part.type === "text" ? part.text : "")).join("");
+      return isError ? undefined : gmailDraft(said);
+    }
     if (typeof id !== "string" || service === "") {
       return undefined;
     }

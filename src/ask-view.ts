@@ -22,6 +22,8 @@ const HEAD: ReadonlyArray<readonly [key: string, name: string]> = [
   ["subject", "Subject"],
   ["attachments", "Attached"],
 ];
+/** The names services give the argument that says which saved draft to send. */
+export const DRAFT_IDS: ReadonlyArray<string> = ["draft_id", "draftId"];
 const SAID = new Set([...HEAD.map(([key]) => key), "body"]);
 
 /**
@@ -36,9 +38,11 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
   const isSending = /^send_(draft|e?mail|message)$/.test(name ?? "");
   const letter = { ...draft, ...args };
   const isLetter = letter["to"] !== undefined && letter["body"] !== undefined;
-  const isUnseen = args["draft_id"] !== undefined && draft === undefined;
+  const isSeen = draft?.["body"] !== undefined;
+  const isUnseen = DRAFT_IDS.some((key) => args[key] !== undefined) && !isSeen;
+  const asked = draft?.["question"];
   const others = Object.entries(args).filter(
-    ([key]) => !(isLetter && SAID.has(key)) && !(draft !== undefined && key === "draft_id"),
+    ([key]) => !(isLetter && SAID.has(key)) && !(isSeen && DRAFT_IDS.includes(key)),
   );
   const title = isSending
     ? name === "send_message"
@@ -53,6 +57,9 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
         return value === "" ? [] : [{ name: label, value }];
       }),
       ...others.map(([key, value]) => ({ name: sentence(key), value: words(value) })),
+      ...(typeof asked === "string" && asked !== ""
+        ? [{ name: `${sentence(service ?? "The service")} asks`, value: asked }]
+        : []),
     ],
   };
   if (isLetter) {
@@ -77,6 +84,30 @@ export function askLines({ fields, body, warning }: AskView): string {
   ]
     .join("\n")
     .trim();
+}
+
+/** Gmail's own `get_draft` answer, under the names the other services use. */
+export function gmailDraft(result: string): JsonObject | undefined {
+  let said: JsonObject;
+  try {
+    said = parseJsonObject(result);
+  } catch {
+    return undefined;
+  }
+  const { id, plaintextBody, subject, sender, viewUrl } = said;
+  if (typeof id !== "string" || typeof plaintextBody !== "string") {
+    return undefined;
+  }
+  return {
+    draft_id: id,
+    body: plaintextBody,
+    to: said["toRecipients"] ?? [],
+    cc: said["ccRecipients"] ?? [],
+    bcc: said["bccRecipients"] ?? [],
+    subject: subject ?? "",
+    ...(sender !== undefined && { from: sender }),
+    ...(viewUrl !== undefined && { open_url: viewUrl }),
+  };
 }
 
 /** The draft `id` in what a service returned, however deep. */

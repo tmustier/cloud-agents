@@ -97,6 +97,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       WAIT,
     );
 
+  const asked = async (agentId: string) => {
+    await approval(agentId);
+    return (await rows("/approvals")).find((row) => row["agentId"] === agentId) ?? {};
+  };
+
   beforeAll(async () => {
     vi.stubEnv("CLOUD_AGENTS_OWNER", "offline");
     worker = await startOffline({ port: await freePort(), state });
@@ -258,6 +263,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       '/tool_search {"query":"gmail-work labels draft"}\n/gmail-work__list_labels {}\n/gmail-work__create_draft {}',
     );
     await says(id, "assistant", "Gmail did create_draft");
+
+    await worker.api("PUT", "/connectors/gmail", { access: "open" });
+    const send =
+      '/tool_search {"query":"gmail sends an email"}\n/gmail__send_message {"draftId":"r-1"}';
+    const [sent, kept] = [await start(send), await start(send)];
+    const decide = async (agentId: string, decision: JsonObject) => {
+      const { key, taskId = "" } = await asked(agentId);
+      await worker.api("POST", `/approvals/${String(key)}`, { agentId, taskId, ...decision });
+    };
+    expect(await asked(sent)).toMatchObject({
+      tool: "gmail__send_message",
+      arguments: { draftId: "r-1" },
+      draft: { subject: "Saturday", question: "Send this email from your account?\nConfirm: yes" },
+    });
+    await decide(sent, { allow: true });
+    await says(sent, "assistant", "Gmail did send_message");
+    await decide(kept, { allow: false, reason: "not yet" });
+    await says(kept, "assistant", "not yet");
+
     await worker.api("PUT", "/connectors/gmail", { access: "read" });
     const { json: tools } = await worker.api("GET", "/connectors/tools");
     expect(tools).toContain("gmail.list_labels");

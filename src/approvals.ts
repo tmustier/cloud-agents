@@ -13,7 +13,12 @@ export const Approval = defineSignal({
 });
 
 // agent-default (not a user rule): 2026-12-09 — how long a gated call waits before expiring.
-const WAIT_MS = 24 * 60 * 60 * 1000;
+export const WAIT_MS = 24 * 60 * 60 * 1000;
+
+export const UNANSWERED = "Your owner did not approve this within a day, so it was not run.";
+
+export const refusal = (reason?: string): string =>
+  `Your owner refused this, so it was not run${reason ? `. Their reason: ${reason}` : "."}`;
 
 export type ApprovalDecision = {
   allow: boolean;
@@ -28,7 +33,7 @@ export type ApprovalAsk = {
   key: string;
   tool: string;
   argumentsJson: string;
-  /** The saved draft the arguments name, as its service last returned it. */
+  /** The saved draft the arguments name, as its service last returned it, and what the service itself asks. */
   draftJson?: string;
   until: number;
 };
@@ -82,30 +87,21 @@ export function approvalExtension(
               args,
             );
             if (existing !== undefined) {
-              return existing.allow
-                ? undefined
-                : {
-                    block: `Your owner refused this, so it was not run${existing.reason ? `. Their reason: ${existing.reason}` : "."}`,
-                  };
+              return existing.allow ? undefined : { block: refusal(existing.reason) };
             }
             return { sleep: { signals: [Approval.key(key)], until } };
           }
           if (state.kind === "expired") {
-            return { block: "Your owner did not approve this within a day, so it was not run." };
+            return { block: UNANSWERED };
           }
-          if (state.value.allow) {
-            return undefined;
-          }
-          return {
-            block: `Your owner refused this, so it was not run${state.value.reason ? `. Their reason: ${state.value.reason}` : "."}`,
-          };
+          return state.value.allow ? undefined : { block: refusal(state.value.reason) };
         },
       }),
     ],
   });
 }
 
-async function digest(name: string, argumentsJson: string): Promise<string> {
+export async function digest(name: string, argumentsJson: string): Promise<string> {
   const bytes = new TextEncoder().encode(`${name}\n${argumentsJson}`);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");

@@ -1,4 +1,11 @@
-import type { Extension, JsonObject, ToolRegistration } from "@earendil-works/pi-durable";
+import type {
+  Extension,
+  JsonObject,
+  ToolExecutionApi,
+  ToolExecutionResult,
+  ToolPark,
+  ToolRegistration,
+} from "@earendil-works/pi-durable";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -18,6 +25,8 @@ import type {
   McpTool,
   OwnApp,
 } from "./connector-policy";
+import { questionIn, wantsToAsk } from "./connector-question";
+import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
 
 export {
@@ -333,6 +342,11 @@ export class Connectors {
   }
 }
 
+/** The first MCP version in which a call can stop at a question and be made again, hours later, with the answer. */
+const ASKS_SINCE = "2026-07-28";
+
+const failed = (text: string): CallResult => ({ isError: true, content: [{ type: "text", text }] });
+
 /**
  * Per-agent MCP client pool that routes every HTTP request through the stateless Egress entrypoint so credentials never
  * enter the Agent Durable Object and tool calls do not bottleneck on Control.
@@ -341,6 +355,8 @@ export class ConnectorProxyPool {
   readonly #clients = new Map<string, Promise<Client>>();
   readonly #proxyFor: (connectorId: string) => Fetcher | Promise<Fetcher>;
   readonly #added: (connectorId: string) => Promise<Connector | undefined>;
+  /** Connectors whose server asks the owner things. Only they are told that this client can ask. */
+  readonly #asking = new Set<string>();
 
   /** `added` finds a connector that is not built in. */
   constructor(
@@ -357,32 +373,55 @@ export class ConnectorProxyPool {
     args: JsonObject,
     options?: { retryable?: boolean },
   ): Promise<CallResult> {
+    const outcome = await this.ask(connectorId, name, args, options);
+    return "question" in outcome
+      ? failed(`${connectorId} wants its owner to confirm this, which can't be done from here`)
+      : outcome;
+  }
+
+  /** Like `call`, but hands back what the server wants to ask the owner first. `answer` is what they said to that. */
+  async ask(
+    connectorId: string,
+    name: string,
+    args: JsonObject,
+    options?: { retryable?: boolean; answer?: ConnectorAnswer },
+  ): Promise<CallResult | { question: ConnectorQuestion }> {
     const connector = connectorById(connectorId) ?? (await this.#added(connectorId));
     if (connector === undefined) {
-      return {
-        isError: true,
-        content: [{ type: "text", text: `Unknown connector ${connectorId}` }],
-      };
+      return failed(`Unknown connector ${connectorId}`);
     }
-    const invoke = async (): Promise<{ result: CallResult; clientPromise: Promise<Client> }> => {
-      const clientPromise = this.#clientFor(connector);
-      const client = await clientPromise;
-      return {
-        result: normalizeCallResult(await client.callTool({ name, arguments: args })),
-        clientPromise,
-      };
+    if (options?.answer !== undefined) {
+      this.#expectQuestions(connector.id);
+    }
+    const params = { name, arguments: args, ...options?.answer };
+    const invoke = async (client: Client) => {
+      const result: unknown = await client.callTool(params, { allowInputRequired: true });
+      const question = questionIn(result);
+      return question === undefined ? normalizeCallResult(result) : { question };
     };
     const firstClient = this.#clientFor(connector);
     try {
-      const client = await firstClient;
-      return normalizeCallResult(await client.callTool({ name, arguments: args }));
+      return await invoke(await firstClient);
     } catch (error) {
       this.#evict(connector.id, firstClient);
-      if (options?.retryable !== true) {
+      const isRefusedUnasked = wantsToAsk(error) && !this.#asking.has(connector.id);
+      if (isRefusedUnasked) {
+        this.#asking.add(connector.id);
+      } else if (options?.retryable !== true) {
         throw error;
       }
-      const { result } = await invoke();
-      return result;
+      return invoke(await this.#clientFor(connector));
+    }
+  }
+
+  #expectQuestions(id: string): void {
+    if (this.#asking.has(id)) {
+      return;
+    }
+    this.#asking.add(id);
+    const client = this.#clients.get(id);
+    if (client !== undefined) {
+      this.#evict(id, client);
     }
   }
 
@@ -417,7 +456,14 @@ export class ConnectorProxyPool {
     // Standard AJV fails under Workers' CSP (no runtime code generation); CfWorkerJsonSchemaValidator avoids eval.
     const client = new Client(
       { name: "cloud-agents", version: "0.2.0" },
-      { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
+      {
+        jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
+        ...(this.#asking.has(connector.id) && {
+          capabilities: { elicitation: { form: {} } },
+          versionNegotiation: { mode: { pin: ASKS_SINCE } },
+          inputRequired: { autoFulfill: false },
+        }),
+      },
     );
     const transport = new StreamableHTTPClientTransport(new URL(connector.url), {
       fetch: (input, init) => {
@@ -436,7 +482,12 @@ export class ConnectorProxyPool {
 export function connectorExtensions(
   connectors: ReadonlyArray<Pick<Connector, "id" | "description">>,
   catalog: ReadonlyArray<CatalogTool>,
-  call: (tool: CatalogTool, args: JsonObject) => Promise<CallResult>,
+  call: (
+    tool: CatalogTool,
+    args: JsonObject,
+    api: ToolExecutionApi,
+    context: Parameters<ToolRegistration["execute"]>[2],
+  ) => Promise<ToolExecutionResult | ToolPark>,
 ): Array<Extension> {
   return connectors.map((connector) => ({
     name: `connector.${connector.id}`,
@@ -456,15 +507,14 @@ export function connectorExtensions(
           parameters: parseJsonObject(tool.inputSchemaJson),
           deferred: true,
           replay: tool.read ? "safe" : "unsafe",
-          async execute(args) {
+          async execute(args, api, context) {
             if (!isJsonObject(args)) {
               return {
                 output: [{ type: "text", text: "Arguments must be a JSON object." }],
                 isError: true,
               };
             }
-            const result = await call(tool, args);
-            return { output: result.content, isError: result.isError };
+            return call(tool, args, api, context);
           },
         },
       ];

@@ -12,12 +12,20 @@ const TOOLS: Array<JsonObject> = [
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
   },
+  {
+    name: "get_draft",
+    description: "Gets a draft",
+    inputSchema: { type: "object" },
+    annotations: { readOnlyHint: true },
+  },
   { name: "create_draft", description: "Creates a draft", inputSchema: { type: "object" } },
   { name: "send_message", description: "Sends an email", inputSchema: { type: "object" } },
 ];
 
 /** The first token given is spent at once, so that the next call has to renew it. */
 let renewed = 0;
+/** How often it asked whether to send, which each question carries, as Google's do. */
+let asked = 0;
 
 /** Stands in for Google's Gmail server, which lists its tools to anyone, and for the sign-in of `offline-app`. */
 export async function answerGmail(request: Request): Promise<Response> {
@@ -72,8 +80,23 @@ export async function answerGmail(request: Request): Promise<Response> {
     };
     return Response.json({ jsonrpc: "2.0", id, result });
   }
+  if (method === "server/discover") {
+    const result = {
+      resultType: "complete",
+      supportedVersions: ["2025-11-25", "2026-07-28"],
+      capabilities: { tools: {} },
+      ttlMs: 0,
+      cacheScope: "public",
+      _meta: { "io.modelcontextprotocol/serverInfo": { name: "gmail-offline", version: "1" } },
+    };
+    return Response.json({ jsonrpc: "2.0", id, result });
+  }
   if (method === "tools/list") {
-    return Response.json({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
+    return Response.json({
+      jsonrpc: "2.0",
+      id,
+      result: { resultType: "complete", ttlMs: 0, cacheScope: "public", tools: TOOLS },
+    });
   }
   if (method !== "tools/call") {
     const error = { code: -32_601, message: "no such method" };
@@ -86,6 +109,59 @@ export async function answerGmail(request: Request): Promise<Response> {
       headers: { "www-authenticate": `Bearer resource_metadata="${metadata}"` },
     });
   }
+  if (params["name"] === "get_draft") {
+    const draft = {
+      id: "r-1",
+      sender: "ada@example.com",
+      toRecipients: ["venue@example.com"],
+      subject: "Saturday",
+      plaintextBody: "See you there",
+    };
+    return Response.json(completed(id, JSON.stringify(draft)));
+  }
+  if (params["name"] === "send_message") {
+    const meta = isJsonObject(params["_meta"]) ? params["_meta"] : {};
+    const able = meta["io.modelcontextprotocol/clientCapabilities"];
+    if (!isJsonObject(able) || able["elicitation"] === undefined) {
+      const error = {
+        code: -32_021,
+        message: "This action requires user confirmation, which this client does not support.",
+        data: { requiredCapabilities: { elicitation: { form: {} } } },
+      };
+      return Response.json({ jsonrpc: "2.0", id, error }, { status: 400 });
+    }
+    const answers = isJsonObject(params["inputResponses"]) ? params["inputResponses"] : {};
+    const said = isJsonObject(answers["send"]) ? answers["send"] : {};
+    if (said["action"] !== "accept" || params["requestState"] !== `asked-${asked}`) {
+      const result = {
+        resultType: "input_required",
+        requestState: `asked-${++asked}`,
+        inputRequests: {
+          send: {
+            method: "elicitation/create",
+            params: {
+              mode: "form",
+              message: "Send this email from your account?",
+              requestedSchema: {
+                type: "object",
+                properties: { confirm: { type: "boolean", title: "Confirm" } },
+                required: ["confirm"],
+              },
+            },
+          },
+        },
+      };
+      return Response.json({ jsonrpc: "2.0", id, result });
+    }
+  }
   const text = `Gmail did ${String(params["name"])}`;
-  return Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
+  return Response.json(completed(id, text));
+}
+
+function completed(id: JsonObject[string] | undefined, text: string) {
+  return {
+    jsonrpc: "2.0",
+    id,
+    result: { resultType: "complete", content: [{ type: "text", text }] },
+  };
 }
