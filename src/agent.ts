@@ -112,7 +112,7 @@ import {
 } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
 import { secretsText } from "./secrets";
-import { OUTSIDE_TEXT, WAITS_FOR_YES, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
+import { OUTSIDE_TEXT, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
 import skills from "./skills.json";
@@ -324,7 +324,7 @@ Failing Workers: to be woken when one of your owner's Cloudflare Workers fails, 
 
 Later and repeated work: use the schedule tool and end your turn, instead of sleeping or looping in bash. For anything code can check, such as a site, a feed or a number, give the schedule a script: it runs without waking you, and only what it prints does.
 
-Going ahead: on anything that can be undone, act on your own recommendation instead of asking, and say in your last message what you chose for your owner, so that they can overturn it. ${WAITS_FOR_YES}
+Going ahead: judge for yourself when to act and when to ask first. Say in your last message what you chose for your owner, so that they can overturn it.
 
 ${OUTSIDE_TEXT}
 
@@ -1661,7 +1661,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "ask_owner",
         description:
-          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision that waits for their yes, a choice that is theirs, or a step only they can do; not for what you can undo, and not for what you can find out yourself. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
+          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
         parameters: {
           type: "object",
           required: ["questions"],
