@@ -18,9 +18,16 @@ Delete narration, banners, commented-out code, and prose explaining our own code
 - non-obvious behaviour forced by an external dependency, platform, vendor or protocol we cannot reshape;
 - doc comments defining a public API contract;
 - links to an issue or spec;
-- `# agent-default` / `// agent-default (not a user rule): YYYY-MM-DD` markers for unrequested defaults.
+- `# agent-default` / `// agent-default (not a user rule): YYYY-MM-DD` markers for unrequested defaults;
+- `// agent-rule (not a user rule): YYYY-MM-DD — why` and `// user-rule: YYYY-MM-DD — "his words"` markers for rules agents are given (below).
 
 If our own code needs a comment to explain something surprising, rename or restructure the code instead. Do not silence real lint or type errors with suppressions; only suppress a rule when it is pedantic or style-only and explain why.
+
+## Rules for agents
+
+What agents are told (prompt, tool descriptions, refusals, skills) says what there is and how it works, and leaves the rest to their judgement. Thomas: "we should remove these arbitrary rules". So don't add ones he didn't state: no "never", "stop at", "only if asked", approval or number of attempts because it seems prudent. Say the fact behind it instead: "your owner can take over in the desktop", not "stop at a sign-in".
+
+When a rule is needed all the same, it goes in `src/agent-rules.ts`, with a marker above it that says whose it is: `user-rule` with his words, or `agent-rule` with the reason. Tell him in your last message about an `agent-rule` you added, so that he can overturn it. One you find elsewhere, unmarked, is not his: remove it, or move it there. A rule that code enforces, such as an approval, gets the same marker where it is set.
 
 ## Checks and tests
 

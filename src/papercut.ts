@@ -24,7 +24,7 @@ export function papercutTool(target: "sandbox" | "runner") {
   return defineTool({
     name: "papercut",
     description:
-      "Record small tool, UI or workflow friction you directly encountered, once per distinct snag in a task. Goes to your owner's papercuts in sessions_sql, not an issue tracker. Use sanitized text only; skip if unsure. Not for blockers, tracked bugs, requested work, status or speculation.",
+      "Record small tool, UI or workflow friction you directly encountered, once per distinct snag in a task. Goes to your owner's papercuts in sessions_sql, not an issue tracker. Use sanitized text only. Not for blockers, tracked bugs, requested work, status or speculation.",
     // agent-default (not a user rule): 2026-12-26 — field lengths from Vibes.
     parameters: obj({
       note: str({
