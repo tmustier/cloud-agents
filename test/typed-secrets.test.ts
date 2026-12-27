@@ -115,6 +115,25 @@ describe("a secret that is typed into pages", () => {
     ).toThrow("one line");
   });
 
+  it("has a billing address that agents read, kept until it is changed or taken away", () => {
+    const secrets = withCard();
+    const told = () => secretsText(secrets.forAgent("trip"), "me/trip");
+    expect(told()).toContain("no billing address");
+    const use = { kind: "typed", form: "card" };
+    const set = (change: Parameters<typeof parseSecretChange>[2]) =>
+      secrets.set(parseSecretChange("CARD", "me/trip", change));
+    set({ use: { ...use, address: " 1 Main St, New York, NY 10001, USA " } });
+    expect(told()).toContain("Visa ending 4242. Its billing address");
+    expect(told()).toContain(": 1 Main St, New York, NY 10001, USA");
+    set({ value: card({ number: "5555555555554444" }), use });
+    expect(told()).toContain("Mastercard ending 4444. Its billing address");
+    set({ value: card() });
+    expect(told()).toContain("1 Main St");
+    set({ use: { ...use, address: "" } });
+    expect(told()).toContain("no billing address");
+    expect(() => set({ use: { ...use, address: "1 Main St\nNew York" } })).toThrow("one line");
+  });
+
   it("is in no request, no environment and no list an agent or the page gets", () => {
     const secrets = withCard();
     const values = secrets.valuesForAgent("trip");

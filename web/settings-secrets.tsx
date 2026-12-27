@@ -12,6 +12,9 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const keyOf = ({ name, repo }: Pick<SecretRow, "name" | "repo">): string => `${repo ?? ""} ${name}`;
 
+/** What is open while a card's billing address is changed. */
+const addressOf = (secret: Pick<SecretRow, "name" | "repo">): string => `address ${keyOf(secret)}`;
+
 const sentence = (text: string): string => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
 
 /** Secrets by the agents that get them: every agent's first, then each repository's. */
@@ -48,6 +51,17 @@ export function Secrets() {
                     >
                       Replace the value
                     </button>
+                    {isCardUse(secret.use) && (
+                      <button
+                        type="button"
+                        className="plain"
+                        onClick={() =>
+                          setOpen(open === addressOf(secret) ? undefined : addressOf(secret))
+                        }
+                      >
+                        Billing address
+                      </button>
+                    )}
                     <Act
                       label="Remove"
                       isRisky
@@ -59,8 +73,18 @@ export function Secrets() {
                   </>
                 }
               >
+                {open === addressOf(secret) && isCardUse(secret.use) && (
+                  <AddressForm
+                    use={secret.use}
+                    save={async (use) => {
+                      await api.setSecret(secret.name, secret.repo, { use });
+                      await refresh();
+                    }}
+                    onClose={() => setOpen(undefined)}
+                  />
+                )}
                 {open === keyOf(secret) &&
-                  (secret.use.kind === "typed" && secret.use.form === "card" ? (
+                  (isCardUse(secret.use) ? (
                     <NewCard
                       save={async (value) => {
                         await api.setSecret(secret.name, secret.repo, { value });
@@ -98,6 +122,12 @@ type Kind = SecretUse["kind"];
 type Form = Extract<SecretUse, { kind: "typed" }>["form"];
 
 const KINDS: ReadonlyArray<Kind> = ["proxy", "env", "typed"];
+
+type CardUse = Extract<SecretUse, { form: "card" }>;
+
+function isCardUse(use: SecretUse): use is CardUse {
+  return use.kind === "typed" && use.form === "card";
+}
 
 type CardEntry = { number: string; expiry: string; code: string; name: string };
 
@@ -153,6 +183,59 @@ function CardFields({ card, onChange }: { card: CardEntry; onChange: (card: Card
   );
 }
 
+function AddressField({
+  address,
+  onChange,
+}: {
+  address: string;
+  onChange: (address: string) => void;
+}) {
+  return (
+    <label>
+      <span>Billing address, as your bank has it. Agents can read it</span>
+      <Input
+        autoComplete="billing street-address"
+        placeholder="1 Main St, Apt 2, New York, NY 10001, USA"
+        value={address}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function AddressForm({
+  use,
+  save,
+  onClose,
+}: {
+  use: CardUse;
+  save: (use: CardUse) => Promise<void>;
+  onClose: () => void;
+}) {
+  const action = useAction();
+  const [address, setAddress] = useState(use.address ?? "");
+  return (
+    <form
+      className="fields"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void action.run(() => save({ ...use, address })).then((saved) => saved && onClose());
+      }}
+    >
+      <AddressField address={address} onChange={setAddress} />
+      <Notice problem={action.problem} />
+      <div className="does">
+        <Button type="submit" disabled={action.pending}>
+          Save
+        </Button>
+        <button type="button" className="plain" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function NewCard({
   save,
   onClose,
@@ -191,6 +274,7 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
   const [repo, setRepo] = useState("");
   const [kind, setKind] = useState<Kind>("proxy");
   const [form, setForm] = useState<Form>("card");
+  const [address, setAddress] = useState("");
   const [card, setCard] = useState(NO_CARD);
   const [hosts, setHosts] = useState("");
   const [header, setHeader] = useState("");
@@ -214,7 +298,7 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
       ? { kind }
       : kind === "typed"
         ? form === "card"
-          ? { kind, form, card: "" }
+          ? { kind, form, card: "", address }
           : { kind, form }
         : header.trim() === ""
           ? { kind, hosts: named, header: "Authorization: Bearer {secret}" }
@@ -303,7 +387,12 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
             <SegmentedControl.Item value="card">A card</SegmentedControl.Item>
             <SegmentedControl.Item value="text">One line of text</SegmentedControl.Item>
           </SegmentedControl.Root>
-          {isCard && <CardFields card={card} onChange={setCard} />}
+          {isCard && (
+            <>
+              <CardFields card={card} onChange={setCard} />
+              <AddressField address={address} onChange={setAddress} />
+            </>
+          )}
         </>
       ) : kind === "proxy" ? (
         <>
