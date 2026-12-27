@@ -1322,12 +1322,6 @@ a.sub:active {
   overflow-wrap: anywhere;
 }
 
-.questions[data-brief] {
-  gap: 14px;
-  padding: 2px 16px 10px 38px;
-  border: 0;
-}
-
 .question,
 .questions .options {
   display: flex;
@@ -1345,16 +1339,6 @@ a.sub:active {
   font-weight: 600;
 }
 
-.questions[data-brief] h3 {
-  font-size: var(--text-dense);
-  font-weight: 500;
-}
-
-.questions[data-brief] .options {
-  flex-direction: row;
-  flex-wrap: wrap;
-}
-
 .option {
   display: flex;
   flex-direction: column;
@@ -1366,12 +1350,6 @@ a.sub:active {
   border-radius: var(--round-card);
   background: var(--fill);
   text-align: start;
-}
-
-.questions[data-brief] .option {
-  min-block-size: 38px;
-  padding: 6px 14px;
-  border-radius: var(--round-full);
 }
 
 .option:active {
@@ -1402,10 +1380,6 @@ a.sub:active {
 .option.other {
   background: none;
   color: var(--quiet);
-}
-
-.questions[data-brief] .option.other {
-  padding-inline: 8px;
 }
 
 .own-words {
@@ -1988,22 +1962,6 @@ a.sub:active {
   font-variant-numeric: tabular-nums;
   line-height: 16px;
   text-align: center;
-}
-
-.answers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 2px 16px 8px;
-}
-
-.answers:empty {
-  display: none;
-}
-
-.answers .notice {
-  flex: 1 0 100%;
-  margin: 0;
 }
 
 .list ul ul .answers {
@@ -2823,7 +2781,6 @@ button.number {
 .list button[data-hierarchy]:not([data-icon-button]),
 .changes button[data-hierarchy]:not([data-icon-button]),
 .notify button[data-hierarchy]:not([data-icon-button]),
-.toasts button[data-hierarchy]:not([data-icon-button]),
 dialog button[data-hierarchy]:not([data-icon-button]) {
   border-radius: var(--round-full);
   padding-inline: 16px;
@@ -2833,7 +2790,6 @@ dialog button[data-hierarchy]:not([data-icon-button]) {
 .list button[data-hierarchy="secondary"]:not([data-icon-button]),
 .changes button[data-hierarchy="secondary"]:not([data-icon-button]),
 .notify button[data-hierarchy="secondary"]:not([data-icon-button]),
-.toasts button[data-hierarchy="secondary"]:not([data-icon-button]),
 dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   --button-fill: var(--fill);
   --button-fill-hover: var(--semantic-color-background-fill-secondary-hover);
@@ -3470,40 +3426,81 @@ img.logo {
   pointer-events: none;
 }
 
+/* One line, out of the way: beside the + of the list, under the head of a chat, at the foot of a wide page's list. */
 .toasts {
   position: fixed;
   z-index: 6;
-  /* Above the + of the list and the message box of a chat. */
-  inset-block-end: calc(env(safe-area-inset-bottom) + 104px);
-  inset-inline: 16px;
+  inset-block-end: calc(env(safe-area-inset-bottom) + 24px);
+  inset-inline: 16px 88px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   pointer-events: none;
 }
 
-.toasts > * {
-  inline-size: 100%;
-  max-inline-size: 420px;
-  background: var(--semantic-color-background-canvas);
-  box-shadow: 0 4px 24px rgb(0 0 0 / 0.35);
-  pointer-events: auto;
-}
-
-.toasts .toast {
+.toast {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 14px;
-  border: var(--line);
-  border-radius: var(--round-card);
+  max-inline-size: 100%;
+  min-block-size: 40px;
+  padding-inline: 16px 4px;
+  border-radius: var(--round-full);
+  background: var(--semantic-color-background-fill-secondary);
+  box-shadow: var(--semantic-shadow-popup);
+  font-size: var(--text-dense);
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.toasts .notice {
+.toast .gist {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.toast .notice {
   flex: 1;
   margin: 0;
+  padding: 8px 0;
+  background: none;
+}
+
+.toast button {
+  position: relative;
+  flex: none;
+  min-block-size: 40px;
+  padding-inline: 12px;
+  color: var(--semantic-color-text-link);
+  font-weight: 600;
+}
+
+.toast button[aria-label] {
+  display: grid;
+  place-items: center;
+  padding-inline: 8px 12px;
+  color: var(--quiet);
+}
+
+.toast svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+@media (width < 860px) {
+  main[data-inside] ~ .toasts {
+    inset-block: calc(env(safe-area-inset-top) + 60px) auto;
+    inset-inline: 16px;
+    align-items: center;
+  }
+}
+
+@media (width >= 860px) {
+  .toasts {
+    inset-inline: 12px auto;
+    inline-size: 276px;
+  }
 }
 
 .agent-chip {
@@ -3524,12 +3521,9 @@ img.logo {
 @media (pointer: coarse) {
   :is(.questions, .job) .buttons button,
   .own-words button,
-  .toasts button,
   .part button[data-hierarchy],
-  .questions[data-brief] .option,
   .group h2 button,
   .resting button,
-  .started,
   .sub {
     min-block-size: 44px;
   }
@@ -3545,6 +3539,7 @@ img.logo {
 
   .fold > summary,
   .filters button,
+  .started,
   .group .sweep,
   .job .script summary,
   .approval > a,
@@ -3557,6 +3552,7 @@ img.logo {
 
   .fold > summary::after,
   .filters button::after,
+  .started::after,
   .group .sweep::after {
     position: absolute;
     inset: -6px 0;

@@ -6,10 +6,11 @@ export function startedWords(below: ReadonlyArray<AgentRow>): string {
     const found = below.filter(of).length;
     return found === 0 ? [] : [`${found} ${words}`];
   };
+  const asking = below.filter((agent) => agent.needsYou !== undefined).length;
   return [
     below.length === 1 ? "1 agent" : `${below.length} agents`,
     ...count((agent) => agent.status === "running" && agent.retry === undefined, "working"),
     ...count((agent) => agent.retry !== undefined, "held up"),
-    ...count((agent) => agent.needsYou !== undefined, "for you"),
+    ...(asking === 0 ? [] : [`${asking} ${asking === 1 ? "asks" : "ask"} you`]),
   ].join(" · ");
 }

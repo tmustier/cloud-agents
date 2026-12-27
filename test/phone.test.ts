@@ -115,6 +115,6 @@ describe("the line for the agents one started", () => {
         agent("b", { needsYou: "question" }),
         agent("c"),
       ]),
-    ).toBe("3 agents · 1 working · 1 for you");
+    ).toBe("3 agents · 1 working · 1 asks you");
   });
 });
