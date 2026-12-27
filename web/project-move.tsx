@@ -94,7 +94,7 @@ export function MoveDialog({
         {chosen === NEW && (
           <Input
             aria-label="The new project’s name"
-            placeholder="Its name"
+            placeholder="Project name"
             value={name}
             onChange={(event) => setName(event.target.value)}
             autoFocus

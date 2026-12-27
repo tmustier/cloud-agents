@@ -1412,6 +1412,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("negotiates a Codex Live call in the Worker runtime", async () => {
+    await worker.api(
+      "PUT",
+      "/credentials/openai-codex",
+      await chatGptSignIn().read("openai-codex"),
+    );
+    const answer = await fetch(`${worker.url}/voice/call`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${worker.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ sdp: "v=0\r\noffer" }),
+    });
+    expect(await answer.text()).toBe("v=0\r\nanswer");
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get("content-type")).toBe("application/sdp");
+  });
+
   it("delivers a voice message from the file store as native audio on Astra", async () => {
     await worker.api(
       "PUT",

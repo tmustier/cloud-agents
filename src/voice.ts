@@ -67,7 +67,7 @@ export async function liveCall(
   try {
     const response = await fetch(CALL, {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       headers: {
         authorization: `Bearer ${access}`,
         "chatgpt-account-id": account,

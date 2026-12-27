@@ -6,9 +6,12 @@ import { answerSuperhuman } from "./superhuman.ts";
 /** Every request the Worker makes. A host without a stand-in is refused, so nothing leaves this machine. */
 export async function outside(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = new Request(input, uncompressed(init));
-  const { host } = new URL(request.url);
+  const { host, pathname } = new URL(request.url);
   switch (host) {
     case "chatgpt.com":
+      if (pathname === "/backend-api/codex/realtime/calls") {
+        return new Response("v=0\r\nanswer", { headers: { "content-type": "application/sdp" } });
+      }
       return answerCodex(request);
     case "api.anthropic.com":
       return answerModel(request);

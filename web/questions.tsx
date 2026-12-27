@@ -82,7 +82,7 @@ export function Questions({
     <section
       className="questions"
       data-brief={isBrief ? "" : undefined}
-      aria-label={asks.length === 1 ? "Its question" : "Its questions"}
+      aria-label={asks.length === 1 ? "Question" : "Questions"}
     >
       {asks.map((ask, index) => (
         <Question
@@ -114,7 +114,7 @@ export function Questions({
                 setPicked(new Map([...picks, ...[...picked].filter(([, text]) => text !== "")]))
               }
             >
-              Take its picks
+              Take the agent’s picks
             </Button>
           )}
         </div>
@@ -166,7 +166,7 @@ function Question({
           >
             <span>
               {label}
-              {label === pick && <span className="pick">its pick</span>}
+              {label === pick && <span className="pick">agent pick</span>}
             </span>
             {effect !== undefined && !isBrief && <span className="quiet">{effect}</span>}
           </button>
