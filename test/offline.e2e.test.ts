@@ -1142,17 +1142,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
     const isShown = `[...document.querySelectorAll('[data-agent="${id}"]')].length > 0`;
     await press(".chat", '[aria-label="Archive"]');
-    await until(`document.querySelector(".toasts .held")?.innerText.startsWith("Archived")`);
+    await until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);
     await until(`location.pathname !== "/a/${id}" && !(${isShown})`);
-    await press(".toasts", ".held button");
+    await press(".toast", "button");
     await until(isShown);
     expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".list", `[data-agent="${id}"]`);
     await until(`location.pathname === "/a/${id}"`);
     await press(".chat", '[aria-label="Archive"]');
-    await until(`document.querySelector(".toasts") !== null`);
-    await until(`document.querySelector(".toasts") === null`);
-    expect(await listing(id)).toBeUndefined();
+    await press(".toast", '[aria-label="Dismiss"]');
+    expect((await page.run(`document.querySelector(".toast") === null`)).value).toBe(true);
+    await vi.waitFor(async () => expect(await listing(id)).toBeUndefined(), WAIT);
     await page.close();
 
     const other = await start("Tidy me <b>away</b>");
@@ -1233,8 +1233,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await button("Resume");
       await vi.waitFor(async () => expect(await only()).not.toHaveProperty("isPaused"), WAIT);
       await button("End");
-      await until(`document.querySelector(".toasts .held")?.innerText.startsWith("Ended")`);
-      await press(".toasts .held button");
+      await until(`document.querySelector(".toast")?.innerText.startsWith("Ended")`);
+      await press(".toast button");
       await until(`document.querySelector(".job") !== null`);
       expect(await only()).toBeDefined();
       await press(".job summary");
@@ -1300,7 +1300,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.querySelector('.chat [aria-label="Archive"]') !== null`);
       await key("e");
       await until(`location.pathname.startsWith("/a/") && location.pathname !== "/a/${second}"`);
-      await until(`document.querySelector(".toasts .held")?.innerText.startsWith("Archived")`);
+      await until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);
       await key("z");
       await until(`document.querySelector(".toasts") === null`);
       expect(await listing(second)).toBeDefined();

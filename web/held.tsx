@@ -10,6 +10,7 @@ import {
 } from "react";
 import { problemOf, useNow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import { CloseIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
 
@@ -23,7 +24,7 @@ type Held = {
   /** Sent, and maybe not in the list yet. */
   sent: ReadonlySet<string>;
   problems: ReadonlyMap<string, Problem>;
-  /** Sends once `ms` are over in which it can be taken back. With `about`, the page itself shows it meanwhile. */
+  /** Sends once `ms` are over in which it can be taken back. With `about`, a line on the page says so meanwhile. */
   press: (key: string, of: ToPress) => void;
   undo: (key: string) => void;
 };
@@ -103,8 +104,8 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       ? []
       : [{ name: "undo", label: `Undo: ${newest[1].said}`, run: () => undo(newest[0]) }],
   );
-  const shown = [...presses].flatMap(([key, { said, about, until }]) =>
-    about === undefined ? [] : [{ key, said, about, until }],
+  const shown = [...presses].flatMap(([key, { said, about }]) =>
+    about === undefined ? [] : [{ key, said, about }],
   );
   const failed = [...problems].filter(([key]) => key.startsWith(ARCHIVE));
   return (
@@ -113,19 +114,65 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
       {shown.length + failed.length > 0 && (
         <div className="toasts">
           {failed.map(([key, problem]) => (
-            <div key={key} className="toast">
+            <Toast key={key} onGone={() => undo(key)}>
               <Notice problem={problem} />
-              <Button hierarchy="secondary" onClick={() => undo(key)}>
-                Close
-              </Button>
-            </div>
+            </Toast>
           ))}
-          {shown.map(({ key, said, about, until }) => (
-            <HeldPress key={key} press={{ said, until }} about={about} onUndo={() => undo(key)} />
+          {shown.map(({ key, said, about }) => (
+            <Toast key={key} onGone={() => void send(key)}>
+              <span className="gist">
+                <b>{said}</b> {about}
+              </span>
+              <button type="button" onClick={() => undo(key)}>
+                Undo
+              </button>
+            </Toast>
           ))}
         </div>
       )}
     </HeldContext>
+  );
+}
+
+// agent-default (not a user rule): 2026-12-27 — how far a finger pushes a line before it goes.
+const PUSH = 40;
+
+/** A line about what was just done, which goes by itself, by its button, or with a push to any side. */
+function Toast({ onGone, children }: { onGone: () => void; children: React.ReactNode }) {
+  const from = useRef<{ x: number; y: number }>(undefined);
+  const [by, setBy] = useState({ x: 0, y: 0 });
+  const settle = () => {
+    from.current = undefined;
+    setBy({ x: 0, y: 0 });
+  };
+  return (
+    <div
+      className="toast"
+      role="status"
+      style={{ translate: `${by.x}px ${by.y}px` }}
+      onPointerDown={({ clientX: x, clientY: y }) => {
+        from.current = { x, y };
+      }}
+      onPointerMove={({ clientX, clientY }) => {
+        if (from.current !== undefined) {
+          setBy({ x: clientX - from.current.x, y: clientY - from.current.y });
+        }
+      }}
+      onPointerUp={() => {
+        const isPushed = Math.hypot(by.x, by.y) > PUSH;
+        settle();
+        if (isPushed) {
+          onGone();
+        }
+      }}
+      onPointerCancel={settle}
+      onPointerLeave={settle}
+    >
+      {children}
+      <button type="button" aria-label="Dismiss" onClick={onGone}>
+        <CloseIcon />
+      </button>
+    </div>
   );
 }
 

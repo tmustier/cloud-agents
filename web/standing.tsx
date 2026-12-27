@@ -138,7 +138,7 @@ function Job({
           onClick={() =>
             press(keyOf(id), {
               said: "Ended",
-              about: when,
+              about: "the schedule",
               ms: HOLD_MS,
               send: async () => {
                 await api.schedule(agent, "stop", id);
