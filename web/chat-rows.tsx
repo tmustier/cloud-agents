@@ -9,7 +9,7 @@ import { createContext, memo, useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentLanding, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf, treeOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { didOf, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
@@ -35,6 +35,9 @@ import { Diff } from "./diff.tsx";
 import { useAction, useNow } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
+import { handBackOf } from "./hand-back.ts";
+import type { ProofKind } from "./hand-back.ts";
+import { Tracks } from "./tracks.tsx";
 import { isLivePage } from "../src/live-page.ts";
 import { LivePage } from "./live-page.tsx";
 import { Pictures, PictureStrip, Recording } from "./pictures.tsx";
@@ -42,6 +45,8 @@ import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
 import { withoutPictureMarks } from "./sending.ts";
 import { startedWords } from "./started.ts";
+
+const NONE: ReadonlyArray<AgentLanding> = [];
 
 type Whole = (entries: ReadonlyArray<number>) => Promise<Array<TimelineEntry>>;
 
@@ -53,6 +58,7 @@ export const ChatRow = memo(function ChatRow({
   going,
   whole,
   target,
+  landings = NONE,
 }: {
   row: Shown | Turn;
   agent: string;
@@ -63,6 +69,8 @@ export const ChatRow = memo(function ChatRow({
   whole: Whole;
   /** The row a link to this chat names. */
   target: string | undefined;
+  /** The branches that the chat's last answer shows the way of. */
+  landings?: ReadonlyArray<AgentLanding>;
 }) {
   switch (row.kind) {
     case "message":
@@ -93,7 +101,12 @@ export const ChatRow = memo(function ChatRow({
           id={`m${row.key}`}
           data-linked={row.key === target ? "" : undefined}
         >
-          <Answer text={row.text} writing={row.writing} />
+          <HandBackAnswer
+            text={row.text}
+            writing={row.writing}
+            landings={landings}
+            onQuote={onQuote}
+          />
           {row.at !== undefined && (
             <div className="acts">
               <CopyButton value={row.text} aria-label="Copy answer" hierarchy="tertiary" />
@@ -548,6 +561,60 @@ function Answer({ text, writing }: { text: string; writing: boolean }) {
   return (
     <div className="answer" data-text-context="prose">
       <Markdown breaks text={linked} writing={writing} components={answerComponents} />
+    </div>
+  );
+}
+
+const PROOF: Record<ProofKind, string> = {
+  chose: "Chose for you",
+  checked: "Checked",
+  notChecked: "Not checked",
+  leftOpen: "Left open",
+};
+
+/** An answer that hands back work: its result, then the proof on a strip, then the rest behind a line. */
+function HandBackAnswer({
+  text,
+  writing,
+  landings,
+  onQuote,
+}: {
+  text: string;
+  writing: boolean;
+  landings: ReadonlyArray<AgentLanding>;
+  onQuote: (text: string) => void;
+}) {
+  const handed = useMemo(() => handBackOf(text), [text]);
+  if (handed === undefined) {
+    return <Answer text={text} writing={writing} />;
+  }
+  const { result, proof, rest } = handed;
+  return (
+    <div className="hand-back">
+      {result !== "" && <Answer text={result} writing={false} />}
+      <dl className="proof">
+        {proof.map(({ kind, text: said }) => (
+          <div key={kind} data-kind={kind}>
+            <dt>
+              {PROOF[kind]}
+              {kind === "chose" && !writing && (
+                <button type="button" className="plain" onClick={() => onQuote(said)}>
+                  Change
+                </button>
+              )}
+            </dt>
+            <dd>
+              <Answer text={said} writing={writing && rest === undefined} />
+            </dd>
+          </div>
+        ))}
+        <Tracks landings={landings} />
+      </dl>
+      {rest !== undefined && (
+        <Fold title={rest.names.length === 0 ? "More" : rest.names.join(" · ")}>
+          <Answer text={rest.text} writing={writing} />
+        </Fold>
+      )}
     </div>
   );
 }

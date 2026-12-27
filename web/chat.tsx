@@ -5,7 +5,7 @@ import type { ComposerActions } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
-import { ancestorsOf, canArchive } from "../clients/pi-roam/agent-tree.ts";
+import { ancestorsOf, canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
@@ -54,6 +54,7 @@ import type { Sent } from "./message-box.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
+import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
@@ -67,6 +68,8 @@ import { Awaited, WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
+// agent-default (not a user rule): 2026-12-27 — an answer that is new and longer than the screen opens at its start, with this much of what is above it.
+const ABOVE_ANSWER = 44;
 
 export function Chat({
   id,
@@ -169,6 +172,29 @@ export function Chat({
     }
   }, []);
   useLayoutEffect(toEnd, [toEnd, rows, onTheirWay.length]);
+  // The list, which knows what is unread, may be read after the chat.
+  const [wasUnread, setWasUnread] = useState(agent && agent.unread === true);
+  if (wasUnread === undefined && agent !== undefined) {
+    setWasUnread(agent.unread === true);
+  }
+  const isPlaced = useRef(target !== undefined);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (isPlaced.current || newest === undefined || element === null || wasUnread === undefined) {
+      return;
+    }
+    isPlaced.current = true;
+    const answer = rows.findLast((row) => row.kind !== "made");
+    const start =
+      wasUnread && answer?.kind === "answer"
+        ? element.querySelector(`#m${CSS.escape(answer.key)}`)?.getBoundingClientRect().top
+        : undefined;
+    const { top } = element.getBoundingClientRect();
+    if (start !== undefined && start < top) {
+      atEnd.current = false;
+      element.scrollTop += start - top - ABOVE_ANSWER;
+    }
+  }, [newest, rows, wasUnread]);
   const { run } = action;
   useEffect(() => {
     if (target === undefined || target === reached.current) {
@@ -354,6 +380,10 @@ export function Chat({
   ]);
   const parent = agents.find((one) => one.id === agent?.parentId);
   const nodes = useMemo(() => nodesOf(agents), [agents]);
+  const tracked = useMemo(() => {
+    const node = nodes.get(id);
+    return node === undefined ? [] : trackedOf(landingsOf(familyOf(node)));
+  }, [nodes, id]);
   const news = useMemo(() => withNews(agents, id), [agents, id]);
   const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
@@ -519,6 +549,7 @@ export function Chat({
                       going={busy && index === newestRow}
                       whole={whole}
                       target={target}
+                      {...(index === newestRow && !busy && { landings: tracked })}
                     />
                   ))}
                 </NodesContext>
