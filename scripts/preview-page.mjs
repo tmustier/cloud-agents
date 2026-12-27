@@ -26,6 +26,15 @@ const now = Date.now();
 const APP = "ada/weather-app";
 const SITE = "ada/website";
 
+const PHONE = {
+  number: "+442079460123",
+  international: "+44 20 7946 0123",
+  code: "+44",
+  withoutCode: "2079460123",
+  national: "020 7946 0123",
+  country: { code: "GB", name: "United Kingdom" },
+};
+
 let projects = [
   { id: "p-app", name: "weather-app", repo: APP },
   { id: "p-site", name: "website", repo: SITE, sharing: "view" },
@@ -933,6 +942,33 @@ const settings = {
     },
   ],
   accounts: [{ email: "ada@example.com", isDefault: true }],
+  details: {
+    phone: PHONE,
+    addresses: [
+      {
+        id: "home",
+        name: "Home",
+        address: {
+          street: "1 Main St",
+          unit: "Apt 2",
+          city: "New York",
+          region: "NY",
+          postcode: "10001",
+          country: "United States",
+        },
+      },
+      {
+        id: "office",
+        name: "Office",
+        address: {
+          street: "10 Example Street",
+          city: "London",
+          postcode: "N1 1AA",
+          country: "United Kingdom",
+        },
+      },
+    ],
+  },
   secrets: [
     {
       name: "NPM_TOKEN",
@@ -943,7 +979,7 @@ const settings = {
     {
       name: "CARD",
       use: { kind: "typed", form: "card", card: "Visa ending 4242" },
-      how: "Visa ending 4242, typed into payment forms when you approve; agents cannot read it. No billing address",
+      how: "Visa ending 4242, typed into payment forms when you approve; agents cannot read it",
       updatedAt: now - 2 * HOUR,
     },
     {
@@ -1101,6 +1137,16 @@ function settingsAnswer(method, kind, id, body, query) {
     Object.assign(row, { state: "ready", tools: 30, offered: 30, approval: 18 });
     return { state: "ready" };
   }
+  if (kind === "details") {
+    if (method === "PUT") {
+      const { phone, ...others } = body;
+      Object.assign(settings.details, others);
+      if (phone !== undefined) {
+        settings.details.phone = phone === "" ? undefined : { ...PHONE, international: phone };
+      }
+    }
+    return settings.details;
+  }
   if (kind === "secrets") {
     const asked = query.get("repo");
     const repo = asked === null || asked === "none" ? undefined : asked;
@@ -1120,7 +1166,7 @@ function settingsAnswer(method, kind, id, body, query) {
       use.kind === "env"
         ? "environment variable, readable by agents"
         : use.kind === "typed"
-          ? `${use.form === "card" ? `Visa ending ${body.value ? JSON.parse(body.value).number.slice(-4) : "4242"}, typed into payment forms` : "typed into web pages"} when you approve; agents cannot read it${use.form !== "card" ? "" : Object.values(use.address ?? {}).some(Boolean) ? `. Billing address, which they can read: ${Object.values(use.address).filter(Boolean).join(", ")}` : ". No billing address"}`
+          ? `${use.form === "card" ? `Visa ending ${body.value ? JSON.parse(body.value).number.slice(-4) : "4242"}, typed into payment forms` : "typed into web pages"} when you approve; agents cannot read it`
           : `added to HTTPS requests to ${use.hosts.join(", ")} as "${use.header ?? "Authorization: Bearer {secret}"}"`;
     const kept = { name: id, ...(repo && { repo }), use, how, updatedAt: now };
     settings.secrets = [...others, kept];

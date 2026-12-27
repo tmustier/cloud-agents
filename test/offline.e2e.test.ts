@@ -587,6 +587,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/credentials/antigravity");
   });
 
+  it("gives an agent its owner's details when it asks for them, and only then", async () => {
+    const home = { id: "h", name: "Home", address: { street: "1 Main St", city: "New York" } };
+    await expect(worker.api("PUT", "/details", { phone: "020 7946 0123" })).rejects.toThrow(
+      "country code",
+    );
+    const kept = await worker.api("PUT", "/details", {
+      addresses: [home],
+      phone: "+44 20 7946 0123",
+    });
+    expect(kept.json).toMatchObject({ phone: { national: "020 7946 0123" }, addresses: [home] });
+    const id = await start("/owner_details {}");
+    await says(id, "assistant", "- Home (the default): street: 1 Main St; city: New York");
+    await says(id, "assistant", "without the country code 2079460123");
+    await worker.api("PUT", "/details", { addresses: [], phone: "" });
+    expect((await worker.api("GET", "/details")).json).toEqual({ addresses: [] });
+  });
+
   it("types no secret that an agent does not have, and asks nobody about it", async () => {
     const card = { number: "4242 4242 4242 4242", expiry: "03/30", code: "737", name: "Ada" };
     const kept = await worker.api("PUT", "/secrets/CARD", {

@@ -1,6 +1,7 @@
 import { api } from "./api.ts";
 import { back, useRead } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
+import { YourDetails } from "./settings-details.tsx";
 import { Connections } from "./settings-connections.tsx";
 import { Keys } from "./settings-keys.tsx";
 import { ModelSignIns } from "./settings-models.tsx";
@@ -11,6 +12,7 @@ import { WorkspacePart } from "./settings-workspace.tsx";
 /** Your sign-ins, keys, connections and secrets. Their values go in here and are never shown again. */
 export function Settings() {
   const { value: person } = useRead(api.whoami);
+  const { value: details, problem, refresh } = useRead(api.details);
   return (
     <section className="chat" aria-label="Settings">
       <header className="bar">
@@ -29,7 +31,8 @@ export function Settings() {
           <ModelSignIns />
           <Keys />
           <Connections />
-          <Secrets />
+          <YourDetails details={details} problem={problem} refresh={refresh} />
+          <Secrets addresses={details?.addresses} />
           <Projects />
           <WorkspacePart />
           {person !== undefined && (

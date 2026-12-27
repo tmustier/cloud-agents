@@ -115,47 +115,18 @@ describe("a secret that is typed into pages", () => {
     ).toThrow("one line");
   });
 
-  it("has a billing address that agents read, kept until it is changed or taken away", () => {
+  it("keeps which address it is billed to until that is changed", () => {
     const secrets = withCard();
-    const told = () => secretsText(secrets.forAgent("trip"), "me/trip");
-    expect(told()).toContain("no billing address");
+    const billing = () => secrets.forAgent("trip")[0]?.use;
     const use = { kind: "typed", form: "card" };
     const set = (change: Parameters<typeof parseSecretChange>[2]) =>
       secrets.set(parseSecretChange("CARD", "me/trip", change));
-    set({
-      use: {
-        ...use,
-        address: {
-          street: " 1 Main St ",
-          unit: "",
-          city: "New York",
-          region: "NY",
-          postcode: "10001",
-        },
-      },
-    });
-    expect(told()).toContain("Visa ending 4242. Its billing address");
-    expect(told()).toContain(
-      ": street: 1 Main St; city: New York; state or region: NY; ZIP or postcode: 10001",
-    );
-    expect(
-      secrets
-        .all()
-        .map(({ use: one }) => describeUse(one))
-        .join(),
-    ).toContain("1 Main St, New York, NY, 10001");
+    set({ use: { ...use, billing: "office" } });
     set({ value: card({ number: "5555555555554444" }), use });
-    expect(told()).toContain("Mastercard ending 4444. Its billing address");
-    set({ value: card() });
-    expect(told()).toContain("1 Main St");
-    set({ use: { ...use, address: { street: "" } } });
-    expect(told()).toContain("no billing address");
-    expect(() => set({ use: { ...use, address: { street: "1 Main St\nNew York" } } })).toThrow(
-      "one line",
-    );
-    expect(() => set({ use: { ...use, address: { town: "York" } } })).toThrow("street, unit, city");
-    set({ use: { ...use, address: "1 Main St, New York" } });
-    expect(told()).toContain("street: 1 Main St, New York");
+    expect(billing()).toMatchObject({ card: "Mastercard ending 4444", billing: "office" });
+    set({ use: { ...use, billing: "" } });
+    expect(billing()).toMatchObject({ billing: "" });
+    expect(() => set({ use: { ...use, address: { city: "York" } } })).toThrow("load this page");
   });
 
   it("is in no request, no environment and no list an agent or the page gets", () => {

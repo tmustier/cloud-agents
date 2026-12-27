@@ -308,7 +308,7 @@ describe("the book of branches", () => {
     expect(kept.all().get("a1")).toEqual([
       { repo: REPO, branch: "fix", stage: "open", pull: 7, over: false },
     ]);
-    expect(kept.nextLookAt()).toBe(1000 + 2 * MINUTE);
+    expect(kept.nextLookAt()).toBe(4 * MINUTE);
 
     state.has = {
       pulls: [{ ...open, state: "closed", mergedAs: SQUASHED }],
@@ -316,7 +316,7 @@ describe("the book of branches", () => {
     };
     await kept.look(1000 + MINUTE);
     expect(kept.all().get("a1")?.[0]?.stage).toBe("open");
-    await kept.look(1000 + 2 * MINUTE);
+    await kept.look(4 * MINUTE);
     expect(kept.all().get("a1")).toEqual([
       { repo: REPO, branch: "fix", stage: "merged", pull: 7, over: true },
     ]);
@@ -362,12 +362,28 @@ describe("the book of branches", () => {
     expect(kept.all().get("a2")).toHaveLength(1);
   });
 
+  it("asks about a branch that isn't pushed once for every report, and again when GitHub couldn't say", async () => {
+    const { kept, state } = book({ down: true });
+    kept.report("a1", [branch({ pushed: false })], 0);
+    expect(kept.nextLookAt()).toBe(0);
+    await kept.look(0);
+    expect(kept.all().get("a1")).toBeUndefined();
+    expect(kept.nextLookAt()).toBe(2 * MINUTE);
+    state.has = { holds: { main: [] } };
+    await kept.look(2 * MINUTE);
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("unpushed");
+    expect(kept.nextLookAt()).toBeUndefined();
+    kept.report("a1", [branch({ pushed: false })], 9 * MINUTE);
+    expect(kept.nextLookAt()).toBe(0);
+  });
+
   it("finds a push the sandbox has no record of, and keeps it when the sandbox drops the branch", async () => {
     const { kept, state } = book({ holds: { main: [] } });
     kept.report("a1", [branch({ pushed: false })], 0);
     await kept.look(0);
     expect(kept.all().get("a1")?.[0]?.stage).toBe("unpushed");
     state.has = { holds: { main: [], fix: [HEAD] } };
+    kept.report("a1", [branch({ pushed: false })], 2 * MINUTE);
     await kept.look(2 * MINUTE);
     expect(kept.all().get("a1")?.[0]?.stage).toBe("pushed");
     kept.report("a1", [branch({ pushed: false })], 3 * MINUTE);
@@ -410,6 +426,20 @@ describe("the book of branches", () => {
     expect(lookAgainAt(0, 0)).toBe(2 * MINUTE);
     expect(lookAgainAt(0, 2 * HOUR)).toBe(2 * HOUR + 6 * MINUTE);
     expect(lookAgainAt(0, 100 * HOUR)).toBe(101 * HOUR);
+  });
+
+  it("asks again about many branches in one go", async () => {
+    const { kept } = book({ holds: { main: [], fix: [HEAD] } });
+    for (const n of Array.from({ length: 30 }, (_, index) => index)) {
+      kept.report(`a${n}`, [branch()], n * 1000);
+      await kept.look(n * 1000);
+    }
+    let looks = 0;
+    for (let at = kept.nextLookAt() ?? 0; at < 30 * MINUTE; at = kept.nextLookAt() ?? 0) {
+      await kept.look(at);
+      looks += 1;
+    }
+    expect(looks).toBeLessThan(15);
   });
 });
 

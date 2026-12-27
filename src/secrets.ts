@@ -3,15 +3,8 @@ import { matchDomainPattern, normalizeAllowedDomains } from "./egress-policy";
 import { isUnambiguous, isUnderPrefix } from "./job-spec";
 import { formatError, isJsonObject } from "./parse";
 import { parseRepo } from "./project";
-import {
-  addressForForm,
-  addressLine,
-  cardLabel,
-  checkTypedText,
-  parseAddress,
-  parseCard,
-} from "./typed-secrets";
-import type { BillingAddress, TypedSecret } from "./typed-secrets";
+import { cardLabel, checkTypedText, parseCard } from "./typed-secrets";
+import type { TypedSecret } from "./typed-secrets";
 
 /** The header a proxy secret is sent in: a line with `{secret}` for the value, or Basic authentication. */
 export type SecretHeader = { header: string } | { basicUser: string };
@@ -34,8 +27,8 @@ export type SecretUse =
       kind: "typed";
       form: "card";
       card: string;
-      /** Agents read it, to fill in a form's own fields and menus. */
-      address?: BillingAddress;
+      /** Which of its owner's addresses it is billed to (`Details`), when not to the default one. */
+      billing?: string;
     };
 
 /** A secret without its value (`GET /secrets`). */
@@ -120,12 +113,15 @@ export function parseSecretUse(value: unknown): SecretUse {
     return { kind: "typed", form: "text" };
   }
   if (value["kind"] === "typed" && value["form"] === "card") {
-    const { card, address } = value;
+    const { card, billing, address } = value;
+    if (address !== undefined) {
+      throw new Error("a card's address is now under Your details; load this page again");
+    }
     return {
       kind: "typed",
       form: "card",
       card: typeof card === "string" ? card : "",
-      ...(address !== undefined && { address: parseAddress(address) }),
+      ...(typeof billing === "string" && { billing }),
     };
   }
   const hosts = value["hosts"];
@@ -293,7 +289,7 @@ export function describeUse(use: SecretUse): string {
   }
   if (use.kind === "typed") {
     return use.form === "card"
-      ? `${use.card}, typed into payment forms when you approve; agents cannot read it. ${addressLine(use.address) === "" ? "No billing address" : `Billing address, which they can read: ${addressLine(use.address)}`}`
+      ? `${use.card}, typed into payment forms when you approve; agents cannot read it`
       : "typed into web pages when you approve; agents cannot read it";
   }
   const header = "basicUser" in use ? `Authorization: Basic ${use.basicUser}:${SLOT}` : use.header;
@@ -313,7 +309,7 @@ export function secretsText(
       use.kind === "env"
         ? `- $${name}`
         : use.kind === "typed"
-          ? `- ${name}: ${use.form === "card" ? `a payment card, ${use.card}. ${addressLine(use.address) === "" ? "Your owner has stored no billing address with it" : `Its billing address, for you to fill in where a form asks: ${addressForForm(use.address ?? {})}`}` : "one line of text"}`
+          ? `- ${name}: ${use.form === "card" ? `a payment card, ${use.card}` : "one line of text"}`
           : `- ${name}: ${describeUse(use)}`,
     );
   const where = repo === undefined ? "" : ` --repo ${repo}`;
@@ -341,8 +337,8 @@ export function secretsText(
   ].join("\n");
 }
 
-/** A card set again without its billing address keeps the one it has; an empty one takes it away. */
-function withAddress(
+/** A card set again without saying where it is billed to stays as it was; an empty `billing` means the default address. */
+function withBilling(
   use: SecretUse | undefined,
   before: SecretUse | undefined,
 ): SecretUse | undefined {
@@ -355,7 +351,7 @@ export function changedSecret(
   change: SecretChange,
   existing: SecretSetting | undefined,
 ): SecretSetting {
-  const use = withAddress(change.use, existing?.use) ?? existing?.use;
+  const use = withBilling(change.use, existing?.use) ?? existing?.use;
   const value = change.value ?? existing?.value;
   if (use === undefined) {
     throw new Error(

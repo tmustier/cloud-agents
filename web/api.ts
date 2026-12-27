@@ -17,6 +17,7 @@ import type {
   Speed,
   RepositoryOption,
 } from "../src/protocol.ts";
+import type { Details, ShownDetails } from "../src/details.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
 import type { Sharing } from "../src/sharing.ts";
 import type { AgentProject, ProjectChange } from "../src/agent-projects.ts";
@@ -351,6 +352,9 @@ export const api = {
       | { service: string; account?: string }
       | { access: string },
   ) => change(`/connectors/${encodeURIComponent(id)}`, of, "PUT"),
+  details: () => read<ShownDetails>("/details"),
+  /** Left out, a detail stays as it is; an empty phone or email is taken away. */
+  setDetails: (of: Partial<Details>) => change("/details", of, "PUT"),
   allSecrets: () => read<Array<SecretRow>>("/secrets"),
   /** Left out, `value` and `use` stay as they are. */
   setSecret: (name: string, repo: string | undefined, of: { value?: string; use?: SecretUse }) =>

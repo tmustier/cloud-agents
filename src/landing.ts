@@ -101,24 +101,6 @@ export async function finishLineOf(repo: string, ask: AskGitHub): Promise<Finish
   return release.ok && main !== RELEASE_BRANCH ? { main, release: RELEASE_BRANCH } : { main };
 }
 
-/** Whether `branch` has the commit `sha`; undefined when GitHub knows no such commit. */
-async function holds(
-  repo: string,
-  branch: string,
-  sha: string,
-  ask: AskGitHub,
-): Promise<boolean | undefined> {
-  const response = await ask(
-    `/repos/${repo}/compare/${encodeURIComponent(branch)}...${sha}?per_page=1`,
-  );
-  if (response.status === 404) {
-    // GitHub answers 404 also for a commit it has, when that shares no history with the branch.
-    return (await response.text()).includes("No common ancestor") ? false : undefined;
-  }
-  const { status } = await objectFrom(response, `${sha} in ${repo}`);
-  return status === "identical" || status === "behind";
-}
-
 const GITHUB_PAGE = 100;
 
 /** A cherry-pick or a rebase keeps who wrote a commit, when, and the message. */
@@ -151,37 +133,41 @@ async function changeOf(repo: string, sha: string, ask: AskGitHub): Promise<stri
   ]);
 }
 
-/** The commits `branch` lacks up to `sha`; undefined when there are more than GitHub names at once. */
-async function missingFrom(
+/** `missing` are the commits the branch lacks up to a commit, unless there are more than GitHub names at once. */
+type Comparison = { holds: boolean; missing?: Array<Authored> };
+
+/** How `branch` stands to the commit `sha`; undefined when GitHub knows no such commit. */
+async function compare(
   repo: string,
   branch: string,
   sha: string,
   ask: AskGitHub,
-): Promise<Array<Authored> | undefined> {
+): Promise<Comparison | undefined> {
   const response = await ask(
     `/repos/${repo}/compare/${encodeURIComponent(branch)}...${sha}?per_page=${GITHUB_PAGE}`,
   );
   if (response.status === 404) {
-    return undefined;
+    // GitHub answers 404 also for a commit it has, when that shares no history with the branch.
+    return (await response.text()).includes("No common ancestor") ? { holds: false } : undefined;
   }
-  const { commits, total_commits: total } = await objectFrom(response, `${sha} in ${repo}`);
-  const found = Array.isArray(commits) ? commits.filter(isJsonObject).map(authoredOf) : [];
-  const known = found.filter((one) => one !== undefined);
-  return known.length === total ? known : undefined;
+  const answer = await objectFrom(response, `${sha} in ${repo}`);
+  const { status, commits, total_commits: total } = answer;
+  const listed = Array.isArray(commits) ? commits.filter(isJsonObject).map(authoredOf) : [];
+  const missing = listed.filter((one) => one !== undefined);
+  return {
+    holds: status === "identical" || status === "behind",
+    ...(missing.length === total && { missing }),
+  };
 }
 
-/**
- * The newest commit on `branch` that `sha` came in by, if every commit `branch` lacks up to `sha` is there as a copy
- * that changes the same.
- */
+/** The newest commit on `branch` that `missing` came in by, if each is there as a copy that changes the same. */
 async function copyOn(
   repo: string,
   branch: string,
-  sha: string,
+  missing: ReadonlyArray<Authored>,
   ask: AskGitHub,
 ): Promise<string | undefined> {
-  const missing = await missingFrom(repo, branch, sha, ask);
-  if (missing === undefined || missing.length === 0) {
+  if (missing.length === 0) {
     return undefined;
   }
   const since = missing.map(({ date }) => date).reduce((a, b) => (a < b ? a : b));
@@ -255,7 +241,7 @@ async function pullOf(
   if (exact !== undefined || newest === undefined) {
     return exact;
   }
-  return (await holds(repo, newest.head, head, ask)) === true ? newest : undefined;
+  return (await compare(repo, newest.head, head, ask))?.holds === true ? newest : undefined;
 }
 
 /** Asks GitHub how far a branch has got. Throws when GitHub can't say now. */
@@ -265,7 +251,8 @@ export async function findLanding(
   ask: AskGitHub,
 ): Promise<Found> {
   const { repo } = branch;
-  if (!branch.pushed && (await holds(repo, line.main, branch.head, ask)) === undefined) {
+  const known = branch.pushed ? undefined : await compare(repo, line.main, branch.head, ask);
+  if (!branch.pushed && known === undefined) {
     return { stage: "unpushed", over: false };
   }
   const pull = await pullOf(branch, ask);
@@ -274,21 +261,22 @@ export async function findLanding(
     return { stage: "open", over: false, ...numbered };
   }
   const own = pull?.mergedAs ?? branch.head;
-  const isOnMain = await holds(repo, line.main, own, ask);
-  const copy = isOnMain === false ? await copyOn(repo, line.main, own, ask) : undefined;
-  const sha = isOnMain === true ? own : copy;
+  const onMain =
+    own === branch.head && known !== undefined ? known : await compare(repo, line.main, own, ask);
+  const sha =
+    onMain?.holds === true ? own : await copyOn(repo, line.main, onMain?.missing ?? [], ask);
   if (sha === undefined) {
     if (pull !== undefined && pull.mergedAs === undefined) {
       return { stage: "closed", over: true, ...numbered };
     }
-    return isOnMain === undefined && pull === undefined
+    return onMain === undefined && pull === undefined
       ? { stage: "unpushed", over: false }
       : { stage: "pushed", over: false, ...numbered };
   }
   if (line.release === undefined) {
     return { stage: "merged", over: true, ...numbered };
   }
-  return (await holds(repo, line.release, sha, ask)) === true
+  return (await compare(repo, line.release, sha, ask))?.holds === true
     ? { stage: "released", over: true, ...numbered }
     : { stage: "merged", over: false, ...numbered };
 }
@@ -297,10 +285,14 @@ export async function findLanding(
 // agent last reported it, but no sooner than two minutes and no later than an hour: about 3 requests each time, of
 // GitHub's 5000 an hour.
 const LOOK_AGAIN = { share: 1 / 20, soonest: 2 * 60_000, latest: 60 * 60_000 };
+// agent-default (not a user rule): 2026-12-27 — branches are asked about again at shared times, this far apart, so that
+// many of them don't each wake Control at a time of their own.
+const LOOK_EVERY_MS = 2 * 60_000;
 
 export function lookAgainAt(reportedAt: number, checkedAt: number): number {
   const wait = (checkedAt - reportedAt) * LOOK_AGAIN.share;
-  return checkedAt + Math.min(Math.max(wait, LOOK_AGAIN.soonest), LOOK_AGAIN.latest);
+  const due = checkedAt + Math.min(Math.max(wait, LOOK_AGAIN.soonest), LOOK_AGAIN.latest);
+  return Math.ceil(due / LOOK_EVERY_MS) * LOOK_EVERY_MS;
 }
 
 type LandingRow = {
@@ -354,7 +346,7 @@ export class LandingBook {
    * Takes what an agent's sandbox says its branches are now. A branch it no longer names stays as it was if GitHub
    * had its commit, and is forgotten if the commit was only ever in the sandbox. A commit that was pushed stays
    * pushed: the sandbox forgets where GitHub had it when the branch is deleted there after a merge. One the
-   * sandbox knows no copy of counts as not pushed until GitHub says it has it.
+   * sandbox knows no copy of counts as not pushed until GitHub says it has it, which is asked once for every report.
    */
   report(agentId: string, heads: ReadonlyArray<BranchHead>, now: number): void {
     const named = new Set(heads.map(({ repo, branch }) => `${repo} ${branch}`));
@@ -382,6 +374,12 @@ export class LandingBook {
         pushed ? 1 : 0,
         pushed ? null : UNPUSHED,
         now,
+      );
+      this.#sql.exec(
+        "UPDATE landings SET checked_at = NULL WHERE agent_id = ? AND repo = ? AND branch = ? AND pushed = 0",
+        agentId,
+        repo,
+        branch,
       );
     }
   }
@@ -436,7 +434,7 @@ export class LandingBook {
         );
       } catch {
         this.#sql.exec(
-          "UPDATE landings SET checked_at = ? WHERE agent_id = ? AND repo = ? AND branch = ? AND head = ?",
+          "UPDATE landings SET checked_at = ?, stage = CASE pushed WHEN 0 THEN NULL ELSE stage END WHERE agent_id = ? AND repo = ? AND branch = ? AND head = ?",
           now,
           ...at,
         );
@@ -444,9 +442,14 @@ export class LandingBook {
     }
   }
 
-  /** The branches GitHub may yet say something new about. */
+  /** The branches GitHub may yet say something new about. One it said it lacks changes only when its agent works again. */
   #open(): Array<LandingRow> {
-    return this.#rows().filter((row) => row.over === 0 && !this.#isArchived(row.agent_id));
+    return this.#rows().filter(
+      (row) =>
+        row.over === 0 &&
+        (row.pushed === 1 || row.checked_at === null || row.stage === null) &&
+        !this.#isArchived(row.agent_id),
+    );
   }
 
   #rows(agentId?: string): Array<LandingRow> {
