@@ -14,7 +14,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:models|limits|usage-report|search|repositories|projects|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+      String.raw`^\/(?:models|limits|usage-report|search|repositories|projects|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|agents|${AGENT}(?:\/(?:stream|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
     ),
   ],
   [
@@ -25,7 +25,9 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   ],
   [
     "PUT",
-    new RegExp(String.raw`^\/(?:workspace|(?:credentials|secrets|connectors|projects)\/${NAMED})$`),
+    new RegExp(
+      String.raw`^\/(?:workspace|details|(?:credentials|secrets|connectors|projects)\/${NAMED})$`,
+    ),
   ],
   [
     "DELETE",

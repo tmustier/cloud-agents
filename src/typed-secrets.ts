@@ -1,5 +1,5 @@
 /** Secrets the platform types into a web page for an agent, which never reads them. Pure, so tests can use it. */
-import { isJsonObject } from "./parse.ts";
+import { isJsonObject } from "./parse";
 
 export type Card = {
   number: string;
@@ -20,59 +20,6 @@ export type CardPart = (typeof CARD_PARTS)[number];
 
 export function isCardPart(value: unknown): value is CardPart {
   return CARD_PARTS.some((part) => part === value);
-}
-
-/** The parts of a billing address, with what agents and the owner call them. */
-export const ADDRESS_PARTS = {
-  street: "street",
-  unit: "apartment or unit",
-  city: "city",
-  region: "state or region",
-  postcode: "ZIP or postcode",
-  country: "country",
-} as const;
-export type AddressPart = keyof typeof ADDRESS_PARTS;
-export type BillingAddress = Partial<Record<AddressPart, string>>;
-
-const isAddressPart = (part: string): part is AddressPart => Object.hasOwn(ADDRESS_PARTS, part);
-
-const addressParts = (address: BillingAddress): Array<[AddressPart, string]> =>
-  Object.keys(ADDRESS_PARTS).flatMap((part) => {
-    const value = isAddressPart(part) ? address[part] : undefined;
-    return isAddressPart(part) && value !== undefined ? [[part, value]] : [];
-  });
-
-/** Reads a billing address, from a request or as stored, without its empty parts. Throws an Error saying what is wrong. */
-export function parseAddress(value: unknown): BillingAddress {
-  // The release of 27 December 2026 stored it as one line.
-  const given = typeof value === "string" ? { street: value } : value;
-  if (!isJsonObject(given)) {
-    throw new Error("address is an object");
-  }
-  const address: BillingAddress = {};
-  for (const [part, text] of Object.entries(given)) {
-    if (!isAddressPart(part) || typeof text !== "string" || /[\r\n]/.test(text)) {
-      throw new Error(`address has ${Object.keys(ADDRESS_PARTS).join(", ")}, each one line`);
-    }
-    if (text.trim() !== "") {
-      address[part] = text.trim();
-    }
-  }
-  return address;
-}
-
-/** An address in one line for its owner; empty when there is none. */
-export function addressLine(address: BillingAddress | undefined): string {
-  return addressParts(address ?? {})
-    .map(([, value]) => value)
-    .join(", ");
-}
-
-/** An address for an agent, each part by its name. */
-export function addressForForm(address: BillingAddress): string {
-  return addressParts(address)
-    .map(([part, value]) => `${ADDRESS_PARTS[part]}: ${value}`)
-    .join("; ");
 }
 
 const BRANDS: ReadonlyArray<[RegExp, string]> = [

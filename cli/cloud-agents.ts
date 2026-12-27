@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { ADDRESS_PARTS } from "../src/addresses.ts";
 import { askLines, askView } from "../src/ask-view.ts";
 import { parseWorkspaceChanges } from "../src/changes.ts";
 import { formatError, isJsonObject, isJsonValue } from "../src/parse.ts";
@@ -15,7 +17,6 @@ import { parseSharing } from "../src/sharing.ts";
 import type { Sharing } from "../src/sharing.ts";
 import { runOutboundRunner } from "./runner.ts";
 import { login } from "./login.ts";
-import { ADDRESS_PARTS } from "../src/typed-secrets.ts";
 import { readCard, readSecretValue } from "./secrets.ts";
 import { runShell } from "./shell.ts";
 
@@ -98,17 +99,23 @@ const USAGE = `cloud-agents <command>
                                 WARNING: agents get the value itself, in the sandbox's environment. They, and all
                                 they run, can read it and leak it. Prefer --host; use this only for a tool that
                                 must hold the value
-  secrets set <NAME> [--repo owner/name] (--card [--street S] [--unit U] [--city C] [--region R] [--postcode P] [--country C] | --typed)
+  secrets set <NAME> [--repo owner/name] (--card [--billing <address name>] | --typed)
                                 For web forms. Agents can't read it: when one needs it on a page it asks you, and
                                 once you approve it is typed there, shown as dots and kept out of what the agent
                                 reads. --card asks for number, expiry, security code and name, or takes them as
-                                JSON; leave the number empty to keep the card and set its billing address, --street
-                                to --country, which agents can read. --typed is one line of text, such as a
-                                passport number
+                                JSON; leave the number empty to keep the card. --billing is one of your addresses
+                                (details), if not the default. --typed is one line of text, such as a passport number
                                 All: without --repo it is for every agent. The value is asked for, piped in
                                 or printed by --value-cmd "<command>". Set again to change the value or the use
   secrets rm <NAME> [--repo owner/name]
                                 Delete a secret
+  details                       Show your addresses, phone number and email address, which agents read for forms
+  details phone <+44...>        Set your phone number, with its country code
+  details email <address>       Set your email address
+  details address <name> [--street S] [--unit U] [--city C] [--region R] [--postcode P] [--country C] [--default]
+                                Add an address or change the parts given; the first one is the default
+  details rm phone|email|<address name>
+                                Take one away
   instructions                  Show what new agents are told besides their task
   instructions push <file>      Store your own part, such as an AGENTS.md (an empty file removes it)
   connectors                    List connectors, their state and tool counts
@@ -411,6 +418,9 @@ async function main(argv: Array<string>): Promise<void> {
       }
       return;
     }
+    case "details":
+      await detailsCommand(rest);
+      return;
     case "secrets":
       await secretsCommand(rest);
       return;
@@ -1022,6 +1032,83 @@ async function main(argv: Array<string>): Promise<void> {
   }
 }
 
+/** The stored addresses as the API gives them. */
+async function savedAddresses(): Promise<Array<JsonObject>> {
+  const { addresses } = await apiObject("GET", "/details");
+  return Array.isArray(addresses) ? addresses.filter(isJsonObject) : [];
+}
+
+const isNamed = (name: string) => (one: JsonObject) =>
+  String(one["name"]).toLowerCase() === name.toLowerCase();
+
+async function addressNamed(name: string): Promise<string> {
+  const found = (await savedAddresses()).find(isNamed(name));
+  if (found === undefined) {
+    throw new Error(`You have no address ${name}. See: cloud-agents details`);
+  }
+  return String(found["id"]);
+}
+
+async function detailsCommand(args: Array<string>): Promise<void> {
+  const isDefault = flag(args, "--default");
+  const parts: Record<string, string> = {};
+  for (const part of Object.keys(ADDRESS_PARTS)) {
+    const value = option(args, `--${part}`);
+    if (value !== undefined) {
+      parts[part] = value;
+    }
+  }
+  const [action, name, ...others] = args;
+  let change: JsonObject | undefined;
+  if (action === "phone" || action === "email") {
+    change = { [action]: need(name) };
+  } else if (action === "rm" && (name === "phone" || name === "email")) {
+    change = { [name]: "" };
+  } else if (action === "rm" || action === "address") {
+    const addresses = await savedAddresses();
+    const found = addresses.find(isNamed(need(name)));
+    const rest = addresses.filter((one) => one !== found);
+    if (action === "rm") {
+      if (found === undefined) {
+        throw new Error(`You have no address ${name}. See: cloud-agents details`);
+      }
+      change = { addresses: rest };
+    } else {
+      const before = isJsonObject(found?.["address"]) ? found["address"] : {};
+      const saved: JsonObject = {
+        id: found?.["id"] ?? randomUUID(),
+        name: found?.["name"] ?? need(name),
+        address: { ...before, ...parts },
+      };
+      change = {
+        addresses: isDefault
+          ? [saved, ...rest]
+          : found === undefined
+            ? [...addresses, saved]
+            : addresses.map((one) => (one === found ? saved : one)),
+      };
+    }
+  } else if (action !== undefined) {
+    throw new Error("usage: cloud-agents details [phone|email|address|rm ...]");
+  }
+  if (others.length > 0) {
+    throw new Error(`Put quotes around a value with spaces: ${[name, ...others].join(" ")}`);
+  }
+  const details =
+    change === undefined
+      ? await apiObject("GET", "/details")
+      : await apiObject("PUT", "/details", change);
+  const { addresses, phone, email } = details;
+  console.log(`phone\t${isJsonObject(phone) ? String(phone["international"]) : "-"}`);
+  console.log(`email\t${typeof email === "string" ? email : "-"}`);
+  for (const [at, one] of (Array.isArray(addresses) ? addresses : []).entries()) {
+    if (isJsonObject(one) && isJsonObject(one["address"])) {
+      const line = Object.values(one["address"]).map(String).join(", ");
+      console.log(`${String(one["name"])}${at === 0 ? " (default)" : ""}\t${line}`);
+    }
+  }
+}
+
 async function secretsCommand(args: Array<string>): Promise<void> {
   const repo = option(args, "--repo");
   const command = option(args, "--value-cmd");
@@ -1031,12 +1118,7 @@ async function secretsCommand(args: Array<string>): Promise<void> {
   const isEnv = flag(args, "--env");
   const isCard = flag(args, "--card");
   const isText = flag(args, "--typed");
-  const parts = Object.keys(ADDRESS_PARTS).flatMap((part): Array<[string, string]> => {
-    const value = option(args, `--${part}`);
-    return value === undefined ? [] : [[part, value]];
-  });
-  const address: Record<string, string> | undefined =
-    parts.length === 0 ? undefined : Object.fromEntries(parts);
+  const billing = option(args, "--billing");
   if (repo?.trim() === "") {
     throw new Error("--repo is empty. Leave it out for a secret every agent gets.");
   }
@@ -1067,10 +1149,10 @@ async function secretsCommand(args: Array<string>): Promise<void> {
     args.length > 2 ||
     [isEnv, isProxy, isCard, isText].filter(Boolean).length > 1 ||
     (!isProxy && (header !== undefined || basicUser !== undefined)) ||
-    (!isCard && address !== undefined)
+    (!isCard && billing !== undefined)
   ) {
     throw new Error(
-      'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card [--street S] [--unit U] [--city C] [--region R] [--postcode P] [--country C] | --typed) [--value-cmd "<command>"]',
+      'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card [--billing <address name>] | --typed) [--value-cmd "<command>"]',
     );
   }
   const secret = await apiObject("PUT", `/secrets/${encodeURIComponent(name)}${query}`, {
@@ -1078,7 +1160,7 @@ async function secretsCommand(args: Array<string>): Promise<void> {
     use: isEnv
       ? { kind: "env" }
       : isCard
-        ? { kind: "typed", form: "card", address }
+        ? { kind: "typed", form: "card", billing: billing && (await addressNamed(billing)) }
         : isText
           ? { kind: "typed", form: "text" }
           : isProxy

@@ -24,6 +24,9 @@ import type { EgressLogEntry } from "./egress-policy";
 import { formatError, isJsonObject, parseStoredCredential, parseJsonObject } from "./parse";
 import { GitHubWatches } from "./github-watches";
 import { JobWatches } from "./job-watches";
+import { detailsText, shownDetails } from "./details";
+import type { ShownDetails } from "./details";
+import { DetailsStore } from "./details-store";
 import { SecretStore } from "./secret-store";
 import { secretExports, secretHeaders, secretHosts } from "./secrets";
 import type { RequestHeader, SecretChange, SecretSummary } from "./secrets";
@@ -211,6 +214,7 @@ export class Control extends DurableObject<Env> {
   readonly #workerWatches: WorkerWatches;
   readonly #jobWatches: JobWatches;
   readonly #secrets: SecretStore;
+  readonly #details: DetailsStore;
   readonly #projectSnapshots: ProjectSnapshots;
   readonly #usage: UsageLedger;
   readonly #logins = new Map<string, Logins>();
@@ -223,6 +227,7 @@ export class Control extends DurableObject<Env> {
     super(ctx, env);
     objectName(ctx);
     this.#secrets = new SecretStore(ctx.storage.sql);
+    this.#details = new DetailsStore(ctx.storage.sql);
     this.#projectSnapshots = new ProjectSnapshots(ctx.storage.sql);
     this.#projects = new AgentProjects(ctx.storage.sql);
     this.connectors = new Connectors(
@@ -706,6 +711,28 @@ export class Control extends DurableObject<Env> {
       isThere ? 0 : 1,
       agentId,
     );
+  }
+
+  details(): ShownDetails {
+    return shownDetails(this.#details.get());
+  }
+
+  changeDetails(change: JsonObject): { details: ShownDetails } | { error: string } {
+    try {
+      return { details: shownDetails(this.#details.change(change)) };
+    } catch (error) {
+      return { error: formatError(error) };
+    }
+  }
+
+  /** Its owner's details as the agent gets them, with what each of its cards is billed to. */
+  agentDetails(agentId: string): string {
+    const cards = this.#secrets
+      .forAgent(agentId)
+      .flatMap(({ name, use }) =>
+        use.kind === "typed" && use.form === "card" ? [{ name, billing: use.billing }] : [],
+      );
+    return detailsText(this.#details.get(), cards);
   }
 
   /** What the agent may know of its secrets. */

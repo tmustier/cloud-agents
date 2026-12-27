@@ -533,6 +533,19 @@ async function answerApi(
       const lent = await control.lendModelLogin(owner, copy);
       return json(lent, lent.ok ? 200 : 502);
     }
+    if (parts[0] === "details" && parts.length === 1) {
+      if (request.method === "GET") {
+        return json(await control.details());
+      }
+      if (request.method === "PUT") {
+        const change = await readJsonObject(request);
+        if (change === undefined) {
+          return json({ error: "expected a JSON object" }, 400);
+        }
+        const kept = await control.changeDetails(change);
+        return "error" in kept ? json(kept, 400) : json(kept.details);
+      }
+    }
     if (parts[0] === "secrets") {
       return await answerSecrets(request, url, control);
     }
