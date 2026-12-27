@@ -167,8 +167,8 @@ function NewProject({
       >
         <h2>New project</h2>
         <Input
-          aria-label="Its name"
-          placeholder="Its name"
+          aria-label="Project name"
+          placeholder="Project name"
           value={name}
           onChange={(event) => setName(event.target.value)}
           autoFocus

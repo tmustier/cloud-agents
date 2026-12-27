@@ -348,7 +348,13 @@ export function Chat({
     },
     usageItem,
     ...(busy
-      ? [{ name: "stop", label: "Stop it and its agents", run: () => api.stopTree(id) }]
+      ? [
+          {
+            name: "stop",
+            label: "Stop this agent and those it started",
+            run: () => api.stopTree(id),
+          },
+        ]
       : [{ name: "compact", label: "Compact the conversation", run: () => api.compact(id) }]),
     ...(archived ? [{ name: "restore", label: "Restore", run: () => api.restore(id) }] : []),
     ...(mayArchive ? [{ name: "archive", label: "Archive", run: archive }] : []),
@@ -375,7 +381,7 @@ export function Chat({
         ]),
     { name: "changes", label: "Show changed files", run: () => go(`/a/${id}/changes`) },
     ...(hasDesktop
-      ? [{ name: "desktop", label: "Show its desktop", run: () => go(`/a/${id}/desktop`) }]
+      ? [{ name: "desktop", label: "Show the desktop", run: () => go(`/a/${id}/desktop`) }]
       : []),
   ]);
   const parent = agents.find((one) => one.id === agent?.parentId);
@@ -580,7 +586,7 @@ export function Chat({
             {busy && !isRetrying && lastKind !== "steps" && (
               <p className="quiet">
                 <span className="working" aria-hidden="true" />{" "}
-                {live?.compacting === true ? "Making room in its memory…" : "Working…"}
+                {live?.compacting === true ? "Making room in memory…" : "Working…"}
               </p>
             )}
             {!busy &&
