@@ -2,7 +2,10 @@
 // Reads { site, wholeCard, ticket } as JSON on stdin, or { site, wholeCard, check: true }. Prints one line for the agent,
 // never the secret.
 import process from "node:process";
+import { setTimeout } from "node:timers/promises";
 
+// agent-default (not a user rule): 2026-12-27 — how long a page may take to rewrite or redraw what was filled in.
+const SETTLE_MS = 500;
 const CHROME = "http://127.0.0.1:9222";
 const ENVIRONMENT = "https://environment.cloud-agents.internal";
 const WORLD = "typed-secret";
@@ -28,10 +31,16 @@ const FIND_CARD_NUMBER = `(() => {
   return find(document);
 })()`;
 
-const MASK_AUTOFILLED = `(() => {
-  const style = document.createElement("style");
-  style.textContent = "input:autofill, input:-webkit-autofill { -webkit-text-security: disc !important; }";
-  document.documentElement.append(style);
+// The fields that hold something else than before. A page may rewrite what Chrome filled in, and the field then no longer
+// counts as autofilled, so this goes by the values.
+const REMEMBER_FIELDS = `(() => {
+  const fieldsIn = (root) => [
+    ...root.querySelectorAll("input, textarea"),
+    ...[...root.querySelectorAll("*")].flatMap((one) => (one.shadowRoot ? fieldsIn(one.shadowRoot) : [])),
+  ];
+  const before = new Map(fieldsIn(document).map((field) => [field, field.value]));
+  globalThis.changedFields = () =>
+    fieldsIn(document).filter((field) => field.value !== (before.get(field) ?? ""));
 })()`;
 
 const FOCUSED = `(() => {
@@ -47,16 +56,23 @@ const KIND_OF_FOCUSED = `function () {
   return this.matches("input, textarea") || this.isContentEditable ? "field" : "other";
 }`;
 
-// Chrome keeps what a field holds in its session files, to restore tabs, unless the field has autocomplete off.
-const FORGET_AUTOFILLED = `(() => {
-  for (const field of document.querySelectorAll(":autofill, :-webkit-autofill")) {
-    field.setAttribute("autocomplete", "off");
-  }
-})()`;
+// Set on each field, as a page's security policy can block a style element. Chrome keeps what a field holds in its session
+// files, to restore tabs, unless the field has autocomplete off.
+const HIDE_FILLED = `globalThis.changedFields().filter((field) => {
+  field.style.setProperty("-webkit-text-security", "disc", "important");
+  field.setAttribute("autocomplete", "off");
+  return getComputedStyle(field).webkitTextSecurity !== "disc";
+}).length`;
+
+const CLEAR_FILLED = `globalThis.changedFields().forEach((field) => {
+  field.value = "";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+})`;
 
 const MASK_FIELD = `function () {
   this.style.setProperty("-webkit-text-security", "disc", "important");
   this.setAttribute("autocomplete", "off");
+  return getComputedStyle(this).webkitTextSecurity === "disc";
 }`;
 
 const IS_SHOWN = "function () { return this.getClientRects().length > 0; }";
@@ -184,7 +200,7 @@ async function evaluate(chrome, frame, expression) {
     { expression, contextId: frame.contextId },
     frame.sessionId,
   );
-  return result.objectId;
+  return result;
 }
 
 async function ask(chrome, frame, objectId, functionDeclaration) {
@@ -199,7 +215,10 @@ async function ask(chrome, frame, objectId, functionDeclaration) {
 async function cardNumberFields(chrome, frames) {
   const fields = [];
   for (const frame of frames) {
-    const objectId = await evaluate(chrome, frame, FIND_CARD_NUMBER).catch(() => undefined);
+    const objectId = await evaluate(chrome, frame, FIND_CARD_NUMBER).then(
+      (found) => found.objectId,
+      () => undefined,
+    );
     if (objectId !== undefined) {
       fields.push({ frame, objectId, isShown: await ask(chrome, frame, objectId, IS_SHOWN) });
     }
@@ -212,9 +231,28 @@ async function cardNumberFields(chrome, frames) {
   return fields.toSorted((a, b) => Number(b.isShown) - Number(a.isShown));
 }
 
+async function hideFilled(chrome, frames) {
+  let isHidden = true;
+  for (const frame of frames) {
+    const shown = await evaluate(chrome, frame, HIDE_FILLED).then(
+      ({ value }) => value,
+      () => 0,
+    );
+    isHidden &&= shown === 0;
+  }
+  if (!isHidden) {
+    for (const frame of frames) {
+      await evaluate(chrome, frame, CLEAR_FILLED).catch(() => undefined);
+    }
+    throw new Refusal(
+      "This page would show the card on screen, so its fields were cleared. Ask your owner to pay in the desktop.",
+    );
+  }
+}
+
 async function fillCard(chrome, frames, fields, card) {
   for (const frame of frames) {
-    await evaluate(chrome, frame, MASK_AUTOFILLED).catch(() => undefined);
+    await evaluate(chrome, frame, REMEMBER_FIELDS).catch(() => undefined);
   }
   for (const { frame, objectId } of fields) {
     try {
@@ -235,12 +273,15 @@ async function fillCard(chrome, frames, fields, card) {
         frame.sessionId,
       );
       if (await ask(chrome, frame, objectId, IS_FILLED)) {
-        for (const filled of frames) {
-          await evaluate(chrome, filled, FORGET_AUTOFILLED).catch(() => undefined);
-        }
+        await hideFilled(chrome, frames);
+        await setTimeout(SETTLE_MS);
+        await hideFilled(chrome, frames);
         return frame;
       }
-    } catch {
+    } catch (error) {
+      if (error.name === REFUSAL) {
+        throw error;
+      }
       // Payment forms keep copies of the field that can't be filled; the next one may be the real one.
     }
   }
@@ -253,7 +294,7 @@ async function fillCard(chrome, frames, fields, card) {
 async function focusedField(chrome, frames) {
   let frame = frames[0];
   while (frame !== undefined) {
-    const objectId = await evaluate(chrome, frame, FOCUSED);
+    const { objectId } = await evaluate(chrome, frame, FOCUSED);
     const kind =
       objectId === undefined ? "none" : await ask(chrome, frame, objectId, KIND_OF_FOCUSED);
     if (kind === "field") {
@@ -307,8 +348,12 @@ async function main() {
     if (check) {
       return "ready";
     }
+    if (!(await ask(chrome, field.frame, field.objectId, MASK_FIELD))) {
+      throw new Refusal(
+        "This page would show the value on screen, so nothing was typed. Ask your owner to fill it in in the desktop.",
+      );
+    }
     const { text } = await redeemed(ticket);
-    await ask(chrome, field.frame, field.objectId, MASK_FIELD);
     await chrome.send("Input.insertText", { text }, page.sessionId);
     return `Typed into the field with the cursor on ${on}. It shows as dots.`;
   } finally {
