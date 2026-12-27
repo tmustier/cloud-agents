@@ -3,13 +3,16 @@ import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
 import { generateBearerToken } from "./auth";
 import {
+  NO_CHECKS_MS,
   WEBHOOK_EVENTS,
   checksNews,
+  noChecksNews,
   readGitHubDelivery,
+  silentApps,
   targetUrl,
   watchMessage,
 } from "./github-watch";
-import type { Check, ChecksNews, GitHubNews, WatchTarget } from "./github-watch";
+import type { Check, ChecksNews, GitHubNews, Suite, WatchTarget } from "./github-watch";
 import { formatError, isJsonObject } from "./parse";
 
 // agent-default (not a user rule): 2026-12-23 — GitGuardian took 6 s longer than Actions; a delivery has 30 s in all.
@@ -17,6 +20,7 @@ const SETTLE_MS = 15_000;
 // agent-default (not a user rule): 2026-12-23 — about 7 requests per watch each time, of GitHub's 5000 an hour.
 const LOOK_MS = 10 * 60_000;
 const LOOK = "look";
+const NONE_YET = `No checks yet; if none starts within about ${NO_CHECKS_MS / 60_000} minutes, you will be told and the watch ends`;
 
 export type Watch = {
   agentId: string;
@@ -103,13 +107,15 @@ export class GitHubWatches extends LifecycleCapability {
       const url = targetUrl(target.repo, { sha });
       const watch = { agentId, repo: target.repo, sha, url, createdAt: Date.now() };
       await this.#insert(watch);
-      const news = await this.#settled(target.repo, sha, await this.#checks(target.repo, sha));
+      const now = await this.#checks(target.repo, sha);
+      const news = await this.#settled(target.repo, sha, now);
       if (news?.isOver === true) {
         await this.remove(agentId, url);
         return `Not watching ${url}, as its checks have already finished. ${news.text}.`;
       }
       this.#keep(watch, news);
-      return `Watching the checks of ${url}. You will be woken if one fails and once all of them have finished.${news === undefined ? "" : ` ${news.text}.`}`;
+      const standing = news?.text ?? (now.count === 0 ? NONE_YET : undefined);
+      return `Watching the checks of ${url}. You will be woken if one fails and once all of them have finished.${standing === undefined ? "" : ` ${standing}.`}`;
     }
     const { repo, number } = target;
     const issue = await this.#get(`/repos/${repo}/issues/${number}`);
@@ -259,6 +265,10 @@ export class GitHubWatches extends LifecycleCapability {
       return;
     }
     const now = await this.#checks(repo, sha);
+    if (now.count === 0) {
+      await this.#tellNone(sha, now.suites, watches);
+      return;
+    }
     const { news } = now;
     if (news === undefined || watches.every((watch) => this.#hasHeard(watch, news.key))) {
       return;
@@ -270,6 +280,20 @@ export class GitHubWatches extends LifecycleCapability {
     for (const watch of watches) {
       // A commit's checks are all there is to hear about it.
       await this.#tell(watch, { ...settled, final: settled.isOver && watch.sha !== undefined });
+    }
+  }
+
+  /** Ends the watches of a commit that nothing checks. */
+  async #tellNone(
+    sha: string,
+    suites: ReadonlyArray<Suite>,
+    watches: ReadonlyArray<Watch>,
+  ): Promise<void> {
+    for (const watch of watches.filter((one) => one.sha !== undefined)) {
+      const news = noChecksNews(sha, suites, Date.now() - watch.createdAt);
+      if (news !== undefined) {
+        await this.#tell(watch, { ...news, final: true });
+      }
     }
   }
 
@@ -359,9 +383,14 @@ export class GitHubWatches extends LifecycleCapability {
   async #checks(
     repo: string,
     sha: string,
-  ): Promise<{ news: ChecksNews | undefined; count: number; isSilent: boolean }> {
+  ): Promise<{
+    news: ChecksNews | undefined;
+    count: number;
+    isSilent: boolean;
+    suites: Array<Suite>;
+  }> {
     const commit = `/repos/${repo}/commits/${sha}`;
-    const suites = await this.#list(`${commit}/check-suites?`, "check_suites");
+    const suites = (await this.#list(`${commit}/check-suites?`, "check_suites")).map(suiteOf);
     // Of both, the newest of every name.
     const runs = await this.#list(`${commit}/check-runs?`, "check_runs");
     const statuses = await this.#list(`${commit}/status?`, "statuses");
@@ -373,13 +402,12 @@ export class GitHubWatches extends LifecycleCapability {
         checkOf(id, context, state === "pending" ? undefined : state),
       ),
     ];
-    const silent = suites
-      .filter((suite) => suite["status"] !== "completed" && suite["latest_check_runs_count"] === 0)
-      .map(({ app }) => (isJsonObject(app) ? String(app["name"]) : "an unnamed app"));
+    const silent = silentApps(suites);
     return {
       news: checksNews(sha, checks, silent),
       count: checks.length,
       isSilent: silent.length > 0,
+      suites,
     };
   }
 
@@ -572,4 +600,14 @@ function isPullUrl(url: string): boolean {
 /** False for a review that has no time yet: one still being written. */
 function isSince(time: unknown, from: number): boolean {
   return typeof time === "string" && Date.parse(time) >= from;
+}
+
+function suiteOf({ app, status, latest_check_runs_count: runs }: JsonObject): Suite {
+  const { name, slug } = isJsonObject(app) ? app : {};
+  return {
+    app: typeof name === "string" ? name : "an unnamed app",
+    slug: String(slug),
+    isOver: status === "completed",
+    runs: Number(runs),
+  };
 }
