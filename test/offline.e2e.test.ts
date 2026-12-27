@@ -1700,6 +1700,54 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("steers two spoken requests into a busy chat and returns both answers to the call", async () => {
+    const id = await start(mail("voice@example.com"));
+    const key = await approval(id);
+    const { page, press, until, shows, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(`document.querySelector('button[aria-label="Start voice call"]') !== null`);
+      await page.run(`(() => {
+        const microphone = new AudioContext().createMediaStreamDestination();
+        navigator.mediaDevices.getUserMedia = async () => microphone.stream;
+        const peer = new RTCPeerConnection();
+        window.answers = [];
+        peer.ondatachannel = ({ channel }) => {
+          channel.onmessage = ({ data }) => {
+            const frame = JSON.parse(data);
+            if (frame.delegation_item_id) {
+              window.answers.push([frame.delegation_item_id, frame.content[0].text]);
+            }
+          };
+          for (const id of ["first", "second"]) {
+            const item = { type: "delegation", target: "client", id, content: [{ type: "input_text", text: id }] };
+            channel.send(JSON.stringify({ type: "delegation.created", item }));
+          }
+        };
+        const request = window.fetch;
+        window.fetch = async (url, init) => {
+          if (url !== "/api/voice/call") return request(url, init);
+          await peer.setRemoteDescription({ type: "offer", sdp: JSON.parse(init.body).sdp });
+          await peer.setLocalDescription(await peer.createAnswer());
+          if (peer.iceGatheringState !== "complete") {
+            await new Promise(resolve => peer.onicegatheringstatechange = () => {
+              if (peer.iceGatheringState === "complete") resolve();
+            });
+          }
+          return new Response(peer.localDescription.sdp);
+        };
+      })()`);
+      await press('button[aria-label="Start voice call"]');
+      await shows("Waiting for agent");
+      await until(`document.body.innerText.split("Sending to the running agent").length === 3`);
+      await worker.api("POST", `/approvals/${String(key)}`, { allow: false });
+      await until("window.answers.length >= 2");
+      expect((await page.run("window.answers")).value).toEqual([
+        ["first", "You said: first"],
+        ["second", "You said: second"],
+      ]);
+    });
+  });
+
   it("negotiates a Codex Live call in the Worker runtime", async () => {
     await worker.api(
       "PUT",

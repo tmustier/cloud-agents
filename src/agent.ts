@@ -2795,6 +2795,7 @@ export class Agent extends DurableObject<Env> {
       requester: envelope.requester,
       author: envelope.author,
       source: envelope.source,
+      ...(envelope.source === "user" && envelope.id !== undefined && { messageId: envelope.id }),
     };
     if (envelope.files !== undefined && envelope.files.length > 0) {
       entryData["files"] = envelope.files.map((f) => ({
