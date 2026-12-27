@@ -145,7 +145,13 @@ Store keys on the page under Settings, or with `cloud-agents creds key <name>`.
 
 ## Checks and tests
 
-AGENTS.md lists them and says which to run when. `.github/workflows/checks.yml` runs all but the e2e tests on pull requests and on `main`; `images.yml` builds both images, without pushing them, when something that goes into them changed. The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.json` and the GitHub token from `gh auth token`. A cloud agent can run them: see [docs/overnight/devloop/e2e.md](docs/overnight/devloop/e2e.md).
+Agents test their changes as they work (see [AGENTS.md](AGENTS.md)). Pull requests have no independent test run. GitHub Actions still builds both images without pushing them when their inputs change (`images.yml`).
+
+Every hour a cloud agent runs [`scripts/check-main.sh`](scripts/check-main.sh). If `main` has moved, it checks a fresh archive of the latest commit: types, lint and formatting, unit tests, specs, client checks, page build and offline tests. Several pushes can share one run. A break can go unnoticed until the next run finishes. The script wakes the agent on failure; it investigates and alerts Thomas on Slack once per break, with the range since the last pass when available.
+
+To recreate the schedule, use a dedicated cloud agent in this repo with `every_minutes: 60` and `script_minutes: 30` (agent default, not requested). Paste the contents of [`scripts/hourly.sh`](scripts/hourly.sh) as the scheduled script. It fetches the check script from `main` and wakes the agent after three hours without a result (agent default, not requested), even if GitHub is unreachable. Unit and offline tests get one retry (agent default, not requested), recorded in `.wrangler/hourly/retries.log`. The commit, last pass and result are in `.wrangler/hourly/status`, alongside the latest log and first failure log. Missing state means a fresh run.
+
+The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.json` and the GitHub token from `gh auth token`. A cloud agent can run them: see [docs/overnight/devloop/e2e.md](docs/overnight/devloop/e2e.md).
 
 ## Local development
 
