@@ -614,7 +614,8 @@ describe.runIf(process.platform === "linux")("starting a server", () => {
     const starting = bash(START_SERVER, { COMMAND: "sleep 60", LIMIT: "30" });
     await scheduler.wait(500);
     await bash(STOP_SERVER);
-    expect(await starting).toEqual(["ended"]);
+    // Bash may add that its job was "Terminated".
+    expect((await starting)[0]).toBe("ended");
   });
 
   it("uses what listens already", async () => {
