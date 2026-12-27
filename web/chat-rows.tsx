@@ -193,17 +193,23 @@ function ErrorRow({ row, going }: { row: Extract<Row, { kind: "error" }>; going:
   );
 }
 
+/** The time, told each second. */
+function useNow(): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
 /** What stands instead of "Working…" while the agent waits to ask its model again. */
 export function Retrying({
   retry,
 }: {
   retry: { at: number; why: string | undefined } | undefined;
 }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow();
   const left = (retry?.at ?? 0) - now;
   return (
     <p className="quiet retry">
@@ -218,6 +224,17 @@ function workedFor(turn: Turn): string {
   return turn.ms === undefined || turn.ms < 1000
     ? didWords(turn.rows.flatMap((row) => (row.kind === "steps" ? row.steps : [])))
     : `Worked for ${spanWords(turn.ms)}`;
+}
+
+const two = (value: number) => String(value).padStart(2, "0");
+
+/** `ms` as on a stopwatch, such as 6:42. */
+export function stopwatch(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60
+    ? `${minutes}:${two(seconds % 60)}`
+    : `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(seconds % 60)}`;
 }
 
 export function spanWords(ms: number): string {
@@ -627,7 +644,11 @@ function StepsRow({
             didWords(steps)
           )
         }
-        note={failed > 0 && !going && <span className="failed">{failed} failed</span>}
+        note={
+          going
+            ? running?.kind === "call" && <Elapsed key={running.key} call={running} />
+            : failed > 0 && <span className="failed">{failed} failed</span>
+        }
       >
         {steps.map((step) => (
           <StepRow key={step.key} step={step} whole={whole} />
@@ -636,7 +657,42 @@ function StepsRow({
       {running?.kind === "call" && running.output !== "" && (
         <pre className="code tail">{running.output.trimEnd().split("\n").slice(-6).join("\n")}</pre>
       )}
+      {going && running?.kind === "call" && running.name === "bash" && (
+        <Silence key={running.key} call={running} />
+      )}
     </>
+  );
+}
+
+// agent-default (not a user rule): 2026-12-27 — a shorter command shows no time, and a shorter silence is not remarked on.
+const LONG_COMMAND_MS = 5000;
+const LONG_SILENCE_MS = 60_000;
+
+/** How long a command has been running, as a clock that shows it goes on. */
+function Elapsed({ call }: { call: Call }) {
+  const now = useNow();
+  const ms = call.startedAt === undefined ? 0 : now - call.startedAt;
+  return ms < LONG_COMMAND_MS ? null : <time>{stopwatch(ms)}</time>;
+}
+
+/** Tells a command that prints nothing for long from a page that hangs. */
+function Silence({ call }: { call: Call }) {
+  const { output, startedAt, printedAt } = call;
+  const now = useNow();
+  const [seen, setSeen] = useState({ output, at: printedAt });
+  if (seen.output !== output) {
+    setSeen({ output, at: now });
+  }
+  const since = output === "" ? startedAt : seen.at;
+  if (since === undefined || now - since < LONG_SILENCE_MS) {
+    return null;
+  }
+  return (
+    <p className="quiet silence">
+      {output === ""
+        ? "Still running. Nothing printed yet."
+        : `Still running. Nothing new printed for ${spanWords(now - since)}.`}
+    </p>
   );
 }
 
@@ -658,6 +714,10 @@ const VERBS = new Map([
 ]);
 
 function CallWords({ call }: { call: Call }) {
+  const doing = call.name === "bash" ? call.arguments["doing"] : undefined;
+  if (doing !== undefined && doing !== "") {
+    return <b>{doing}</b>;
+  }
   return (
     <>
       <b>{VERBS.get(call.name)?.[isGoing(call) ? 0 : 1] ?? call.name}</b>{" "}

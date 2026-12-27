@@ -26,6 +26,8 @@ export type Call = {
 	readonly output: string;
 	readonly patch?: string | undefined;
 	readonly durationMs?: number | undefined;
+	readonly startedAt?: number | undefined;
+	readonly printedAt?: number | undefined;
 	readonly clippedIn: readonly number[];
 	readonly pictures?: readonly Picture[] | undefined;
 };
@@ -516,6 +518,8 @@ function callRow(
 			arguments: args,
 			status,
 			output: live?.output ?? "",
+			startedAt: live?.startedAt,
+			printedAt: live?.printedAt,
 			clippedIn: clipped,
 		};
 	}

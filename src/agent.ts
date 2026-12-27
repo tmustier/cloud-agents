@@ -168,7 +168,13 @@ import type {
   RunFailure,
 } from "./protocol";
 import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-view";
-import type { TimelineEntry, TimelineEvent, TimelinePage } from "./timeline";
+import type {
+  LiveTool,
+  TimelineEntry,
+  TimelineEvent,
+  TimelineLive,
+  TimelinePage,
+} from "./timeline";
 import { RunnerTarget } from "./runner-env";
 import type { RunnerTargetOptions } from "./runner-env";
 import { resetConnections } from "./network-reset";
@@ -428,6 +434,8 @@ export class Agent extends DurableObject<Env> {
   /** Google's Antigravity CLI on this agent's machine, for as long as it is the agent's model. */
   readonly #antigravity: BridgeMachine;
   readonly #watchdog: Watchdog<TaskId>;
+  /** What the run does now, for a report that reaches the list after the step itself did. */
+  #step: string | undefined;
   #runnerTarget: RunnerTarget | undefined;
   #limits: ClaudeLimits | undefined;
   readonly #retries: ModelRetries;
@@ -701,9 +709,10 @@ export class Agent extends DurableObject<Env> {
               hook(ToolTask, {
                 beforeTool: async (call) => {
                   const args = isJsonObject(call.arguments) ? call.arguments : {};
+                  this.#step = stepOf(call.name, args);
                   this.ctx.waitUntil(
                     this.#controlFor(owner)
-                      .setAgentStep(owner, agentId, stepOf(call.name, args))
+                      .setAgentStep(owner, agentId, this.#step)
                       .catch(() => {}),
                   );
                   return undefined;
@@ -3023,8 +3032,20 @@ export class Agent extends DurableObject<Env> {
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
     const feed = new TimelineFeed();
-    const send = (event: TimelineEvent) =>
-      writer.write(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+    let sent = Promise.resolve();
+    /** Keeps the order of events, some of which wait for the times of their calls. */
+    const send = (event: TimelineEvent): Promise<void> => {
+      sent = sent
+        .then(async () => {
+          const told =
+            event.live === undefined
+              ? event
+              : { ...event, live: await this.#withTimes(event.live) };
+          await writer.write(encoder.encode(`data: ${JSON.stringify(told)}\n\n`));
+        })
+        .catch(() => {});
+      return sent;
+    };
     const ping = setInterval(() => {
       writer.write(encoder.encode(": ping\n\n")).catch(() => {});
     }, STREAM_PING_MS);
@@ -3033,17 +3054,42 @@ export class Agent extends DurableObject<Env> {
       clearInterval(ping);
       return writer.close().catch(() => {});
     });
-    send(feed.snapshot(watch.value)).catch(() => {});
+    void send(feed.snapshot(watch.value));
     watch.start(async (call) => {
       if (call.kind !== "value") {
         return;
       }
       const event = feed.next(call.value);
       if (event !== undefined) {
-        await send(event).catch(() => {});
+        await send(event);
       }
     });
     return readable;
+  }
+
+  /** `live` with when its running calls began and last printed something. */
+  async #withTimes(live: TimelineLive): Promise<TimelineLive> {
+    if (!live.tools.some(({ status }) => status === "running")) {
+      return live;
+    }
+    const { pi, live: state } = await this.#live();
+    const slots = state?.tools ?? [];
+    const tools = await Promise.all(
+      live.tools.map(async (tool): Promise<LiveTool> => {
+        const taskId = slots.find(({ callId }) => callId === tool.callId)?.taskId;
+        if (tool.status !== "running" || taskId === undefined) {
+          return tool;
+        }
+        const startedAt = (await pi.getTask(taskId, BACKGROUND_CONTEXT))?.startedAt;
+        const printedAt = this.#watchdog.printedAt(taskId);
+        return {
+          ...tool,
+          ...(startedAt !== undefined && { startedAt }),
+          ...(printedAt !== undefined && { printedAt }),
+        };
+      }),
+    );
+    return { ...live, tools };
   }
 
   /** A page of transcript entries, oldest first, ending at entry `through`. */
@@ -3517,6 +3563,11 @@ export class Agent extends DurableObject<Env> {
     }
     if (failure !== undefined) {
       report.activity = whyFailed(failure);
+    }
+    if (!busy) {
+      this.#step = undefined;
+    } else if (this.#step !== undefined) {
+      report.activity = this.#step;
     }
     if (retry !== undefined) {
       report.retry = { at: retry.at, why: whyRetrying(retry.error) };

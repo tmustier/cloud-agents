@@ -58,6 +58,10 @@ export type LiveTool = {
   /** `parked`: asleep until an approval, a child agent or a timer. */
   status: "pending" | "running" | "parked" | "done";
   output: string;
+  /** When a running one began. */
+  startedAt?: number;
+  /** When it last printed something, as far as anyone looked; missing if it printed nothing. */
+  printedAt?: number;
 };
 
 export type QueuedMessage = {

@@ -106,11 +106,11 @@ const agents = [
     pinned: true,
     activity: "Added the two dates you gave",
   }),
-  agent("works", "Offline mode", MINUTE, {
+  agent("works", "Offline mode", 7 * MINUTE, {
     repo: APP,
     status: "running",
     sandbox: true,
-    activity: "npm test -- --run src/offline",
+    activity: "Running the offline tests",
   }),
   agent("child", "Check the old browsers", MINUTE, {
     repo: APP,
@@ -437,6 +437,22 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
         updatedAt - MINUTE,
         { source: "child_result" },
       ),
+      {
+        id: 6,
+        role: "assistant",
+        parts: [
+          {
+            type: "tool_call",
+            callId: "long-test",
+            name: "bash",
+            arguments: {
+              command: "npm test -- --run src/offline 2>&1 | tail -40",
+              doing: "Running the offline tests",
+            },
+          },
+        ],
+        at: updatedAt,
+      },
     ];
   }
   const asks =
@@ -482,6 +498,15 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
 }
 
 const chats = new Map();
+/** A command of "Offline mode" that has long been silent. */
+const LONG_TEST = {
+  callId: "long-test",
+  name: "bash",
+  status: "running",
+  output: "✓ keeps the last list (212 ms)\n✓ sends what waited (1.4 s)\n",
+  startedAt: now - 7 * MINUTE,
+  printedAt: now - 4 * MINUTE,
+};
 const readers = new Map();
 /** Entries are numbered from 1. */
 const withEnd = (one) => ({
@@ -491,7 +516,7 @@ const withEnd = (one) => ({
 const live = (id) => ({
   busy: agents.find((one) => one.id === id)?.status === "running",
   partial: [],
-  tools: [],
+  tools: id === "works" ? [LONG_TEST] : [],
   queued: [],
   compacting: false,
   model: "anthropic/claude-opus-5-5",

@@ -927,6 +927,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("says in words what a command does, how long it has run, and what it printed last", async () => {
+    await onRunner("clock", async (cwd) => {
+      const id = await start(
+        '/bash {"command":"echo begun; sleep 12; echo over","doing":"Waiting for the tide"}',
+        { target: "runner:clock", cwd },
+      );
+      const { page, until } = await openPage(`/a/${id}`);
+      await until(
+        `/^Waiting for the tide\\s+0:(0[5-9]|1\\d)$/.test(document.querySelector(".fold > summary:has(.working)")?.innerText.trim() ?? "")`,
+      );
+      await until(`document.querySelector(".tail")?.innerText === "begun"`);
+      expect((await listing(id))?.["activity"]).toBe("Waiting for the tide");
+      await until(`document.querySelector(".fold > summary .working") === null`);
+      await page.close();
+    });
+  });
+
   it("keeps what was written and not sent, the newest of it, until it is sent", async () => {
     const id = await start("Hello");
     const draft = async () => (await worker.api("GET", `/drafts/${id}`)).json;

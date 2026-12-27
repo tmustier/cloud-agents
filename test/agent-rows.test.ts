@@ -40,6 +40,13 @@ it("keeps a step and its time when a report without a newer entry follows", () =
   expect(row()).toMatchObject({ activity: "Merged", updated_at: 900 });
 });
 
+it("says the first step of a run that began before the list knew the agent was running", () => {
+  writeStep(sql, "ada", "a1", "Running the tests", 500);
+  expect(row()).toMatchObject({ status: "idle", activity: null });
+  report({ activity: "Running the tests" });
+  expect(row()).toMatchObject({ status: "running", activity: "Running the tests" });
+});
+
 it("says that the model is asked again only while it waits to be", () => {
   const retry = { at: 700, why: "Rate limited" };
   report({ retry });

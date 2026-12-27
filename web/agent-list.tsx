@@ -778,10 +778,16 @@ export function lineOf(agent: AgentRow): Array<string> {
       : [capital(about)];
 }
 
+// agent-default (not a user rule): 2026-12-27 — a working agent's row says how long its step takes from here on.
+const LONG_STEP_MS = 2 * 60_000;
+const isLongAgo = (at: number, now = Date.now()) => now - at >= LONG_STEP_MS;
+
 function State({ agent }: { agent: AgentRow }) {
   const { status, updatedAt } = agent;
-  if (status === "running") {
-    return null;
+  if (status !== "running") {
+    return <time>{ago(updatedAt)}</time>;
   }
-  return <time>{ago(updatedAt)}</time>;
+  return !isLongAgo(updatedAt) ? null : (
+    <time title="How long its current step has taken">{ago(updatedAt)}</time>
+  );
 }

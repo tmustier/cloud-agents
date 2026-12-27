@@ -215,6 +215,22 @@ describe("the watchdog", () => {
     }
   });
 
+  it("knows when a call last printed, and that a silent one never did", async () => {
+    const one = agent();
+    one.hears("Run the tests");
+    const watchdog = new Watchdog(one.watchable);
+    watchdog.watch(true);
+    const call = { call: "bash: {}", startedAt: Date.now(), output: "" };
+    one.running.push({ id: 1, ...call, outputSize: 0 }, { id: 2, ...call, outputSize: 40 });
+    await vi.advanceTimersByTimeAsync(WATCHDOG_TIMING.tickMs);
+    const printed = Date.now();
+    await pass(4);
+    expect(watchdog.printedAt(1)).toBeUndefined();
+    expect(watchdog.printedAt(2)).toBe(printed);
+    watchdog.watch(false);
+    expect(watchdog.printedAt(2)).toBeUndefined();
+  });
+
   it("stops looking while the agent rests", async () => {
     const one = agent();
     one.hears("Fix the import");

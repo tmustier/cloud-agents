@@ -111,6 +111,12 @@ export class Watchdog<Id extends string | number> {
     }
   }
 
+  /** When a running call was last seen to have printed something; undefined if it was not. */
+  printedAt(id: Id): number | undefined {
+    const output = this.#outputs.get(id);
+    return output === undefined || output.size === 0 ? undefined : output.since;
+  }
+
   async look(): Promise<void> {
     if (this.#looking !== undefined) {
       return;
