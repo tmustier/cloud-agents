@@ -1,4 +1,4 @@
-import type { AgentRow } from "./agent-row.ts";
+import type { AgentAsk, AgentRow } from "./agent-row.ts";
 import { awaitedBy } from "./awaited.ts";
 import { moment, scheduleLabel } from "./schedule-label.ts";
 import { watchLabel } from "./watch-label.ts";
@@ -17,7 +17,7 @@ export type Move = {
 
 type Moving = Pick<
 	AgentRow,
-	"status" | "activity" | "needsYou" | "pendingApprovals" | "retry" | "watches" | "schedules" | "archivedAt"
+	"status" | "asks" | "activity" | "needsYou" | "pendingApprovals" | "retry" | "watches" | "schedules" | "archivedAt"
 >;
 
 /** What a watch on GitHub waits for: a commit's checks, or whatever comes on an issue or a pull request. */
@@ -26,10 +26,19 @@ export function awaitedNews(url: string): string {
 	return `${label.includes("@") ? "the checks of" : "news of"} ${label}`;
 }
 
+/** Open questions in one line: the first of them, and how many there are. */
+export function asksLine(asks: readonly Pick<AgentAsk, "question">[]): string {
+	const first = asks[0]?.question ?? "";
+	return asks.length > 1 ? `${asks.length} questions: ${first}` : first;
+}
+
 export function moveOf(agent: Moving, timeZone?: string): Move {
-	const { status, activity, needsYou, retry, watches = [], schedules = [] } = agent;
+	const { status, activity, needsYou, asks = [], retry, watches = [], schedules = [] } = agent;
 	if (needsYou === "approval" || agent.pendingApprovals > 0) {
 		return { state: "needsYou", words: "Needs you", about: "waits for your approval" };
+	}
+	if (needsYou === "question" && asks.length > 0) {
+		return { state: "needsYou", words: "Needs you", about: asksLine(asks) };
 	}
 	if (status === "running" || status === "waiting_approval") {
 		return retry === undefined

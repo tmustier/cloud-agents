@@ -704,6 +704,9 @@ const VERBS = new Map([
 ]);
 
 function CallWords({ call }: { call: Call }) {
+  if (call.name === "ask_owner") {
+    return <b>{isGoing(call) ? "Asking you" : "Asked you"}</b>;
+  }
   const doing = call.name === "bash" ? call.arguments["doing"] : undefined;
   if (doing !== undefined && doing !== "") {
     return <b>{doing}</b>;

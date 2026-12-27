@@ -11,6 +11,7 @@ import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
+import { Questions } from "./questions.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
 import { useDragNew } from "./drag-new.ts";
@@ -696,7 +697,13 @@ function Rows({
               <Row node={node} isBelow={isBelow} />
             </a>
           </div>
-          <Answers agent={node.agent} refresh={refresh} />
+          {(node.agent.asks ?? []).length > 0 ? (
+            node.agent.id !== selected && (
+              <Questions agent={node.agent} isBrief onAnswered={refresh} />
+            )
+          ) : (
+            <Answers agent={node.agent} refresh={refresh} />
+          )}
           {node.children.length > 0 && (
             <Started node={node} selected={selected} refresh={refresh} />
           )}

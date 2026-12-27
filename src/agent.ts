@@ -50,6 +50,8 @@ import { Lifecycle, LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
 import { objectName } from "./object-name.ts";
 import { Approval, approvalExtension } from "./approvals";
+import { readAsks, settle } from "./asks";
+import type { Ask } from "./asks";
 import { draftIn } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { pictureAnswer } from "./downloads";
@@ -68,6 +70,7 @@ import {
   NO_REPLY,
   outcomeAlert,
   quietOutcome,
+  questionOf,
   withOpenQuestion,
   stepOf,
   tellAt,
@@ -208,6 +211,11 @@ const SIGN_IN_NAME = "Antigravity sign-in";
 const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-09 — retry delay when delivering a settled child result hits a transient RPC error.
 const REPLY_RETRY_MS = 5000;
+const toolSays = (text: string, isError = false) => ({
+  output: [{ type: "text" as const, text }],
+  isError,
+});
+
 // agent-default (not a user rule): 2026-12-26 — how long judging a run may take before the next look starts it again.
 const JUDGE_MS = 60_000;
 // agent-default (not a user rule): 2026-12-26 — how long the watchdog's model may take before the next look asks again.
@@ -305,7 +313,7 @@ Other agents and files:
 - agent_archive puts finished agents away, yourself included, when your owner or your task asks for it.
 - send_file uploads a file from your execution environment or inline content to R2, returning a fileId and optionally notifying another agent. Your owner sees the file in this conversation, a picture as a picture, a recording as one to play and an HTML file as a live page they can use, so send what you made and they should look at, such as a report or a picture of something new; read_file_ref reads a fileId or saves it locally.
 
-Showing something to use: when a page your owner can work with says it better than text, such as decisions to make, options to compare, a list to sort or a plan to mark up, write that page for them and send it with send_file; its description says how. For one plain question, just ask it.
+Showing something to use: when a page your owner can work with says it better than text, such as decisions to make, options to compare, a list to sort or a plan to mark up, write that page for them and send it with send_file; its description says how. For plain questions, use ask_owner.
 
 Showing a change: when your work changes what something looks like or how it behaves on screen, such as a page, a layout, a chart or a document, show your owner how it was before and how it is now, so that they see what changed without running it: send_file takes both, with \`before\`. Do it before your last message. Take the picture of before as you start, when you can. Nobody has to ask for it; a change nobody can see needs none.
 
@@ -317,7 +325,7 @@ Later and repeated work: use the schedule tool and end your turn, instead of sle
 
 Going ahead: on anything that can be undone, act on your own recommendation instead of asking, and say in your last message what you chose for your owner, so that they can overturn it. What waits for their yes: spending money, anything another person will see, production of other products than the one you work on, anything that can't be undone, and a change of goal.
 
-Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. In this order: the result, in a sentence; what you need from them, if anything; what you chose for them; what you checked and what you didn't; then the rest, kept short, as they often read it on a phone. Put a question in one line that a "yes" can only answer one way, with your recommendation and what each answer sets off. Number several. If another agent started you, that agent is the one to ask.
+Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. In this order: the result, in a sentence; what you need from them, if anything; what you chose for them; what you checked and what you didn't; then the rest, kept short, as they often read it on a phone. Put each question with ask_owner, not in prose: in one line that a "yes" can only answer one way, with your pick and what each answer sets off. Your owner sees them with buttons right under your last message, so don't repeat them there. If another agent started you, that agent is the one to ask.
 
 Nothing to say: when GitHub, a schedule, a Worker or another agent wakes you and there is nothing your owner needs to know or do, end your turn with ${NO_REPLY} and not a word more. They see that you were woken, and are not called back to a conversation without news. A question you asked before stays open for them.
 
@@ -1647,6 +1655,76 @@ export class Agent extends DurableObject<Env> {
         },
       },
       {
+        name: "ask_owner",
+        description:
+          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision that waits for their yes, a choice that is theirs, or a step only they can do; not for what you can undo, and not for what you can find out yourself. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
+        parameters: {
+          type: "object",
+          required: ["questions"],
+          properties: {
+            questions: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["question"],
+                properties: {
+                  question: {
+                    type: "string",
+                    description:
+                      'One line that makes sense on its own and that a yes can only answer one way: "Merge pull request 12?". At most 200 characters.',
+                  },
+                  why: {
+                    type: "string",
+                    description:
+                      "What they need to know to decide, and why you would pick what you would, in a sentence or two.",
+                  },
+                  options: {
+                    type: "array",
+                    description:
+                      "2 to 5 answers to pick from; leave out for a question that only words can answer. They can always answer in their own words.",
+                    items: {
+                      type: "object",
+                      required: ["label"],
+                      properties: {
+                        label: { type: "string", description: "The answer, in 1 to 5 words." },
+                        effect: { type: "string", description: "What it sets off, in a sentence." },
+                      },
+                    },
+                  },
+                  pick: {
+                    type: "string",
+                    description: "The label of the option you recommend.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        replay: "unsafe",
+        execute: async (rawArgs) => {
+          const { kv } = this.ctx.storage;
+          const record = await this.ctx.storage.get<AgentRecord>("record");
+          if (record?.parentId !== undefined && kv.get<Asked>("asked")?.owed !== true) {
+            return toolSays(
+              "Another agent started you. Put your questions to it, in your answer.",
+              true,
+            );
+          }
+          const asks = readAsks(rawArgs, kv.get<Array<Ask>>("asks") ?? [], Date.now());
+          if (asks instanceof Error) {
+            return toolSays(`${asks.message}. Nothing was asked.`, true);
+          }
+          kv.put<Array<Ask>>("asks", asks);
+          kv.delete("question");
+          this.sync.trigger();
+          return toolSays(
+            asks.length === 0
+              ? "No question is open now."
+              : `Asked: ${asks.length} open now. The answers come as messages.`,
+          );
+        },
+      },
+      {
         name: "alert_owner",
         description:
           "Send your owner a message that reaches their phone, through Slack. Their reply reaches you. For what they asked to be told or reminded of, what cannot wait until they next look, and what you cannot go on without. Not for finished work or news they did not ask for: your answer here is enough. Calls that need their approval tell them by themselves.",
@@ -2375,7 +2453,17 @@ export class Agent extends DurableObject<Env> {
   /**
    * Single unified message delivery path that wakes the agent (user, peer agent, child result, approval, schedule, webhook).
    */
-  async deliver(envelope: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
+  async deliver(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
+    const { kv } = this.ctx.storage;
+    const settled =
+      sent.answers === undefined ? undefined : settle(kv.get("asks") ?? [], sent.answers);
+    if (sent.answers !== undefined && settled === undefined) {
+      if (sent.id !== undefined && kv.get("lastAnswer") === sent.id) {
+        return { operationId: sent.id, accepted: false };
+      }
+      throw new Error("This question is not open any more.");
+    }
+    const envelope = settled === undefined ? sent : { ...sent, text: settled.text };
     await this.ctx.storage.delete("stopped");
     const entryData: JsonObject = {
       owner: envelope.owner,
@@ -2413,6 +2501,10 @@ export class Agent extends DurableObject<Env> {
         isUser || (envelope.source !== "agent" && record?.parentId === undefined),
         isUser,
       );
+      if (isUser) {
+        kv.put<Array<Ask>>("asks", settled?.left ?? []);
+        kv.put("lastAnswer", operationId);
+      }
       if (envelope.source === "user") {
         this.#noteAsked(envelope.owner);
       }
@@ -3391,17 +3483,19 @@ export class Agent extends DurableObject<Env> {
       return;
     }
     const { answer } = await this.#lastSaid();
-    if (answer?.text === NO_REPLY) {
+    const asks = kv.get<Array<Ask>>("asks") ?? [];
+    const isNewlyAsked = asks.some(({ at }) => at >= asked.at);
+    if (answer?.text === NO_REPLY && !isNewlyAsked) {
       const quiet = quietOutcome(ended, asked.before);
       kv.put<Outcome>("outcome", { ...quiet, owed: asked.before?.owed === true });
       kv.delete("asked");
       await this.#report(record);
       return;
     }
-    const open = kv.get<OpenQuestion>("question");
+    const open = asks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
     const small = answer === undefined ? undefined : judgeModelFor(answer.message);
     const model = small === undefined ? undefined : this.#models.getModel(small.provider, small.id);
-    const { title, isStillOpen, ...verdict } = await judge(
+    const { title, isStillOpen, ...judged } = await judge(
       model === undefined
         ? undefined
         : async (context) => {
@@ -3420,8 +3514,14 @@ export class Agent extends DurableObject<Env> {
     if (busy || now?.at !== asked.at || now.ended?.through !== ended.through) {
       return;
     }
+    const verdict =
+      asks.length === 0
+        ? judged
+        : { ...judged, ...questionOf(asks), needsAnswer: isNewlyAsked || judged.needsAnswer };
     const isAsking = verdict.needsAnswer && verdict.unsure !== true;
-    if (isAsking) {
+    if (asks.length > 0) {
+      kv.delete("question");
+    } else if (isAsking) {
       const { line, replies } = verdict;
       kv.put<OpenQuestion>("question", { ...(line !== undefined && { line }), replies });
     } else if (isStillOpen === false) {
@@ -3431,7 +3531,8 @@ export class Agent extends DurableObject<Env> {
     const kept = kv.get<Outcome>("outcome");
     if (kept !== undefined) {
       // Only now: the owner was told of this question when it was asked.
-      kv.put<Outcome>("outcome", withOpenQuestion(kept, isStillOpen === false ? undefined : open));
+      const before = asks.length > 0 ? questionOf(asks) : isStillOpen === false ? undefined : open;
+      kv.put<Outcome>("outcome", withOpenQuestion(kept, before));
     }
     const named = await this.ctx.storage.get<AgentRecord>("record");
     if (title !== undefined && named !== undefined && named.name === automaticName(named.task)) {
@@ -3475,6 +3576,7 @@ export class Agent extends DurableObject<Env> {
       return JUDGE_MS;
     }
     if (end === "aborted") {
+      kv.delete("asks");
       kv.delete("question");
     }
     if (end === "failed") {
@@ -3501,7 +3603,11 @@ export class Agent extends DurableObject<Env> {
     const { answer, settledBy } = await this.#lastSaid();
     const text =
       failure === undefined
-        ? outcomeAlert(outcome.line, answer?.text.replace(NO_REPLY, "") ?? "")
+        ? outcomeAlert(
+            outcome.line,
+            answer?.text.replace(NO_REPLY, "") ?? "",
+            kv.get<Array<Ask>>("asks") ?? [],
+          )
         : outcomeAlert("It stopped before it was done", whyFailed(failure));
     const isDone =
       (await this.#toldElsewhere({
@@ -3589,6 +3695,10 @@ export class Agent extends DurableObject<Env> {
       if (outcome.quietSince !== undefined) {
         report.quietSince = outcome.quietSince;
       }
+    }
+    const asks = kv.get<Array<Ask>>("asks") ?? [];
+    if (asks.length > 0) {
+      report.asks = asks;
     }
     if (failure !== undefined) {
       report.activity = whyFailed(failure);

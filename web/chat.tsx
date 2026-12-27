@@ -20,6 +20,7 @@ import { ArchiveButton } from "./archive-button.tsx";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
+import { Questions } from "./questions.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { Changes, ChangesStat, useChanges } from "./changes.tsx";
 import { AgentsContext } from "./agent-mentions.tsx";
@@ -515,6 +516,7 @@ export function Chat({
               </AgentsContext>
             </LiveAnswersContext>
             <ApprovalCards approvals={asked} />
+            {agent !== undefined && <Questions agent={agent} onAnswered={refresh} />}
             {live?.queued.map((message) => (
               <Said
                 key={`queued-${message.id}`}

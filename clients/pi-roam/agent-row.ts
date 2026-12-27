@@ -12,6 +12,17 @@ export type AgentLanding = {
 	readonly over: boolean;
 };
 
+export type AgentAsk = {
+	readonly id: string;
+	/** One line that makes sense on its own. */
+	readonly question: string;
+	readonly why?: string | undefined;
+	/** None for a question that only words answer. */
+	readonly options: readonly { readonly label: string; readonly effect?: string | undefined }[];
+	/** The label of the option the agent would take. */
+	readonly pick?: string | undefined;
+};
+
 /** An agent in the Worker's list (`GET /agents`). */
 export type AgentRow = {
 	readonly id: string;
@@ -51,6 +62,8 @@ export type AgentRow = {
 	readonly needsYou?: "approval" | "question" | "failure" | undefined;
 	/** Answers its owner is likely to give. */
 	readonly replies?: readonly string[] | undefined;
+	/** What it asks its owner, each open until it is answered (`Ask` in the Worker). */
+	readonly asks?: readonly AgentAsk[] | undefined;
 	/** Its model turned it away, and it asks again at `at` by itself. */
 	readonly retry?: { readonly at: number; readonly why: string } | undefined;
 	readonly pinned?: boolean | undefined;

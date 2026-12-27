@@ -232,6 +232,7 @@ describe("what waits for the owner", () => {
     status: "idle",
     pendingApprovals: 0,
     needsAnswer: false,
+    asks: false,
     owed: true,
     archived: false,
   } as const;
@@ -253,6 +254,10 @@ describe("what waits for the owner", () => {
     expect(attentionOf({ ...asks, seenThrough: 6 })).toEqual({ needsYou: "question" });
     expect(attentionOf({ ...failed, seenThrough: 6 })).toEqual({ needsYou: "failure" });
     expect(attentionOf({ ...asks, status: "running" })).toEqual({});
+    const open = { ...idle, status: "running", owed: false, asks: true } as const;
+    expect(attentionOf(open)).toEqual({ needsYou: "question" });
+    expect(attentionOf({ ...open, status: "idle" })).toEqual({ needsYou: "question" });
+    expect(attentionOf({ ...open, archived: true })).toEqual({});
     const waits = {
       ...idle,
       status: "waiting_approval",

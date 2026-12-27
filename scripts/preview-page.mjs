@@ -76,9 +76,31 @@ const agents = [
     repo: APP,
     unread: true,
     needsYou: "question",
-    activity: "Asks whether to merge pull request 12",
+    activity: "3 questions: Merge pull request 12?",
+    asks: [
+      {
+        id: "merge",
+        question: "Merge pull request 12?",
+        why: "All checks are green and it only touches the test runner.",
+        options: [
+          { label: "Merge it", effect: "It goes to main and out with the next release." },
+          { label: "Not yet", effect: "It stays open, and I go on with the skipped tests." },
+        ],
+        pick: "Merge it",
+      },
+      {
+        id: "token",
+        question: "How shall the four skipped tests get a GitHub token?",
+        options: [
+          { label: "I'll make one", effect: "I send you the steps; it takes two minutes." },
+          { label: "Leave them skipped" },
+        ],
+        pick: "I'll make one",
+      },
+      { id: "name", question: "What shall the nightly run be called?", options: [] },
+    ],
     landings: [{ repo: APP, branch: "devloop", stage: "open", pull: 12, over: false }],
-    replies: ["Merge PR #12", "Show me the skipped tests", "Hold, not yet"],
+    replies: [],
     usageInput: 477_300,
     usageCost: 12.23,
   }),
@@ -88,7 +110,19 @@ const agents = [
     needsYou: "question",
     activity: "Asks whether to open a pull request",
     landings: [{ repo: APP, branch: "rain-alerts", stage: "pushed", over: false }],
-    replies: ["Yes", "No"],
+    replies: [],
+    asks: [
+      {
+        id: "pull",
+        question: "Open a pull request for the rain alerts?",
+        why: "They work on my machine for Lisbon and Porto. I haven't tried a place without a rain radar.",
+        options: [
+          { label: "Open it", effect: "You review it on GitHub, and I watch its checks." },
+          { label: "Try more places first", effect: "About ten more minutes." },
+        ],
+        pick: "Open it",
+      },
+    ],
   }),
   agent("failed", "Upgrade the map library", 25 * MINUTE, {
     repo: APP,
@@ -702,7 +736,14 @@ const READS = {
   entries: () => ({ entries: [] }),
 };
 const WRITES = {
-  messages: (one, { text }) => hear(one, text),
+  messages: (one, { text, answers }) => {
+    const said = (answers ?? []).map(({ id, text: answer }) => {
+      const ask = one.asks.find((other) => other.id === id);
+      return `${ask.question}\n→ ${answer}`;
+    });
+    one.asks = answers && one.asks.filter(({ id }) => answers.every((other) => other.id !== id));
+    hear(one, answers ? said.join("\n\n") : text);
+  },
   project: (one, { project }) => {
     const family = agents.filter((known) => known.id === one.id || known.parentId === one.id);
     for (const member of family) {
@@ -1056,7 +1097,7 @@ function answer(method, path, body, query) {
   if (
     one === undefined ||
     does === undefined ||
-    (action === "messages" && body.text.includes("fail"))
+    (action === "messages" && body.text?.includes("fail"))
   ) {
     return undefined;
   }

@@ -1,3 +1,4 @@
+import type { Ask, AskAnswer } from "./asks.ts";
 import type { PortalRow } from "./portals";
 import { contentTypeOf } from "./content-type.ts";
 import type { Landing } from "./landing";
@@ -72,6 +73,8 @@ export type MessageEnvelope = {
   keepOnAbort?: boolean;
   replyTo?: ReplyTarget;
   files?: Array<FileRef>;
+  /** Answers to its open questions, which then make up the text. */
+  answers?: Array<AskAnswer>;
 };
 
 /** A model an agent can use (`GET /models`). */
@@ -124,6 +127,8 @@ export type AgentFleetReport = {
   /** It said nothing after this entry, so an owner who had seen that has seen all. */
   quietSince?: number;
   replies?: Array<string>;
+  /** What it asks its owner and has no answer to yet. */
+  asks?: Array<Ask>;
   retry?: ModelRetry;
 };
 
@@ -170,6 +175,8 @@ export type AgentRecord = {
   needsYou?: NeedsYou;
   /** Answers its owner is likely to give, the likeliest first. */
   replies?: Array<string>;
+  /** What it asks its owner and has no answer to yet. */
+  asks?: Array<Ask>;
   retry?: ModelRetry;
   pinned?: boolean;
   /** When its owner last had its newest answer on screen. */

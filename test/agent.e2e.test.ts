@@ -653,6 +653,45 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(seen?.["updatedAt"]).toBe(asked?.["updatedAt"]);
   });
 
+  it("asks its owner two things with answers to press, and goes on with both", async ({
+    expect,
+  }) => {
+    const { agentId, status } = await runAgent(
+      "You wrote release notes. Ask me two separate things that only I can decide: whether to publish them now, and whether to call the release Tide or Ebb; you'd call it Tide. Once I have answered both, reply with my two answers and nothing else.",
+      { model: SONNET },
+    );
+    expect(status).toBe("done");
+    const row = async () => {
+      const { json } = await api("GET", "/agents");
+      return Array.isArray(json)
+        ? json.filter(isJsonObject).find(({ id }) => id === agentId)
+        : undefined;
+    };
+    await expect
+      .poll(async () => (await row())?.["needsYou"], { timeout: 60_000, interval: 2000 })
+      .toBe("question");
+    const open = (await row())?.["asks"];
+    const asks = Array.isArray(open) ? open.filter(isJsonObject) : [];
+    expect(asks).toHaveLength(2);
+    const name = asks.find((ask) => JSON.stringify(ask["options"]).includes("Ebb"));
+    expect(name?.["pick"]).toBe("Tide");
+    const answers = asks.map(({ id }) => ({
+      id: id ?? "",
+      text: id === name?.["id"] ? "Ebb" : "Yes",
+    }));
+    expect((await api("POST", `/agents/${agentId}/messages`, { answers })).status).toBe(200);
+    await expect
+      .poll(
+        async () => {
+          const { json } = await api("GET", `/agents/${agentId}/transcript`);
+          return JSON.stringify(Array.isArray(json) ? json.slice(-2) : json);
+        },
+        { timeout: 90_000, interval: 3000 },
+      )
+      .toMatch(/"assistant"[^}]*Ebb/);
+    expect(await row()).not.toHaveProperty("asks");
+  });
+
   it("lists how far a branch that an agent committed to has got", async ({ expect }) => {
     const repo = "octocat/Spoon-Knife";
     const commit = [

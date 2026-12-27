@@ -22,6 +22,7 @@ import { accountLinkIn, accountsIn, parseAddedConnector } from "./connector-poli
 import { ConnectorProxyPool } from "./connectors";
 import { SIGN_IN_PATH, answerSignInLink, signInLink } from "./sign-in-page";
 import { readAskingCall, viewOf } from "./approvals";
+import { readAnswers } from "./asks";
 import { fileAnswer, noSuchPart, partOf } from "./downloads";
 import { answerGitHub } from "./github-events";
 import { answerJobs } from "./jobs-api";
@@ -46,11 +47,13 @@ import {
   buildApprovalResolvedBlocks,
   parseSlackCommand,
   parseSlackEventPayload,
+  parseSlackAnswer,
   parseSlackInteractionPayload,
   slackEscape,
   slackRespondToInteraction,
   verifySlackSignature,
 } from "./slack";
+import type { SlackAnswer } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { isDraftKey, parseDraft } from "./drafts";
@@ -1168,8 +1171,10 @@ async function answerApi(
       }
       if (request.method === "POST" && action === "messages") {
         const body = await readJsonObject(request);
-        if (body === undefined || typeof body["text"] !== "string") {
-          return json({ error: "text is required" }, 400);
+        const answers = readAnswers(body?.["answers"]);
+        const text = answers === undefined ? body?.["text"] : "";
+        if (body === undefined || typeof text !== "string") {
+          return json({ error: "text or answers is required" }, 400);
         }
         const isOwner = reached.access === "owner";
         const source = isOwner && isMessageSource(body["source"]) ? body["source"] : "user";
@@ -1186,7 +1191,8 @@ async function answerApi(
           requester,
           author,
           source,
-          text: body["text"],
+          text,
+          ...(answers !== undefined && { answers }),
           steer: body["steer"] === true,
           keepOnAbort: body["keepOnAbort"] === true,
         };
@@ -1667,6 +1673,45 @@ async function dispatchSlackMessage(
   }
 }
 
+/** Brings an agent the option its owner pressed under its question in Slack. */
+async function answerFromSlack(
+  { userId, agentId, answer, responseUrl }: SlackAnswer,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const owner = (await getDirectory().resolveSlackUser(userId))?.owner;
+  const agent =
+    owner === undefined ? undefined : await controlForOwner(owner, env.OWNER).agent(owner, agentId);
+  if (owner === undefined || agent === undefined) {
+    return json({ ok: true });
+  }
+  let text = `You answered: ${answer.text}`;
+  let isTaken = true;
+  try {
+    await exports.Agent.getByName(agentId).deliver({
+      id: `slack:${answer.id}:${answer.text}`,
+      owner,
+      requester: owner,
+      author: `slack:${userId}`,
+      source: "user",
+      text: "",
+      answers: [answer],
+      steer: true,
+    });
+  } catch (error) {
+    text = `“${answer.text}” did not reach it: ${formatError(error)}`;
+    isTaken = false;
+  }
+  if (responseUrl !== undefined) {
+    ctx.waitUntil(
+      slackRespondToInteraction({ responseUrl, text: slackEscape(text), isBeside: true }).catch(
+        () => {},
+      ),
+    );
+  }
+  return json({ ok: isTaken }, isTaken ? 200 : 409);
+}
+
 async function handleSlackInteractions(
   request: Request,
   env: Env,
@@ -1686,6 +1731,10 @@ async function handleSlackInteractions(
   });
   if (!valid) {
     return json({ error: "invalid slack signature" }, 401);
+  }
+  const answer = parseSlackAnswer(rawBody);
+  if (answer !== undefined) {
+    return answerFromSlack(answer, env, ctx);
   }
   const action = parseSlackInteractionPayload(rawBody);
   if (action === undefined) {

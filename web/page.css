@@ -1262,6 +1262,125 @@ a.sub:active {
   font-size: 13px;
 }
 
+.questions {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 14px;
+  border: var(--line);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+
+.questions[data-brief] {
+  gap: 14px;
+  padding: 2px 16px 10px 38px;
+  border: 0;
+}
+
+.question,
+.questions .options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.question h3,
+.question p {
+  margin: 0;
+}
+
+.question h3 {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.questions[data-brief] h3 {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.questions[data-brief] .options {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-block-size: 44px;
+  justify-content: center;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--fill);
+  text-align: start;
+}
+
+.questions[data-brief] .option {
+  min-block-size: 38px;
+  padding: 6px 14px;
+  border-radius: 999px;
+}
+
+.option:active {
+  background: var(--pressed);
+}
+
+.option[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.option[aria-pressed="true"] .quiet,
+.option[aria-pressed="true"] .pick {
+  color: inherit;
+}
+
+.option .quiet,
+.option .pick {
+  font-size: 13px;
+}
+
+.option .pick {
+  margin-inline-start: 8px;
+  color: var(--semantic-color-text-link);
+}
+
+.option.other {
+  background: none;
+  color: var(--quiet);
+}
+
+.questions[data-brief] .option.other {
+  padding-inline: 8px;
+}
+
+.own-words {
+  display: flex;
+  gap: 8px;
+}
+
+.own-words input {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 8px 12px;
+  border: var(--line);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+
+.questions .buttons {
+  display: flex;
+  gap: 8px;
+}
+
 .said p {
   white-space: pre-wrap;
 }

@@ -25,7 +25,7 @@ beforeEach(() => {
   database = new DatabaseSync(":memory:");
   database.exec(`CREATE TABLE agents (id TEXT, owner TEXT, status TEXT, activity TEXT, sandbox INTEGER,
     pending_approvals INTEGER, usage_input INTEGER, usage_output INTEGER, usage_cost REAL, updated_at INTEGER,
-    archived_at INTEGER, said_through INTEGER, owed INTEGER, seen_through INTEGER, needs_answer INTEGER, replies TEXT, retry TEXT, seen_at INTEGER)`);
+    archived_at INTEGER, said_through INTEGER, owed INTEGER, seen_through INTEGER, needs_answer INTEGER, replies TEXT, asks TEXT, retry TEXT, seen_at INTEGER)`);
   database.exec("INSERT INTO agents (id, owner, status) VALUES ('a1', 'ada', 'idle')");
 });
 
@@ -75,6 +75,7 @@ const attention = () => {
     owed: true,
     archived: false,
     needsAnswer: asks === 1,
+    asks: false,
     saidThrough: Number(saidThrough),
     seenThrough: Number(seenThrough),
   });

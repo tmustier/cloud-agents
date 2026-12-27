@@ -61,6 +61,7 @@ export function forMember(record: AgentRecord, access: SharedAccess): AgentRecor
     unread: _unread,
     needsYou: _needsYou,
     replies: _replies,
+    asks: _asks,
     pinned: _pinned,
     seenAt: _seenAt,
     askedAt: _askedAt,

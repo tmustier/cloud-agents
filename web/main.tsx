@@ -10,6 +10,7 @@ import { AgentList } from "./agent-list.tsx";
 import { useApprovals } from "./approvals.tsx";
 import { Chat } from "./chat.tsx";
 import { tidyDevice } from "./device.ts";
+import { HeldPresses } from "./held.tsx";
 import { useAgents, useModels, useRoute, useSignInAgain } from "./hooks.ts";
 import { NewAgent } from "./new-agent.tsx";
 import { Newer } from "./newer.tsx";
@@ -109,7 +110,9 @@ if (root !== null) {
   createRoot(root).render(
     <StrictMode>
       <Newer />
-      <Page />
+      <HeldPresses>
+        <Page />
+      </HeldPresses>
     </StrictMode>,
   );
 }

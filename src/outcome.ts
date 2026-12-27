@@ -1,6 +1,9 @@
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { STEP_TOOL } from "./antigravity/conversation.ts";
+import { asksLine } from "../clients/pi-roam/whose-move.ts";
+import { asksText } from "./asks.ts";
+import type { Ask } from "./asks.ts";
 import { isJsonObject } from "./parse.ts";
 import type { AgentRecord } from "./protocol.ts";
 
@@ -199,6 +202,11 @@ export function parseVerdict(text: string): Verdict | undefined {
   return verdict;
 }
 
+/** What the list says of an agent with open questions. */
+export function questionOf(asks: ReadonlyArray<Ask>): OpenQuestion & { unsure: boolean } {
+  return { line: asksLine(asks), replies: [], unsure: false };
+}
+
 /** `outcome` with the question that was `open` before its run, unless it asks one of its own. */
 export function withOpenQuestion(outcome: Outcome, open: OpenQuestion | undefined): Outcome {
   const asks = outcome.needsAnswer && outcome.unsure !== true;
@@ -360,6 +368,8 @@ type Attention = Pick<AgentRecord, "status" | "pendingApprovals"> & {
   seenThrough?: number;
   owed: boolean;
   needsAnswer: boolean;
+  /** It has open questions, which wait for an answer also while it works on. */
+  asks: boolean;
   archived: boolean;
 };
 
@@ -374,17 +384,18 @@ export function attentionOf({
   seenThrough,
   owed,
   needsAnswer,
+  asks,
   archived,
 }: Attention): Pick<AgentRecord, "unread" | "needsYou"> {
   if (pendingApprovals > 0) {
     return { needsYou: "approval" };
   }
   if (status === "running" || status === "waiting_approval") {
-    return {};
+    return asks && !archived ? { needsYou: "question" } : {};
   }
   const unread = seenThrough === 0 || (owed && (saidThrough ?? 0) > (seenThrough ?? 0));
-  const waits = unread || (owed && saidThrough !== undefined);
-  const needsYou = status === "failed" ? "failure" : needsAnswer ? "question" : undefined;
+  const waits = unread || asks || (owed && saidThrough !== undefined);
+  const needsYou = status === "failed" ? "failure" : needsAnswer || asks ? "question" : undefined;
   return {
     ...(unread && { unread }),
     ...(waits && !archived && status !== "stopped" && needsYou !== undefined && { needsYou }),
@@ -407,9 +418,14 @@ export function failureLine(text: string): string {
 }
 
 /** The message to the owner about a run that waits for them. */
-export function outcomeAlert(line: string | undefined, answer: string): string {
+export function outcomeAlert(
+  line: string | undefined,
+  answer: string,
+  asks: ReadonlyArray<Ask> = [],
+): string {
   const told = answer.length > MAX_TOLD ? `… ${answer.slice(-MAX_TOLD)}` : answer;
-  return [line === undefined || told.includes(line) ? "" : `**${line}**`, told]
+  const isSaid = line === undefined || asks.length > 0 || told.includes(line);
+  return [isSaid ? "" : `**${line}**`, asksText(asks), told]
     .filter((part) => part !== "")
     .join("\n\n");
 }

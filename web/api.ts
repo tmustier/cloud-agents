@@ -252,6 +252,15 @@ export const api = {
       sendsDraft?: boolean;
     },
   ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
+  /** Answers questions of the agent's; also when it works, and also when the page is closed right after. */
+  answer: async (
+    agent: string,
+    answers: ReadonlyArray<{ id: string; text: string }>,
+    id: string,
+  ): Promise<void> => {
+    const of = { answers, id, steer: true };
+    await write<object>(`/agents/${agent}/messages`, of, TIMEOUT_MS, "POST", true);
+  },
   models: () => read<Models>("/models"),
   repositories: () => read<Array<RepositoryOption>>("/repositories"),
   /** What an agent in `repo` gets, or one in none. */

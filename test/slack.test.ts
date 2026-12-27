@@ -7,6 +7,7 @@ import {
   chunkSlackText,
   parseSlackCommand,
   parseSlackEventPayload,
+  parseSlackAnswer,
   parseSlackInteractionPayload,
   signSlackRequest,
   slackPostMessage,
@@ -52,6 +53,35 @@ describe("slack helpers", () => {
     const blocks = buildAlertBlocks({ agentName: "kb-view-keeper", text: "**Down** since 18:00" });
     expect(blocks[0]).toEqual({ type: "markdown", text: "**Down** since 18:00" });
     expect(JSON.stringify(blocks[1])).toContain("kb-view-keeper");
+  });
+
+  it("puts an agent's options under its message, and reads which one was pressed", () => {
+    const at = 1;
+    const options = [{ label: "Yes/now" }, { label: "No" }];
+    const open = [
+      { id: "q1", question: "Release it?", options, pick: "No", at },
+      { id: "q2", question: "Which name?", options: [], at },
+    ];
+    const blocks = buildAlertBlocks({ agentName: "A", text: "T", asks: { agentId: "a1", open } });
+    expect(blocks.map(({ type }) => type)).toEqual(["markdown", "actions", "context"]);
+    const buttons = blocks[1]?.["elements"];
+    const [yes, no] = Array.isArray(buttons) ? buttons : [];
+    expect(no).toMatchObject({ style: "primary", text: { text: "1. No" } });
+    const payload = JSON.stringify({
+      type: "block_actions",
+      user: { id: "U1" },
+      actions: [yes],
+      response_url: "https://hooks.slack.com/actions/T1/1",
+    });
+    const body = `payload=${encodeURIComponent(payload)}`;
+    expect(parseSlackAnswer(body)).toEqual({
+      userId: "U1",
+      agentId: "a1",
+      answer: { id: "q1", text: "Yes/now" },
+      responseUrl: "https://hooks.slack.com/actions/T1/1",
+    });
+    expect(parseSlackInteractionPayload(body)).toBeUndefined();
+    expect(parseSlackAnswer("payload=nothing")).toBeUndefined();
   });
 
   it("shows a name as it is, not as a link or a mention", () => {

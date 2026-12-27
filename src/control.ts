@@ -337,6 +337,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "seen_through", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "needs_answer", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "asks", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "retry", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "portals", "TEXT");
@@ -1363,18 +1364,24 @@ export class Control extends DurableObject<Env> {
 
   /** Answers what went wrong, if anything did. */
   async alertOwner(agentId: string, text: string): Promise<string | undefined> {
-    const delivery = await this.#alert(agentId, text);
+    const delivery = await this.#alert(agentId, text, false);
     return delivery.kind === "delivered" ? undefined : delivery.why;
   }
 
-  #alert(agentId: string, text: string, onSent?: () => void): Promise<Delivery> {
+  #alert(agentId: string, text: string, isAsking: boolean, onSent?: () => void): Promise<Delivery> {
     const agentName = this.agent(this.#owner(), agentId)?.name ?? agentId;
     const url = agentPage({
       domain: this.env.DOMAIN,
       isPrimary: this.#owner() === this.env.OWNER,
       agentId,
     });
-    const blocks = buildAlertBlocks({ agentName, text, ...(url !== undefined && { url }) });
+    const open = isAsking ? (this.agent(this.#owner(), agentId)?.asks ?? []) : [];
+    const blocks = buildAlertBlocks({
+      agentName,
+      text,
+      asks: { agentId, open },
+      ...(url !== undefined && { url }),
+    });
     return this.#messageOwner(
       agentId,
       { text: `${agentName}: ${text}`, blocks, words: pushedWords(text) },
@@ -1403,7 +1410,7 @@ export class Control extends DurableObject<Env> {
     if (Math.max(row?.seen_through ?? 0, row?.told_through ?? 0) >= through) {
       return true;
     }
-    const delivery = await this.#alert(agentId, text, () => {
+    const delivery = await this.#alert(agentId, text, true, () => {
       sql.exec(
         "UPDATE agents SET told_through = ? WHERE owner = ? AND id = ?",
         through,
@@ -2709,6 +2716,7 @@ type AgentSqlRow = {
   owed: number | null;
   needs_answer: number | null;
   replies: string | null;
+  asks: string | null;
   retry: string | null;
   pinned: number | null;
   portals: string | null;
@@ -2797,6 +2805,7 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
       status: parseRunState(row.status),
       pendingApprovals: row.pending_approvals ?? 0,
       needsAnswer: row.needs_answer === 1,
+      asks: row.asks !== null,
       owed: row.owed === 1,
       archived: row.archived_at !== null,
       ...(row.said_through !== null && { saidThrough: row.said_through }),
@@ -2822,6 +2831,10 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   if (row.replies !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
     record.replies = JSON.parse(row.replies);
+  }
+  if (row.asks !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
+    record.asks = JSON.parse(row.asks);
   }
   if (row.retry !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.

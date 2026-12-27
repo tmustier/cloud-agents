@@ -34,6 +34,11 @@ function mail(to: string): string {
   return `/tool_search {"query":"superhuman send email"}\n/superhuman__send_email {"to":"${to}","body":"Hello"}`;
 }
 
+const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ questions })}`;
+
+const question = (name: string) =>
+  `[...document.querySelectorAll(".chat .question")].find((one) => one.ariaLabel === ${JSON.stringify(name)})`;
+
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
@@ -954,6 +959,66 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "It returned: Sent draft1");
     await until(`${card} === null`);
     await page.close();
+  });
+
+  it("answers an agent's questions one by one or together, each tied to what it asked", async () => {
+    const options = [{ label: "Yes", effect: "It goes out." }, { label: "No" }];
+    const id = await start(
+      ask(
+        { question: "Release it?", why: "It passed.", options, pick: "Yes" },
+        { question: "Tell Grace?", options },
+        { question: "Which name?" },
+      ),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({
+        status: "idle",
+        needsYou: "question",
+        activity: "3 questions: Release it?",
+      });
+    }, WAIT);
+    const { page, until } = await openPage(`/a/${id}`);
+    const card = `document.querySelector(".chat .questions")`;
+    const press = (scope: string, label: string) =>
+      until(
+        `(() => { const button = [...(${scope}?.querySelectorAll("button") ?? [])].find((one) => one.innerText.startsWith(${JSON.stringify(label)}) && !one.disabled); button?.click(); return button !== undefined; })()`,
+      );
+    await press(question("Release it?"), "Yes");
+    await press(question("Tell Grace?"), "No");
+    await press(card, "Send 2 of 3");
+    await until(`document.querySelector(".chat .held")?.innerText.startsWith("Yes · No")`);
+    await press(`document.querySelector(".chat .held")`, "Undo");
+    await press(card, "Send 2 of 3");
+    await says(
+      id,
+      "user",
+      "Release it?\n→ Yes\n\nTell Grace?\n→ No\n\nNot answered yet: Which name?",
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ needsYou: "question", activity: "Which name?" });
+    }, WAIT);
+    const open = (await listing(id))?.["asks"];
+    const [left] = Array.isArray(open) ? open : [];
+    const answers = (text: string) =>
+      worker.api("POST", `/agents/${id}/messages`, {
+        answers: [{ id: isJsonObject(left) ? left["id"] : "", text }],
+      });
+    await answers("Tide");
+    await says(id, "user", "Which name?\n→ Tide");
+    await expect(answers("Moon")).rejects.toThrow("not open any more");
+    await vi.waitFor(async () => {
+      expect(await listing(id)).not.toHaveProperty("asks");
+    }, WAIT);
+    await page.close();
+
+    const other = await start(ask({ question: "Go on?", options }));
+    await vi.waitFor(async () => {
+      expect(await listing(other)).toMatchObject({ needsYou: "question", activity: "Go on?" });
+    }, WAIT);
+    await worker.api("POST", `/agents/${other}/messages`, { text: "Never mind" });
+    await vi.waitFor(async () => {
+      expect(await listing(other)).not.toHaveProperty("asks");
+    }, WAIT);
   });
 
   it("says in words what a command does, how long it has run, and what it printed last", async () => {

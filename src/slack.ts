@@ -1,5 +1,6 @@
 import type { AskingCall } from "./approvals";
 import { askLines } from "./ask-view.ts";
+import type { Ask, AskAnswer } from "./asks.ts";
 import type { AskView } from "./ask-view.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "./parse";
@@ -259,9 +260,32 @@ export function buildAlertBlocks(input: {
   text: string;
   /** The agent on the page. */
   url?: string;
+  /** Its open questions, whose options become buttons. */
+  asks?: { agentId: string; open: ReadonlyArray<Ask> };
 }): Array<SlackBlock> {
+  const { agentId = "", open = [] } = input.asks ?? {};
   return [
     { type: "markdown", text: input.text },
+    ...open.flatMap(({ id, options, pick }, at): Array<SlackBlock> =>
+      options.length === 0
+        ? []
+        : [
+            {
+              type: "actions",
+              block_id: `ask_${id}`,
+              elements: options.map(({ label }, index) => ({
+                type: "button",
+                text: {
+                  type: "plain_text",
+                  text: open.length > 1 ? `${at + 1}. ${label}` : label,
+                },
+                ...(label === pick && { style: "primary" }),
+                action_id: `${ANSWER}${index}`,
+                value: `${agentId}/${id}/${label}`,
+              })),
+            },
+          ],
+    ),
     {
       type: "context",
       elements: [
@@ -273,6 +297,48 @@ export function buildAlertBlocks(input: {
       ],
     },
   ];
+}
+
+const ANSWER = "ask_answer_";
+
+export type SlackAnswer = {
+  userId: string;
+  agentId: string;
+  answer: AskAnswer;
+  responseUrl?: string;
+};
+
+/** A press on an option of an agent's question; undefined for any other. */
+export function parseSlackAnswer(rawBody: string): SlackAnswer | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new URLSearchParams(rawBody).get("payload") ?? "");
+  } catch {
+    return undefined;
+  }
+  const payload = isJsonObject(parsed) ? parsed : {};
+  const user = isJsonObject(payload["user"]) ? payload["user"] : {};
+  const [action] = Array.isArray(payload["actions"]) ? payload["actions"] : [];
+  if (
+    payload["type"] !== "block_actions" ||
+    !isJsonObject(action) ||
+    typeof user["id"] !== "string" ||
+    typeof action["action_id"] !== "string" ||
+    !action["action_id"].startsWith(ANSWER) ||
+    typeof action["value"] !== "string"
+  ) {
+    return undefined;
+  }
+  const [agentId, id, ...label] = action["value"].split("/");
+  if (!agentId || !id || label.length === 0) {
+    return undefined;
+  }
+  return {
+    userId: user["id"],
+    agentId,
+    answer: { id, text: label.join("/") },
+    ...(typeof payload["response_url"] === "string" && { responseUrl: payload["response_url"] }),
+  };
 }
 
 export function buildApprovalBlocks(input: {
@@ -432,9 +498,11 @@ export async function slackRespondToInteraction(input: {
   responseUrl: string;
   text: string;
   blocks?: Array<SlackBlock>;
+  /** Leaves the message with its other buttons as it is, and says `text` under it. */
+  isBeside?: boolean;
 }): Promise<void> {
   const body: SlackInteractionReplyBody = {
-    replace_original: true,
+    replace_original: input.isBeside !== true,
     text: input.text,
   };
   if (input.blocks !== undefined) {
