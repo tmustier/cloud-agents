@@ -15,7 +15,7 @@ if [ -f .env ]; then
   # shellcheck source=/dev/null
   . ./.env
   set +a
-  CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-$(npx wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')}"
+  CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-$(./node_modules/.bin/wrangler auth token --json 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).token)')}"
   export CLOUDFLARE_API_TOKEN
 elif [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
   export CLOUDFLARE_API_TOKEN=set-by-cloud-agents
@@ -29,7 +29,7 @@ if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
 fi
 
 if [ "${2:-}" = --delete ]; then
-  npx cf workers delete "$CLOUD_AGENTS_WORKER" --delete-containers --force
+  ./node_modules/.bin/cf workers delete "$CLOUD_AGENTS_WORKER" --delete-containers --force
   rm -f "$secrets"
   exit 0
 fi
@@ -51,6 +51,6 @@ ${in_sandbox:+$in_sandbox$CLOUDFLARE_ACCOUNT_ID
 }  node cli/cloud-agents.ts whoami
 It has no model sign-in yet. A cloud agent gives it one with the test_copy_login tool (worker $CLOUD_AGENTS_WORKER and
 that token); on a Mac, "node cli/cloud-agents.ts test-copy-login $CLOUD_AGENTS_WORKER" does the same from the live
-service. Read its logs with: npx wrangler tail $CLOUD_AGENTS_WORKER --format json
+service. Read its logs with: ./node_modules/.bin/wrangler tail $CLOUD_AGENTS_WORKER --format json
 Remove it when done: scripts/test-copy.sh $name --delete
 EOF

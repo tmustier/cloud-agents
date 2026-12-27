@@ -1,0 +1,23 @@
+# What a build is trusted to do
+
+A package runs with the permissions of the process that imports it. A login proxy can keep a token out of that process without limiting what the process can ask the proxy to do. This matters in three places: tests, releases and the machines agents use.
+
+## Installing or updating packages
+
+Use the Node version in `.node-version`. Run `.agents/setup` for the root and Pi client, or `npm ci --ignore-scripts` in either project. The two `.npmrc` files turn off dependency lifecycle scripts even for an automatic `npm clean-install` in Workers Builds. An explicit command such as `npm run deploy` still runs. Keep the first install script-free too: a later clean install can't undo earlier scripts. Check that build settings don't override the project files.
+
+Both projects use npm's three-day release-age filter for new resolutions (agent default, not requested). `npm ci` installs the committed versions, not a new selection based on age. For an urgent fix, use a one-command exception for the exact version, for example `npm install --save-exact --min-release-age=0 <package>@<version>`. Check the entire lockfile diff, including transitive changes, and record why the update couldn't wait. No standing exceptions are needed.
+
+The unit suite checks registry URLs and SHA-512 integrity fields in both lockfiles. This is a check on the record, not on publisher identity or behaviour. The spec checker is a locked dev dependency. Build, deploy and maintenance scripts use installed tools from this checkout. GitHub image checks pin actions to commit IDs; update the IDs from reviewed releases.
+
+## Images and releases
+
+`scripts/images.mjs` tags the build context and deploys registry digests. The digest identifies the selected image. The context tag alone does not identify the versions fetched by a fresh build. When refreshing tools, compare both images with the last working release and run the full end-to-end suite against the new digests. Keep the previous digests available for compatible rollbacks.
+
+An agent may use ordinary repositories and paired Macs. A paired Mac runs commands with its local user's permissions. A repository name or an agent's starting directory is not proof of permission to publish the service. Moving `release` triggers Workers Builds with its own login. The ancestry check in `scripts/deploy.sh` helps prevent accidental rollbacks; it does not authorise the person or program moving the branch.
+
+## Operator controls, not installed by this checkout
+
+- For independent release authority, give ordinary work an installation selected for ordinary repositories, without repository administration. Keep permission to update the service's protected refs and production build settings with a separate release identity. Verify the allowed actor, commit, required checks and rollback path before retiring the previous login. GitHub App tokens expiring does not revoke a Workers Builds credential.
+- Keep production write access separate from test copies, analytics and ordinary reads. For temporary access, bind a grant to a specific task, operation, target and expiry outside the sandbox. Separate the deployment authority for long-lived sign-ins if running them as a dedicated service.
+- Review Cloudflare Access, the identity provider's recovery options, CLI tokens, runner pairings and provider grants independently. Signing out of the page is not revocation of the others. HTTPS protects the link to Cloudflare, not the content from the Worker, an application-level forwarding proxy or the service receiving it.

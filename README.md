@@ -21,12 +21,12 @@ This README covers setting it up, using it and releasing it. How a part behaves 
 | The command line                                   | `cli/cloud-agents.ts`                                                      |
 | TLA+ specs of the trickier protocols               | `specs/`                                                                   |
 
-Provider sign-ins, OAuth grants and keys stay in `Control`; `Egress` adds them to requests on the way out, so they never enter an agent or a sandbox. The one exception is a secret set with `--env` (see [Secrets](#secrets)). [docs/architecture.html](docs/architecture.html) is an interactive map; it may lag behind the code.
+`Control` stores sign-ins. `Egress` adds credentials to eligible requests outside the sandbox. Software in the sandbox can still use those permissions. Antigravity runs signed in inside its sandbox; environment secrets and approved form values also enter the sandbox. See [Secrets](#secrets), [build and release security](docs/build-trust.md) and the [architecture map](docs/architecture.html).
 
 ## Use it
 
 ```sh
-npm install
+npm ci --ignore-scripts
 node cli/cloud-agents.ts config https://cloud-agents.<your-subdomain>.workers.dev <API_TOKEN>
 node cli/cloud-agents.ts start --wait "Clone <owner>/<repo> and count its files"
 node cli/cloud-agents.ts ls
@@ -177,8 +177,8 @@ The "Workers Builds: cloud-agents" check on that commit says how it went. To go 
 
 ```sh
 npm run deploy                     # scripts/deploy.sh; needs Wrangler signed in, and Docker if an image changed
-printf '%s' "$TOKEN" | npx wrangler secret put API_TOKEN --name cloud-agents
-openssl rand -hex 32 | npx wrangler secret put PROFILE_KEY --name cloud-agents   # once; losing it loses saved profiles
+printf '%s' "$TOKEN" | ./node_modules/.bin/wrangler secret put API_TOKEN --name cloud-agents
+openssl rand -hex 32 | ./node_modules/.bin/wrangler secret put PROFILE_KEY --name cloud-agents   # once; losing it loses saved profiles
 ```
 
 From a checkout, a production deploy refuses to run when it lacks commits from `origin/main`; `ALLOW_OUTDATED_DEPLOY=1` rolls back on purpose. With Colima on Apple silicon, start it with `--vz-rosetta` and set `docker.features.containerd-snapshotter: false` in `~/.colima/default/colima.yaml`; the containerd store doesn't retry a dropped layer upload ([moby/moby#48214](https://github.com/moby/moby/issues/48214)).

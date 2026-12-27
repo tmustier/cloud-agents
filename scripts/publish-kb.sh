@@ -46,7 +46,7 @@ fi
 
 cd "$(dirname "$0")/.."
 attempt=1
-until npx wrangler r2 object put cloud-agents-kb/kb-store.tar.zst --remote --file "$out/kb-store.tar.zst" \
+until ./node_modules/.bin/wrangler r2 object put cloud-agents-kb/kb-store.tar.zst --remote --file "$out/kb-store.tar.zst" \
   --content-type application/zstd >/dev/null; do
   if [ "$attempt" -ge 3 ]; then
     echo "kb upload failed after 3 attempts" >&2
