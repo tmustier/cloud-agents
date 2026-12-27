@@ -1,4 +1,4 @@
-const RATE = 24_000;
+export const RATE = 24_000;
 
 /** A mono, 24 kHz PCM16 recording for the voice input. */
 export function wav(samples: Float32Array): File {
@@ -77,6 +77,7 @@ export function* dictation(samples: Float32Array) {
 export async function record(
   signal: AbortSignal,
   ready: (finish: () => void) => void,
+  listen?: (stream: MediaStream) => void,
 ): Promise<Blob> {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
     throw new Error("This browser can’t record audio here.");
@@ -97,6 +98,7 @@ export async function record(
       recorder.onerror = () => reject(new Error("Recording failed. Try again."));
       recorder.onstop = () => resolve(new Blob(pieces, { type: recorder.mimeType }));
       recorder.start();
+      listen?.(stream);
       ready(() => {
         if (recorder.state !== "inactive") {
           recorder.stop();

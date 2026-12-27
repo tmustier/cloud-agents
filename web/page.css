@@ -1636,6 +1636,15 @@ a.sub:active {
   margin: 0 0 8px;
 }
 
+.dictation {
+  margin: 0 6px 8px;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 6lh;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
 .voice {
   display: flex;
   align-items: center;

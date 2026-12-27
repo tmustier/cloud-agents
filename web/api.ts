@@ -39,10 +39,13 @@ const DESKTOP_TIMEOUT_MS = 90_000;
 // agent-default (not a user rule): 2026-12-26 — a sign-in or a connector may wait for its provider to answer.
 const PROVIDER_TIMEOUT_MS = 60_000;
 
-async function call(path: string, init: RequestInit = {}): Promise<Response> {
+async function call(path: string, init: RequestInit = {}, emptyStatus?: number): Promise<Response> {
   const response = await fetch(`/api${path}`, { redirect: "manual", ...init });
   if (response.type === "opaqueredirect" || response.status === 401) {
     throw new SignedOut();
+  }
+  if (response.status === emptyStatus) {
+    return new Response("");
   }
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => undefined);
@@ -145,7 +148,15 @@ export const imageUrl = (agent: string, entry: number, index: number) =>
 
 export const api = {
   transcribe: async (file: File, signal: AbortSignal): Promise<string> => {
-    const result = await call("/voice/transcribe", { method: "POST", body: file, signal });
+    const result = await call(
+      "/voice/transcribe",
+      {
+        method: "POST",
+        body: file,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(PROVIDER_TIMEOUT_MS)]),
+      },
+      422,
+    );
     return result.text();
   },
   voiceAnswer: async (sdp: string, signal: AbortSignal): Promise<string> => {

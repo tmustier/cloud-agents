@@ -5,6 +5,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { dictation, record, voiceSamples, wav } from "./record.ts";
+import { liveDictation } from "./dictation.ts";
+import { microphone } from "./microphone.ts";
 import { startCall } from "./voice-call.ts";
 import { AUDIO_MODEL } from "./draft.ts";
 import { api } from "./api.ts";
@@ -24,6 +26,14 @@ export function useVoice(options: Voice) {
   useLayoutEffect(() => {
     latest.current = options;
   });
+  const [words, setWords] = useState("");
+  const transcript = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = transcript.current;
+    if (box) {
+      box.scrollTop = box.scrollHeight;
+    }
+  }, [words]);
   const [saved, setSaved] = useState<File>();
   const [active, setActive] = useState<Active>();
   const current = useRef<AbortController>(undefined);
@@ -31,6 +41,7 @@ export function useVoice(options: Voice) {
     current.current?.abort();
     current.current = undefined;
     setActive(undefined);
+    setWords("");
   };
   useLayoutEffect(() => {
     window.addEventListener("pagehide", cancel);
@@ -84,12 +95,31 @@ export function useVoice(options: Voice) {
         return;
       }
       update("Waiting for microphone…");
-      const audio = await record(signal, (finish) =>
-        setActive({ calling, status: "Recording", finish }),
-      );
-      signal.throwIfAborted();
       const attach = options.model === AUDIO_MODEL;
+      const live = liveDictation(signal, api.transcribe, setWords);
+      const tap = attach ? undefined : await microphone(signal, live.feed);
+      let streaming = false;
+      let audio: Blob;
+      try {
+        signal.throwIfAborted();
+        audio = await record(
+          signal,
+          (finish) => setActive({ calling, status: "Recording", finish }),
+          (stream) => tap?.connect(stream),
+        );
+      } finally {
+        streaming = tap?.close() ?? false;
+      }
+      signal.throwIfAborted();
       update(attach ? "Preparing audio…" : "Transcribing…");
+      if (streaming) {
+        const spoken = await live.finish();
+        signal.throwIfAborted();
+        if (spoken) {
+          latest.current.insert(spoken);
+          return;
+        }
+      }
       samples = await voiceSamples(audio);
       signal.throwIfAborted();
       if (attach) {
@@ -179,18 +209,25 @@ export function useVoice(options: Voice) {
       </div>
     ) : (
       active && (
-        <div className="voice">
-          {active.calling ? <CallIcon /> : <MicIcon />}
-          <span role="status">{active.status}</span>
-          <Button density="compact" hierarchy="tertiary" onClick={cancel}>
-            {active.calling ? "Hang up" : "Cancel"}
-          </Button>
-          {active.finish && (
-            <Button density="compact" onClick={active.finish}>
-              Finish
-            </Button>
+        <>
+          {words && (
+            <div className="dictation" ref={transcript} aria-live="polite">
+              {words}
+            </div>
           )}
-        </div>
+          <div className="voice">
+            {active.calling ? <CallIcon /> : <MicIcon />}
+            <span role="status">{active.status}</span>
+            <Button density="compact" hierarchy="tertiary" onClick={cancel}>
+              {active.calling ? "Hang up" : "Cancel"}
+            </Button>
+            {active.finish && (
+              <Button density="compact" onClick={active.finish}>
+                Finish
+              </Button>
+            )}
+          </div>
+        </>
       )
     ),
   };
