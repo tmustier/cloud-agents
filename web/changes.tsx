@@ -18,12 +18,38 @@ const EMPTY = {
   runner: "This agent works on one of your own machines, so its files are there.",
 };
 
+// agent-default (not a user rule): 2026-12-27 — recent diffs cached in memory so revisiting a chat doesn't re-run sandbox diff scripts.
+const MAX_CACHED_CHANGES = 20;
+const changesCache = new Map<string, { when: string; changes: AgentChanges }>();
+
 /** Read again whenever `when` changes. */
 export function useChanges(id: string, when: string) {
-  const [changes, setChanges] = useState<AgentChanges>();
+  const [loaded, setLoaded] = useState<{ id: string; changes: AgentChanges }>();
   const { problem, run } = useAction();
-  const refresh = useCallback(() => run(async () => setChanges(await api.changes(id))), [id, run]);
-  useEffect(() => void refresh(), [refresh, when]);
+  const refresh = useCallback(
+    () =>
+      run(async () => {
+        const next = await api.changes(id);
+        changesCache.delete(id);
+        changesCache.set(id, { when, changes: next });
+        if (changesCache.size > MAX_CACHED_CHANGES) {
+          const oldest = changesCache.keys().next().value;
+          if (oldest !== undefined) {
+            changesCache.delete(oldest);
+          }
+        }
+        setLoaded({ id, changes: next });
+      }),
+    [id, when, run],
+  );
+  useEffect(() => {
+    const entry = changesCache.get(id);
+    if (entry !== undefined && entry.when === when) {
+      return;
+    }
+    void refresh();
+  }, [id, when, refresh]);
+  const changes = loaded?.id === id ? loaded.changes : changesCache.get(id)?.changes;
   return { changes, problem };
 }
 

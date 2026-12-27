@@ -431,7 +431,12 @@ export class FlipScope extends Component<FlipScopeProps> {
       return null;
     }
     const scroller = this.props.scroller.current;
-    if (scroller === null || scroller.offsetParent === null || scroller.clientHeight === 0) {
+    if (
+      scroller === null ||
+      scroller.offsetParent === null ||
+      scroller.clientHeight === 0 ||
+      getComputedStyle(scroller).visibility === "hidden"
+    ) {
       return null;
     }
     if (

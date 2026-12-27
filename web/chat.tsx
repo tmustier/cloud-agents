@@ -2,7 +2,16 @@ import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
 import { Button, Drawer, Input } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import { ancestorsOf, canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
@@ -32,7 +41,6 @@ import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import type { LineComment } from "./line-comment.ts";
 import { prefersReducedMotion, usePresence, useRetained } from "./held.tsx";
-import { Desktop } from "./desktop.tsx";
 import {
   back,
   go,
@@ -51,8 +59,12 @@ import type { MessageChip } from "./draft.ts";
 import { figureLine } from "./figure-text.ts";
 import { FigureCard, Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
-import { AgentUsageDialog } from "./agent-usage.tsx";
 import { MessageBox } from "./message-box.tsx";
+
+const Desktop = lazy(() => import("./desktop.tsx").then((m) => ({ default: m.Desktop })));
+const AgentUsageDialog = lazy(() =>
+  import("./agent-usage.tsx").then((m) => ({ default: m.AgentUsageDialog })),
+);
 import type { Sent } from "./message-box.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
@@ -102,6 +114,7 @@ export function Chat({
   showDesktop,
   portal,
   refresh,
+  markRead,
   onLiveBusy,
 }: {
   id: string;
@@ -112,6 +125,7 @@ export function Chat({
   showDesktop: boolean;
   portal: number | undefined;
   refresh: () => Promise<void>;
+  markRead?: (id: string) => void;
   onLiveBusy?: ((busy: boolean | undefined) => void) | undefined;
 }) {
   const agent = agents.find((one) => one.id === id);
@@ -152,7 +166,7 @@ export function Chat({
   const rows = useMemo(() => withTurns(said, isOpen), [said, isOpen]);
   const { sending, send } = useSending(known?.entries.at(-1)?.id ?? 0);
   const onTheirWay = sending.filter((one) => !hasArrived(one, said, live?.queued ?? []));
-  const changes = useChanges(id, String(busy));
+  const changes = useChanges(id, `${busy}:${agent?.updatedAt ?? 0}`);
   const isRoomy = useRoomy();
   const [keepsChanges, setKeepsChanges] = useState(() => localStorage.getItem(BESIDE) !== null);
   const hasPanel = showDesktop || portal !== undefined;
@@ -189,7 +203,14 @@ export function Chat({
   const [arrived, setArrived] = useState<string>();
   const isJumping = target !== undefined && target !== arrived;
   const read = useEndSeen(end, isJumping ? undefined : newest) ? newest : undefined;
-  useSeen(id, isMine && agent !== undefined ? read : undefined, agent?.unread === true, refresh);
+  const onOptimisticSeen = useCallback(() => markRead?.(id), [id, markRead]);
+  useSeen(
+    id,
+    isMine && agent !== undefined ? read : undefined,
+    agent?.unread === true,
+    refresh,
+    onOptimisticSeen,
+  );
   const composer = useRef<ComposerActions<MessageChip>>(null);
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -990,7 +1011,9 @@ export function Chat({
           </Drawer.Root>
         )}
         {showUsage && (
-          <AgentUsageDialog id={id} agents={agents} onClose={() => setShowUsage(false)} />
+          <Suspense fallback={null}>
+            <AgentUsageDialog id={id} agents={agents} onClose={() => setShowUsage(false)} />
+          </Suspense>
         )}
         {sharing && agent !== undefined && (
           <ShareDialog
@@ -1022,7 +1045,11 @@ export function Chat({
           {renderedPanel?.kind === "changes" && (
             <Changes id={id} read={changes} onComment={comment} />
           )}
-          {renderedPanel?.kind === "desktop" && <Desktop key={id} id={id} />}
+          {renderedPanel?.kind === "desktop" && (
+            <Suspense fallback={<p className="quiet pad">Loading desktop…</p>}>
+              <Desktop key={id} id={id} />
+            </Suspense>
+          )}
           {renderedPanel?.kind === "portal" && (
             <Portal
               key={`${id}-${renderedPanel.port}`}

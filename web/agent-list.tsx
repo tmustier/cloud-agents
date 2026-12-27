@@ -38,7 +38,7 @@ import { useDragNew } from "./drag-new.ts";
 import { go, newIn, useAction, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
-import { fetchAhead } from "./kept.ts";
+import { fetchAhead, warmStream } from "./kept.ts";
 import { dueWords } from "./later.ts";
 import { askLater } from "./later-dialog.tsx";
 import "./list-motion.css";
@@ -64,8 +64,8 @@ import { nameIn, useWorkspace } from "./workspace.ts";
 // agent-default (not a user rule): 2026-12-26 — what is over or put off starts folded.
 const FOLDED: ReadonlySet<string> = new Set(["archived", "later"]);
 
-// agent-default (not a user rule): 2026-12-26 — how many chats with news are read before they are opened.
-const MOST_AHEAD = 4;
+// agent-default (not a user rule): 2026-12-27 — how many likely-next chats are prefetched in the background.
+const MOST_AHEAD = 6;
 
 // agent-default (not a user rule): 2026-12-26 — how wide each button behind a swiped row is, and how far a row goes to mark it.
 const ACT_WIDTH = 84;
@@ -170,12 +170,16 @@ export function AgentList({
   problem,
   selected,
   refresh,
+  onPrefetchUsage,
+  onPrefetchSettings,
 }: {
   agents: ReadonlyArray<AgentRow> | undefined;
   approvals: Approvals;
   problem: Problem | undefined;
   selected: string | undefined;
   refresh: () => Promise<void>;
+  onPrefetchUsage?: () => void;
+  onPrefetchSettings?: () => void;
 }) {
   const reducedMotion = useReducedMotion();
   const swipes = useRowSwipes(incomingAgents ?? [], refresh);
@@ -257,17 +261,37 @@ export function AgentList({
       row?.scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
     }
   }, [agents, selected, reducedMotion, swipes.scroller]);
-  const news = (agents ?? [])
-    .filter((agent) => agent.unread === true && agent.archivedAt === undefined)
-    .toSorted((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, MOST_AHEAD)
-    .map((agent) => agent.id)
-    .join(" ");
+  const aheadTargets = useMemo(() => {
+    const rank = (agent: AgentRow): number => {
+      if (agent.needsYou !== undefined) {
+        return 0;
+      }
+      if (agent.unread === true) {
+        return 1;
+      }
+      if (agent.status === "running") {
+        return 2;
+      }
+      if (agent.pinned === true) {
+        return 3;
+      }
+      return 4;
+    };
+    return (agents ?? [])
+      .filter((agent) => agent.archivedAt === undefined && agent.id !== selected)
+      .toSorted((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
+      .slice(0, MOST_AHEAD)
+      .map((agent) => `${agent.id}:${agent.updatedAt}`)
+      .join(" ");
+  }, [agents, selected]);
   useEffect(() => {
-    for (const id of news === "" ? [] : news.split(" ")) {
-      fetchAhead(id);
+    for (const pair of aheadTargets === "" ? [] : aheadTargets.split(" ")) {
+      const sep = pair.lastIndexOf(":");
+      const id = pair.slice(0, sep);
+      const updatedAt = Number(pair.slice(sep + 1));
+      fetchAhead(id, Number.isFinite(updatedAt) ? updatedAt : undefined);
     }
-  }, [news]);
+  }, [aheadTargets]);
   const start = project === undefined ? "/new" : newIn(project.id);
   const startLabel = project?.id === undefined ? "New agent" : `New agent in ${project.name}`;
   const dragNew = useDragNew(swipes.scroller, () => go(start));
@@ -306,13 +330,22 @@ export function AgentList({
             <SearchIcon />
           </button>
           <Notifications />
-          <button type="button" className="icon" aria-label="Usage" onClick={() => go("/usage")}>
+          <button
+            type="button"
+            className="icon"
+            aria-label="Usage"
+            onPointerDown={onPrefetchUsage}
+            onPointerEnter={onPrefetchUsage}
+            onClick={() => go("/usage")}
+          >
             <BarChartIcon />
           </button>
           <button
             type="button"
             className="icon"
             aria-label="Settings"
+            onPointerDown={onPrefetchSettings}
+            onPointerEnter={onPrefetchSettings}
             onClick={() => go("/settings")}
           >
             <SettingsIcon />
@@ -991,6 +1024,8 @@ function Rows({
               href={`/a/${node.agent.id}`}
               data-agent={node.agent.id}
               aria-current={node.agent.id === selected ? "page" : undefined}
+              onPointerDown={() => warmStream(node.agent.id)}
+              onPointerEnter={() => warmStream(node.agent.id)}
               onClick={(event) => {
                 if (justClosed()) {
                   event.preventDefault();

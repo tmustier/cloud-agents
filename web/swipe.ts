@@ -35,6 +35,21 @@ export function scrollsSideways(target: Element, within: Element): boolean {
   return false;
 }
 
+function isElement(target: EventTarget | null): target is Element {
+  return target !== null && "closest" in target && typeof target.closest === "function";
+}
+
+function hasParentElement(target: EventTarget | null): target is Node {
+  return target !== null && "parentElement" in target;
+}
+
+function elementOf(target: EventTarget | null): Element | null {
+  if (isElement(target)) {
+    return target;
+  }
+  return hasParentElement(target) ? target.parentElement : null;
+}
+
 /** Follows one finger's sideways swipes on `element`, leaving scrolling and the screen's edges alone. */
 export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => void {
   let from: { x: number; y: number; at: number; what: T } | undefined;
@@ -43,50 +58,58 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   const listen = <K extends "touchstart" | "touchmove" | "touchend" | "touchcancel">(
     type: K,
     heard: (event: TouchEvent) => void,
-  ) => element.addEventListener(type, heard, { passive: false, signal: ended.signal });
+    passive: boolean,
+  ) => element.addEventListener(type, heard, { passive, signal: ended.signal });
 
-  listen("touchstart", ({ touches }) => {
-    const touch = touches[0];
-    if (from !== undefined && isSwiping) {
-      swipes.end(from.what, 0, false);
-    }
-    from = undefined;
-    isSwiping = false;
-    const target =
-      touch === undefined ? null : document.elementFromPoint(touch.clientX, touch.clientY);
-    if (touches.length !== 1 || touch === undefined || target === null) {
-      return;
-    }
-    if (touch.clientX < EDGE || touch.clientX > window.innerWidth - EDGE) {
-      return;
-    }
-    const what = swipes.start(target);
-    if (what !== undefined) {
-      from = { x: touch.clientX, y: touch.clientY, at: Date.now(), what };
-    }
-  });
-  listen("touchmove", (event) => {
-    const touch = event.touches[0];
-    if (from === undefined || touch === undefined) {
-      return;
-    }
-    const by = touch.clientX - from.x;
-    const down = touch.clientY - from.y;
-    if (!isSwiping) {
-      if (Math.abs(by) < SLOP && Math.abs(down) < SLOP) {
+  listen(
+    "touchstart",
+    (event) => {
+      const touch = event.touches[0];
+      if (from !== undefined && isSwiping) {
+        swipes.end(from.what, 0, false);
+      }
+      from = undefined;
+      isSwiping = false;
+      const target = elementOf(event.target);
+      if (event.touches.length !== 1 || touch === undefined || target === null) {
         return;
       }
-      if (Math.abs(by) < Math.abs(down) * SIDEWAYS || !swipes.goes(from.what, by)) {
-        from = undefined;
+      if (touch.clientX < EDGE || touch.clientX > window.innerWidth - EDGE) {
         return;
       }
-      isSwiping = true;
-    }
-    if (event.cancelable) {
-      event.preventDefault();
-    }
-    swipes.move(from.what, by);
-  });
+      const what = swipes.start(target);
+      if (what !== undefined) {
+        from = { x: touch.clientX, y: touch.clientY, at: Date.now(), what };
+      }
+    },
+    true,
+  );
+  listen(
+    "touchmove",
+    (event) => {
+      const touch = event.touches[0];
+      if (from === undefined || touch === undefined) {
+        return;
+      }
+      const by = touch.clientX - from.x;
+      const down = touch.clientY - from.y;
+      if (!isSwiping) {
+        if (Math.abs(by) < SLOP && Math.abs(down) < SLOP) {
+          return;
+        }
+        if (Math.abs(by) < Math.abs(down) * SIDEWAYS || !swipes.goes(from.what, by)) {
+          from = undefined;
+          return;
+        }
+        isSwiping = true;
+      }
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+      swipes.move(from.what, by);
+    },
+    false,
+  );
   const end = (event: TouchEvent) => {
     const touch = event.changedTouches[0];
     if (from !== undefined && isSwiping) {
@@ -96,7 +119,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     from = undefined;
     isSwiping = false;
   };
-  listen("touchend", end);
-  listen("touchcancel", end);
+  listen("touchend", end, true);
+  listen("touchcancel", end, true);
   return () => ended.abort();
 }

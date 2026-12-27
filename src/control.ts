@@ -79,7 +79,7 @@ import type { PlanModels } from "./antigravity/models";
 import { CA, ENVIRONMENT_HOST } from "./sandbox";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
-import { DEFAULT_MODEL, modelProviders, signIns } from "./models";
+import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, modelProviders, signIns } from "./models";
 import type { SignInRow } from "./models";
 import type {
   CredentialSummary,
@@ -88,6 +88,7 @@ import type {
   AgentRecord,
   AgentRunState,
   FileRecord,
+  ModelOption,
   RepositoryOption,
 } from "./protocol";
 import { networkReset } from "./network-reset";
@@ -198,6 +199,8 @@ const SIGNED_OUT_PUSH = {
 
 // agent-default (not a user rule): 2026-12-26 — how long a push service gets to answer.
 const PUSH_TIMEOUT_MS = 10_000;
+// agent-default (not a user rule): 2026-12-27 — how often listing agents checks for multi-day quiet agents to archive.
+const QUIET_CHECK_MS = 60_000;
 
 /**
  * Per-owner control plane holding that owner's credentials, OAuth grants, agent registry, approvals,
@@ -205,6 +208,7 @@ const PUSH_TIMEOUT_MS = 10_000;
  */
 export class Control extends DurableObject<Env> {
   #locks = new Map<string, Promise<unknown>>();
+  #quietCheckedAt = 0;
   readonly connectors: Connectors;
   readonly lifecycle: Lifecycle<Env>;
   readonly #watches: GitHubWatches;
@@ -1940,7 +1944,8 @@ export class Control extends DurableObject<Env> {
 
   /** Archives the agents that have been quiet for long enough, each with those below it, and closes their portals. */
   async archiveQuiet(owner: string): Promise<Array<string>> {
-    const archived = quietFamilies(this.listAgents(owner), Date.now()).flatMap(
+    this.#quietCheckedAt = Date.now();
+    const archived = quietFamilies(this.listAgents(owner), this.#quietCheckedAt).flatMap(
       (root) => this.archiveAgentTree(owner, root).archived,
     );
     for (const id of archived) {
@@ -1949,6 +1954,36 @@ export class Control extends DurableObject<Env> {
       }
     }
     return archived;
+  }
+
+  /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
+  async pageList(
+    owner: string,
+    includeArchived = true,
+  ): Promise<{ agents: Array<AgentRecord>; approvals: Array<ApprovalRecord> }> {
+    if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
+      await this.archiveQuiet(owner);
+    }
+    const agents = this.listAgents(owner, includeArchived);
+    const approvals = agents.some((agent) => agent.pendingApprovals > 0)
+      ? this.approvals(true)
+      : [];
+    return { agents, approvals };
+  }
+
+  /** Everything the web page needs from Control on first paint, in one call. */
+  async pageBoot(owner: string): Promise<{
+    agents: Array<AgentRecord>;
+    approvals: Array<ApprovalRecord>;
+    models: { default: { model: string; thinking: string }; models: Array<ModelOption> };
+  }> {
+    const { agents, approvals } = await this.pageList(owner, true);
+    const signedIn = this.credentialInfo(owner).map(({ provider }) => provider);
+    const models = {
+      default: { model: DEFAULT_MODEL, thinking: DEFAULT_THINKING },
+      models: modelOptions(new Set(signedIn), this.antigravityPlan(owner)),
+    };
+    return { agents, approvals, models };
   }
 
   /** The agents of `owner` that the workspace's members may see, newest first. Archived ones are not among them. */

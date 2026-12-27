@@ -7,6 +7,7 @@ import { markOf } from "./device.ts";
 import { namesIn } from "./draft.ts";
 import { back, go } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
+import { storedPlaces, storePlaces } from "./kept.ts";
 import { MessageBox } from "./message-box.tsx";
 import { fittingLevel, fittingSpeed, ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
@@ -82,15 +83,31 @@ export function NewAgent({
   onStarted: () => Promise<void>;
 }) {
   const [picked, setPicked] = useState<Choice>();
-  const [repositories, setRepositories] = useState<Array<string>>();
-  const [projects, setProjects] = useState<Array<ProjectRow>>();
+  const [cached] = useState(storedPlaces);
+  const [repositories, setRepositories] = useState<Array<string> | undefined>(
+    () => cached?.repositories,
+  );
+  const [projects, setProjects] = useState<Array<ProjectRow> | undefined>(() => cached?.projects);
   const [picks, setPicks] = useState<Place>();
   useEffect(() => {
-    api.repositories().then(
-      (found) => setRepositories(found.map((one) => one.repo)),
-      () => setRepositories([]),
-    );
-    api.projects().then(setProjects, () => setProjects([]));
+    let active = true;
+    void Promise.all([
+      api.repositories().then(
+        (found) => found.map((one) => one.repo),
+        () => [] as Array<string>,
+      ),
+      api.projects().catch(() => [] as Array<ProjectRow>),
+    ]).then(([repos, projs]) => {
+      if (!active) {
+        return;
+      }
+      setRepositories(repos);
+      setProjects(projs);
+      storePlaces({ projects: projs, repositories: repos });
+    });
+    return () => {
+      active = false;
+    };
   }, []);
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const places = useMemo(

@@ -5,7 +5,7 @@ import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
-import { createContext, memo, useContext, useMemo, useState } from "react";
+import { createContext, lazy, memo, Suspense, useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
@@ -44,8 +44,9 @@ import { Tracks } from "./tracks.tsx";
 import { isLivePage } from "../src/live-page.ts";
 import { isMapView } from "../src/map-view.ts";
 import { LivePage } from "./live-page.tsx";
-import { MapView } from "./map-view.tsx";
 import { Pictures, PictureStrip, Recording } from "./pictures.tsx";
+
+const MapView = lazy(() => import("./map-view.tsx").then((m) => ({ default: m.MapView })));
 import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
 import { withoutPictureMarks } from "./sending.ts";
@@ -303,7 +304,9 @@ function MadeRow({ agent, made }: { agent: string; made: Made }) {
         files={made.files.filter((file) => !pages.includes(file) && !maps.includes(file))}
       />
       {maps.map((map) => (
-        <MapView key={map.id} id={map.id} name={map.name} shared={shared} />
+        <Suspense key={map.id} fallback={<p className="quiet">Loading map…</p>}>
+          <MapView id={map.id} name={map.name} shared={shared} />
+        </Suspense>
       ))}
       {pages.map((page) => (
         <LivePage key={page.id} id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RefObject } from "react";
-import { flushSync } from "react-dom";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
@@ -8,7 +7,20 @@ import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
 import { holdKeyboard } from "./keyboard.ts";
-import { forgetAll, keep, kept, storeAgents, storedAgents } from "./kept.ts";
+import {
+  claimWarmStream,
+  forgetAll,
+  isBootedChat,
+  keep,
+  kept,
+  storeAgents,
+  storeApprovals,
+  storedAgents,
+  storedApprovals,
+  storedModels,
+  storeModels,
+  wasBootedFresh,
+} from "./kept.ts";
 
 // agent-default (not a user rule): 2026-12-22 — how often the list is read while the page shows.
 const LIST_MS = 5000;
@@ -63,23 +75,36 @@ export const useReducedMotion = (): boolean => useMedia(STILL);
 const told = () => moved.dispatchEvent(new Event("move"));
 
 let slides = 0;
+let slideTimer: ReturnType<typeof setTimeout> | undefined;
+// agent-default (not a user rule): 2026-12-27 — duration of the GPU-only mobile navigation slide.
+const NAV_MS = 180;
+// agent-default (not a user rule): 2026-12-27 — coalesce rapid visibilitychange/pageshow/online bursts on mobile resume.
+const SHOWN_COALESCE_MS = 150;
+// agent-default (not a user rule): 2026-12-27 — avoid aborting a timeline stream that just started opening.
+const REOPEN_GUARD_MS = 500;
 
 /** Tells the page that the address changed; on a phone the next screen slides in `towards` it, unless it `isShown`. */
-function tell(towards: "forward" | "back", isShown = false): void {
-  if (isShown || !NARROW.matches || STILL.matches || !("startViewTransition" in document)) {
+function tell(towards: "forward" | "back", isShown = false, fromList = false): void {
+  if (isShown || !NARROW.matches || STILL.matches) {
     told();
     return;
   }
   const root = document.documentElement;
   const slide = ++slides;
+  clearTimeout(slideTimer);
   root.dataset["nav"] = towards;
-  const sliding = document.startViewTransition(() => flushSync(told));
-  const settle = () => {
+  if (fromList) {
+    root.dataset["fromList"] = "";
+  } else {
+    delete root.dataset["fromList"];
+  }
+  told();
+  slideTimer = setTimeout(() => {
     if (slide === slides) {
       delete root.dataset["nav"];
+      delete root.dataset["fromList"];
     }
-  };
-  sliding.finished.then(settle, settle);
+  }, NAV_MS);
 }
 
 export function go(path: string, replace = false): void {
@@ -93,7 +118,7 @@ export function go(path: string, replace = false): void {
   } else {
     history.pushState({ inside: true, from: before }, "", path);
   }
-  tell(next === "/" ? "back" : "forward", before === next);
+  tell(next === "/" ? "back" : "forward", before === next, before === "/");
 }
 
 /** To the list of agents: back, when the page came from it. */
@@ -176,18 +201,30 @@ function useShown(onShown: () => void): void {
     latest.current = onShown;
   }, [onShown]);
   useEffect(() => {
-    const changed = () => {
-      if (document.visibilityState === "visible") {
-        latest.current();
+    let lastFired = 0;
+    const fire = () => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastFired < SHOWN_COALESCE_MS) {
+        return;
+      }
+      lastFired = now;
+      latest.current();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        fire();
       }
     };
-    document.addEventListener("visibilitychange", changed);
-    window.addEventListener("online", changed);
-    window.addEventListener("pageshow", changed);
+    document.addEventListener("visibilitychange", fire);
+    window.addEventListener("online", fire);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
-      document.removeEventListener("visibilitychange", changed);
-      window.removeEventListener("online", changed);
-      window.removeEventListener("pageshow", changed);
+      document.removeEventListener("visibilitychange", fire);
+      window.removeEventListener("online", fire);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, []);
 }
@@ -232,47 +269,64 @@ export function useRead<T>(read: () => Promise<T>) {
   return { value: found?.value, problem, refresh };
 }
 
-const NO_APPROVALS: Approvals = { waiting: [], problem: undefined };
-
 /** Every agent, read again while the page shows, with pending approvals fetched in the same pass. */
 export function useAgents() {
   const [agents, setAgents] = useState<ReadonlyArray<AgentRow> | undefined>(storedAgents);
-  const [approvals, setApprovals] = useState<Approvals>(NO_APPROVALS);
+  const [approvals, setApprovals] = useState<Approvals>(() => ({
+    waiting: storedApprovals(),
+    problem: undefined,
+  }));
   const [problem, setProblem] = useState<Problem>();
   const latest = useRef(0);
+  const agentsJson = useRef<string | undefined>(
+    agents === undefined ? undefined : JSON.stringify(agents),
+  );
+  const approvalsJson = useRef<string>(JSON.stringify(approvals.waiting));
+  const markRead = useCallback((id: string) => {
+    setAgents((previous) => {
+      if (previous === undefined || !previous.some((one) => one.id === id && one.unread === true)) {
+        return previous;
+      }
+      const next = previous.map((one) => (one.id === id ? { ...one, unread: false } : one));
+      agentsJson.current = JSON.stringify(next);
+      storeAgents(next);
+      return next;
+    });
+  }, []);
   const refresh = useCallback(async () => {
     const request = ++latest.current;
     try {
-      const found = await api.agents();
+      const { agents: found, approvals: waiting } = await api.list();
       if (request !== latest.current) {
         return;
       }
-      const hasPending = found.some((agent) => agent.pendingApprovals > 0);
-      let nextApprovals = NO_APPROVALS;
-      if (hasPending) {
-        try {
-          nextApprovals = { waiting: await api.approvals(), problem: undefined };
-        } catch (error) {
-          nextApprovals = { waiting: [], problem: problemOf(error) };
-        }
+      const nextAgentsJson = JSON.stringify(found);
+      if (nextAgentsJson !== agentsJson.current) {
+        agentsJson.current = nextAgentsJson;
+        setAgents(found);
+        storeAgents(found);
       }
-      if (request !== latest.current) {
-        return;
+      const nextApprovalsJson = JSON.stringify(waiting);
+      if (nextApprovalsJson !== approvalsJson.current) {
+        approvalsJson.current = nextApprovalsJson;
+        setApprovals({ waiting, problem: undefined });
+        storeApprovals(waiting);
+      } else {
+        setApprovals((previous) =>
+          previous.problem === undefined
+            ? previous
+            : { waiting: previous.waiting, problem: undefined },
+        );
       }
-      setAgents(found);
-      setApprovals((previous) =>
-        hasPending && nextApprovals.problem !== undefined
-          ? { waiting: previous.waiting, problem: nextApprovals.problem }
-          : nextApprovals,
-      );
-      storeAgents(found);
-      setProblem(undefined);
+      setProblem((previous) => (previous === undefined ? previous : undefined));
     } catch (error) {
       if (request !== latest.current) {
         return;
       }
       const problem = problemOf(error);
       if (problem.signedOut) {
+        agentsJson.current = undefined;
+        approvalsJson.current = "[]";
         forgetAll();
       }
       setProblem(problem);
@@ -280,7 +334,7 @@ export function useAgents() {
   }, []);
   useShown(() => void refresh());
   useEffect(() => {
-    const first = setTimeout(() => void refresh());
+    const first = wasBootedFresh() ? undefined : setTimeout(() => void refresh());
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
         void refresh();
@@ -291,7 +345,7 @@ export function useAgents() {
       clearInterval(timer);
     };
   }, [refresh]);
-  return { agents, approvals, problem, refresh };
+  return { agents, approvals, problem, refresh, markRead };
 }
 
 /**
@@ -302,9 +356,9 @@ export function useTimeline(id: string) {
   const [timeline, setTimeline] = useState(() => kept(id)?.timeline);
   const [known, setKnown] = useState(() => kept(id)?.known);
   const [problem, setProblem] = useState<Problem>();
-  const [fresh, setFresh] = useState(false);
-  const [isFromBefore, setFromBefore] = useState(() => kept(id) !== undefined);
-  const link = useRef<{ heard: number; reopen: () => void }>(undefined);
+  const [fresh, setFresh] = useState(() => isBootedChat(id));
+  const [isFromBefore, setFromBefore] = useState(() => kept(id) !== undefined && !isBootedChat(id));
+  const link = useRef<{ heard: number; started: number; reopen: () => void }>(undefined);
   useEffect(() => {
     if (timeline !== undefined && known !== undefined) {
       keep(id, { timeline, known });
@@ -317,6 +371,7 @@ export function useTimeline(id: string) {
     let current = kept(id)?.timeline;
     let due: ReturnType<typeof setTimeout> | undefined;
     let wake = () => {};
+    let warm = claimWarmStream(id);
     const draw = () => {
       clearTimeout(due);
       due = undefined;
@@ -328,7 +383,11 @@ export function useTimeline(id: string) {
     };
     const state = {
       heard: 0,
+      started: 0,
       reopen: () => {
+        if (Date.now() - state.started < REOPEN_GUARD_MS) {
+          return;
+        }
         setFresh(false);
         attempt.abort(new Error("The link was stale"));
         wake();
@@ -337,16 +396,25 @@ export function useTimeline(id: string) {
     link.current = state;
 
     const follow = async () => {
-      attempt = new AbortController();
-      const signal = AbortSignal.any([ended.signal, attempt.signal]);
-      state.heard = Date.now();
+      const claimed = warm;
+      warm = undefined;
+      attempt = claimed === undefined ? new AbortController() : claimed.controller;
+      const stopWarm = () => attempt.abort(ended.signal.reason);
+      if (claimed !== undefined) {
+        ended.signal.addEventListener("abort", stopWarm, { once: true });
+      }
+      const signal =
+        claimed === undefined ? AbortSignal.any([ended.signal, attempt.signal]) : attempt.signal;
+      const now = Date.now();
+      state.heard = claimed?.startedAt ?? now;
+      state.started = now;
       const silent = setInterval(() => {
         if (Date.now() - state.heard > SILENT_MS) {
           attempt.abort(new Error("The server went silent"));
         }
       }, LIST_MS);
       try {
-        const body = await api.stream(id, signal);
+        const body = claimed === undefined ? await api.stream(id, signal) : await claimed.body;
         const heard = body.pipeThrough(
           new TransformStream<Uint8Array, Uint8Array>({
             transform(chunk, controller) {
@@ -368,6 +436,7 @@ export function useTimeline(id: string) {
         }
       } finally {
         clearInterval(silent);
+        ended.signal.removeEventListener("abort", stopWarm);
         if (!ended.signal.aborted) {
           setFresh(false);
         }
@@ -402,6 +471,7 @@ export function useTimeline(id: string) {
     })();
     return () => {
       ended.abort();
+      warm?.controller.abort();
       clearTimeout(due);
       wake();
     };
@@ -461,17 +531,31 @@ export function useSeen(
   through: number | undefined,
   unread: boolean,
   onSeen: () => Promise<void>,
+  onOptimistic?: () => void,
 ): void {
   const [tries, setTries] = useState(0);
+  const sent = useRef<{ id: string; through: number }>(undefined);
+  const optimistic = useRef(onOptimistic);
+  useEffect(() => {
+    optimistic.current = onOptimistic;
+  }, [onOptimistic]);
   useEffect(() => {
     if (through === undefined) {
       return undefined;
+    }
+    if (!unread && sent.current?.id === id && sent.current.through === through) {
+      return undefined;
+    }
+    sent.current = { id, through };
+    if (unread) {
+      optimistic.current?.();
     }
     let again: ReturnType<typeof setTimeout> | undefined;
     let left = false;
     api.seen(id, through).then(onSeen, () => {
       // The list, read all the time, shows what is wrong.
       if (!left) {
+        sent.current = undefined;
         again = setTimeout(() => setTries((before) => before + 1), LIST_MS);
       }
     });
@@ -491,7 +575,7 @@ export const signInsChanged = (): void => {
 };
 
 export function useModels(): Models | undefined {
-  const [models, setModels] = useState<Models>();
+  const [models, setModels] = useState<Models | undefined>(storedModels);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let left = false;
@@ -500,6 +584,7 @@ export function useModels(): Models | undefined {
         const found = await api.models();
         if (!left) {
           setModels(found);
+          storeModels(found);
         }
       } catch {
         // The list of agents, read at the same time, shows what is wrong.
@@ -509,7 +594,9 @@ export function useModels(): Models | undefined {
       }
     };
     const again = () => void ask();
-    again();
+    if (!wasBootedFresh() || storedModels() === undefined) {
+      again();
+    }
     signIns.addEventListener("change", again);
     return () => {
       left = true;
