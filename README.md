@@ -155,7 +155,7 @@ Store keys on the page under Settings, or with `cloud-agents creds key <name>`.
 
 ## Checks and tests
 
-Agents test their changes as they work (see [AGENTS.md](AGENTS.md)). Pull requests have no independent test run. GitHub Actions still builds both images without pushing them when their inputs change (`images.yml`).
+Agents test their changes as they work (see [AGENTS.md](AGENTS.md)). Pull requests have no independent test run. GitHub Actions is off, as Thomas chose not to pay for it (27 December 2026); `images.yml` and `ios-link-proof` are disabled in GitHub, and a changed image is built by the release itself.
 
 Every hour a cloud agent runs [`scripts/check-main.sh`](scripts/check-main.sh). If `main` has moved, it checks a fresh archive of the latest commit: types, lint and formatting, unit tests, specs, client checks, page build and offline tests. Several pushes can share one run. A break can go unnoticed until the next run finishes. The script wakes the agent on failure; it investigates and alerts Thomas on Slack once per break, with the range since the last pass when available.
 
