@@ -48,7 +48,7 @@ const step = (more: JsonObject) => {
   return event;
 };
 
-function machine(said: Array<string>) {
+function machine(said: Array<string>, duringStart?: (ticket: string) => void) {
   let kept: KeptBridge | undefined;
   const ran: Array<Record<string, string>> = [];
   const asked: Array<string> = [];
@@ -60,6 +60,7 @@ function machine(said: Array<string>) {
     },
     run: async (_script, env) => {
       ran.push(env);
+      duringStart?.(env["AGY_START"] ?? "");
       return said.shift() ?? "";
     },
     used: () => {},
@@ -87,6 +88,29 @@ function machine(said: Array<string>) {
 }
 
 describe("the bridge on an agent's machine", () => {
+  it("consumes a sign-in ticket once during startup and drops unused tickets even on failure", async () => {
+    const other = machine([]);
+    const issued: Array<string> = [];
+    const { bridge } = machine(["OK"], (ticket) => {
+      issued.push(ticket);
+      expect(ticket).not.toBe("");
+      expect(other.bridge.consumeSignInTicket(ticket)).toBe(false);
+      expect(bridge.consumeSignInTicket("wrong")).toBe(false);
+      if (issued.length === 1) {
+        expect(bridge.consumeSignInTicket(ticket)).toBe(true);
+        expect(bridge.consumeSignInTicket(ticket)).toBe(false);
+      } else {
+        throw new Error("startup interrupted");
+      }
+    });
+    await bridge.bridge();
+    await expect(bridge.bridge()).rejects.toThrow("startup interrupted");
+    expect(new Set(issued).size).toBe(2);
+    for (const ticket of issued) {
+      expect(bridge.consumeSignInTicket(ticket)).toBe(false);
+    }
+  });
+
   it("is started once, with a token of its own, and used for as long as it answers", async () => {
     const { bridge, ran, kept, answers } = machine(["OK\n"]);
     answers({ turn: null });

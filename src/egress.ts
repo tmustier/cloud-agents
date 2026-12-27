@@ -19,7 +19,7 @@ import { connectDestination, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 import { relayTunnel } from "./worker-tunnel";
-import { ANTIGRAVITY, MOST_SIGN_IN_CHARS, SIGN_IN_PATH } from "./antigravity/sign-in";
+import { SIGN_IN_HEADER, MOST_SIGN_IN_CHARS, SIGN_IN_PATH } from "./antigravity/sign-in";
 
 export type EgressProps = {
   readonly owner: string;
@@ -319,6 +319,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       return new Response("Forbidden", { status: 403 });
     }
     if (url.pathname === SIGN_IN_PATH) {
+      if (this.ctx.props.target !== "sandbox" || !this.ctx.props.agentId) {
+        return new Response("Forbidden", { status: 403 });
+      }
       return this.#antigravitySignIn(request, agentId);
     }
     const ticket = /^\/typed\/([\w-]+)$/.exec(url.pathname)?.[1];
@@ -344,7 +347,15 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       const isKept = await this.#control().keepAntigravitySignIn(owner, agentId, files);
       return new Response(null, { status: isKept ? 204 : 403 });
     }
-    const files = await this.#control().secret(owner, ANTIGRAVITY);
+    const ticket = request.headers.get(SIGN_IN_HEADER);
+    if (
+      request.method !== "GET" ||
+      !ticket ||
+      !(await exports.Agent.getByName(agentId).consumeAntigravityStart(owner, ticket))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const files = await this.#control().antigravitySignIn(owner, agentId);
     return files === undefined
       ? new Response("Not signed in to Antigravity", { status: 404 })
       : new Response(files, { headers: { "cache-control": "no-store" } });

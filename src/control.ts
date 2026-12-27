@@ -68,6 +68,7 @@ import {
   finishSignIn,
   signInMachine,
   signInToAntigravity,
+  usesAntigravity,
 } from "./antigravity/sign-in";
 import { printedModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
@@ -560,6 +561,13 @@ export class Control extends DurableObject<Env> {
     }
     this.putCredential(owner, ANTIGRAVITY, { type: "api_key", key: files });
     return true;
+  }
+
+  antigravitySignIn(owner: string, agentId: string): string | undefined {
+    if (owner !== this.#owner() || !usesAntigravity(owner, agentId, this.agent(owner, agentId))) {
+      return undefined;
+    }
+    return this.secret(owner, ANTIGRAVITY);
   }
 
   /** The models of `owner`'s Antigravity plan, as far as they are known; undefined when they are not signed in. */
