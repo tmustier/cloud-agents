@@ -1,8 +1,9 @@
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome } from "agents/lifecycle";
 import { formatError } from "./parse";
-import { nextDue, resultOf, wakeText } from "./schedule";
+import { nextDue, resultOf, wakeText, whyFailed } from "./schedule";
 import type { NewSchedule, Schedule, ScheduleResult, ScriptEnd } from "./schedule";
+import type { Sql } from "./sql";
 
 type Kept = Schedule & {
   maxMinutes: number;
@@ -34,14 +35,14 @@ const HUNG_S = 15 * 60;
 
 /** An agent's own schedules: each wakes it, or runs a script that wakes it only when there is something to say. */
 export class Schedules extends LifecycleCapability {
-  readonly #sql: SqlStorage;
+  readonly #sql: Sql;
   readonly #machine: Machine;
   readonly #wake: (id: string, text: string) => Promise<void>;
   readonly #unanswered: () => Promise<Array<string>>;
   readonly #changed: (schedules: Array<Schedule>) => Promise<void>;
 
   constructor(options: {
-    sql: SqlStorage;
+    sql: Sql;
     machine: Machine;
     /** Sends the agent a message; the same `id` counts once. */
     wake: (id: string, text: string) => Promise<void>;
@@ -61,8 +62,9 @@ export class Schedules extends LifecycleCapability {
   }
 
   override async onStart(): Promise<void> {
-    for (const { id, nextAt } of this.#all()) {
-      if (this.lifecycleServices?.jobs.get(id) === undefined) {
+    for (const { id, nextAt, startedAt, isPaused } of this.#all()) {
+      const isResting = isPaused === true && startedAt === undefined;
+      if (!isResting && this.lifecycleServices?.jobs.get(id) === undefined) {
         await this.#push(id, nextAt);
       }
     }
@@ -101,6 +103,35 @@ export class Schedules extends LifecycleCapability {
       }
     }
     return ended.map(publicPart);
+  }
+
+  /** Has one run now, whatever its time says and also while it is paused. Not while it runs already. */
+  async run(id: string): Promise<boolean> {
+    const schedule = this.#get(id);
+    if (schedule === undefined || schedule.startedAt !== undefined) {
+      return false;
+    }
+    // What the agent hears counts once for each time that was due, so this run needs a time of its own.
+    const nextAt = Date.now();
+    this.#put({ ...schedule, nextAt });
+    await this.#push(id, nextAt);
+    return true;
+  }
+
+  /** Has one that repeats rest, or go on. A run that has begun ends first. */
+  async pause(id: string, isPaused: boolean): Promise<boolean> {
+    const schedule = this.#get(id);
+    const nextAt = schedule === undefined ? undefined : nextDue(schedule.time, Date.now());
+    if (schedule === undefined || nextAt === undefined || "once" in schedule.time) {
+      return false;
+    }
+    const isRunning = schedule.startedAt !== undefined;
+    this.#write({ ...schedule, isPaused, ...(!isRunning && { nextAt }) });
+    if (!isRunning) {
+      await (isPaused ? this.lifecycleServices?.jobs.cancel(id) : this.#push(id, nextAt));
+    }
+    await this.#changed(this.list());
+    return true;
   }
 
   async onJob({ job }: LifecycleJobContext): Promise<LifecycleJobOutcome> {
@@ -150,7 +181,11 @@ export class Schedules extends LifecycleCapability {
     if (isNews) {
       await this.#tell(schedule, end);
     }
-    const outcome = await this.#end({ ...schedule, isFailing: result === "failed" }, result);
+    const outcome = await this.#end(
+      { ...schedule, isFailing: result === "failed" },
+      result,
+      result === "failed" ? whyFailed(end) : undefined,
+    );
     if (!isNews) {
       await this.#rest();
     }
@@ -177,17 +212,27 @@ export class Schedules extends LifecycleCapability {
     }
   }
 
-  async #end(schedule: Kept, result: ScheduleResult): Promise<LifecycleJobOutcome> {
+  async #end(schedule: Kept, result: ScheduleResult, why?: string): Promise<LifecycleJobOutcome> {
     const { startedAt: _, lost: __, ...rest } = schedule;
+    const { all, woke } = schedule.runs ?? { all: 0, woke: 0 };
     const now = Date.now();
     const nextAt = nextDue(schedule.time, now);
     if (nextAt === undefined) {
       this.#sql.exec("DELETE FROM schedules WHERE id = ?", schedule.id);
     } else {
-      this.#put({ ...rest, nextAt, last: { at: now, result } });
+      this.#put({
+        ...rest,
+        nextAt,
+        last: { at: now, result, ...(why !== undefined && { why }) },
+        ...(result !== "skipped" && {
+          runs: { all: all + 1, woke: woke + (result === "woke" ? 1 : 0) },
+        }),
+      });
     }
     await this.#changed(this.list());
-    return nextAt === undefined ? undefined : { rescheduleAt: nextAt };
+    return nextAt === undefined || this.#get(schedule.id)?.isPaused === true
+      ? undefined
+      : { rescheduleAt: nextAt };
   }
 
   async #rest(): Promise<void> {
@@ -206,8 +251,12 @@ export class Schedules extends LifecycleCapability {
     });
   }
 
-  /** Leaves one that was ended meanwhile ended. */
+  /** Leaves one that was ended meanwhile ended, and one that was paused paused. */
   #put(schedule: Kept): void {
+    this.#write({ ...schedule, isPaused: this.#get(schedule.id)?.isPaused === true });
+  }
+
+  #write(schedule: Kept): void {
     this.#sql.exec(
       "UPDATE schedules SET schedule = ? WHERE id = ?",
       JSON.stringify(schedule),
@@ -232,10 +281,18 @@ export class Schedules extends LifecycleCapability {
 
 const messageId = (id: string) => `schedule:${id}`;
 
-function publicPart({ id, time, message, script, nextAt, last }: Kept): Schedule {
+function publicPart(kept: Kept): Schedule {
+  const { id, time, message, script, nextAt, last, runs, isPaused, maxMinutes } = kept;
   const schedule: Schedule = { id, time, message, nextAt };
   if (script !== undefined) {
     schedule.script = script;
+    schedule.maxMinutes = maxMinutes;
+  }
+  if (runs !== undefined) {
+    schedule.runs = runs;
+  }
+  if (isPaused === true) {
+    schedule.isPaused = true;
   }
   if (last !== undefined) {
     schedule.last = last;

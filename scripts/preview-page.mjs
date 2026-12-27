@@ -43,6 +43,8 @@ const MORNING = {
   time: { at: "08:00", timeZone: "Europe/London", days: [1, 2, 3, 4, 5] },
   message: "Look for new sign-ups and sum them up.",
   nextAt: now + 9 * HOUR,
+  last: { at: now - 15 * HOUR, result: "woke" },
+  runs: { all: 34, woke: 34 },
 };
 
 function agent(id, name, ago, more = {}) {
@@ -239,6 +241,36 @@ const agents = [
     schedules: [MORNING],
     activity: "12 new sign-ups since yesterday",
   }),
+  agent("fares", "Lisbon fares", 9 * HOUR, {
+    schedules: [
+      {
+        id: "s5",
+        time: { everyMinutes: 360 },
+        message: "Say when a flight to Lisbon in May costs less than £90, and which one.",
+        script: "node fares.mjs LIS --below 90",
+        maxMinutes: 10,
+        nextAt: now - 2 * HOUR,
+        last: { at: now - 8 * HOUR, result: "quiet" },
+        runs: { all: 19, woke: 1 },
+      },
+    ],
+    activity: "Nothing below £90 yet",
+  }),
+  agent("links", "Broken links on the site", 3 * DAY, {
+    schedules: [
+      {
+        id: "s6",
+        time: { everyMinutes: 60 },
+        message: "Fix links that no longer lead anywhere.",
+        script: "npx linkinator https://weather.example --recurse --silent",
+        maxMinutes: 10,
+        nextAt: now + 20 * MINUTE,
+        last: { at: now - 40 * MINUTE, result: "quiet" },
+        runs: { all: 212, woke: 4 },
+      },
+    ],
+    activity: "Mended two links in the footer",
+  }),
   agent("old", "Compare hosting prices", 20 * DAY, { activity: "Sent a table of 5 hosts" }),
   agent("gone", "First sketch of the icon", 30 * DAY, { archivedAt: now - 29 * DAY }),
   agent("theirs-read", "Why sign-ups dipped in March", 40 * MINUTE, {
@@ -429,6 +461,12 @@ const HANDED = `**The charts now follow the system theme, and it is released.** 
 **Links**
 - [Pull request 38](https://github.com/ada/weather-app/pull/38)
 - [The build](https://example.com/build/381)`;
+
+const ran = (row) => ({
+  ...row,
+  last: { at: Date.now(), result: "quiet" },
+  runs: { all: (row.runs?.all ?? 0) + 1, woke: row.runs?.woke ?? 0 },
+});
 
 function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
   const start = updatedAt - 6 * MINUTE;
@@ -788,8 +826,25 @@ const WRITES = {
   restore: (one) => Object.assign(one, { archivedAt: undefined }),
   watches: (one, { stop }) =>
     Object.assign(one, { watches: one.watches?.filter((url) => url !== stop) }),
-  schedules: (one, { stop }) =>
-    Object.assign(one, { schedules: one.schedules?.filter(({ id }) => id !== stop) }),
+  schedules: (one, { stop, run, pause, resume }) => {
+    const schedules = one.schedules
+      ?.filter(({ id }) => id !== stop)
+      .map((row) =>
+        row.id === pause
+          ? { ...row, isPaused: true }
+          : row.id === resume
+            ? { ...row, isPaused: false }
+            : row,
+      );
+    Object.assign(one, { schedules });
+    if (run !== undefined) {
+      setTimeout(() => {
+        Object.assign(one, {
+          schedules: one.schedules.map((row) => (row.id === run ? ran(row) : row)),
+        });
+      }, 3000);
+    }
+  },
   portals: (one, { open, close }) => {
     if (open !== undefined) {
       return { url: `/portal-app/${open}`, address: `https://${one.id}-${open}.portals.example/` };

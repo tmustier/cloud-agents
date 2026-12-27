@@ -1,6 +1,13 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { scheduleLabel } from "../clients/pi-roam/schedule-label.ts";
+import {
+  isMissed,
+  receiptOf,
+  runWords,
+  scheduleLabel,
+  toldRun,
+} from "../clients/pi-roam/schedule-label.ts";
+import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { nextDue, parseNewSchedule, resultOf, wakeText } from "../src/schedule.ts";
 import type { Schedule } from "../src/schedule.ts";
 
@@ -86,4 +93,34 @@ it("labels a schedule briefly, naming the place only when the reader is elsewher
   expect(label(at, "Asia/Tokyo")).toBe("Daily at 09:00 (London)");
   expect(label({ once: NOW })).toContain("23 Dec");
   expect(scheduleLabel({ time: { ...at, days: [2] } }, "de", LONDON)).toBe("Di um 09:00");
+});
+
+describe("what became of a schedule's last run", () => {
+  const hour = 3_600_000;
+  const row: ScheduleRow = {
+    id: "s1",
+    time: { everyMinutes: 60 },
+    message: "Look",
+    maxMinutes: 10,
+    nextAt: NOW + hour / 2,
+    last: { at: NOW - hour / 2, result: "quiet" },
+  };
+
+  it("is said with its time, and shorter in a list", () => {
+    expect(receiptOf(row, NOW, LONDON)).toMatch(/^nothing new at \d\d:\d\d$/);
+    expect(runWords(row, NOW, LONDON)).toBe("nothing new");
+    const failed = { ...row, last: { at: NOW - 3 * 24 * hour, result: "failed" } };
+    expect(receiptOf(failed, NOW, LONDON)).toMatch(/^the script failed at \w{3} \d+ \w+, /);
+    expect(runWords({ ...row, last: { at: NOW, result: "woke" } }, NOW)).toBeUndefined();
+  });
+
+  it("is that it was missed once it is overdue by more than its script may take, unless it is paused", () => {
+    expect(isMissed({ ...row, nextAt: NOW - 39 * 60_000 }, NOW)).toBe(false);
+    const missed = { ...row, nextAt: NOW - 41 * 60_000 };
+    expect(isMissed(missed, NOW)).toBe(true);
+    expect(receiptOf(missed, NOW, LONDON)).toMatch(/^missed the run of /);
+    expect(isMissed({ ...missed, isPaused: true }, NOW)).toBe(false);
+    expect(toldRun([row, missed], NOW)).toBe(missed);
+    expect(toldRun([{ ...row, last: undefined }, row], NOW)).toBe(row);
+  });
 });

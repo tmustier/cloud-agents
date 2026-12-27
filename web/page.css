@@ -794,7 +794,7 @@ p.under {
   color: var(--semantic-color-text-primary);
 }
 
-.line[data-kind="retry"] {
+.line:is([data-kind="retry"], [data-kind="amiss"]) {
   color: var(--semantic-color-text-warning);
 }
 
@@ -1659,6 +1659,126 @@ a.sub:active {
 .to-end svg {
   inline-size: 18px;
   block-size: 18px;
+}
+
+.standing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+}
+
+.job {
+  border: var(--line);
+  border-radius: 12px;
+  font-size: 15px;
+}
+
+.job > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  padding: 8px 14px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.job summary::-webkit-details-marker {
+  display: none;
+}
+
+.job > summary > .sign {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  background: var(--semantic-color-text-positive);
+}
+
+.job[data-off] > summary > .sign {
+  background: var(--semantic-color-text-warning);
+}
+
+.job summary .gist {
+  flex: 1;
+}
+
+.job summary svg {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--quiet);
+}
+
+.job[open] > summary svg,
+.job .script[open] > summary svg {
+  rotate: 90deg;
+}
+
+.job dl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 14px 12px;
+}
+
+.job dl > div {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.job dt {
+  color: var(--quiet);
+}
+
+.job dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.job .does {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.job .script p {
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.job .why {
+  display: block;
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+.job .script {
+  padding: 0 14px 12px;
+}
+
+.job .script summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--quiet);
+  list-style: none;
+  cursor: pointer;
+}
+
+.job .notice {
+  margin: 0 14px 12px;
+}
+
+.job .buttons {
+  display: flex;
+  gap: 8px;
+  padding: 0 14px 14px;
 }
 
 .watches {

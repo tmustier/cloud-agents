@@ -1343,10 +1343,25 @@ async function answerApi(
           return json(await agent.listSchedules());
         }
         if (request.method === "POST") {
-          const { stop } = await readOptionalJsonObject(request);
-          return typeof stop === "string"
-            ? json({ stopped: (await agent.unschedule(stop)).length })
-            : json({ error: "stop is required: the id of a schedule" }, 400);
+          const { stop, run, pause, resume } = await readOptionalJsonObject(request);
+          if (typeof stop === "string") {
+            return json({ stopped: (await agent.unschedule(stop)).length });
+          }
+          const isDone =
+            typeof run === "string"
+              ? await agent.runSchedule(run)
+              : typeof pause === "string"
+                ? await agent.pauseSchedule(pause, true)
+                : typeof resume === "string"
+                  ? await agent.pauseSchedule(resume, false)
+                  : undefined;
+          if (isDone === undefined) {
+            const error = "stop, run, pause or resume is required: the id of a schedule";
+            return json({ error }, 400);
+          }
+          return isDone
+            ? json({ ok: true })
+            : json({ error: "That schedule has ended, or is running already." }, 409);
         }
       }
       if (

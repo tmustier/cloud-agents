@@ -9,6 +9,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
+import { isOff, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import { useArchive } from "./away.ts";
@@ -706,6 +707,14 @@ function Rows({
   );
 }
 
+function kindOf(agent: AgentRow, asker: AgentRow | undefined): string | undefined {
+  if (agent.retry !== undefined) {
+    return "retry";
+  }
+  const isAmiss = moveOf(agent).state === "standing" && isOff(agent.schedules ?? [], Date.now());
+  return isAmiss ? "amiss" : (asker ?? agent).needsYou;
+}
+
 /** One agent: what it asks, does, waits for or came to, and the project it is in. */
 function Row({ node, isBelow }: { node: AgentNode; isBelow: boolean }) {
   const { agent } = node;
@@ -738,7 +747,7 @@ function Row({ node, isBelow }: { node: AgentNode; isBelow: boolean }) {
       {parts.length > 0 && (
         <span
           className="line"
-          data-kind={agent.retry === undefined ? (asker ?? agent).needsYou : "retry"}
+          data-kind={kindOf(agent, asker)}
           title={parts.map(({ text }) => text).join(" · ")}
         >
           {parts.map(({ name, text }, index) => (
@@ -771,11 +780,16 @@ export function lineOf(agent: AgentRow): Array<string> {
   if (state === "failed") {
     return [`Failed: ${about}`];
   }
-  return about === activity
-    ? said
-    : state === "standing" || state === "waiting"
-      ? [capital(about), ...said]
-      : [capital(about)];
+  if (about === activity) {
+    return said;
+  }
+  if (state === "standing") {
+    const now = Date.now();
+    const run = toldRun(agent.schedules ?? [], now);
+    const words = run && runWords(run, now);
+    return [capital(about), ...(words === undefined ? said : [words])];
+  }
+  return state === "waiting" ? [capital(about), ...said] : [capital(about)];
 }
 
 // agent-default (not a user rule): 2026-12-27 — a working agent's row says how long its step takes from here on.
@@ -785,7 +799,9 @@ const isLongAgo = (at: number, now = Date.now()) => now - at >= LONG_STEP_MS;
 function State({ agent }: { agent: AgentRow }) {
   const { status, updatedAt } = agent;
   if (status !== "running") {
-    return <time>{ago(updatedAt)}</time>;
+    const isStanding = moveOf(agent).state === "standing";
+    const runs = isStanding ? (agent.schedules ?? []).map(({ last }) => last?.at ?? 0) : [];
+    return <time>{ago(Math.max(updatedAt, ...runs))}</time>;
   }
   return !isLongAgo(updatedAt) ? null : (
     <time title="How long its current step has taken">{ago(updatedAt)}</time>

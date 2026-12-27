@@ -2,6 +2,7 @@ import { isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf, lastActive, treeOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
+import { isOff } from "../clients/pi-roam/schedule-label.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
 
 /** The list's sections in their order: by whose move it is, as `whose-move.ts` has it, and what stands apart from that. */
@@ -87,7 +88,7 @@ function isResting(node: AgentNode, section: SectionName, now: number): boolean 
 
 /**
  * Every agent with those it started, in the section of whose move it is. In one, those with news come newest first,
- * and the others as the person last wrote to them.
+ * and the others as the person last wrote to them; a schedule that went wrong comes before those that work.
  */
 export function sectionsOf(
   agents: ReadonlyArray<AgentRow>,
@@ -99,12 +100,15 @@ export function sectionsOf(
     const isKept = kept?.id === node.agent.id && section !== "needsYou" && section !== "archived";
     return { node, section: isKept ? kept.section : section };
   });
+  const isAmiss = (node: AgentNode) =>
+    familyOf(node).some(({ schedules = [] }) => isOff(schedules, now));
   return SECTIONS.flatMap(({ name, heading }) => {
     const byNews = name === "new" || name === "done" || name === "archived";
     const all = placed
       .filter(({ section }) => section === name)
       .map(({ node }) => node)
-      .toSorted((a, b) => (byNews ? lastActive(b) - lastActive(a) : lastAsked(b) - lastAsked(a)));
+      .toSorted((a, b) => (byNews ? lastActive(b) - lastActive(a) : lastAsked(b) - lastAsked(a)))
+      .toSorted((a, b) => (name === "standing" ? Number(isAmiss(b)) - Number(isAmiss(a)) : 0));
     const resting = all.filter((node) => node.agent.id !== kept?.id && isResting(node, name, now));
     const nodes = all.filter((node) => !resting.includes(node));
     return all.length === 0 ? [] : [{ name, heading, nodes, resting }];

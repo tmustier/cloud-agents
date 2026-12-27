@@ -19,7 +19,18 @@ export type Schedule = {
   /** Run by bash in the sandbox. Only what it prints, or its failure, wakes the agent. */
   script?: string;
   nextAt: number;
-  last?: { at: number; result: ScheduleResult };
+  /** How long its script may take; it is due no longer than that before it is late. */
+  maxMinutes?: number;
+  last?: {
+    at: number;
+    result: ScheduleResult;
+    /** The last line of what a script that failed said. */
+    why?: string;
+  };
+  /** How often it ran, and how many of those runs had something for the agent. */
+  runs?: { all: number; woke: number };
+  /** Its owner has it rest until they let it go on. */
+  isPaused?: boolean;
 };
 
 export type NewSchedule = Pick<Schedule, "time" | "message" | "script" | "nextAt"> & {
@@ -122,10 +133,13 @@ export function describeTime(time: ScheduleTime): string {
 }
 
 /** One line for the agent's own list. */
-export function describeSchedule({ id, time, message, script, nextAt, last }: Schedule): string {
+export function describeSchedule(schedule: Schedule): string {
+  const { id, time, message, script, nextAt, last, isPaused } = schedule;
+  const next =
+    isPaused === true ? "paused by your owner" : `next ${new Date(nextAt).toISOString()}`;
   const ran =
     last === undefined ? "" : `; last ${new Date(last.at).toISOString()} (${last.result})`;
-  return `${id}: ${describeTime(time)}${script === undefined ? "" : ", with a script"}; next ${new Date(nextAt).toISOString()}${ran}\n  ${message}`;
+  return `${id}: ${describeTime(time)}${script === undefined ? "" : ", with a script"}; ${next}${ran}\n  ${message}`;
 }
 
 /** Whether a finished script has something for the agent. */
@@ -134,6 +148,15 @@ export function resultOf({ exitCode, output }: ScriptEnd): ScheduleResult {
     return "failed";
   }
   return output.trim() === "" ? "quiet" : "woke";
+}
+
+// agent-default (not a user rule): 2026-12-27 — how much of a failed script's last line the list keeps.
+const MAX_WHY = 200;
+
+/** Why a script failed, in a line. */
+export function whyFailed({ exitCode, output, errors }: ScriptEnd): string {
+  const said = errors.trim() === "" ? output : errors;
+  return said.trim().split("\n").at(-1)?.slice(0, MAX_WHY) || `exit code ${exitCode}`;
 }
 
 export function wakeText(schedule: Schedule, end?: ScriptEnd): string {

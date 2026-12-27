@@ -2659,6 +2659,14 @@ export class Agent extends DurableObject<Env> {
     return this.schedules.remove(id);
   }
 
+  runSchedule(id: string): Promise<boolean> {
+    return this.schedules.run(id);
+  }
+
+  pauseSchedule(id: string, isPaused: boolean): Promise<boolean> {
+    return this.schedules.pause(id, isPaused);
+  }
+
   async closePortals(port?: number): Promise<number> {
     return (await this.portals.close(port)).length;
   }
