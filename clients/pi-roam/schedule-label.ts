@@ -9,12 +9,19 @@ export type ScheduleRow = {
 	readonly message: string;
 	readonly script?: string | undefined;
 	readonly nextAt: number;
-	readonly last?: { readonly at: number; readonly result: string } | undefined;
+	/** How long its script may take. */
+	readonly maxMinutes?: number | undefined;
+	readonly last?:
+		| { readonly at: number; readonly result: string; readonly why?: string | undefined }
+		| undefined;
+	/** How often it ran, and how many of those runs had something for the agent. */
+	readonly runs?: { readonly all: number; readonly woke: number } | undefined;
+	readonly isPaused?: boolean | undefined;
 };
 
 const WORDS = {
-	en: { every: "Every", at: "at", weekdays: "Weekdays", daily: "Daily", units: ["min", "h", "d"] },
-	de: { every: "Alle", at: "um", weekdays: "Werktags", daily: "Täglich", units: ["Min.", "Std.", "T."] },
+	en: { every: "Every", at: "at", weekdays: "Weekdays", daily: "Daily", units: ["min", "h", "d"], single: ["Every minute", "Every hour", "Every day"] },
+	de: { every: "Alle", at: "um", weekdays: "Werktags", daily: "Täglich", units: ["Min.", "Std.", "T."], single: ["Jede Minute", "Jede Stunde", "Jeden Tag"] },
 } as const;
 
 /** What a schedule's last run came to, in words. */
@@ -50,6 +57,7 @@ export function scheduleLabel(
 		const { everyMinutes: minutes } = time;
 		const [count, unit] =
 			minutes % 1440 === 0 ? [minutes / 1440, 2] : minutes % 60 === 0 ? [minutes / 60, 1] : [minutes, 0];
+		if (count === 1) return words.single[unit as 0 | 1 | 2];
 		return `${words.every} ${count} ${words.units[unit as 0 | 1 | 2]}`;
 	}
 	const { at, days, timeZone } = time;
@@ -78,4 +86,47 @@ export function moment(
 		minute: "2-digit",
 		timeZone,
 	}).format(at);
+}
+
+// agent-default (not a user rule): 2026-12-27 — a run this long overdue did not happen. A script has its own time on top.
+const LATE_MS = 30 * 60_000;
+
+/** Whether a run that was due has not come to anything: no result was kept, long after it should have one. */
+export function isMissed({ nextAt, maxMinutes = 0, isPaused }: ScheduleRow, now: number): boolean {
+	return isPaused !== true && now - nextAt > LATE_MS + maxMinutes * 60_000;
+}
+
+/** The time alone on the day it is, with the day on any other. */
+export function clockOf(at: number, now: number, timeZone?: string): string {
+	const [day, time] = moment(at, "en", timeZone).split(", ").slice(-2);
+	return moment(now, "en", timeZone).includes(`${day},`) && time !== undefined ? time : moment(at, "en", timeZone);
+}
+
+/** What became of the last run, or that one was missed; undefined while there is nothing to say of it. */
+export function receiptOf(row: ScheduleRow, now: number, timeZone?: string): string | undefined {
+	const { last, nextAt } = row;
+	if (isMissed(row, now)) return `missed the run of ${clockOf(nextAt, now, timeZone)}`;
+	if (last === undefined) return undefined;
+	const at = clockOf(last.at, now, timeZone);
+	if (last.result === "quiet") return `nothing new at ${at}`;
+	if (last.result === "failed") return `the script failed at ${at}`;
+	return last.result === "woke" ? `woke the agent at ${at}` : `skipped at ${at}, as the agent was still busy`;
+}
+
+/** Whether one of an agent's schedules missed its last run or has a script that fails. */
+export function isOff(rows: readonly ScheduleRow[], now: number): boolean {
+	return rows.some((row) => isMissed(row, now) || (row.isPaused !== true && row.last?.result === "failed"));
+}
+
+/** The run of an agent's schedules that a list tells of: one that went wrong, else the last. */
+export function toldRun(rows: readonly ScheduleRow[], now: number): ScheduleRow | undefined {
+	const latest = rows.toSorted((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0));
+	return latest.find((row) => isOff([row], now)) ?? latest[0];
+}
+
+/** What a list, which shows when, says of that run; undefined when what the agent last said tells more. */
+export function runWords(row: ScheduleRow, now: number, timeZone?: string): string | undefined {
+	if (isMissed(row, now)) return receiptOf(row, now, timeZone);
+	if (row.last?.result === "quiet") return "nothing new";
+	return row.last?.result === "failed" ? "the script failed" : undefined;
 }

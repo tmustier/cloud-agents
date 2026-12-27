@@ -162,8 +162,8 @@ const USAGE = `cloud-agents <command>
   abort <id>                    Stop the agent's current work
   stop [--tree] <id>            Abort an agent and stop its sandbox (--tree includes children)
   watches <id> [--stop <url>]   What wakes the agent on GitHub, or end one of these
-  schedules <id> [--stop <schedule>]
-                                What the agent does later or repeatedly, or end one of these
+  schedules <id> [--stop|--run|--pause|--resume <schedule>]
+                                What the agent does later or repeatedly; end one, have it run now, or let it rest and go on
   archive <id>                  Hide an agent and its children; a new message brings one back
   restore <id>                  Bring an archived agent and its children back
   checkpoint-sandbox <id>       Save the agent's /workspace to R2 and container snapshot now
@@ -851,10 +851,15 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "schedules": {
-      const stop = option(rest, "--stop");
+      const asked = ["stop", "run", "pause", "resume"].flatMap((name) => {
+        const schedule = option(rest, `--${name}`);
+        return schedule === undefined ? [] : [[name, schedule] as const];
+      });
       const path = `/agents/${need(positional(rest)[0])}/schedules`;
       const answer =
-        stop === undefined ? await api("GET", path) : await api("POST", path, { stop });
+        asked.length === 0
+          ? await api("GET", path)
+          : await api("POST", path, Object.fromEntries(asked));
       console.log(JSON.stringify(answer, null, 2));
       return;
     }

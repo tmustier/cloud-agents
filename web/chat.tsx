@@ -54,6 +54,7 @@ import type { Sent } from "./message-box.tsx";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
+import { Standing } from "./standing.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { withNews } from "./news.ts";
@@ -439,6 +440,7 @@ export function Chat({
     busy || agent === undefined || agent.needsYou !== undefined
       ? { watches: [], schedules: [] }
       : awaitedBy(agent);
+  const once = (agent?.schedules ?? []).filter(({ time }) => "once" in time);
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
   const isRetrying = busy && (live?.retry !== undefined || lastKind === "error");
@@ -602,23 +604,28 @@ export function Chat({
                 {...awaited}
                 disabled={action.pending}
                 onStop={(url) => act(() => api.unwatch(id, url))}
-                onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
+                onEnd={(schedule) => act(() => api.schedule(id, "stop", schedule))}
               />
             )}
             <Notice problem={action.problem} />
+            {isMine && (
+              <Standing
+                agent={id}
+                schedules={(agent?.schedules ?? []).filter((row) => !once.includes(row))}
+                refresh={refresh}
+              />
+            )}
             <Below started={nodes.get(id)?.children ?? []} />
             {isMine && (
               <WatchChips
                 watches={(agent?.watches ?? []).filter((url) => !awaited.watches.includes(url))}
-                schedules={(agent?.schedules ?? []).filter(
-                  (row) => !awaited.schedules.includes(row),
-                )}
+                schedules={once.filter((row) => !awaited.schedules.includes(row))}
                 portals={agent?.portals ?? []}
                 disabled={action.pending}
                 onStop={(url) => act(() => api.unwatch(id, url))}
                 onOpen={(port) => go(`/a/${id}/portal/${port}`)}
                 onClose={(port) => act(() => api.closePortal(id, port))}
-                onEnd={(schedule) => act(() => api.unschedule(id, schedule))}
+                onEnd={(schedule) => act(() => api.schedule(id, "stop", schedule))}
               />
             )}
             <div ref={end} className="end" />

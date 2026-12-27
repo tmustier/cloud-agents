@@ -57,10 +57,11 @@ export function moveOf(agent: Moving, timeZone?: string): Move {
 			return { state: "waiting", words: "Waiting", about: `until ${moment(next.nextAt, "en", timeZone)}` };
 		}
 		const [watch] = watches;
-		const [schedule] = schedules;
+		const schedule = schedules.find(({ isPaused }) => isPaused !== true) ?? schedules[0];
 		if (watch !== undefined) return { state: "standing", words: "Standing", about: `watches ${watchLabel(watch)}` };
 		if (schedule !== undefined) {
-			return { state: "standing", words: "Standing", about: scheduleLabel(schedule, "en", timeZone) };
+			const when = scheduleLabel(schedule, "en", timeZone);
+			return { state: "standing", words: "Standing", about: schedule.isPaused === true ? "paused" : when };
 		}
 	}
 	return { state: "done", words: "Done", about: activity };

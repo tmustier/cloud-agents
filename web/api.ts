@@ -288,8 +288,8 @@ export const api = {
   pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
   archive: (id: string) => changeForSure(`/agents/${id}/archive`),
   unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),
-  unschedule: (id: string, schedule: string) =>
-    change(`/agents/${id}/schedules`, { stop: schedule }),
+  schedule: (id: string, what: "run" | "pause" | "resume" | "stop", schedule: string) =>
+    changeForSure(`/agents/${id}/schedules`, { [what]: schedule }),
   /** `url` opens the portal once, in this browser; `address` can be kept. */
   openPortal: (id: string, port: number) =>
     write<{ url: string; address: string }>(`/agents/${id}/portals`, { open: port }),
