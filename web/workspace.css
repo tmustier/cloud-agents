@@ -34,7 +34,7 @@
 }
 
 .choice .quiet {
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 dialog.share form {
@@ -44,13 +44,13 @@ dialog.share form {
 }
 
 dialog.share h2 {
-  font-size: 18px;
+  font-size: var(--text-head);
   font-weight: 600;
   line-height: 24px;
 }
 
 dialog.share .quiet {
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .share-acts {
@@ -66,16 +66,16 @@ dialog.share .quiet {
 
 .warning {
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--round-card);
   background: var(--fill);
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .read-only {
   margin: 0;
   padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
   color: var(--quiet);
-  font-size: 14px;
+  font-size: var(--text-dense);
   text-align: center;
 }
 
@@ -91,23 +91,23 @@ dialog.share .quiet {
   min-block-size: 36px;
   padding-inline: 8px;
   border: var(--line);
-  border-radius: 8px;
+  border-radius: var(--round-small);
   background: var(--semantic-color-background-canvas);
   color: inherit;
   font: inherit;
-  font-size: 16px;
+  font-size: var(--text-body);
 }
 
 .sharing-default > h3 {
   margin: 14px 0 0;
   color: var(--quiet);
-  font-size: 13px;
+  font-size: var(--text-label);
   font-weight: 600;
   line-height: 18px;
 }
 
 .sharing-default > .quiet {
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .fields .starts-in {
@@ -115,12 +115,12 @@ dialog.share .quiet {
   flex-direction: column;
   gap: 4px;
   inline-size: 100%;
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .place .quiet {
   margin-inline-start: 8px;
-  font-size: 14px;
+  font-size: var(--text-dense);
 }
 
 .fields .pick {
@@ -128,7 +128,7 @@ dialog.share .quiet {
   justify-content: space-between;
   min-block-size: 44px;
   padding-inline: 14px;
-  border-radius: 10px;
+  border-radius: var(--round-card);
   background: var(--semantic-color-background-canvas);
-  font-size: 16px;
+  font-size: var(--text-body);
 }

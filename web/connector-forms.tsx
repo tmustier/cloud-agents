@@ -154,7 +154,7 @@ export function OwnAppForm({
         {needed.name} lets agents in only through an app of your own. You make it once for each{" "}
         {needed.name} account, on one page, and all its services share it.
       </p>
-      <ol className="steps">
+      <ol className="how-to">
         <li>
           Copy this address.
           <code>{needed.redirectUri}</code>
