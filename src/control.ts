@@ -761,6 +761,14 @@ export class Control extends DurableObject<Env> {
     return secretExports(this.#secrets.valuesForAgent(agentId));
   }
 
+  /** For stateless Egress: reads a single non-typed secret value by name without exposing it to the agent. */
+  agentSecretValue(agentId: string, name: string): string | undefined {
+    const found = this.#secrets
+      .valuesForAgent(agentId)
+      .find((secret) => secret.name === name && secret.use.kind !== "typed");
+    return found?.value;
+  }
+
   /**
    * For an `Agent` whose owner approved typing the secret `name`, or one part of that card, into a page: what its
    * sandbox trades for the value.

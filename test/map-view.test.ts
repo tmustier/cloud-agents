@@ -1,7 +1,109 @@
 import { describe, expect, it } from "vite-plus/test";
-import { isMapView, MAP_VIEW_TYPE, mapAnswerText, parseMapView } from "../src/map-view.ts";
+import {
+  enrichPlaceWithGooglePlaces,
+  fetchPublicImage,
+  parsePublicHttpsUrl,
+  sniffImageType,
+} from "../src/map-media.ts";
+import {
+  googleMapsHref,
+  isMapView,
+  MAP_VIEW_TYPE,
+  mapAnswerText,
+  parseMapView,
+} from "../src/map-view.ts";
 import { parseTileRequest, tileUpstreamUrl } from "../src/tiles.ts";
+import {
+  isUiView,
+  normalizeViewId,
+  supersededUiViews,
+  uiGuide,
+  uiMenuText,
+  uiViewKind,
+  uiViewType,
+} from "../src/ui-views.ts";
+import type { UiViewRow } from "../src/ui-views.ts";
 import { webRefusal } from "../src/web.ts";
+
+const PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  ),
+  (ch) => ch.charCodeAt(0),
+);
+
+const mapFile = (id: string, name: string) => ({
+  id,
+  name,
+  contentType: MAP_VIEW_TYPE,
+  size: 120,
+});
+
+const urlOfInput = (input: Parameters<typeof fetch>[0]): string =>
+  typeof input === "string" ? input : "url" in input ? input.url : input.href;
+
+const fakeImageFetch: typeof fetch = async (input) => {
+  const url = urlOfInput(input);
+  if (url === "https://cdn.example.com/good.png") {
+    return new Response(PNG, { headers: { "content-type": "image/png" } });
+  }
+  if (url === "https://cdn.example.com/redir") {
+    return new Response(null, {
+      status: 302,
+      headers: { location: "https://127.0.0.1/internal.png" },
+    });
+  }
+  if (url === "https://cdn.example.com/spoof") {
+    return new Response("<svg onload=alert(1)></svg>", {
+      headers: { "content-type": "image/png" },
+    });
+  }
+  return new Response("not found", { status: 404 });
+};
+
+describe("unified UI registry", () => {
+  it("maps registered view kinds to MIME types and exposes concise prompt and guide text", () => {
+    expect(uiViewType("map")).toBe(MAP_VIEW_TYPE);
+    expect(uiViewKind(MAP_VIEW_TYPE)).toBe("map");
+    expect(uiViewKind(`${MAP_VIEW_TYPE}; charset=utf-8`)).toBe("map");
+    expect(uiViewKind("application/vnd.cloud-agents.unknown+json")).toBeUndefined();
+    expect(isUiView(MAP_VIEW_TYPE)).toBe(true);
+    expect(isUiView("text/html")).toBe(false);
+    expect(normalizeViewId("Sydney Dinner! Tonight", "map")).toBe("sydney-dinner-tonight");
+    expect(normalizeViewId("   ", "map")).toBe("map");
+    expect(uiMenuText()).toContain("`ui`");
+    expect(uiMenuText()).toContain("`map`");
+    expect(uiGuide("map")).toContain("photoUrl");
+    expect(uiGuide("map")).toContain("GOOGLE_PLACES_API_KEY");
+  });
+
+  it("marks earlier snapshots of the same native view as superseded by the latest", () => {
+    const rows: Array<UiViewRow> = [
+      {
+        kind: "made",
+        files: [mapFile("v1", "sydney-dinner.map.json"), mapFile("other", "bondi.map.json")],
+      },
+      {
+        kind: "turn",
+        rows: [
+          {
+            kind: "made",
+            files: [mapFile("v2", "sydney-dinner.map.json")],
+          },
+        ],
+      },
+      {
+        kind: "made",
+        files: [mapFile("v3", "sydney-dinner.map.json")],
+      },
+    ];
+    const superseded = supersededUiViews(rows);
+    expect(superseded.get("v1")).toBe("v3");
+    expect(superseded.get("v2")).toBe("v3");
+    expect(superseded.has("v3")).toBe(false);
+    expect(superseded.has("other")).toBe(false);
+  });
+});
 
 describe("map view schema", () => {
   it("recognizes its content type only", () => {
@@ -13,6 +115,7 @@ describe("map view schema", () => {
 
   it("parses a places map, sanitizing links and deduping ids and tags", () => {
     const parsed = parseMapView({
+      viewId: "sydney-dinner",
       title: "Sydney Dinner Tonight",
       subtitle: "Open now near Potts Point",
       anchor: { name: "Spicers Potts Point", lat: -33.8698, lng: 151.2244, note: "Your hotel" },
@@ -23,6 +126,7 @@ describe("map view schema", () => {
           lng: 151.2254,
           category: "food",
           area: "Potts Point",
+          address: "119 Macleay St, Potts Point",
           rating: "4.9★",
           price: "$$",
           distance: "2 min walk",
@@ -30,6 +134,7 @@ describe("map view schema", () => {
           statusTone: "positive",
           tags: ["Walkable", "Japanese", "walkable"],
           url: "https://odenbarumami.com.au/",
+          googleMapsUrl: "https://maps.google.com/?cid=12345",
           bookingUrl: "javascript:alert(1)",
           phone: "+61 2 9357 4555",
           photos: [{ fileId: "img-1", caption: "Oden in dashi" }, { fileId: "../bad" }],
@@ -39,6 +144,7 @@ describe("map view schema", () => {
           lat: -33.871,
           lng: 151.226,
           category: "unknown-kind",
+          googleMapsUrl: "javascript:alert(1)",
           phone: "not-a-phone!",
         },
       ],
@@ -47,6 +153,7 @@ describe("map view schema", () => {
     if (!("spec" in parsed)) {
       return;
     }
+    expect(parsed.spec.viewId).toBe("sydney-dinner");
     expect(parsed.spec.mode).toBe("places");
     expect(parsed.spec.route).toBe(false);
     expect(parsed.spec.anchor?.name).toBe("Spicers Potts Point");
@@ -55,11 +162,54 @@ describe("map view schema", () => {
     expect(second?.id).toBe("o-denbar-umami-2");
     expect(first?.tags).toEqual(["Walkable", "Japanese"]);
     expect(first?.url).toBe("https://odenbarumami.com.au/");
+    expect(first?.googleMapsUrl).toBe("https://maps.google.com/?cid=12345");
     expect(first?.bookingUrl).toBeUndefined();
     expect(first?.phone).toBe("+61 2 9357 4555");
     expect(first?.photos).toEqual([{ fileId: "img-1", caption: "Oden in dashi" }]);
     expect(second?.category).toBe("other");
+    expect(second?.googleMapsUrl).toBeUndefined();
     expect(second?.phone).toBeUndefined();
+  });
+
+  it("always links to Google Maps, preferring verified googleMapsUrl then name + address", () => {
+    expect(
+      googleMapsHref({
+        name: "O'denbar UMAMI",
+        lat: -33.8707,
+        lng: 151.2254,
+        address: "119 Macleay St, Potts Point",
+        googleMapsUrl: "https://maps.google.com/?cid=999",
+      }),
+    ).toBe("https://maps.google.com/?cid=999");
+
+    expect(
+      googleMapsHref({
+        name: "O'denbar UMAMI",
+        lat: -33.8707,
+        lng: 151.2254,
+        address: "119 Macleay St, Potts Point",
+        area: "Potts Point",
+      }),
+    ).toBe(
+      "https://www.google.com/maps/search/?api=1&query=O'denbar%20UMAMI%2C%20119%20Macleay%20St%2C%20Potts%20Point",
+    );
+
+    expect(
+      googleMapsHref({
+        name: "Kiln",
+        lat: -33.8782,
+        lng: 151.2116,
+        area: "Surry Hills",
+      }),
+    ).toBe("https://www.google.com/maps/search/?api=1&query=Kiln%2C%20Surry%20Hills");
+
+    expect(
+      googleMapsHref({
+        name: "Hidden Spot",
+        lat: -33.8782,
+        lng: 151.2116,
+      }),
+    ).toBe("https://www.google.com/maps/search/?api=1&query=Hidden%20Spot%20-33.87820%2C151.21160");
   });
 
   it("infers itinerary mode and route when days or place days are given", () => {
@@ -133,6 +283,94 @@ describe("map view schema", () => {
     expect(mapAnswerText(parsed.spec, ["a", "b"])).toBe(
       "Book (2 from Sydney Dinner):\n- O'denbar UMAMI (Potts Point)\n- Kiln (19:30 · Surry Hills)",
     );
+  });
+});
+
+describe("map media mirroring and Google Places enrichment", () => {
+  it("blocks non-https, loopback, private IP, and deployment URLs", () => {
+    expect(parsePublicHttpsUrl("https://images.example.com/a.jpg")?.hostname).toBe(
+      "images.example.com",
+    );
+    for (const bad of [
+      "http://images.example.com/a.jpg",
+      "https://localhost/a.jpg",
+      "https://127.0.0.1/a.jpg",
+      "https://10.0.0.5/a.jpg",
+      "https://169.254.169.254/latest/meta-data",
+      "https://192.168.1.1/a.jpg",
+      "https://[::1]/a.jpg",
+      "https://user:pass@images.example.com/a.jpg",
+      "https://images.example.com:8443/a.jpg",
+      "https://agents.example.com/files/secret",
+    ]) {
+      expect(parsePublicHttpsUrl(bad, ["agents.example.com"])).toBeUndefined();
+    }
+  });
+
+  it("sniffs PNG, JPEG, GIF, and WebP magic bytes and rejects HTML/SVG", () => {
+    expect(sniffImageType(PNG)).toBe("image/png");
+    expect(sniffImageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]))).toBe(
+      "image/jpeg",
+    );
+    expect(sniffImageType(new TextEncoder().encode("<html><body>nope</body></html>"))).toBe(
+      undefined,
+    );
+  });
+
+  it("mirrors valid https images, blocks unsafe redirects, and rejects spoofed MIME types", async () => {
+    const ok = await fetchPublicImage("https://cdn.example.com/good.png", {
+      fetchImpl: fakeImageFetch,
+    });
+    expect("bytes" in ok && ok.contentType === "image/png" && ok.name === "good.png").toBe(true);
+
+    const redir = await fetchPublicImage("https://cdn.example.com/redir", {
+      fetchImpl: fakeImageFetch,
+    });
+    expect("error" in redir && redir.error.includes("non-public")).toBe(true);
+
+    const spoof = await fetchPublicImage("https://cdn.example.com/spoof", {
+      fetchImpl: fakeImageFetch,
+    });
+    expect("error" in spoof && spoof.error.includes("not a png")).toBe(true);
+  });
+
+  it("enriches a place via Google Places API with canonical URL and mirrored photo", async () => {
+    const seenKeys: Array<string | null> = [];
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = urlOfInput(input);
+      const headers = new Headers(init?.headers);
+      seenKeys.push(headers.get("x-goog-api-key"));
+      if (url === "https://places.googleapis.com/v1/places:searchText") {
+        return Response.json({
+          places: [
+            {
+              id: "p1",
+              googleMapsUri: "https://maps.google.com/?cid=777",
+              photos: [{ name: "places/p1/photos/ph1" }],
+            },
+          ],
+        });
+      }
+      if (url === "https://places.googleapis.com/v1/places/p1/photos/ph1/media?maxWidthPx=900") {
+        return new Response(PNG, { headers: { "content-type": "image/png" } });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const result = await enrichPlaceWithGooglePlaces(
+      {
+        name: "O'denbar UMAMI",
+        lat: -33.8707,
+        lng: 151.2254,
+        address: "119 Macleay St, Potts Point",
+        wantPhoto: true,
+      },
+      "test-places-key",
+      { fetchImpl: fakeFetch },
+    );
+    expect(result?.googleMapsUrl).toBe("https://maps.google.com/?cid=777");
+    expect(result?.photo?.contentType).toBe("image/png");
+    expect(seenKeys).toEqual(["test-places-key", "test-places-key"]);
   });
 });
 

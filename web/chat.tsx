@@ -35,7 +35,16 @@ import type { Approvals } from "./approvals.tsx";
 import { changedCount, Changes, ChangesStat, useChanges } from "./changes.tsx";
 import { AgentsContext } from "./agent-mentions.tsx";
 import type { Answered } from "./answered.ts";
-import { Below, ChatRow, NodesContext, nodesOf, Retrying, Said } from "./chat-rows.tsx";
+import {
+  Below,
+  ChatRow,
+  NodesContext,
+  nodesOf,
+  Retrying,
+  Said,
+  SupersededViewsContext,
+} from "./chat-rows.tsx";
+import { supersededUiViews } from "../src/ui-views.ts";
 import { lineWords } from "./line-comment.ts";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
@@ -668,6 +677,7 @@ export function Chat({
   const seesPanel = activePanel !== undefined;
   const panelPresence = usePresence(seesPanel && isRoomy, PANEL_EXIT_MS);
   const renderedPanel = useRetained(activePanel, seesPanel || (isRoomy && panelPresence.mounted));
+  const supersededViews = useMemo(() => supersededUiViews(rows), [rows]);
   return (
     <div className="agent" data-beside={seesPanel ? "" : undefined}>
       <section className="chat" aria-label={agent?.name ?? "Agent"}>
@@ -784,20 +794,22 @@ export function Chat({
             <LiveAnswersContext value={access === "view" ? undefined : answers}>
               <AgentsContext value={agents}>
                 <NodesContext value={nodes}>
-                  {rows.map((row, index) => (
-                    <ChatRow
-                      key={row.key}
-                      row={row}
-                      agent={id}
-                      reader={reader}
-                      onQuote={quote}
-                      onChange={access === "view" ? undefined : change}
-                      going={busy && index === newestRow}
-                      whole={whole}
-                      target={target}
-                      {...(index === newestRow && !busy && { landings: tracked })}
-                    />
-                  ))}
+                  <SupersededViewsContext value={supersededViews}>
+                    {rows.map((row, index) => (
+                      <ChatRow
+                        key={row.key}
+                        row={row}
+                        agent={id}
+                        reader={reader}
+                        onQuote={quote}
+                        onChange={access === "view" ? undefined : change}
+                        going={busy && index === newestRow}
+                        whole={whole}
+                        target={target}
+                        {...(index === newestRow && !busy && { landings: tracked })}
+                      />
+                    ))}
+                  </SupersededViewsContext>
                 </NodesContext>
               </AgentsContext>
             </LiveAnswersContext>

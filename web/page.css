@@ -1223,6 +1223,42 @@ a.sub:active {
   padding: 16px;
 }
 
+.map-view-superseded {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+}
+
+.map-superseded-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-inline-size: 0;
+  font-size: var(--text-dense);
+}
+
+.map-superseded-acts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-older-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-block-end: var(--line);
+  background: var(--fill);
+  font-size: var(--text-dense);
+}
+
 .map-skeleton {
   block-size: 240px;
   border-radius: var(--round-small);
@@ -1657,7 +1693,8 @@ a.sub:active {
 .place-photo-btn {
   flex: 1 0 100%;
   max-inline-size: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 2 / 1;
+  max-block-size: 140px;
   padding: 0;
   overflow: hidden;
   cursor: zoom-in;

@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { mapAnswerText, parseMapView } from "../src/map-view.ts";
-import type { MapCategory, MapPlace, MapViewSpec } from "../src/map-view.ts";
+import { googleMapsHref, mapAnswerText, parseMapView } from "../src/map-view.ts";
+import type { MapCategory, MapViewSpec } from "../src/map-view.ts";
 import { fileUrl } from "./api.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import { open as openPicture } from "./pictures.tsx";
@@ -27,21 +27,6 @@ function isInside(target: EventTarget | null, selector: string): boolean {
   return isElement(target) && target.closest(selector) !== null;
 }
 
-function isApplePlatform(): boolean {
-  if (typeof navigator === "undefined") {
-    return false;
-  }
-  return /iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent);
-}
-
-function mapsHref(place: MapPlace): string {
-  const q = encodeURIComponent(place.address ? `${place.name}, ${place.address}` : place.name);
-  if (isApplePlatform()) {
-    return `https://maps.apple.com/?q=${q}&ll=${place.lat},${place.lng}`;
-  }
-  return `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}`;
-}
-
 function restoredPicked(state: unknown): Array<string> {
   if (typeof state !== "object" || state === null || !("picked" in state)) {
     return [];
@@ -55,10 +40,13 @@ export function MapView({
   id,
   name,
   shared,
+  updatedBy,
 }: {
   id: string;
   name: string;
   shared: string | undefined;
+  /** File id of a newer version of this same view later in the conversation. */
+  updatedBy?: string | undefined;
 }) {
   const answers = useContext(LiveAnswersContext);
   const [spec, setSpec] = useState<MapViewSpec>();
@@ -67,6 +55,7 @@ export function MapView({
   const [activeTag, setActiveTag] = useState<string>("all");
   const [view, setView] = useState<"map" | "list">("map");
   const [expanded, setExpanded] = useState(false);
+  const [showOlder, setShowOlder] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [picked, setPicked] = useState<Array<string>>([]);
@@ -269,15 +258,44 @@ export function MapView({
 
   if (problem !== undefined) {
     return (
-      <section className="map-view map-view-empty" aria-label={name}>
+      <section id={`view-${id}`} className="map-view map-view-empty" aria-label={name}>
         <p className="quiet">{problem}</p>
       </section>
     );
   }
   if (spec === undefined) {
     return (
-      <section className="map-view map-view-loading" aria-label={name}>
+      <section id={`view-${id}`} className="map-view map-view-loading" aria-label={name}>
         <div className="map-skeleton" />
+      </section>
+    );
+  }
+
+  const jumpToLatest = () => {
+    if (updatedBy === undefined) {
+      return;
+    }
+    document.getElementById(`view-${updatedBy}`)?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  };
+
+  if (updatedBy !== undefined && !showOlder) {
+    return (
+      <section id={`view-${id}`} className="map-view map-view-superseded" aria-label={spec.title}>
+        <div className="map-superseded-info">
+          <strong>{spec.title}</strong>
+          <span className="quiet">Updated below</span>
+        </div>
+        <div className="map-superseded-acts">
+          <button type="button" className="map-expand-btn" onClick={jumpToLatest}>
+            Latest
+          </button>
+          <button type="button" className="map-clear-btn" onClick={() => setShowOlder(true)}>
+            Show
+          </button>
+        </div>
       </section>
     );
   }
@@ -448,7 +466,13 @@ export function MapView({
                 {isPicked ? "✓ Picked" : pickVerb}
               </button>
             )}
-            <a className="place-act" href={mapsHref(place)} target="_blank" rel="noreferrer">
+            <a
+              className="place-act"
+              href={googleMapsHref(place)}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Open ${place.name} in Google Maps`}
+            >
               Maps
             </a>
             {place.bookingUrl !== undefined && (
@@ -570,7 +594,20 @@ export function MapView({
 
   return (
     <>
-      <section className="map-view" aria-label={spec.title}>
+      <section id={`view-${id}`} className="map-view" aria-label={spec.title}>
+        {updatedBy !== undefined && (
+          <div className="map-older-banner">
+            <span className="quiet">Older version · Updated below</span>
+            <div className="map-superseded-acts">
+              <button type="button" className="map-clear-btn" onClick={jumpToLatest}>
+                Jump to latest
+              </button>
+              <button type="button" className="map-clear-btn" onClick={() => setShowOlder(false)}>
+                Collapse
+              </button>
+            </div>
+          </div>
+        )}
         <header className="map-head">
           <div className="map-head-text">
             <h2>{spec.title}</h2>
