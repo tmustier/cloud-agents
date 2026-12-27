@@ -56,6 +56,8 @@ In a chat, the phone starts a two-way call with **Codex Live** using your OpenAI
 
 Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Settings, or with `cloud-agents login anthropic` / `login openai-codex`. Store API keys and the GitHub token there too, or with `cloud-agents creds key <name>` and `creds github`.
 
+A Google AI plan works through Antigravity: sign in under Settings → Models, then pick an `antigravity/…` model. Such an agent is Google's own `agy` CLI in the sandbox, with our tools, as Google's terms ask; `docs/antigravity/README.md` says how. Its sign-in file is in the sandbox while it runs, so the agent can read it. Agents on a runner can't use it.
+
 ### Secrets
 
 An agent gets the secrets of the repository it works in, and those set for every agent. Repositories keep secrets tidy; they are not a wall between agents, since any agent can start one in any of your repositories.
