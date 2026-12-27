@@ -17,6 +17,9 @@ const question = (requestedSchema: JsonObject) => {
   return found;
 };
 
+const choice = (...values: Array<string>) =>
+  yesTo(question({ properties: { c: { enum: values } }, required: ["c"] }))?.inputResponses;
+
 describe("a question by a connector's server", () => {
   it("is told apart from an answer", () => {
     expect(questionIn({ content: [] })).toBeUndefined();
@@ -36,7 +39,21 @@ describe("a question by a connector's server", () => {
       inputResponses: { a: { action: "accept", content: { ok: true, format: "plain" } } },
       requestState: "s1",
     });
-    expect(questionText(one)).toBe('Send it?\nI am sure: yes\nformat: "plain"');
+    expect(questionText(one)).toEqual({
+      message: "Send it?",
+      answers: 'I am sure: Yes\nformat: "plain"',
+    });
+  });
+
+  it("allows a choice this once, and never always", () => {
+    expect(choice("ALLOW_TOOL_ALWAYS", "ALLOW_ONCE", "ALLOW_AUDIENCE_ALWAYS", "DENY_ONCE")).toEqual(
+      { a: { action: "accept", content: { c: "ALLOW_ONCE" } } },
+    );
+    expect(choice("approve", "reject")).toEqual({
+      a: { action: "accept", content: { c: "approve" } },
+    });
+    expect(choice("ALLOW_ALWAYS", "DENY_ONCE")).toBeUndefined();
+    expect(choice("red", "blue")).toBeUndefined();
   });
 
   it("is not answered when it wants more than a yes", () => {
@@ -62,19 +79,24 @@ describe("a question by a connector's server", () => {
     const draft = gmailDraft(
       '{"id":"r-1","subject":"Hi","toRecipients":["a@example.com"],"plaintextBody":"Hello"}',
     );
+    const asked = { message: "To: a＠example.\u2060com\n\nBody:\nHello", answers: "Allow? Once" };
     expect(
-      askView("gmail__send_message", { draftId: "r-1" }, { ...draft, question: "Send it?" }),
+      askView("gmail__send_message", { draftId: "r-1" }, { ...draft, question: asked }),
     ).toEqual({
       title: "Send this message?",
       fields: [
         { name: "To", value: "a@example.com" },
         { name: "Subject", value: "Hi" },
-        { name: "Gmail asks", value: "Send it?" },
+        { name: "Gmail asks", value: "Allow? Once" },
       ],
       body: "Hello",
     });
-    const unseen = askView("gmail__send_message", { draftId: "r-1" }, { question: "Send it?" });
-    expect(unseen.warning).toContain("can’t be shown");
+    const warns = { ...asked, message: "They are outside your company." };
+    expect(
+      askView("gmail__send_message", { draftId: "r-1" }, { ...draft, question: warns }).body,
+    ).toBe("They are outside your company.\n\nHello");
+    const unseen = askView("gmail__send_message", { draftId: "r-1" }, { question: asked });
+    expect(unseen.body).toBe(asked.message);
     expect(unseen.fields[0]).toEqual({ name: "DraftId", value: "r-1" });
   });
 });

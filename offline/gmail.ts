@@ -132,7 +132,12 @@ export async function answerGmail(request: Request): Promise<Response> {
     }
     const answers = isJsonObject(params["inputResponses"]) ? params["inputResponses"] : {};
     const said = isJsonObject(answers["send"]) ? answers["send"] : {};
-    if (said["action"] !== "accept" || params["requestState"] !== `asked-${asked}`) {
+    const chosen = isJsonObject(said["content"]) ? said["content"]["approval_choice"] : undefined;
+    if (
+      said["action"] !== "accept" ||
+      chosen !== "ALLOW_ONCE" ||
+      params["requestState"] !== `asked-${asked}`
+    ) {
       const result = {
         resultType: "input_required",
         requestState: `asked-${++asked}`,
@@ -141,11 +146,24 @@ export async function answerGmail(request: Request): Promise<Response> {
             method: "elicitation/create",
             params: {
               mode: "form",
-              message: "Send this email from your account?",
+              message:
+                "To: venue＠example.\u2060com  \n\nSubject: Saturday  \n\nBody:  \nSee you there\n\n*Note: This preview shows full links for your review.*",
               requestedSchema: {
                 type: "object",
-                properties: { confirm: { type: "boolean", title: "Confirm" } },
-                required: ["confirm"],
+                properties: {
+                  approval_choice: {
+                    type: "string",
+                    title: "Allow cloud-agents to use send_message for this recipient?",
+                    enum: ["ALLOW_ONCE", "ALLOW_AUDIENCE_ALWAYS", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+                    enumNames: [
+                      "Allow once",
+                      "Always allow for this recipient",
+                      "Always allow this tool",
+                      "Don't allow",
+                    ],
+                  },
+                },
+                required: ["approval_choice"],
               },
             },
           },

@@ -275,8 +275,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await asked(sent)).toMatchObject({
       tool: "gmail__send_message",
       arguments: { draftId: "r-1" },
-      draft: { subject: "Saturday", question: "Send this email from your account?\nConfirm: yes" },
+      draft: {
+        subject: "Saturday",
+        question: {
+          answers: "Allow cloud-agents to use send_message for this recipient? Allow once",
+        },
+      },
     });
+    if (PICTURES !== undefined) {
+      const { page, until } = await openPage(`/a/${sent}`);
+      await until(`document.querySelector(".chat .approval") !== null`);
+      writeFileSync(join(PICTURES, "gmail-asks.png"), await page.picture());
+      await page.close();
+    }
     await decide(sent, { allow: true });
     await says(sent, "assistant", "Gmail did send_message");
     await decide(kept, { allow: false, reason: "not yet" });
