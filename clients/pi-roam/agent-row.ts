@@ -12,6 +12,13 @@ export type AgentLanding = {
 	readonly over: boolean;
 };
 
+/** One of the things a conversation is about (`Topic` in the Worker). */
+export type AgentTopic = {
+	readonly title: string;
+	readonly state: "yours" | "open" | "later" | "done";
+	readonly note?: string | undefined;
+};
+
 export type AgentAsk = {
 	readonly id: string;
 	/** One line that makes sense on its own. */
@@ -64,6 +71,8 @@ export type AgentRow = {
 	readonly replies?: readonly string[] | undefined;
 	/** What it asks its owner, each open until it is answered (`Ask` in the Worker). */
 	readonly asks?: readonly AgentAsk[] | undefined;
+	/** What its conversation is about and where each of it stood `at` that time. */
+	readonly topics?: { readonly list: readonly AgentTopic[]; readonly at: number } | undefined;
 	/** Its model turned it away, and it asks again at `at` by itself. */
 	readonly retry?: { readonly at: number; readonly why: string } | undefined;
 	readonly pinned?: boolean | undefined;

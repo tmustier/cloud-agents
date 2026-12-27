@@ -1,4 +1,5 @@
 import type { Ask, AskAnswer } from "./asks.ts";
+import type { Topics } from "./topics.ts";
 import type { PortalRow } from "./portals";
 import { contentTypeOf } from "./content-type.ts";
 import type { Landing } from "./landing";
@@ -129,6 +130,8 @@ export type AgentFleetReport = {
   replies?: Array<string>;
   /** What it asks its owner and has no answer to yet. */
   asks?: Array<Ask>;
+  /** What its conversation is about, and where each of it stands. */
+  topics?: Topics;
   retry?: ModelRetry;
 };
 
@@ -177,6 +180,8 @@ export type AgentRecord = {
   replies?: Array<string>;
   /** What it asks its owner and has no answer to yet. */
   asks?: Array<Ask>;
+  /** What its conversation is about, and where each of it stands. */
+  topics?: Topics;
   retry?: ModelRetry;
   pinned?: boolean;
   /** When its owner last had its newest answer on screen. */

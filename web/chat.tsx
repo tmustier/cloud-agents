@@ -25,6 +25,7 @@ import { Questions } from "./questions.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { changedCount, Changes, ChangesStat, useChanges } from "./changes.tsx";
 import { AgentsContext } from "./agent-mentions.tsx";
+import type { Answered } from "./answered.ts";
 import { Below, ChatRow, NodesContext, nodesOf, Retrying, Said } from "./chat-rows.tsx";
 import { lineWords } from "./line-comment.ts";
 import { LiveAnswers } from "./live-answers.ts";
@@ -56,6 +57,7 @@ import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
 import { Standing } from "./standing.tsx";
+import { Topics } from "./topics.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { withNews } from "./news.ts";
@@ -332,6 +334,11 @@ export function Chat({
     composer.current?.focus();
   }, []);
 
+  const change = useCallback(({ question, answer }: Answered) => {
+    composer.current?.insert(`Not “${answer}” to “${question}”, but: `, { space: true });
+    composer.current?.focus();
+  }, []);
+
   const comment = useCallback((path: string, { row, text, isStale }: LineComment) => {
     const line = row.kind === "remove" ? row.old : row.new;
     composer.current?.insert(
@@ -585,6 +592,17 @@ export function Chat({
             <Menu items={items} act={act} />
           )}
         </header>
+        <Topics
+          topics={agent?.topics}
+          onGoOn={
+            access === "view"
+              ? undefined
+              : ({ title }) => {
+                  composer.current?.insert(`Back to ${title}: `, { space: false });
+                  composer.current?.focus();
+                }
+          }
+        />
         <div
           ref={scroller}
           className="scroll"
@@ -617,6 +635,7 @@ export function Chat({
                       agent={id}
                       reader={reader}
                       onQuote={quote}
+                      onChange={access === "view" ? undefined : change}
                       going={busy && index === newestRow}
                       whole={whole}
                       target={target}

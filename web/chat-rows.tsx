@@ -26,6 +26,8 @@ import type {
 import { watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
+import { answeredIn } from "./answered.ts";
+import type { Answered } from "./answered.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, Marks, NodeSign } from "./agent-list.tsx";
@@ -57,6 +59,7 @@ export const ChatRow = memo(function ChatRow({
   agent,
   reader,
   onQuote,
+  onChange,
   going,
   whole,
   target,
@@ -67,6 +70,8 @@ export const ChatRow = memo(function ChatRow({
   /** Whose messages need no name. */
   reader: string | undefined;
   onQuote: (text: string) => void;
+  /** Undefined for a reader who can't write here. */
+  onChange?: ((answered: Answered) => void) | undefined;
   going: boolean;
   whole: Whole;
   /** The row a link to this chat names. */
@@ -75,13 +80,14 @@ export const ChatRow = memo(function ChatRow({
   landings?: ReadonlyArray<AgentLanding>;
 }) {
   switch (row.kind) {
-    case "message":
+    case "message": {
+      const { answered, rest } = answeredIn(row.text);
       return (
         <Said
           id={row.key}
           agent={agent}
           linked={row.key === target}
-          text={row.images > 0 ? withoutPictureMarks(row.text) : row.text}
+          text={row.images > 0 ? withoutPictureMarks(rest) : rest}
           note={
             row.agent === undefined ? (
               row.from === reader ? undefined : (
@@ -94,8 +100,27 @@ export const ChatRow = memo(function ChatRow({
           at={row.at}
         >
           <Brought agent={agent} row={row} />
+          {answered.map((one) => (
+            <div key={one.question} className="answered">
+              <span className="quiet">{one.question}</span>
+              <b>{one.answer}</b>
+              {onChange !== undefined && (
+                <button
+                  type="button"
+                  aria-label={`Change the answer to: ${one.question}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onChange(one);
+                  }}
+                >
+                  Change
+                </button>
+              )}
+            </div>
+          ))}
         </Said>
       );
+    }
     case "answer":
       return (
         <div
@@ -169,6 +194,7 @@ export const ChatRow = memo(function ChatRow({
                     agent={agent}
                     reader={reader}
                     onQuote={onQuote}
+                    onChange={onChange}
                     going={false}
                     whole={whole}
                     target={target}

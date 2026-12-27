@@ -30,7 +30,7 @@ export function writeReport(
          usage_input = ?, usage_output = ?, usage_cost = ?,
          updated_at = MAX(COALESCE(updated_at, 0), ?),
          seen_through = CASE WHEN seen_through >= ? THEN MAX(seen_through, ?) ELSE seen_through END,
-         said_through = ?, owed = ?, needs_answer = ?, replies = ?, asks = ?, retry = ?,
+         said_through = ?, owed = ?, needs_answer = ?, replies = ?, asks = ?, topics = ?, retry = ?,
          archived_at = CASE WHEN ? THEN NULL ELSE archived_at END
      WHERE owner = ? AND id = ?`,
     busy,
@@ -49,6 +49,7 @@ export function writeReport(
     report.needsAnswer === true ? 1 : 0,
     report.replies === undefined ? null : JSON.stringify(report.replies),
     report.asks === undefined ? null : JSON.stringify(report.asks),
+    report.topics === undefined ? null : JSON.stringify(report.topics),
     report.retry === undefined ? null : JSON.stringify(report.retry),
     busy,
     owner,

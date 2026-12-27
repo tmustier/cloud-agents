@@ -1307,6 +1307,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("says at the top where each topic of a chat stands, and lets an answer be changed later", async () => {
+    const topics = [
+      { title: "Dinner tonight", state: "yours", note: "Pick one of three." },
+      { title: "Hair", state: "later" },
+      { title: "Kiln", state: "done", note: "Booked for 2." },
+    ];
+    const id = await start(
+      `/where_it_stands ${JSON.stringify({ topics })}\n${drinkQuestion("What to drink?")}`,
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", topics: { list: topics } });
+    }, WAIT);
+    const { page, press, shows, during, until } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await shows("1 for you · 1 for later");
+      await press(".topics-line");
+      await shows("Booked for 2.");
+      expect((await page.run(`document.querySelectorAll(".topic > button").length`)).value).toBe(2);
+      await press('[aria-label="Go on with Hair"]');
+      await until(`document.querySelector(".topics-list") === null`);
+      await until(`${BOX}.innerText.startsWith("Back to Hair:")`);
+
+      await until(`document.querySelectorAll(".chat .option").length > 1`);
+      await press(".chat .option");
+      await says(id, "user", "What to drink?\n→ Tea");
+      await press('[aria-label="Change the answer to: What to drink?"]');
+      await until(`${BOX}.innerText.includes("Not “Tea” to “What to drink?”, but:")`);
+    });
+    const { json } = await worker.api("POST", `/agents/${id}/messages`, {
+      text: '/where_it_stands {"topics":[]}',
+    });
+    expect(json).toBeDefined();
+    await vi.waitFor(async () => {
+      expect(await listing(id)).not.toHaveProperty("topics");
+    }, WAIT);
+  });
+
   it("says in words what a command does, how long it has run, and what it printed last", async () => {
     await onRunner("clock", async (cwd) => {
       const id = await start(

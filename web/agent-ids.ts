@@ -41,3 +41,7 @@ export function linkAgents(text: string, agents: ReadonlyArray<Pick<AgentRow, "i
     )
     .join("");
 }
+
+/** Whether an address is a file on an agent's own machine, which nobody else can open. */
+export const isOnMachine = (address: string): boolean =>
+  /^(?:file:|\/(?:cloud|workspace|tmp|root|home)\/)/.test(address);

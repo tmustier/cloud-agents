@@ -2140,6 +2140,149 @@ a.sub:active {
   gap: 8px;
 }
 
+.answered {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+}
+
+.answered + .answered {
+  margin-block-start: 8px;
+}
+
+.answered > .quiet {
+  grid-column: 1 / -1;
+  font-size: var(--text-dense);
+}
+
+.answered > b {
+  font-weight: 400;
+  white-space: pre-wrap;
+}
+
+.answered > button,
+.topic > button {
+  position: relative;
+  color: var(--semantic-color-text-link);
+  font-size: var(--text-dense);
+}
+
+.answered > button::after,
+.topic > button::after {
+  position: absolute;
+  inset: -12px;
+  content: "";
+}
+
+.topics {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  border-block-end: var(--line);
+}
+
+.topics-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 16px;
+  font-size: var(--text-dense);
+  text-align: start;
+}
+
+.topics-line b {
+  flex: none;
+  font-weight: 600;
+}
+
+.topics-line .gist {
+  flex: 1;
+  color: var(--quiet);
+}
+
+.topics-line svg {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--quiet);
+  rotate: 90deg;
+}
+
+.topics-line[aria-expanded="true"] svg {
+  rotate: -90deg;
+}
+
+.topics-list {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  max-block-size: min(560px, 65dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px 12px;
+  border-block: var(--line);
+  background: var(--semantic-color-background-canvas);
+  box-shadow: var(--semantic-shadow-popup);
+}
+
+@media (width >= 860px) {
+  .topics-list {
+    inset-inline: 0 auto;
+    inline-size: min(560px, 100%);
+    border-inline-end: var(--line);
+  }
+}
+
+.topics-list h2 {
+  padding-block: 12px 2px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  font-weight: 400;
+}
+
+.topics-list > .quiet {
+  padding-block-start: 12px;
+  font-size: var(--text-label);
+}
+
+.topic {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 16px;
+  padding-block: 6px;
+}
+
+.topic h3 {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.topic[data-state="done"] h3 {
+  font-weight: 400;
+}
+
+.topic h3 svg {
+  inline-size: 14px;
+  block-size: 14px;
+  margin-inline-end: 6px;
+  color: var(--semantic-color-text-positive);
+}
+
+.topic p {
+  grid-area: 2 / 1 / auto / -1;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  overflow-wrap: anywhere;
+}
+
+.topic > button {
+  grid-area: 1 / 2;
+}
+
 .said p {
   white-space: pre-wrap;
 }

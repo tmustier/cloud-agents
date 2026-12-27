@@ -253,6 +253,36 @@ const agents = [
     activity: "No failures since the fix",
   }),
   agent("trip", "Two weeks from Sydney to Cairns", 6 * HOUR, {
+    topics: {
+      at: now - 6 * HOUR,
+      list: [
+        {
+          title: "Dinner tonight",
+          state: "yours",
+          note: "The wine bar, 3 minutes' walk, open to midnight. Or the Italian, or the oden place.",
+        },
+        {
+          title: "Dinners Mon 28 and Tue 29",
+          state: "open",
+          note: "Nothing booked. The Chinese restaurant had tables on Monday.",
+        },
+        {
+          title: "The fish restaurant",
+          state: "open",
+          note: "Watching for a table, every 30 minutes until Wed 18:00.",
+        },
+        {
+          title: "Highlights for Grace",
+          state: "later",
+          note: "Three salons found, with times on Tue and Wed.",
+        },
+        {
+          title: "The rooftop, Wed 30 Dec, 19:30",
+          state: "done",
+          note: "Booked for 2. Free to cancel until Tue 19:30.",
+        },
+      ],
+    },
     project: inProject("p-trip"),
     activity: "Drafted a route with five stops",
   }),
@@ -479,7 +509,8 @@ const HANDED = `**The charts now follow the system theme, and it is released.** 
 
 **Links**
 - [Pull request 38](https://github.com/ada/weather-app/pull/38)
-- [The build](https://example.com/build/381)`;
+- [The build](https://example.com/build/381)
+- [notes.md](file:///workspace/notes.md)`;
 
 const ran = (row) => ({
   ...row,

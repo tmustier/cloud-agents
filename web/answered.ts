@@ -1,0 +1,18 @@
+export type Answered = { question: string; answer: string };
+
+type Parts = { answered: Array<Answered>; rest: string };
+
+/** The questions of an agent's that a message answers, as the Worker's `settle` writes them, and the rest of it. */
+export function answeredIn(text: string): Parts {
+  const answered: Array<Answered> = [];
+  const rest: Array<string> = [];
+  for (const block of text.split("\n\n")) {
+    const [question = "", answer, ...more] = block.split("\n");
+    if (answer?.startsWith("→ ") === true && question !== "") {
+      answered.push({ question, answer: [answer.slice(2), ...more].join("\n") });
+    } else {
+      rest.push(block);
+    }
+  }
+  return { answered, rest: rest.join("\n\n") };
+}

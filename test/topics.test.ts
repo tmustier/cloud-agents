@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vite-plus/test";
+import { readTopics } from "../src/topics.ts";
+import { answeredIn } from "../web/answered.ts";
+import { topicsLine } from "../web/topics-line.ts";
+
+const topic = (state: "yours" | "open" | "later" | "done") => ({ title: state, state });
+
+describe("where a conversation stands", () => {
+  it("is a whole list each time, and only asked for without one", () => {
+    expect(readTopics({})).toBeUndefined();
+    expect(readTopics({ topics: [] })).toEqual([]);
+    expect(
+      readTopics({
+        topics: [
+          { title: " Kiln ", state: "done", note: "Booked for 2." },
+          { title: "Hair", state: "later", note: "" },
+        ],
+      }),
+    ).toEqual([
+      { title: "Kiln", state: "done", note: "Booked for 2." },
+      { title: "Hair", state: "later" },
+    ]);
+  });
+
+  it.each([
+    [[{ title: "", state: "open" }], "title is missing"],
+    [[{ title: "x".repeat(61), state: "open" }], "longer than 60"],
+    [[{ title: "Hair", state: "parked" }], "none of yours, open, later, done"],
+    [[{ title: "Hair", state: "open", note: "x".repeat(161) }], "longer than 160"],
+    [
+      [
+        { title: "Hair", state: "open" },
+        { title: "Hair", state: "done" },
+      ],
+      "there twice",
+    ],
+  ])("refuses %j", (topics, why) => {
+    expect(readTopics({ topics })).toMatchObject({ message: expect.stringContaining(why) });
+  });
+
+  it("is counted in one line", () => {
+    expect(topicsLine([topic("later"), topic("open"), topic("open"), topic("yours")])).toBe(
+      "1 for you · 2 open · 1 for later",
+    );
+    expect(topicsLine([topic("done"), topic("open")])).toBe("1 open");
+    expect(topicsLine([topic("done"), topic("done")])).toBe("All done");
+  });
+});
+
+it("finds the answers in a message, and what else it says", () => {
+  expect(answeredIn("Release it?\n→ Yes\n\nWhich name?\n→ Tide\nor Moon\n\nThanks")).toEqual({
+    answered: [
+      { question: "Release it?", answer: "Yes" },
+      { question: "Which name?", answer: "Tide\nor Moon" },
+    ],
+    rest: "Thanks",
+  });
+  expect(answeredIn("a\n→b")).toEqual({ answered: [], rest: "a\n→b" });
+});

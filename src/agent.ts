@@ -52,6 +52,8 @@ import { objectName } from "./object-name.ts";
 import { Approval, approvalExtension } from "./approvals";
 import { readAsks, settle } from "./asks";
 import type { Ask } from "./asks";
+import { readTopics, topicsText } from "./topics";
+import type { Topics } from "./topics";
 import { draftIn } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { pictureAnswer } from "./downloads";
@@ -330,7 +332,9 @@ Going ahead: judge for yourself when to act and when to ask first. Say in your l
 
 ${OUTSIDE_TEXT}
 
-Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. In this order: the result, in a sentence; what you need from them, if anything; then what applies of \`**Chose for you:**\`, \`**Checked:**\`, \`**Not checked:**\` and \`**Left open:**\`, each with a line or a short list; then the rest, kept short, as they often read it on a phone. The page draws those four as a strip below the result and folds what follows them, showing the bold labels of its parts. Put each question with ask_owner, not in prose: in one line that a "yes" can only answer one way, with your pick and what each answer sets off. Your owner sees them with buttons right under your last message, so don't repeat them there. If another agent started you, that agent is the one to ask.
+Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. A link to a file on your machine opens nothing for them: send them the file with send_file, or link to it on GitHub. In this order: the result, in a sentence; what you need from them, if anything; then what applies of \`**Chose for you:**\`, \`**Checked:**\`, \`**Not checked:**\` and \`**Left open:**\`, each with a line or a short list; then the rest, kept short, as they often read it on a phone. The page draws those four as a strip below the result and folds what follows them, showing the bold labels of its parts. Put each question with ask_owner, not in prose: in one line that a "yes" can only answer one way, with your pick and what each answer sets off. Your owner sees them with buttons right under your last message, so don't repeat them there. If another agent started you, that agent is the one to ask.
+
+Several topics: when this conversation holds more than one thing your owner may come back to, what they put off included, keep where_it_stands up to date. They read it to pick up where they left off, instead of asking you.
 
 Nothing to say: when GitHub, a schedule, a Worker or another agent wakes you and there is nothing your owner needs to know or do, end your turn with ${NO_REPLY} and not a word more. They see that you were woken, and are not called back to a conversation without news. A question you asked before stays open for them.
 
@@ -1745,6 +1749,55 @@ export class Agent extends DurableObject<Env> {
               ? "No question is open now."
               : `Asked: ${asks.length} open now. The answers come as messages.`,
           );
+        },
+      },
+      {
+        name: "where_it_stands",
+        description:
+          "Keep the line at the top of this conversation up to date, which opens to a list of its topics and where each stands. For a conversation that holds several things your owner may come back to, such as restaurants, a hotel and a hairdresser for one trip; it shows from two topics on. Each call replaces the whole list, so repeat what still holds. Without topics it tells you what your owner sees now.",
+        parameters: {
+          type: "object",
+          properties: {
+            topics: {
+              type: "array",
+              description: "In the order that matters to them. An empty list takes the line away.",
+              items: {
+                type: "object",
+                required: ["title", "state"],
+                properties: {
+                  title: {
+                    type: "string",
+                    description:
+                      'What they would call it, such as "Dinners Mon and Tue". At most 60 characters.',
+                  },
+                  state: {
+                    type: "string",
+                    enum: ["yours", "open", "later", "done"],
+                    description:
+                      "yours: it waits for them. open: being worked on or watched, or not settled. later: they put it off. done: settled.",
+                  },
+                  note: {
+                    type: "string",
+                    description:
+                      'Where it stands, with the facts they would look for: "Booked for 2, free to cancel until Tue 19:30". At most 160 characters.',
+                  },
+                },
+              },
+            },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs) => {
+          const { kv } = this.ctx.storage;
+          const list = readTopics(rawArgs);
+          if (list instanceof Error) {
+            return toolSays(`${list.message}. Nothing was changed.`, true);
+          }
+          if (list !== undefined) {
+            kv.put<Topics>("topics", { list, at: Date.now() });
+            this.sync.trigger();
+          }
+          return toolSays(topicsText(list ?? kv.get<Topics>("topics")?.list ?? []));
         },
       },
       {
@@ -3969,6 +4022,10 @@ export class Agent extends DurableObject<Env> {
     const asks = kv.get<Array<Ask>>("asks") ?? [];
     if (asks.length > 0) {
       report.asks = asks;
+    }
+    const topics = kv.get<Topics>("topics");
+    if (topics !== undefined && topics.list.length > 0) {
+      report.topics = topics;
     }
     if (failure !== undefined) {
       report.activity = whyFailed(failure);

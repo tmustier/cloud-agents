@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { agentIdOf, linkAgents } from "../web/agent-ids.ts";
+import { agentIdOf, isOnMachine, linkAgents } from "../web/agent-ids.ts";
 
 const ID = "3f2a9c1e-5b7d-4e8a-9c0f-1a2b3c4d5e6f";
 const agents = [
@@ -35,4 +35,11 @@ describe("agents named in an answer", () => {
       expect(linkAgents(text, rows)).toBe(text);
     }
   });
+});
+
+it("knows an address that only opens on an agent's machine", () => {
+  expect(isOnMachine("file:///cloud/agents/3f2a9c1e/bookings.md")).toBe(true);
+  expect(isOnMachine("/workspace/todo.md")).toBe(true);
+  expect(isOnMachine(`/a/${ID}`)).toBe(false);
+  expect(isOnMachine("https://example.com/tmp/todo.md")).toBe(false);
 });

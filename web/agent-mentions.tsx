@@ -7,7 +7,7 @@ import type {
 import { createContext, useContext } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { AgentLink } from "./agent-link.tsx";
-import { AGENT_PATH, agentIdOf } from "./agent-ids.ts";
+import { AGENT_PATH, agentIdOf, isOnMachine } from "./agent-ids.ts";
 
 export { linkAgents } from "./agent-ids.ts";
 
@@ -36,6 +36,10 @@ function AgentChip({ id, written }: { id: string; written: string }) {
 function Link(props: MarkdownLinkProps) {
   const id = agentOfLink(props);
   const DefaultLink = markdownComponents.link;
+  const { target } = props;
+  if (isOnMachine(target.kind === "local" ? target.raw : target.href)) {
+    return <span title="A file on the agent’s own machine">{props.children}</span>;
+  }
   return id === undefined ? (
     <DefaultLink {...props} />
   ) : (
