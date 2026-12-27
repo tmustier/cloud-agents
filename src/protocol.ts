@@ -272,10 +272,13 @@ export function formatDeliveredMessage(envelope: MessageEnvelope): string {
   return parts.join("\n\n");
 }
 
-export function formatChildResultMessage(result: ChildResultPayload): string {
+export function formatChildResultMessage(
+  result: ChildResultPayload,
+  ids: ReadonlyArray<string> = [result.operationId],
+): string {
   if (result.status === "done") {
     const body = result.text?.trim() || "(no text answer)";
-    return `Child agent "${result.childName}" (${result.childId}) finished operation ${result.operationId}:\n\n${body}`;
+    return `Child agent "${result.childName}" (${result.childId}) finished operation${ids.length > 1 ? "s" : ""} ${ids.join(", ")}:\n\n${body}`;
   }
   const reason = result.reason ?? "unknown";
   return `Child agent "${result.childName}" (${result.childId}) ended unanswered (${reason}) on operation ${result.operationId}. Use agent_transcript for details.`;

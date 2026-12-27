@@ -48,7 +48,7 @@ cloud-agents start --model openai-codex/gpt-6.2-sol --speed ultrafast "…"
 
 On the page, tap the microphone, speak and tap **Finish**. With **GPT-6.3 Astra** on OpenAI Codex, the recording becomes a WAV attachment. Send it alone or with text. Astra receives the sound itself and can use `read_audio` to listen to files on its machine. The usual 25 MB upload limit allows about eight and a half minutes.
 
-With other models, Whisper on Cloudflare Workers AI transcribes the recording into the message box. You can edit it before sending. The agent gets only the text. Dictation needs the live Workers AI binding (not included on test copies or offline). Use the speaker under an answer to hear it read by your browser, if your device has a speech voice.
+With other models, the browser sends short phrases to Whisper on Cloudflare Workers AI while you speak. A live transcript appears above the draft. **Finish** puts it in the message box to edit before sending. **Cancel** drops the preview without changing your draft. If live transcription is unavailable, the browser transcribes the whole recording on Finish. The agent gets only the text. Dictation needs the live Workers AI binding (not included on test copies or offline). Use the speaker under an answer to hear it read by your browser, if your device has a speech voice.
 
 In a chat, the phone starts a two-way call with **Codex Live** using your OpenAI Codex sign-in. This is a separate voice model, not the chat model. It can answer directly or immediately send tasks, including your words since the last handoff, to the agent. The agent’s reply can go back to Codex Live while you’re connected. **Hang up** ends the call, not work already sent. Calls use WebRTC and need microphone permission and access to Codex Live on your plan.
 
@@ -143,7 +143,7 @@ Store keys on the page under Settings, or with `cloud-agents creds key <name>`.
 
 ## Checks and tests
 
-AGENTS.md lists them and says which to run when. `.github/workflows/checks.yml` runs all but the e2e tests on pull requests and on `main`. The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.json` and the GitHub token from `gh auth token`. A cloud agent can run them: see [docs/overnight/devloop/e2e.md](docs/overnight/devloop/e2e.md).
+AGENTS.md lists them and says which to run when. `.github/workflows/checks.yml` runs all but the e2e tests on pull requests and on `main`; `images.yml` builds both images, without pushing them, when something that goes into them changed. The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.json` and the GitHub token from `gh auth token`. A cloud agent can run them: see [docs/overnight/devloop/e2e.md](docs/overnight/devloop/e2e.md).
 
 ## Local development
 

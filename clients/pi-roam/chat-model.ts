@@ -455,7 +455,7 @@ function isOwn(entry: TimelineEntry): boolean {
 
 /** What a child's result says, from the Worker's `formatChildResultMessage`. */
 function reportOf(text: string) {
-	const done = /^Child agent "(.*)" \(([\w-]+)\) finished operation \S+:\n\n/.exec(text);
+	const done = /^Child agent "(.*)" \(([\w-]+)\) finished operations? [^\n]+:\n\n/.exec(text);
 	if (done?.[1] !== undefined && done[2] !== undefined) {
 		return { agent: done[2], name: done[1], failed: false, text: text.slice(done[0].length) };
 	}
