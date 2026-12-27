@@ -1,0 +1,25 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vite-plus/test";
+
+/** The message box, whose round ends keep their shape when it grows, and lines too thin for the page's own corners. */
+const OWN_CORNERS = new Set(["22px", "2px", "3px 3px 0 0"]);
+
+const isNamed = (value: string) =>
+  value === "inherit" || value === "0" || value.startsWith("var(--");
+
+it("takes its text sizes and corners from those named at the top of page.css", () => {
+  const styles = ["page", "workspace"]
+    .map((name) => readFileSync(join(import.meta.dirname, "..", "web", `${name}.css`), "utf8"))
+    .join("\n");
+  const valuesOf = (property: string) =>
+    [...styles.matchAll(new RegExp(String.raw`\s${property}: ([^;]+);`, "g"))].map(
+      ([, value = ""]) => value,
+    );
+  expect(valuesOf("font-size").filter((value) => !isNamed(value))).toEqual([]);
+  expect(
+    valuesOf("border-radius").filter(
+      (value) => !value.split(" ").every(isNamed) && !OWN_CORNERS.has(value),
+    ),
+  ).toEqual([]);
+});
