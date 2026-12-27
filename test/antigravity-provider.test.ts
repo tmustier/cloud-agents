@@ -334,13 +334,15 @@ describe("the Antigravity CLI as an agent's model", () => {
       { text: "Done." },
     ]);
     expect(result.status).toBe("done");
-    expect(await seen()).toEqual([
+    const shown = await seen();
+    // The two steps are followed side by side, so either may be over first.
+    const sideBySide = shown.splice(4, 2);
+    expect(new Set(sideBySide)).toEqual(new Set(["gave: a\nb", "gave: hello"]));
+    expect(shown).toEqual([
       "(Hm.)",
       "Looking. ",
       'bash {"command":"ls"}',
       'read {"path":"/workspace/a.txt"}',
-      "gave: a\nb",
-      "gave: hello",
       "Sending.",
       'send {"text":"hello"}',
       "gave: send got hello",
