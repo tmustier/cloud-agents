@@ -21,6 +21,7 @@ import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { wav } from "../web/record.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 import { closeChrome, openInChrome } from "./chrome.ts";
+import { SLACK_SECRET, slackMention } from "./slack-event.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 /** Where test runs side by side leave a folder for each test they take: scripts/test-offline.mjs names one for all. */
@@ -452,8 +453,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(JSON.stringify(tools)).not.toContain("add_account");
   });
 
+  it("runs a Slack post once even when Slack retries after the answer", async () => {
+    await slackButtons();
+    const root = "177.0001";
+    const post = async (ts: string, text: string) => {
+      const request = await slackMention(worker.url, {
+        user: "U0FFL1NE",
+        ts,
+        text,
+        thread_ts: ts === root ? undefined : root,
+      });
+      expect((await fetch(request)).status).toBe(200);
+    };
+    const thread = async () =>
+      (await rows("/agents")).filter(({ requestId }) => requestId === `slack:C1:${root}`);
+    await post(root, "First");
+    const agent = await vi.waitUntil(async () => (await thread())[0], WAIT);
+    const id = String(agent["id"]);
+    await says(id, "assistant", "First");
+    await post(root, "First");
+    await post("177.0002", "!queue Next");
+    await says(id, "assistant", "Next");
+    expect(await thread()).toHaveLength(1);
+    const transcript = await rows(`/agents/${id}/transcript`);
+    expect(transcript.filter(({ role }) => role === "user").map(({ text }) => text)).toEqual([
+      "First",
+      "Next",
+    ]);
+  });
+
   async function slackButtons() {
-    const secret = "offline-slack";
+    const secret = SLACK_SECRET;
     await worker.api("PUT", "/credentials/slack-signing-secret", { type: "api_key", key: secret });
     const { json: me } = await worker.api("GET", "/whoami");
     const owner = isJsonObject(me) ? String(me["owner"]) : "";

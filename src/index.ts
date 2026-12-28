@@ -64,7 +64,7 @@ import {
   verifySlackSignature,
 } from "./slack";
 import { agentPage } from "./owner-message";
-import type { SlackAnswer } from "./slack";
+import type { SlackAnswer, SlackCommand } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { isDraftKey, parseDraft } from "./drafts";
@@ -1875,17 +1875,15 @@ async function handleSlackEvents(
   if (event.kind !== "message") {
     return json({ ok: true });
   }
-  const directory = getDirectory();
-  const principal = await directory.resolveSlackUser(event.user);
-  if (principal === undefined) {
-    return json({ ok: true });
+  const command = parseSlackCommand(event.text);
+  const principal = await getDirectory().resolveSlackUser(event.user, {
+    channel: event.channel,
+    threadTs: event.threadTs,
+    claim: !event.hasFiles && command.kind === "message",
+  });
+  if (principal !== undefined) {
+    ctx.waitUntil(dispatchSlackMessage(principal.owner, env, event, command));
   }
-  const threadOwner = await directory.slackThreadOwner(event.channel, event.threadTs);
-  if (threadOwner !== undefined && threadOwner !== principal.owner) {
-    return json({ ok: true });
-  }
-  const work = dispatchSlackMessage(principal.owner, env, event);
-  ctx.waitUntil(work);
   return json({ ok: true });
 }
 
@@ -1893,10 +1891,10 @@ async function dispatchSlackMessage(
   owner: string,
   env: Env,
   event: Extract<ReturnType<typeof parseSlackEventPayload>, { kind: "message" }>,
+  command: SlackCommand,
 ): Promise<void> {
   const defaultOwner = env.OWNER;
   const control = controlForOwner(owner, defaultOwner);
-  const command = parseSlackCommand(event.text);
   const reply = (text: string, blocksJson?: string) =>
     control.postSlackReply(owner, event.channel, event.threadTs, text, blocksJson).catch(() => {});
 
@@ -1984,18 +1982,20 @@ async function dispatchSlackMessage(
     return;
   }
 
-  const slackTarget = { channel: event.channel, threadTs: event.threadTs };
-  const messageId = `slack:${event.messageTs}`;
+  const replyTo = { slack: { channel: event.channel, threadTs: event.threadTs } };
+  const message = {
+    id: `slack:${event.messageTs}`,
+    author: `slack:${event.user}`,
+    text: command.text,
+    steer: command.steer,
+  };
   if (boundAgentId !== undefined) {
     await exports.Agent.getByName(boundAgentId).deliver({
-      id: messageId,
+      ...message,
       owner,
       requester: owner,
-      author: `slack:${event.user}`,
       source: "user",
-      text: command.text,
-      steer: command.steer,
-      replyTo: { slack: slackTarget },
+      replyTo,
     });
     return;
   }
@@ -2008,9 +2008,8 @@ async function dispatchSlackMessage(
     task: command.text,
     model: DEFAULT_MODEL,
   });
+  await exports.Agent.getByName(record.id).start(record, replyTo, { message });
   await control.bindSlackThread(event.channel, event.threadTs, owner, record.id);
-  await getDirectory().bindSlackThreadOwner(event.channel, event.threadTs, owner);
-  await exports.Agent.getByName(record.id).start(record, { slack: slackTarget }, { messageId });
   if (created) {
     await reply(
       `Started agent \`${record.id.slice(0, 8)}\` (${record.model}). I'll reply here when done.`,

@@ -3,6 +3,7 @@ import { generateBearerToken, hashToken } from "./auth";
 import type { AuthPrincipal, TokenRecord, UserRecord } from "./auth";
 import { Members } from "./members";
 import type { UpsertUserInput } from "./members";
+import type { SlackThreadTarget } from "./protocol";
 import { SaidIndex } from "./said";
 import type { Found, Said } from "./said";
 import { parseSharing } from "./sharing";
@@ -213,7 +214,11 @@ export class Directory extends DurableObject<Env> {
     };
   }
 
-  resolveSlackUser(slackUserId: string): AuthPrincipal | undefined {
+  /** Resolves a linked user and, for a new task, claims its thread before any owner can start work. */
+  resolveSlackUser(
+    slackUserId: string,
+    thread?: SlackThreadTarget & { claim: boolean },
+  ): AuthPrincipal | undefined {
     const row = this.ctx.storage.sql
       .exec<{ owner: string; role: string }>(
         "SELECT owner, role FROM users WHERE slack_user_id = ? AND disabled_at IS NULL",
@@ -222,6 +227,16 @@ export class Directory extends DurableObject<Env> {
       .toArray()[0];
     if (row === undefined) {
       return undefined;
+    }
+    if (thread !== undefined) {
+      const { channel, threadTs, claim } = thread;
+      const owner = this.#slackThreadOwner(channel, threadTs);
+      if (owner !== undefined && owner !== row.owner) {
+        return undefined;
+      }
+      if (owner === undefined && claim) {
+        this.bindSlackThreadOwner(channel, threadTs, row.owner);
+      }
     }
     return {
       owner: row.owner,
@@ -267,7 +282,7 @@ export class Directory extends DurableObject<Env> {
     );
   }
 
-  slackThreadOwner(channel: string, threadTs: string): string | undefined {
+  #slackThreadOwner(channel: string, threadTs: string): string | undefined {
     const row = this.ctx.storage.sql
       .exec<{ owner: string }>(
         "SELECT owner FROM slack_thread_owners WHERE channel = ? AND thread_ts = ?",
