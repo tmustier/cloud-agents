@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
-import type { Models, ProjectRow } from "./api.ts";
+import type { Models, ProfileRow, ProjectRow } from "./api.ts";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { draftRevision, namesIn } from "./draft.ts";
@@ -20,6 +20,7 @@ import type { Sent } from "./message-box.tsx";
 import { lastChoice, rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
+import { ProfilePicker } from "./profile-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
 import { afterSwipe } from "./swipe-back.ts";
@@ -88,9 +89,29 @@ export function NewAgent({
     () => cached?.repositories,
   );
   const [projects, setProjects] = useState<Array<ProjectRow> | undefined>(() => cached?.projects);
+  const [profiles, setProfiles] = useState<Array<ProfileRow>>();
+  const [profile, setProfile] = useState<string>();
   const [picks, setPicks] = useState<Place>();
   const [problem, setProblem] = useState<Problem>();
   const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void api.profiles().then(
+      (listed) => {
+        if (active) {
+          setProfiles(listed);
+        }
+      },
+      () => {
+        if (active) {
+          setProfiles(undefined);
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
   useEffect(() => {
     let active = true;
     void Promise.allSettled([api.repositories(), api.projects()]).then(([repos, projs]) => {
@@ -201,6 +222,7 @@ export function NewAgent({
       ...choice,
       ...(place.kind === "project" && { project: place.id }),
       ...(place.kind === "repository" && { repo: place.repo }),
+      ...(profile !== undefined && { profile }),
     };
     const request = async () => {
       let requestId = key;
@@ -285,6 +307,19 @@ export function NewAgent({
                 models={models.models}
                 value={choice}
                 onChange={(next) => pickChoice(models, next)}
+              />
+            )}
+            {profiles !== undefined && profiles.length > 0 && (
+              <ProfilePicker
+                className="setup-line profile-line"
+                profiles={profiles}
+                value={profile}
+                onChange={setProfile}
+                onAdded={(created) => {
+                  setProfiles([...profiles, created]);
+                  setProfile(created.name);
+                }}
+                onNamed={() => actions.current?.focus()}
               />
             )}
           </div>

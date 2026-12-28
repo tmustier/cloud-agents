@@ -10,6 +10,7 @@ import {
   MembersIcon,
   ModelsIcon,
   PlatformIcon,
+  ProfilesIcon,
   ProjectsIcon,
   VoiceIcon,
 } from "./icons.tsx";
@@ -19,6 +20,7 @@ import { Connections } from "./settings-connections.tsx";
 import { YourDetails } from "./settings-details.tsx";
 import { GITHUB, PlatformKeys, platformKeys } from "./settings-keys.tsx";
 import { ModelSignIns } from "./settings-models.tsx";
+import { ChromeProfiles } from "./settings-profiles.tsx";
 import { Projects } from "./settings-projects.tsx";
 import { Secrets } from "./settings-secrets.tsx";
 import { SETTINGS_PARTS, settingsPart } from "./settings-parts.ts";
@@ -34,6 +36,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
   secrets: KeyIcon,
   details: DetailsIcon,
   projects: ProjectsIcon,
+  profiles: ProfilesIcon,
   members: MembersIcon,
   voice: VoiceIcon,
   platform: PlatformIcon,
@@ -42,7 +45,7 @@ const ICONS: Record<SettingsPart, () => ReactNode> = {
 /** What belongs together in the index, apart from the rest. */
 const INDEX: ReadonlyArray<ReadonlyArray<SettingsPart>> = [
   ["models", "connections", "secrets", "details"],
-  ["projects", "members"],
+  ["projects", "profiles", "members"],
   ["voice", "platform"],
 ];
 const PARTS = INDEX.flat();
@@ -137,6 +140,7 @@ export function Settings({ part: asked }: { part: string | undefined }) {
   const secrets = useRead(api.allSecrets);
   const details = useRead(api.details);
   const projects = useRead(api.projects);
+  const profiles = useRead(api.profiles);
   const workspace = useRead(api.workspace);
   useEffect(() => {
     if (workspace.value !== undefined) {
@@ -179,6 +183,7 @@ export function Settings({ part: asked }: { part: string | undefined }) {
     connections: connected === undefined ? undefined : connected + (github === undefined ? 0 : 1),
     secrets: secrets.value?.length,
     projects: projects.value?.length,
+    profiles: profiles.value?.length,
     members: workspace.value?.members.filter(({ disabled }) => !disabled).length,
     platform:
       credentials.value === undefined || signIns.value === undefined
@@ -204,6 +209,8 @@ export function Settings({ part: asked }: { part: string | undefined }) {
         return <YourDetails details={inPart(details)} />;
       case "projects":
         return <Projects projects={inPart(projects)} />;
+      case "profiles":
+        return <ChromeProfiles profiles={inPart(profiles)} />;
       case "members":
         return <Members workspace={inPart(workspace)} />;
       case "voice":

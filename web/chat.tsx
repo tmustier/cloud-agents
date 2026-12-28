@@ -108,6 +108,7 @@ import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
 import { stopNow, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
+import { ProfileDialog } from "./profile-dialog.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
 import { Awaited, WatchChips } from "./watch-chips.tsx";
@@ -277,6 +278,7 @@ export function Chat({
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [choosingProfile, setChoosingProfile] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [showMore, setShowMore] = useState(false);
   if (showMore && !narrow) {
@@ -594,6 +596,9 @@ export function Chat({
       label: agent?.project === undefined ? "Put in a project" : "Move to another project",
       run: async () => setMoving(true),
     },
+    ...(archived || agent?.target?.startsWith("runner:") === true
+      ? []
+      : [{ name: "profile", label: "Chrome profile", run: async () => setChoosingProfile(true) }]),
     ...(archived
       ? []
       : [
@@ -1344,6 +1349,17 @@ export function Chat({
             workspace={workspace}
             onMoved={refresh}
             onClose={() => setMoving(false)}
+          />
+        )}
+        {choosingProfile && (
+          <ProfileDialog
+            agent={id}
+            onChanged={(warning) => {
+              if (warning !== undefined) {
+                report({ text: warning, signedOut: false });
+              }
+            }}
+            onClose={() => setChoosingProfile(false)}
           />
         )}
         {renaming && agent !== undefined && (

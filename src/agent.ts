@@ -1,3 +1,4 @@
+import { profileName } from "./chrome-profile";
 import type { ChromeProfile } from "./chrome-profile";
 import { DurableObject, exports } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -696,7 +697,9 @@ export class Agent extends DurableObject<Env> {
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
-        const codingTools = withDoing(readImagesSafely(createCodingTools()));
+        const codingTools = withDoing(
+          readImagesSafely(createCodingTools(), this.#runnerTarget?.read),
+        );
         const steps: StepSource = {
           bridge: (epoch) => this.#antigravity.known(epoch),
           stopTurn: () => this.#antigravity.stopTurn(),
@@ -2011,6 +2014,11 @@ export class Agent extends DurableObject<Env> {
               description:
                 "A GitHub repository to start in, owner/name or owner/name@branch: cloned and set up before the child begins, which also gets that repository's secrets. Without it a child has an empty folder and only the secrets every agent gets. Sandbox only.",
             },
+            profile: {
+              type: "string",
+              description:
+                "Optional saved Chrome profile name to attach to the child's sandbox, restoring its cookies and site data. Sandbox only.",
+            },
             cwd: {
               type: "string",
               description: "Optional working directory (primarily for runner:<id> targets).",
@@ -2110,7 +2118,56 @@ export class Agent extends DurableObject<Env> {
             first.project = opened.project;
             spawnInput.repo = opened.project.repo;
           }
-          const { record } = await ctrl.spawnAgent(spawnInput);
+          if (typeof args["profile"] === "string" && args["profile"].trim() !== "") {
+            if (resolvedTarget?.startsWith("runner:")) {
+              return {
+                output: [
+                  {
+                    type: "text",
+                    text: "Chrome profiles only apply to sandbox agents, not runners.",
+                  },
+                ],
+                isError: true,
+              };
+            }
+            const rawProfile = args["profile"].trim();
+            const validName = profileName(rawProfile);
+            if (validName === undefined) {
+              return {
+                output: [
+                  {
+                    type: "text",
+                    text: "Profile name must be 3 to 32 letters, digits or hyphens.",
+                  },
+                ],
+                isError: true,
+              };
+            }
+            let selected: ChromeProfile | undefined;
+            try {
+              selected = await ctrl.profile(validName);
+              if (selected === undefined) {
+                const available = (await ctrl.profiles()).map((p) => p.name);
+                const hint =
+                  available.length > 0
+                    ? ` Available profiles: ${available.join(", ")}.`
+                    : " No saved Chrome profiles exist yet.";
+                return {
+                  output: [
+                    { type: "text", text: `No Chrome profile named "${rawProfile}".${hint}` },
+                  ],
+                  isError: true,
+                };
+              }
+            } catch (error: unknown) {
+              return { output: [{ type: "text", text: formatError(error) }], isError: true };
+            }
+            spawnInput.profile = selected;
+          }
+          const { record, usesSandboxSettings } = await ctrl.spawnAgent(spawnInput);
+          if (usesSandboxSettings) {
+            first.usesSandboxSettings = true;
+          }
           const replyTo: ReplyTarget = wait
             ? { agentId: self, taskId: String(api.taskId), signalKey: requestId }
             : { agentId: self };
@@ -2127,11 +2184,13 @@ export class Agent extends DurableObject<Env> {
             );
             return { kind: "sleep", signals: [ChildResult.key(requestId)], until };
           }
+          const profileNote =
+            spawnInput.profile === undefined ? "" : `, profile ${spawnInput.profile.name}`;
           return {
             output: [
               {
                 type: "text",
-                text: `Started child agent ${record.id} ("${record.name}", model ${record.model}). Its result will arrive as a message when it finishes.`,
+                text: `Started child agent ${record.id} ("${record.name}", model ${record.model}${profileNote}). Its result will arrive as a message when it finishes.`,
               },
             ],
           };
