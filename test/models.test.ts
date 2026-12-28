@@ -11,6 +11,7 @@ import {
   parseThinking,
   providerWithModes,
   persistentInstructions,
+  readSettings,
   signIns,
 } from "../src/models";
 import { chatGptSignIn } from "./chatgpt";
@@ -108,6 +109,15 @@ describe("models", () => {
     ]) {
       expect(bad).toHaveProperty("error");
     }
+    const settings = (given: Parameters<typeof readSettings>[0]) =>
+      readSettings(given, DEFAULT_MODEL, models);
+    expect(settings({ model: astra, thinking: "persistent" })).toEqual({
+      model: astra,
+      thinking: "persistent",
+    });
+    expect(settings({ thinking: "high" })).toEqual({ thinking: "high" });
+    expect(settings({ thinking: "persistent" })).toHaveProperty("error");
+    expect(settings({ model: "nobody/none" })).toHaveProperty("error");
   });
 
   it("renews the 24-hour Persistent working window every twelve hours", () => {

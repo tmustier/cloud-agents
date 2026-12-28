@@ -517,6 +517,22 @@ describe("workspace backups", () => {
     expect(await sandbox.rest()).toBeUndefined();
   });
 
+  it("stays up while a program it left running keeps the CPU busy", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    const worked = Date.now();
+    await vi.advanceTimersByTimeAsync(61_000);
+    state.left = "programs\ncpu 1000000";
+    expect(await sandbox.rest()).toBe(worked + 5 * 60_000);
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    state.left = "programs\ncpu 121000000";
+    expect(await sandbox.rest()).toBe(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    state.left = "programs\ncpu 122000000";
+    expect(await sandbox.rest()).toBeUndefined();
+    expect(state.running).toBe(false);
+  });
+
   it("asks to be looked at once for each time it starts", async () => {
     let woken = 0;
     const { sandbox } = setUp({ awake: () => void woken++ });
@@ -536,7 +552,7 @@ describe("workspace backups", () => {
       size: { isBig: async () => isBig, outgrew: async () => void (isBig = true) },
     });
     await sandbox.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 1, memoryMib: 3072, diskMb: 10_000 });
+    expect(state.instances.at(-1)).toEqual({ vcpu: 2, memoryMib: 3072, diskMb: 10_000 });
     expect(state.entrypoint).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
     state.usage = `peak ${2 * 2 ** 30}`;
     await sandbox.saveWorkspace();
@@ -546,7 +562,7 @@ describe("workspace backups", () => {
     expect(isBig).toBe(true);
     await sandbox.stop();
     await sandbox.ready();
-    expect(state.instances.at(-1)).toBe("standard-2");
+    expect(state.instances.at(-1)).toEqual({ vcpu: 2, memoryMib: 6144, diskMb: 12_000 });
   });
 
   it("saves files while a portal is in use, and the machine once it is quiet", async () => {

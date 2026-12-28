@@ -67,18 +67,21 @@ const INSTANCES = [
   "lite",
   "basic",
   "small",
+  "big",
   "standard-1",
   "standard-2",
   "standard-3",
   "standard-4",
 ] as const;
 export type SandboxInstance = (typeof INSTANCES)[number];
-// agent-default (not a user rule): 2026-12-28 — Thomas chose 1 vCPU, 3 GiB and 10 GB: most sandboxes peaked at 1.5 GiB
-// and 9 in 10 under 2.4 GiB. `lite` could not unpack and index the knowledge base.
+// agent-default (not a user rule): 2026-12-28 — Thomas chose 3 GiB and 10 GB, as most sandboxes peaked at 1.5 GiB and 9
+// in 10 under 2.4 GiB, and 2 vCPUs, as CPU is paid for only while it is used. `lite` could not unpack and index the
+// knowledge base.
 const INSTANCE: SandboxInstance = "small";
-const SMALL = { vcpu: 1, memoryMib: 3 * 1024, diskMb: 10_000 };
+const SMALL = { vcpu: 2, memoryMib: 3 * 1024, diskMb: 10_000 };
+const LARGE = { vcpu: 2, memoryMib: 6 * 1024, diskMb: 12_000 };
 /** What a project moves up to once its machine outgrew `small`. */
-const BIG: SandboxInstance = "standard-2";
+const BIG: SandboxInstance = "big";
 // agent-default (not a user rule): 2026-12-28 — Thomas chose 2.5 GiB; disk is moved up for at 8 of its 10 GB.
 const OUTGROWN_MEMORY = 2.5 * 2 ** 30;
 const OUTGROWN_DISK = 8e9;
@@ -90,7 +93,7 @@ const OUTGROWN_DISK = 8e9;
 export const OVERCOMMIT = "echo 1 > /proc/sys/vm/overcommit_memory 2>/dev/null; ";
 
 function sizeOf(instance: SandboxInstance): InstanceSize {
-  return instance === "small" ? SMALL : instance;
+  return instance === "small" ? SMALL : instance === "big" ? LARGE : instance;
 }
 
 /** Whether what ran on a machine would have been too much for `small`. */
@@ -312,12 +315,22 @@ type SizeMemory = { isBig: () => Promise<boolean>; outgrew: () => Promise<void> 
 
 /**
  * Prints `working` while a command or scheduled script runs, otherwise `programs` while something the agent started
- * runs by itself, such as Chrome or a server.
+ * runs by itself, such as Chrome or a server; then `cpu` and the machine's CPU time so far, in microseconds.
  */
 const READ_LEFT = [
   `for d in /run/commands/* /run/schedules/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && kill -0 "$(cat "$d/pid")" 2>/dev/null && { echo working; exit 0; }; done`,
   `ps -eo ppid=,stat=,args= | awk '$1 == 1 && $2 !~ /^Z/ && $0 !~ /sandbox-ready/ { found = 1 } END { if (found) print "programs" }'`,
+  `sed -n 's/^usage_usec /cpu /p' /sys/fs/cgroup/cpu.stat`,
 ].join("\n");
+// agent-default (not a user rule): 2026-12-28 — programs that use a tenth of a vCPU, such as a test run left in the
+// background, are work; Chrome or a server waiting uses far less.
+const WORKING_CPU_SHARE = 0.1;
+
+/** The CPU time in microseconds that `READ_LEFT` printed, if it did. */
+export function cpuOf(left: string): number | undefined {
+  const match = /^cpu (\d+)$/m.exec(left);
+  return match?.[1] === undefined ? undefined : Number(match[1]);
+}
 
 /**
  * Per-agent Linux sandbox backed by the Durable Object's container and spoken to over `pi-env` stdio.
@@ -375,6 +388,8 @@ export class Sandbox {
   #onlyScripts = false;
   #workedAt = 0;
   #seenAt = 0;
+  /** The machine's CPU time, in microseconds, when `rest` last looked. */
+  #cpu: { at: number; used: number } | undefined;
   #isRestPlanned = false;
   readonly #awake: () => void;
   readonly #record: (event: SandboxEvent) => void;
@@ -1397,7 +1412,16 @@ export class Sandbox {
       return this.restsAt;
     }
     const left = await this.#read(READ_LEFT).catch(() => "working");
-    if (left.includes("working")) {
+    const used = cpuOf(left);
+    const before = this.#cpu;
+    this.#cpu = used === undefined ? undefined : { at: Date.now(), used };
+    const isBusyByItself =
+      left.includes("programs") &&
+      used !== undefined &&
+      before !== undefined &&
+      Date.now() > before.at &&
+      (used - before.used) / 1000 / (Date.now() - before.at) > WORKING_CPU_SHARE;
+    if (left.includes("working") || isBusyByItself) {
       this.noteActivity();
       return Date.now() + BUSY_LOOK_MS;
     }
@@ -1432,6 +1456,7 @@ export class Sandbox {
       }
     }
     this.#isRestPlanned = false;
+    this.#cpu = undefined;
     return undefined;
   }
 
