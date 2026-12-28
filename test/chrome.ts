@@ -109,8 +109,9 @@ async function startChrome(): Promise<Browser> {
   };
 }
 
-// agent-default (not a user rule): 2026-12-28 — what the page waits a second or more for passes this much faster.
-const HURRY = 8;
+// agent-default (not a user rule): 2026-12-28 — what the page waits a second or more for passes this much faster, which
+// leaves a test over a second to take a press back.
+const HURRY = 4;
 const HURRIED = `(() => {
   const faster = (ms) => (ms >= 1000 ? ms / ${HURRY} : ms);
   for (const name of ["setTimeout", "setInterval"]) {
@@ -157,6 +158,7 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
     }
     return { value: isJsonObject(result) ? result["value"] : undefined };
   };
+  let isClosed = false;
   return {
     run,
     pressAt: async (selector, below) => {
@@ -180,6 +182,10 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
       return Buffer.from(String(data), "base64");
     },
     close: async () => {
+      if (isClosed) {
+        return;
+      }
+      isClosed = true;
       await browser.send("Target.disposeBrowserContext", {
         browserContextId: String(browserContextId),
       });
