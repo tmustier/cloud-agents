@@ -517,6 +517,22 @@ describe("workspace backups", () => {
     expect(await sandbox.rest()).toBeUndefined();
   });
 
+  it("stays up while a program it left running keeps the CPU busy", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    const worked = Date.now();
+    await vi.advanceTimersByTimeAsync(61_000);
+    state.left = "programs\ncpu 1000000";
+    expect(await sandbox.rest()).toBe(worked + 5 * 60_000);
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    state.left = "programs\ncpu 121000000";
+    expect(await sandbox.rest()).toBe(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    state.left = "programs\ncpu 122000000";
+    expect(await sandbox.rest()).toBeUndefined();
+    expect(state.running).toBe(false);
+  });
+
   it("asks to be looked at once for each time it starts", async () => {
     let woken = 0;
     const { sandbox } = setUp({ awake: () => void woken++ });

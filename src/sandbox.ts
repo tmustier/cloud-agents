@@ -312,12 +312,22 @@ type SizeMemory = { isBig: () => Promise<boolean>; outgrew: () => Promise<void> 
 
 /**
  * Prints `working` while a command or scheduled script runs, otherwise `programs` while something the agent started
- * runs by itself, such as Chrome or a server.
+ * runs by itself, such as Chrome or a server; then `cpu` and the machine's CPU time so far, in microseconds.
  */
 const READ_LEFT = [
   `for d in /run/commands/* /run/schedules/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && kill -0 "$(cat "$d/pid")" 2>/dev/null && { echo working; exit 0; }; done`,
   `ps -eo ppid=,stat=,args= | awk '$1 == 1 && $2 !~ /^Z/ && $0 !~ /sandbox-ready/ { found = 1 } END { if (found) print "programs" }'`,
+  `sed -n 's/^usage_usec /cpu /p' /sys/fs/cgroup/cpu.stat`,
 ].join("\n");
+// agent-default (not a user rule): 2026-12-28 — programs that use a tenth of a vCPU, such as a test run left in the
+// background, are work; Chrome or a server waiting uses far less.
+const WORKING_CPU_SHARE = 0.1;
+
+/** The CPU time in microseconds that `READ_LEFT` printed, if it did. */
+export function cpuOf(left: string): number | undefined {
+  const match = /^cpu (\d+)$/m.exec(left);
+  return match?.[1] === undefined ? undefined : Number(match[1]);
+}
 
 /**
  * Per-agent Linux sandbox backed by the Durable Object's container and spoken to over `pi-env` stdio.
@@ -375,6 +385,8 @@ export class Sandbox {
   #onlyScripts = false;
   #workedAt = 0;
   #seenAt = 0;
+  /** The machine's CPU time, in microseconds, when `rest` last looked. */
+  #cpu: { at: number; used: number } | undefined;
   #isRestPlanned = false;
   readonly #awake: () => void;
   readonly #size: SizeMemory;
@@ -1384,7 +1396,16 @@ export class Sandbox {
       return this.restsAt;
     }
     const left = await this.#read(READ_LEFT).catch(() => "working");
-    if (left.includes("working")) {
+    const used = cpuOf(left);
+    const before = this.#cpu;
+    this.#cpu = used === undefined ? undefined : { at: Date.now(), used };
+    const isBusyByItself =
+      left.includes("programs") &&
+      used !== undefined &&
+      before !== undefined &&
+      Date.now() > before.at &&
+      (used - before.used) / 1000 / (Date.now() - before.at) > WORKING_CPU_SHARE;
+    if (left.includes("working") || isBusyByItself) {
       this.noteActivity();
       return Date.now() + BUSY_LOOK_MS;
     }
@@ -1418,6 +1439,7 @@ export class Sandbox {
       }
     }
     this.#isRestPlanned = false;
+    this.#cpu = undefined;
     return undefined;
   }
 
