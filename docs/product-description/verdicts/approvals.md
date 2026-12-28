@@ -18,7 +18,7 @@
 | AP-14 | left | Decision, delivery and withdrawal times are retained by Control but the conversation records the tool result rather than a separate audit event. A result cannot identify who looked at a shared button. |
 | AP-15 | left | `requestApproval` notifies on insertion, not on every wake. No reminder or retry queue for the initial alert. A new alert policy would affect all devices. |
 | AP-16 | duplicate | G-3. Acceptance by a signed-in device suppresses the Slack fallback. `!approvals` can retrieve the requests separately. |
-| AP-17 | duplicate | S11 covers marked excerpts and links, S10 covers preservation after refusal and remaining stale external copies. A stale press cannot approve a replacement (AP-2). |
+| AP-17 | duplicate | S11 covers marked excerpts and links, S10 covers preservation after refusal and retiring copies across interfaces. A stale press cannot approve a replacement (AP-2). |
 | AP-18 | left | Members now see “Waiting for … to decide” and “Queued until the owner decides”. The owner’s card identifies the agent, not reliably the author of the turn: a run can have several writers. |
 | AP-19 | left | Cards ask the concrete question and use “Approve” and “Don’t”; Slack, CLI, Pi and stored history still use different verbs. Kept existing client vocabulary. |
 | AP-20 | fixed | New: two presses of the same approval could race delivery and mark an executed call withdrawn. Agent records delivery in order and retries use the first stored reason. Offline simultaneous-press test. |
