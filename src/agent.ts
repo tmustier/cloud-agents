@@ -301,10 +301,6 @@ export function parseModel(model: string): ModelRef {
 /** Kept once a secret was typed into a page of this agent's Chrome: from then on what its tools print is searched for it. */
 const TYPED = "typedSecrets";
 
-/** What Antigravity's own tools read reaches Google's model before a secret could be struck out of it. */
-const TYPES_NOTHING =
-  "Secrets can't be typed into pages for an agent on Antigravity, as its model would read them there. Ask your owner to pick another model for this agent, or to fill in the form in the desktop.";
-
 const WITHHELD =
   "This output is withheld: it could not be searched for the secrets that were typed into a page. Run it again.";
 
@@ -650,12 +646,9 @@ export class Agent extends DurableObject<Env> {
             name: "typed-secrets",
             hooks: [
               hook(ToolTask, {
-                beforeTool: async (call, api, context) => {
+                beforeTool: async (call) => {
                   if (call.name !== TYPE_SECRET) {
                     return undefined;
-                  }
-                  if ((await api.agent(context)).model?.provider === ANTIGRAVITY) {
-                    return { block: TYPES_NOTHING };
                   }
                   const typing = await this.#typing(call.arguments);
                   if ("problem" in typing) {
