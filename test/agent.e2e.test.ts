@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import type { JsonObject } from "@earendil-works/pi-durable";
@@ -110,6 +111,8 @@ async function anthropicTestCredential(path: string): Promise<JsonObject> {
 
 // agent-default (not a user rule): 2026-12-26 — a full run takes about nine minutes.
 const LOGIN_LEFT_MS = 20 * 60_000;
+// agent-default (not a user rule): 2026-12-28 — such errors lasted under a minute when seen.
+const PLATFORM_RETRY_MS = [2000, 5000, 15_000, 30_000];
 const TEST_LOGIN = join(homedir(), ".config", "cloud-agents", "trial-auth.json");
 /** A cloud agent runs these tests in its sandbox, where only `Egress` knows its GitHub token. */
 const isInSandbox = process.env["GH_TOKEN"] === "added-by-egress";
@@ -173,7 +176,38 @@ describe.concurrent("ephemeral deployment e2e", () => {
   // agent-default (not a user rule): 2026-12-26
   const smoke = { tags: "smoke" };
 
+  /**
+   * Cloudflare answers "internal error; reference = …" now and then, mostly just after a deploy. What is safe to ask again
+   * is then asked again: reads, and starts, as `requestId` makes a repeated one give the same agent.
+   */
   async function api(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; json: unknown }> {
+    const isStart = method === "POST" && path === "/agents" && isJsonObject(body);
+    const asked = isStart ? { requestId: randomUUID(), ...body } : body;
+    let answer = await apiOnce(method, path, asked);
+    for (const wait of PLATFORM_RETRY_MS) {
+      const error = isJsonObject(answer.json) ? answer.json["error"] : undefined;
+      if (
+        answer.status < 500 ||
+        !(isStart || method === "GET") ||
+        !String(error).startsWith("internal error; reference =")
+      ) {
+        break;
+      }
+      process.stderr.write(`\n${method} ${path}: ${String(error)}; asking again\n`);
+      await sleep(wait);
+      answer = await apiOnce(method, path, asked);
+      if (isStart && body["requestId"] === undefined && answer.status === 200) {
+        answer.status = 201;
+      }
+    }
+    return answer;
+  }
+
+  async function apiOnce(
     method: string,
     path: string,
     body?: unknown,

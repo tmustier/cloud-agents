@@ -4,6 +4,9 @@ import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 const ORIGIN = "https://mcp.mail.superhuman.com";
 const ACCESS_TOKEN = "offline-superhuman";
 
+// agent-default (not a user rule): 2026-12-28 — real servers take their time, and an agent may wake meanwhile.
+const LISTING_MS = 1000;
+
 const TOOLS: Array<JsonObject> = [
   {
     name: "list_threads",
@@ -93,11 +96,16 @@ export async function answerSuperhuman(request: Request): Promise<Response> {
     : new Response(null, { status: 405 });
 }
 
-function answerMcp(message: unknown): Response {
+async function answerMcp(message: unknown): Promise<Response> {
   if (!isJsonObject(message) || message["id"] === undefined) {
     return new Response(null, { status: 202 });
   }
   const params = isJsonObject(message["params"]) ? message["params"] : {};
+  if (message["method"] === "tools/list") {
+    await new Promise((resolve) => {
+      setTimeout(resolve, LISTING_MS);
+    });
+  }
   const result = resultOf(String(message["method"]), params);
   return Response.json(
     result === undefined
