@@ -3,6 +3,11 @@
 	overflow-wrap: anywhere;
 }
 
+.reactions {
+	display: block;
+	margin-block-start: 4px;
+}
+
 /* Pi's own chats set answers in the interface's typeface, at the sizes of prose. */
 .answer {
 	--semantic-typography-prose-primary-font-family: var(--semantic-typography-ui-primary-font-family);

@@ -64,6 +64,7 @@ import { withoutPictureMarks } from "./sending.ts";
 import { childOrder, startedWords } from "./started.ts";
 
 const NONE: ReadonlyArray<AgentLanding> = [];
+const NO_REACTIONS: ReadonlyArray<string> = [];
 
 type Whole = (entries: ReadonlyArray<number>) => Promise<Array<TimelineEntry>>;
 
@@ -116,6 +117,7 @@ export const ChatRow = memo(function ChatRow({
             waits,
           )}
           at={row.at}
+          reactions={row.reactions}
         >
           <Brought agent={agent} row={row} />
           {answered.map((one) => (
@@ -483,6 +485,7 @@ export function Said({
   text,
   note,
   at,
+  reactions = NO_REACTIONS,
   children,
 }: {
   id?: string;
@@ -495,9 +498,12 @@ export function Said({
   text: string;
   note?: ReactNode;
   at?: number | undefined;
+  /** The emojis the agent answered it with. */
+  reactions?: ReadonlyArray<string> | undefined;
   children?: ReactNode;
 }) {
   const [showsActs, setShowsActs] = useState(false);
+  const [atFirst] = useState(reactions);
   return (
     <div
       className="said"
@@ -536,6 +542,19 @@ export function Said({
             <span className="quiet">{note}</span>
           )}
         </div>
+      )}
+      {reactions.length > 0 && (
+        <span
+          className="reactions"
+          role="img"
+          aria-label={`The agent reacted with ${reactions.join(" ")}`}
+        >
+          {reactions.map((one) => (
+            <span key={one} data-arrived={atFirst.includes(one) ? undefined : ""}>
+              {one}
+            </span>
+          ))}
+        </span>
       )}
     </div>
   );
