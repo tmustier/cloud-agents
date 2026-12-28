@@ -1,18 +1,29 @@
 #!/bin/sh
-# pack-kb <clone> <file.tar.zst>: the searchable part of a knowledge base repository's origin/main, for sandboxes.
-# The clone is laid out the way the store's own `kb` command expects. Reads the Git objects only.
+# pack-kb <clone> <file>: the searchable part of a knowledge base repository's origin/main, with its search index, as a
+# squashfs image that sandboxes mount at /opt/kb/store. The clone is laid out the way the store's own `kb` command
+# expects. Reads the Git objects only. The index is built at /opt/kb/store too, as kb keys it by the store's path.
 set -eu
-store="$1"
+clone="$1"
 file="$2"
+store=/opt/kb/store
 originals="$(mktemp)"
-trap 'rm -f "$originals"' EXIT
-short_rev="$(git -C "$store" rev-parse --short origin/main)"
+trap 'rm -rf "$originals" "$file.tar" "$store"' EXIT
+short_rev="$(git -C "$clone" rev-parse --short origin/main)"
 
 # Raw originals that items read from (`original_path`), wherever they live; kb opens them when it indexes.
-git -C "$store" grep -h -o '"original_path": *"[^"]*"' origin/main -- works x \
+git -C "$clone" grep -h -o '"original_path": *"[^"]*"' origin/main -- works x \
   | sed -E 's/.*"original_path": *"([^"]*)"/\1/' | grep -v '^works/\|^x/' | sort -u > "$originals"
-kb_name="$(basename "$(git -C "$store" remote get-url origin)" .git)"
-git -C "$store" archive --format=tar \
+kb_name="$(basename "$(git -C "$clone" remote get-url origin)" .git)"
+git -C "$clone" archive --format=tar \
   --add-virtual-file="REVISION:$kb_name $short_rev, published $(date -u +%Y-%m-%dT%H:%M:%SZ)
 " -o "$file.tar" origin/main x works scripts collections ':(glob)raw/x-inbox/*/folder-membership.json' $(cat "$originals")
-zstd -q -f --rm -T0 -12 "$file.tar" -o "$file"
+rm -rf "$store"
+mkdir -p "$store"
+tar -x -f "$file.tar" -C "$store"
+rm "$file.tar"
+
+HIA_INDEX_CACHE="$store/.kb-index" python3 -I "$store/scripts/kb/kb" find warm up >/dev/null
+ls "$store"/.kb-index/index-*.sqlite >/dev/null
+rm -f "$store"/.kb-index/*.lock "$store"/.kb-index/*.root
+# agent-default (not a user rule): 2026-12-28 — zstd level 6 in 1 MiB blocks packs it in under a minute, 5% larger than level 19.
+mksquashfs "$store" "$file" -comp zstd -Xcompression-level 6 -b 1M -noappend -no-progress -quiet -all-root -no-xattrs

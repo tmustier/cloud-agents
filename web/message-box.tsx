@@ -20,6 +20,7 @@ import {
   uploading,
 } from "./draft.ts";
 import type { Message, MessageChip, Written } from "./draft.ts";
+import { ticks } from "./haptics.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { KeysView } from "./keys.tsx";
@@ -343,6 +344,7 @@ export function MessageBox({
           {isStopShown ? (
             <Composer.Stop
               key="stop"
+              ref={ticks}
               className="stop"
               data-swap={hasSwappedAction ? "" : undefined}
               disabled={pending}
@@ -356,6 +358,7 @@ export function MessageBox({
           ) : (
             <Composer.Submit
               key="send"
+              ref={ticks}
               className="send"
               data-swap={hasSwappedAction ? "" : undefined}
               data-holding={holding ? "" : undefined}
