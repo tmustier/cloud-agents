@@ -536,7 +536,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await worker.api("POST", `/agents/${stopped}/abort`);
         await slackBot("offline-bot");
         await worker.stop();
-        worker = await startOffline({ port: await freePort(), state });
+        worker = await startOffline({ port: await freePort(), state, build });
         // agent-default (not a user rule): 2026-12-28 — allow the one-minute retry to fire on the restarted Worker.
         await vi.waitFor(async () => expect(await attempts(key)).toMatchObject([{ ok: true }]), {
           timeout: 90_000,
@@ -3397,7 +3397,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     const port = Number(new URL(worker.url).port);
     await worker.stop();
-    worker = await startOffline({ port, state });
+    worker = await startOffline({ port, state, build });
     const { page, during, shows, until } = await openPage(`/a/${id}`, { width: 390, height: 844 });
     await during(async () => {
       await shows("You said: And tomorrow?");
