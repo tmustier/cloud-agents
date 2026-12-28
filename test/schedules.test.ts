@@ -37,9 +37,9 @@ function setUp(end: () => ScriptEnd = () => ({ exitCode: 0, output: "", errors: 
   const options = {
     sql: nodeSql(),
     machine: {
-      start: vi.fn(async () => {}),
-      look: vi.fn(async (): Promise<ScriptEnd | "running" | "gone"> => end()),
-      kill: vi.fn(async () => {}),
+      start: vi.fn(async (_attempt: string) => {}),
+      look: vi.fn(async (_attempt: string): Promise<ScriptEnd | "running" | "gone"> => end()),
+      kill: vi.fn(async (_attempt: string) => {}),
       rest: vi.fn(async () => {}),
     },
     wake: vi.fn(async (id: string, _text: string) => void told.push(id)),
@@ -155,17 +155,19 @@ describe("a schedule", () => {
     const { schedules, hourly, options } = setUp();
     const { id } = await hourly("true");
     vi.setSystemTime(NOON + HOUR);
-    let running = false;
-    options.machine.start.mockImplementation(async () => {
+    let running: string | undefined;
+    options.machine.start.mockImplementation(async (attempt) => {
       await schedules.remove(id);
-      running = true;
+      running = attempt;
     });
-    options.machine.kill.mockImplementation(async () => {
-      running = false;
+    options.machine.kill.mockImplementation(async (attempt) => {
+      if (running === attempt) {
+        running = undefined;
+      }
     });
     await schedules.onJob(due(id));
     expect(options.machine.start).toHaveBeenCalledOnce();
-    expect(running).toBe(false);
+    expect(running).toBeUndefined();
   });
 
   it("keeps an interrupted receipt from putting an ended schedule back on the list", async () => {
@@ -196,6 +198,46 @@ describe("a schedule", () => {
     expect(told).toHaveLength(1);
     expect(one()?.runs).toEqual({ all: 1, woke: 1 });
     expect(options.changed).toHaveBeenLastCalledWith([one()]);
+  });
+
+  it("does not take a previous script's output for a start interrupted before launch", async () => {
+    const { schedules, hourly, work, one, options } = setUp();
+    const { id } = await hourly("date");
+    const { start, look, kill } = options.machine;
+    const outputs = new Map<string, ScriptEnd>();
+    start.mockImplementationOnce(async (attempt) => {
+      outputs.set(attempt, { exitCode: 0, output: "previous hour", errors: "" });
+    });
+    look.mockImplementation(async (attempt) => outputs.get(attempt) ?? "gone");
+    vi.setSystemTime(NOON + HOUR);
+    await work(id);
+    vi.setSystemTime(NOON + 2 * HOUR);
+    await schedules.onJob(due(id));
+    const again = new Schedules(options);
+    await again.onJob(due(id));
+    expect(options.wake).toHaveBeenCalledOnce();
+    expect(one()?.runs).toEqual({ all: 1, woke: 1 });
+    vi.advanceTimersByTime(60_000);
+    await again.onJob(due(id));
+    expect(new Set(start.mock.calls.map(([attempt]) => attempt)).size).toBe(3);
+    await again.remove(id);
+    expect(kill).toHaveBeenCalledWith(start.mock.calls.at(-1)?.[0]);
+  });
+
+  it("can still find and cancel a running script from before per-attempt ids", async () => {
+    const { hourly, options } = setUp();
+    const { id } = await hourly("date");
+    vi.setSystemTime(NOON + HOUR);
+    options.sql.exec(
+      "UPDATE schedules SET schedule = json_set(schedule, '$.startedAt', ?)",
+      Date.now(),
+    );
+    options.machine.look.mockResolvedValue("running");
+    const again = new Schedules(options);
+    await again.onJob(due(id));
+    await again.remove(id);
+    expect(options.machine.look).toHaveBeenCalledWith(id);
+    expect(options.machine.kill).toHaveBeenCalledWith(id);
   });
 
   it("keeps a script's news across an interrupted wake, even if the sandbox goes away", async () => {

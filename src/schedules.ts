@@ -11,6 +11,7 @@ type Kept = Schedule & {
   delivery?: { end?: ScriptEnd };
   /** Set while its script runs. */
   startedAt?: number;
+  scriptId?: string;
   /** Whether the agent knows that its script fails. */
   isFailing?: boolean;
   /** Runs in a row that ended with their machine. */
@@ -112,7 +113,7 @@ export class Schedules extends LifecycleCapability {
     const running = ended.filter(({ startedAt }) => startedAt !== undefined);
     await Promise.all([
       ...ended.map(({ id: gone }) => this.lifecycleServices?.jobs.cancel(gone)),
-      ...running.map(({ id: gone }) => this.#machine.kill(gone)),
+      ...running.map((schedule) => this.#machine.kill(schedule.scriptId ?? schedule.id)),
       this.#publish(),
     ]);
     if (running.length > 0) {
@@ -188,15 +189,19 @@ export class Schedules extends LifecycleCapability {
     if (script === undefined) {
       return this.#finish(schedule);
     }
-    const started = { ...schedule, startedAt: Date.now() };
+    const started = {
+      ...schedule,
+      startedAt: Date.now(),
+      scriptId: `${id}.${crypto.randomUUID()}`,
+    };
     this.#write(started);
     try {
-      await this.#machine.start(id, script, maxMinutes * 60);
+      await this.#machine.start(started.scriptId, script, maxMinutes * 60);
     } catch (error) {
       return this.#lose(started, formatError(error));
     }
     if (this.#get(id) === undefined) {
-      await this.#machine.kill(id);
+      await this.#machine.kill(started.scriptId);
       await this.#rest();
       return undefined;
     }
@@ -204,7 +209,7 @@ export class Schedules extends LifecycleCapability {
   }
 
   async #look(schedule: Kept): Promise<LifecycleJobOutcome> {
-    const seen = await this.#machine.look(schedule.id);
+    const seen = await this.#machine.look(schedule.scriptId ?? schedule.id);
     if (seen === "gone") {
       return this.#lose(schedule, "the sandbox stopped while it ran");
     }
@@ -249,10 +254,9 @@ export class Schedules extends LifecycleCapability {
     if (schedule === undefined) {
       return undefined;
     }
-    const { startedAt: _, ...idle } = schedule;
     const lost = (schedule.lost ?? 0) + 1;
     if (lost < LOST_TRIES) {
-      this.#write({ ...idle, lost });
+      this.#write({ ...schedule, startedAt: undefined, scriptId: undefined, lost });
       return { rescheduleAt: Date.now() + LOST_RETRY_MS };
     }
     return this.#finish(schedule, { exitCode: 1, output: "", errors: `It could not run: ${why}` });
@@ -272,6 +276,7 @@ export class Schedules extends LifecycleCapability {
       this.#write({
         ...schedule,
         startedAt: undefined,
+        scriptId: undefined,
         delivery: undefined,
         lost: undefined,
         requested: undefined,
@@ -320,6 +325,7 @@ export class Schedules extends LifecycleCapability {
     return current?.nextAt === snapshot.nextAt &&
       current.requested === snapshot.requested &&
       current.startedAt === snapshot.startedAt &&
+      current.scriptId === snapshot.scriptId &&
       current.lost === snapshot.lost
       ? current
       : undefined;
