@@ -27,7 +27,7 @@
 | L25 | gone | A single working mark is used; the previous schedule/watch columns are no longer part of ordinary rows (Row, MarkSign). |
 | L26 | fixed | Busy and archived chats no longer offer Unread; the tray excludes archived and running rows or rows without a known answer. |
 | L27 | fixed | The Read threshold is emphasised while dragging. A short flick can expose controls but does not commit a read (web/page.css, useRowSwipes). |
-| L28 | left | Failed refresh has a notice but cached rows remain and a scrolled list can hide it. A persistent stale indicator is a separate visual choice (web/hooks.ts). |
+| L28 | fixed | `3551dbc`: keep the existing failure and last-read time in view as the list scrolls. `web/agent-list.tsx` reserves the notice’s height for keyboard scrolling. Before the fix the phone test lost the notice above the visible rows. `test/offline.e2e.test.ts` disconnects a scrolled list, releases an older read, scrolls to the bottom and reconnects. Checked at 390 and 1440 px in Chrome. |
 | L29 | fixed | Batch completion waits for all outcomes and refreshes on partial failure (integration: web/away.ts). |
 | L30 | left | A start with no matching list record remains plain text in AgentLines; there is no known agent ID to link yet. |
 | L31 | fixed | New: filtering away Pinned after closing Needs you hid the rows and the only way to expand them. Group now stays open without a visible heading. Reproduced the sequence in preview. |
