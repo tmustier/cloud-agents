@@ -175,8 +175,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
   const smoke = { tags: "smoke" };
 
   /**
-   * Cloudflare answers "internal error; reference = …" now and then, mostly just after a deploy. What is safe to ask again
-   * is then asked again: reads, and starts, as `requestId` makes a repeated one give the same agent.
+   * Cloudflare can reset an object mid-request as a deploy rolls out. Reads and starts are safe to ask again:
+   * `requestId` makes a repeated start give the same agent.
    */
   async function api(
     method: string,
@@ -191,7 +191,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
       if (
         answer.status < 500 ||
         !(isStart || method === "GET") ||
-        !String(error).startsWith("internal error; reference =")
+        !(
+          String(error).startsWith("internal error; reference =") ||
+          error === "Durable Object reset because its code was updated."
+        )
       ) {
         break;
       }
@@ -348,6 +351,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
   }
 
   let interrupted: Awaited<ReturnType<typeof interruptWork>> | undefined;
+  // agent-default (not a user rule): 2026-12-26
+  const resumeWait = { timeout: 720_000, interval: POLL_MS };
 
   async function runningToken(id: string) {
     const shell = terminal(id, expect);
@@ -407,7 +412,13 @@ describe.concurrent("ephemeral deployment e2e", () => {
       E2E_TIME_ZONE:
         process.env["CLOUD_AGENTS_TIME_ZONE"] === "Europe/Paris" ? "UTC" : "Europe/Paris",
     });
-    return { command, commandToken, script, scriptToken };
+    // `cf deploy` returns before the new code reaches every Durable Object. An immediate rollout can reset agents
+    // started in that gap, including those of unrelated tests.
+    const output = await vi.waitUntil(async () => {
+      const result = await resultsOf(command);
+      return result.includes(`lasted:${commandToken}`) ? result : undefined;
+    }, resumeWait);
+    return { command, commandToken, output, script, scriptToken };
   }
 
   // oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring its fixtures argument to access the suite.
@@ -494,13 +505,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     if (interrupted === undefined) {
       throw new Error("The work did not start before the redeploy");
     }
-    const { command, commandToken, script, scriptToken } = interrupted;
-    // agent-default (not a user rule): 2026-12-26
-    const wait = { timeout: 720_000, interval: POLL_MS };
-    const output = await vi.waitUntil(async () => {
-      const result = await resultsOf(command);
-      return result.includes(`lasted:${commandToken}`) ? result : undefined;
-    }, wait);
+    const { command, commandToken, output, script, scriptToken } = interrupted;
     const followers = [...output.matchAll(/follower:(\d+)/g)].map((match) => match[1]);
     expect(output).toContain(`started:${commandToken}`);
     expect(followers).toHaveLength(2);
@@ -521,7 +526,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
             entry["role"] !== "user" &&
             String(entry["text"]).includes(`which printed:\n\nscript-lasted:${scriptToken}`),
         ),
-      wait,
+      resumeWait,
     );
     const entries = (await Promise.all([transcript(command), transcript(script)])).flat();
     expect(entries.filter((entry) => entry["role"] === "tool error")).toEqual([]);
