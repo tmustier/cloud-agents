@@ -211,6 +211,9 @@ function toQueued(item: Exclude<InboxState["items"][number], { mode: "write" }>)
     if (typeof entry.data["messageId"] === "string") {
       queued.messageId = entry.data["messageId"];
     }
+    if (typeof entry.data["source"] === "string") {
+      queued.source = entry.data["source"];
+    }
     if (typeof entry.data["author"] === "string") {
       queued.author = entry.data["author"];
     }

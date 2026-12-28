@@ -41,10 +41,12 @@ import type { BranchHead } from "./landing";
 import { Landings } from "./landings";
 import { quietFamilies } from "./quiet";
 import type { Ask } from "./asks";
+import { addedSince, archiveEnds } from "./archive";
 import {
   writeAsked,
   writeLater,
   writeReport,
+  writeRestored,
   writeSeen,
   writeSeenBelow,
   writeStep,
@@ -2241,18 +2243,27 @@ export class Control extends DurableObject<Env> {
     return tree;
   }
 
-  /** Archives `rootId` and every agent below it, or none of them while one is busy. */
-  /** `rootId` and the agents below it that are at work. */
-  busyIn(owner: string, rootId: string): Array<AgentRecord> {
-    const tree = new Set(this.agentTree(owner, rootId));
-    return this.listAgents(owner, true).filter(
-      (agent) => tree.has(agent.id) && isAgentBusy(agent.status),
-    );
+  /** What an archive of this family would stop, from the last reports. */
+  archivePlan(owner: string, rootId: string) {
+    const all = this.listAgents(owner, true);
+    const byId = new Map(all.map((agent) => [agent.id, agent]));
+    const family = collectDescendants(all, rootId).flatMap((id) => byId.get(id) ?? []);
+    const members = family.map(({ id, name, status, pendingApprovals }) => ({
+      id,
+      name,
+      busy: isAgentBusy(status) || pendingApprovals > 0,
+    }));
+    return { members, ends: archiveEnds(family) };
   }
 
-  archiveAgentTree(owner: string, rootId: string): ArchiveResult {
-    const tree = new Set(this.agentTree(owner, rootId));
-    const busy = this.busyIn(owner, rootId);
+  /** Archives `rootId` and every agent below it, or none of them while one is busy. */
+  archiveAgentTree(owner: string, rootId: string, expected?: ReadonlyArray<string>): ArchiveResult {
+    const { members, ends } = this.archivePlan(owner, rootId);
+    if (expected !== undefined && addedSince(expected, ends)) {
+      return { archived: [], busy: [], changed: true };
+    }
+    const tree = members.map(({ id }) => id);
+    const busy = members.filter((member) => member.busy);
     if (busy.length > 0) {
       return { archived: [], busy: busy.map((agent) => agent.name) };
     }
@@ -2269,8 +2280,12 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Archives an agent and every agent below it, and ends what would wake them. */
-  async archive(owner: string, rootId: string): Promise<ArchiveResult> {
-    const result = this.archiveAgentTree(owner, rootId);
+  async archive(
+    owner: string,
+    rootId: string,
+    expected?: ReadonlyArray<string>,
+  ): Promise<ArchiveResult> {
+    const result = this.archiveAgentTree(owner, rootId, expected);
     for (const id of result.archived) {
       await this.unwatch(id);
       if (this.agent(owner, id)?.schedules !== undefined) {
@@ -2307,12 +2322,9 @@ export class Control extends DurableObject<Env> {
   }
 
   restoreAgents(owner: string, ids: ReadonlyArray<string>): void {
+    const now = Date.now();
     for (const id of ids) {
-      this.ctx.storage.sql.exec(
-        "UPDATE agents SET archived_at = NULL, later = NULL WHERE owner = ? AND id = ?",
-        owner,
-        id,
-      );
+      writeRestored(this.ctx.storage.sql, owner, id, now);
     }
   }
 
@@ -2934,7 +2946,7 @@ export class Control extends DurableObject<Env> {
   }
 }
 
-export type ArchiveResult = { archived: Array<string>; busy: Array<string> };
+export type ArchiveResult = { archived: Array<string>; busy: Array<string>; changed?: true };
 type Waiting = { waiting: Array<string> };
 
 type AgentSqlRow = {

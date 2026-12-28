@@ -290,6 +290,9 @@ describe("what waits for the owner", () => {
       needsYou: "question",
     });
     expect(attentionOf({ ...asks, status: "stopped" })).toEqual({});
+    expect(attentionOf({ ...asks, status: "stopped", asks: true })).toEqual({
+      needsYou: "question",
+    });
   });
 
   it("puts away the question and the failure of an archived agent", () => {

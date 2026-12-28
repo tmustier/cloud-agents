@@ -150,3 +150,15 @@ export function writeSeenBelow(sql: Sql, owner: string, id: string): void {
     owner,
   );
 }
+
+/** Restoring resets the seven-day quiet clock without claiming the owner has read a particular message. */
+export function writeRestored(sql: Sql, owner: string, id: string, now: number): void {
+  sql.exec(
+    `UPDATE agents SET archived_at = NULL, later = NULL,
+       seen_at = CASE WHEN archived_at IS NOT NULL THEN ? ELSE seen_at END
+     WHERE owner = ? AND id = ?`,
+    now,
+    owner,
+    id,
+  );
+}

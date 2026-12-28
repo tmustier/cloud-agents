@@ -35,6 +35,7 @@ it("keeps what is unread, pinned, at work, waiting for something or not as far a
         agent("pinned", 8, { pinned: true }),
         agent("running", 8, { status: "running" }),
         agent("approval", 8, { pendingApprovals: 1 }),
+        agent("open question", 8, { needsYou: "question" }),
         agent("watching", 8, { watches: ["https://github.com/ada/app/pull/7"] }),
         agent("scheduled", 8, {
           schedules: [{ id: "s", message: "m", nextAt: NOW, time: { once: NOW } }],

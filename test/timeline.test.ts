@@ -279,3 +279,16 @@ it("tells which model and thinking level come next", () => {
   const event = new TimelineFeed().snapshot(view([], { "pi.agent": agent }));
   expect(event.live).toMatchObject({ model: "anthropic/claude", thinking: "high" });
 });
+
+it("keeps a queued schedule wake distinct from something its owner wrote", () => {
+  const wake = {
+    id: 9,
+    mode: "followUp",
+    content: "Check tomorrow",
+    entry: { kind: "cloud.message", data: { source: "schedule", author: "Schedule" } },
+  };
+  const { live } = new TimelineFeed().snapshot(view([], { "pi.inbox": { items: [wake] } }));
+  expect(live.queued).toMatchObject([
+    { source: "schedule", author: "Schedule", text: "Check tomorrow" },
+  ]);
+});

@@ -16,13 +16,20 @@ import {
 } from "react";
 import type { AgentAsk, AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
-import { ancestorsOf, canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
+import { ancestorsOf, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { errorText, rowsOf, withoutEnvelope, withTurns } from "../clients/pi-roam/chat-model.ts";
+import {
+  errorText,
+  newsOf,
+  rowsOf,
+  withoutEnvelope,
+  withTurns,
+} from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
-import { useArchive } from "./away.ts";
+import { useEndings } from "./endings.ts";
+import { archivePlan, lossOf, stopLabel } from "./archive.ts";
 import type { ReplyHandle } from "./hooks.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
@@ -35,6 +42,7 @@ import type { Answered } from "./answered.ts";
 import {
   Below,
   ChatRow,
+  Event as Wake,
   Files,
   NodesContext,
   nodesOf,
@@ -48,9 +56,10 @@ import { liveCall } from "./live-call.ts";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import type { LineComment } from "./line-comment.ts";
-import { prefersReducedMotion, usePresence, useRetained } from "./held.tsx";
+import { prefersReducedMotion, useHeld, usePresence, useRetained } from "./held.tsx";
 import {
   back,
+  backTo,
   go,
   newIn,
   toList,
@@ -85,10 +94,10 @@ import { TopicList, Topics } from "./topics.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { isPutOffIn } from "../clients/pi-roam/later.ts";
-import { askArchive, askLater } from "./later-dialog.tsx";
+import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
-import { PanelContext } from "./panel.tsx";
+import { PanelContext, PanelHead } from "./panel.tsx";
 import type { PanelTab } from "./panel.tsx";
 import { pathAfter } from "./palette.tsx";
 import { PlanCard } from "./plan.tsx";
@@ -152,7 +161,8 @@ export function Chat({
 }) {
   const agent = agents.find((one) => one.id === id);
   const { live, known, problem, earlier, fresh, isFromBefore } = useTimeline(id);
-  const action = useAction();
+  const { report } = useHeld();
+  const action = useAction(report);
   const narrow = useNarrow();
   const waitingForApproval = agent?.status === "waiting_approval";
   const busy =
@@ -468,7 +478,7 @@ export function Chat({
   const model = live?.model ?? agent?.model ?? usual?.model ?? "";
   const thinking = live?.thinking ?? usual?.thinking ?? "";
   const choice: Choice = picked ?? { model, thinking, speed: live?.speed ?? "standard" };
-  const changing = useAction();
+  const changing = useAction(report);
   const saves = useRef(Promise.resolve());
   const configure = (next: Choice) => {
     setPicked(next);
@@ -523,8 +533,11 @@ export function Chat({
   const [answers] = useState(() => new LiveAnswers());
   const files = useCallback(() => api.files(id), [id]);
   const archived = agent?.archivedAt !== undefined;
-  const mayArchive = !archived && !busy && canArchive(agents, id);
-  const putAway = useArchive(refresh);
+  const plan = useMemo(
+    () => (agent === undefined ? undefined : archivePlan(agents, agent, busy)),
+    [agent, agents, busy],
+  );
+  const putAway = useAskArchive(refresh);
   const leaveTo = (next: string) => {
     if (narrow) {
       toList();
@@ -534,12 +547,8 @@ export function Chat({
   };
   const archive = async () => {
     const next = pathAfter();
-    const row = { id, name: agent?.name ?? "this agent" };
-    if (mayArchive) {
-      putAway([row]);
-      leaveTo(next);
-    } else {
-      askArchive(row, () => leaveTo(next));
+    if (plan !== undefined) {
+      putAway([plan], () => leaveTo(next));
     }
   };
   const archiveLabel = archived ? "Restore" : "Archive";
@@ -578,9 +587,13 @@ export function Chat({
       label: agent?.project === undefined ? "Put in a project" : "Move to another project",
       run: async () => setMoving(true),
     },
-    agent?.pinned === true
-      ? { name: "unpin", label: "Unpin", run: () => api.pin(id, false) }
-      : { name: "pin", label: "Pin", run: () => api.pin(id, true) },
+    ...(archived
+      ? []
+      : [
+          agent?.pinned === true
+            ? { name: "unpin", label: "Unpin", run: () => api.pin(id, false) }
+            : { name: "pin", label: "Pin", run: () => api.pin(id, true) },
+        ]),
     ...(archived || busy || agent?.saidThrough === undefined
       ? []
       : [
@@ -598,23 +611,35 @@ export function Chat({
           },
         ]),
     usageItem,
-    ...(busy
+    ...(busy || archived
+      ? []
+      : [{ name: "compact", label: "Compact the conversation", run: compact }]),
+    ...(plan?.busy && !archived
       ? [
           {
             name: "stop",
-            label: "Stop this agent and those it started",
+            label: stopLabel(plan.below),
             run: async () => {
               await afterSends(id);
-              await api.stopTree(id);
+              const { stopped, ends, warnings } = await api.stopTree(id);
+              const count = stopped?.length ?? plan.below + 1;
+              const loss = lossOf(ends ?? plan.ends);
+              const text = `${count === 1 ? "Stopped" : `Stopped ${count} agents`}${loss ? ` · Ended ${loss}` : ""}`;
+              report(
+                warnings?.length
+                  ? { text: `${text}. ${warnings.join(" · ")}`, signedOut: false }
+                  : text,
+              );
             },
           },
         ]
-      : [{ name: "compact", label: "Compact the conversation", run: compact }]),
+      : []),
     ...(isHideable ? [laterItem] : []),
     ...(archived ? [{ name: "restore", label: "Restore", run: () => api.restore(id) }] : []),
     ...(archived ? [] : [{ name: "archive", label: "Archive", run: archive }]),
   ];
   const items = isMine ? ownItems : [usageItem];
+  const sheetItems = useMenuItems(showMore, items);
   const commands = items.map((item) => ({ ...item, run: () => act(item.run) }));
   const asked = {
     ...approvals,
@@ -721,11 +746,13 @@ export function Chat({
     agent === undefined
       ? undefined
       : moveOf(busy && agent.status !== "running" ? { ...agent, status: "running" } : agent);
+  const { keeps, endSchedule, endWatch } = useEndings(id, refresh);
+  const watches = (agent?.watches ?? []).filter(keeps);
+  const once = (agent?.schedules ?? []).filter((row) => "once" in row.time && keeps(row.id));
   const awaited =
     busy || agent === undefined || agent.needsYou !== undefined
       ? { watches: [], schedules: [] }
-      : awaitedBy(agent);
-  const once = (agent?.schedules ?? []).filter(({ time }) => "once" in time);
+      : awaitedBy({ watches, schedules: once });
   const tabs: Array<PanelTab> = [
     {
       key: "changes",
@@ -790,7 +817,7 @@ export function Chat({
     () =>
       seesChanges
         ? { kind: "changes" }
-        : showDesktop
+        : showDesktop && hasAgent
           ? { kind: "desktop" }
           : portal !== undefined && hasAgent
             ? { kind: "portal", port: portal, title: portalTitle }
@@ -848,9 +875,9 @@ export function Chat({
               <button
                 type="button"
                 className="icon"
-                aria-label="Desktop"
-                title="Desktop"
-                onClick={() => go(`/a/${id}/desktop`)}
+                aria-label={showDesktop ? "Close desktop" : "Desktop"}
+                title={showDesktop ? "Close desktop" : "Desktop"}
+                onClick={() => (showDesktop ? backTo(`/a/${id}`) : go(`/a/${id}/desktop`))}
               >
                 <DesktopIcon />
               </button>
@@ -861,6 +888,7 @@ export function Chat({
                 className="icon"
                 aria-label={archiveLabel}
                 title={archiveLabel}
+                disabled={action.pending}
                 onClick={() => (archived ? act(() => api.restore(id)) : void archive())}
               >
                 {archived ? <UnarchiveIcon /> : <ArchiveIcon />}
@@ -882,8 +910,10 @@ export function Chat({
               </button>
             ) : (
               <Menu
+                pending={action.pending}
                 items={[
                   {
+                    name: "changes",
                     label: seesChanges ? "Hide changed files" : "Show changed files",
                     run: async () => showWork(!seesChanges),
                   },
@@ -947,28 +977,51 @@ export function Chat({
                 onAnswered={refresh}
               />
             )}
-            {live?.queued.map((message) => (
-              <Said
-                key={`queued-${message.id}`}
-                text={withoutEnvelope(message.text)}
-                note={[
-                  message.author !== undefined && message.author !== me
-                    ? (names.get(message.author) ?? message.author)
-                    : undefined,
-                  waitingForApproval
-                    ? isMine
-                      ? "Queued until you approve or decline"
-                      : "Queued until the owner decides"
-                    : message.steer
-                      ? "Sending to the running agent"
-                      : "Queued",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              >
-                {message.files && <Files agent={id} files={message.files} />}
-              </Said>
-            ))}
+            {live?.queued.map((message) => {
+              const { source, author } = message;
+              const key = `queued-${message.id}`;
+              const text = withoutEnvelope(message.text);
+              const wake = source === "webhook" || source === "schedule" || source === "watchdog";
+              const note = !busy
+                ? "Waiting for the next message"
+                : waitingForApproval
+                  ? isMine
+                    ? "Queued until you approve or decline"
+                    : "Queued until the owner decides"
+                  : message.steer
+                    ? "Sending to the running agent"
+                    : wake
+                      ? "Queued for this run"
+                      : "Queued";
+              if (wake) {
+                return (
+                  <Wake
+                    key={key}
+                    row={{
+                      kind: "event",
+                      key,
+                      from: author ?? source,
+                      ...newsOf(text, source),
+                      at: undefined,
+                    }}
+                    note={note}
+                  />
+                );
+              }
+              return (
+                <Said
+                  key={key}
+                  text={text}
+                  note={
+                    author !== undefined && author !== me
+                      ? `${names.get(author) ?? author} · ${note}`
+                      : note
+                  }
+                >
+                  {message.files && <Files agent={id} files={message.files} />}
+                </Said>
+              );
+            })}
             {onTheirWay.map((one) => (
               <Said key={`sending-${one.key}`} text={one.text} note="Sending…" isLeaving />
             ))}
@@ -1016,37 +1069,35 @@ export function Chat({
               <Awaited
                 {...awaited}
                 disabled={action.pending}
-                onStop={(url) => act(() => api.unwatch(id, url))}
-                onEnd={(schedule) => act(() => api.schedule(id, "stop", schedule))}
+                onStop={endWatch}
+                onEnd={endSchedule}
               />
             )}
             <Notice
               problem={
-                action.problem ??
-                changing.problem ??
-                (missing !== undefined && missing === target
+                missing !== undefined && missing === target
                   ? { text: "That message isn’t available.", signedOut: false }
-                  : undefined)
+                  : undefined
               }
             />
             {isMine && (
               <Standing
                 agent={id}
-                schedules={(agent?.schedules ?? []).filter((row) => !once.includes(row))}
+                schedules={(agent?.schedules ?? []).filter((row) => !("once" in row.time))}
                 refresh={refresh}
               />
             )}
             <Below started={nodes.get(id)?.children ?? []} />
             {isMine && (
               <WatchChips
-                watches={(agent?.watches ?? []).filter((url) => !awaited.watches.includes(url))}
+                watches={watches.filter((url) => !awaited.watches.includes(url))}
                 schedules={once.filter((row) => !awaited.schedules.includes(row))}
                 portals={agent?.portals ?? []}
                 disabled={action.pending}
-                onStop={(url) => act(() => api.unwatch(id, url))}
+                onStop={endWatch}
                 onOpen={(port) => go(`/a/${id}/portal/${port}`)}
                 onClose={(port) => act(() => api.closePortal(id, port))}
-                onEnd={(schedule) => act(() => api.schedule(id, "stop", schedule))}
+                onEnd={endSchedule}
               />
             )}
             <div ref={end} className="end" />
@@ -1081,17 +1132,21 @@ export function Chat({
               <ArrowDownwardIcon />
             </button>
           )}
-          {isMine && (
+          {isMine && !archived && (
             <NextSteps
               replies={repliesAt(read, agent, known?.entries)}
               about={newest}
               busy={busy || live === undefined || onTheirWay.length > 0}
               onArchive={
-                isLanded && !archived && canArchive(agents, id)
-                  ? async () => {
-                      putAway([{ id, name: agent?.name ?? "this agent" }]);
-                      go(news[0] === undefined ? "/" : `/a/${news[0].id}`, true);
-                    }
+                isLanded &&
+                read !== undefined &&
+                plan !== undefined &&
+                !plan.busy &&
+                plan.ends.length === 0 &&
+                !family.some(
+                  (one) => one.needsYou !== undefined || one.asks?.length || one.replies?.length,
+                )
+                  ? archive
                   : undefined
               }
               onEdit={(text) => {
@@ -1129,15 +1184,17 @@ export function Chat({
                 },
               }}
               placeholder={
-                waitingForApproval
-                  ? isMine
-                    ? "After you decide…"
-                    : "After approval…"
-                  : isMine
-                    ? "Message this agent"
-                    : narrow
-                      ? `Message ${ownerName}’s agent`
-                      : `Message ${ownerName}’s agent · Uses their sign-ins and budget`
+                archived && isMine
+                  ? "Message to restore this agent…"
+                  : waitingForApproval
+                    ? isMine
+                      ? "After you decide…"
+                      : "After approval…"
+                    : isMine
+                      ? "Message this agent"
+                      : narrow
+                        ? `Message ${ownerName}’s agent`
+                        : `Message ${ownerName}’s agent · Uses their sign-ins and budget`
               }
               uploadTo={isMine ? undefined : id}
               files={files}
@@ -1188,7 +1245,11 @@ export function Chat({
                     )}
                     <div className="doors">
                       {isMine && isHideable && (
-                        <Drawer.Close className="door" onClick={() => act(laterItem.run)}>
+                        <Drawer.Close
+                          className="door"
+                          disabled={action.pending}
+                          onClick={() => act(laterItem.run)}
+                        >
                           <SnoozeIcon />
                           {isHidden ? "Show again" : "Later"}
                         </Drawer.Close>
@@ -1212,7 +1273,7 @@ export function Chat({
                     )}
                     <TopicList topics={agent?.topics} onGoOn={goOn} />
                     <div className="acts-list">
-                      {items.map(
+                      {sheetItems.map(
                         (item) =>
                           !IN_DOORS.has(item.name) &&
                           (item.name !== "usage" || models === undefined || live === undefined) && (
@@ -1220,6 +1281,7 @@ export function Chat({
                               key={item.name}
                               className="act"
                               data-kind={item.name}
+                              disabled={action.pending || item.disabled}
                               onClick={() => act(item.run)}
                             >
                               {item.label}
@@ -1279,23 +1341,36 @@ export function Chat({
                   : (path, line) => {
                       comment(path, line);
                       if (!isRoomy) {
-                        back(`/a/${id}`);
+                        backTo(`/a/${id}`);
                       }
                     }
               }
             />
           )}
-          {renderedPanel?.kind === "desktop" && (
-            <Suspense fallback={<p className="quiet pad">Loading desktop…</p>}>
-              <Desktop key={id} id={id} />
-            </Suspense>
-          )}
+          {renderedPanel?.kind === "desktop" &&
+            (hasDesktop ? (
+              <Suspense fallback={<p className="quiet pad">Loading desktop…</p>}>
+                <Desktop key={id} id={id} />
+              </Suspense>
+            ) : (
+              <section className="portal" aria-label="Desktop">
+                <PanelHead agent={id} title="Desktop" />
+                <p className="quiet pad">
+                  {!isMine
+                    ? "Only the owner can open this desktop."
+                    : archived
+                      ? "Restore this agent to use its desktop."
+                      : "An agent on a runner has no cloud desktop."}
+                </p>
+              </section>
+            ))}
           {renderedPanel?.kind === "portal" && (
             <Portal
               key={`${id}-${renderedPanel.port}`}
               id={id}
               port={renderedPanel.port}
-              title={renderedPanel.title}
+              title={isMine ? renderedPanel.title : undefined}
+              shared={!isMine}
             />
           )}
         </div>
@@ -1357,13 +1432,33 @@ function Rename({
   );
 }
 
+type MenuItem = { name: string; label: string; run: () => Promise<void> };
+
+function useMenuItems(open: boolean, items: ReadonlyArray<MenuItem>) {
+  const [before, setBefore] = useState<ReadonlyArray<MenuItem>>();
+  if (open && before === undefined) {
+    setBefore(items);
+  }
+  if (!open && before !== undefined) {
+    setBefore(undefined);
+  }
+  return (open ? (before ?? items) : items).map((one) => {
+    const now = items.find((item) => item.name === one.name && item.label === one.label);
+    return { ...one, run: now?.run ?? one.run, disabled: now === undefined };
+  });
+}
+
 function Menu({
   items,
   act,
+  pending,
 }: {
-  items: Array<{ label: string; run: () => Promise<void> }>;
+  items: Array<MenuItem>;
   act: (work: () => Promise<void>) => void;
+  pending: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const shown = useMenuItems(open, items);
   if (items.length === 0) {
     return null;
   }
@@ -1372,11 +1467,18 @@ function Menu({
       <button type="button" className="icon" aria-label="More" popoverTarget="more">
         <MoreIcon />
       </button>
-      <div id="more" popover="auto" className="menu">
-        {items.map((item) => (
+      <div
+        id="more"
+        popover="auto"
+        className="menu"
+        onToggle={(event) => setOpen(event.newState === "open")}
+      >
+        {shown.map((item) => (
           <button
-            key={item.label}
+            key={item.name}
             type="button"
+            data-kind={item.name}
+            disabled={item.disabled || pending}
             popoverTarget="more"
             popoverTargetAction="hide"
             onClick={() => act(item.run)}

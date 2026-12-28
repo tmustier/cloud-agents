@@ -45,6 +45,7 @@ type Held = {
   /** Sends once `ms` are over in which it can be taken back. With `about`, a line on the page says so meanwhile. */
   press: (key: string, of: ToPress) => void;
   undo: (key: string) => void;
+  report: (result: string | Problem) => void;
 };
 
 /** What the keys of presses that archive begin with, before the ids of the agents. */
@@ -52,7 +53,10 @@ export const ARCHIVE = "archive ";
 /** The same for one that puts an agent off, before its id and until when. */
 export const LATER = "later ";
 
-const isAboutList = (key: string) => key.startsWith(ARCHIVE) || key.startsWith(LATER);
+export const END = "end ";
+
+const isAboutList = (key: string) =>
+  key.startsWith(ARCHIVE) || key.startsWith(LATER) || key.startsWith(END);
 
 const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -217,6 +221,16 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
   const [sentAnswers, setSentAnswers] = useState<ReadonlyMap<string, PendingAnswer>>(new Map());
   const [problems, setProblems] = useState<ReadonlyMap<string, Problem>>(new Map());
+  const [result, setResult] = useState<{ notice: string | Problem }>();
+  const report = useCallback((notice: string | Problem) => setResult({ notice }), []);
+  useEffect(() => {
+    if (typeof result?.notice === "string") {
+      // agent-default (not a user rule): 2026-12-28 — as long as the adjacent Undo for Archive.
+      const timer = setTimeout(() => setResult(undefined), 5000);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [result]);
   const timed = useRef(new Map<string, Timed>());
   const undo = useCallback((key: string) => {
     clearTimeout(timed.current.get(key)?.timer);
@@ -290,8 +304,8 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     [presses, sentAnswers],
   );
   const held = useMemo(
-    () => ({ presses, sent, answers, problems, press, undo }),
-    [presses, sent, answers, problems, press, undo],
+    () => ({ presses, sent, answers, problems, press, undo, report }),
+    [presses, sent, answers, problems, press, undo, report],
   );
   const [newest] = [...presses].slice(-1);
   useOffered(
@@ -306,8 +320,17 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   return (
     <HeldContext value={held}>
       {children}
-      {shown.length + failed.length > 0 && (
+      {(shown.length + failed.length > 0 || result !== undefined) && (
         <div className="toasts">
+          {result !== undefined && (
+            <Toast onGone={() => setResult(undefined)}>
+              {typeof result.notice === "string" ? (
+                <span>{result.notice}</span>
+              ) : (
+                <Notice problem={result.notice} />
+              )}
+            </Toast>
+          )}
           {failed.map(([key, problem]) => (
             <Toast key={key} onGone={() => undo(key)}>
               <Notice problem={problem} />

@@ -407,7 +407,10 @@ export function attentionOf({
   const needsYou = status === "failed" ? "failure" : needsAnswer || asks ? "question" : undefined;
   return {
     ...(unread && { unread }),
-    ...(waits && !archived && status !== "stopped" && needsYou !== undefined && { needsYou }),
+    ...(waits &&
+      !archived &&
+      (asks || status !== "stopped") &&
+      needsYou !== undefined && { needsYou }),
   };
 }
 

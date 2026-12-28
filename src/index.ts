@@ -30,6 +30,7 @@ import {
 import { ConnectorProxyPool } from "./connectors";
 import { readAskingCall, viewOf } from "./approvals";
 import { QUESTION_CLOSED, readAnswers } from "./asks";
+import { addedSince } from "./archive";
 import { fileAnswer, noSuchPart, partOf } from "./downloads";
 import { routeWebhook } from "./webhook-routing";
 import { answerGitHub } from "./github-events";
@@ -40,7 +41,14 @@ import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./p
 import { formatFleetTree, isMessageSource } from "./protocol";
 import { answerSecrets } from "./secrets-api";
 import type { AgentRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
-import { answerPortal, isPort, isPortalHost, portalEntrance, portalSettings } from "./portals";
+import {
+  answerPortal,
+  isPort,
+  isPortalHost,
+  notePage,
+  portalEntrance,
+  portalSettings,
+} from "./portals";
 import { parseTestCopy } from "./test-copy";
 import { formatAgentTarget, parseAgentTarget, runnerDoName, networkRoute } from "./runner-protocol";
 import { parseDesktopChannel } from "./sandbox";
@@ -210,7 +218,13 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     const agent = await controlForOwner(owner, env.OWNER).agent(owner, web.place.agent);
     const opened = await portalEntrance(agent, web.place.port, web.path, env);
     return opened === undefined
-      ? json({ error: "this portal is closed" }, 404)
+      ? notePage(
+          404,
+          env.PORTAL_DOMAIN
+            ? "There’s no portal open here for this account."
+            : "Portals aren’t set up here.",
+          { label: "All agents", href: "/" },
+        )
       : new Response(null, {
           status: 303,
           headers: { location: opened.url, "cache-control": "no-store" },
@@ -1576,25 +1590,68 @@ async function answerApi(
       }
       if (request.method === "POST" && action === "stop") {
         const body = await readOptionalJsonObject(request);
-        const ids = body["tree"] === true ? await control.agentTree(owner, id) : [id];
+        const plan = body["tree"] === true ? await control.archivePlan(owner, id) : undefined;
+        const ids = plan?.members.map((member) => member.id) ?? [id];
         const warnings: Array<string> = [];
         for (const targetId of ids) {
           const warning = await exports.Agent.getByName(targetId).stop(`stopped by ${owner}`);
           if (warning) {
-            warnings.push(`${targetId}: ${warning}`);
+            const name = plan?.members.find((member) => member.id === targetId)?.name ?? targetId;
+            warnings.push(`${name}: ${warning}`);
           }
         }
-        return json({ stopped: ids, warnings: warnings.length ? warnings : undefined });
+        return json({
+          stopped: ids,
+          ends: plan?.ends,
+          warnings: warnings.length ? warnings : undefined,
+        });
       }
       if (request.method === "POST" && action === "archive") {
-        const { stops } = await readOptionalJsonObject(request);
-        for (const busy of stops === true ? await control.busyIn(owner, id) : []) {
-          await exports.Agent.getByName(busy.id).stop(`archived by ${owner}`);
+        const { stops, ends } = await readOptionalJsonObject(request);
+        if (
+          ends !== undefined &&
+          (!Array.isArray(ends) || !ends.every((one) => typeof one === "string"))
+        ) {
+          return json({ error: "Expected a list of what would end." }, 400);
         }
-        const result = await control.archive(owner, id);
+        const changed = () =>
+          json(
+            { error: "A new schedule, watch or portal appeared. Check it before archiving." },
+            409,
+          );
+        const stillBusy = (names: ReadonlyArray<string>) =>
+          json(
+            {
+              error: `Couldn’t archive. Still working or waiting for approval: ${names.join(", ")}.`,
+            },
+            409,
+          );
+        const warnings: Array<string> = [];
+        if (stops === true || (ends !== undefined && ends.length > 0)) {
+          const plan = await control.archivePlan(owner, id);
+          if (ends !== undefined && addedSince(ends, plan.ends)) {
+            return changed();
+          }
+          for (const member of plan.members) {
+            if (!member.busy && !(await exports.Agent.getByName(member.id).isWorking())) {
+              continue;
+            }
+            if (stops !== true) {
+              return stillBusy([member.name]);
+            }
+            const warning = await exports.Agent.getByName(member.id).stop(`archived by ${owner}`);
+            if (warning) {
+              warnings.push(`${member.name}: ${warning}`);
+            }
+          }
+        }
+        const result = await control.archive(owner, id, ends);
+        if (result.changed) {
+          return changed();
+        }
         return result.busy.length > 0
-          ? json({ error: `still running: ${result.busy.join(", ")}` }, 409)
-          : json({ archived: result.archived });
+          ? stillBusy(result.busy)
+          : json({ archived: result.archived, warnings });
       }
       if (request.method === "POST" && action === "restore") {
         const ids = await control.agentTree(owner, id);

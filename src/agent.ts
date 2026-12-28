@@ -4065,6 +4065,11 @@ export class Agent extends DurableObject<Env> {
     return warning;
   }
 
+  /** Whether archiving would interrupt work, even before the run has been reported. */
+  async isWorking(): Promise<boolean> {
+    return (await this.#live()).live?.run !== undefined;
+  }
+
   async status(): Promise<AgentStatus> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
     const workspace = await this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace");
@@ -4412,7 +4417,8 @@ export class Agent extends DurableObject<Env> {
     if (end === "answered" && outcome === undefined) {
       return;
     }
-    const asksOwner = outcome?.needsAnswer === true && outcome.unsure !== true;
+    const asksOwner =
+      outcome?.needsAnswer === true || (kv.get<Array<Ask>>("asks")?.length ?? 0) > 0;
     if (end === "answered" && !asksOwner) {
       await this.#controlFor(record.owner).archiveAtRest(record.owner, record.id);
     }

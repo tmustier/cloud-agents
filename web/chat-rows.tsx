@@ -266,7 +266,7 @@ export function spanWords(ms: number): string {
   return `${hours === 1 ? "1 hour" : `${hours} hours`}${rest === 0 ? "" : ` ${rest} min`}`;
 }
 
-function Event({ row }: { row: Extract<Row, { kind: "event" }> }) {
+export function Event({ row, note }: { row: Extract<Row, { kind: "event" }>; note?: string }) {
   const line = (
     <>
       {row.url === undefined ? (
@@ -277,6 +277,7 @@ function Event({ row }: { row: Extract<Row, { kind: "event" }> }) {
         </a>
       )}
       : {row.title}
+      {note !== undefined && <span className="quiet"> · {note}</span>}
     </>
   );
   const time = row.at !== undefined && <Clock at={row.at} />;

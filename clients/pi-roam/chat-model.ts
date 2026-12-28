@@ -509,7 +509,13 @@ function reportOf(text: string) {
 const isReport = (text: string): boolean => reportOf(text) !== undefined;
 
 /** News as its first line and the rest. Only the Worker's `watchMessage` starts with the address it is about. */
-function newsOf(text: string, source: string) {
+export function newsOf(text: string, source: string) {
+	if (source === "schedule") {
+		const failure = /^Your schedule [\w-]+ \(.+\): its script (failed|ran out of time) \(exit code -?\d+\)\./.exec(
+			text,
+		);
+		if (failure) return { url: undefined, title: `The script ${failure[1]}`, more: text };
+	}
 	const [, address = "", rest = text] = /^(https:\/\/github\.com\/\S+): ([\s\S]*)$/.exec(text) ?? [];
 	const isAbout = source === "webhook" && URL.canParse(address);
 	const url = isAbout ? address : undefined;

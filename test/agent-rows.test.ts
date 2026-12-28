@@ -5,6 +5,7 @@ import {
   writeAsked,
   writeLater,
   writeReport,
+  writeRestored,
   writeSeen,
   writeSeenBelow,
   writeStep,
@@ -193,4 +194,14 @@ it("reads the agents below with the one that started them, save one the owner wr
     d1: 1,
     e1: 1,
   });
+});
+
+it("counts Restore as a look, without marking the next answer read or refreshing live rows", () => {
+  database.exec(
+    "UPDATE agents SET archived_at = 40, seen_at = 10, seen_through = 3, said_through = 4 WHERE id = 'a1'",
+  );
+  writeRestored(sql, "ada", "a1", 50);
+  expect(row()).toMatchObject({ archived_at: null, seen_at: 50, seen_through: 3 });
+  writeRestored(sql, "ada", "a1", 60);
+  expect(row()).toMatchObject({ seen_at: 50 });
 });

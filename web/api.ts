@@ -336,7 +336,11 @@ export const api = {
   abort: (id: string) => change(`/agents/${id}/abort`),
   /** Asks the model again at once, after a failure or instead of waiting for the next try. */
   retry: (id: string) => change(`/agents/${id}/retry`),
-  stopTree: (id: string) => change(`/agents/${id}/stop`, { tree: true }),
+  stopTree: (id: string) =>
+    write<{ stopped: Array<string>; ends?: Array<string>; warnings?: Array<string> }>(
+      `/agents/${id}/stop`,
+      { tree: true },
+    ),
   /** The conversation was seen up to entry `through`; 0 marks it as unread. */
   seen: (id: string, through: number) => change(`/agents/${id}/seen`, { through }),
   pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
@@ -344,8 +348,15 @@ export const api = {
   later: (id: string, until: number | "news" | null, heldFor = 0) =>
     change(`/agents/${id}/later`, { until, heldFor }),
   /** `stops` ends the work of it and those it started first, without which a busy one is not archived. */
-  archive: (id: string, stops = false) => changeForSure(`/agents/${id}/archive`, { stops }),
-  unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),
+  archive: (id: string, ends: ReadonlyArray<string>, stops: boolean) =>
+    write<{ warnings?: Array<string> }>(
+      `/agents/${id}/archive`,
+      { ends, stops },
+      TIMEOUT_MS,
+      "POST",
+      true,
+    ),
+  unwatch: (id: string, url: string) => changeForSure(`/agents/${id}/watches`, { stop: url }),
   schedule: (id: string, what: "run" | "pause" | "resume" | "stop", schedule: string) =>
     changeForSure(`/agents/${id}/schedules`, { [what]: schedule }),
   /** `url` opens the portal once, in this browser; `address` can be kept. */

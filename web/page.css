@@ -5520,6 +5520,7 @@ button.number {
   background: var(--pressed);
 }
 
+.menu button[data-kind="stop"],
 .act[data-kind="stop"] {
   color: var(--semantic-color-text-negative);
 }

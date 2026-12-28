@@ -125,11 +125,16 @@ export function go(path: string, replace = false): void {
 
 /** To the list of agents: back, when the page came from it. */
 export function toList(): void {
+  backTo("/");
+}
+
+/** Go to this destination even if the previous page was a different one. */
+export function backTo(path: string): void {
   const state: unknown = history.state;
-  if (state !== null && typeof state === "object" && "from" in state && state.from === "/") {
-    back("/");
+  if (state !== null && typeof state === "object" && "from" in state && state.from === path) {
+    back(path);
   } else {
-    go("/", true);
+    go(path, true);
   }
 }
 
@@ -715,28 +720,34 @@ export function useSignInAgain(signedOut: boolean): void {
 }
 
 /** Runs one thing at a time and keeps why the last one failed. */
-export function useAction() {
+export function useAction(report?: (problem: Problem) => void) {
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const running = useRef(false);
-  const run = useCallback(async (work: () => Promise<void>): Promise<boolean> => {
-    if (running.current) {
-      return false;
-    }
-    running.current = true;
-    setPending(true);
-    setProblem(undefined);
-    try {
-      await work();
-      return true;
-    } catch (error) {
-      setProblem(problemOf(error));
-      return false;
-    } finally {
-      running.current = false;
-      setPending(false);
-    }
-  }, []);
+  const run = useCallback(
+    async (work: () => Promise<void>): Promise<boolean> => {
+      if (running.current) {
+        report?.({ text: "Another action is still in progress.", signedOut: false });
+        return false;
+      }
+      running.current = true;
+      setPending(true);
+      setProblem(undefined);
+      try {
+        await work();
+        return true;
+      } catch (error) {
+        const failure = problemOf(error);
+        setProblem(failure);
+        report?.(failure);
+        return false;
+      } finally {
+        running.current = false;
+        setPending(false);
+      }
+    },
+    [report],
+  );
   return { pending, problem, run };
 }
 

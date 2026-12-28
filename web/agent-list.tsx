@@ -29,7 +29,7 @@ import { moveOf } from "../clients/pi-roam/whose-move.ts";
 import { receiptOf, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
-import { useArchive } from "./away.ts";
+import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
 import { useDragNew } from "./drag-new.ts";
@@ -38,7 +38,7 @@ import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, MoreIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { fetchAhead, warmStream } from "./kept.ts";
 import { dueWords } from "./later.ts";
-import { askArchive, askLater } from "./later-dialog.tsx";
+import { useAskArchive, askLater } from "./later-dialog.tsx";
 import "./list-motion.css";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
 import type { AgentMeta } from "./list-motion.ts";
@@ -561,7 +561,7 @@ function Projects({
  * time; a press anywhere else puts it back.
  */
 function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<void>) {
-  const archive = useArchive(refresh);
+  const archive = useAskArchive(refresh);
   const scroller = useRef<HTMLDivElement>(null);
   const [swiped, setSwiped] = useState<Swiped>();
   const narrow = useNarrow();
@@ -628,9 +628,13 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
               : { name: "pin", label: "Pin", run: () => api.pin(agent.id, true) },
             ...(agent.archivedAt !== undefined
               ? [{ name: "archive", label: "Restore", run: () => api.restore(agent.id) }]
-              : canArchive(agents, agent.id)
-                ? [{ name: "archive", label: "Archive", run: async () => archive([agent]) }]
-                : [{ name: "archive", label: "Archive", ask: () => askArchive(agent) }]),
+              : [
+                  {
+                    name: "archive",
+                    label: "Archive",
+                    ask: () => archive([archivePlan(agents, agent)]),
+                  },
+                ]),
           ];
     const markOf = (agent: AgentRow): RowAct | undefined => {
       if (agent.access !== undefined || agent.archivedAt !== undefined) {
@@ -921,12 +925,16 @@ function Sweep({
   nodes: ReadonlyArray<AgentNode>;
   refresh: () => Promise<void>;
 }) {
-  const archive = useArchive(refresh);
+  const archive = useAskArchive(refresh);
   const archivable = nodes.flatMap((node) =>
     canArchive(agents, node.agent.id) ? [node.agent] : [],
   );
   return archivable.length === 0 ? null : (
-    <button type="button" className="sweep" onClick={() => archive(archivable)}>
+    <button
+      type="button"
+      className="sweep"
+      onClick={() => archive(archivable.map((one) => archivePlan(agents, one)))}
+    >
       Archive all
     </button>
   );

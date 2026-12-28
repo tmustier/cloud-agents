@@ -314,6 +314,13 @@ it("shows news as one line with its address, which starts a turn of its own", ()
 	);
 });
 
+it("leads with the schedule problem and keeps the details inside", () => {
+	const body = "Your schedule a1b2c3 (every minute): its script failed (exit code 1). Fix it.\n\nDisk full";
+	const [row] = rowsOf([{ ...said(1, "user", body), source: "schedule", author: "Schedule" }], IDLE);
+	assert.ok(row?.kind === "event");
+	assert.deepEqual([row.title, row.more], ["The script failed", body]);
+});
+
 it("shows a note from the watchdog as an event, not as a message", () => {
 	const text = "[source=watchdog author=Watchdog requester=watchdog]\n\nYou may be going in circles.\n\nPause.";
 	const [row] = rowsOf([{ ...said(1, "user", text), source: "watchdog", author: "Watchdog" }], IDLE);

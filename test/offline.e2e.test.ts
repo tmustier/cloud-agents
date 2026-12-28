@@ -579,14 +579,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     expect(await listed()).toEqual(expect.arrayContaining([before, after]));
     expect(await rows(`/agents/${after}/schedules`)).toHaveLength(1);
+    await expect(worker.api("POST", `/agents/${after}/archive`, { ends: [] })).rejects.toThrow(
+      "before archiving",
+    );
+    expect(await listed()).toContain(after);
+    expect(await rows(`/agents/${after}/schedules`)).toHaveLength(1);
     await worker.api("POST", `/agents/${after}/archive`);
     expect(await listed()).not.toContain(after);
     expect(await rows(`/agents/${after}/schedules`)).toEqual([]);
   });
 
-  it("archives an agent that asks for it once its turn has ended, and a message brings it back", async () => {
+  it("keeps a self-archiving agent when it is unclear whether it asked something", async () => {
     const id = await start("/agent_archive {}");
     await says(id, "assistant", "once this turn has ended");
+    await vi.waitFor(
+      async () => expect(await listing(id)).toMatchObject({ needsYou: "question" }),
+      WAIT,
+    );
+  });
+
+  it("archives an agent that asks for it once its turn has ended, and a message brings it back", async () => {
+    const id = await start("/agent_archive {}\n/quiet");
+    await says(id, "tool result", "once this turn has ended");
     await vi.waitUntil(async () => !(await listed()).includes(id), WAIT);
     await worker.api("POST", `/agents/${id}/messages`, { text: "One more thing" });
     await says(id, "assistant", "You said: One more thing");
@@ -1990,12 +2004,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await send("Start from the page");
       await shows("You said: Start from the page");
+      const firstChat = `a[href="${String((await page.run("location.pathname")).value)}"]`;
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
 
       await pick("ada/engine");
       await write("Half written");
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
@@ -2007,17 +2022,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
             ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
             : ask(input, init);
       })()`);
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "No project");
 
       await worker.api("POST", "/projects", { name: "Garden" });
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await pick("Garden");
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "Garden");
@@ -2038,7 +2053,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${garden}.click()`);
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');
@@ -2492,6 +2507,30 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `!document.querySelector(".chat .rows").innerText.includes("Compacting the conversation")`,
       );
     });
+  });
+
+  it("warns before archiving a schedule and lets the owner undo ending it from a phone", async () => {
+    const id = await start('/schedule {"action":"add","in_minutes":600,"message":"Later"}');
+    await says(id, "assistant", "It returned:");
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+    const { during, press, until, shows } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    await during(async () => {
+      await press('.tools [aria-label="Archive"]');
+      await shows("End the schedule and archive");
+      await until(`(document.querySelector('dialog.later')?.close(),true)`);
+      await press('.awaited button.icon, .watches button[aria-label^="Stop the schedule"]');
+      await shows("Ended the schedule");
+      await press(".toast button");
+      await until(
+        `!!document.querySelector('.awaited button.icon, .watches button[aria-label^="Stop the schedule"]')`,
+      );
+      await press('.tools [aria-label="Archive"]');
+      await press("dialog.later button");
+      await until(`location.pathname === "/"`);
+      await press(".toast button");
+    });
+    expect(await rows(`/agents/${id}/schedules`)).toHaveLength(1);
+    expect(await listing(id)).toBeDefined();
   });
 
   it("offers Archive in a chat that is at work too, and asks whether to stop it", async () => {
