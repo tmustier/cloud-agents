@@ -5,6 +5,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
 import type { Models, ProfileRow, ProjectRow } from "./api.ts";
+import { PeekingCloud } from "./cloud.tsx";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { draftRevision, namesIn } from "./draft.ts";
@@ -278,6 +279,7 @@ export function NewAgent({
         <Notice problem={problem} retry={() => retry(attempt + 1)} />
         {missing && <p>Choose a project or No project before starting.</p>}
         <div className="setup-room">
+          <PeekingCloud isOff={busy} />
           <div
             inert={busy}
             className="setup"

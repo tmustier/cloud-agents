@@ -39,6 +39,11 @@ export function ChatRow({
 					<Message.Bubble data-cloud-message="">
 						{row.from !== undefined && <Message.Sender>{row.from}</Message.Sender>}
 						<Message.Text className={styles.said}>{row.text}</Message.Text>
+						{row.reactions !== undefined && (
+							<span role="img" className={styles.reactions} aria-label={t("reacted", row.reactions.join(" "))}>
+								{row.reactions.join(" ")}
+							</span>
+						)}
 					</Message.Bubble>
 				</Message.Root>
 			);

@@ -1,6 +1,7 @@
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { STEP_TOOL } from "./antigravity/conversation.ts";
+import { reactionOf } from "../clients/pi-roam/reaction.ts";
 import { asksLine } from "../clients/pi-roam/whose-move.ts";
 import { asksText } from "./asks.ts";
 import type { Ask } from "./asks.ts";
@@ -230,10 +231,25 @@ export function withOpenQuestion(outcome: Outcome, open: OpenQuestion | undefine
   };
 }
 
-/** What a run that `ended` came to when all it said was `NO_REPLY`: what the one before it did. */
-export function quietOutcome(ended: Ended, before: Outcome | undefined): Omit<Outcome, "owed"> {
+/** Whether `answer` gives its owner nothing to read: it is `NO_REPLY`, or one emoji that shows on their message. */
+export function isQuiet(answer: string): boolean {
+  return answer === NO_REPLY || reactionOf(answer) !== undefined;
+}
+
+/** What a run that `ended` came to when its `answer` was quiet: what the one before it did, or else the emoji. */
+export function quietOutcome(
+  ended: Ended,
+  before: Outcome | undefined,
+  answer: string,
+): Omit<Outcome, "owed"> {
+  const reaction = reactionOf(answer);
   return before === undefined
-    ? { ...ended, needsAnswer: false, replies: [] }
+    ? {
+        ...ended,
+        needsAnswer: false,
+        replies: [],
+        ...(reaction !== undefined && { line: `Reacted with ${reaction}` }),
+      }
     : {
         ...before,
         through: ended.through,

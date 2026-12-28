@@ -131,8 +131,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const isMine = mkdirSync(join(TAKEN, name), { recursive: true }) !== undefined;
       skip(!isMine, "Another run has it");
     }
-    // What a test leaves unsent is there on every device of the owner, so also in the next test's page.
-    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
+    for (;;) {
+      const { json } = await worker.api("GET", "/drafts/new?revision=");
+      if (
+        !isJsonObject(json) ||
+        typeof json["count"] !== "number" ||
+        typeof json["revision"] !== "string"
+      ) {
+        throw new Error(`Unexpected new draft: ${JSON.stringify(json)}`);
+      }
+      if (json["count"] === 0) {
+        return;
+      }
+      const cleared = await worker.api("POST", "/drafts/new", {
+        message: [],
+        base: json["revision"],
+        revision: randomUUID(),
+      });
+      expect(cleared.json).toEqual({ count: json["count"] - 1 });
+    }
   });
 
   beforeAll(async () => {
@@ -803,6 +820,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     },
   );
 
+  it("shows an answer of one emoji on the message it answers, and is no news to its owner", async () => {
+    const id = await start("Shall I bring a coat?");
+    await vi.waitFor(async () => expect((await agent(id))?.["unread"]).toBe(true), WAIT);
+    const { page, until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await worker.api("POST", `/agents/${id}/messages`, { text: "On the ferry\n/react 👍" });
+      await until(`document.querySelector(".said .reactions")?.innerText === "👍"`);
+      const { value } = await page.run("document.querySelectorAll('.spoken').length");
+      expect(value).toBe(1);
+    });
+    await vi.waitFor(
+      async () => expect((await agent(id))?.["activity"]).toBe("Reacted with 👍"),
+      WAIT,
+    );
+    const after = await agent(id);
+    expect(after?.["unread"]).toBeUndefined();
+    expect(after?.["needsYou"]).toBeUndefined();
+  });
+
   it("returns one answer for a task and a steer admitted while a tool waits", async () => {
     const parent = await start(`/agent_start {"task":${JSON.stringify(mail("join@example.com"))}}`);
     await says(parent, "tool result", "Started child agent");
@@ -815,6 +851,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       text: `/agent_send {"id":"${child}","text":"Include a summary","steer":true}`,
     });
     await says(parent, "tool result", "Delivered message");
+    const chat = await openPage(`/a/${child}`, { width: 390, height: 844 });
+    await chat.during(async () => {
+      await chat.until('document.querySelectorAll(".said[data-agents] .agent-link").length === 2');
+      await chat.until(
+        `/ · Queued until you approve or decline\\s+Include a summary/.test([...document.querySelectorAll(".said[data-agents]")].at(-1).innerText)`,
+      );
+    });
     await worker.api("POST", `/approvals/${String(key)}`, { allow: false, reason: "not today" });
     await says(parent, "assistant", `finished operations task:${child}, msg:${parent}:`);
     const messages = (await rows(`/agents/${parent}/transcript`)).filter((line) =>
@@ -3144,14 +3187,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await until(`${BOX}?.textContent === "Refused"`);
     });
-    const draft = (await worker.api("GET", "/drafts/new?revision=")).json;
-    if (isJsonObject(draft) && draft["revision"]) {
-      await worker.api("POST", "/drafts/new", {
-        message: [],
-        base: draft["revision"],
-        revision: crypto.randomUUID(),
-      });
-    }
   });
 
   it("tries again after a failure with the model picked beside it, which the next new agent starts with", async () => {
