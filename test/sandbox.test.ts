@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
 import { OUTGROWN_FOR_MS, Sandbox, isStillBig, sandboxInstance } from "../src/sandbox";
-import type { SandboxInstance } from "../src/sandbox";
+import type { SandboxInstance, SandboxActivity } from "../src/sandbox";
 import type { Project } from "../src/project";
 import type { ProjectSnapshot } from "../src/project-snapshots";
 import type { WorkspaceSnapshotRecord } from "../src/sandbox";
@@ -102,6 +102,7 @@ function setUp({
     checkedOut: new Array<boolean>(),
     entrypoint: "",
     left: "",
+    probeFails: false,
     usage: "",
     instances: new Array<unknown>(),
   };
@@ -134,6 +135,9 @@ function setUp({
       return state.cloneProblem;
     }
     if (command.includes("/run/commands/*")) {
+      if (state.probeFails) {
+        throw new Error("probe failed");
+      }
       return state.left;
     }
     if (command.startsWith('echo "peak')) {
@@ -222,8 +226,10 @@ function setUp({
       r2.set(key, await new Response(body).text());
     },
   };
-  const sandbox = new Sandbox({
-    awake,
+  let activity: SandboxActivity | undefined;
+  const options: ConstructorParameters<typeof Sandbox>[0] = {
+    activity: { get: () => activity, put: (next) => void (activity = next) },
+    awake: async () => awake(),
     container: fake<Container>(container),
     profile: {
       selected: () => active,
@@ -292,8 +298,17 @@ function setUp({
       }
       return state.secrets;
     },
-  });
-  return { sandbox, state, r2 };
+  };
+  return {
+    sandbox: new Sandbox(options),
+    state,
+    r2,
+    restart: async () => {
+      const next = new Sandbox(options);
+      await next.keepAfterRestart();
+      return next;
+    },
+  };
 }
 
 describe("workspace backups", () => {
@@ -540,6 +555,95 @@ describe("workspace backups", () => {
     expect(state.running).toBe(false);
     expect(state.record?.r2Key).toBeDefined();
     expect(await sandbox.rest()).toBeUndefined();
+  });
+
+  it("stops even if every idle check starts a fresh object", async () => {
+    const { sandbox, state, restart } = setUp();
+    await sandbox.ready();
+    state.files = "kept";
+    const worked = Date.now();
+    state.left = "programs\ncpu 1000000";
+    vi.setSystemTime(worked + 60_000);
+    expect(await (await restart()).rest()).toBe(worked + 5 * 60_000);
+    vi.setSystemTime(worked + 5 * 60_000);
+    state.left = "programs\ncpu 121000000";
+    expect(await (await restart()).rest()).toBe(Date.now() + 60_000);
+    vi.advanceTimersByTime(60_000);
+    state.left = "programs\ncpu 122000000";
+    expect(await (await restart()).rest()).toBe(worked + 10 * 60_000);
+    vi.setSystemTime(worked + 10 * 60_000);
+    expect(await (await restart()).rest()).toBeUndefined();
+    expect(state.running).toBe(false);
+    expect(state.record?.r2Key).toBeDefined();
+  });
+
+  it("keeps the owner's deadline, not the restart time, across deploys", async () => {
+    const { sandbox, state, restart } = setUp();
+    await sandbox.ready();
+    sandbox.noteInteraction();
+    const due = Date.now() + 20 * 60_000;
+    vi.setSystemTime(due - 1);
+    expect(await (await restart()).rest()).toBe(due);
+    vi.setSystemTime(due);
+    expect(await (await restart()).rest()).toBeUndefined();
+    expect(state.running).toBe(false);
+  });
+
+  it("samples CPU again after a long owner grace period before stopping a background job", async () => {
+    const { sandbox, state, restart } = setUp();
+    await sandbox.ready();
+    sandbox.noteInteraction();
+    vi.setSystemTime(Date.now() + 20 * 60_000);
+    state.left = "programs\ncpu 1000000";
+    expect(await (await restart()).rest()).toBe(Date.now() + 60_000);
+    vi.advanceTimersByTime(60_000);
+    state.left = "programs\ncpu 31000000";
+    expect(await (await restart()).rest()).toBe(Date.now() + 60_000);
+    expect(state.running).toBe(true);
+  });
+
+  it("gives a machine without an activity record one grace period", async () => {
+    const { state, restart } = setUp();
+    state.running = true;
+    expect(await (await restart()).rest()).toBe(Date.now() + 60_000);
+    vi.advanceTimersByTime(60_000);
+    expect(await (await restart()).rest()).toBeUndefined();
+    expect(state.running).toBe(false);
+  });
+
+  it("waits during startup but discards a cut-off restore without backing it up", async () => {
+    const { sandbox, state, restart, r2 } = setUp();
+    state.whileStarting = async () => {
+      expect(await sandbox.rest()).toBe(Date.now() + 60_000);
+    };
+    await sandbox.ready();
+    state.restoring = true;
+    state.files = "partial";
+    expect(await (await restart()).rest()).toBeUndefined();
+    expect(state.running).toBe(false);
+    expect(r2.size).toBe(0);
+  });
+
+  it("does not launch a machine without its idle check", async () => {
+    const { sandbox, state } = setUp({
+      awake: () => {
+        throw new Error("no alarm");
+      },
+    });
+    await expect(sandbox.ready()).rejects.toThrow("no alarm");
+    expect(state.starts).toEqual([]);
+  });
+
+  it("retries failed probes without counting them as work forever", async () => {
+    const { sandbox, state, restart } = setUp();
+    await sandbox.ready();
+    state.probeFails = true;
+    const worked = Date.now();
+    vi.setSystemTime(worked + 60_000);
+    expect(await sandbox.rest()).toBe(Date.now() + 60_000);
+    vi.setSystemTime(worked + 20 * 60_000);
+    expect(await (await restart()).rest()).toBeUndefined();
+    expect(state.running).toBe(false);
   });
 
   it("stays up while a program it left running keeps the CPU busy", async () => {
