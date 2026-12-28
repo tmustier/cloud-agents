@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import type { Observation } from "everystate";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { buildOffline } from "../offline/built.ts";
 import { startOffline } from "../offline/start.ts";
@@ -21,6 +22,7 @@ import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { wav } from "../web/record.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 import { closeChrome, openInChrome } from "./chrome.ts";
+import { assertConforms } from "./conform.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 /** Where test runs side by side leave a folder for each test they take: scripts/test-offline.mjs names one for all. */
@@ -613,25 +615,107 @@ describe("the Worker and its page, without containers and with a stand-in model"
     },
   );
 
-  it("returns one answer for a task and a steer admitted while a tool waits", async () => {
-    const parent = await start(`/agent_start {"task":${JSON.stringify(mail("join@example.com"))}}`);
-    await says(parent, "tool result", "Started child agent");
-    const child = (await rows("/agents")).find((row) => row["parentId"] === parent)?.["id"];
-    if (typeof child !== "string") {
-      throw new Error("Child not started");
-    }
-    const key = await approval(child);
-    await worker.api("POST", `/agents/${parent}/messages`, {
-      text: `/agent_send {"id":"${child}","text":"Include a summary","steer":true}`,
-    });
-    await says(parent, "tool result", "Delivered message");
-    await worker.api("POST", `/approvals/${String(key)}`, { allow: false, reason: "not today" });
-    await says(parent, "assistant", `finished operations task:${child}, msg:${parent}:`);
-    const messages = (await rows(`/agents/${parent}/transcript`)).filter((line) =>
-      String(line["role"]).startsWith("message (child_result"),
-    );
-    expect(messages).toHaveLength(1);
-  });
+  it.each([
+    { wait: true, result: "done" },
+    { wait: true, result: "aborted" },
+    { wait: true, result: "model_error" },
+    { wait: false, result: "done" },
+    { wait: false, result: "aborted" },
+    { wait: false, result: "model_error" },
+  ])(
+    "delivers a $result child once through start replays (wait: $wait)",
+    async ({ wait, result }) => {
+      const task = mail(`child-${wait}-${result}@example.com`);
+      const parent = await start(
+        `/agent_start ${JSON.stringify({ task, name: "Reporter", wait })}`,
+      );
+      const children = async () =>
+        (await rows("/agents")).filter((row) => row["parentId"] === parent);
+      const child = await vi.waitUntil(async () => (await children())[0], WAIT);
+      const id = child["id"];
+      const requestId = child["requestId"];
+      if (typeof id !== "string" || typeof requestId !== "string") {
+        throw new Error(`Missing child registration: ${JSON.stringify(child)}`);
+      }
+      const key = await approval(id);
+      const replay = async () =>
+        expect(await start(task, { requestId, parentId: parent })).toBe(id);
+      const trace: Array<Observation> = [];
+      const pending = async () => {
+        const { json } = await worker.api("GET", `/agents/${id}`);
+        if (!isJsonObject(json) || !Array.isArray(json["pending"])) {
+          throw new Error(`Missing submissions: ${JSON.stringify(json)}`);
+        }
+        return json["pending"].filter(isJsonObject).map((row) => String(row["operationId"]));
+      };
+      const observe = async (operations: Array<string>) => {
+        const lines = await rows(`/agents/${parent}/transcript`);
+        const messages = lines.filter((line) =>
+          String(line["role"]).startsWith("message (child_result"),
+        );
+        const signals = lines.filter(
+          (line) =>
+            (line["role"] === "tool result" || line["role"] === "tool error") &&
+            String(line["text"]).startsWith("Child agent "),
+        );
+        const replies = [...signals, ...messages].map((line) => String(line["text"]));
+        return {
+          children: (await children()).length,
+          signals: signals.length,
+          messages: messages.length,
+          covered: operations.filter((op) => replies.some((reply) => reply.includes(op))).length,
+        };
+      };
+      const active = async () => {
+        const operations = await pending();
+        return { inputs: operations.length, ...(await observe(operations)) };
+      };
+      trace.push({ action: "Start", params: [wait], state: await active() });
+      await replay();
+      trace.push({ action: "Replay", state: await active() });
+      if (!wait && result === "done") {
+        await worker.api("POST", `/agents/${parent}/messages`, {
+          text: `/agent_send {"id":"${id}","text":"Include a summary","steer":true}`,
+        });
+        await says(parent, "tool result", "Delivered message");
+        trace.push({ action: "Steer", state: await active() });
+      }
+      assertConforms("AgentOrchestration", trace);
+      const operations = await pending();
+      if (result === "model_error") {
+        await worker.api("POST", `/agents/${id}/messages`, {
+          text: `Refuse ${id}\n/refuse {"times":1,"status":400}`,
+          steer: true,
+        });
+      }
+      if (result === "aborted") {
+        await worker.api("POST", `/agents/${id}/stop`);
+      } else {
+        await worker.api("POST", `/approvals/${String(key)}`, {
+          allow: false,
+          reason: "not today",
+        });
+      }
+      const { json } = await worker.api("GET", `/agents/${id}/wait/task:${id}`);
+      const outcome = isJsonObject(json) ? (json["reason"] ?? json["status"] ?? null) : null;
+      trace.push({ action: "Settle", params: [result], state: { outcome } });
+      await says(parent, "assistant", `Child agent "Reporter" (${id})`);
+      if (result !== "done") {
+        await says(parent, "assistant", `ended unanswered (${result})`);
+      }
+      trace.push({ action: "Deliver", state: await observe(operations) });
+      await replay();
+      const inputs = (await rows(`/agents/${id}/transcript`)).filter((line) =>
+        String(line["role"]).startsWith("message (agent:"),
+      );
+      trace.push({
+        action: "Replay",
+        state: { inputs: inputs.length, ...(await observe(operations)) },
+      });
+      assertConforms("AgentOrchestration", trace);
+      expect(await pending()).toEqual([]);
+    },
+  );
 
   it("starts an agent and waits for its answer, and archives both", async () => {
     const id = await start('/agent_start {"task":"Say cheese","wait":true}');

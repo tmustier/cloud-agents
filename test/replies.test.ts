@@ -1,7 +1,9 @@
+import type { Observation } from "everystate";
 import { expect, it, vi } from "vite-plus/test";
 import { flushReplies, replyQueue } from "../src/replies.ts";
 import type { PendingReplyRow } from "../src/replies.ts";
 import type { ChildResultPayload } from "../src/protocol.ts";
+import { assertConforms } from "./conform.ts";
 
 function fixture() {
   const rows = new Map<string, PendingReplyRow>();
@@ -107,20 +109,32 @@ it("keeps failures per operation", async () => {
 
 it("retries timeouts and a lost acknowledgement without waking the recipient twice", async () => {
   const { add, replies, rows, inbox, flush } = fixture();
+  const trace: Array<Observation> = [];
+  const observe = (action: string, params: Array<unknown>, retry?: boolean) => {
+    trace.push({
+      action,
+      ...(params.length > 0 && { params }),
+      state: {
+        pending: rows.size,
+        signals: replies.signal.mock.calls.length,
+        messages: inbox.size,
+        ...(retry !== undefined && { retry }),
+      },
+    });
+  };
   add("a", 5);
+  observe("Start", [false]);
   add("b", 5);
+  observe("Steer", []);
+  observe("Settle", ["done"]);
   replies.message.mockRejectedValueOnce(new Error("timeout"));
-  expect(await flush()).toBe(true);
-  expect(inbox.size).toBe(0);
+  observe("RpcFailed", [], await flush());
   replies.delivered.mockImplementationOnce(() => {
     throw new Error("restart");
   });
-  expect(await flush()).toBe(true);
-  expect(inbox.size).toBe(1);
-  expect(rows.size).toBe(2);
-  expect(await flush("a")).toBe(false);
-  expect(rows.size).toBe(0);
-  expect(inbox.size).toBe(1);
+  observe("Deliver", [false], await flush());
+  observe("Deliver", [true], await flush("a"));
+  assertConforms("AgentOrchestration", trace);
   expect(replies.message).toHaveBeenCalledTimes(3);
 });
 
