@@ -398,6 +398,10 @@ p.under {
   stroke-linecap: round;
 }
 
+.ring[data-full] span {
+  scale: 0.77;
+}
+
 .ring[data-low="soon"] circle + circle {
   stroke: var(--semantic-color-text-warning);
 }

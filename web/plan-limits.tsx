@@ -171,6 +171,7 @@ export function PlanRing({
     return null;
   }
   const left = scarcest(limits);
+  const percent = Math.round(left * 100);
   const name = FAMILIES.get(provider) ?? provider;
   return (
     <Popover.Root>
@@ -179,6 +180,7 @@ export function PlanRing({
         aria-label={`${percentText(left)} of ${name} left`}
         title={`${percentText(left)} of ${name} left`}
         data-low={left < NEARLY_OUT ? "out" : left < LOW ? "soon" : undefined}
+        data-full={percent === 100 || undefined}
       >
         <svg viewBox="0 0 32 32" aria-hidden="true">
           <circle cx="16" cy="16" r="14" />
@@ -190,7 +192,7 @@ export function PlanRing({
             strokeDasharray={`${Math.max(left * 100, 0.01)} 100`}
           />
         </svg>
-        <span>{Math.round(left * 100)}</span>
+        <span>{percent}</span>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="end" sideOffset={8}>
