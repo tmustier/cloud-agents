@@ -7,7 +7,7 @@ import { parseWorkspaceChanges } from "../src/changes";
 import type { ChangedFile } from "../src/changes";
 import { parseBranchHeads } from "../src/landing";
 
-const SCRIPT = join(import.meta.dirname, "..", "container", "changes.py");
+const SCRIPT = join(import.meta.dirname, "..", "src", "changes.py");
 const BRANCHES = join(import.meta.dirname, "..", "src", "branches.py");
 
 const git = (cwd: string, ...args: Array<string>) =>

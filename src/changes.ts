@@ -32,7 +32,7 @@ export type AgentChanges =
   | ({ state: "live" | "saved" } & WorkspaceChanges)
   | { state: "none" | "runner" };
 
-/** Reads the output of `container/changes.py`, which a sandbox could have tampered with. */
+/** Reads the output of `src/changes.py`, which a sandbox could have tampered with. */
 export function parseWorkspaceChanges(text: string, capturedAt: number): WorkspaceChanges {
   const value: unknown = JSON.parse(text);
   if (!isJsonObject(value) || !Array.isArray(value["repos"])) {

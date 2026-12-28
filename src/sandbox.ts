@@ -11,7 +11,7 @@ import type {
   Transport,
   TransportEvents,
 } from "@earendil-works/pi-env";
-import script from "../container/changes.py?raw";
+import script from "./changes.py?raw";
 import branchesScript from "./branches.py?raw";
 import typeSecretScript from "./type-secret.mjs?raw";
 import { parseWorkspaceChanges } from "./changes";

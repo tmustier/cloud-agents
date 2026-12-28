@@ -56,8 +56,8 @@ def base_of(repo):
         return git(repo, "hash-object", "-t", "tree", "/dev/null").strip()
     start = work_started_at(repo, head)
     fork = git(repo, "merge-base", "HEAD", "origin/HEAD", check=False).strip()
-    # What the default branch has is done; so work that landed, or was rebased onto newer commits, starts after them.
-    if fork != "" and is_ancestor(repo, start, fork):
+    # Work rebased onto newer upstream commits starts after them.
+    if fork not in ("", head, start) and is_ancestor(repo, start, fork):
         return fork
     return start
 

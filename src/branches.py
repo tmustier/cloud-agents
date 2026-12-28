@@ -8,7 +8,7 @@ import sys
 
 ROOT = os.path.realpath(sys.argv[1])
 SKIPPED = {".git", "node_modules", ".venv", "venv", "__pycache__", ".cache"}
-# agent-default (not a user rule): 2026-12-26 — how deep to look for repositories, as container/changes.py does, and how many branches one answer may name.
+# agent-default (not a user rule): 2026-12-26 — how deep to look for repositories, as src/changes.py does, and how many branches one answer may name.
 MAX_DEPTH = 4
 MAX_BRANCHES = 30
 WORK = re.compile(r"(commit|cherry-pick|revert|am)\b")
