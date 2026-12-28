@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { flushReplies } from "../src/replies.ts";
+import { flushReplies, replyQueue } from "../src/replies.ts";
 import type { PendingReplyRow } from "../src/replies.ts";
 import type { ChildResultPayload } from "../src/protocol.ts";
 
@@ -151,4 +151,22 @@ it("wakes nobody to say that there is nothing to say, except whoever started the
   add("msg:p:2", 13);
   await flush();
   expect(inbox.size).toBe(1);
+});
+
+it("delivers one post per answer in a thread even when stop and sync overlap", async () => {
+  const { add, replies, rows } = fixture();
+  const thread = { parent_id: null, slack_channel: "C", slack_thread_ts: "T" };
+  add("a", 1, thread);
+  add("b", 1, thread);
+  add("c", 2, thread);
+  const post = replyQueue();
+  await Promise.all([post(replies, new Set()), post(replies, new Set())]);
+  expect(replies.slack).toHaveBeenCalledTimes(2);
+  expect(replies.slack).toHaveBeenCalledWith(
+    "C",
+    "T",
+    expect.objectContaining({ operationId: "a" }),
+    ["a", "b"],
+  );
+  expect(rows.size).toBe(0);
 });

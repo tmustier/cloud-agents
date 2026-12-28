@@ -127,11 +127,16 @@ export function go(path: string, replace = false): void {
 
 /** To the list of agents: back, when the page came from it. */
 export function toList(): void {
+  backTo("/");
+}
+
+/** Go to this destination even if the previous page was a different one. */
+export function backTo(path: string): void {
   const state: unknown = history.state;
-  if (state !== null && typeof state === "object" && "from" in state && state.from === "/") {
-    back("/");
+  if (state !== null && typeof state === "object" && "from" in state && state.from === path) {
+    back(path);
   } else {
-    go("/", true);
+    go(path, true);
   }
 }
 
@@ -202,7 +207,7 @@ export function useTarget(): string | undefined {
   return /^#m(\d+(?:-\d+)?)$/.exec(hash)?.[1];
 }
 
-function useShown(onShown: () => void): void {
+export function useShown(onShown: () => void): void {
   const latest = useRef(onShown);
   useEffect(() => {
     latest.current = onShown;
@@ -242,8 +247,14 @@ export function problemOf(error: unknown): Problem {
   if (error instanceof Error && error.name === "SignedOut") {
     return { text: error.message, signedOut: true };
   }
+  if (error instanceof Error && error.name === "TimeoutError") {
+    return { text: "The server didn’t answer in time.", signedOut: false };
+  }
   if (error instanceof TypeError) {
-    return { text: "Can't reach the server.", signedOut: false };
+    return {
+      text: navigator.onLine === false ? "You’re offline." : "Can't reach the server.",
+      signedOut: false,
+    };
   }
   return { text: error instanceof Error ? error.message : String(error), signedOut: false };
 }
@@ -296,6 +307,7 @@ export function useAgents() {
   }));
   const [problem, setProblem] = useState<Problem>();
   const latest = useRef(0);
+  const lastRead = useRef<number>(0);
   const agentsJson = useRef<string | undefined>(
     agents === undefined ? undefined : JSON.stringify(agents),
   );
@@ -318,6 +330,7 @@ export function useAgents() {
       if (request !== latest.current) {
         return;
       }
+      lastRead.current = Date.now();
       const nextAgentsJson = JSON.stringify(found);
       if (nextAgentsJson !== agentsJson.current) {
         agentsJson.current = nextAgentsJson;
@@ -348,7 +361,15 @@ export function useAgents() {
         approvalsJson.current = "[]";
         forgetAll();
       }
-      setProblem(problem);
+      if (!problem.signedOut && agentsJson.current !== undefined) {
+        const when =
+          lastRead.current === 0
+            ? "Showing the saved list."
+            : `List last updated ${new Date(lastRead.current).toLocaleString()}.`;
+        setProblem({ ...problem, text: `${problem.text} ${when}` });
+      } else {
+        setProblem(problem);
+      }
     }
   }, []);
   const beginReply = useCallback(
@@ -703,28 +724,34 @@ export function useSignInAgain(signedOut: boolean): void {
 }
 
 /** Runs one thing at a time and keeps why the last one failed. */
-export function useAction() {
+export function useAction(report?: (problem: Problem) => void) {
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const running = useRef(false);
-  const run = useCallback(async (work: () => Promise<void>): Promise<boolean> => {
-    if (running.current) {
-      return false;
-    }
-    running.current = true;
-    setPending(true);
-    setProblem(undefined);
-    try {
-      await work();
-      return true;
-    } catch (error) {
-      setProblem(problemOf(error));
-      return false;
-    } finally {
-      running.current = false;
-      setPending(false);
-    }
-  }, []);
+  const run = useCallback(
+    async (work: () => Promise<void>): Promise<boolean> => {
+      if (running.current) {
+        report?.({ text: "Another action is still in progress.", signedOut: false });
+        return false;
+      }
+      running.current = true;
+      setPending(true);
+      setProblem(undefined);
+      try {
+        await work();
+        return true;
+      } catch (error) {
+        const failure = problemOf(error);
+        setProblem(failure);
+        report?.(failure);
+        return false;
+      } finally {
+        running.current = false;
+        setPending(false);
+      }
+    },
+    [report],
+  );
   return { pending, problem, run };
 }
 

@@ -56,6 +56,15 @@ function store(agents: Record<string, string | null> = {}): SecretStore {
 }
 
 describe("reading a secret", () => {
+  it("refuses an add over the same name and scope, leaving replacement explicit", () => {
+    const all = store();
+    const use = proxy(["api.example.com"]);
+    all.set({ name: "KEY", value: "first", use });
+    const add = { createOnly: true, value: "second", use: { kind: "env" } };
+    expect(() => all.set(parseSecretChange("KEY", undefined, add))).toThrow("already exists");
+    expect(all.set(parseSecretChange("KEY", "me/shop", add)).use.kind).toBe("env");
+    expect(all.set({ name: "KEY", value: "new" }).use).toEqual(use);
+  });
   it("takes hosts with paths, and reads what it stored the same way", () => {
     const use = proxy(["https://API.Stripe.com/v1", "*.example.com", "api.example.com/"]);
     expect(use).toEqual({

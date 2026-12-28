@@ -84,6 +84,7 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
         frame = requestAnimationFrame(edgeScroll);
       };
       const finish = (drops: boolean) => {
+        layout.removeEventListener("change", resized);
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", up);
         window.removeEventListener("pointercancel", cancel);
@@ -144,6 +145,9 @@ export function useDragNew(scroller: RefObject<HTMLElement | null>, onPress: () 
           finish(false);
         }
       };
+      const layout = window.matchMedia("(width < 860px)");
+      const resized = () => finish(false);
+      layout.addEventListener("change", resized);
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", cancel);

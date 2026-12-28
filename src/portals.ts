@@ -246,7 +246,7 @@ export async function answerPortal(
     }
     // The page's sign-in can't be shown inside another page.
     return request.headers.get("sec-fetch-dest") === "iframe"
-      ? notePage(401, "This browser doesn't keep the portal's sign-in inside another page.", {
+      ? notePage(401, "Sign in to this portal again.", {
           label: "Open in a new tab",
           href: url.href,
         })

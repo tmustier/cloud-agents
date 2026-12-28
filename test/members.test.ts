@@ -68,6 +68,10 @@ describe("the workspace's members", () => {
     expect(all.disable("bob", 5)).toMatchObject({ disabledAt: 5, email: "bob@example.com" });
     expect(() => all.disable("ada", 5)).toThrow("primary");
     expect(() => all.disable("eve", 5)).toThrow("Unknown user");
+    expect(all.upsert({ owner: "bob", displayName: "Robert", keepDisabled: true })).toMatchObject({
+      disabledAt: 5,
+      displayName: "Robert",
+    });
     expect(all.upsert({ owner: "bob" }).disabledAt).toBeUndefined();
   });
 

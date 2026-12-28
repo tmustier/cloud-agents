@@ -8,7 +8,6 @@ import { api } from "./api.ts";
 import type { Approval } from "./api.ts";
 import { ticks } from "./haptics.ts";
 import { HeldPress, prefersReducedMotion, useHeightMorph, useHeld } from "./held.tsx";
-import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { KeyHint } from "./keys.tsx";
 import { Notice } from "./notice.tsx";
@@ -28,38 +27,6 @@ const SHORT_BODY = 400;
 const SHORT_LINES = 8;
 
 const callOf = ({ agentId, taskId, key }: Approval) => `${agentId}/${taskId}/${key}`;
-
-/** What waits for a decision, read again with the list of `agents`. */
-export function useApprovals(agents: ReadonlyArray<AgentRow> | undefined): Approvals {
-  const [waiting, setWaiting] = useState<ReadonlyArray<Approval>>([]);
-  const [problem, setProblem] = useState<Problem>();
-  const { sent } = useHeld();
-  const isReading = useRef(false);
-  const asking = new Set(agents?.flatMap((one) => (one.pendingApprovals > 0 ? [one.id] : [])));
-  const isAsked = asking.size > 0;
-  useEffect(() => {
-    if (!isAsked || isReading.current) {
-      return;
-    }
-    isReading.current = true;
-    void (async () => {
-      try {
-        setWaiting(await api.approvals());
-        setProblem(undefined);
-      } catch (error) {
-        setProblem(problemOf(error));
-      } finally {
-        isReading.current = false;
-      }
-    })();
-  }, [agents, isAsked]);
-  return {
-    waiting: waiting.filter(
-      (approval) => asking.has(approval.agentId) && !sent.has(callOf(approval)),
-    ),
-    problem: isAsked ? problem : undefined,
-  };
-}
 
 type LeavingApproval = { key: string; said: string; about: string };
 
@@ -203,9 +170,14 @@ function ApprovalCard({
               {body}
             </div>
           )}
-          {isLong && !isOpen && (
-            <button type="button" className="plain" onClick={() => setOpen(true)}>
-              Read all of it
+          {isLong && asker !== undefined && (
+            <button
+              type="button"
+              className="plain"
+              aria-expanded={isOpen}
+              onClick={() => setOpen(!isOpen)}
+            >
+              {isOpen ? "Show less" : "Read all of it"}
             </button>
           )}
           {warning !== undefined && <p className="warning">{warning}</p>}

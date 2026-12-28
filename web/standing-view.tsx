@@ -6,16 +6,13 @@ import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isWorkerWatch, watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { ago, NodeSign } from "./agent-list.tsx";
-import { api } from "./api.ts";
-import { useHeld, usePresence } from "./held.tsx";
+import { useEndings } from "./endings.ts";
+import { usePresence } from "./held.tsx";
 import { back, go, useNow } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
-import { Notice } from "./notice.tsx";
 import { isAmiss, needsOwner, standingOf } from "./sections.ts";
 import { Standing } from "./standing.tsx";
 
-// agent-default (not a user rule): 2026-12-28 — matches Standing's undo hold for ending a watch.
-const HOLD_MS = 5000;
 const EXIT_MS = 200;
 
 /** All active agents with repeating schedules or Cloudflare Worker watches. */
@@ -129,8 +126,6 @@ function StandingCard({
   );
 }
 
-const watchKey = (agent: string, url: string) => `stop watch ${agent} ${url}`;
-
 function WatchItem({
   agent,
   url,
@@ -140,9 +135,8 @@ function WatchItem({
   url: string;
   refresh: () => Promise<void>;
 }) {
-  const { presses, sent, press, problems } = useHeld();
-  const key = watchKey(agent, url);
-  const visible = !presses.has(key) && !sent.has(key);
+  const { keeps, endWatch } = useEndings(agent, refresh);
+  const visible = keeps(url);
   const { mounted, shown } = usePresence(visible, EXIT_MS);
   if (!mounted) {
     return null;
@@ -159,24 +153,10 @@ function WatchItem({
               {label}
             </a>
           </span>
-          <Button
-            hierarchy="tertiary"
-            onClick={() =>
-              press(key, {
-                said: "Stopped",
-                about: `watching ${label}`,
-                ms: HOLD_MS,
-                send: async () => {
-                  await api.unwatch(agent, url);
-                  await refresh();
-                },
-              })
-            }
-          >
+          <Button hierarchy="tertiary" onClick={() => endWatch(url)}>
             Stop
           </Button>
         </div>
-        <Notice problem={problems.get(key)} />
       </div>
     </li>
   );

@@ -60,6 +60,12 @@ async function call(path: string, init: RequestInit = {}, emptyStatus?: number):
     const body: unknown = await response.json().catch(() => undefined);
     const why =
       body !== null && typeof body === "object" && "error" in body ? body.error : undefined;
+    if (why === "no such project") {
+      throw new Error("That project no longer exists. Choose another project.");
+    }
+    if (why === "Your owner hasn't stored a GitHub login yet.") {
+      throw new Error("Add a GitHub login in Settings first.");
+    }
     throw new Error(typeof why === "string" ? why : `The server answered ${response.status}`);
   }
   return response;
@@ -241,7 +247,6 @@ export const api = {
     // No time limit: the agent's machine may have to start.
     return answerOf<Array<string>>(await call(`/agents/${id}/files`));
   },
-  approvals: () => read<Array<Approval>>("/approvals"),
   /** The key to subscribe a browser with, and whether the one at `endpoint` is notified. */
   push: (endpoint?: string) =>
     read<{ key: string; on: boolean }>(
@@ -300,6 +305,7 @@ export const api = {
       files: Array<string>;
       steer: boolean;
       id: string;
+      suggestedFor?: number;
       /** The Worker forgets the draft for this agent when it takes the message. */
       sendsDraft?: boolean;
     },
@@ -333,10 +339,15 @@ export const api = {
     });
     return answerOf<TimelineFile>(response);
   },
-  abort: (id: string) => change(`/agents/${id}/abort`),
+  abort: (id: string, onlyPending?: ReadonlyArray<string>) =>
+    changeForSure(`/agents/${id}/abort`, { onlyPending }),
   /** Asks the model again at once, after a failure or instead of waiting for the next try. */
   retry: (id: string) => change(`/agents/${id}/retry`),
-  stopTree: (id: string) => change(`/agents/${id}/stop`, { tree: true }),
+  stopTree: (id: string) =>
+    write<{ stopped: Array<string>; ends?: Array<string>; warnings?: Array<string> }>(
+      `/agents/${id}/stop`,
+      { tree: true },
+    ),
   /** The conversation was seen up to entry `through`; 0 marks it as unread. */
   seen: (id: string, through: number) => change(`/agents/${id}/seen`, { through }),
   pin: (id: string, pinned: boolean) => change(`/agents/${id}/pin`, { pinned }),
@@ -344,8 +355,15 @@ export const api = {
   later: (id: string, until: number | "news" | null, heldFor = 0) =>
     change(`/agents/${id}/later`, { until, heldFor }),
   /** `stops` ends the work of it and those it started first, without which a busy one is not archived. */
-  archive: (id: string, stops = false) => changeForSure(`/agents/${id}/archive`, { stops }),
-  unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),
+  archive: (id: string, ends: ReadonlyArray<string>, stops: boolean) =>
+    write<{ warnings?: Array<string> }>(
+      `/agents/${id}/archive`,
+      { ends, stops },
+      TIMEOUT_MS,
+      "POST",
+      true,
+    ),
+  unwatch: (id: string, url: string) => changeForSure(`/agents/${id}/watches`, { stop: url }),
   schedule: (id: string, what: "run" | "pause" | "resume" | "stop", schedule: string) =>
     changeForSure(`/agents/${id}/schedules`, { [what]: schedule }),
   /** `url` opens the portal once, in this browser; `address` can be kept. */
@@ -368,9 +386,14 @@ export const api = {
   move: (id: string, project: string | null) => change(`/agents/${id}/project`, { project }),
   /** Shares an agent, and those it started, with the workspace. */
   share: (id: string, sharing: Sharing) => change(`/agents/${id}/sharing`, { sharing }),
-  /** Adds a member, or changes the one with this id and lets them in again. What is left out stays. */
-  setMember: (of: { owner: string; displayName?: string; email?: string; role?: Member["role"] }) =>
-    change("/users", of),
+  /** Adds a member, or changes the one with this id and lets them in again unless keepDisabled. What is left out stays. */
+  setMember: (of: {
+    owner: string;
+    displayName?: string;
+    email?: string;
+    role?: Member["role"];
+    keepDisabled?: true;
+  }) => change("/users", of),
   disableMember: (owner: string) => remove(`/users/${encodeURIComponent(owner)}`),
   signIns: () => read<Array<SignInRow>>("/logins"),
   /** Starts a sign-in; `method` picks one of the provider's ways when the usual one doesn't work. */
@@ -406,8 +429,11 @@ export const api = {
   setDetails: (of: Partial<Details>) => change("/details", of, "PUT"),
   allSecrets: () => read<Array<SecretRow>>("/secrets"),
   /** Left out, `value` and `use` stay as they are. */
-  setSecret: (name: string, repo: string | undefined, of: { value?: string; use?: SecretUse }) =>
-    change(`/secrets/${name}${ofRepo(repo)}`, of, "PUT"),
+  setSecret: (
+    name: string,
+    repo: string | undefined,
+    of: { value?: string; use?: SecretUse; createOnly?: true },
+  ) => change(`/secrets/${name}${ofRepo(repo)}`, of, "PUT"),
   removeSecret: (name: string, repo: string | undefined) =>
     remove(`/secrets/${name}${ofRepo(repo)}`),
 };

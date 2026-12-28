@@ -234,6 +234,7 @@ function Page() {
             key={`${route.fresh} ${route.project ?? ""}`}
             models={models}
             agents={agents ?? []}
+            checkedStarts={listVersion > 0 || problem !== undefined}
             project={route.project}
             onStarted={refresh}
           />

@@ -81,6 +81,8 @@ export type MessageEnvelope = {
   files?: Array<FileRef>;
   /** Answers to its open questions, which then make up the text. */
   answers?: Array<AskAnswer>;
+  /** The outcome that offered this one-press reply. */
+  suggestedFor?: number;
 };
 
 /** A model an agent can use (`GET /models`). */
@@ -108,6 +110,7 @@ export type AgentSettings = {
 
 /** What the first message of a new agent brings besides its task. */
 export type FirstMessage = Omit<AgentSettings, "model"> & {
+  messageId?: string;
   usesSandboxSettings?: boolean;
   files?: Array<FileRef>;
   /** Where the agent starts. */
@@ -361,10 +364,6 @@ export type FleetTreeEntry = {
   depth: number;
 };
 
-/**
- * Orders agents into a parent/child forest (newest roots first; children oldest-first under each parent).
- * Cycle-safe: any agent whose parent is absent or forms a cycle is promoted to a root.
- */
 /** `tree` without the finished families that agents other than `self` started; `finished` says how many went. */
 export function withoutFinished(
   tree: ReadonlyArray<FleetTreeEntry>,
@@ -396,6 +395,10 @@ export function withoutFinished(
   return shown;
 }
 
+/**
+ * Orders agents into a parent/child forest (newest roots first; children oldest-first under each parent).
+ * Cycle-safe: any agent whose parent is absent or forms a cycle is promoted to a root.
+ */
 export function formatFleetTree(agents: ReadonlyArray<AgentRecord>): Array<FleetTreeEntry> {
   const byId = new Map(agents.map((a) => [a.id, a]));
   const childrenByParent = new Map<string, Array<AgentRecord>>();

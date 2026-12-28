@@ -81,4 +81,16 @@ it("shows an agent that was woken and had nothing to say as woken, without an an
   ];
   const shown = withTurns(rowsOf(entries, IDLE), false);
   expect(shown.map(({ kind }) => kind)).toEqual(["event", "turn"]);
+  const asked = withTurns(
+    rowsOf(
+      [
+        { id: 1, role: "user", source: "user", parts: [{ type: "text", text: "Do it" }] },
+        ...entries.slice(1),
+      ],
+      IDLE,
+    ),
+    false,
+  );
+  expect(asked.map(({ kind }) => kind)).toEqual(["message", "turn"]);
+  expect(asked[1]).toMatchObject({ rows: [{ kind: "steps", steps: [{ kind: "call" }] }] });
 });

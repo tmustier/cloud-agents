@@ -17,6 +17,19 @@ it("offers replies only to the answer the chat shows", () => {
   const agent = { replies: ["Yes", "No"], saidThrough: 12 };
   expect(repliesAt(12, agent)).toEqual(["Yes", "No"]);
   expect(repliesAt(16, agent)).toEqual([]);
+  expect(
+    repliesAt(16, agent, [
+      { id: 12, role: "assistant" },
+      { id: 16, role: "summary" },
+    ]),
+  ).toEqual(["Yes", "No"]);
+  expect(
+    repliesAt(16, agent, [
+      { id: 12, role: "assistant" },
+      { id: 14, role: "reset" },
+      { id: 16, role: "summary" },
+    ]),
+  ).toEqual([]);
   expect(repliesAt(8, agent)).toEqual([]);
   expect(repliesAt(undefined, agent)).toEqual([]);
   expect(repliesAt(undefined, { replies: ["Yes"] })).toEqual([]);

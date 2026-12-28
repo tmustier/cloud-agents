@@ -2,6 +2,7 @@ import { useCallback, useMemo } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { ancestorsOf } from "../clients/pi-roam/agent-tree.ts";
 import { api } from "./api.ts";
+import type { ArchivePlan } from "./archive.ts";
 import { ARCHIVE, LATER, useHeld } from "./held.tsx";
 import { dueWords } from "./later.ts";
 
@@ -55,18 +56,30 @@ export function useWithoutAway(
 export function useArchive(refresh: () => Promise<void>) {
   const { press } = useHeld();
   return useCallback(
-    (agents: ReadonlyArray<Pick<AgentRow, "id" | "name">>, stops = false) => {
+    (agents: ReadonlyArray<ArchivePlan>) => {
       const [first] = agents;
       if (first === undefined) {
         return;
       }
       press(`${ARCHIVE}${agents.map(({ id }) => id).join(" ")}`, {
-        said: stops ? "Stopped and archived" : "Archived",
+        said: first.busy ? "Stopped and archived" : "Archived",
         about: agents.length === 1 ? first.name : `${agents.length} agents`,
         ms: HOLD_MS,
         send: async () => {
-          await Promise.all(agents.map(({ id }) => api.archive(id, stops)));
+          const results = await Promise.allSettled(
+            agents.map(({ id, ends, busy }) => api.archive(id, ends, busy)),
+          );
           await refresh();
+          const refused = results.find((result) => result.status === "rejected");
+          if (refused !== undefined) {
+            throw refused.reason;
+          }
+          const warnings = results.flatMap((result) =>
+            result.status === "fulfilled" ? (result.value.warnings ?? []) : [],
+          );
+          if (warnings.length > 0) {
+            throw new Error(warnings.join(" · "));
+          }
         },
       });
     },

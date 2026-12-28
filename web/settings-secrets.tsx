@@ -369,6 +369,7 @@ function NewSecret({ refresh, onSaved }: { refresh: () => Promise<void>; onSaved
       }
       save={async () => {
         await api.setSecret(name, repo ?? undefined, {
+          createOnly: true,
           value: kind === "card" ? JSON.stringify(card) : value,
           use: chosenUse(),
         });

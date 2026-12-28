@@ -440,6 +440,10 @@ p.under {
 }
 
 /* What scrolls keeps its layers to itself, below the buttons that float over it. */
+.list > .scroll {
+  scrollbar-gutter: stable;
+}
+
 .scroll {
   isolation: isolate;
   flex: 1;
@@ -529,7 +533,13 @@ p.under {
   font-size: var(--text-body);
 }
 
-.result > :last-child {
+.result > :first-child {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.result > :last-child:not(:first-child) {
   flex: none;
   font-size: var(--text-dense);
 }
@@ -911,6 +921,15 @@ p.under {
   color: var(--on-accent);
 }
 
+.row[data-readied] .mark {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.row[aria-busy] {
+  opacity: 0.6;
+}
+
 .behind button {
   flex: none;
   inline-size: 84px;
@@ -1176,6 +1195,11 @@ p.under {
 
 .inside .turn > .fold {
   padding-inline-start: 0;
+}
+
+.file-note {
+  font-size: var(--text-dense);
+  overflow-wrap: anywhere;
 }
 
 .made {
@@ -2164,7 +2188,6 @@ a.sub:active {
 .map-sheet {
   position: fixed;
   inset: 0;
-  z-index: 60;
   display: flex;
   background: var(--semantic-color-background-canvas);
 }
@@ -2864,7 +2887,7 @@ a.sub:active {
 }
 
 @media (pointer: coarse) {
-  .approval button {
+  .approval .buttons button {
     min-block-size: 44px;
     padding-inline: 18px;
   }
@@ -3004,6 +3027,10 @@ a.sub:active {
   color: var(--quiet);
   font: inherit;
   font-size: var(--text-dense);
+}
+
+.option kbd:empty {
+  visibility: hidden;
 }
 
 .option[data-pick],
@@ -3477,6 +3504,12 @@ a.sub:active {
   white-space: nowrap;
 }
 
+.event .gist,
+.fold[open] > summary > .gist {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .gist b {
   font-weight: 600;
 }
@@ -3929,14 +3962,21 @@ a.sub:active {
   display: flex;
   align-items: center;
   gap: 8px;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  /* agent-default (not a user rule): 2026-12-28 — keep part of the chat visible with the keyboard up. */
+  max-block-size: calc(var(--page-height, 100dvh) * 0.3);
+  overflow: auto;
   padding: 2px 12px 8px;
-  scrollbar-width: none;
-  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
 
-.steps::-webkit-scrollbar {
-  display: none;
+.steps .step {
+  padding-block: 6px;
+  border-radius: var(--round-card);
+}
+
+.step .gist {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .step {
@@ -3945,7 +3985,7 @@ a.sub:active {
   flex: none;
   align-items: center;
   gap: 6px;
-  max-inline-size: min(78vw, 420px);
+  max-inline-size: min(100%, 78vw, 420px);
   min-block-size: 36px;
   padding-inline: 14px;
   border-radius: var(--round-full);
@@ -4630,6 +4670,15 @@ dialog.later {
   padding: 24px 12px 12px;
 }
 
+.start:has(> .notice) {
+  gap: 12px;
+}
+
+.start > .notice {
+  margin-inline: 0;
+  margin-block-end: 0;
+}
+
 .start > :first-child {
   margin-block-start: auto;
 }
@@ -4968,9 +5017,14 @@ button.setup-line:is(:active, [data-popup-open]) {
   white-space: nowrap;
 }
 
+.tools > button[popovertarget="more"] {
+  anchor-name: --chat-more;
+}
+
 .menu {
   position: fixed;
   inset: calc(50px + env(safe-area-inset-top)) 8px auto auto;
+  right: anchor(--chat-more right, 8px);
   margin: 0;
   padding: 4px;
   border: var(--line);
@@ -5018,7 +5072,7 @@ button.setup-line:is(:active, [data-popup-open]) {
 }
 
 .files {
-  padding: 12px 0 24px;
+  padding: 12px 0 calc(24px + env(safe-area-inset-bottom));
 }
 
 .files > .quiet {
@@ -5383,6 +5437,18 @@ button.number {
 
 .hold-new .new {
   z-index: 11;
+  overflow: clip;
+  touch-action: none;
+}
+
+.tick-held {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  left: -84px;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0.01;
   touch-action: none;
 }
 
@@ -5501,12 +5567,11 @@ button.number {
 
 .sheet .name {
   margin: 0;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: var(--text-head);
   font-weight: 600;
   line-height: 22px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .sheet .name ~ :is(.quiet, .under) {
@@ -5615,6 +5680,7 @@ button.number {
   background: var(--pressed);
 }
 
+.menu button[data-kind="stop"],
 .act[data-kind="stop"] {
   color: var(--semantic-color-text-negative);
 }
@@ -5730,12 +5796,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   .box,
   .steps {
     padding-inline: 16px;
-  }
-
-  .steps {
-    flex-wrap: wrap;
-    overflow: visible;
-    mask-image: none;
   }
 
   .next .notice {
@@ -5959,6 +6019,14 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 .portal h1 {
   flex: 1;
+}
+
+.portal {
+  padding-block-end: env(safe-area-inset-bottom);
+}
+
+.rows:is(.settings, .usage) {
+  padding-block-end: calc(24px + env(safe-area-inset-bottom));
 }
 
 .portal iframe {
@@ -6951,11 +7019,6 @@ img.logo {
       var(--semantic-transition-fade-timing-function) backwards;
   }
 
-  .field > :is(.send, .stop)[data-swap] {
-    animation: action-swap var(--semantic-transition-movement-popup-duration)
-      var(--semantic-transition-movement-popup-timing-function) backwards;
-  }
-
   @supports (interpolate-size: allow-keywords) {
     :is(.fold, .job, .job .script, .file) {
       interpolate-size: allow-keywords;
@@ -7041,12 +7104,5 @@ img.logo {
   from {
     opacity: 0;
     translate: 0 -4px;
-  }
-}
-
-@keyframes action-swap {
-  from {
-    opacity: 0;
-    scale: 0.85;
   }
 }

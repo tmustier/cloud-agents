@@ -10,6 +10,8 @@ import { markOf } from "./device.ts";
 import { namesIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
 import { back, go, problemOf } from "./hooks.ts";
+import type { Problem } from "./hooks.ts";
+import { Notice } from "./notice.tsx";
 import { BackIcon } from "./icons.tsx";
 import { storedPlaces, storePlaces } from "./kept.ts";
 import { liveCall } from "./live-call.ts";
@@ -68,12 +70,14 @@ function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Pl
 export function NewAgent({
   models,
   agents,
+  checkedStarts,
   project: asked,
   onStarted,
 }: {
   models: Models | undefined;
   /** Newest first. */
   agents: ReadonlyArray<AgentRow>;
+  checkedStarts: boolean;
   /** Where the address asks it to start, instead of where one was started last: a project's id, or `none`. */
   project?: string | undefined;
   onStarted: () => Promise<void>;
@@ -85,44 +89,67 @@ export function NewAgent({
   );
   const [projects, setProjects] = useState<Array<ProjectRow> | undefined>(() => cached?.projects);
   const [picks, setPicks] = useState<Place>();
+  const [problem, setProblem] = useState<Problem>();
+  const [attempt, retry] = useState(0);
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      api.repositories().then(
-        (found) => found.map((one) => one.repo),
-        () => [] as Array<string>,
-      ),
-      api.projects().catch(() => [] as Array<ProjectRow>),
-    ]).then(([repos, projs]) => {
+    void Promise.allSettled([api.repositories(), api.projects()]).then(([repos, projs]) => {
       if (!active) {
         return;
       }
-      setRepositories(repos);
-      setProjects(projs);
-      storePlaces({ projects: projs, repositories: repos });
+      const found = repos.status === "fulfilled" ? repos.value.map((one) => one.repo) : undefined;
+      const listed = projs.status === "fulfilled" ? projs.value : undefined;
+      if (found !== undefined) {
+        setRepositories(found);
+      }
+      if (listed !== undefined) {
+        setProjects(listed);
+      }
+      if (found !== undefined && listed !== undefined) {
+        storePlaces({ projects: listed, repositories: found });
+        setProblem(undefined);
+      } else {
+        const failure =
+          projs.status === "rejected"
+            ? problemOf(projs.reason)
+            : repos.status === "rejected"
+              ? problemOf(repos.reason)
+              : undefined;
+        if (failure !== undefined) {
+          const missingList = listed === undefined ? "projects" : "repositories";
+          setProblem({
+            ...failure,
+            text: failure.text.includes(missingList)
+              ? failure.text
+              : `Couldn't load ${missingList}. ${failure.text}`,
+          });
+        }
+      }
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const places = useMemo(
     () =>
-      projects === undefined || repositories === undefined
+      (projects === undefined || repositories === undefined) && problem === undefined
         ? undefined
-        : byUse(placesOf(projects, repositories), agents),
-    [projects, repositories, agents],
+        : byUse(placesOf(projects ?? [], repositories ?? []), agents),
+    [projects, repositories, agents, problem],
   );
   // The device knows the place picked last only by its mark, so its name waits for the lists.
   const [hasLast] = useState(() => namesIn(localStorage).some((name) => LAST_PLACE.test(name)));
   const named = asked === undefined ? undefined : askedPlace(asked, places);
+  const last =
+    asked === undefined ? places?.find((one) => one.kind !== "none" && wasLast(one)) : undefined;
+  const place = picks ?? named ?? last ?? NOWHERE;
   const isFinding =
     picks === undefined &&
     named === undefined &&
-    places === undefined &&
-    (hasLast || asked !== undefined);
-  const place =
-    picks ?? named ?? places?.find((one) => one.kind !== "none" && wasLast(one)) ?? NOWHERE;
+    last === undefined &&
+    (asked !== undefined || (hasLast && (places === undefined || problem !== undefined)));
+  const missing = isFinding && places !== undefined;
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   const pickPlace = (next: Place) => {
     setPicks(next);
@@ -132,18 +159,21 @@ export function NewAgent({
     setPicked(next);
     rememberChoice(all, next);
   };
+  const screen = useRef<HTMLElement>(null);
   const { report } = useHeld();
-  const isOpen = useRef(false);
-  useEffect(() => {
-    isOpen.current = true;
-    return () => {
-      isOpen.current = false;
-    };
-  }, []);
-  /** Shows the agent `id`, with the voice call if there is one, unless its owner has gone elsewhere meanwhile. */
-  const show = (id: string) =>
+  const [busy, setSending] = useState(false);
+  const received = useMemo(
+    () =>
+      new Set(
+        agents.flatMap(({ requestId }) =>
+          requestId?.startsWith("new:") ? [requestId.split(":")[1] ?? ""] : [],
+        ),
+      ),
+    [agents],
+  );
+  const show = (id: string, from: string) =>
     afterSwipe(() => {
-      if (isOpen.current) {
+      if (screen.current !== null && location.href === from) {
         liveCall.follow(id);
         go(`/a/${id}`, true);
       }
@@ -154,21 +184,35 @@ export function NewAgent({
     sendsDraft: boolean,
     started?: (id: string) => void,
   ) => {
+    if (missing) {
+      throw new Error("Choose a project or No project before starting.");
+    }
     if (choice === undefined || isFinding) {
       throw new Error(
         `The ${choice === undefined ? "models" : "projects"} are still loading. Try again in a moment.`,
       );
     }
-    const request = api.start({
+    const input = {
       task: text,
       files,
-      requestId: key,
       sendsDraft,
       ...choice,
       ...(place.kind === "project" && { project: place.id }),
       ...(place.kind === "repository" && { repo: place.repo }),
-    });
-    starting.current = request.then(({ id }) => id);
+    };
+    const request = async () => {
+      let requestId = key;
+      if (sendsDraft) {
+        const bytes = new TextEncoder().encode(JSON.stringify(input));
+        const signature = Array.from(
+          new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+        ).join(".");
+        requestId = `new:${key}:${signature}`;
+      }
+      const { id } = await api.start({ ...input, requestId });
+      return id;
+    };
+    starting.current = request();
     try {
       const id = await starting.current;
       started?.(id);
@@ -180,7 +224,7 @@ export function NewAgent({
     }
   };
   return (
-    <section className="chat" aria-label="New agent">
+    <section ref={screen} className="chat" aria-label="New agent">
       <header className="bar">
         <button
           type="button"
@@ -190,7 +234,9 @@ export function NewAgent({
         >
           <BackIcon />
         </button>
-        <h1 className="shown">New agent</h1>
+        <h1 className="shown" aria-live="polite">
+          {busy ? "Starting agent…" : "New agent"}
+        </h1>
       </header>
       <div className="scroll start">
         {models?.models.length === 0 && (
@@ -201,7 +247,9 @@ export function NewAgent({
             </button>
           </p>
         )}
-        <div className="setup" role="group" aria-label="Where it works, and with what">
+        <Notice problem={problem} retry={() => retry(attempt + 1)} />
+        {missing && <p>Choose a project or No project before starting.</p>}
+        <div inert={busy} className="setup" role="group" aria-label="Where it works, and with what">
           <ProjectPicker
             className="setup-line"
             places={places}
@@ -231,15 +279,18 @@ export function NewAgent({
       </div>
       <MessageBox
         draft="new"
+        received={checkedStarts ? received : undefined}
         model={choice?.model}
         placeholder="Describe a task"
         focused
         actionsRef={actions}
         send={async (message) => {
+          const from = location.href;
+          setSending(true);
           try {
-            show(await start(message, true));
+            show(await start(message, true), from);
           } catch (error) {
-            if (!isOpen.current) {
+            if (screen.current === null || location.href !== from) {
               const { text, signedOut } = problemOf(error);
               report({
                 text: `The new agent didn’t start: ${text} What you wrote is back in New agent.`,
@@ -247,6 +298,8 @@ export function NewAgent({
               });
             }
             throw error;
+          } finally {
+            setSending(false);
           }
         }}
         onTask={async (text, hear) => {
@@ -262,9 +315,11 @@ export function NewAgent({
             }
             return;
           }
-          show(
-            await start({ text, files: [], key }, false, (started) => hear(taskMessageId(started))),
+          const from = location.href;
+          const id = await start({ text, files: [], key }, false, (started) =>
+            hear(taskMessageId(started)),
           );
+          show(id, from);
         }}
       />
     </section>

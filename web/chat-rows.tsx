@@ -5,12 +5,20 @@ import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
-import { createContext, lazy, memo, Suspense, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  lazy,
+  memo,
+  Suspense,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
-import { signOf } from "../clients/pi-roam/agent-groups.ts";
-import type { Mark } from "../clients/pi-roam/agent-groups.ts";
+import { treesOf } from "./sections.ts";
 import type { AgentLanding, AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { familyOf, treeOf } from "../clients/pi-roam/agent-tree.ts";
+import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { didOf, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
 import type {
@@ -51,7 +59,7 @@ const MapView = lazy(() => import("./map-view.tsx").then((m) => ({ default: m.Ma
 import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
 import { withoutPictureMarks } from "./sending.ts";
-import { startedWords } from "./started.ts";
+import { childOrder, startedWords } from "./started.ts";
 
 const NONE: ReadonlyArray<AgentLanding> = [];
 
@@ -235,9 +243,11 @@ export function Retrying({
 }
 
 function workedFor(turn: Turn): string {
-  return turn.ms === undefined || turn.ms < 1000
-    ? didWords(turn.rows.flatMap((row) => (row.kind === "steps" ? row.steps : [])))
-    : `Worked for ${spanWords(turn.ms)}`;
+  const steps = turn.rows.flatMap((row) => (row.kind === "steps" ? row.steps : []));
+  const { failed } = didOf(steps);
+  const title =
+    turn.ms === undefined || turn.ms < 1000 ? didWords(steps) : `Worked for ${spanWords(turn.ms)}`;
+  return failed > 0 ? `${title} · ${failed} failed` : title;
 }
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -265,7 +275,7 @@ export function spanWords(ms: number): string {
   return `${hours === 1 ? "1 hour" : `${hours} hours`}${rest === 0 ? "" : ` ${rest} min`}`;
 }
 
-function Event({ row }: { row: Extract<Row, { kind: "event" }> }) {
+export function Event({ row, note }: { row: Extract<Row, { kind: "event" }>; note?: string }) {
   const line = (
     <>
       {row.url === undefined ? (
@@ -276,6 +286,7 @@ function Event({ row }: { row: Extract<Row, { kind: "event" }> }) {
         </a>
       )}
       : {row.title}
+      {note !== undefined && <span className="quiet"> · {note}</span>}
     </>
   );
   const time = row.at !== undefined && <Clock at={row.at} />;
@@ -331,7 +342,10 @@ function MadeRow({ agent, made }: { agent: string; made: Made }) {
         ) : null,
       )}
       {pages.map((page) => (
-        <LivePage key={page.id} id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />
+        <Fragment key={page.id}>
+          <LivePage id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />
+          <FileNote file={page} />
+        </Fragment>
       ))}
       <StartedAgents parent={agent} started={made.agents} />
     </div>
@@ -345,7 +359,7 @@ export function nodesOf(agents: ReadonlyArray<AgentRow>): Map<string, AgentNode>
     nodes.set(node.agent.id, node);
     node.children.forEach(keep);
   };
-  treeOf(agents).forEach(keep);
+  treesOf(agents).forEach(keep);
   return nodes;
 }
 
@@ -378,17 +392,6 @@ function StartedAgents({
   );
 }
 
-const FIRST: ReadonlyArray<Mark> = [
-  "needsYou",
-  "failed",
-  "working",
-  "retrying",
-  "waiting",
-  "unread",
-  "done",
-  "none",
-];
-
 /** What the agents an agent `started`, and those below them, are up to: one line that opens to a line for each. */
 export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
   const now = useNow();
@@ -396,7 +399,7 @@ export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
     return null;
   }
   // As in the list: those that need their owner first, then those at work.
-  const children = started.toSorted((a, b) => FIRST.indexOf(signOf(a)) - FIRST.indexOf(signOf(b)));
+  const children = started.toSorted(childOrder);
   return (
     <Fold
       title={
@@ -473,7 +476,13 @@ export function Said({
       data-linked={linked ? "" : undefined}
       data-leaving={isLeaving ? "" : undefined}
       data-acts={showsActs || linked ? "" : undefined}
-      onClick={() => setShowsActs(!showsActs)}
+      onClick={({ currentTarget, nativeEvent }) => {
+        const path = nativeEvent.composedPath();
+        const own = [...currentTarget.querySelectorAll("a,button,img,video,audio")];
+        if (!own.some((one) => path.includes(one))) {
+          setShowsActs(!showsActs);
+        }
+      }}
     >
       {note !== undefined && !isLeaving && <span className="quiet">{note}</span>}
       {children}
@@ -565,7 +574,16 @@ function useSharedAgent(agent: string): string | undefined {
   return isShared ? agent : undefined;
 }
 
-function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {
+function FileNote({ file, named = false }: { file: TimelineFile; named?: boolean }) {
+  return file.note === undefined ? null : (
+    <span className="quiet file-note">
+      {named ? `${file.name}: ` : ""}
+      {file.note}
+    </span>
+  );
+}
+
+export function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {
   const urlOf = useFileUrl(agent);
   const pictures = files.filter((file) => file.contentType.startsWith("image/"));
   const recordings = files.filter((file) => file.contentType.startsWith("video/"));
@@ -573,19 +591,28 @@ function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineF
   return (
     <>
       <Pictures shots={pictures.map((file) => ({ src: urlOf(file), alt: file.name }))} />
+      {pictures.map((file) => (
+        <FileNote key={file.id} file={file} named={pictures.length > 1} />
+      ))}
       {recordings.map((file) => (
-        <Recording key={file.id} src={urlOf(file)} label={file.name} />
+        <Fragment key={file.id}>
+          <Recording src={urlOf(file)} label={file.name} />
+          <FileNote file={file} />
+        </Fragment>
       ))}
       {others.map((file) => (
-        <FileCard.Root key={file.id}>
-          <FileCard.Icon>
-            <DraftIcon />
-          </FileCard.Icon>
-          <FileCard.Title render={<a href={urlOf(file)} download={file.name} />}>
-            {file.name}
-          </FileCard.Title>
-          <FileCard.Description>{size(file.size)}</FileCard.Description>
-        </FileCard.Root>
+        <Fragment key={file.id}>
+          <FileCard.Root>
+            <FileCard.Icon>
+              <DraftIcon />
+            </FileCard.Icon>
+            <FileCard.Title render={<a href={urlOf(file)} download={file.name} />}>
+              {file.name}
+            </FileCard.Title>
+            <FileCard.Description>{size(file.size)}</FileCard.Description>
+          </FileCard.Root>
+          <FileNote file={file} />
+        </Fragment>
       ))}
     </>
   );
@@ -792,7 +819,10 @@ function StepsRow({
   whole: Whole;
 }) {
   const last = steps.at(-1);
-  const running = steps.findLast((step) => step.kind === "call" && isGoing(step));
+  const running =
+    steps.find((step) => step.kind === "call" && step.status === "running") ??
+    steps.find((step) => step.kind === "call" && step.status === "parked") ??
+    steps.find((step) => step.kind === "call" && isGoing(step));
   const tailText =
     running?.kind === "call" && running.output !== ""
       ? running.output.trimEnd().split("\n").slice(-6).join("\n")
@@ -803,7 +833,7 @@ function StepsRow({
   if (steps.length === 1 && last !== undefined && !going && !tailPresence.mounted) {
     return <StepRow step={last} whole={whole} />;
   }
-  const now = running ?? last;
+  const now = running ?? (last?.kind === "thought" ? last : undefined);
   const { failed } = didOf(steps);
   return (
     <>
@@ -811,7 +841,9 @@ function StepsRow({
         title={
           going && now !== undefined ? (
             <>
-              <span className="working" aria-hidden="true" />{" "}
+              {running?.kind !== "call" || running.status !== "parked" ? (
+                <span className="working" aria-hidden="true" />
+              ) : null}{" "}
               {now.kind === "call" ? <CallWords call={now} /> : "Thinking…"}
             </>
           ) : (
@@ -820,7 +852,12 @@ function StepsRow({
         }
         note={
           going
-            ? running?.kind === "call" && <Elapsed key={running.key} call={running} />
+            ? running?.kind === "call" &&
+              (running.status === "parked" ? (
+                callNote(running)
+              ) : (
+                <Elapsed key={running.key} call={running} />
+              ))
             : failed > 0 && <span className="failed">{failed} failed</span>
         }
       >

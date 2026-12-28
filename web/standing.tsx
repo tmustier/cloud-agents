@@ -9,13 +9,12 @@ import {
 } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
-import { useHeld, usePresence } from "./held.tsx";
+import { useEndings } from "./endings.ts";
+import { usePresence } from "./held.tsx";
 import { useAction, useNow } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 
-// agent-default (not a user rule): 2026-12-27 — how long ending a schedule, which can't be undone after, can be taken back.
-const HOLD_MS = 5000;
 const EXIT_MS = 200;
 
 /** What an agent does again and again: when, what came of it last, and when next, with what its owner can do about it. */
@@ -49,8 +48,8 @@ function JobItem({
   row: ScheduleRow;
   refresh: () => Promise<void>;
 }) {
-  const { presses, sent } = useHeld();
-  const visible = !presses.has(keyOf(row.id)) && !sent.has(keyOf(row.id));
+  const { keeps } = useEndings(agent, refresh);
+  const visible = keeps(row.id);
   const { mounted, shown } = usePresence(visible, EXIT_MS);
   if (!mounted) {
     return null;
@@ -64,8 +63,6 @@ function JobItem({
   );
 }
 
-const keyOf = (schedule: string) => `end schedule ${schedule}`;
-
 function Job({
   agent,
   row,
@@ -76,7 +73,7 @@ function Job({
   refresh: () => Promise<void>;
 }) {
   const now = useNow();
-  const { press, problems } = useHeld();
+  const { endSchedule } = useEndings(agent, refresh);
   const { pending, problem, run } = useAction();
   // What it last came to when it was told to run: another result, or a later one, is that run's.
   const [askedAt, setAskedAt] = useState<number>();
@@ -144,7 +141,7 @@ function Job({
           </>
         )}
       </details>
-      <Notice problem={problem ?? problems.get(keyOf(id))} />
+      <Notice problem={problem} />
       <div className="buttons">
         <Button hierarchy="secondary" disabled={pending || isRunning} onClick={() => act("run")}>
           {isRunning ? "Running…" : "Run now"}
@@ -156,21 +153,7 @@ function Job({
         >
           {isPaused ? "Resume" : "Pause"}
         </Button>
-        <Button
-          hierarchy="tertiary"
-          disabled={pending}
-          onClick={() =>
-            press(keyOf(id), {
-              said: "Ended",
-              about: "the schedule",
-              ms: HOLD_MS,
-              send: async () => {
-                await api.schedule(agent, "stop", id);
-                await refresh();
-              },
-            })
-          }
-        >
+        <Button hierarchy="tertiary" disabled={pending} onClick={() => endSchedule(id)}>
           End
         </Button>
       </div>

@@ -189,6 +189,8 @@ describe("slack helpers", () => {
       }),
     ).toEqual({
       kind: "message",
+      isDm: false,
+      hasFiles: false,
       eventId: "Ev123",
       channel: "C123",
       threadTs: "1700.001",
@@ -226,10 +228,24 @@ describe("slack helpers", () => {
       }),
     ).toEqual({ kind: "ignore" });
 
+    expect(
+      parseSlackEventPayload({
+        type: "event_callback",
+        event: {
+          type: "message",
+          channel_type: "im",
+          subtype: "file_share",
+          channel: "D",
+          ts: "1",
+          user: OWNER_SLACK_ID,
+        },
+      }),
+    ).toMatchObject({ kind: "message", hasFiles: true, isDm: true });
     expect(stripBotMention("<@U0123ABC> hello")).toBe("hello");
   });
 
   it("parses Slack slash-like commands and steer/queue prefixes", () => {
+    expect(parseSlackCommand("!typo")).toEqual({ kind: "unknown" });
     expect(parseSlackCommand("!ls")).toEqual({ kind: "fleet" });
     expect(parseSlackCommand("!fleet")).toEqual({ kind: "fleet" });
     expect(parseSlackCommand("!approvals")).toEqual({ kind: "approvals" });
@@ -283,12 +299,14 @@ describe("slack helpers", () => {
     });
 
     const blocks = buildApprovalBlocks({
+      url: "https://example.org/a/agent-1",
       agentName: "inbox-helper",
       agentId: "agent-1",
       taskId: "12",
       view: askView("superhuman__send_draft", { draft_id: "d1" }),
       key: "deadbeef12345678",
     });
+    expect(JSON.stringify(blocks[1])).toContain("<https://example.org/a/agent-1|Open it>");
     expect(blocks).toHaveLength(3);
     expect(blocks[2]?.["type"]).toBe("actions");
 
