@@ -53,7 +53,6 @@ export type JobSpec = {
 
 export const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 // Cloudflare's largest instance.
 const LARGEST: JobSize = { vcpu: 4, memoryMib: 12_288, diskMb: 20_000 };
 
@@ -134,7 +133,7 @@ export function parseSchedule(value: unknown): JobSchedule {
     throw new Error("schedule.timeZone is required with at");
   }
   // Throws a RangeError for a zone that does not exist.
-  wallClock(0, timeZone);
+  Intl.DateTimeFormat("en-GB", { timeZone });
   if (weekday === undefined) {
     return { at, timeZone };
   }
@@ -234,46 +233,21 @@ export function nextRun(schedule: JobSchedule, after: number): number {
     return (Math.floor((after - offset) / every) + 1) * every + offset;
   }
   const { at, timeZone, weekday } = schedule;
-  const today = wallClock(after, timeZone);
-  const midnight = today - (today % DAY_MS);
-  const [hours = 0, minutes = 0] = at.split(":").map(Number);
-  for (let day = 0; day <= 8; day++) {
-    const wall = midnight + day * DAY_MS + (hours * 60 + minutes) * MINUTE_MS;
-    const due = instantOf(wall, timeZone);
-    if (due > after && (weekday === undefined || new Date(wall).getUTCDay() === weekday)) {
-      return due;
-    }
-  }
-  throw new Error("no next run found");
+  const today = Temporal.Instant.fromEpochMilliseconds(after)
+    .toZonedDateTimeISO(timeZone)
+    .toPlainDate();
+  const days = weekday === undefined ? 0 : (weekday + 7 - today.dayOfWeek) % 7;
+  const date = today.add({ days });
+  const due = instantOf(date, at, timeZone);
+  return due > after
+    ? due
+    : instantOf(date.add({ days: weekday === undefined ? 1 : 7 }), at, timeZone);
 }
 
-/** The wall clock in `timeZone` at `instant`, written as if it were UTC. */
-function wallClock(instant: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(instant);
-  const read = (type: string) => Number(parts.find((part) => part.type === type)?.value);
-  return Date.UTC(
-    read("year"),
-    read("month") - 1,
-    read("day"),
-    read("hour"),
-    read("minute"),
-    read("second"),
-  );
-}
-
-export function instantOf(wall: number, timeZone: string): number {
-  const guess = wall - (wallClock(wall, timeZone) - wall);
-  // The offset at the guess is the right one, unless the clocks change in between.
-  return wall - (wallClock(guess, timeZone) - guess);
+// agent-default (not a user rule): 2026-12-28 — Temporal’s compatible handling of changes to the clock.
+/** The first occurrence of a repeated wall time, or shifted forward by the gap if the clocks skip it. */
+export function instantOf(date: Temporal.PlainDate, at: string, timeZone: string): number {
+  return date.toZonedDateTime({ timeZone, plainTime: at }).epochMilliseconds;
 }
 
 export function monthOf(instant: number): string {
