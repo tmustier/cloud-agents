@@ -1,3 +1,5 @@
+import type { Cause, Upgrade } from "./sandbox-size";
+
 /** What started a sandbox. */
 export type WakeReason =
   | "tools"
@@ -53,6 +55,8 @@ export function parseUsage(output: string): SandboxUsage {
   };
 }
 
+type Allocation = { startedAt?: number; allocationUsd?: number };
+
 /** What is kept of a sandbox's life, to choose its size and how long it stays up by. */
 export type SandboxEvent =
   | ({ event: "sandbox_started" } & SandboxStart)
@@ -66,10 +70,21 @@ export type SandboxEvent =
       /** What the knowledge base's load downloaded: 0 when the machine had the published image. */
       kbBytes: number | undefined;
     }
-  | ({ event: "sandbox_usage"; instance: string } & SandboxUsage)
-  | { event: "sandbox_stopped"; instance: string; why: "idle" | "scripts" | "asked" };
+  | ({
+      event: "sandbox_usage";
+      instance: string;
+      moveTo?: Upgrade;
+      causes?: Array<Cause>;
+    } & SandboxUsage &
+      Allocation)
+  | ({
+      event: "sandbox_stopped";
+      instance: string;
+      why: "idle" | "scripts" | "asked";
+    } & Allocation);
 
 export type SandboxStart = {
+  startedAt: number;
   instance: string;
   reason: WakeReason;
   /** What the machine started from: its own snapshot, a project's shared setup, or the bare image. */

@@ -7,7 +7,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
-import { OUTGROWN_FOR_MS, Sandbox, isStillBig, sandboxInstance } from "../src/sandbox";
+import { Sandbox, sandboxInstance } from "../src/sandbox";
+import type { SandboxEvent } from "../src/sandbox-usage";
+import type { Size } from "../src/sandbox-size";
 import type { SandboxInstance, SandboxActivity } from "../src/sandbox";
 import type { Project } from "../src/project";
 import type { ProjectSnapshot } from "../src/project-snapshots";
@@ -53,7 +55,7 @@ function setUp({
   loadOwner?: () => Promise<string>;
   awake?: () => void;
   instance?: SandboxInstance;
-  size?: { isBig: () => Promise<boolean>; outgrew: () => Promise<void> };
+  size?: ConstructorParameters<typeof Sandbox>[0]["size"];
 } = {}) {
   const chosen = withProfile ? { name: "Work", id: "profile-id" } : undefined;
   let active: ChromeProfile | undefined;
@@ -105,6 +107,7 @@ function setUp({
     probeFails: false,
     usage: "",
     instances: new Array<unknown>(),
+    events: new Array<SandboxEvent>(),
   };
   const run = async (command: string, stdin: ReadableStream | undefined) => {
     if (command.includes("codes=")) {
@@ -246,6 +249,7 @@ function setUp({
         return true;
       },
     },
+    record: (event) => state.events.push(event),
     id: "id",
     agentId: "agent",
     instance,
@@ -674,24 +678,61 @@ describe("workspace backups", () => {
     expect(woken).toBe(2);
   });
 
-  it("starts small, and bigger once a machine of its project outgrew that", async () => {
-    let isBig = false;
+  it("moves up only at a fresh start, keeping the active size and cost across object restarts", async () => {
+    let preferred: Size = "compact";
+    const { sandbox, state, restart } = setUp({
+      instance: sandboxInstance(undefined),
+      size: { preferred: async () => preferred, remember: async (size) => void (preferred = size) },
+    });
+    const startedAt = Date.now();
+    await sandbox.ready();
+    expect(state.instances).toEqual([{ vcpu: 4, memoryMib: 2048, diskMb: 9000 }]);
+    expect(state.entrypoint).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
+    state.usage = `peak ${1.5 * 2 ** 30}`;
+    await sandbox.saveWorkspace();
+    expect(preferred).toBe("compact");
+    state.usage = `peak ${1.75 * 2 ** 30}`;
+    await sandbox.saveWorkspace();
+    expect(preferred).toBe("small");
+    await sandbox.ready();
+    expect(state.instances).toHaveLength(1);
+    const next = await restart();
+    vi.setSystemTime(startedAt + 100_000);
+    state.usage = "oom 1";
+    await next.stop();
+    expect(state.events).toContainEqual(
+      expect.objectContaining({
+        event: "sandbox_usage",
+        startedAt,
+        instance: "compact",
+        moveTo: "small",
+        causes: ["oom"],
+        oomKills: 1,
+      }),
+    );
+    expect(state.events.at(-1)).toMatchObject({
+      event: "sandbox_stopped",
+      startedAt,
+      allocationUsd: expect.closeTo(0.000563, 8),
+    });
+    await next.ready();
+    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 3072, diskMb: 10_000 });
+    await next.stop();
+    expect(preferred).toBe("big");
+    await next.ready();
+    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 6144, diskMb: 12_000 });
+  });
+
+  it("starts big directly for a project that already needed it", async () => {
     const { sandbox, state } = setUp({
-      instance: "small",
-      size: { isBig: async () => isBig, outgrew: async () => void (isBig = true) },
+      instance: "compact",
+      size: { preferred: async () => "big", remember: async () => {} },
     });
     await sandbox.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 3072, diskMb: 10_000 });
-    expect(state.entrypoint).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
+    expect(state.instances).toEqual([{ vcpu: 4, memoryMib: 6144, diskMb: 12_000 }]);
     state.usage = `peak ${2 * 2 ** 30}`;
     await sandbox.saveWorkspace();
-    expect(isBig).toBe(false);
-    state.usage = `peak ${3 * 2 ** 30}`;
-    await sandbox.saveWorkspace();
-    expect(isBig).toBe(true);
-    await sandbox.stop();
-    await sandbox.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 6144, diskMb: 12_000 });
+    expect(state.events.find((e) => e.event === "sandbox_usage")).not.toHaveProperty("moveTo");
   });
 
   it("saves files while a portal is in use, and the machine once it is quiet", async () => {
@@ -1099,14 +1140,6 @@ describe("starting from an earlier setup", () => {
 
 it("starts the instance type the Worker names, or the live Worker's", () => {
   expect(sandboxInstance("basic")).toBe("basic");
-  expect(sandboxInstance(undefined)).toBe("small");
-  expect(sandboxInstance("huge")).toBe("small");
-});
-
-it("starts a project big for a week after one of its machines outgrew small", () => {
-  const now = Date.now();
-  expect(isStillBig(now - 1000, now)).toBe(true);
-  expect(isStillBig(now - OUTGROWN_FOR_MS, now)).toBe(false);
-  expect(isStillBig(true, now)).toBe(false);
-  expect(isStillBig(undefined, now)).toBe(false);
+  expect(sandboxInstance(undefined)).toBe("compact");
+  expect(sandboxInstance("huge")).toBe("compact");
 });
