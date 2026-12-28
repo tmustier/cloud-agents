@@ -102,7 +102,7 @@ import {
   tellAt,
   textOf as answerText,
 } from "./outcome";
-import type { Asked, Ended, OpenQuestion, Outcome, RunEnd } from "./outcome";
+import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./outcome";
 import { withDoing } from "./doing";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
@@ -4742,8 +4742,8 @@ export class Agent extends DurableObject<Env> {
       return;
     }
     const { answer } = await this.#lastSaid();
-    const asks = kv.get<Array<Ask>>("asks") ?? [];
-    const isNewlyAsked = asks.some(({ at }) => at >= asked.at);
+    const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
+    const isNewlyAsked = initialAsks.some(({ at }) => at >= asked.at);
     if (answer?.text === NO_REPLY && !isNewlyAsked) {
       const quiet = quietOutcome(ended, asked.before);
       kv.put<Outcome>("outcome", { ...quiet, owed: asked.before?.owed === true });
@@ -4751,7 +4751,7 @@ export class Agent extends DurableObject<Env> {
       await this.#report(record);
       return;
     }
-    const open = asks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
+    const open = initialAsks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
     const small = answer === undefined ? undefined : await this.#judgeOf(answer.message, record);
     const model = small === undefined ? undefined : this.#models.getModel(small.provider, small.id);
     const { title, isStillOpen, ...judged } = await judge(
@@ -4778,12 +4778,19 @@ export class Agent extends DurableObject<Env> {
     if (busy || now?.at !== asked.at || now.ended?.through !== ended.through) {
       return;
     }
-    const verdict =
-      asks.length === 0
-        ? judged
-        : { ...judged, ...questionOf(asks), needsAnswer: isNewlyAsked || judged.needsAnswer };
+    const asks = kv.get<Array<Ask>>("asks") ?? [];
+    const verdict: Verdict =
+      asks.length > 0
+        ? {
+            ...judged,
+            ...questionOf(asks),
+            needsAnswer: asks.some(({ at }) => at >= asked.at) || judged.needsAnswer,
+          }
+        : initialAsks.length > 0
+          ? { needsAnswer: false, replies: [] }
+          : judged;
     const isAsking = verdict.needsAnswer && verdict.unsure !== true;
-    if (asks.length > 0) {
+    if (initialAsks.length > 0 || asks.length > 0) {
       kv.delete("question");
     } else if (isAsking) {
       const { line, replies } = verdict;

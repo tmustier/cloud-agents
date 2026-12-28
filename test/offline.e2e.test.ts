@@ -1328,7 +1328,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
       async () => expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" }),
       WAIT,
     );
+    const questions = (await listing(id))?.["asks"];
+    const [question] = Array.isArray(questions) ? questions : [];
+    const askId = isJsonObject(question) ? question["id"] : undefined;
+    expect(askId).toBeTypeOf("string");
     await worker.api("POST", `/agents/${id}/archive`);
+    await expect(
+      worker.api("POST", `/agents/${id}/messages`, { answers: [{ id: askId, text: "Yes" }] }),
+    ).rejects.toThrow("not open");
+    await expect(worker.api("POST", `/agents/${id}/skip`, { ids: [askId] })).rejects.toThrow(
+      "not open",
+    );
     const { page, until, press, during } = await openPage(`/a/${id}`);
     await during(async () => {
       const restore = 'button[aria-label="Restore"]';

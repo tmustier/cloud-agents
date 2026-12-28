@@ -1391,7 +1391,10 @@ async function answerApi(
         ) {
           return json({ error: "Only the owner can answer these questions." }, 403);
         }
-        if (suggestedFor !== undefined && agentRecord.archivedAt !== undefined) {
+        if (
+          (answers !== undefined || suggestedFor !== undefined) &&
+          agentRecord.archivedAt !== undefined
+        ) {
           return json({ error: QUESTION_CLOSED }, 409);
         }
         const text = answers === undefined ? body?.["text"] : "";
@@ -1581,6 +1584,9 @@ async function answerApi(
           : json({ error: "open or close is required: the port of a portal" }, 400);
       }
       if (request.method === "POST" && action === "skip") {
+        if (agentRecord.archivedAt !== undefined) {
+          return json({ error: QUESTION_CLOSED }, 409);
+        }
         const { ids } = await readOptionalJsonObject(request);
         if (!Array.isArray(ids) || !ids.every((one) => typeof one === "string")) {
           return json({ error: "ids is required: the questions to close" }, 400);
