@@ -83,31 +83,10 @@ dialog.share .quiet {
   color: var(--semantic-color-text-primary);
 }
 
-.member .what strong + .quiet {
-  overflow-wrap: anywhere;
-}
-
-.fields select {
-  min-block-size: 36px;
-  padding-inline: 8px;
-  border: var(--line);
-  border-radius: var(--round-small);
-  background: var(--semantic-color-background-canvas);
+.settings select {
   color: inherit;
   font: inherit;
   font-size: var(--text-body);
-}
-
-.sharing-default > h3 {
-  margin: 14px 0 0;
-  color: var(--quiet);
-  font-size: var(--text-label);
-  font-weight: 600;
-  line-height: 18px;
-}
-
-.sharing-default > .quiet {
-  font-size: var(--text-dense);
 }
 
 .fields .starts-in {
@@ -118,17 +97,8 @@ dialog.share .quiet {
   font-size: var(--text-dense);
 }
 
-.place .quiet {
-  margin-inline-start: 8px;
-  font-size: var(--text-dense);
-}
-
 .fields .pick {
   align-self: stretch;
   justify-content: space-between;
-  min-block-size: 44px;
-  padding-inline: 14px;
-  border-radius: var(--round-card);
-  background: var(--semantic-color-background-canvas);
   font-size: var(--text-body);
 }

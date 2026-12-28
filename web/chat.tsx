@@ -687,14 +687,26 @@ export function Chat({
   const news = useMemo(() => withNews(agents, id), [agents, id]);
   const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
-  const post = ({ text, files, key, ready }: Sent, steer: boolean, sendsDraft: boolean) => {
+  const post = (
+    { text, files, key, ready }: Sent,
+    steer: boolean,
+    sendsDraft: boolean,
+    suggestedFor?: number,
+  ) => {
     atEnd.current = true;
     onLiveBusy?.(true);
     const reply = onReply?.(id);
     return send(key, text, async () => {
       try {
         await ready;
-        await api.send(id, { text, files, steer, id: key, sendsDraft });
+        await api.send(id, {
+          text,
+          files,
+          steer,
+          id: key,
+          sendsDraft,
+          ...(suggestedFor !== undefined && { suggestedFor }),
+        });
       } catch (error) {
         reply?.failed();
         onLiveBusy?.(reportedBusy);
@@ -1156,7 +1168,7 @@ export function Chat({
                 composer.current?.insert(text, { space: true });
                 composer.current?.focus();
               }}
-              send={(text, key) => post({ text, files: [], key }, true, false)}
+              send={(text, key) => post({ text, files: [], key }, true, false, agent?.saidThrough)}
             />
           )}
           {agent === undefined || problem?.text === "no such agent" ? null : access === "view" ? (

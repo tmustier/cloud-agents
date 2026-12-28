@@ -1,12 +1,14 @@
 import { Button, ButtonLink, CopyButton, Input } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { LoginStep } from "../src/logins.ts";
 import type { SignInRow } from "../src/models.ts";
 import { api } from "./api.ts";
-import { problemOf, signInsChanged, useAction, useRead } from "./hooks.ts";
+import { problemOf, signInsChanged, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
-import { Act, dayOf, Item, Part, ValueForm } from "./settings-part.tsx";
+import { Act, dayOf, Group, Item, Unread, ValueForm } from "./settings-part.tsx";
+import type { Read } from "./settings-part.tsx";
 
 // agent-default (not a user rule): 2026-12-26 — how often the page asks whether a code was typed in at the provider.
 const POLL_MS = 2000;
@@ -14,96 +16,133 @@ const POLL_MS = 2000;
 /** pi-ai's name for signing in with a link whose last page is pasted here, for when a code can't be used. */
 const BY_LINK = "browser";
 
-function stateOf({ signedIn }: SignInRow): string {
+function stateOf({ signedIn, subscription }: SignInRow): string {
   if (signedIn === undefined) {
-    return "Not signed in";
+    return subscription === undefined ? "Add key" : "Sign in";
   }
-  const how = signedIn.type === "oauth" ? "Signed in" : "Uses an API key, paid by use,";
-  return `${how} since ${dayOf(signedIn.updatedAt)}`;
+  return signedIn.type === "oauth" ? "Signed in" : "API key";
+}
+
+/** A provider's name and its plan, which come as "OpenAI (ChatGPT Plus/Pro)". */
+function namesOf({ name, subscription }: SignInRow): { name: string; detail?: string } {
+  const [, company, plan] = /^(.+) \((.+)\)$/.exec(subscription ?? "") ?? [];
+  return company !== undefined && plan !== undefined
+    ? { name: company, detail: plan }
+    : { name, ...(subscription !== undefined && { detail: subscription }) };
 }
 
 /** The model providers, and signing in to or out of each. */
-export function ModelSignIns() {
-  const { value: rows, problem, refresh: read } = useRead(api.signIns);
+export function ModelSignIns({ signIns }: { signIns: Read<Array<SignInRow>> }) {
+  const { value: rows, refresh: read } = signIns;
   const refresh = useCallback(async () => {
     await read();
     signInsChanged();
   }, [read]);
-  const [open, setOpen] = useState<{ provider: string; form: "sign-in" | "key" }>();
   return (
-    <Part
-      title="Models"
-      about="Agents use the models of the providers you are signed in to. A subscription’s sign-in is renewed by itself."
-    >
-      <Notice problem={problem} />
-      {rows === undefined && problem === undefined && <p className="quiet">Loading…</p>}
-      {rows?.map((row) => {
-        const form = open?.provider === row.provider ? open.form : undefined;
-        const toggle = (next: "sign-in" | "key") =>
-          setOpen(form === next ? undefined : { provider: row.provider, form: next });
-        return (
-          <Item
-            key={row.provider}
-            name={row.subscription ?? row.name}
-            state={stateOf(row)}
-            acts={
-              <>
-                {row.subscription !== undefined && (
-                  <button type="button" className="plain" onClick={() => toggle("sign-in")}>
-                    {row.signedIn?.type === "oauth" ? "Sign in again" : "Sign in"}
-                  </button>
-                )}
-                {row.takesKey && (
-                  <button type="button" className="plain" onClick={() => toggle("key")}>
-                    {row.signedIn?.type === "api_key" ? "Replace the key" : "Use an API key"}
-                  </button>
-                )}
-                {row.signedIn !== undefined && (
-                  <Act
-                    label="Sign out"
-                    isRisky
-                    run={async () => {
-                      await api.removeCredential(row.provider);
-                      await refresh();
-                    }}
-                  />
-                )}
-              </>
-            }
-          >
-            {form === "sign-in" && (
-              <SignIn
-                provider={row.provider}
-                onDone={() => void refresh()}
-                onClose={() => setOpen(undefined)}
-              />
-            )}
-            {form === "key" && (
-              <ValueForm
-                label={`${row.name} API key`}
-                save={async (key) => {
-                  await api.setKey(row.provider, key);
-                  await refresh();
-                }}
-                onClose={() => setOpen(undefined)}
-              />
-            )}
-          </Item>
-        );
-      })}
-    </Part>
+    <>
+      <Unread of={signIns} />
+      {rows !== undefined && (
+        <Group label="Models">
+          {rows.map((row) => (
+            <Item
+              key={row.provider}
+              {...namesOf(row)}
+              value={stateOf(row)}
+              isToDo={row.signedIn === undefined}
+            >
+              {(close) => <Provider row={row} refresh={refresh} onClose={close} />}
+            </Item>
+          ))}
+        </Group>
+      )}
+    </>
+  );
+}
+
+/** One provider: at once its sign-in when there is none yet, else the ways to change it. */
+function Provider({
+  row,
+  refresh,
+  onClose,
+}: {
+  row: SignInRow;
+  refresh: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const { provider, name, subscription, takesKey, signedIn } = row;
+  const [form, setForm] = useState<"sign-in" | "key" | undefined>(() =>
+    signedIn !== undefined ? undefined : subscription === undefined ? "key" : "sign-in",
+  );
+  const toKey = takesKey && (
+    <button type="button" className="plain" onClick={() => setForm("key")}>
+      {signedIn?.type === "api_key" ? "Replace key" : "Use an API key"}
+    </button>
+  );
+  const toSignIn = subscription !== undefined && (
+    <button type="button" className="plain" onClick={() => setForm("sign-in")}>
+      {signedIn?.type === "oauth" ? "Sign in again" : "Sign in"}
+    </button>
+  );
+  if (form === "sign-in") {
+    return (
+      <SignIn
+        provider={provider}
+        beside={toKey}
+        onDone={() => {
+          onClose();
+          void refresh();
+        }}
+      />
+    );
+  }
+  if (form === "key") {
+    return (
+      <ValueForm
+        label={`${name} API key, paid by use`}
+        save={async (key) => {
+          await api.setKey(provider, key);
+          await refresh();
+        }}
+        onSaved={onClose}
+        beside={toSignIn}
+      />
+    );
+  }
+  return (
+    <>
+      {signedIn !== undefined && (
+        <p className="quiet">
+          {signedIn.type === "oauth" ? "Signed in" : "Paid by use. Key added"}{" "}
+          {dayOf(signedIn.updatedAt)}.
+        </p>
+      )}
+      <div className="does">
+        {toSignIn}
+        {toKey}
+        <Act
+          label={signedIn?.type === "api_key" ? "Remove key" : "Sign out"}
+          isRisky
+          run={async () => {
+            await api.removeCredential(provider);
+            await refresh();
+            onClose();
+          }}
+        />
+      </div>
+    </>
   );
 }
 
 /** One sign-in from its start to its end: what the provider's flow shows and asks, step by step. */
 function SignIn({
   provider,
+  beside,
   onDone,
-  onClose,
 }: {
   provider: string;
+  /** Another way to use the provider. */
+  beside: ReactNode;
   onDone: () => void;
-  onClose: () => void;
 }) {
   const [method, setMethod] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -181,47 +220,31 @@ function SignIn({
         <div className="does">
           <Button onClick={() => again(method)}>Try again</Button>
           <OtherWay method={method} hasCode={step?.code !== undefined} onPick={again} />
-          <button type="button" className="plain" onClick={onClose}>
-            Close
-          </button>
+          {beside}
         </div>
       </div>
     );
   }
-  if (step === undefined) {
-    return <p className="quiet fields">Asking the provider…</p>;
-  }
-  if (step.state === "done") {
-    return (
-      <div className="fields">
-        <p>Signed in.</p>
-        <div className="does">
-          <Button onClick={onClose}>Done</Button>
-        </div>
-      </div>
-    );
+  if (step === undefined || step.state === "done") {
+    return <p className="quiet">{step === undefined ? "Asking the provider…" : "Signed in"}</p>;
   }
   return (
     <div className="fields">
       {step.code !== undefined && (
         <>
-          <p>Open the provider’s page, sign in, and type this code there:</p>
+          <p>Sign in there and enter this code:</p>
           <p className="typed">
             <code>{step.code.text}</code>
             <CopyButton value={step.code.text} aria-label="Copy the code" hierarchy="tertiary" />
           </p>
           <Opens url={step.code.url} />
-          <p className="quiet">This page goes on by itself once the provider knows it’s you.</p>
         </>
       )}
       {step.open !== undefined && (
         <>
           <Opens url={step.open.url} />
           {method === BY_LINK && (
-            <p className="quiet">
-              After you sign in, the browser tries to open a page on this device that isn’t there.
-              Copy that page’s address and paste it below.
-            </p>
+            <p className="quiet">The last page won’t load. Copy its address and paste it below.</p>
           )}
         </>
       )}
@@ -231,9 +254,7 @@ function SignIn({
       {step.ask === undefined && step.note !== undefined && <p className="quiet">{step.note}</p>}
       <div className="does">
         <OtherWay method={method} hasCode={step.code !== undefined} onPick={again} />
-        <button type="button" className="plain" onClick={onClose}>
-          Cancel
-        </button>
+        {beside}
       </div>
     </div>
   );
@@ -297,7 +318,6 @@ function Answer({
             <Button
               key={option.id}
               hierarchy="secondary"
-
               disabled={action.pending}
               onClick={() => send(option.id)}
             >

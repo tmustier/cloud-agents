@@ -102,7 +102,7 @@ import {
   tellAt,
   textOf as answerText,
 } from "./outcome";
-import type { Asked, Ended, OpenQuestion, Outcome, RunEnd } from "./outcome";
+import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./outcome";
 import { withDoing } from "./doing";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
@@ -1743,7 +1743,7 @@ export class Agent extends DurableObject<Env> {
       return {
         problem:
           typed.length === 0
-            ? `Your owner has set no secret that is typed into pages. They add one under Secrets in the page's Settings, as "Typed into pages".`
+            ? `Your owner has set no secret that is typed into pages. They add one under Secrets in the page's Settings, as "Payment card" or "Text for web forms".`
             : `${typing.secret} is no secret that is typed into pages. Those are: ${typed.map(({ name }) => name).join(", ")}.`,
       };
     }
@@ -3318,9 +3318,7 @@ export class Agent extends DurableObject<Env> {
    * Single unified message delivery path that wakes the agent (user, peer agent, child result, approval, schedule, webhook).
    */
   deliver(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
-    return sent.source === "user"
-      ? this.#settleInOrder(() => this.#submit(sent))
-      : this.#submit(sent);
+    return this.#settleInOrder(() => this.#submit(sent));
   }
 
   async #submit(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
@@ -3330,7 +3328,14 @@ export class Agent extends DurableObject<Env> {
     const byOwner = sent.source === "user" && sent.requester === sent.owner;
     const open = byOwner ? (kv.get<Array<Ask>>("asks") ?? []) : [];
     const settled = sent.answers === undefined ? undefined : settle(open, sent.answers);
-    if (sent.answers !== undefined && settled === undefined) {
+    const outcome = sent.suggestedFor === undefined ? undefined : kv.get<Outcome>("outcome");
+    const stale =
+      sent.suggestedFor !== undefined &&
+      (!byOwner ||
+        open.length > 0 ||
+        outcome?.through !== sent.suggestedFor ||
+        !outcome.replies.includes(sent.text));
+    if (stale || (sent.answers !== undefined && settled === undefined)) {
       if (sent.id !== undefined && kv.get("lastAnswer") === sent.id) {
         return { operationId: sent.id, accepted: false };
       }
@@ -4742,8 +4747,8 @@ export class Agent extends DurableObject<Env> {
       return;
     }
     const { answer } = await this.#lastSaid();
-    const asks = kv.get<Array<Ask>>("asks") ?? [];
-    const isNewlyAsked = asks.some(({ at }) => at >= asked.at);
+    const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
+    const isNewlyAsked = initialAsks.some(({ at }) => at >= asked.at);
     if (answer?.text === NO_REPLY && !isNewlyAsked) {
       const quiet = quietOutcome(ended, asked.before);
       kv.put<Outcome>("outcome", { ...quiet, owed: asked.before?.owed === true });
@@ -4751,7 +4756,7 @@ export class Agent extends DurableObject<Env> {
       await this.#report(record);
       return;
     }
-    const open = asks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
+    const open = initialAsks.length > 0 ? undefined : kv.get<OpenQuestion>("question");
     const small = answer === undefined ? undefined : await this.#judgeOf(answer.message, record);
     const model = small === undefined ? undefined : this.#models.getModel(small.provider, small.id);
     const { title, isStillOpen, ...judged } = await judge(
@@ -4778,12 +4783,19 @@ export class Agent extends DurableObject<Env> {
     if (busy || now?.at !== asked.at || now.ended?.through !== ended.through) {
       return;
     }
-    const verdict =
-      asks.length === 0
-        ? judged
-        : { ...judged, ...questionOf(asks), needsAnswer: isNewlyAsked || judged.needsAnswer };
+    const asks = kv.get<Array<Ask>>("asks") ?? [];
+    const verdict: Verdict =
+      asks.length > 0
+        ? {
+            ...judged,
+            ...questionOf(asks),
+            needsAnswer: asks.some(({ at }) => at >= asked.at) || judged.needsAnswer,
+          }
+        : initialAsks.length > 0
+          ? { needsAnswer: false, replies: [] }
+          : judged;
     const isAsking = verdict.needsAnswer && verdict.unsure !== true;
-    if (asks.length > 0) {
+    if (initialAsks.length > 0 || asks.length > 0) {
       kv.delete("question");
     } else if (isAsking) {
       const { line, replies } = verdict;

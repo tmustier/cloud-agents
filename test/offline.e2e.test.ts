@@ -43,6 +43,18 @@ const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ ques
 const question = (name: string) =>
   `[...document.querySelectorAll(".chat .question")].find((one) => one.ariaLabel === ${JSON.stringify(name)})`;
 
+/**
+ * `expression` once Done, which starts folded, is open: an agent whose answer was read goes there, sooner or later
+ * depending on when the Worker hears that it was read.
+ */
+const withDoneOpen = (expression: string) =>
+  `(() => {
+    const closed = document.querySelector('.group[data-section="done"] .head h2 button[aria-expanded="false"]');
+    if (closed === null) return ${expression};
+    closed.click();
+    return false;
+  })()`;
+
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
@@ -330,7 +342,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     const back = await signIn(await setUp("gmail", {}, { app, returns: true }));
     expect(back.status).toBe(303);
-    expect(back.headers.get("location")).toBe(`${worker.url}/settings?connected=gmail`);
+    expect(back.headers.get("location")).toBe(`${worker.url}/settings/connections?connected=gmail`);
 
     const work = { account: "Work" };
     expect(await setUp("gmail-work", work, {})).toMatchObject({ needsApp: { hasOther: true } });
@@ -1106,11 +1118,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.type(text);
     };
     try {
-      await shows("Uses an API key, paid by use,");
+      const part = async (label: string) => {
+        await until(
+          `(() => { const back = document.querySelector('button[aria-label="All settings"]'); back?.click(); return back === null; })()`,
+        );
+        await until(
+          `(() => { const link = [...document.querySelectorAll('.settings-index a')].find((one) => one.querySelector('.what')?.textContent === ${JSON.stringify(label)}); link?.click(); return link !== undefined; })()`,
+        );
+      };
+      const open = (item: string) =>
+        until(
+          `(() => { const row = ${item}?.querySelector('.item-head'); if (row?.getAttribute('aria-expanded') === 'false') row.click(); return row?.getAttribute('aria-expanded') === 'true'; })()`,
+        );
+      await part("Models");
+      await shows("API key");
       await page.run(
         `(() => { window.signInsStarted = 0; const send = window.fetch; window.fetch = (...of) => { if (String(of[0]).endsWith("/api/logins") && of[1]?.method === "POST") window.signInsStarted++; return send(...of); }; })()`,
       );
-      const claude = within("Models", "Anthropic (Claude Pro/Max)");
+      const claude = within("Models", "Anthropic");
+      await open(claude);
       await press(claude, "Sign in");
       await shows("Open claude.ai");
       expect((await page.run("window.signInsStarted")).value).toBe(1);
@@ -1121,22 +1147,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await fill("Paste the code", "code#another-sign-in");
       await press(claude, "Continue");
       await shows("OAuth state mismatch");
-      await press(claude, "Close");
 
-      await press(within("GitHub and other keys", "GitHub"), "Set a token");
+      await part("Connections");
+      await open(within("Connections", "GitHub"));
       await fill("GitHub token", "ghp_offline");
       await press("document", "Save");
-      await shows("Token set on");
+      await shows("Connected");
       expect(await rows("/credentials")).toContainEqual(
         expect.objectContaining({ provider: "github", type: "api_key" }),
       );
 
-      await press(`document.querySelector('section[aria-label="Secrets"]')`, "Add a secret");
+      await part("Secrets");
+      await open(within("New secret", "Add secret"));
       await fill("Name", "STRIPE_KEY");
       await fill("Value", "sk_offline");
       await fill("Hosts", "api.stripe.com/v1");
       await press("document", "Save");
-      await shows("Added to HTTPS requests to api.stripe.com/v1/");
+      await shows("api.stripe.com/v1/");
       expect(await rows("/secrets")).toEqual([
         expect.objectContaining({
           name: "STRIPE_KEY",
@@ -1147,10 +1174,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
           },
         }),
       ]);
-      const stripe = within("Secrets", "STRIPE_KEY");
+      const stripe = within("All repositories", "STRIPE_KEY");
+      await open(stripe);
       await press(stripe, "Remove");
       await press(stripe, "Remove?");
-      await shows("No secrets yet.");
+      await until(`${stripe} === undefined || ${stripe} === null`);
       expect(await rows("/secrets")).toEqual([]);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "settings-phone.png"), await page.picture());
@@ -1229,12 +1257,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `${button} !== null && ${button}.disabled !== true && (${button}.click(), true)`,
       );
     };
-    const showReadRow = (selector: string) =>
-      until(`(() => {
-        if (document.querySelector(${JSON.stringify(selector)})) return true;
-        document.querySelector('.group[data-section="done"] .head h2 button[aria-expanded="false"]')?.click();
-        return false;
-      })()`);
     const write = async (text: string) => {
       await until(`${BOX} !== null && (${BOX}.focus(), document.activeElement === ${BOX})`);
       await page.type(text);
@@ -1256,8 +1278,47 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.close();
       }
     };
-    return { page, until, press, write, send, shows, during, showReadRow };
+    return { page, until, press, write, send, shows, during };
   };
+
+  it("ties a one-press suggested reply to the answer that offered it", async () => {
+    const id = await start("Shall I merge it?");
+    const path = `/agents/${id}/messages`;
+    const ready = (question: string) =>
+      vi.waitFor(async () => {
+        const row = await listing(id);
+        expect(row).toMatchObject({ activity: `You said: ${question}`, replies: ["Yes", "No"] });
+        return Number(row?.["saidThrough"]);
+      }, WAIT);
+    const first = await ready("Shall I merge it?");
+    const { page, press, until, during } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    await during(async () => {
+      await until(`document.querySelector(".chat .next .step") !== null`);
+      await page.run(`(() => {
+        const request = window.fetch;
+        window.fetch = async (url, init) => {
+          if (!String(url).endsWith('/messages')) return request(url, init);
+          await new Promise(resolve => { window.releaseReply = resolve; });
+          const result = await request(url, init);
+          window.replyStatus = result.status;
+          return result;
+        };
+      })()`);
+      await press(".chat .next .step");
+      await until("typeof window.releaseReply === 'function'");
+      await worker.api("POST", path, { text: "Shall I publish it?" });
+      const second = await ready("Shall I publish it?");
+      expect(second).toBeGreaterThan(first);
+      await page.run("window.releaseReply()");
+      await until("window.replyStatus !== undefined");
+      expect((await page.run("window.replyStatus")).value).toBe(409);
+      expect((await listing(id))?.["saidThrough"]).toBe(second);
+      const reply = { id: crypto.randomUUID(), text: "No", suggestedFor: second };
+      expect((await worker.api("POST", path, reply)).json).toMatchObject({ accepted: true });
+      expect((await worker.api("POST", path, reply)).json).toMatchObject({ accepted: false });
+      await says(id, "assistant", "You said: No");
+    });
+  });
 
   it("keeps a question for Restore without offering a one-press reply from the archive", async () => {
     const id = await start(
@@ -1267,7 +1328,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
       async () => expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" }),
       WAIT,
     );
+    const questions = (await listing(id))?.["asks"];
+    const [question] = Array.isArray(questions) ? questions : [];
+    const askId = isJsonObject(question) ? question["id"] : undefined;
+    expect(askId).toBeTypeOf("string");
     await worker.api("POST", `/agents/${id}/archive`);
+    await expect(
+      worker.api("POST", `/agents/${id}/messages`, { answers: [{ id: askId, text: "Yes" }] }),
+    ).rejects.toThrow("not open");
+    await expect(worker.api("POST", `/agents/${id}/skip`, { ids: [askId] })).rejects.toThrow(
+      "not open",
+    );
     const { page, until, press, during } = await openPage(`/a/${id}`);
     await during(async () => {
       const restore = 'button[aria-label="Restore"]';
@@ -1484,7 +1555,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       expect(await listing(id)).toMatchObject({ status: "idle" });
     }, WAIT);
-    const { page, until, showReadRow } = await openPage(`/a/${id}`);
+    const { page, until } = await openPage(`/a/${id}`);
     const press = (scope: string, selector: string) =>
       until(
         `(() => { const button = document.querySelector(${JSON.stringify(`${scope} ${selector}`)}); button?.click(); return button !== null; })()`,
@@ -1492,9 +1563,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const isShown = `[...document.querySelectorAll('[data-agent="${id}"]')].length > 0`;
     await press(".chat", '[aria-label="Archive"]');
     await until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);
-    await until(`location.pathname !== "/a/${id}" && !(${isShown})`);
+    await until(withDoneOpen(`location.pathname !== "/a/${id}" && !(${isShown})`));
     await press(".toast", "button");
-    await showReadRow(`[data-agent="${id}"]`);
+    await until(withDoneOpen(isShown));
     expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".list", `[data-agent="${id}"]`);
     await until(`location.pathname === "/a/${id}"`);
@@ -1996,7 +2067,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector(".place-detail h2")?.textContent === "O'denbar UMAMI" && document.querySelector(".place-detail-photo img")?.naturalWidth > 0`,
         );
-        // Step to the next option inside the detail screen, then return to the full-screen map.
+        await press(".place-detail-photo");
+        const viewer = '[role="dialog"]:not(.map-sheet)';
+        await until(`document.querySelector('${viewer} [aria-label="Close"]') !== null`);
+        expect(
+          (
+            await page.run(
+              `document.querySelector('${viewer}').contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))`,
+            )
+          ).value,
+        ).toBe(true);
+        await press(`${viewer} [aria-label="Close"]`);
+        await until(`document.querySelector('${viewer}') === null`);
         await press(`.place-detail [aria-label="Next place"]`);
         await until(`document.querySelector(".place-detail h2")?.textContent === "Kiln"`);
         await press(`.place-detail .map-expand-btn`);
@@ -2161,7 +2243,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("offers a new agent an empty box after one started, and what was left unsent and picked", async () => {
-    const { page, until, press, write, send, shows, during, showReadRow } = await openPage();
+    const { page, until, press, write, send, shows, during } = await openPage();
     const repository = `document.querySelector('.start [aria-label="Project"]')?.textContent`;
     const pick = async (name: string) => {
       await press('[aria-label="Project"]');
@@ -2186,16 +2268,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await send("Start from the page");
       await shows("You said: Start from the page");
       const firstChat = `a[href="${String((await page.run("location.pathname")).value)}"]`;
-      const reopen = async () => {
-        await showReadRow(firstChat);
-        await press(firstChat);
-      };
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
 
       await pick("ada/engine");
       await write("Half written");
-      await reopen();
+      await until(withDoneOpen(`document.querySelector('${firstChat}') !== null`));
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
@@ -2207,17 +2286,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
             ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
             : ask(input, init);
       })()`);
-      await reopen();
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "No project");
 
       await worker.api("POST", "/projects", { name: "Garden" });
-      await reopen();
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await pick("Garden");
-      await reopen();
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "Garden");
@@ -2238,7 +2317,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${garden}.click()`);
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
-      await reopen();
+      await press(firstChat);
       await shows("You said: Start from the page");
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');

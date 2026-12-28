@@ -81,6 +81,8 @@ export type MessageEnvelope = {
   files?: Array<FileRef>;
   /** Answers to its open questions, which then make up the text. */
   answers?: Array<AskAnswer>;
+  /** The outcome that offered this one-press reply. */
+  suggestedFor?: number;
 };
 
 /** A model an agent can use (`GET /models`). */

@@ -94,6 +94,7 @@ it("keeps the page's addresses apart from those of the token API", () => {
   expect(kindOf("/scheduled")).toBe("page");
   expect(kindOf("/usage")).toBe("page");
   expect(kindOf("/settings")).toBe("page");
+  expect(kindOf("/settings/secrets")).toBe("page");
   expect(kindOf("/api/usage-report?days=1")).toBe("api");
   for (const path of ["/usage-report?days=1", "/search?q=x", "/limits", "/agents/a1/usage"]) {
     expect(kindOf(path)).toBeUndefined();

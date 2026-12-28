@@ -1,15 +1,12 @@
-import { Button, Input } from "@earendil-works/elanor-react";
+import { Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { addressLine } from "../src/addresses.ts";
 import type { Address, AddressPart, SavedAddress } from "../src/addresses.ts";
 import type { ShownDetails } from "../src/details.ts";
-import type { PhoneForms } from "../src/phone.ts";
 import { api } from "./api.ts";
-import { useAction } from "./hooks.ts";
-import type { Problem } from "./hooks.ts";
-import { Notice } from "./notice.tsx";
-import { Act, Item, Part } from "./settings-part.tsx";
+import { Act, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
+import type { Read } from "./settings-part.tsx";
 
 const FIELDS: ReadonlyArray<{
   part: AddressPart;
@@ -18,181 +15,160 @@ const FIELDS: ReadonlyArray<{
   isWide?: boolean;
 }> = [
   { part: "street", label: "Street", fills: "address-line1", isWide: true },
-  { part: "unit", label: "Apartment or unit, if any", fills: "address-line2", isWide: true },
+  { part: "unit", label: "Apartment or unit", fills: "address-line2", isWide: true },
   { part: "city", label: "City", fills: "address-level2" },
   { part: "region", label: "State or region", fills: "address-level1" },
   { part: "postcode", label: "ZIP or postcode", fills: "postal-code" },
   { part: "country", label: "Country", fills: "country-name" },
 ];
 
-const describePhone = ({ international, national, country }: PhoneForms): string =>
-  `${international}${country === undefined ? "" : ` · ${country.name}, ${national}`}`;
-
 /** The owner's own details, which agents read when a form asks for them. */
-export function YourDetails({
-  details,
-  problem,
-  refresh,
-}: {
-  details: ShownDetails | undefined;
-  problem: Problem | undefined;
-  refresh: () => Promise<void>;
-}) {
-  const [open, setOpen] = useState<string>();
-  const close = () => setOpen(undefined);
+export function YourDetails({ details: read }: { details: Read<ShownDetails> }) {
+  const { value: details, refresh } = read;
   const addresses = details?.addresses ?? [];
   const keep = async (change: Parameters<typeof api.setDetails>[0]) => {
     await api.setDetails(change);
     await refresh();
   };
   return (
-    <Part
-      title="Your details"
-      about="For forms, such as a booking or a delivery. Agents can read these, and look them up when a form asks."
-    >
-      <Notice problem={problem} />
-      {details === undefined && problem === undefined && <p className="quiet">Loading…</p>}
+    <>
+      <Unread of={read} />
       {details !== undefined && (
         <>
-          <OneLine
-            name="Phone"
-            state={details.phone === undefined ? undefined : describePhone(details.phone)}
-            value={details.phone?.international}
-            label="Phone number, with + and the country code"
-            fills="tel"
-            placeholder="+44 7700 900123"
-            isOpen={open === "phone"}
-            onOpen={() => setOpen("phone")}
-            onClose={close}
-            save={(phone) => keep({ phone })}
-          />
-          <OneLine
-            name="Email"
-            state={details.email}
-            value={details.email}
-            label="Email address"
-            fills="email"
-            isOpen={open === "email"}
-            onOpen={() => setOpen("email")}
-            onClose={close}
-            save={(email) => keep({ email })}
-          />
-          {addresses.map((saved, at) => (
-            <Item
-              key={saved.id}
-              name={saved.name}
-              state={`${addressLine(saved.address)}${at === 0 && addresses.length > 1 ? " · default" : ""}`}
-              acts={
-                <>
-                  <button
-                    type="button"
-                    className="plain"
-                    onClick={() => setOpen(open === saved.id ? undefined : saved.id)}
-                  >
-                    Change
-                  </button>
-                  {at > 0 && (
-                    <Act
-                      label="Make default"
-                      run={() =>
-                        keep({ addresses: [saved, ...addresses.filter((one) => one !== saved)] })
-                      }
-                    />
-                  )}
-                  <Act
-                    label="Remove"
-                    isRisky
-                    run={() => keep({ addresses: addresses.filter((one) => one !== saved) })}
+          <Group title="Contact">
+            <OneLine
+              name="Phone"
+              value={details.phone?.international}
+              label="Phone number, with country code"
+              fills="tel"
+              placeholder="+44 7700 900123"
+              save={(phone) => keep({ phone })}
+            />
+            <OneLine
+              name="Email"
+              value={details.email}
+              label="Email address"
+              fills="email"
+              save={(email) => keep({ email })}
+            />
+          </Group>
+          <Group title="Addresses" note="Agents use these to fill in forms.">
+            {addresses.map((saved, at) => (
+              <Item
+                key={saved.id}
+                name={saved.name}
+                detail={addressLine(saved.address)}
+                value={at === 0 && addresses.length > 1 ? "Default" : undefined}
+              >
+                {(close) => (
+                  <AddressForm
+                    saved={saved}
+                    save={(changed) =>
+                      keep({ addresses: addresses.map((one) => (one === saved ? changed : one)) })
+                    }
+                    onSaved={close}
+                    beside={
+                      <>
+                        {at > 0 && (
+                          <Act
+                            label="Make default"
+                            run={() =>
+                              keep({
+                                addresses: [saved, ...addresses.filter((one) => one !== saved)],
+                              })
+                            }
+                          />
+                        )}
+                        <Act
+                          label="Remove"
+                          isRisky
+                          run={() => keep({ addresses: addresses.filter((one) => one !== saved) })}
+                        />
+                      </>
+                    }
                   />
-                </>
-              }
-            >
-              {open === saved.id && (
+                )}
+              </Item>
+            ))}
+            <Item name="Add address" isAdd>
+              {(close) => (
                 <AddressForm
-                  saved={saved}
-                  save={(changed) =>
-                    keep({ addresses: addresses.map((one) => (one === saved ? changed : one)) })
-                  }
-                  onClose={close}
+                  save={(added) => keep({ addresses: [...addresses, added] })}
+                  onSaved={close}
                 />
               )}
             </Item>
-          ))}
-          {open === "address" ? (
-            <AddressForm
-              save={(added) => keep({ addresses: [...addresses, added] })}
-              onClose={close}
-            />
-          ) : (
-            <button type="button" className="plain add" onClick={() => setOpen("address")}>
-              Add an address
-            </button>
-          )}
+          </Group>
         </>
       )}
-    </Part>
+    </>
   );
 }
 
 function OneLine({
   name,
-  state = "Not set.",
-  value = "",
-  label,
-  fills,
-  placeholder,
-  isOpen,
-  onOpen,
-  onClose,
-  save,
-}: {
-  name: string;
-  state?: string;
-  value?: string;
-  label: string;
-  fills: "tel" | "email";
-  placeholder?: string;
-  isOpen: boolean;
-  onOpen: () => void;
-  onClose: () => void;
-  save: (text: string) => Promise<void>;
-}) {
-  return (
-    <Item
-      name={name}
-      state={state}
-      acts={
-        <>
-          <button type="button" className="plain" onClick={isOpen ? onClose : onOpen}>
-            {value === "" ? "Add" : "Change"}
-          </button>
-          {value !== "" && <Act label="Remove" isRisky run={() => save("")} />}
-        </>
-      }
-    >
-      {isOpen && <LineForm {...{ value, label, fills, placeholder, save, onClose }} />}
-    </Item>
-  );
-}
-
-function LineForm({
   value,
   label,
   fills,
   placeholder,
   save,
-  onClose,
 }: {
-  value: string;
+  name: string;
+  value: string | undefined;
   label: string;
   fills: "tel" | "email";
   placeholder?: string;
   save: (text: string) => Promise<void>;
-  onClose: () => void;
+}) {
+  return (
+    <Item name={name} value={value ?? "Add"} isToDo={value === undefined}>
+      {(close) => (
+        <LineForm
+          {...{ value, label, fills, placeholder, save }}
+          onSaved={close}
+          beside={
+            value !== undefined && (
+              <Act
+                label="Remove"
+                isRisky
+                run={async () => {
+                  await save("");
+                  close();
+                }}
+              />
+            )
+          }
+        />
+      )}
+    </Item>
+  );
+}
+
+function LineForm({
+  value = "",
+  label,
+  fills,
+  placeholder,
+  save,
+  onSaved,
+  beside,
+}: {
+  value: string | undefined;
+  label: string;
+  fills: "tel" | "email";
+  placeholder: string | undefined;
+  save: (text: string) => Promise<void>;
+  onSaved: () => void;
+  beside: ReactNode;
 }) {
   const [text, setText] = useState(value);
   return (
-    <SaveForm isReady={text.trim() !== ""} save={() => save(text.trim())} onClose={onClose}>
+    <SaveForm
+      isReady={text.trim() !== ""}
+      save={() => save(text.trim())}
+      onSaved={onSaved}
+      beside={beside}
+    >
       <label>
         <span>{label}</span>
         <Input
@@ -201,7 +177,6 @@ function LineForm({
           placeholder={placeholder}
           value={text}
           onChange={(event) => setText(event.target.value)}
-          autoFocus
         />
       </label>
     </SaveForm>
@@ -211,11 +186,13 @@ function LineForm({
 function AddressForm({
   saved,
   save,
-  onClose,
+  onSaved,
+  beside,
 }: {
   saved?: SavedAddress;
   save: (address: SavedAddress) => Promise<void>;
-  onClose: () => void;
+  onSaved: () => void;
+  beside?: ReactNode;
 }) {
   const [name, setName] = useState(saved?.name ?? "");
   const [address, setAddress] = useState<Address>(saved?.address ?? {});
@@ -230,11 +207,12 @@ function AddressForm({
           address,
         })
       }
-      onClose={onClose}
+      onSaved={onSaved}
+      beside={beside}
     >
       <div className="address">
         <label data-wide="">
-          <span>What you call it</span>
+          <span>Name</span>
           <Input
             autoComplete="off"
             placeholder="Home"
@@ -254,39 +232,5 @@ function AddressForm({
         ))}
       </div>
     </SaveForm>
-  );
-}
-
-function SaveForm({
-  isReady,
-  save,
-  onClose,
-  children,
-}: {
-  isReady: boolean;
-  save: () => Promise<void>;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const action = useAction();
-  return (
-    <form
-      className="fields"
-      onSubmit={(event: FormEvent) => {
-        event.preventDefault();
-        void action.run(save).then((isSaved) => isSaved && onClose());
-      }}
-    >
-      {children}
-      <Notice problem={action.problem} />
-      <div className="does">
-        <Button type="submit" disabled={action.pending || !isReady}>
-          Save
-        </Button>
-        <button type="button" className="plain" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </form>
   );
 }

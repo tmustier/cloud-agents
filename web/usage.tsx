@@ -325,9 +325,9 @@ function CloudflareNote({ costs }: { costs: CloudflareCosts | undefined }) {
   if (costs === undefined) {
     return (
       <p className="quiet">
-        Cloudflare costs are not included. To include them, add an Account Analytics Read token
-        named cloudflare-analytics under Settings → GitHub and other keys. A cost jump can start an
-        agent to investigate and fix waste.
+        Cloudflare costs are not included. In Settings → Platform keys → Add key, choose Cloudflare
+        costs and enter an Account Analytics Read token. A cost jump can start an agent to
+        investigate and fix waste.
       </p>
     );
   }

@@ -706,7 +706,7 @@ async function answerApi(
           key,
           app,
           ...(body["returns"] === true && {
-            returnsTo: `${settings}/settings?connected=${connectorId}`,
+            returnsTo: `${settings}/settings/connections?connected=${connectorId}`,
           }),
         });
         if (result.authUrl !== undefined) {
@@ -1375,8 +1375,27 @@ async function answerApi(
         if (body?.["answers"] !== undefined && answers === undefined) {
           return json({ error: "Each answer needs a question and some text." }, 400);
         }
-        if (answers !== undefined && !mayCall(reached.access, "POST", "answer")) {
+        const suggestedFor = body?.["suggestedFor"];
+        if (
+          suggestedFor !== undefined &&
+          (typeof suggestedFor !== "number" ||
+            !Number.isSafeInteger(suggestedFor) ||
+            suggestedFor < 1 ||
+            answers !== undefined)
+        ) {
+          return json({ error: "A suggested reply needs the entry it answers." }, 400);
+        }
+        if (
+          (answers !== undefined || suggestedFor !== undefined) &&
+          !mayCall(reached.access, "POST", "answer")
+        ) {
           return json({ error: "Only the owner can answer these questions." }, 403);
+        }
+        if (
+          (answers !== undefined || suggestedFor !== undefined) &&
+          agentRecord.archivedAt !== undefined
+        ) {
+          return json({ error: QUESTION_CLOSED }, 409);
         }
         const text = answers === undefined ? body?.["text"] : "";
         if (body === undefined || typeof text !== "string") {
@@ -1399,6 +1418,7 @@ async function answerApi(
           source,
           text,
           ...(answers !== undefined && { answers }),
+          ...(suggestedFor !== undefined && { suggestedFor }),
           steer: body["steer"] === true,
           keepOnAbort: body["keepOnAbort"] === true,
         };
@@ -1564,6 +1584,9 @@ async function answerApi(
           : json({ error: "open or close is required: the port of a portal" }, 400);
       }
       if (request.method === "POST" && action === "skip") {
+        if (agentRecord.archivedAt !== undefined) {
+          return json({ error: QUESTION_CLOSED }, 409);
+        }
         const { ids } = await readOptionalJsonObject(request);
         if (!Array.isArray(ids) || !ids.every((one) => typeof one === "string")) {
           return json({ error: "ids is required: the questions to close" }, 400);
