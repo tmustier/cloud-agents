@@ -100,6 +100,13 @@ export const DetailsIcon = icon(
 export const ProjectsIcon = icon(
   <path d="M3.5 7.5v9a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H12l-2-2.5H5.5a2 2 0 0 0-2 2z" />,
 );
+export const ProfilesIcon = icon(
+  <>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="M3.5 9.5h17" />
+    <path d="M7 7h.01M10 7h.01" strokeWidth="2.5" />
+  </>,
+);
 export const MembersIcon = icon(
   <>
     <circle cx="9" cy="8.5" r="3.25" />

@@ -116,7 +116,7 @@ The users of a deployment are one workspace; each has their own `Control`. An ag
 
 ### Saved Chrome sign-ins
 
-`cloud-agents profiles create Travel`, then `start --profile Travel`. **Anything running in that sandbox can use those accounts.** Profiles are encrypted with `PROFILE_KEY` (see [Deploy](#deploy)); without it they are off.
+Manage profiles under Settings → Chrome profiles or with `cloud-agents profiles create Travel`, then pick one in New agent, an agent's menu, `agent_start`, or `start --profile Travel`. **Anything running in that sandbox can use those accounts.** Profiles are encrypted with `PROFILE_KEY` (see [Deploy](#deploy)); without it they are off.
 
 ### Scheduled jobs
 
