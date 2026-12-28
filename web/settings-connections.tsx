@@ -1,13 +1,23 @@
-import { Button, ButtonLink } from "@earendil-works/elanor-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ButtonLink } from "@earendil-works/elanor-react";
+import { useCallback, useEffect, useState } from "react";
 import type { ConnectorStatusRow, NeededApp, OwnApp } from "../src/connector-policy.ts";
+import type { CredentialSummary } from "../src/protocol.ts";
 import { api } from "./api.ts";
 import type { Directory } from "./api.ts";
 import { ServiceDirectory, ServiceIcon } from "./connector-directory.tsx";
-import { AccessPicker, AccountForm, OwnAppForm, ServerForm } from "./connector-forms.tsx";
+import {
+  ACCESS_LABELS,
+  AccessPicker,
+  AccountForm,
+  OwnAppForm,
+  ServerForm,
+} from "./connector-forms.tsx";
+import { isListed } from "./connector-rows.ts";
 import { go, useAction, useRead } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
-import { Act, Part, ValueForm } from "./settings-part.tsx";
+import { GitHub } from "./settings-keys.tsx";
+import { Act, Group, Item, Unread, ValueForm } from "./settings-part.tsx";
+import type { Read } from "./settings-part.tsx";
 
 // agent-default (not a user rule): 2026-12-27 — how soon a connection that is being made is looked at again.
 const AGAIN_MS = 2000;
@@ -24,17 +34,12 @@ const isSettled = ({ state }: ConnectorStatusRow): boolean =>
 function stateOf(row: ConnectorStatusRow): string {
   switch (row.state) {
     case "ready":
-      return {
-        read: "Agents only read here",
-        write: "Agents ask before they change something",
-        open: "Agents read and change without asking",
-      }[row.access];
+      return ACCESS_LABELS[row.access];
     case "authenticating":
-      return "Not signed in yet";
+    case "not connected":
+      return row.auth === "bearer" ? "Add key" : "Sign in";
     case "failed":
       return "Couldn’t connect";
-    case "not connected":
-      return "Not connected";
     default:
       return "Connecting…";
   }
@@ -57,19 +62,24 @@ function accountId(service: string, account: string, taken: ReadonlySet<string>)
 }
 
 /** The services agents reach through MCP: those connected, and a directory of the others. */
-export function Connections() {
-  const { value: rows, problem, refresh } = useRead(api.connectors);
+export function Connections({
+  connectors,
+  credentials,
+}: {
+  connectors: Read<Array<ConnectorStatusRow>>;
+  credentials: Read<Array<CredentialSummary>>;
+}) {
+  const { value: rows, refresh } = connectors;
   const { value: directory = NO_SERVICES, problem: noDirectory } = useRead(api.directory);
   const [needed, setNeeded] = useState<{ id: string; service: string; app: NeededApp }>();
-  const [open, setOpen] = useState<string>();
+  /** The one of the directory whose key is asked for. */
+  const [keyed, setKeyed] = useState<string>();
   const [adding, setAdding] = useState<"service" | "server">();
-  const top = useRef<HTMLDivElement>(null);
   const [arrived] = useState(() => new URLSearchParams(location.search).get("connected"));
 
   useEffect(() => {
     if (arrived !== null && rows !== undefined && location.search !== "") {
-      top.current?.scrollIntoView({ block: "start" });
-      go("/settings", true);
+      go("/settings/connections", true);
     }
   }, [arrived, rows]);
 
@@ -83,14 +93,9 @@ export function Connections() {
   }, [isWaiting, refresh]);
 
   const names = new Map(directory.services.map(({ id, name }) => [id, name]));
-  const nameOf = (row: ConnectorStatusRow) => {
-    const service = names.get(serviceOf(row)) ?? serviceOf(row);
-    return row.account === undefined ? service : `${service} · ${row.account}`;
-  };
+  const nameOf = (row: ConnectorStatusRow) => names.get(serviceOf(row)) ?? serviceOf(row);
   const isInDirectory = (id: string) => adding === "service" && needed?.id === id && names.has(id);
-  const mine = rows?.filter(
-    (row) => (row.state !== "not connected" || row.added !== undefined) && !isInDirectory(row.id),
-  );
+  const mine = rows?.filter((row) => isListed(row) && !isInDirectory(row.id));
   const taken = new Set(rows?.map(({ id }) => id));
 
   /** Goes to the sign-in at once when there is one. */
@@ -148,151 +153,134 @@ export function Connections() {
       />
     );
 
+  const toggle = (which: "service" | "server") => () =>
+    setAdding(adding === which ? undefined : which);
+
   return (
-    <Part
-      title="Connections"
-      about="Agents use these as you. They load a connection’s tools when a task needs them, and never hold its sign-in."
-    >
-      <div ref={top} />
-      <Notice problem={problem ?? noDirectory} />
-      {rows === undefined && problem === undefined && <p className="quiet">Loading…</p>}
+    <>
+      <Unread of={connectors} />
+      <Notice problem={noDirectory ?? credentials.problem} />
       {arrived !== null && rows?.some((row) => row.id === arrived && isConnected(row)) === true && (
-        <p role="status">
-          {names.get(arrived) ?? arrived} is connected. New agents have it from now on.
-        </p>
+        <p role="status">{names.get(arrived) ?? arrived} is connected. New agents can use it.</p>
       )}
-      {mine?.map((row) => (
-        <div className="item" role="group" aria-label={nameOf(row)} key={row.id}>
-          <div className="service">
-            <ServiceIcon id={serviceOf(row)} />
-            <span className="what">
-              <strong>{nameOf(row)}</strong>
-              <span className="quiet">{stateOf(row)}</span>
-            </span>
-            {(isConnected(row) || !isSettled(row)) && (
-              <button
-                type="button"
-                className="plain"
-                aria-label={`Manage ${nameOf(row)}`}
-                aria-expanded={open === row.id}
-                onClick={() => setOpen(open === row.id ? undefined : row.id)}
-              >
-                {open === row.id ? "Close" : "Manage"}
-              </button>
-            )}
-          </div>
-          {!isConnected(row) && isSettled(row) && (
-            <Unfinished
-              row={row}
-              title={nameOf(row)}
-              connect={(key) =>
-                connect({ id: row.id, service: serviceOf(row) }, key === undefined ? {} : { key })
-              }
-              remove={async () => {
-                await api.disconnect(row.id);
-                await refresh();
-              }}
-            />
-          )}
-          {appForm({ id: row.id, service: serviceOf(row) })}
-          {open === row.id && (
-            <Manage
-              row={row}
-              title={names.get(serviceOf(row)) ?? row.id}
-              refresh={refresh}
-              addAccount={
-                row.takesAccounts !== true && names.has(serviceOf(row))
-                  ? (account) => connectService(serviceOf(row), account)
-                  : undefined
-              }
-              onClose={() => setOpen(undefined)}
-            />
-          )}
-        </div>
-      ))}
-      {rows !== undefined && adding === "service" && (
-        <ServiceDirectory
-          directory={directory}
-          connected={new Set(mine?.map(({ id }) => id))}
-          connect={async (id) => {
-            const row = rows.find((one) => one.id === id);
-            if (row?.auth === "bearer") {
-              setOpen(`key/${id}`);
-              return;
+      <Group label="Connections">
+        <GitHub credentials={credentials} />
+        {mine?.map((row) => (
+          <Item
+            key={row.id}
+            name={nameOf(row)}
+            detail={row.account}
+            value={stateOf(row)}
+            isToDo={isSettled(row) && !isConnected(row)}
+            icon={<ServiceIcon id={serviceOf(row)} />}
+            below={appForm({ id: row.id, service: serviceOf(row) })}
+          >
+            {(close) =>
+              isConnected(row) || !isSettled(row) ? (
+                <Manage
+                  row={row}
+                  title={nameOf(row)}
+                  refresh={refresh}
+                  addAccount={
+                    row.takesAccounts !== true && names.has(serviceOf(row))
+                      ? (account) => connectService(serviceOf(row), account)
+                      : undefined
+                  }
+                  onClose={close}
+                />
+              ) : (
+                <Unfinished
+                  row={row}
+                  connect={(key) =>
+                    connect(
+                      { id: row.id, service: serviceOf(row) },
+                      key === undefined ? {} : { key },
+                    )
+                  }
+                  remove={async () => {
+                    await api.disconnect(row.id);
+                    await refresh();
+                  }}
+                />
+              )
             }
-            await connectService(id);
-          }}
-          form={(id) =>
-            appForm({ id, service: id }) ||
-            (open === `key/${id}` && (
-              <ValueForm
-                label={`${names.get(id) ?? id} API key`}
-                save={(key) => connect({ id, service: id }, { key })}
-                onClose={() => setOpen(undefined)}
+          </Item>
+        ))}
+      </Group>
+      {rows !== undefined && (
+        <Group label="New connection">
+          <Item name="Add app" isAdd isOpen={adding === "service"} onToggle={toggle("service")}>
+            {() => (
+              <ServiceDirectory
+                directory={directory}
+                connected={new Set(mine?.map(({ id }) => id))}
+                connect={async (id) => {
+                  const row = rows.find((one) => one.id === id);
+                  if (row?.auth === "bearer") {
+                    setKeyed(id);
+                    return;
+                  }
+                  await connectService(id);
+                }}
+                form={(id) =>
+                  appForm({ id, service: id }) ||
+                  (keyed === id && (
+                    <ValueForm
+                      label={`${names.get(id) ?? id} API key`}
+                      save={(key) => connect({ id, service: id }, { key })}
+                      onSaved={() => setKeyed(undefined)}
+                    />
+                  ))
+                }
               />
-            ))
-          }
-          onClose={() => setAdding(undefined)}
-        />
+            )}
+          </Item>
+          <Item
+            name="Add MCP server"
+            isAdd
+            isOpen={adding === "server"}
+            onToggle={toggle("server")}
+          >
+            {(close) => (
+              <ServerForm
+                taken={taken}
+                add={async ({ id, ...of }) => {
+                  await api.addConnector(id, of);
+                  close();
+                  if (of.auth === "oauth") {
+                    await connect({ id, service: id });
+                  } else {
+                    await refresh();
+                  }
+                }}
+              />
+            )}
+          </Item>
+        </Group>
       )}
-      {rows !== undefined && adding === "server" && (
-        <ServerForm
-          taken={taken}
-          add={async ({ id, ...of }) => {
-            await api.addConnector(id, of);
-            setAdding(undefined);
-            if (of.auth === "oauth") {
-              await connect({ id, service: id });
-            } else {
-              await refresh();
-            }
-          }}
-          onClose={() => setAdding(undefined)}
-        />
-      )}
-      {rows !== undefined && adding === undefined && (
-        <div className="does">
-          <Button hierarchy="secondary" onClick={() => setAdding("service")}>
-            Add a connection
-          </Button>
-          <button type="button" className="plain" onClick={() => setAdding("server")}>
-            Add one by its address
-          </button>
-        </div>
-      )}
-    </Part>
+    </>
   );
 }
 
 /** One that waits for its sign-in or key, or whose server could not be reached. */
 function Unfinished({
   row,
-  title,
   connect,
   remove,
 }: {
   row: ConnectorStatusRow;
-  title: string;
   connect: (key?: string) => Promise<void>;
   remove: () => Promise<void>;
 }) {
-  const [isKeyed, setKeyed] = useState(false);
+  const removal = <Act label="Remove" run={remove} />;
+  if (row.auth === "bearer") {
+    return <ValueForm label="API key" save={connect} onSaved={() => {}} beside={removal} />;
+  }
   return (
-    <>
-      <div className="does">
-        {row.auth === "bearer" ? (
-          <button type="button" className="plain" onClick={() => setKeyed(!isKeyed)}>
-            Set the key
-          </button>
-        ) : (
-          <Act label={row.state === "failed" ? "Try again" : "Sign in"} run={() => connect()} />
-        )}
-        <Act label="Remove" run={remove} />
-      </div>
-      {isKeyed && (
-        <ValueForm label={`${title} API key`} save={connect} onClose={() => setKeyed(false)} />
-      )}
-    </>
+    <div className="does">
+      <Act label={row.state === "failed" ? "Try again" : "Sign in"} run={() => connect()} />
+      {removal}
+    </div>
   );
 }
 
@@ -328,12 +316,12 @@ function Manage({
         />
       )}
       <Notice problem={access.problem} />
-      {row.takesAccounts === true && <Accounts id={row.id} title={title} />}
       <p className="quiet">
-        Agents get {row.offered === row.tools ? "all" : `${row.offered} of`} its {row.tools} tools
-        {row.approval === 0 ? "" : `; ${row.approval} wait for your approval`}.
-        {row.added !== undefined && row.service === undefined && ` It is at ${row.added}.`}
+        {row.offered === row.tools ? row.tools : `${row.offered} of ${row.tools}`} tools
+        {row.approval > 0 && ` · ${row.approval} ask first`}
+        {row.added !== undefined && row.service === undefined && ` · ${row.added}`}
       </p>
+      {row.takesAccounts === true && <Accounts id={row.id} title={title} />}
       {isNaming && addAccount !== undefined ? (
         <AccountForm
           title={title}
@@ -341,7 +329,6 @@ function Manage({
             await addAccount(account);
             onClose();
           }}
-          onClose={() => setNaming(false)}
         />
       ) : (
         <div className="does">
@@ -376,7 +363,7 @@ function Accounts({ id, title }: { id: string; title: string }) {
       {accounts?.map(({ email, isDefault }) => (
         <p key={email}>
           {email}
-          {isDefault && accounts.length > 1 && <span className="quiet"> · used by default</span>}
+          {isDefault && accounts.length > 1 && <span className="quiet"> · default</span>}
         </p>
       ))}
       {link !== undefined && (
@@ -384,9 +371,7 @@ function Accounts({ id, title }: { id: string; title: string }) {
           <ButtonLink href={link} target="_blank" rel="noreferrer">
             Sign in to the other account
           </ButtonLink>
-          <p className="quiet">
-            Pick the other address there; it must be on {title} too. Then come back here.
-          </p>
+          <p className="quiet">Pick the other address there, then come back here.</p>
         </>
       )}
       {accounts !== undefined && link === undefined && (

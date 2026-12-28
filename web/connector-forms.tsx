@@ -14,19 +14,16 @@ const PLAIN = {
   spellCheck: false,
 } as const;
 
-const MAY: ReadonlyArray<{ access: Access; label: string; about: string }> = [
-  { access: "read", label: "Read only", about: "Agents get only its tools that read." },
-  {
-    access: "write",
-    label: "Ask first",
-    about: "Agents read freely. A tool that changes something waits for your approval.",
-  },
-  {
-    access: "open",
-    label: "No asking",
-    about:
-      "Agents read and change without asking. Only for a service where a wrong change is cheap.",
-  },
+export const ACCESS_LABELS: Record<Access, string> = {
+  read: "Read only",
+  write: "Asks first",
+  open: "Full access",
+};
+
+const MAY: ReadonlyArray<{ access: Access; about: string }> = [
+  { access: "read", about: "Agents can’t change anything." },
+  { access: "write", about: "Agents read freely and ask before they change something." },
+  { access: "open", about: "Agents read and change without asking." },
 ];
 
 /** What agents may do with a connection. */
@@ -51,7 +48,7 @@ export function AccessPicker({
       >
         {MAY.map((one) => (
           <SegmentedControl.Item key={one.access} value={one.access}>
-            {one.label}
+            {ACCESS_LABELS[one.access]}
           </SegmentedControl.Item>
         ))}
       </SegmentedControl.Root>
@@ -70,7 +67,8 @@ function Form({
   submit: () => Promise<void>;
   label: string;
   isReady: boolean;
-  onClose: () => void;
+  /** For what can't be closed at its row. */
+  onClose?: () => void;
   children: ReactNode;
 }) {
   const action = useAction();
@@ -88,9 +86,11 @@ function Form({
         <Button type="submit" disabled={!isReady || action.pending}>
           {label}
         </Button>
-        <button type="button" className="plain" onClick={onClose}>
-          Cancel
-        </button>
+        {onClose !== undefined && (
+          <button type="button" className="plain" onClick={onClose}>
+            Cancel
+          </button>
+        )}
       </div>
     </form>
   );
@@ -100,22 +100,15 @@ function Form({
 export function AccountForm({
   title,
   add,
-  onClose,
 }: {
   title: string;
   add: (account: string) => Promise<void>;
-  onClose: () => void;
 }) {
   const [account, setAccount] = useState("");
   return (
-    <Form
-      label="Continue"
-      isReady={account.trim() !== ""}
-      submit={() => add(account.trim())}
-      onClose={onClose}
-    >
+    <Form label="Continue" isReady={account.trim() !== ""} submit={() => add(account.trim())}>
       <label>
-        <span>What to call the other {title} account, so that agents can tell them apart</span>
+        <span>Name for the other {title} account</span>
         <Input
           {...PLAIN}
           placeholder="work"
@@ -151,8 +144,7 @@ export function OwnAppForm({
       onClose={onClose}
     >
       <p>
-        {needed.name} lets agents in only through an app of your own. You make it once for each{" "}
-        {needed.name} account, on one page, and all its services share it.
+        {needed.name} needs an app of your own, made once for each {needed.name} account.
       </p>
       <ol className="how-to">
         <li>
@@ -229,11 +221,9 @@ export type NewServer = {
 export function ServerForm({
   taken,
   add,
-  onClose,
 }: {
   taken: ReadonlySet<string>;
   add: (server: NewServer) => Promise<void>;
-  onClose: () => void;
 }) {
   const [id, setId] = useState("");
   const [url, setUrl] = useState("");
@@ -241,7 +231,7 @@ export function ServerForm({
   const [auth, setAuth] = useState<"oauth" | "bearer">("oauth");
   const [access, setAccess] = useState<Access>("write");
   const why = !ADDED_NAME.test(id)
-    ? "Name it with lower-case letters, digits and hyphens, a letter first."
+    ? "Use lower-case letters, digits and hyphens, a letter first."
     : taken.has(id)
       ? "There is a connection of that name."
       : undefined;
@@ -250,10 +240,9 @@ export function ServerForm({
       label="Add"
       isReady={why === undefined && /^https:\/\/\S+\.\S+/.test(url.trim())}
       submit={() => add({ id, url: url.trim(), description, auth, access })}
-      onClose={onClose}
     >
       <label>
-        <span>Name, which begins its tools’ names</span>
+        <span>Name</span>
         <Input
           {...PLAIN}
           placeholder="intranet"
@@ -263,7 +252,7 @@ export function ServerForm({
         />
       </label>
       <label>
-        <span>Address of the MCP server</span>
+        <span>URL</span>
         <Input
           {...PLAIN}
           type="url"
@@ -274,7 +263,7 @@ export function ServerForm({
         />
       </label>
       <label>
-        <span>What it is for, as agents read it when they look for tools</span>
+        <span>What agents can use it for</span>
         <Input
           autoComplete="off"
           placeholder="Our handbook and holidays"

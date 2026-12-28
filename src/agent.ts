@@ -1713,7 +1713,7 @@ export class Agent extends DurableObject<Env> {
       return {
         problem:
           typed.length === 0
-            ? `Your owner has set no secret that is typed into pages. They add one under Secrets in the page's Settings, as "Typed into pages".`
+            ? `Your owner has set no secret that is typed into pages. They add one under Secrets in the page's Settings, as "Payment card" or "Text for web forms".`
             : `${typing.secret} is no secret that is typed into pages. Those are: ${typed.map(({ name }) => name).join(", ")}.`,
       };
     }
