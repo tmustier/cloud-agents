@@ -4,7 +4,7 @@ import { monthOf, nextRun, RETRY_READ_BYTES, retryTime } from "./job-spec";
 import { deadline, watchReport } from "./job-watch";
 import type { Cursor, Finished } from "./job-watch";
 import type { JobSpec } from "./job-spec";
-import { KB_OBJECT } from "./sandbox";
+import { KB_OBJECT, KB_TARBALL } from "./sandbox";
 
 export type JobOutcome =
   | "done"
@@ -390,8 +390,10 @@ export class Job extends DurableObject<Env> {
     await this.#finish(run, outcome, exitCode);
   }
 
+  /** A run started on the jobs image from before images may still publish a tarball. */
   async #publishKnowledgeBase(path: string): Promise<void> {
-    await this.#store(path, (body) => this.env.KB.put(KB_OBJECT, body));
+    const isImage = (await this.#read(["head", "-c", "4", path])) === "hsqs";
+    await this.#store(path, (body) => this.env.KB.put(isImage ? KB_OBJECT : KB_TARBALL, body));
   }
 
   async #finish(run: ActiveRun, outcome: JobOutcome, exitCode?: number): Promise<void> {

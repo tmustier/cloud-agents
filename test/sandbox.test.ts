@@ -256,7 +256,7 @@ function setUp({
       state.routingOff.push(props.routingOff);
       return fake<Fetcher>({});
     },
-    kb: fake<R2Bucket>({ get: async () => null }),
+    kb: fake<R2Bucket>({ head: async () => null, get: async () => null }),
     files: fake<R2Bucket>(files),
     loadWorkspace: async () => state.record,
     saveWorkspaceRecord: async (record) => {

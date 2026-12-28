@@ -69,7 +69,7 @@ const fingerPress = registerCustomAction(
           clientY: atY,
         }),
       );
-    const isPlus = button.matches(".new");
+    const isPlus = button.matches(".new[aria-expanded=false]");
     const isMoot = button.matches(MOOT);
     const before = shown();
     touch("pointerdown", x, y);
@@ -98,7 +98,8 @@ const fingerPress = registerCustomAction(
       label,
       isHeard: shown() !== before,
       isMoot,
-      plusLedTo: isPlus ? location.pathname : null,
+      // A busy page can take so long over a press that it was one that holds.
+      plusLedTo: isPlus && button.ariaExpanded === "false" ? location.pathname : null,
     };
   },
 );
@@ -142,7 +143,7 @@ const SLIDES = [
   { x: 9, y: 12 },
   { x: -14, y: 6 },
 ];
-/** The + can be dragged, so it has to tell a slide from a drag. A slide anywhere else is a scroll. */
+/** Sliding from the + shows the projects, so it has to tell that from a press that slid. A slide anywhere else is a scroll. */
 const STILL = SLIDES.slice(0, 1);
 
 const presses: ActionGenerator<ActionTemplate> = actions(() =>

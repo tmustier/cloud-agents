@@ -155,7 +155,7 @@ export const RELEASE = `mv ${HELD} ${RELEASED} 2>/dev/null && echo held || true`
 
 /** Moves the workspace of a snapshot, made by an agent that may have had it elsewhere, to `$FOLDER`, and notes what `$FROM` says it is. */
 export const SETTLE_IN = `
-at=$(readlink -f /workspace) && rm -f /opt/kb/.ready && echo "$FROM" > ${FROM} || exit
+at=$(readlink -f /workspace) && echo "$FROM" > ${FROM} || exit
 [ "$at" != "$FOLDER" ] || exit 0
 [ ! -L /workspace ] || rm /workspace
 mkdir -p "$(dirname "$FOLDER")" && mv "$at" "$FOLDER" && ln -s "$FOLDER" "$at" || exit
