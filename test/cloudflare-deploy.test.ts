@@ -34,6 +34,14 @@ const captured = {
         jobs: "registry.cloudflare.com/ACCT/cloud-agents-jobs@sha256:e84d258d1c5c7cad8982a9954e15ebbaf18c720e99f1d23cc7c853b416e1c51a",
       },
     },
+    {
+      name: "cloud-agents-test-cs26proof-speech",
+      class_name: "Speech",
+      images: {
+        speech:
+          "registry.cloudflare.com/ACCT/cloud-agents-speech@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      },
+    },
   ],
   compatibility_date: "2026-12-01",
   compatibility_flags: ["nodejs_compat"],
@@ -59,6 +67,11 @@ const captured = {
     Runner: {
       type: "durable-object",
       storage: "sqlite",
+    },
+    Speech: {
+      type: "durable-object",
+      storage: "sqlite",
+      container: "cloud-agents-test-cs26proof-speech",
     },
   },
   keep_bindings: ["secret_text", "secret_key"],
