@@ -8,13 +8,14 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import {
   before,
-  dropDraft,
   holdDraft,
   keepWhileSent,
   newerDraft,
   needsAudioModel,
+  returnToDraft,
   storeDraft,
   storedDraft,
+  takeReturned,
   toSend,
   uploading,
 } from "./draft.ts";
@@ -110,6 +111,18 @@ export function MessageBox({
   const ways = useRef(new Map<string, AbortController>());
   useEffect(() => storeDraft(draft, message), [draft, message]);
   const isTouched = useRef(false);
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = true;
+    const stop = takeReturned(draft, (returned) => {
+      isTouched.current = true;
+      setMessage((now) => before(returned, now));
+    });
+    return () => {
+      isOpen.current = false;
+      stop();
+    };
+  }, [draft]);
   useEffect(
     () =>
       answers?.attach((change) => {
@@ -220,12 +233,24 @@ export function MessageBox({
     const said = JSON.stringify({ text, files });
     const key = tried.current?.said === said ? tried.current.key : crypto.randomUUID();
     tried.current = undefined;
+    const written = message;
     if (!sendsAtOnce) {
       const sent = await run(async () => {
+        const settle = keepWhileSent(draft, written);
+        // The box may be left and opened again before the send has ended: it is empty then.
+        storeDraft(draft, []);
         const release = await holdDraft(draft);
         try {
           await deliver({ text, files, key });
-          dropDraft(draft);
+          settle();
+        } catch (error) {
+          settle();
+          if (isOpen.current) {
+            storeDraft(draft, written);
+          } else {
+            returnToDraft(draft, written);
+          }
+          throw error;
         } finally {
           release();
         }
@@ -237,7 +262,6 @@ export function MessageBox({
       }
       return;
     }
-    const written = message;
     const settle = keepWhileSent(draft, written);
     answers?.sent(written);
     setMessage([]);
@@ -250,10 +274,8 @@ export function MessageBox({
     } catch (error) {
       tried.current = { said, key };
       settle();
-      // The box may be gone by now: the draft it would have kept gets the message back all the same.
-      storeDraft(draft, before(written, storedDraft(draft)));
+      returnToDraft(draft, written);
       setFailed(problemOf(error));
-      setMessage((now) => before(written, now));
     } finally {
       release();
     }

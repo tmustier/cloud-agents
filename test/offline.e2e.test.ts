@@ -1920,6 +1920,96 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("stays in the list when a new agent was swiped away before it started, and says there if it didn't", async () => {
+    const { page, until, press, write, send, shows, during } = await openPage("/", {
+      width: 390,
+      height: 844,
+    });
+    /** Has the finger at `x` do `type`; the swipe back starts in the space over the box. */
+    const finger = (type: string, x: number) =>
+      page.run(`(() => {
+        window.held ??= document.querySelector(".chat .scroll");
+        const touch = new Touch({ identifier: 1, target: window.held, clientX: ${x}, clientY: 400 });
+        const touches = ${type === "touchend"} ? [] : [touch];
+        window.held.dispatchEvent(new TouchEvent(${JSON.stringify(type)}, { touches, changedTouches: [touch], bubbles: true, cancelable: true }));
+        if (${type === "touchend"}) window.held = undefined;
+      })()`);
+    const drag = async () => {
+      await finger("touchstart", 60);
+      await finger("touchmove", 120);
+      await finger("touchmove", 300);
+    };
+    const isList = `location.pathname === "/" && document.querySelector(".chat") === null`;
+    /** Lets the start that waits go on, or fail, and waits until the page is done with it. */
+    const goOn = async (how: "answer" | "refuse") => {
+      await until("window.starts.length === 1");
+      await page.run(`window.starts.shift()(${JSON.stringify(how)})`);
+      await setTimeout(1500);
+    };
+    await during(async () => {
+      await until(`document.querySelector('button[aria-label="New agent"]') !== null`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.starts = [];
+        window.fetch = async (input, init) => {
+          if (String(input) !== "/api/agents" || init?.method !== "POST") return ask(input, init);
+          const how = await new Promise((resolve) => window.starts.push(resolve));
+          return how === "answer" ? ask(input, init) : Response.json({ error: "No room." }, { status: 503 });
+        };
+      })()`);
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Left behind");
+      await drag();
+      await finger("touchend", 300);
+      await until(isList);
+
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === ""`);
+      await write("Next one");
+      await goOn("answer");
+      expect((await page.run("location.pathname")).value).toBe("/new");
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("Next one");
+      await press('button[aria-label="Back"]');
+      await until(isList);
+      await shows("Left behind");
+
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === "Next one"`);
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await press('button[aria-label="Send"]');
+      await drag();
+      await goOn("answer");
+      expect((await page.run("location.pathname")).value).toBe("/new");
+      await finger("touchend", 300);
+      await until(isList);
+      await setTimeout(500);
+      expect((await page.run(isList)).value).toBe(true);
+
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Shown after all");
+      await drag();
+      await goOn("answer");
+      await finger("touchmove", 65);
+      await finger("touchend", 65);
+      await until(`location.pathname.startsWith("/a/")`);
+      await shows("You said: Shown after all");
+      await press(".chat .bar .only-narrow");
+      await until(isList);
+
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Refused");
+      await press('button[aria-label="Back"]');
+      await until(isList);
+      await goOn("refuse");
+      await shows("The new agent didn’t start: No room.");
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === "Refused"`);
+    });
+  });
+
   it("tries again after a failure with the model picked beside it, which the next new agent starts with", async () => {
     const id = await start('Try me\n/refuse {"times":2,"status":429,"after":90000}', {
       model: "anthropic/claude-fable-5",
