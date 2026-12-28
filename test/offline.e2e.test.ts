@@ -2510,6 +2510,71 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("goes back from a chat with a swipe from anywhere on it, and takes presses on the list at once", async () => {
+    const id = await start(`Hello\n\n\`\`\`\n${"wide ".repeat(60)}\n\`\`\``);
+    await says(id, "assistant", "wide");
+    const phone = await openPage("/", { width: 390, height: 844 });
+    /** Slides a finger from `x` on what `selector` finds along `path`, 16 ms a step, and lets go. */
+    const swipe = (selector: string, x: number, path: Array<[number, number]>) =>
+      phone.page.run(`(async () => {
+        const target = document.querySelector(${JSON.stringify(selector)});
+        const touch = (type, by, down) => {
+          const at = new Touch({ identifier: 1, target, clientX: ${x} + by, clientY: 400 + down });
+          target.dispatchEvent(new TouchEvent(type, {
+            bubbles: true, cancelable: true, changedTouches: [at],
+            touches: type === "touchend" ? [] : [at],
+          }));
+        };
+        touch("touchstart", 0, 0);
+        const path = ${JSON.stringify(path)};
+        for (const [by, down] of path) {
+          await new Promise((resolve) => setTimeout(resolve, 16));
+          touch("touchmove", by, down);
+        }
+        const plus = document.querySelector(".new").getBoundingClientRect();
+        const over = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2);
+        touch("touchend", ...path.at(-1));
+        const { pointerEvents, visibility } = getComputedStyle(document.querySelector(".list"));
+        return pointerEvents + " " + visibility + (over.closest(".chat") === null ? ", + over the chat" : "");
+      })()`);
+    const open = async () => {
+      await phone.page.run("history.forward()");
+      await phone.until(`document.querySelector(".chat pre") !== null`);
+    };
+    const across: Array<[number, number]> = [30, 80, 130, 180].map((by) => [by, 0]);
+    await phone.during(async () => {
+      await phone.press(`a[data-agent="${id}"]`);
+      for (const [selector, x, path] of [
+        [".chat .rows", 4, across],
+        [".chat pre code", 150, across],
+        [".chat .field", 150, across],
+        [".chat .rows", 150, across.map(([by]) => [by, -by * 0.8])],
+        [
+          ".chat .rows",
+          150,
+          [
+            [20, 0],
+            [45, 0],
+          ],
+        ],
+      ] satisfies Array<[string, number, Array<[number, number]>]>) {
+        await open();
+        expect(await swipe(selector, x, path)).toEqual({ value: "auto visible" });
+        await phone.until(`location.pathname === "/" && document.querySelector(".chat") === null`);
+      }
+      await open();
+      for (const path of [
+        across.map(([by]) => [by * 0.5, -by]),
+        [...across, [120, 0], [50, 0]],
+      ] satisfies Array<Array<[number, number]>>) {
+        await swipe(".chat .rows", 150, path);
+        await phone.until(
+          `document.querySelector("main").dataset.peek === undefined && location.pathname === "/a/${id}"`,
+        );
+      }
+    });
+  });
+
   it("shows that a conversation is being compacted, and that it was", async () => {
     // One word, as the stand-in answers word by word.
     const long = "rain".repeat(30_000);

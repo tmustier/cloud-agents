@@ -5269,6 +5269,7 @@ button.number {
 
   .list {
     position: relative;
+    isolation: isolate;
   }
 
   main {
@@ -5290,6 +5291,15 @@ button.number {
     z-index: 1;
     background: var(--semantic-color-background-canvas);
     box-shadow: -12px 0 32px rgb(0 0 0 / 0.25);
+    will-change: translate;
+  }
+
+  main[data-peek="list"] > .list {
+    pointer-events: auto;
+  }
+
+  main > :is(.agent, .chat) {
+    touch-action: pan-y;
   }
 
   .chat .scroll,
@@ -5367,6 +5377,18 @@ button.number {
 
 .hold-new .new {
   z-index: 11;
+  overflow: clip;
+  touch-action: none;
+}
+
+.tick-held {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  left: -84px;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0.01;
   touch-action: none;
 }
 
