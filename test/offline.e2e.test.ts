@@ -4110,23 +4110,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start(`Hello\n\n\`\`\`\n${"wide ".repeat(60)}\n\`\`\``);
     await says(id, "assistant", "wide");
     const phone = await openPage("/", { width: 390, height: 844 });
-    /** Slides a finger from `x` on what `selector` finds along `path`, 16 ms a step, and lets go. */
-    const swipe = (selector: string, x: number, path: Array<[number, number]>) =>
-      phone.page.run(`(async () => {
+    /** Slides a finger from `x` on what `selector` finds along `path` at the given pace. */
+    const swipe = (selector: string, x: number, path: Array<[number, number]>, stepMs: number) =>
+      phone.page.run(`(() => {
         const target = document.querySelector(${JSON.stringify(selector)});
+        let timeStamp = performance.now();
         const touch = (type, by, down) => {
           const at = new Touch({ identifier: 1, target, clientX: ${x} + by, clientY: 400 + down });
-          target.dispatchEvent(new TouchEvent(type, {
+          const event = new TouchEvent(type, {
             bubbles: true, cancelable: true, changedTouches: [at],
             touches: type === "touchend" ? [] : [at],
-          }));
+          });
+          Object.defineProperty(event, "timeStamp", { value: timeStamp });
+          target.dispatchEvent(event);
         };
         let ticks = 0;
         navigator.vibrate = () => (ticks += 1) > 0;
         touch("touchstart", 0, 0);
         const path = ${JSON.stringify(path)};
         for (const [by, down] of path) {
-          await new Promise((resolve) => setTimeout(resolve, 16));
+          timeStamp += ${stepMs};
           touch("touchmove", by, down);
         }
         const plus = document.querySelector(".new").getBoundingClientRect();
@@ -4140,6 +4143,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await phone.until(`document.querySelector(".chat pre") !== null`);
     };
     const across: Array<[number, number]> = [30, 80, 130, 180].map((by) => [by, 0]);
+    const short: Array<[number, number]> = [
+      [20, 0],
+      [45, 0],
+    ];
     await phone.during(async () => {
       await phone.press(`a[data-agent="${id}"]`);
       for (const [selector, x, path] of [
@@ -4147,25 +4154,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
         [".chat pre code", 150, across],
         [".chat .field", 150, across],
         [".chat .rows", 150, across.map(([by]) => [by, -by * 0.8])],
-        [
-          ".chat .rows",
-          150,
-          [
-            [20, 0],
-            [45, 0],
-          ],
-        ],
+        [".chat .rows", 150, short],
       ] satisfies Array<[string, number, Array<[number, number]>]>) {
         await open();
-        expect(await swipe(selector, x, path)).toEqual({ value: "auto visible, 1 ticks" });
+        expect(await swipe(selector, x, path, 16)).toEqual({ value: "auto visible, 1 ticks" });
         await phone.until(`location.pathname === "/" && document.querySelector(".chat") === null`);
       }
       await open();
-      for (const path of [
-        across.map(([by]) => [by * 0.5, -by]),
-        [...across, [120, 0], [50, 0]],
-      ] satisfies Array<Array<[number, number]>>) {
-        await swipe(".chat .rows", 150, path);
+      for (const [path, ms] of [
+        [short, 90],
+        [across.map(([by]) => [by * 0.5, -by]), 16],
+        [[...across, [120, 0], [50, 0]], 16],
+      ] satisfies Array<[Array<[number, number]>, number]>) {
+        await swipe(".chat .rows", 150, path, ms);
         await phone.until(
           `document.querySelector("main").dataset.peek === undefined && location.pathname === "/a/${id}"`,
         );
