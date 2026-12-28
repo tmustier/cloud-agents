@@ -210,6 +210,7 @@ import type {
   FirstMessage,
   RunFailure,
 } from "./protocol";
+import { lastSaid } from "./last-said";
 import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-view";
 import type {
   LiveTool,
@@ -4505,23 +4506,7 @@ export class Agent extends DurableObject<Env> {
   /** The answer to the last message, and when the conversation last grew. */
   async #lastSaid() {
     const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
-    const asked = items.findIndex((entry) => entry.model?.some(({ role }) => role === "user"));
-    const answers = (asked === -1 ? items : items.slice(0, asked)).flatMap((entry) =>
-      (entry.model ?? []).flatMap((message) =>
-        message.role === "assistant"
-          ? [{ entry: Number(entry.id), message, text: answerText(message) }]
-          : [],
-      ),
-    );
-    return {
-      answer: answers.find(({ text }) => text !== ""),
-      /** The entry that settled the inputs of the run, if it answered. */
-      settledBy: answers[0]?.entry,
-      at: items.flatMap((entry) => entry.model ?? []).find((message) => "timestamp" in message)
-        ?.timestamp,
-      /** The newest entry a client gets to see. */
-      through: Number(items.find((entry) => toTimelineEntry(entry) !== undefined)?.id ?? 0),
-    };
+    return lastSaid(items);
   }
 
   /** Keeps which inputs' answers reached the owner in Slack, by whichever way. */

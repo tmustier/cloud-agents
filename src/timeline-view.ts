@@ -133,7 +133,7 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
     result.role = "summary";
   } else if (entry.kind === "pi.reset") {
     result.role = "reset";
-  } else if (result.parts.length === 0 && result.error === undefined) {
+  } else if (result.parts.length === 0 && result.role !== "assistant") {
     return undefined;
   }
   if (
