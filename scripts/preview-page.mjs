@@ -1834,10 +1834,20 @@ async function answer(method, path, body, query) {
     return method === "GET" ? approvals : decide(id, body);
   }
   if (kind === "drafts") {
+    const versions = drafts.get(id) ?? new Map();
     if (method === "POST") {
-      drafts.set(id, body);
+      versions.delete(body.base);
+      if (body.message.length) {
+        versions.set(body.revision, body.message);
+      }
+      drafts.set(id, versions);
+      return { count: versions.size };
     }
-    return method === "GET" ? (drafts.get(id) ?? { message: [], at: 0 }) : { ok: true };
+    const current = query.get("revision") ?? "";
+    const keys = [...versions.keys()].sort((a, b) => a.localeCompare(b));
+    const revision =
+      keys.find((key) => (query.has("next") ? key > current : key >= current)) ?? keys[0] ?? "";
+    return { revision, message: versions.get(revision) ?? [], count: versions.size };
   }
   if (kind === "push") {
     notified = method === "GET" ? notified : id !== "remove";
@@ -1863,14 +1873,14 @@ async function answer(method, path, body, query) {
         (into ?? repo) && { project: inProject(into?.id) ?? projectOfRepo(repo) },
       ),
     );
+    if (body.sendsDraft) {
+      drafts.get("new")?.delete(body.draftRevision);
+    }
     chats.set(made.id, []);
     hear(made, body.task);
     return made;
   }
   const one = agents.find((known) => known.id === id);
-  if (action === "messages" && body.sendsDraft === true) {
-    drafts.delete(id);
-  }
   const does = (method === "GET" ? READS : WRITES)[action];
   if (
     one === undefined ||
@@ -1879,7 +1889,11 @@ async function answer(method, path, body, query) {
   ) {
     return undefined;
   }
-  return (await does(one, body)) ?? { ok: true };
+  const answer = await does(one, body);
+  if (action === "messages" && body.sendsDraft === true) {
+    drafts.get(id)?.delete(body.draftRevision);
+  }
+  return answer ?? { ok: true };
 }
 
 const TYPES = {

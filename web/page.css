@@ -4162,6 +4162,15 @@ a.sub:active {
   block-size: 18px;
 }
 
+.draft-copies {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px 2px;
+  font-size: var(--text-dense);
+}
+
 .box {
   flex: none;
   gap: 0;

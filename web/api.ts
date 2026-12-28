@@ -256,21 +256,15 @@ export const api = {
   pushOn: (device: { endpoint: string; p256dh: string; auth: string; isQuiet: boolean }) =>
     change("/push", device),
   pushOff: (endpoint: string) => change("/push/remove", { endpoint }),
-  /** What was written for `key`, an agent's id or `new`, and not sent; empty and at 0 when there is nothing. */
-  draft: (key: string) => read<{ message: Message; at: number }>(`/drafts/${key}`),
-  /** `outlivesPage` lets the request finish after the page is closed; browsers allow that for small ones only. */
-  keepDraft: async (
+  draft: (key: string, revision: string, next: boolean) =>
+    read<{ message: Message; revision: string; count: number }>(
+      `/drafts/${key}?revision=${encodeURIComponent(revision)}${next ? "&next" : ""}`,
+    ),
+  keepDraft: (
     key: string,
-    draft: { message: Message; at: number },
+    draft: { message: Message; base: string; revision: string },
     outlivesPage: boolean,
-  ): Promise<void> => {
-    await call(`/drafts/${key}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(draft),
-      keepalive: outlivesPage,
-    });
-  },
+  ) => write<{ count: number }>(`/drafts/${key}`, draft, TIMEOUT_MS, "POST", outlivesPage),
   decide: ({ key, agentId, taskId }: Approval, allow: boolean, reason?: string) =>
     changeForSure(`/approvals/${key}`, {
       allow,
@@ -296,6 +290,7 @@ export const api = {
     repo?: string;
     /** The Worker forgets the draft for a new agent when it takes this. */
     sendsDraft: boolean;
+    draftRevision?: string;
   }) => write<{ id: string }>("/agents", of),
   /** `messageId` makes a retry after a lost answer send the same message. */
   send: (
@@ -308,6 +303,7 @@ export const api = {
       suggestedFor?: number;
       /** The Worker forgets the draft for this agent when it takes the message. */
       sendsDraft?: boolean;
+      draftRevision?: string;
     },
   ): Promise<{ operationId: string }> => write(`/agents/${id}/messages`, of),
   /** Answers questions of the agent's; also when it works, and also when the page is closed right after. */

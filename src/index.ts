@@ -67,7 +67,7 @@ import { agentPage } from "./owner-message";
 import type { SlackAnswer } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
-import { isDraftKey, parseDraft } from "./drafts";
+import { draftEdit, isDraftKey, isRevision, parseDraft } from "./drafts";
 import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
@@ -743,12 +743,31 @@ async function answerApi(
     const draftKey = parts[0] === "drafts" && parts.length === 2 ? parts[1] : undefined;
     if (draftKey !== undefined && isDraftKey(draftKey)) {
       if (request.method === "GET") {
+        const revision = url.searchParams.get("revision");
+        if (revision !== null) {
+          if (!isRevision(revision)) {
+            return json({ error: "not a draft revision" }, 400);
+          }
+          const draft = await control.draftVersion(
+            draftKey,
+            revision,
+            url.searchParams.has("next"),
+          );
+          const message: unknown = JSON.parse(draft.message);
+          return json({ ...draft, message });
+        }
         const kept = await control.draft(draftKey);
         return new Response(`{"message":${kept?.message ?? "[]"},"at":${kept?.at ?? 0}}`, {
           headers: { "content-type": "application/json", "cache-control": "no-store" },
         });
       }
       const body = request.method === "POST" ? await readJsonObject(request) : undefined;
+      if (body !== undefined && "revision" in body) {
+        const edit = draftEdit(body);
+        return edit === undefined
+          ? json({ error: "not a draft" }, 400)
+          : json(await control.editDraft(draftKey, edit));
+      }
       const draft = body === undefined ? undefined : parseDraft(body);
       if (draft === undefined) {
         return json({ error: "not a draft" }, 400);
@@ -1180,7 +1199,10 @@ async function answerApi(
           first,
         );
         if (body["sendsDraft"] === true) {
-          await control.dropDraft("new");
+          const revision = body["draftRevision"];
+          if (revision === undefined || isRevision(revision)) {
+            await control.dropDraft("new", revision);
+          }
         }
         return json({ ...record, operationId }, created ? 201 : 200);
       }
@@ -1456,7 +1478,10 @@ async function answerApi(
           throw error;
         }
         if (body["sendsDraft"] === true) {
-          await control.dropDraft(id);
+          const revision = body["draftRevision"];
+          if (revision === undefined || isRevision(revision)) {
+            await control.dropDraft(id, revision);
+          }
         }
         return json(receipt);
       }

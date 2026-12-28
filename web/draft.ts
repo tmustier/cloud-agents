@@ -82,7 +82,8 @@ type Pending = { message: Message; key: string };
  */
 type Kept = {
   message: Message;
-  at: number;
+  revision?: string;
+  edit?: string;
   isSaved: boolean;
   leaving?: Message;
   pending?: ReadonlyArray<Pending>;
@@ -119,32 +120,66 @@ function write(key: string, kept: Kept | undefined): void {
 
 const isFlying = (key: string) => (flying.get(key) ?? []).length > 0;
 
-/** Gives the Worker the draft for `key` if it doesn't have it. A failure leaves it for the next try. */
+const counts = new Map<string, number>();
+const changes = new EventTarget();
+const reads = new Map<string, symbol>();
+
+export function watchCopies(key: string, notify: () => void) {
+  changes.addEventListener(key, notify);
+  return () => changes.removeEventListener(key, notify);
+}
+
+export const copiesOf = (key: string) => counts.get(key) ?? 0;
+
+function countCopies(key: string, count: number) {
+  if (copiesOf(key) !== count) {
+    counts.set(key, count);
+    changes.dispatchEvent(new Event(key));
+  }
+}
+
+export const draftRevision = (key: string) => read(key)?.revision ?? "";
+
+/** Serialises this tab's saves. Acknowledging a prior edit advances the base, not the current text. */
 function save(key: string): Promise<void> {
   clearTimeout(due.get(key));
   due.delete(key);
+  if ((held.get(key) ?? 0) > 0) {
+    return Promise.resolve();
+  }
+  const already = saving.get(key);
+  if (already) {
+    return already.then(() => save(key));
+  }
   const kept = read(key);
   if (kept === undefined || kept.isSaved) {
     return Promise.resolve();
   }
-  const body = { message: kept.message, at: kept.at };
-  const work = api.keepDraft(key, body, JSON.stringify(body).length <= MOST_AFTER_PAGE).then(
-    () => {
-      const now = read(key);
-      if (now?.at === kept.at) {
+  const body = {
+    message: kept.message,
+    base: kept.revision ?? "",
+    revision: kept.edit ?? crypto.randomUUID(),
+  };
+  reads.delete(key);
+  const work = api
+    .keepDraft(key, body, JSON.stringify(body).length <= MOST_AFTER_PAGE)
+    .then(
+      ({ count }) => {
+        const now = read(key);
+        if (!now) {
+          return;
+        }
+        const isSaved = now.edit === kept.edit;
+        const revision = body.message.length === 0 ? "" : body.revision;
         const isGone =
-          now.message.length === 0 && now.leaving === undefined && now.pending === undefined;
-        write(key, isGone ? undefined : { ...now, isSaved: true });
-      }
-    },
-    () => {},
-  );
+          isSaved && !revision && now.leaving === undefined && now.pending === undefined;
+        write(key, isGone ? undefined : { ...now, revision, isSaved });
+        countCopies(key, count === 1 && revision ? 0 : count);
+      },
+      () => {},
+    )
+    .finally(() => saving.delete(key));
   saving.set(key, work);
-  void work.then(() => {
-    if (saving.get(key) === work) {
-      saving.delete(key);
-    }
-  });
   return work;
 }
 
@@ -173,7 +208,8 @@ export function storeDraft(key: string, message: Message): void {
   }
   write(key, {
     message: next,
-    at: Date.now(),
+    revision: kept?.revision ?? "",
+    edit: crypto.randomUUID(),
     isSaved: false,
     ...(leaving !== undefined && { leaving }),
     ...(kept?.pending !== undefined && { pending: kept.pending }),
@@ -206,11 +242,7 @@ export async function holdDraft(key: string): Promise<() => void> {
 export function keepWhileSent(key: string, message: Message, id: string): () => void {
   const keep = (all: ReadonlyArray<Pending>) => {
     flying.set(key, all);
-    const {
-      leaving: _,
-      pending: _pending,
-      ...kept
-    } = read(key) ?? { message: [], at: Date.now(), isSaved: true };
+    const { leaving: _, pending: _pending, ...kept } = read(key) ?? { message: [], isSaved: true };
     const isGone = all.length === 0 && kept.message.length === 0 && kept.isSaved;
     write(key, isGone ? undefined : { ...kept, ...(all.length > 0 && { pending: all }) });
   };
@@ -229,7 +261,7 @@ export function recoverDraft(key: string, received: ReadonlySet<string>) {
     ...missing.map((one) => one.message),
     ...(kept.message.length === 0 ? [] : [kept.message]),
   ]);
-  write(key, { message, at: Date.now(), isSaved: false });
+  write(key, { message, revision: kept.revision ?? "", edit: crypto.randomUUID(), isSaved: false });
   saveSoon(key);
   return {
     message,
@@ -262,17 +294,42 @@ export function returnToDraft(key: string, message: Message): void {
   boxes.get(key)?.(message);
 }
 
-/** The Worker's draft for `key` when it is newer than this tab's, as one written on another device is. */
+/** An untouched box can take a saved version. Switching explicitly first saves the box it leaves. */
 export async function newerDraft(
   key: string,
   accepts: () => boolean = () => true,
+  next = false,
 ): Promise<Message | undefined> {
-  const remote = await api.draft(key);
+  if (next) {
+    await save(key);
+    if (read(key)?.isSaved === false) {
+      throw new Error("Couldn’t save this draft. Try switching again when it’s saved.");
+    }
+  }
   const kept = read(key);
-  if (!accepts() || remote.at <= (kept?.at ?? 0) || isFlying(key) || kept?.pending !== undefined) {
+  if (kept?.isSaved === false || isFlying(key) || kept?.pending !== undefined) {
     return undefined;
   }
-  write(key, { message: remote.message, at: remote.at, isSaved: true });
+  const revision = kept?.revision ?? "";
+  const request = Symbol();
+  reads.set(key, request);
+  const remote = await api.draft(key, revision, next);
+  const now = read(key);
+  if (
+    reads.get(key) !== request ||
+    now?.isSaved === false ||
+    (now?.revision ?? "") !== revision ||
+    isFlying(key) ||
+    now?.pending !== undefined
+  ) {
+    return undefined;
+  }
+  const take = accepts();
+  countCopies(key, remote.count === 1 && (take || revision === remote.revision) ? 0 : remote.count);
+  if (!take || (remote.revision === kept?.revision && !next)) {
+    return undefined;
+  }
+  write(key, { message: remote.message, revision: remote.revision, isSaved: true });
   return remote.message;
 }
 
@@ -288,6 +345,8 @@ const keysHere = (): Array<string> =>
 
 /** Forgets the drafts the Worker has. What it could not be given yet stays, for as long as this tab does. */
 export function forgetSavedDrafts(): void {
+  counts.clear();
+  reads.clear();
   for (const key of keysHere()) {
     const kept = read(key);
     if (kept?.isSaved === true && kept.leaving === undefined && kept.pending === undefined) {
@@ -316,7 +375,7 @@ export function adoptOldDrafts(): void {
         const kept = read(key)?.message ?? [];
         write(key, {
           message: kind === "leaving" ? before(old, kept) : before(kept, old),
-          at: Date.now(),
+          edit: crypto.randomUUID(),
           isSaved: false,
         });
       } catch {
