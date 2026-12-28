@@ -272,6 +272,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
   });
 
+  it("keeps a stop and archive through replays of the start and a withdrawn send", async () => {
+    const task = mail("replay@example.com");
+    const requestId = randomUUID();
+    const startOnce = () => start(task, { requestId });
+    const id = await startOnce();
+    await approval(id);
+    const queued = { id: randomUUID(), text: "Check this too", steer: true };
+    const sendOnce = async () => (await worker.api("POST", `/agents/${id}/messages`, queued)).json;
+    expect(await sendOnce()).toMatchObject({ accepted: true });
+    await worker.api("POST", `/agents/${id}/archive`, { stops: true, ends: [] });
+    expect((await worker.api("GET", `/agents/${id}/wait/${queued.id}`)).json).toMatchObject({
+      status: "unanswered",
+      reason: "aborted",
+    });
+    expect(await startOnce()).toBe(id);
+    expect(await sendOnce()).toMatchObject({ accepted: false });
+    await worker.api("POST", `/agents/${id}/abort`, { onlyPending: [queued.id] });
+    expect((await worker.api("GET", `/agents/${id}`)).json).toMatchObject({
+      status: "stopped",
+      archivedAt: expect.any(Number),
+      pending: [],
+      busy: false,
+    });
+    await worker.api("POST", `/agents/${id}/messages`, { text: "New request" });
+    await says(id, "assistant", "You said: New request");
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+  });
+
   it("keeps an idle agent’s question and line through a family stop", async () => {
     const id = await start(ask({ question: "Which day?" }));
     await vi.waitFor(
@@ -1131,13 +1159,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
         cwd,
       });
       await vi.waitUntil(() => existsSync(join(cwd, "begun.txt")), WAIT);
+      const queued = { id: randomUUID(), text: "Withdraw this" };
+      await worker.api("POST", `/agents/${id}/messages`, queued);
       runner.kill("SIGSTOP");
-      const stopped = worker.api("POST", `/agents/${id}/abort`);
-      await setTimeout(500);
-      const sent = worker.api("POST", `/agents/${id}/messages`, { text: "Still there?" });
-      await setTimeout(500);
-      runner.kill("SIGCONT");
-      await Promise.all([stopped, sent]);
+      try {
+        const stopped = worker.api("POST", `/agents/${id}/abort`);
+        expect((await worker.api("GET", `/agents/${id}/wait/${queued.id}`)).json).toMatchObject({
+          status: "unanswered",
+          reason: "aborted",
+        });
+        const sent = worker.api("POST", `/agents/${id}/messages`, { text: "Still there?" });
+        await Promise.all([stopped, sent]);
+      } finally {
+        runner.kill("SIGCONT");
+      }
       await says(id, "assistant", "You said: Still there?");
     });
   });
