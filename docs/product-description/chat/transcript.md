@@ -142,7 +142,7 @@ Loaded history is kept while the chat is in the tab's memory. If the live link d
 
 ### Time stamps
 
-Messages, answers, events and dated context markers show local time. A prior date includes the day; hovering exposes the full date. Steps show durations, not clock times. Reports have no time control.
+Messages, answers, events and dated context markers show local time. A prior date includes the day; hovering exposes the full date and time, including the year. With a touch screen, tap the message or answer to reveal the time, then tap the time itself for those details. Steps show durations, not clock times. Reports have no time control.
 
 Source: `web/chat.tsx`, `web/chat-rows.tsx` (`Clock`, `LinkButton`, `Fold`), `web/hooks.ts` (`useTarget`), `src/agent.ts` (`timelinePage`).
 
