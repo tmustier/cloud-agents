@@ -7,9 +7,8 @@ import type { Problem } from "./hooks.ts";
 import { dictation, record, voiceSamples, wav } from "./record.ts";
 import { liveDictation } from "./dictation.ts";
 import { microphone } from "./microphone.ts";
-import type { VoiceTask } from "./voice-replies.ts";
-import { startCall } from "./voice-call.ts";
-import type { Captions } from "./voice-call.ts";
+import { liveCall, useLiveCall } from "./live-call.ts";
+import type { SpokenTask } from "./live-call.ts";
 import { AUDIO_MODEL } from "./draft.ts";
 import { api } from "./api.ts";
 
@@ -17,31 +16,11 @@ type Voice = {
   model: string | undefined;
   pending: boolean;
   insert: (result: File | string) => void;
-  task: VoiceTask | undefined;
+  task: SpokenTask;
   report: (problem: Problem | undefined) => void;
 };
 
-type Active = { calling: boolean; status: string; finish?: () => void };
-
-function micAnalyser(signal: AbortSignal) {
-  if (!window.AudioContext) {
-    return undefined;
-  }
-  try {
-    const audio = new AudioContext();
-    signal.addEventListener("abort", () => void audio.close(), { once: true });
-    const analyser = audio.createAnalyser();
-    return (stream: MediaStream) => {
-      audio.createMediaStreamSource(stream).connect(analyser);
-      return analyser;
-    };
-  } catch (error) {
-    if (!(error instanceof DOMException)) {
-      throw error;
-    }
-    return undefined;
-  }
-}
+type Active = { status: string; finish?: () => void };
 
 function CallMeter({ analyser }: { analyser: AnalyserNode }) {
   const bar = useRef<HTMLDivElement>(null);
@@ -98,18 +77,17 @@ export function useVoice(options: Voice) {
   const latest = useRef(options);
   useLayoutEffect(() => {
     latest.current = options;
+    liveCall.use(options);
   });
+  const call = useLiveCall();
   const [words, setWords] = useState("");
-  const [captions, setCaptions] = useState<Captions>();
-  const [meter, setMeter] = useState<AnalyserNode>();
-  const [play, setPlay] = useState<() => void>();
   const transcript = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = transcript.current;
     if (box) {
       box.scrollTop = box.scrollHeight;
     }
-  }, [words, captions]);
+  }, [words, call?.captions]);
   const [saved, setSaved] = useState<File>();
   const [active, setActive] = useState<Active>();
   const current = useRef<AbortController>(undefined);
@@ -118,9 +96,6 @@ export function useVoice(options: Voice) {
     current.current = undefined;
     setActive(undefined);
     setWords("");
-    setCaptions(undefined);
-    setPlay(undefined);
-    setMeter(undefined);
   };
   useLayoutEffect(() => {
     window.addEventListener("pagehide", cancel);
@@ -129,7 +104,7 @@ export function useVoice(options: Voice) {
       current.current?.abort();
     };
   }, []);
-  const start = async (calling: boolean) => {
+  const start = async () => {
     if (current.current) {
       return;
     }
@@ -138,39 +113,13 @@ export function useVoice(options: Voice) {
     const { signal } = controller;
     const update = (status: string) => {
       if (!signal.aborted) {
-        setActive({ calling, status });
+        setActive({ status });
       }
     };
     let samples: Float32Array | undefined;
 
     options.report(undefined);
     try {
-      if (calling) {
-        update("Connecting…");
-        const analyse = micAnalyser(signal);
-        await startCall(signal, {
-          task: async (text, reply, lifetime) => {
-            try {
-              const task = latest.current.task;
-              if (!task) {
-                throw new Error("Agent unavailable");
-              }
-              await task(text, reply, lifetime);
-            } catch (error) {
-              options.report({
-                ...problemOf(error),
-                text: `Couldn’t confirm delivery of “${text}”: ${problemOf(error).text}`,
-              });
-              throw error;
-            }
-          },
-          status: update,
-          microphone: (stream) => setMeter(analyse?.(stream)),
-          captions: setCaptions,
-          playback: (retry) => setPlay(() => retry),
-        });
-        return;
-      }
       update("Waiting for microphone…");
       const attach = options.model === AUDIO_MODEL;
       const live = liveDictation(signal, api.transcribe, setWords);
@@ -181,7 +130,7 @@ export function useVoice(options: Voice) {
         signal.throwIfAborted();
         audio = await record(
           signal,
-          (finish) => setActive({ calling, status: "Recording", finish }),
+          (finish) => setActive({ status: "Recording", finish }),
           (stream) => tap?.connect(stream),
         );
       } finally {
@@ -235,28 +184,26 @@ export function useVoice(options: Voice) {
   const label = options.model === AUDIO_MODEL ? "Record voice message" : "Dictate message";
   return {
     recover: (file: File) => setSaved(file),
-    recording: active !== undefined && !active.calling,
-    buttons: !saved && active === undefined && (
+    recording: active !== undefined,
+    buttons: !saved && !active && !call && (
       <>
         <IconButton
           hierarchy="tertiary"
           aria-label={label}
           title={label}
           disabled={options.pending || !options.model}
-          onClick={() => void start(false)}
+          onClick={() => void start()}
         >
           <MicIcon />
         </IconButton>
-        {options.task && (
-          <IconButton
-            hierarchy="tertiary"
-            aria-label="Start voice call"
-            title="Talk to Codex Live and send tasks to this agent"
-            onClick={() => void start(true)}
-          >
-            <CallIcon />
-          </IconButton>
-        )}
+        <IconButton
+          hierarchy="tertiary"
+          aria-label="Start voice call"
+          title="Talk to Codex Live, which hands tasks to the agent"
+          onClick={() => void liveCall.start()}
+        >
+          <CallIcon />
+        </IconButton>
       </>
     ),
     header: saved ? (
@@ -285,49 +232,62 @@ export function useVoice(options: Voice) {
         </Button>
       </div>
     ) : (
-      active && (
-        <>
-          {words && (
-            <div className="dictation" ref={transcript} aria-live="polite">
-              {words}
-            </div>
-          )}
-          {captions && (captions.user || captions.assistant) && (
-            <div className="dictation call-captions" ref={transcript} aria-live="polite">
-              {captions.user && (
-                <div>
-                  <strong>You</strong> {captions.user}
-                </div>
-              )}
-              {captions.assistant && (
-                <div>
-                  <strong>Codex</strong> {captions.assistant}
-                </div>
-              )}
-            </div>
-          )}
-          {play && (
-            <div className="voice">
-              <span>Call audio is blocked.</span>
-              <Button density="compact" onClick={play}>
-                Enable sound
-              </Button>
-            </div>
-          )}
-          <div className="voice">
-            {meter ? <CallMeter analyser={meter} /> : active.calling ? <CallIcon /> : <MicIcon />}
-            <span role="status">{active.status}</span>
-            <Button density="compact" hierarchy="tertiary" onClick={cancel}>
-              {active.calling ? "Hang up" : "Cancel"}
-            </Button>
-            {active.finish && (
-              <Button density="compact" onClick={active.finish}>
-                Finish
-              </Button>
+      <>
+        {active && (
+          <>
+            {words && (
+              <div className="dictation" ref={transcript} aria-live="polite">
+                {words}
+              </div>
             )}
-          </div>
-        </>
-      )
+            <div className="voice">
+              <MicIcon />
+              <span role="status">{active.status}</span>
+              <Button density="compact" hierarchy="tertiary" onClick={cancel}>
+                Cancel
+              </Button>
+              {active.finish && (
+                <Button density="compact" onClick={active.finish}>
+                  Finish
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+        {call && (
+          <>
+            {call.captions && (call.captions.user || call.captions.assistant) && (
+              <div className="dictation call-captions" ref={transcript} aria-live="polite">
+                {call.captions.user && (
+                  <div>
+                    <strong>You</strong> {call.captions.user}
+                  </div>
+                )}
+                {call.captions.assistant && (
+                  <div>
+                    <strong>Codex</strong> {call.captions.assistant}
+                  </div>
+                )}
+              </div>
+            )}
+            {call.play && (
+              <div className="voice">
+                <span>Call audio is blocked.</span>
+                <Button density="compact" onClick={call.play}>
+                  Enable sound
+                </Button>
+              </div>
+            )}
+            <div className="voice">
+              {call.meter ? <CallMeter analyser={call.meter} /> : <CallIcon />}
+              <span role="status">{call.status}</span>
+              <Button density="compact" hierarchy="tertiary" onClick={liveCall.hangUp}>
+                Hang up
+              </Button>
+            </div>
+          </>
+        )}
+      </>
     ),
   };
 }

@@ -118,7 +118,7 @@ replies: up to 3 short messages the owner would likely send next, in the owner's
 stillOpen: only when you get an open_question, which the agent asked its owner earlier and they have not answered. False if the answer shows that it no longer matters or that the agent went on without it; otherwise true. needsAnswer is about the answer alone.`;
 
 export function automaticName(task: string): string {
-  return task.slice(0, AUTOMATIC_NAME);
+  return task.replace(/\n\n<user_voice_transcript>[^]*/, "").slice(0, AUTOMATIC_NAME);
 }
 
 /** Keeps what a conversation says from closing the tag it stands in. */

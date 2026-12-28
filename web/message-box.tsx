@@ -27,7 +27,7 @@ import { Notice } from "./notice.tsx";
 import { keyNames } from "./shortcuts.ts";
 import { Suggestions } from "./suggestions.tsx";
 import type { Command } from "./suggestions.tsx";
-import type { VoiceTask } from "./voice-replies.ts";
+import type { SpokenTask } from "./live-call.ts";
 import { useVoice } from "./voice.tsx";
 import { upload } from "./uploads.ts";
 
@@ -64,7 +64,7 @@ export function MessageBox({
 }: {
   draft: string;
   model: string | undefined;
-  onTask?: VoiceTask;
+  onTask: SpokenTask;
   placeholder: string;
   send: (message: Sent) => Promise<void>;
   /** Sends after the running turn finishes instead of steering it; offered on press-and-hold, right-click and Alt+Enter. */

@@ -1832,43 +1832,50 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  /** Has the page call a stand-in for Codex Live, to which `window.speak(id)` says a task named `id`. */
+  const LIVE_VOICE = `(() => {
+    const microphone = new AudioContext().createMediaStreamDestination();
+    window.microphone = microphone.stream.getAudioTracks()[0];
+    navigator.mediaDevices.getUserMedia = async () => microphone.stream;
+    const peer = new RTCPeerConnection();
+    window.answers = [];
+    peer.ondatachannel = ({ channel }) => {
+      channel.onmessage = ({ data }) => {
+        const frame = JSON.parse(data);
+        if (frame.delegation_item_id) {
+          window.answers.push([frame.delegation_item_id, frame.content[0].text]);
+        }
+      };
+      window.speak = (id) => {
+        const item = { type: "delegation", target: "client", id, content: [{ type: "input_text", text: id }] };
+        channel.send(JSON.stringify({ type: "delegation.created", item }));
+      };
+    };
+    const request = window.fetch;
+    window.fetch = async (url, init) => {
+      if (url !== "/api/voice/call") return request(url, init);
+      await peer.setRemoteDescription({ type: "offer", sdp: JSON.parse(init.body).sdp });
+      await peer.setLocalDescription(await peer.createAnswer());
+      if (peer.iceGatheringState !== "complete") {
+        await new Promise(resolve => peer.onicegatheringstatechange = () => {
+          if (peer.iceGatheringState === "complete") resolve();
+        });
+      }
+      return new Response(peer.localDescription.sdp);
+    };
+  })()`;
+  const CALL_BUTTON = 'button[aria-label="Start voice call"]';
+
   it("steers two spoken requests into a busy chat and returns both answers to the call", async () => {
     const id = await start(mail("voice@example.com"));
     const key = await approval(id);
     const { page, press, until, shows, during } = await openPage(`/a/${id}`);
     await during(async () => {
-      await until(`document.querySelector('button[aria-label="Start voice call"]') !== null`);
-      await page.run(`(() => {
-        const microphone = new AudioContext().createMediaStreamDestination();
-        navigator.mediaDevices.getUserMedia = async () => microphone.stream;
-        const peer = new RTCPeerConnection();
-        window.answers = [];
-        peer.ondatachannel = ({ channel }) => {
-          channel.onmessage = ({ data }) => {
-            const frame = JSON.parse(data);
-            if (frame.delegation_item_id) {
-              window.answers.push([frame.delegation_item_id, frame.content[0].text]);
-            }
-          };
-          for (const id of ["first", "second"]) {
-            const item = { type: "delegation", target: "client", id, content: [{ type: "input_text", text: id }] };
-            channel.send(JSON.stringify({ type: "delegation.created", item }));
-          }
-        };
-        const request = window.fetch;
-        window.fetch = async (url, init) => {
-          if (url !== "/api/voice/call") return request(url, init);
-          await peer.setRemoteDescription({ type: "offer", sdp: JSON.parse(init.body).sdp });
-          await peer.setLocalDescription(await peer.createAnswer());
-          if (peer.iceGatheringState !== "complete") {
-            await new Promise(resolve => peer.onicegatheringstatechange = () => {
-              if (peer.iceGatheringState === "complete") resolve();
-            });
-          }
-          return new Response(peer.localDescription.sdp);
-        };
-      })()`);
-      await press('button[aria-label="Start voice call"]');
+      await until(`document.querySelector('${CALL_BUTTON}') !== null`);
+      await page.run(LIVE_VOICE);
+      await press(CALL_BUTTON);
+      await until("window.speak !== undefined");
+      await page.run('speak("first"); speak("second")');
       await shows("Waiting for agent");
       await until(`document.body.innerText.split("Sending to the running agent").length === 3`);
       await worker.api("POST", `/approvals/${String(key)}`, { allow: false });
@@ -1877,6 +1884,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
         ["first", "You said: first"],
         ["second", "You said: second"],
       ]);
+    });
+  });
+
+  it("starts an agent with the first task of a call, which goes on in its chat until it is left", async () => {
+    const before = await listed();
+    const { page, press, until, write, during } = await openPage("/new", {
+      width: 390,
+      height: 760,
+    });
+    await during(async () => {
+      await write("Half written");
+      await page.run(LIVE_VOICE);
+      await press(CALL_BUTTON);
+      await until("window.speak !== undefined");
+      await page.run('speak("first"); speak("second")');
+      await until(`location.pathname.startsWith("/a/")`);
+      await until("window.answers.length >= 2");
+      await page.run('speak("third")');
+      await until("window.answers.length >= 3");
+      expect((await page.run("window.answers")).value).toEqual([
+        ["first", "You said: first"],
+        ["second", "You said: second"],
+        ["third", "You said: third"],
+      ]);
+      expect(await listed()).toHaveLength(before.length + 1);
+      expect((await page.run("window.microphone.readyState")).value).toBe("live");
+      await press(".chat .bar .only-narrow");
+      await until('window.microphone.readyState === "ended"');
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === "Half written"`);
+      await until(`document.querySelector('${CALL_BUTTON}') !== null`);
     });
   });
 

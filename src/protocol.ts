@@ -24,6 +24,9 @@ export const MESSAGE_SOURCES = [
   "watchdog",
 ] as const;
 
+/** The id of the message that gives the agent `id` its first task. */
+export const taskMessageId = (id: string) => `task:${id}`;
+
 export type MessageSource = (typeof MESSAGE_SOURCES)[number];
 
 export type AgentRunState = "running" | "waiting_approval" | "idle" | "failed" | "stopped";

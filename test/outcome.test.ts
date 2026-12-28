@@ -195,6 +195,11 @@ it("knows which inputs a run settled, whenever their replies went out", () => {
   expect(isInputOf(failed, before)).toBe(false);
 });
 
+it("names an agent started in a voice call after its task, without the transcript", () => {
+  const task = "Book a table\n\n<user_voice_transcript>\nWords\n</user_voice_transcript>";
+  expect(automaticName(task)).toBe("Book a table");
+});
+
 describe("telling the owner", () => {
   const asks = { owed: true, needsAnswer: true, failed: false, isChild: false };
 

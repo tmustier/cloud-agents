@@ -23,6 +23,7 @@ import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
 import { applyLiveBusy } from "./list-motion.ts";
 import type { LiveBusy } from "./list-motion.ts";
+import { liveCall } from "./live-call.ts";
 import { back, useAgents, useModels, useNarrow, useRoute, useSignInAgain } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { Newer } from "./newer.tsx";
@@ -131,6 +132,8 @@ function Page() {
     });
     return () => cancelAnimationFrame(frame);
   }, []);
+  const place = route.id ?? `${route.path} ${route.project ?? ""}`;
+  useEffect(() => liveCall.arrive(place), [place]);
   useNotificationPresses();
   useNotificationsWhileSignedIn(
     problem?.signedOut === true,

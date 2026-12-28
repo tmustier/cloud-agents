@@ -1,6 +1,7 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
 import type { Models, ProjectRow } from "./api.ts";
 import type { ModelOption } from "../src/protocol.ts";
@@ -10,7 +11,9 @@ import { namesIn } from "./draft.ts";
 import { back, go } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { storedPlaces, storePlaces } from "./kept.ts";
+import { liveCall } from "./live-call.ts";
 import { MessageBox } from "./message-box.tsx";
+import type { Sent } from "./message-box.tsx";
 import { fittingLevel, fittingSpeed, ModelPicker, providersOf } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { nameOf, NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
@@ -117,6 +120,12 @@ function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Pl
     : places?.find((one) => one.kind === "project" && one.id === asked);
 }
 
+/** Shows the agent `id`, with the voice call if there is one. */
+function show(id: string): void {
+  liveCall.follow(id);
+  go(`/a/${id}`, true);
+}
+
 export function NewAgent({
   models,
   agents,
@@ -186,6 +195,37 @@ export function NewAgent({
     setPicked(next);
     const level = next.thinking === "persistent" ? lastChoice(all).thinking : next.thinking;
     rememberChoice(next, level, providerOf(next.model));
+  };
+  const starting = useRef<Promise<string>>(undefined);
+  const start = async (
+    { text, files, key }: Sent,
+    sendsDraft: boolean,
+    started?: (id: string) => void,
+  ) => {
+    if (choice === undefined || isFinding) {
+      throw new Error(
+        `The ${choice === undefined ? "models" : "projects"} are still loading. Try again in a moment.`,
+      );
+    }
+    const request = api.start({
+      task: text,
+      files,
+      requestId: key,
+      sendsDraft,
+      ...choice,
+      ...(place.kind === "project" && { project: place.id }),
+      ...(place.kind === "repository" && { repo: place.repo }),
+    });
+    starting.current = request.then(({ id }) => id);
+    try {
+      const id = await starting.current;
+      started?.(id);
+      await onStarted();
+      return id;
+    } catch (error) {
+      starting.current = undefined;
+      throw error;
+    }
   };
   return (
     <section className="chat" aria-label="New agent">
@@ -270,23 +310,27 @@ export function NewAgent({
         placeholder="Describe a task"
         focused
         actionsRef={actions}
-        send={async ({ text, files, key }) => {
-          if (choice === undefined || isFinding) {
-            throw new Error(
-              `The ${choice === undefined ? "models" : "projects"} are still loading. Try again in a moment.`,
-            );
+        send={async (message) => show(await start(message, true))}
+        onTask={async (text, hear) => {
+          const key = crypto.randomUUID();
+          if (starting.current !== undefined) {
+            const id = await starting.current;
+            const forget = hear(key);
+            try {
+              await api.send(id, { text, files: [], steer: true, id: key });
+            } catch (error) {
+              forget();
+              throw error;
+            }
+            return;
           }
-          const { id } = await api.start({
-            task: text,
-            files,
-            requestId: key,
-            sendsDraft: true,
-            ...choice,
-            ...(place.kind === "project" && { project: place.id }),
-            ...(place.kind === "repository" && { repo: place.repo }),
-          });
-          await onStarted();
-          go(`/a/${id}`, true);
+          const from = location.href;
+          const id = await start({ text, files: [], key }, false, (started) =>
+            hear(taskMessageId(started)),
+          );
+          if (location.href === from) {
+            show(id);
+          }
         }}
       />
     </section>

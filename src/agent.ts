@@ -183,6 +183,7 @@ import {
   collectDescendants,
   formatFleetTree,
   isAgentBusy,
+  taskMessageId,
 } from "./protocol";
 import type {
   AgentFleetReport,
@@ -2813,7 +2814,7 @@ export class Agent extends DurableObject<Env> {
       },
     });
     const envelope: MessageEnvelope = {
-      id: `task:${record.id}`,
+      id: taskMessageId(record.id),
       owner: record.owner,
       requester: record.requester,
       author: record.parentId !== undefined ? record.requester : record.owner,

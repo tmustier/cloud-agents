@@ -47,6 +47,7 @@ import {
 } from "./chat-rows.tsx";
 import { supersededUiViews } from "../src/ui-views.ts";
 import { lineWords } from "./line-comment.ts";
+import { liveCall } from "./live-call.ts";
 import { LiveAnswers } from "./live-answers.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import type { LineComment } from "./line-comment.ts";
@@ -96,7 +97,6 @@ import { hasArrived, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
-import { VoiceReplies } from "./voice-replies.ts";
 import { Awaited, WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
@@ -211,12 +211,11 @@ export function Chat({
   const atEnd = useRef(target === undefined);
   const end = useRef<HTMLDivElement>(null);
   const newest = settledEntry(known, live, !fresh);
-  const [voiceReplies] = useState(() => new VoiceReplies());
   useEffect(() => {
     if (known) {
-      voiceReplies.read(known.entries);
+      liveCall.read(known.entries);
     }
-  }, [known, voiceReplies]);
+  }, [known]);
   const [arrived, setArrived] = useState<string>();
   const isJumping = target !== undefined && target !== arrived;
   const read = useEndSeen(end, isJumping ? undefined : newest) ? newest : undefined;
@@ -952,9 +951,9 @@ export function Chat({
               key={id}
               draft={id}
               model={picked === undefined ? model : undefined}
-              onTask={async (text, reply, signal) => {
+              onTask={async (text, hear) => {
                 const key = crypto.randomUUID();
-                const forget = voiceReplies.watch(key, reply, signal);
+                const forget = hear(key);
                 try {
                   await post({ text, files: [], key }, true, false);
                 } catch (error) {
