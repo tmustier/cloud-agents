@@ -10,10 +10,16 @@ export const GITHUB = "github";
 /** What `gh auth token` has, and `admin:repo_hook` for the webhook a watch of a repository adds. */
 const NEW_GITHUB_TOKEN =
   "https://github.com/settings/tokens/new?description=cloud-agents&scopes=repo,workflow,read:org,admin:repo_hook";
+export const GITHUB_BILLING = "github-billing";
+export const NEW_BILLING_TOKEN =
+  "https://github.com/settings/personal-access-tokens/new?name=cloud-agents+billing&description=Lets+cloud-agents+show+what+GitHub+charges&expires_in=none&plan=read";
 const NAME = /^[\w.-]{1,100}$/;
 
+/** `make` is where the key is made, with all it needs filled in. */
+type KnownKey = { label: string; about: string; make?: string };
+
 /** The keys that cloud-agents looks up by name, and what each is for. */
-const KNOWN: ReadonlyMap<string, { label: string; about: string }> = new Map([
+const KNOWN: ReadonlyMap<string, KnownKey> = new Map([
   ["slack-bot", { label: "Slack bot token", about: "Lets agents message you in Slack." }],
   [
     "slack-signing-secret",
@@ -22,6 +28,14 @@ const KNOWN: ReadonlyMap<string, { label: string; about: string }> = new Map([
   [
     "cloudflare-analytics",
     { label: "Cloudflare costs", about: "Shows what Cloudflare costs under Usage." },
+  ],
+  [
+    GITHUB_BILLING,
+    {
+      label: "GitHub billing",
+      about: "Shows what GitHub charges under Usage.",
+      make: NEW_BILLING_TOKEN,
+    },
   ],
   [
     "cloudflare-observability",
@@ -190,6 +204,7 @@ function NewKey({
   const [typed, setTyped] = useState("");
   const [value, setValue] = useState("");
   const name = picked === OTHER ? typed.trim() : picked;
+  const make = KNOWN.get(picked)?.make;
   const why =
     typed === "" || picked !== OTHER
       ? undefined
@@ -232,6 +247,11 @@ function NewKey({
         </label>
       ) : (
         <p className="quiet">{KNOWN.get(picked)?.about}</p>
+      )}
+      {make !== undefined && (
+        <ButtonLink href={make} target="_blank" rel="noreferrer" hierarchy="secondary">
+          Make a key on GitHub
+        </ButtonLink>
       )}
       <label>
         <span>Value</span>

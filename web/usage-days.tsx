@@ -1,0 +1,93 @@
+import { costText, dayText } from "./figure-text.ts";
+import { isIn } from "./usage-model.ts";
+import type { Span } from "./usage-model.ts";
+
+export const spanText = ({ from, to }: Span): string =>
+  from === to ? `on ${dayText(from)}` : `from ${dayText(from)} to ${dayText(to)}`;
+
+type Spent = { day: string; cost: number; part?: string };
+
+/**
+ * A column for each day, in the `parts` it is made of, the first at its foot. Pressing one shows that day; another, the
+ * days between; again, all.
+ */
+export function Days({
+  days,
+  rows,
+  parts = [],
+  span,
+  onPress,
+}: {
+  days: ReadonlyArray<string>;
+  rows: ReadonlyArray<Spent>;
+  parts?: ReadonlyArray<{ key: string; name: string }>;
+  span: Span | undefined;
+  onPress: (day: string) => void;
+}) {
+  const byDay = Map.groupBy(rows, ({ day }) => day);
+  const sum = (of: ReadonlyArray<Spent>) => of.reduce((all, { cost }) => all + cost, 0);
+  const totals = new Map(Array.from(byDay, ([day, own]) => [day, Math.max(0, sum(own))]));
+  const most = Math.max(...totals.values(), 0);
+  return (
+    <div>
+      <div className="days" role="group" aria-label="By day">
+        {days.map((day) => {
+          const own = byDay.get(day) ?? [];
+          const total = totals.get(day) ?? 0;
+          const of = parts
+            .map(({ key, name }) => ({
+              key,
+              name,
+              cost: sum(own.filter(({ part }) => part === key)),
+            }))
+            .filter(({ cost }) => cost > 0);
+          const label = [
+            `${dayText(day)}: ${costText(total)}`,
+            ...(of.length > 1 ? of.map(({ name, cost }) => `${name} ${costText(cost)}`) : []),
+          ].join(", ");
+          return (
+            <button
+              key={day}
+              type="button"
+              title={label}
+              aria-label={label}
+              aria-pressed={span !== undefined && isIn(span, day)}
+              onClick={() => onPress(day)}
+            >
+              <span
+                className="column"
+                style={{ blockSize: `${most === 0 ? 0 : (total / most) * 100}%` }}
+              >
+                {parts.length === 0 ? (
+                  <span style={{ blockSize: "100%" }} />
+                ) : (
+                  of.map(({ key, cost }) => (
+                    <span
+                      key={key}
+                      data-part={parts.findIndex((part) => part.key === key)}
+                      style={{ blockSize: `${(cost / total) * 100}%` }}
+                    />
+                  ))
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="ends quiet">
+        <span>{dayText(days[0] ?? "")}</span>
+        <span>{dayText(days.at(-1) ?? "")}</span>
+      </div>
+      {parts.length > 1 && (
+        <p className="legend quiet">
+          {parts.map(({ key, name }, index) => (
+            <span key={key}>
+              <span className="swatch" data-part={index} />
+              {name}
+            </span>
+          ))}
+        </p>
+      )}
+    </div>
+  );
+}

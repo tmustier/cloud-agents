@@ -323,6 +323,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/archive`);
   });
 
+  it("bills the month with the prices the owner entered, and refuses others", async () => {
+    await worker.api("PUT", "/plan-prices/anthropic", { monthly: 200 });
+    const month = new Date().toISOString().slice(0, 7);
+    expect(await worker.api("GET", "/bills")).toMatchObject({
+      month,
+      months: [month],
+      plans: expect.arrayContaining([{ provider: "anthropic", monthly: 200 }]),
+    });
+    await worker.api("PUT", "/plan-prices/anthropic", { monthly: null });
+    const { plans } = (await worker.api("GET", `/bills?month=${month}`)) as {
+      plans: Array<object>;
+    };
+    expect(plans).not.toContainEqual({ provider: "anthropic", monthly: 200 });
+    await expect(worker.api("PUT", "/plan-prices/anthropic", { monthly: "x" })).rejects.toThrow();
+    await expect(worker.api("GET", "/bills?month=2026-13")).rejects.toThrow("YYYY-MM");
+  });
+
   it("gives agents an MCP server their owner added, which asks before it changes anything", async () => {
     const url = "https://mcp.mail.superhuman.com/mcp";
     await expect(worker.api("PUT", "/connectors/superhuman", { url })).rejects.toThrow("built in");

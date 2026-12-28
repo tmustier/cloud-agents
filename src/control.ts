@@ -73,7 +73,12 @@ import { limitsLeft } from "./plan-limits";
 import type { Limits, PlanLimits } from "./plan-limits";
 import { UsageLedger } from "./usage";
 import type { UsageReport } from "./usage";
+import { apiPriced } from "./antigravity/prices";
+import { daysOf } from "./bills";
+import type { Billed, Bills, PlanPrice } from "./bills";
 import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
+import { GitHubLedger } from "./github-costs";
+import type { Push } from "./pushes";
 import type { AnalyticsQuery } from "./cloudflare-costs";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { failuresPath, failuresText } from "./worker-failures";
@@ -175,8 +180,10 @@ export type RegisteredRunnerResult = {
 
 /** An account API token that can only read Cloudflare's analytics ("Account Analytics Read"). */
 const CLOUDFLARE_KEY = "cloudflare-analytics";
-const CLOUDFLARE_STALE_MS = {
-  // agent-default (not a user rule): 2026-12-26 — how old Cloudflare's figures may be when the Usage page opens.
+/** A fine-grained GitHub token that can only read the owner's plan ("Plan: Read"). */
+const GITHUB_BILLING_KEY = "github-billing";
+const COSTS_STALE_MS = {
+  // agent-default (not a user rule): 2026-12-26 — how old Cloudflare's and GitHub's figures may be when the Usage page opens.
   looked: 15 * 60_000,
   // agent-default (not a user rule): 2026-12-26 — how often they are read while agents work, so no day is missed.
   quiet: 6 * 3_600_000,
@@ -204,6 +211,9 @@ async function askCloudflare(key: string, query: AnalyticsQuery): Promise<JsonOb
     throw new Error(`Cloudflare answered ${response.status}: ${body.slice(0, 200)}`);
   }
 }
+
+/** Providers whose key belongs to a subscription. */
+const PLANS_BY_KEY = new Set(["opencode-go"]);
 
 export type SpawnAgentResult = {
   record: AgentRecord;
@@ -252,6 +262,8 @@ export class Control extends DurableObject<Env> {
   readonly #projects: AgentProjects;
   readonly #cloudflare: CloudflareLedger;
   #readingCloudflare: Promise<void> | undefined;
+  readonly #github: GitHubLedger;
+  #readingGitHub: Promise<void> | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -270,6 +282,7 @@ export class Control extends DurableObject<Env> {
     ctx.storage.kv.put("usageSince", since);
     this.#usage = new UsageLedger(ctx.storage.sql, since, env.TIME_ZONE);
     this.#cloudflare = new CloudflareLedger(ctx.storage.sql);
+    this.#github = new GitHubLedger(ctx.storage.sql);
     this.#watches = new GitHubWatches(
       ctx.storage.sql,
       () => this.secret(this.#owner(), "github"),
@@ -469,6 +482,8 @@ export class Control extends DurableObject<Env> {
     this.#write(owner, provider, credential);
     if (provider === CLOUDFLARE_KEY) {
       this.#cloudflare.invalidate();
+    } else if (provider === GITHUB_BILLING_KEY) {
+      this.#github.invalidate();
     }
     this.#forgetLimits(owner, provider);
   }
@@ -1852,11 +1867,9 @@ export class Control extends DurableObject<Env> {
       this.#usage.record({ id, createdAt: agent.created_at }, report.models, Date.now());
     }
     this.ctx.waitUntil(
-      this.#readCloudflare(CLOUDFLARE_STALE_MS.quiet).catch((error: unknown) => {
+      this.#readCosts(COSTS_STALE_MS.quiet).catch((error: unknown) => {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-        console.error(
-          JSON.stringify({ event: "cloudflare_read_failed", error: formatError(error) }),
-        );
+        console.error(JSON.stringify({ event: "costs_read_failed", error: formatError(error) }));
       }),
     );
     this.keepPlanLimits(owner, {
@@ -1866,21 +1879,91 @@ export class Control extends DurableObject<Env> {
     return waiting.map((row) => row.task_id);
   }
 
-  /** What `owner`'s agents used, and what the Cloudflare account cost once the owner has given a key to read it. */
-  async usageReport(owner: string, days: number): Promise<UsageReport> {
+  /** What `owner`'s agents used of models. */
+  usageReport(owner: string, days: number): UsageReport {
     const report = this.#usage.report(owner, days, Date.now());
-    if (this.secret(this.#owner(), CLOUDFLARE_KEY) === undefined) {
-      return report;
-    }
-    await this.#readCloudflare(CLOUDFLARE_STALE_MS.looked);
-    return { ...report, cloudflare: this.#cloudflare.report(owner, report.days, Date.now()) };
+    return {
+      ...report,
+      rows: report.rows.map(apiPriced),
+      byKey: [...this.#providersByKey(owner)],
+    };
   }
 
-  /** What `id` and the agents below it cost Cloudflare; undefined until the owner has given a key to read it. */
-  cloudflareSpentOf(owner: string, id: string): { own: number; below: number } | undefined {
-    if (this.secret(this.#owner(), CLOUDFLARE_KEY) === undefined) {
-      return undefined;
-    }
+  /** What `owner` is charged for `month`, this one when left out. */
+  async bills(owner: string, month?: string): Promise<Bills> {
+    await this.#readCosts(COSTS_STALE_MS.looked);
+    const today = new Date().toISOString().slice(0, 10);
+    const now = today.slice(0, 7);
+    const shown = month ?? now;
+    const days = daysOf(shown, today);
+    const { months, since } = this.#cloudflare.months();
+    const keyed = this.#providersByKey(owner);
+    const pushesSince = this.#github.pushesSince();
+    return {
+      month: shown,
+      months: [...new Set([...months, now])],
+      days,
+      ...(since !== undefined && { since }),
+      ...(pushesSince !== undefined && { pushesSince }),
+      ...(this.#hasKey(CLOUDFLARE_KEY) && {
+        cloudflare: this.#cloudflare.bill(owner, shown, this.#github.builds(shown)),
+      }),
+      ...(this.#hasKey(GITHUB_BILLING_KEY) && { github: this.#github.bill(owner, shown) }),
+      keys: this.#usage
+        .rowsOn(owner, days)
+        .filter(({ model }) => keyed.has(model.split("/")[0] ?? ""))
+        .map(({ day, model, agentId, cost }) => ({ day, model, agentId, cost })),
+      plans: this.#plans(owner),
+    };
+  }
+
+  /** Sets what `owner` pays a month for the plan of `provider`; null takes it away. */
+  setPlanPrice(owner: string, provider: string, monthly: number | null): void {
+    const { [provider]: _, ...others } = this.#planPrices(owner);
+    this.ctx.storage.kv.put(
+      `planPrices:${owner}`,
+      monthly === null ? others : { ...others, [provider]: monthly },
+    );
+  }
+
+  #planPrices(owner: string): { [provider: string]: number } {
+    return this.ctx.storage.kv.get(`planPrices:${owner}`) ?? {};
+  }
+
+  /** The model providers whose bill grows with use, as `owner` signed in with a key and not to a subscription. */
+  #providersByKey(owner: string): Set<string> {
+    return new Set(
+      this.signIns(owner).flatMap(({ provider, signedIn }) =>
+        signedIn?.type === "api_key" && !PLANS_BY_KEY.has(provider) ? [provider] : [],
+      ),
+    );
+  }
+
+  #plans(owner: string): Array<PlanPrice> {
+    const prices = this.#planPrices(owner);
+    const providers = this.signIns(owner).flatMap(({ provider, signedIn }) =>
+      signedIn?.type === "oauth" || (signedIn !== undefined && PLANS_BY_KEY.has(provider))
+        ? [provider]
+        : [],
+    );
+    return [
+      ...new Set([
+        ...providers,
+        ...(this.#hasKey("github") ? ["github"] : []),
+        ...Object.keys(prices),
+      ]),
+    ].map((provider) => {
+      const monthly = prices[provider];
+      return { provider, ...(monthly !== undefined && { monthly }) };
+    });
+  }
+
+  #hasKey(name: string): boolean {
+    return this.secret(this.#owner(), name) !== undefined;
+  }
+
+  /** What `id` and the agents below it have added to the owner's bills, as far as Control may read them. */
+  billedOf(owner: string, id: string): Billed {
     const agents = this.ctx.storage.sql
       .exec<{ id: string; parent_id: string | null }>(
         "SELECT id, parent_id FROM agents WHERE owner = ?",
@@ -1889,12 +1972,58 @@ export class Control extends DurableObject<Env> {
       .toArray()
       .map((row) => ({ id: row.id, parentId: row.parent_id ?? undefined }));
     const below = collectDescendants(agents, id).filter((one) => one !== id);
-    const spent = this.#cloudflare.spentBy([id, ...below]);
-    let belowCost = 0;
-    for (const one of below) {
-      belowCost += spent.get(one) ?? 0;
+    const sumBelow = (costOf: (one: string) => number | undefined) =>
+      below.reduce((sum, one) => sum + (costOf(one) ?? 0), 0);
+    const billed: Billed = {};
+    if (this.#hasKey(CLOUDFLARE_KEY)) {
+      const spent = this.#cloudflare.spentByAgent((month) => this.#github.builds(month));
+      billed.cloudflare = { own: spent.get(id) ?? 0, below: sumBelow((one) => spent.get(one)) };
     }
-    return { own: spent.get(id) ?? 0, below: belowCost };
+    if (this.#hasKey(GITHUB_BILLING_KEY)) {
+      const spent = this.#github.spentByAgent();
+      const { cost, minutes } = spent.get(id) ?? { cost: 0, minutes: 0 };
+      billed.github = { own: cost, below: sumBelow((one) => spent.get(one)?.cost), minutes };
+    }
+    return billed;
+  }
+
+  /** Notes the commits an agent put on GitHub, whose checks and builds are then its own. */
+  recordPushes(agentId: string, pushes: Array<Push>): void {
+    this.#github.notePushes(agentId, pushes, Date.now());
+  }
+
+  /** Reads what Cloudflare and GitHub charge again when what Control has is older than `stale`. */
+  async #readCosts(stale: number): Promise<void> {
+    await Promise.all([this.#readCloudflare(stale), this.#readGitHub(stale)]);
+  }
+
+  #readGitHub(stale: number): Promise<void> {
+    const isOld = (at: number | undefined) => at === undefined || Date.now() - at >= stale;
+    const token = this.secret(this.#owner(), "github");
+    const billing = this.secret(this.#owner(), GITHUB_BILLING_KEY);
+    const readsChecks = token !== undefined && isOld(this.#github.readAt("checks"));
+    const readsUsage = billing !== undefined && isOld(this.#github.readAt("usage"));
+    if (!readsChecks && !readsUsage) {
+      return Promise.resolve();
+    }
+    this.#readingGitHub ??= Promise.all([
+      readsChecks && this.#github.readChecks(askGitHub(token), Date.now()),
+      readsUsage && this.#github.readUsage(askGitHub(billing), Date.now()),
+    ])
+      .then(() => {
+        if (this.secret(this.#owner(), GITHUB_BILLING_KEY) !== billing) {
+          this.#github.invalidate();
+        }
+        const problem = this.#github.problemOf("checks");
+        if (readsChecks && problem !== undefined) {
+          // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+          console.error(JSON.stringify({ event: "github_checks_unread", error: problem }));
+        }
+      })
+      .finally(() => {
+        this.#readingGitHub = undefined;
+      });
+    return this.#readingGitHub;
   }
 
   /** Reads Cloudflare's analytics again when what Control has is older than `stale`; never fails. */

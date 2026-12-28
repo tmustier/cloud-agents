@@ -1,8 +1,9 @@
+import type { Bills } from "../src/bills.ts";
 import type { CloudflareProduct } from "../src/cloudflare-costs.ts";
-import type { ModelUsage, UsageReport } from "../src/usage.ts";
-import { NO_USAGE, sumOf } from "../src/usage.ts";
-
-export type Measure = "cost" | "tokens";
+import type { ModelUsage } from "../src/usage.ts";
+import { sumOf } from "../src/usage.ts";
+import { modelName } from "../clients/pi-roam/model-name.ts";
+import { providerIn } from "./model-families.ts";
 
 export type Share = ModelUsage & { key: string };
 
@@ -10,24 +11,20 @@ export function tokensOf({ input, output, cacheRead, cacheWrite }: ModelUsage): 
   return input + output + cacheRead + cacheWrite;
 }
 
-export const amountOf = (usage: ModelUsage, measure: Measure): number =>
-  measure === "cost" ? usage.cost : tokensOf(usage);
-
 /** The share of what was sent to the model that its cache held; undefined when nothing was sent. */
 export function cachedShare({ input, cacheRead, cacheWrite }: ModelUsage): number | undefined {
   const sent = input + cacheRead + cacheWrite;
   return sent === 0 ? undefined : cacheRead / sent;
 }
 
-/** `rows` added up by what `keyOf` says of each, the largest first. */
+/** `rows` added up by what `keyOf` says of each, the dearest first. */
 export function sharesOf<Row extends ModelUsage>(
   rows: ReadonlyArray<Row>,
   keyOf: (row: Row) => string,
-  measure: Measure,
 ): Array<Share> {
   return [...Map.groupBy(rows, keyOf)]
     .map(([key, own]) => ({ key, ...sumOf(own) }))
-    .toSorted((a, b) => amountOf(b, measure) - amountOf(a, measure) || tokensOf(b) - tokensOf(a));
+    .toSorted((a, b) => b.cost - a.cost || tokensOf(b) - tokensOf(a));
 }
 
 type Spender = {
@@ -52,29 +49,82 @@ export function costBelow(agents: ReadonlyArray<Spender>, id: string): number {
   return cost;
 }
 
-/** A model's use or a Cloudflare product's cost, on a day, for an agent or for the whole account. */
-export type Spend = ModelUsage & {
-  day: string;
-  agentId?: string | undefined;
-  model?: string;
-  product?: CloudflareProduct;
+const PRODUCTS: Record<CloudflareProduct, string> = {
+  sandboxes: "Agents' sandboxes",
+  durableObjects: "Durable Objects",
+  workers: "Workers",
+  jobs: "Jobs' containers",
+  containers: "Other containers",
+  r2: "R2 storage",
+  d1: "D1 databases",
+  builds: "Workers Builds",
 };
 
-/** Every row of `report`, models' and Cloudflare's alike. */
-export function spendsOf(report: UsageReport): Array<Spend> {
+/** What a service charged for one thing on a day. */
+export type Charge = {
+  day: string;
+  /** `cloudflare`, `github` or a model provider. */
+  service: string;
+  /** What of it, in words. */
+  part: string;
+  agentId?: string | undefined;
+  job?: string | undefined;
+  cost: number;
+  /** Of GitHub Actions. */
+  minutes: number;
+};
+
+/** Every charge of `bills` that grows with use, whoever sends it. */
+export function chargesOf({ cloudflare, github, keys }: Bills): Array<Charge> {
   return [
-    ...report.rows,
-    ...(report.cloudflare?.rows ?? []).map(({ day, product, agentId, cost }) => ({
-      ...NO_USAGE,
+    ...(cloudflare?.rows ?? []).map(({ day, product, agentId, job, cost }) => ({
       day,
-      product,
+      service: "cloudflare",
+      part: PRODUCTS[product],
+      agentId,
+      job,
+      cost,
+      minutes: 0,
+    })),
+    ...(github?.rows ?? []).map(({ day, product, agentId, cost, minutes = 0 }) => ({
+      day,
+      service: "github",
+      part: product,
       agentId,
       cost,
+      minutes,
+    })),
+    ...keys.map(({ day, model, agentId, cost }) => ({
+      day,
+      service: providerIn(model),
+      part: modelName(model),
+      agentId,
+      cost,
+      minutes: 0,
     })),
   ];
 }
 
-/** The key of the project of a Cloudflare cost no agent had, such as the Worker's requests. */
+export type Charged = { key: string; cost: number; minutes: number };
+
+export function totalOf(charges: ReadonlyArray<Pick<Charge, "cost" | "minutes">>) {
+  return charges.reduce(
+    (sum, { cost, minutes }) => ({ cost: sum.cost + cost, minutes: sum.minutes + minutes }),
+    { cost: 0, minutes: 0 },
+  );
+}
+
+/** `charges` added up by what `keyOf` says of each, the dearest first. */
+export function chargedBy(
+  charges: ReadonlyArray<Charge>,
+  keyOf: (charge: Charge) => string,
+): Array<Charged> {
+  return [...Map.groupBy(charges, keyOf)]
+    .map(([key, own]) => ({ key, ...totalOf(own) }))
+    .toSorted((a, b) => b.cost - a.cost || b.minutes - a.minutes);
+}
+
+/** The key of the project of a cost no agent had, such as the Worker's requests. */
 export const ACCOUNT = "";
 /** The key of agents kept in no project. */
 export const NO_PROJECT = "-";
@@ -104,20 +154,28 @@ export function placesOf(agents: ReadonlyArray<Placed>) {
   return {
     topOf,
     /** The id of its project, or of its starter's when it is in none; `ACCOUNT` for a cost no agent had. */
-    projectOf: (spend: Pick<Spend, "agentId">): string =>
-      spend.agentId === undefined
+    projectOf: ({ agentId }: { agentId?: string | undefined }): string =>
+      agentId === undefined
         ? ACCOUNT
-        : ((byId.get(spend.agentId)?.project ?? byId.get(topOf(spend.agentId))?.project)?.id ??
-          NO_PROJECT),
-    nameOf: (project: string): string | undefined => names.get(project),
+        : ((byId.get(agentId)?.project ?? byId.get(topOf(agentId))?.project)?.id ?? NO_PROJECT),
+    projectName: (key: string): string =>
+      key === ACCOUNT
+        ? "Account-wide"
+        : key === NO_PROJECT
+          ? "No project"
+          : (names.get(key) ?? key),
   };
 }
 
+export type Places = ReturnType<typeof placesOf>;
+
+export type Span = { from: string; to: string };
+
+export const isIn = (span: Span | undefined, day: string): boolean =>
+  span === undefined || (day >= span.from && day <= span.to);
+
 /** The days a press on `day` shows: that day alone, then from it to the next pressed, then all again. */
-export function pressed(
-  span: { from: string; to: string } | undefined,
-  day: string,
-): { from: string; to: string } | undefined {
+export function pressed(span: Span | undefined, day: string): Span | undefined {
   if (span === undefined) {
     return { from: day, to: day };
   }

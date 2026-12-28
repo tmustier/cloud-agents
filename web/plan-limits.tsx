@@ -86,6 +86,10 @@ export function PlanLeft({ provider }: { provider: string }) {
   );
 }
 
+// agent-default (not a user rule): 2026-12-28 — from how little on the ring warns.
+const LOW = 0.25;
+const NEARLY_OUT = 0.05;
+
 /** What is left of each subscription; nothing until a model has answered on one, or once its windows have ended. */
 export function PlansLeft() {
   const { value } = useRead(api.limits);
@@ -94,19 +98,48 @@ export function PlansLeft() {
     const limits = limitsLeft(kept, now);
     return limits === undefined ? [] : [{ provider, limits }];
   });
-  return plans.map(({ provider, limits }) => (
-    <section key={provider} className="limit">
-      <h3>{FAMILIES.get(provider) ?? provider}</h3>
-      <dl className="detail">
-        <Windows limits={limits} now={now} />
-      </dl>
+  if (plans.length === 0) {
+    return null;
+  }
+  return (
+    <section className="plans-left" aria-label="Left of your subscriptions">
+      {plans.map(({ provider, limits }) => (
+        <PlanBar
+          key={provider}
+          name={FAMILIES.get(provider) ?? provider}
+          limits={limits}
+          now={now}
+        />
+      ))}
     </section>
-  ));
+  );
 }
 
-// agent-default (not a user rule): 2026-12-28 — from how little on the ring warns.
-const LOW = 0.25;
-const NEARLY_OUT = 0.05;
+/** The scarcest window of a subscription as a bar, and the others in words. */
+function PlanBar({ name, limits, now }: { name: string; limits: PlanLimits; now: number }) {
+  const [first, ...others] = limits.windows.toSorted((a, b) => shareLeft(a) - shareLeft(b));
+  if (first === undefined) {
+    return null;
+  }
+  const left = shareLeft(first);
+  const asOf = ago(limits.at, now);
+  const more = [
+    ...others.map((one) => `${windowName(one.hours)}: ${percentText(shareLeft(one))} left`),
+    ...(asOf === "now" ? [] : [`As of ${asOf} ago`]),
+  ];
+  return (
+    <div data-low={left < LOW ? "" : undefined}>
+      <span>{name}</span>
+      <span className="left">
+        {percentText(left)} left{first.used > 0 && `, ${resetText(first)}`}
+      </span>
+      <span className="bar-left" aria-hidden="true">
+        <span style={{ inlineSize: `${left * 100}%` }} />
+      </span>
+      {more.length > 0 && <span className="quiet">{more.join(". ")}</span>}
+    </div>
+  );
+}
 
 /** What was read last, so that the next chat has its ring at once. */
 let latest: Limits | undefined;

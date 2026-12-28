@@ -17,6 +17,7 @@ import {
   timingSafeEqualStrings,
 } from "./auth";
 import type { AuthPrincipal } from "./auth";
+import { isMonth, parsePrice } from "./bills";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
@@ -846,6 +847,20 @@ async function answerApi(
       return /^[1-9]\d{0,2}$/.test(days)
         ? json(await control.usageReport(owner, Number(days)))
         : json({ error: "days must be a number from 1 to 999" }, 400);
+    }
+    if (parts[0] === "bills" && request.method === "GET" && parts.length === 1) {
+      const month = url.searchParams.get("month") ?? undefined;
+      return month === undefined || isMonth(month)
+        ? json(await control.bills(owner, month))
+        : json({ error: "month must be YYYY-MM" }, 400);
+    }
+    if (parts[0] === "plan-prices" && request.method === "PUT" && parts.length === 2) {
+      const monthly = parsePrice((await readOptionalJsonObject(request))["monthly"]);
+      if (monthly === undefined || parts[1] === undefined) {
+        return json({ error: "monthly must be dollars, or null" }, 400);
+      }
+      await control.setPlanPrice(owner, parts[1], monthly);
+      return json({ ok: true });
     }
     if (parts[0] === "search" && request.method === "GET" && parts.length === 1) {
       return json(
@@ -1926,7 +1941,7 @@ async function dispatchSlackMessage(
       .slice(0, 25)
       .map(({ agent: a, depth }) => {
         const indent = "  ".repeat(depth);
-        const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
+        const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(2)} at API prices` : "";
         return `${indent}• *${slackEscape(a.name)}* \`${a.id.slice(0, 8)}\`${cost}\n${indent}  ${slackEscape(moveLine(moveOf(a)))}`;
       });
     await reply(lines.length > 0 ? lines.join("\n") : "No cloud agents yet.");
