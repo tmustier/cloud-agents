@@ -2279,7 +2279,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`(() => {
         window.told = [];
         new MutationObserver(() => {
-          if (document.body.innerText.includes("Making room")) window.told.push("making");
+          if (document.body.innerText.includes("Compacting the conversation")) window.told.push("making");
         }).observe(document.body, { childList: true, subtree: true, characterData: true });
       })()`);
       await press('button[aria-label="More"]');
@@ -2289,8 +2289,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         return act !== undefined;
       })()`);
       await until(`window.told.length > 0`);
-      await until(`document.querySelector(".chat .rows").innerText.includes("Made room")`);
-      await until(`!document.querySelector(".chat .rows").innerText.includes("Making room")`);
+      await until(`document.querySelector(".chat .rows").innerText.includes("Compacted")`);
+      await until(
+        `!document.querySelector(".chat .rows").innerText.includes("Compacting the conversation")`,
+      );
     });
   });
 

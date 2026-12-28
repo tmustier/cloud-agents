@@ -723,11 +723,7 @@ export function Chat({
   const showsWorking = isCompacting || (busy && !isRetrying && lastKind !== "steps");
   const workingPresence = usePresence(showsWorking, WORKING_EXIT_MS);
   const workingLabel = useRetained(
-    showsWorking
-      ? isCompacting
-        ? "Making room: summarizing the conversation so far…"
-        : "Working…"
-      : undefined,
+    showsWorking ? (isCompacting ? "Compacting the conversation…" : "Working…") : undefined,
     workingPresence.mounted,
   );
   const toEndPresence = usePresence(away, TO_END_EXIT_MS);

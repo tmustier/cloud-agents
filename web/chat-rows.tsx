@@ -149,7 +149,7 @@ export const ChatRow = memo(function ChatRow({
           title={
             row.mark === "reset"
               ? "New context"
-              : `Made room: summarized the conversation so far${row.from === undefined ? "" : `, ${countText(row.from)} tokens`}`
+              : `Compacted${row.from === undefined ? "" : ` from ${countText(row.from)} tokens`}`
           }
           note={row.at !== undefined && <Clock at={row.at} />}
         >
