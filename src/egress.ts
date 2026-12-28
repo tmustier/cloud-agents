@@ -83,13 +83,13 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const retryRequest = connector.auth === "bearer" ? undefined : request.clone();
     const response = await forwardWithBearer(url, request, token);
     if (response.status === 401 && retryRequest !== undefined) {
-      await response.body?.cancel();
       const refreshed = await control.refreshConnectorBearer(
         this.ctx.props.owner,
         connector.id,
         token,
       );
       if (refreshed !== undefined) {
+        await response.body?.cancel();
         return forwardWithBearer(url, retryRequest, refreshed);
       }
     }

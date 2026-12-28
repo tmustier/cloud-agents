@@ -5,6 +5,7 @@ import { modelName } from "../clients/pi-roam/model-name.ts";
 import { sumOf } from "../src/usage.ts";
 import type { AgentUsage } from "../src/usage.ts";
 import type { Billed } from "../src/bills.ts";
+import { Loading } from "./cloud.tsx";
 import { api } from "./api.ts";
 import { costText, countText, percentText } from "./figure-text.ts";
 import { useRead } from "./hooks.ts";
@@ -43,7 +44,7 @@ export function AgentUsageDialog({
             <Modal.Title>Tokens and cost</Modal.Title>
             <Modal.Body>
               <Notice problem={problem} />
-              {value === undefined && problem === undefined && <p className="quiet">Loading…</p>}
+              {value === undefined && problem === undefined && <Loading />}
               {value !== undefined && <Used usage={value} family={family} />}
             </Modal.Body>
             <Modal.Actions>

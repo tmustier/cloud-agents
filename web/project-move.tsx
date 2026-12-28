@@ -2,6 +2,7 @@ import "./workspace.css";
 import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { Sharing } from "../src/sharing.ts";
+import { Loading } from "./cloud.tsx";
 import { api } from "./api.ts";
 import type { ProjectRow, Workspace } from "./api.ts";
 import { useAction, useRead } from "./hooks.ts";
@@ -73,7 +74,7 @@ export function MoveDialog({
       >
         <h2>Move to a project</h2>
         <Notice problem={problem} />
-        {projects === undefined && problem === undefined && <p className="quiet">Loading…</p>}
+        {projects === undefined && problem === undefined && <Loading />}
         {projects !== undefined && (
           <Choices
             name="Project"

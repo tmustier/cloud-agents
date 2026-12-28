@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Loading } from "./cloud.tsx";
 import { PanelHead } from "./panel.tsx";
 import type { AgentChanges, ChangedFile } from "../src/changes.ts";
 import { ago } from "./agent-list.tsx";
@@ -131,7 +132,7 @@ export function Changes({
       </PanelHead>
       <div className="scroll files">
         <Notice problem={problem} />
-        {changes === undefined && problem === undefined && <p className="quiet">Loading…</p>}
+        {changes === undefined && problem === undefined && <Loading />}
         {changes !== undefined && changedCount(changes) === 0 && (
           <p className="quiet">{EMPTY[changes.state]}</p>
         )}

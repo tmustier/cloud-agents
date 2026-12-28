@@ -38,6 +38,20 @@ describe("when a schedule is due", () => {
     expect(iso(nextDue(time, Date.parse("2027-03-26T10:00:00Z")))).toBe("2027-03-29T08:00:00.000Z");
   });
 
+  it.each([
+    ["America/New_York", "2027-03-14", "02:30", "07:30"],
+    ["Europe/London", "2027-10-31", "01:30", "00:30"],
+  ])(
+    "moves through a gap or takes the first occurrence of a repeated hour in %s",
+    (time_zone, date, at, utc) => {
+      const expected = Date.parse(`${date}T${utc}:00Z`);
+      expect(parse({ time_zone, at, date }).nextAt).toBe(expected);
+      const { time } = parse({ time_zone, at, days: ["sun"] });
+      expect(nextDue(time, expected - 1)).toBe(expected);
+      expect(nextDue(time, expected)).toBeGreaterThan(expected + 24 * 3_600_000);
+    },
+  );
+
   it("refuses what it can't run", () => {
     const refused: Array<JsonObject> = [
       {},
@@ -48,6 +62,8 @@ describe("when a schedule is due", () => {
       { at: "09:00", days: ["monday"] },
       { at: "09:00", date: "2026-12-01" },
       { at: "09:00", date: "tomorrow" },
+      { at: "09:00", date: "2027-02-29" },
+      { at: "09:00", date: "2027-04" },
       { every_minutes: 5, message: " " },
     ];
     for (const args of refused) {

@@ -8,18 +8,50 @@ const LIDS: Record<Exclude<Mood, "open">, string> = {
   asleep: "M34.5 47q5.5 7 11 0M54.5 47q5.5 7 11 0",
 };
 
+const HEART = { cx: 50, cy: 51, r: 21 };
+const PUFFS = [
+  { cx: 57, cy: 33, r: 14 },
+  { cx: 73, cy: 46, r: 13 },
+  { cx: 66, cy: 63, r: 13 },
+  { cx: 43, cy: 66, r: 13 },
+  { cx: 28, cy: 53, r: 13 },
+  { cx: 37, cy: 36, r: 13.5 },
+];
+
+/** The cloud as small as a letter, for what is at work: it bobs, and looks about. */
+export function BusyCloud() {
+  return (
+    <svg className="busy" viewBox="15 19 71 60" aria-hidden="true">
+      <circle {...HEART} />
+      {PUFFS.map((puff) => (
+        <circle key={puff.cx} {...puff} />
+      ))}
+      <g>
+        <circle cx="40" cy="50" r="6" />
+        <circle cx="61" cy="50" r="6" />
+      </g>
+    </svg>
+  );
+}
+
+export function Loading({ what }: { what?: string }) {
+  return (
+    <p className="quiet loading">
+      <BusyCloud />
+      {what === undefined ? "Loading…" : `Loading ${what}…`}
+    </p>
+  );
+}
+
 /** The cloud of the app's icon, which `public/icon.svg`, `icon.png` and `index.html` draw the same. */
 function Cloud({ mood }: { mood: Mood }) {
   return (
     <svg viewBox="15 19 71 60" aria-hidden="true">
       <g fill="var(--cloud)">
-        <circle cx="50" cy="51" r="21" />
-        <circle cx="28" cy="53" r="13" />
-        <circle cx="37" cy="36" r="13.5" />
-        <circle cx="57" cy="33" r="14" />
-        <circle cx="73" cy="46" r="13" />
-        <circle cx="66" cy="63" r="13" />
-        <circle cx="43" cy="66" r="13" />
+        <circle {...HEART} />
+        {PUFFS.map((puff) => (
+          <circle key={puff.cx} {...puff} />
+        ))}
       </g>
       <g className="look">
         {mood === "open" ? (

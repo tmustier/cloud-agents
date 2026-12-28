@@ -1,7 +1,9 @@
+import type { Observation } from "everystate";
 import { expect, it, vi } from "vite-plus/test";
 import { flushReplies, replyQueue } from "../src/replies.ts";
 import type { PendingReplyRow } from "../src/replies.ts";
 import type { ChildResultPayload } from "../src/protocol.ts";
+import { assertConforms } from "./conform.ts";
 
 function fixture() {
   const rows = new Map<string, PendingReplyRow>();
@@ -107,20 +109,32 @@ it("keeps failures per operation", async () => {
 
 it("retries timeouts and a lost acknowledgement without waking the recipient twice", async () => {
   const { add, replies, rows, inbox, flush } = fixture();
+  const trace: Array<Observation> = [];
+  const observe = (action: string, params: Array<unknown>, retry?: boolean) => {
+    trace.push({
+      action,
+      ...(params.length > 0 && { params }),
+      state: {
+        pending: rows.size,
+        signals: replies.signal.mock.calls.length,
+        messages: inbox.size,
+        ...(retry !== undefined && { retry }),
+      },
+    });
+  };
   add("a", 5);
+  observe("Start", [false]);
   add("b", 5);
+  observe("Steer", []);
+  observe("Settle", ["done"]);
   replies.message.mockRejectedValueOnce(new Error("timeout"));
-  expect(await flush()).toBe(true);
-  expect(inbox.size).toBe(0);
+  observe("RpcFailed", [], await flush());
   replies.delivered.mockImplementationOnce(() => {
     throw new Error("restart");
   });
-  expect(await flush()).toBe(true);
-  expect(inbox.size).toBe(1);
-  expect(rows.size).toBe(2);
-  expect(await flush("a")).toBe(false);
-  expect(rows.size).toBe(0);
-  expect(inbox.size).toBe(1);
+  observe("Deliver", [false], await flush());
+  observe("Deliver", [true], await flush("a"));
+  assertConforms("AgentOrchestration", trace);
   expect(replies.message).toHaveBeenCalledTimes(3);
 });
 
@@ -169,4 +183,20 @@ it("delivers one post per answer in a thread even when stop and sync overlap", a
     ["a", "b"],
   );
   expect(rows.size).toBe(0);
+});
+
+it("retries one Slack post for the whole answer, only in the channel that refused it", async () => {
+  const { add, replies, rows, flush } = fixture();
+  const thread = { parent_id: null, slack_channel: "C1", slack_thread_ts: "T" };
+  add("a", 5, thread);
+  add("b", 5, thread);
+  add("c", 5, { ...thread, slack_channel: "C2" });
+  replies.slack.mockRejectedValueOnce(new Error("HTTP 429"));
+  expect(await flush()).toBe(true);
+  expect([...rows.keys()]).toEqual(["a", "b"]);
+  expect(replies.slack).toHaveBeenCalledTimes(2);
+  expect(await flush()).toBe(false);
+  expect(rows.size).toBe(0);
+  expect(replies.slack).toHaveBeenCalledTimes(3);
+  expect(replies.slack).toHaveBeenLastCalledWith("C1", "T", expect.anything(), ["a", "b"]);
 });

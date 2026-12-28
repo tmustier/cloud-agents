@@ -1,3 +1,4 @@
+import { Loading } from "./cloud.tsx";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 
@@ -15,7 +16,7 @@ export function ReadAgain({
           Try again
         </button>
       )}
-      {value === undefined && problem === undefined && <p className="quiet">Loading…</p>}
+      {value === undefined && problem === undefined && <Loading />}
     </>
   );
 }

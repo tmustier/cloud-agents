@@ -21,6 +21,7 @@ import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { errorText, queuedRow, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
+import { Loading, BusyCloud } from "./cloud.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { archivePlan, lossOf, stopLabel } from "./archive.ts";
@@ -975,7 +976,7 @@ export function Chat({
                 Show earlier messages
               </button>
             )}
-            {live === undefined && problem === undefined && <p className="quiet">Loading…</p>}
+            {live === undefined && problem === undefined && <Loading />}
             <LiveAnswersContext value={access === "view" ? undefined : answers}>
               <AgentsContext value={agents}>
                 <NodesContext value={nodes}>
@@ -1048,7 +1049,7 @@ export function Chat({
               <div className="reveal" data-open={workingPresence.shown ? "" : undefined}>
                 <div className="reveal-inner">
                   <p className="quiet">
-                    <span className="working" aria-hidden="true" /> {workingLabel}
+                    <BusyCloud /> {workingLabel}
                   </p>
                 </div>
               </div>
@@ -1374,7 +1375,13 @@ export function Chat({
           )}
           {renderedPanel?.kind === "desktop" &&
             (hasDesktop ? (
-              <Suspense fallback={<p className="quiet pad">Loading desktop…</p>}>
+              <Suspense
+                fallback={
+                  <div className="pad">
+                    <Loading what="desktop" />
+                  </div>
+                }
+              >
                 <Desktop key={id} id={id} />
               </Suspense>
             ) : (
