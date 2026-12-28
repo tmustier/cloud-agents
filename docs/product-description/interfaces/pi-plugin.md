@@ -2,7 +2,7 @@
 
 How agents, runs, approvals, schedules, watches and archiving appear inside Pi (Pi Roam, the coding agent) through the plugin in `clients/pi-roam/`, version 0.21.0. Words in *italics* are defined in the [glossary](../glossary.md); new ones for this document are in [raw/pi-glossary.md](../raw/pi-glossary.md). States are in [agent-states](../foundations/agent-states.md), runs in [the turn model](../foundations/turn-model.md).
 
-Almost everything below was seen in a running Pi (`npm run dev:pi`: Pi Roam 1.11.0 with the plugin, against the offline Worker with its stand-in model) at 1440×900, and the chat once at 390×844. The offline Worker has no containers, so files, terminals and the desktop were only seen failing; those parts are read from code. Each section says which.
+Checked against Pi Roam 1.12.0. “Seen” and the [pictures](../pictures/pi/) include the December 26 walkthrough on 1.11.0. Rechecked the disconnected and connected picker and a complete cloud turn in 1.12.0 with `npm run dev:pi` and its stand-in model. Archive refusal is covered by the plugin server test. Other updates below are from code.
 
 ## Summary
 
@@ -10,7 +10,7 @@ The plugin does not add a cloud-agents screen to Pi. It makes each agent a **Pi 
 
 Consequently Pi shows a different and much smaller state model than the page. Pi's list has **no** *mark*, no *needs you*, no question, no *status line*, no family tree, no projects, no filters, no landings, no suggested replies, and its unread dot is Pi's own and independent of the Worker's *unread*. An agent waiting for an approval looks "Working". A child agent is a session beside its parent. Reading an answer in Pi does not mark it seen on the Worker, so the page still shows it unread and needing you.
 
-Three behaviours differ from the page in ways that matter: archiving a session in Pi **stops** a working agent and everything below it and then archives it, with no confirmation (the page refuses instead); "Delete…" on a session archives the agent's whole family; and Pi's folder picker offers other agents' folders, which makes a second session on the same agent.
+Three differences matter. “Archive” follows the agent’s family; if the Worker refuses because someone is busy, the session returns. “Delete…” removes the Pi session, not the agent. And reading a reply in Pi clears Pi’s dot, not the Worker’s unread mark.
 
 `agent-groups.ts`, `agent-tree.ts`, `agent-landing.ts` and most of `chat-model.ts` live in the plugin's folder but, at this commit, only the page imports them. The plugin had a list and chat of its own until 0.18.0 (see `CHANGELOG.md`); it has none now.
 
@@ -34,7 +34,7 @@ Seen in `npm run dev:pi` at 1440×900.
 
 Pi has one thing of the plugin's kind, "Cloud agents", at Global; it cannot be removed or moved ("Part of this workspace: it can't be removed or moved."). Settings (the cog) › "Cloud agents" shows "Not connected to a cloud-agents Worker yet.", two fields with placeholder labels "Worker address" and "API token" (a password field), "Save" (disabled until both are filled) and "Use the cloud-agents CLI's sign-in". ![settings](../pictures/pi/settings-not-connected.png)
 
-"Use the cloud-agents CLI's sign-in" reads `~/.config/cloud-agents/config.json` on the machine Pi runs on. Either way the address is normalised (must be `http` or `https`, trailing slashes removed), the token goes into Pi's vault, and the lists are read once. The line then says "Connected to http://localhost:8788". If the Worker refuses, a red line under the form says "The Worker answered 401 Unauthorized: …" and the line above still says "Connected to …": "connected" means "an address and a token are stored", not "it works".
+“Use the cloud-agents CLI’s sign-in” reads `~/.config/cloud-agents/config.json` on the machine running Pi. Pi keeps the address and a vault reference. “Configured for http://localhost:8788” means the address and token are stored. A refused refresh can leave that line and the last good lists in place, with the Worker’s error under the form.
 
 ```mermaid
 stateDiagram-v2
@@ -48,7 +48,7 @@ stateDiagram-v2
 
 Who may do what is Pi's role on the connection: a Viewer gets "Read", a Participant "Run agents", an Admin (people only) "Configure".
 
-There is no way to disconnect, and nothing on Pi's start screen says whether the connection works. "Cloud" is offered under "Where it runs" before any Worker is connected. A session started then shows the message with "Sending…" for good, with no message box and no error; after connecting it stays so; after a reload the session is empty and the message is gone (seen; [picture before](../pictures/pi/cloud-session-before-connecting-sends-forever.png), [after](../pictures/pi/after-connecting-and-reload-first-message-is-gone.png)). The Worker then holds an idle agent named "Pi session".
+There is no Disconnect. In the start screen’s “Where it runs” dropdown, “Cloud” is disabled until the connection has a URL and token (seen). This isn’t a live check: a token may have been revoked, or the Worker may be down.
 
 Source: `connection-settings.tsx`, `server.ts` (`configure`, `importFromCli`, `refresh`), `connection.ts`, `worker-api.ts` (`normalUrl`, `refusal`), `contract.ts` (ticks), `test/server.test.ts`; seen.
 
@@ -79,9 +79,9 @@ stateDiagram-v2
     unknown --> here : first start, on This device or another machine of Pi's
     unknown --> cloud_own : first start on Cloud in "Scratch folder" or "Home" (the agent has the session's id)
     unknown --> cloud_repo : first start on Cloud in a repository's folder (the Worker makes an agent with its own id)
-    unknown --> cloud_adopted : first start on Cloud in /cloud/agents/<id> (shows that agent)
+    unknown --> cloud_own : a new session started on a recent agent folder gets its own scratch folder
     [*] --> cloud_adopted : the 60 s look, restore from "Archive", or the plugin's start made the session for an agent
-    cloud_own --> gone : the session is deleted (its agent's family is archived)
+    cloud_own --> gone : delete the session, forget the placement
     cloud_repo --> gone : the same
     cloud_adopted --> gone : the same
     here --> gone : the session is deleted
@@ -95,13 +95,13 @@ Source: `session-list.ts` (`look`, `open`, `choiceFor`, `LOOK_MS`, `NEW_MS`), `a
 
 One loop on Pi's server, for as long as Pi runs, whether or not any page is open: wait 60 s; read every agent from the Worker (archived ones too); for each agent with no session, make one if it qualifies; for each agent whose session's archived flag differs from the agent's, make the session follow the agent. Looks, restores and starts run one at a time.
 
-If the read fails (not connected, Worker down, token refused) nothing changes and nothing is shown; Pi's server log gets "cloud-agents: could not match Pi's sessions to the agents". If making or archiving one session fails, the rest of that look is abandoned and tried again a minute later (inference from the loop having one `try` around all agents: one agent that always fails would keep every agent after it from being matched).
+A failed list read leaves the sessions untouched and is logged on the Pi server. A failure opening or matching one agent is logged with its id; Pi goes on to the next agent in the same pass. The failed one can be tried again at the next look.
 
 The look never renames a session, never removes one whose agent has gone, and never moves one.
 
-> Technical note: reading the Worker's list (`GET /agents`) is also what runs the Worker's seven-day archive sweep. With a Pi running, that sweep runs every minute.
+> Technical note: the Worker checks for quiet families periodically when serving lists (`Control.pageList`, `QUIET_CHECK_MS`, 60 s). A running Pi can keep that check active without a browser open.
 
-Source: `session-list.ts` (`look`, `inTurn`, the `session-list-looks` contribution), `pause.ts`, `src/index.ts` (`control.archiveQuiet` inside `GET /agents`); Pi's `server.log` in the running Pi.
+Source: `session-list.ts` (`look`, `inTurn`, `session-list-looks`), `pause.ts`, `src/control.ts` (`pageList`, `archiveQuiet`).
 
 ### Archive and restore, both ways
 
@@ -110,9 +110,9 @@ Pi's own "Archive" on a session's row menu (the menu has "Pin", "Rename", "Move�
 | Done where | What happens to the agent | What happens in Pi |
 | --- | --- | --- |
 | "Archive" on a cloud session in Pi, agent at rest | Archived with its whole family (the Worker's rule). | The session leaves the list at once; the open chat is replaced by the start screen. Sessions of its children leave at the next look (up to 60 s). |
-| "Archive" on a cloud session in Pi, agent or a child busy | The Worker refuses (409); the plugin then **stops the agent and every agent below it** (run aborted, schedules, watches and portals removed, sandboxes shut down) and archives again. Seen: a `running` agent became `[stopped archived]`. | The same as above. Nothing says a run was stopped. |
-| "Delete…" on a cloud session in Pi | The same as "Archive" (stopping first if busy). Nothing on Cloudflare is deleted. Seen: deleting one session archived its agent and that agent's child. | Pi's own dialog: "Delete “*name*”?" "It goes with everything in it: the places and sessions below, and every thing living there, including ones you can't see. This can't be undone." The session is gone from Pi; the agent appears under "Archive" as a cloud row, restorable. |
-| Archived on the page, CLI, Slack, by itself, by a parent, or after seven days | — | Within 60 s the session is archived in Pi. If it was open, the chat is replaced by the start screen with no notice (seen). |
+| “Archive” on a cloud session, agent or child busy | The Worker refuses. The plugin does not stop anyone. | Pi undoes the local archive. The session returns to the list; there is no extra confirmation. |
+| “Delete…” on a cloud session | Neither agent nor children are archived or stopped. | Pi deletes its session and the plugin forgets the placement. A still-listed agent can get another session at a later look. |
+| Archived on the page, CLI, by itself, by a parent, or after seven days | — | Within 60 s the session is archived in Pi. If it was open, the chat is replaced by the start screen with no notice (seen). |
 | Restored elsewhere ("Restore", or a message that the agent accepted, or it became busy) | — | Within 60 s the session is back in the list. |
 | Pressing a cloud row under "Archive" in Pi | Restored with its family. | The session is un-archived, or made if Pi had none, and opened. Children's sessions return at the next look. |
 | Un-archiving a session by Pi's own means | Restored (a 404 from the Worker is ignored). | — |
@@ -125,7 +125,7 @@ The "Archive" fold in Pi's list is the plugin's: it hides Pi's own (Pi has no wa
 - A change made elsewhere is followed by setting the flag first and then archiving or restoring the session, so that Pi does not send it back to the Worker.
 - A look takes the flags before and after reading the Worker and skips any session whose flag changed during the read: a change made in Pi while the look was reading wins over the (older) list.
 - If both sides changed in opposite directions between two looks (archived in Pi and sent; then restored on the page by a message), the Worker's later state wins at the next look: the session comes back.
-- If the owner archives in Pi a session whose agent was restored elsewhere seconds earlier, the agent is archived again (stopped first if that restore was a message it is now working on).
+- If a message has just restored an agent, a new Archive request from Pi still has to pass the Worker’s busy check.
 
 ```mermaid
 stateDiagram-v2
@@ -136,8 +136,9 @@ stateDiagram-v2
     state "restored in Pi, flag = archived (Pi must tell)" as E
     state "restored on the Worker, flag = archived (Pi must follow)" as F
     [*] --> A
-    A --> B : "Archive" or "Delete…" in Pi
-    B --> C : the Worker archives (after stopping the family if it was busy)
+    A --> B : Archive in Pi
+    B --> C : the Worker accepts Archive
+    B --> A : the Worker refuses a busy family and Pi restores its session
     B --> B : the Worker can't be reached (retried after a backoff)
     A --> D : archived elsewhere
     D --> C : the next look (up to 60 s) archives the session
@@ -147,7 +148,7 @@ stateDiagram-v2
     F --> A : the next look restores the session
 ```
 
-Source: `cloud-archive.ts` (`ArchiveSync`, `archiveAgent`, `restoreAgent`), `session-list.ts` (`follow`, `placed`, `restore`, the `before`/`now` guard in `look`), `cloud-sessions.ts` (`remove`), `archive-section.tsx`, `archive-rows.ts`, `test/server.test.ts` ("archives and restores a cloud session's agent with the session, stopping one at work", "…archived or restored elsewhere, telling the agent nothing"), `test/archive-rows.test.ts`; archive while working, archive elsewhere while open, delete, and restore from the fold were seen; the races are read.
+Source: `cloud-archive.ts` (`ArchiveSync`), `session-list.ts` (`follow`, `placed`, `restore`, `look`), `cloud-sessions.ts` (`remove`), `archive-section.tsx`, `archive-rows.ts`, `test/server.test.ts`, `test/archive-rows.test.ts`.
 
 ### Starting an agent from Pi
 
@@ -155,7 +156,7 @@ On Pi's start screen, under the message box:
 
 - **Where it runs.** A dropdown with accessible name "Where it runs", showing the chosen machine's name and icon. Items: every machine the person may use ("Cloud", "This device", others; an unavailable one is disabled), then "Choose a folder…", or "Choose a repository…" when Cloud is chosen. Picking a machine starts the session in that machine's scratch folder.
 - **Repository.** "Choose a repository…" opens Pi's own command menu at "Where it runs › Cloud › Folder on Cloud" with: "Scratch folder" (Current), "Home /cloud", then recent folders, then "Browse…", then "Other machines". Repositories are reached through "Home" or "Browse…": `/cloud` lists one folder per GitHub owner, each holding that owner's repositories (the Worker's list, last worked in first, kept for 60 s). There is no list of repositories by name and no search by repository in this menu itself. The sentence above the box then reads "Work in ~ at Cloud" or the folder. Seen without repositories (the offline Worker has none).
-- **Recent folders are other agents.** The recent folders shown are `~/agents/<agent id>`: the folders of sessions made for agents started elsewhere, as bare ids. Picking one and sending a message makes a **second session on that agent**: it shows that agent's whole conversation, the message goes to that agent, and the agent's model is changed to the new session's (seen: `anthropic/claude-opus-5-5` became `anthropic/claude-fable-5`). [menu](../pictures/pi/choose-a-repository-offers-other-agents-folders.png), [result](../pictures/pi/second-session-on-the-same-agent.png)
+- **Recent folders.** Pi can show `~/agents/<id>` among recent locations. Choosing one for a **new** session gives the session scratch space of its own, not the other agent’s history or model. To continue with that agent, open its existing row. Pi remembers which agent belongs to a session separately from the folder name (`settled`, `placementAt`, `PlacementStore`).
 - **Model and thinking.** Pi's own pickers, listing only models of providers Pi itself is signed in to. The Worker must have a provider of the same name: otherwise the session fails with "Cloud sessions can't use *model*: they have no such model provider."
 - **Name.** There is no name field. The session is "Session" until the first message; then Pi names it and the Worker names the agent from the same message. Attachments use Pi's "Attach files".
 - **Project.** Pi's "Work without a project" is Pi's own project, unrelated to a cloud-agents *project*. An agent started from Pi is in no cloud-agents project and cannot be put in one from Pi.
@@ -188,7 +189,7 @@ What Pi shows and the page does not: "Stopped" with a stop icon under a stopped 
 
 **Steering.** While the agent works, a message from Pi is a steer: it shows under the conversation, on the right, with "Queued (steer)" and, below it, a pencil ("Edit") and a cross ("Cancel"). Seen. (Pi also has follow-ups; how the owner chooses one was not explored.)
 
-**Stopping.** While the agent works and the box is empty, the send arrow is a square, "Stop". Pressing it ends the run: the partial answer stays, "Stopped" appears under it, the owner's own waiting steer is put back in the message box, and a message another client had queued disappears (seen with one from the CLI; the CLI is told nothing). The agent is `idle`. There is no "Stop it and its agents" in Pi; archiving a busy session does that and more.
+**Stopping.** While the agent works and the box is empty, the send arrow is a square, "Stop". Pressing it ends the run: the partial answer stays, "Stopped" appears under it, the owner's own waiting steer is put back in the message box, and a message another client had queued disappears (seen with one from the CLI; the CLI is told nothing). The agent is `idle`. There is no "Stop it and its agents" in Pi; Archive is refused for a busy family.
 
 **Approvals.** Under the message box of the session whose agent asks, never elsewhere: a heading "Waiting for your approval", then one bordered card per call with the tool's name in bold, its arguments (a lone argument as code, a `bash` command highlighted; several as "name: value" lines), and "Approve" and "Refuse". [picture](../pictures/pi/approval-under-the-message-box.png) Pressing either decides that very call and re-reads the lists; the card goes. Refusing asks for no reason. The card does not say when the approval runs out. Both buttons of every card share one in-flight state. Meanwhile the session's row shows Pi's "Working" mark, the step shows a running timer, the message box offers Stop, and Pi's own "Inbox" still says "0 requests waiting". Approvals of other agents are not shown anywhere in Pi until their session is opened. Seen: approval shown, "Refuse" pressed, the agent answered "Your owner refused this, so it was not run."
 
@@ -233,8 +234,8 @@ Source: `cloud-machine.ts`, `sandboxes.ts`, `cloud-repositories.ts`, `desktop-pa
 | "Stopped" shown under a stopped run | The status line (what it does now, how the last run ended) |
 | Browse and edit the sandbox's files; terminals; Pi's Changes view | Families: children under their parent, "*N* agents", one mark for all |
 | `@` mentions of Pi's files, people, sessions | Projects, moving an agent, sharing with the workspace |
-| Archive a working agent in one press (by stopping it and its children) | Suggested replies, "Yes"/"No" from the list, "Ship", "Review", "Next" |
-| "Delete…" (which archives) | Approvals of every agent in one place; the approval's deadline |
+| Pi’s own “Pin” and “Rename” | Suggested replies and answers to open questions |
+| “Delete…” for the Pi session | Approvals of every agent in one place; the approval’s deadline |
 | Local sessions and cloud sessions in one list; Pi's projects and sharing of a session | Portals; landings ("PR 12 open"); files and pictures the agent sent; before and after |
 | Pi's agents driving cloud agents (`agents`, `start`, `send`, `wait`, `abort`, `stop`) | "Mark as unread", seen across devices; notifications |
 | Another plugin drawing agents anywhere in Pi (`tmustier-cloud/contract`) | Reading an archived agent without restoring it; agents on runners; other members' shared agents |
@@ -255,7 +256,7 @@ The situations are those of [agent-states](../foundations/agent-states.md#the-sa
 | Finished, waiting on the world | time; no sign | chips "Watching …", "Every 1 h" under the box | "Watching", the schedule's words | `watches`, `schedules` |
 | Failed (owed) | time (not seen) | Pi's own error row (not seen) | — | `failed`, `needsYou: failure` |
 | Run stopped with Stop | time | "Stopped" under the partial answer | "Stopped" | `idle` |
-| Agent stopped as a whole | time | "Stopped" (seen after an archive that stopped it, then restore) | "Stopped" | `stopped` |
+| Agent stopped as a whole | time | "Stopped" | "Stopped" | `stopped` |
 | Child asked something (not owed) | a row of its own; Pi's dot | its answer | — | `idle`, `parent` |
 | Quiet for 3 days | time ("3d") | — | — | `idle` |
 | Archived | not in the list; under "Archive" with a cloud and the time since | cannot be opened without restoring | "Archive", "Restores and opens it" | left out unless `archived: true` is asked; then `archived: true` |
@@ -268,11 +269,11 @@ Words that differ:
 | An agent | "agent" | "session" (the plugin's own text says "agent" in "What should the agent do?", "Stops … the agent", "Wakes the agent only if…") |
 | The sandbox as a place | "sandbox" (Settings, Desktop) | the machine "Cloud"; "Where it runs" on the start screen and "Where it works" in a session |
 | An agent with no repository | "No project" / no repository | "Scratch folder" |
-| The connection | sign-in | "Cloud agents" (the thing), "Connected to *url*" |
+| The connection | sign-in | "Cloud agents" (the thing), "Configured for *url*" |
 | Heading of an approval | "Waits for your approval" (row), card | "Waiting for your approval" |
 | A waiting message | "Queued", "Sending to the running agent" | "Queued (follow-up)", "Queued (steer)" |
 | A child's report | report row | "*Name* finished" / "*Name* ended without an answer" |
-| Putting away | "Archive" (refused while busy) | "Archive" (stops, then archives); "Delete…" (the same) |
+| Putting away | “Archive” | “Archive” (comes back if busy); “Delete…” removes the session |
 | Permission levels | own, shared to read, shared to prompt | "Read", "Run agents", "Configure" |
 
 ### Starting
@@ -331,7 +332,7 @@ Source: `src/agent.ts` (`#connectPi` `onMessage`, `#runAsked`, `#nameFromMessage
 | Event | Before it becomes a run (typed, or "Sending…") | While the agent works |
 | --- | --- | --- |
 | Stop | Nothing of the plugin's to stop. A message stuck at "Sending…" (no link to the Worker) has no cancel, and the message box is absent from that screen (seen). | The square in the message box, "Stop": the run ends, the partial answer stays, "Stopped" shows, the owner's untaken steer returns to the box, a message queued from elsewhere is withdrawn and vanishes. The agent is `idle`. "Stop it and its agents" does not exist in Pi; `cloud-agents stop`, `!stop` or the page's menu stop it from outside and Pi shows the run ended ("Stopped" seen after an archive stopped it). Pi's agents can call `abort` and `stop`. |
-| Sending another message meanwhile | Pi's own ordering of its messages; not explored. | From Pi: a steer, shown "Queued (steer)" with Edit and Cancel until taken. From the page, CLI, Slack or an agent: a bubble on the left headed "Someone" with "Queued (follow-up)", with no controls (seen); once taken it is drawn on the right as the owner's, without a time (read; the at-rest form was seen). [picture](../pictures/pi/queued-cli-message-is-from-someone.png) |
+| Sending another message meanwhile | Pi handles the draft. | In Pi: a steer with Edit and Cancel until taken. The page, CLI and Slack also steer by default. A queued follow-up from elsewhere can show as “Someone” on the left, with no controls, then as the owner’s message on the right once taken. [Picture](../pictures/pi/queued-cli-message-is-from-someone.png) |
 | Going elsewhere in Pi (another session, Settings, the start screen) | A draft is Pi's to keep; not explored. | The run goes on. The row shows the working mark, then the time and Pi's dot. The plugin's 5 s list refresh stops when no cloud session's box and no open "Archive" fold is on screen. |
 | The agent finishes, asks or fails while the owner is in the middle of this | Not applicable at rest. | The answer appears. A question shows as an ordinary answer: no replies, no mark. A failure was not seen. Text being typed stays in the box (Pi's own). |
 | An approval or another agent's question arrives | For this session: the card appears under the box within 5 s and pushes the page's lower part up; the box keeps its text. For another session: nothing in Pi shows it; Pi's "Inbox" stays at "0 requests waiting". | The same. The owner learns of another agent's approval in Pi only by opening that session (or through Slack or web push, which the Worker sends regardless). |
@@ -339,9 +340,9 @@ Source: `src/agent.ts` (`#connectPi` `onMessage`, `#runAsked`, `#nameFromMessage
 | Reload (of Pi's page) | A message at "Sending…" with no link to the Worker is lost: the session reloads empty (seen). Otherwise Pi's own draft handling. | The run goes on; the page reloads the transcript from Pi's server. The plugin's list is read again at once. |
 | The page is hidden or closed and shown again; Pi itself is closed | Hidden page: the plugin's 5 s refresh stops and runs at once on return. | Hidden page: the same. **Pi closed** (its server stopped, the Mac asleep): the agent works on and finishes; the Worker checks every 15 s that the run is still going so the platform does not evict it. Seen: a run started in Pi, Pi stopped 5 s later, the agent went on `running` for a minute and ended `idle`; after Pi was started again the session showed the whole answer. While Pi is closed nothing is matched: agents started, archived or restored meanwhile show up to 60 s after Pi runs again (new ones if at least 2 minutes old). |
 | The network is lost, the Worker can't be reached, or the stream goes silent | The message stays "Sending…". Requests to the Worker give up after 20 s. | The session's link closes after 60 s of silence and Pi's own reconnection applies (not seen). The look fails silently (server log only). "Archive" says "Can't reach the cloud, so its list may be out of date." Chips and cards keep their last state with no sign of age. The Desktop says "Trying again: *why*"; terminals "Connecting again…". An archive or restore made in Pi is retried after a backoff. |
-| The sign-in runs out (the Worker's token is revoked or replaced) | As when not connected: "Sending…" for good. | The only place that says so is Settings › "Cloud agents": "The Worker answered 401 Unauthorized" in red under "Connected to *url*". Sessions, chips and the look fail without a notice. The fix is to enter a token again. Pi's own sign-in is Pi's matter. |
+| The sign-in runs out (the Worker's token is revoked or replaced) | As when not connected: "Sending…" for good. | The only place that says so is Settings › "Cloud agents": "The Worker answered 401 Unauthorized" in red under "Configured for *url*". Sessions, chips and the look fail without a notice. The fix is to enter a token again. Pi's own sign-in is Pi's matter. |
 | The same agent is open on a second device or tab, or another member prompts it | Two pages of one Pi: Pi's own sharing of a session; both see the same transcript. | **The page and Pi:** both show the run live; a message from the page appears in Pi as described above; Stop on either ends it. **Two Pis on one Worker** (read): each makes its own session for every agent; an agent holds one Pi link at a time, and a new connection closes the last one, so the two take the link from each other whenever either reconnects. Each Pi's archive of a session archives the agent, and the other Pi follows within 60 s. Model: "whoever chose last wins". **Two sessions of one Pi on one agent** (seen, through the folder picker): both show the conversation; the second took over the model. |
-| The target changes underneath: archived, restored, renamed, moved, stopped by its parent, its sandbox replaced | Archived elsewhere while open in Pi: within 60 s the session is archived and the screen changes to the start screen with no notice (seen); text in the box at that moment was not tested. A message sent in the window before the look reaches the agent, which makes it busy and so restores it; the look then finds nothing to do (read). | Archiving elsewhere is refused while it works, so this arises only with Pi's own "Archive", which stops it. Renamed on the page: Pi's session keeps its old name for good; renamed in Pi: the agent keeps its name (seen: "Kid" stayed "Kid" on the Worker). Pinned in Pi: not pinned on the Worker (seen), so Pi's pin does not protect it from the seven-day archive. Moved to a project: invisible. Stopped by its parent: the run ends. Sandbox replaced: terminals are gone ("The sandbox stopped, and its terminals with it."); files are the last backup. |
+| The target changes underneath: archived, restored, renamed, moved, stopped by its parent, its sandbox replaced | Archived elsewhere while open in Pi: within 60 s the session is archived and the screen changes to the start screen with no notice (seen); text in the box at that moment was not tested. A message sent in the window before the look reaches the agent, which makes it busy and so restores it; the look then finds nothing to do (read). | Pi reverses “Archive” when the Worker refuses a busy family. Renamed on the page: Pi's session keeps its old name for good; renamed in Pi: the agent keeps its name (seen: "Kid" stayed "Kid" on the Worker). Pinned in Pi: not pinned on the Worker (seen), so Pi's pin does not protect it from the seven-day archive. Moved to a project: invisible. Stopped by its parent: the run ends. Sandbox replaced: terminals are gone ("The sandbox stopped, and its terminals with it."); files are the last backup. |
 | The window changes | Pi's layout is Pi's. The plugin's block is in the flow under the box and scrolls with it. | An approval's card under the box takes room from the conversation above it; its arguments scroll inside 16rem of height (`approvals.module.css`; seen with two short lines). |
 
 After Stop the owner is left in the session with their steer back in the box. After an archive (from either side) they are on Pi's start screen. After a failed connection they are left with a session that says "Sending…" and nothing else.
@@ -370,9 +371,9 @@ After Stop the owner is left in the session with their steer back in the box. Af
 
 ## Edge cases
 
-- **"Cloud" before connecting.** Described above: a dead session and a lost message, and an agent called "Pi session" left on the Worker.
+- **Invalid connection.** A stored but unusable sign-in can still leave a first message at “Sending…”. A configured address is not proof that the Worker accepted the message.
 - **A session started on Cloud and never sent to.** The agent is made when the session first starts, not at the first message: opening the start screen's session creates an idle "Pi session" agent, which the page lists under that name.
-- **Two sessions, one agent.** Through the folder picker (seen). Deleting or archiving either archives the agent; the other session follows at the next look only if it is the one the plugin happens to find first for that agent, otherwise it stays listed on an archived agent (inference from `placed` keeping one session per agent).
+- **Delete followed by rediscovery.** The new session shows the existing Worker conversation. Pi’s deleted local session settings are not restored by matching.
 - **A long family.** An agent that starts twenty children gives twenty sessions in Pi's list, each named by its task, with no grouping.
 - **Names drift.** The session's name is the agent's name at the moment the session was made, usually 2 to 3 minutes after the agent started. If the first run is longer than that, the *judge*'s title comes later and Pi keeps the first 60 characters of the task for good (read; the offline Worker has no judge, and its sessions kept names such as "Email someone /tool_search {"query":…").
 - **Approve with stale lists.** The card is drawn from a list up to 5 s old. Deciding a call that was already decided elsewhere gives the Worker's refusal as a red line under the cards.
@@ -380,29 +381,12 @@ After Stop the owner is left in the session with their steer back in the box. Af
 - **The model Pi lacks.** An agent on a provider Pi is not signed in to is opened with Pi's first model shown.
 - **A second look while one runs** cannot happen; looks, restores and starts queue behind each other, so a slow Worker (20 s timeout per request) delays a restore the owner pressed.
 - **Agents left out of "Archive".** A child archived together with its parent is hidden there; if the parent is later restored by a message (which restores one agent only, per [agent-states](../foundations/agent-states.md#archived-and-how-an-agent-gets-there-and-back)) the child is archived, has no session, and now shows under "Archive".
-- **`docs/extending.md` says** the contract's list "holds the agents other members of the workspace shared too". The plugin does not ask the Worker for them.
+- **Other members’ agents.** Being shared an agent on the page does not give it a Pi session. The plugin requests the connected owner’s list.
 
 ## Open questions and verification
 
-Seen in `npm run dev:pi` (Pi Roam 1.11.0, plugin 0.21.0, offline Worker), 1440×900: not connected and connected settings; "Where it runs" with "Cloud", "This device", "Choose a folder…" / "Choose a repository…"; a cloud session from the start screen; "Sending…" for good before connecting and the message lost at reload; naming from the first message; a CLI message in an open session; a long run with Stop, a steer with "Queued (steer)", Edit and Cancel, a CLI message as "Someone · Queued (follow-up)", "Stopped" with the partial answer and the steer back in the box; four agents started from the CLI appearing between 2 and 3 minutes later, the child as a sibling; an approval's card, "Refuse", and the "Working" mark and "Inbox, 0 requests waiting" meanwhile; a schedule's chip and popover; a child's report as "Kid finished" and its first message headed by its parent's id; archiving from the CLI while the session was open in Pi; the "Archive" fold with a cloud row; "Archive" in Pi on a working agent (`[stopped archived]`); restore from the fold; rename and pin in Pi not reaching the Worker; the folder picker's `~/agents/<id>` entries and the second session on one agent with its model change; "Delete…" archiving the agent and its child; Pi stopped mid-run and started again; the Desktop pane and Files view failing for want of containers; the page (`http://localhost:8788`) beside it showing "Needs you 3 · Unread 3" for agents read in Pi. At 390×844: one cloud session's chat.
+In 1.12.0, “Cloud” was disabled before importing the CLI sign-in. After import I selected it, sent “hello from pi”, saw “You said: hello from pi” in Pi, and found that session in `cloud-agents ls`. The CLI-created agent appeared as a separate cloud row. `test/server.test.ts` checks that a refused archive leaves the agent busy and the session listed, then that Archive and Restore work at rest. `test/cloud-sessions.test.ts` checks that a recent folder does not grant a new session another agent’s id.
 
-Read, not seen: a real repository start; Files, Changes, Terminals and the Desktop working; a watch chip and an event line; a failed run; another member; a Viewer or Participant who is not the owner; two Pis; every archive race; the Worker unreachable mid-session; a token revoked; German wording (the plugin has `en` and `de`); Pi's remote access from a phone; how Pi's own draft, follow-up choice and shortcuts behave.
+Not exercised here: a real repository clone, terminal or desktop, two independent Pis, or a revoked token mid-turn. The list still can’t distinguish an approval from work, and the plugin has no reliable end-of-transcript visibility signal to mark a Worker answer seen. [Verdicts](../verdicts/pi.md).
 
-`main` has moved since `503c472` in this folder: `agent-groups.ts` and a new `awaited.ts` (a "waiting" ring in the page's list), `watch-label.ts` (`isWorkerWatch`), `timeline.ts` (a `speed` field) and `src/pi-session/session-host.ts` (model selection when Pi changes the thinking level). None of it changes what is described here; the list changes are the page's.
-
-What looks wrong (each is an entry in [raw/pi.md](../raw/pi.md)):
-
-- "Archive" in Pi stops a working agent and its children, removes their schedules and watches, and archives, in one press with no confirmation; the page refuses the same act.
-- "Delete…" on a session archives a whole family behind a dialog that says "This can't be undone" about something else.
-- A cloud session started before a Worker is connected hangs at "Sending…" and loses the message.
-- The folder picker offers other agents' folders as bare ids; choosing one makes a second session on that agent and changes its model.
-- Reading in Pi marks nothing seen: the page and Slack treat everything read in Pi as unread and unanswered.
-- Pi shows nothing of *needs you*: a question, a failure, and other agents' approvals are invisible in the list, and an approval looks "Working".
-- An agent started elsewhere takes 2 to 3 minutes to appear; an agent archived elsewhere while open vanishes from under the owner without a word.
-- A queued message from elsewhere is "Someone", on the left; an agent's message is headed with an id; a message from the page has no time.
-- Children are loose rows; names, pins and renames do not travel either way; cloud-agents projects, portals, sent files and landings do not exist in Pi.
-- "Connected to *url*" shows while every request is refused.
-- Failures of the look, of a session's link and of the token show only in a server log or in Settings.
-- The plugin carries a list model and words it no longer uses, and its own `docs/extending.md` and the foundations here describe a Pi list that does not exist.
-
-Verified against tmustier/cloud-agents commit `503c472`
+Verified against tmustier/cloud-agents commit `d0454d4`.
