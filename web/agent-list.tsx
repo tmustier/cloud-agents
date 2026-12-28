@@ -5,8 +5,7 @@ import { MarkChatUnreadIcon } from "@earendil-works/elanor-icons-react/mark-chat
 import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
 import { VisibilityIcon } from "@earendil-works/elanor-icons-react/visibility";
 import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
-import { BarChartIcon } from "@earendil-works/elanor-icons-react/bar-chart";
-import { SettingsIcon } from "@earendil-works/elanor-icons-react/settings";
+import { Popover } from "@earendil-works/elanor-react";
 import {
   createContext,
   Fragment,
@@ -37,7 +36,7 @@ import { markOf } from "./device.ts";
 import { useDragNew } from "./drag-new.ts";
 import { go, newIn, useAction, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
-import { ChevronIcon, DoneIcon, NewIcon, SearchIcon } from "./icons.tsx";
+import { ChevronIcon, DoneIcon, MoreIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { fetchAhead, warmStream } from "./kept.ts";
 import { dueWords } from "./later.ts";
 import { askLater } from "./later-dialog.tsx";
@@ -95,6 +94,9 @@ const SwipedContext = createContext<{
   act: () => {},
   justClosed: () => false,
 });
+
+/** Whether the list shows one project only, which its rows then needn't name. */
+const OneProjectContext = createContext(false);
 
 export function ago(at: number, now = Date.now()): string {
   const minutes = Math.floor((now - at) / 60_000);
@@ -230,6 +232,7 @@ export function AgentList({
     return { meta: nextMeta, sectionCounts: counts };
   }, [shown, folds]);
   const asking = sections.find(({ name }) => name === "needsYou")?.nodes.length ?? 0;
+  const askingHere = shown.find(({ name }) => name === "needsYou")?.nodes.length ?? 0;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const prevAsking = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -312,11 +315,11 @@ export function AgentList({
             delete event.currentTarget.dataset["urgentBump"];
           }}
         >
-          {asking === 0 ? (
+          {askingHere === 0 ? (
             "Agents"
           ) : (
             <button type="button" className="heading-jump" onClick={scrollToTop}>
-              {`${asking} need${asking === 1 ? "s" : ""} you`}
+              {`${askingHere} need${askingHere === 1 ? "s" : ""} you`}
             </button>
           )}
         </h1>
@@ -329,27 +332,7 @@ export function AgentList({
           >
             <SearchIcon />
           </button>
-          <Notifications />
-          <button
-            type="button"
-            className="icon"
-            aria-label="Usage"
-            onPointerDown={onPrefetchUsage}
-            onPointerEnter={onPrefetchUsage}
-            onClick={() => go("/usage")}
-          >
-            <BarChartIcon />
-          </button>
-          <button
-            type="button"
-            className="icon"
-            aria-label="Settings"
-            onPointerDown={onPrefetchSettings}
-            onPointerEnter={onPrefetchSettings}
-            onClick={() => go("/settings")}
-          >
-            <SettingsIcon />
-          </button>
+          <ListMenu onPrefetchUsage={onPrefetchUsage} onPrefetchSettings={onPrefetchSettings} />
           <button
             type="button"
             className="icon only-wide drags"
@@ -383,38 +366,80 @@ export function AgentList({
                 <ApprovalCards approvals={cards} agents={agents ?? []} />
               </div>
             )}
-          <SwipedContext value={swipes.context}>
-            {shown.map(({ name, heading, nodes, resting }) => (
-              <Group
-                key={name}
-                id={name}
-                heading={heading}
-                nodes={nodes}
-                resting={resting}
-                selected={selected}
-                now={now}
-                folded={folds.has(name)}
-                onToggle={() => toggleFold(name)}
-                onLayoutChange={bumpLayout}
-                refresh={refresh}
-                cards={
-                  name === "needsYou" &&
-                  (cards.waiting.length > 0 || cards.problem !== undefined) ? (
-                    <div data-flip-id="approvals:needsYou" data-flip-section="needsYou">
-                      <ApprovalCards approvals={cards} agents={agents ?? []} />
-                    </div>
-                  ) : undefined
-                }
-                onCards={onCards}
-              />
-            ))}
-          </SwipedContext>
+          <OneProjectContext value={project?.id !== undefined}>
+            <SwipedContext value={swipes.context}>
+              {shown.map(({ name, heading, nodes, resting }) => (
+                <Group
+                  key={name}
+                  id={name}
+                  heading={heading}
+                  nodes={nodes}
+                  resting={resting}
+                  selected={selected}
+                  now={now}
+                  folded={folds.has(name)}
+                  onToggle={() => toggleFold(name)}
+                  onLayoutChange={bumpLayout}
+                  refresh={refresh}
+                  cards={
+                    name === "needsYou" &&
+                    (cards.waiting.length > 0 || cards.problem !== undefined) ? (
+                      <div data-flip-id="approvals:needsYou" data-flip-section="needsYou">
+                        <ApprovalCards approvals={cards} agents={agents ?? []} />
+                      </div>
+                    ) : undefined
+                  }
+                  onCards={onCards}
+                />
+              ))}
+            </SwipedContext>
+          </OneProjectContext>
         </FlipScope>
       </div>
       <button type="button" className="new only-narrow drags" aria-label={startLabel} {...dragNew}>
         <NewIcon />
       </button>
     </section>
+  );
+}
+
+/** What the list's bar has no room for. */
+function ListMenu({
+  onPrefetchUsage,
+  onPrefetchSettings,
+}: {
+  onPrefetchUsage: (() => void) | undefined;
+  onPrefetchSettings: (() => void) | undefined;
+}) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger className="icon" aria-label="More">
+        <MoreIcon />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="end" sideOffset={4}>
+          <Popover.Popup className="list-menu" aria-label="More">
+            <Popover.Close
+              className="menu-item"
+              onPointerDown={onPrefetchSettings}
+              onPointerEnter={onPrefetchSettings}
+              onClick={() => go("/settings")}
+            >
+              Settings
+            </Popover.Close>
+            <Popover.Close
+              className="menu-item"
+              onPointerDown={onPrefetchUsage}
+              onPointerEnter={onPrefetchUsage}
+              onClick={() => go("/usage")}
+            >
+              Usage
+            </Popover.Close>
+            <Notifications />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -464,7 +489,7 @@ function Projects({
       }}
       onPointerLeave={() => setHovered(false)}
     >
-      {displayed.map(({ id, name, count }) => {
+      {displayed.map(({ id, name }) => {
         const isPicked = picked !== undefined && picked.id === id;
         return (
           <button
@@ -479,7 +504,7 @@ function Projects({
               onPick(isPicked ? undefined : { id });
             }}
           >
-            {name} <span className="count">{count}</span>
+            {name}
           </button>
         );
       })}
@@ -567,7 +592,10 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
         : 0;
     };
     return followSwipes<HTMLElement>(element, {
-      start: (target) => target.closest<HTMLElement>("a[data-agent]") ?? undefined,
+      start: (target) =>
+        target.closest(".behind") === null
+          ? (target.closest(".row")?.querySelector<HTMLElement>("a[data-agent]") ?? undefined)
+          : undefined,
       goes: (link, by) => {
         const agent = agentOf(link);
         return (
@@ -687,6 +715,9 @@ function useFolds(): [ReadonlySet<SectionName>, (id: SectionName) => void] {
   const [folded, setFolded] = useState<ReadonlySet<SectionName>>(() => {
     const initial = new Set<SectionName>();
     for (const { name } of SECTIONS) {
+      if (name === "needsYou") {
+        continue;
+      }
       const kept = localStorage.getItem(`folded/${markOf(name)}`);
       if (kept === null ? FOLDED.has(name) : kept === "true") {
         initial.add(name);
@@ -741,17 +772,22 @@ function Group({
 }) {
   return (
     <div className="group" data-section={id}>
-      <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
-        <h2>
-          <button type="button" aria-expanded={!folded} onClick={onToggle}>
-            {folded && id !== "later" && <Marks nodes={nodes} />}
-            {heading}
-            <span className="count">{nodes.length + resting.length}</span>
-            <ChevronIcon />
-          </button>
-        </h2>
-        {id === "done" && !folded && <Sweep nodes={[...nodes, ...resting]} refresh={refresh} />}
-      </div>
+      {id === "needsYou" ? (
+        // The page's title says it, and how many.
+        <h2 className="sr-only">{heading}</h2>
+      ) : (
+        <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
+          <h2>
+            <button type="button" aria-expanded={!folded} onClick={onToggle}>
+              {folded && id !== "later" && <Marks nodes={nodes} />}
+              {heading}
+              <span className="count">{nodes.length + resting.length}</span>
+              <ChevronIcon />
+            </button>
+          </h2>
+          {id === "done" && !folded && <Sweep nodes={[...nodes, ...resting]} refresh={refresh} />}
+        </div>
+      )}
       {!folded && cards}
       {!folded && (
         <Rows
@@ -926,132 +962,123 @@ function useSections(agents: ReadonlyArray<AgentRow> | undefined, kept: Kept | u
   return { sections, now };
 }
 
-/** The agents `node`'s agent started, behind one line until it is pressed or one of them is open. */
+/** How many agents `node`'s agent started, and whether one of them has something: opens a row for each. */
 function Started({
-  section,
-  node,
-  selected,
-  now,
-  onLayoutChange,
-  refresh,
+  below,
+  isOpen,
+  onToggle,
 }: {
-  section: SectionName;
-  node: AgentNode;
-  selected: string | undefined;
-  now: number;
-  onLayoutChange: () => void;
-  refresh: () => Promise<void>;
+  below: ReadonlyArray<AgentRow>;
+  isOpen: boolean;
+  onToggle: () => void;
 }) {
-  const key = `started/${markOf(node.agent.id)}`;
-  const [isOpen, setOpen] = useState(() => localStorage.getItem(key) === "open");
-  const below = node.children.flatMap(familyOf);
-  const shows = isOpen || below.some((agent) => agent.id === selected);
+  const words = startedWords(below);
+  const mark = below.some((agent) => agent.needsYou !== undefined)
+    ? "needsYou"
+    : below.some((agent) => agent.unread === true)
+      ? "unread"
+      : undefined;
   return (
-    <>
-      <button
-        type="button"
-        className="started"
-        aria-expanded={shows}
-        onClick={() => {
-          setOpen(!shows);
-          localStorage.setItem(key, shows ? "closed" : "open");
-          onLayoutChange();
-        }}
-      >
-        <ChevronIcon />
-        {below.some((agent) => agent.unread === true) && (
-          <span className="unread" role="img" aria-label="unread" />
-        )}
-        {below.some((agent) => agent.status === "running" && agent.retry === undefined) && (
-          <span className="working" aria-hidden="true" />
-        )}
-        {below.some((agent) => agent.retry !== undefined) && <MarkSign mark="retrying" />}
-        {startedWords(below)}
-      </button>
-      {shows && (
-        <Rows
-          section={section}
-          nodes={node.children}
-          selected={selected}
-          now={now}
-          onLayoutChange={onLayoutChange}
-          refresh={refresh}
-          isBelow
-        />
-      )}
-    </>
+    <button
+      type="button"
+      className="started"
+      aria-expanded={isOpen}
+      aria-label={words}
+      title={words}
+      onClick={onToggle}
+    >
+      {mark !== undefined && <span className="dot" data-mark={mark} />}
+      {below.length}
+      <ChevronIcon />
+    </button>
   );
 }
 
-function Rows({
-  section,
-  nodes,
-  selected,
-  now,
-  onLayoutChange,
-  refresh,
-  isBelow = false,
-  isAway = false,
-}: {
+type RowsOf = {
   section: SectionName;
-  nodes: ReadonlyArray<AgentNode>;
   selected: string | undefined;
   now: number;
   onLayoutChange: () => void;
   refresh: () => Promise<void>;
-  /** Under the agent that started them, which has said what project they are in. */
+  /** Under the agent that started them. */
   isBelow?: boolean;
   /** Out of sight until a time, which stands where the others say how long ago they did something. */
   isAway?: boolean;
-}) {
-  const { swiped, actsOf, justClosed } = useContext(SwipedContext);
+};
+
+function Rows({ nodes, ...of }: RowsOf & { nodes: ReadonlyArray<AgentNode> }) {
   return (
     <ul>
       {nodes.map((node) => (
-        <li
-          key={node.agent.id}
-          data-flip-id={isBelow ? undefined : `agent:${node.agent.id}`}
-          data-flip-section={isBelow ? undefined : section}
-          data-flip-mark={isBelow ? undefined : signOf(node)}
-        >
-          <div
-            className="row"
-            data-open={swiped?.id === node.agent.id && swiped.isOpen ? "" : undefined}
-            data-acts={actsOf(node.agent).length}
-          >
-            {swiped?.id === node.agent.id && <Behind agent={node.agent} />}
-            <a
-              href={`/a/${node.agent.id}`}
-              data-agent={node.agent.id}
-              aria-current={node.agent.id === selected ? "page" : undefined}
-              onPointerDown={() => warmStream(node.agent.id)}
-              onPointerEnter={() => warmStream(node.agent.id)}
-              onClick={(event) => {
-                if (justClosed()) {
-                  event.preventDefault();
-                } else if (!event.metaKey && !event.ctrlKey) {
-                  event.preventDefault();
-                  go(`/a/${node.agent.id}`, selected !== undefined && window.innerWidth >= 860);
-                }
-              }}
-            >
-              <Row node={node} now={now} isBelow={isBelow} isAway={isAway} />
-            </a>
-            <Under agent={node.agent} />
-          </div>
-          {node.children.length > 0 && (
-            <Started
-              section={section}
-              node={node}
-              selected={selected}
-              now={now}
-              onLayoutChange={onLayoutChange}
-              refresh={refresh}
-            />
-          )}
-        </li>
+        <Item key={node.agent.id} node={node} {...of} />
       ))}
     </ul>
+  );
+}
+
+/** Puts what needs its owner before the rest. */
+const askRank = (node: AgentNode): number =>
+  ["needsYou", "failed"].includes(signOf(node)) ? 0 : 1;
+
+/** An agent's row, and those of the agents it started once they are asked for or one of them is open. */
+function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node: AgentNode }) {
+  const { agent, children } = node;
+  const { section, selected, now, onLayoutChange } = of;
+  const { swiped, actsOf, justClosed } = useContext(SwipedContext);
+  const key = `started/${markOf(agent.id)}`;
+  const [isOpen, setOpen] = useState(() => localStorage.getItem(key) === "open");
+  const below = children.flatMap(familyOf);
+  const shows = isOpen || below.some((one) => one.id === selected);
+  return (
+    <li
+      data-flip-id={isBelow ? undefined : `agent:${agent.id}`}
+      data-flip-section={isBelow ? undefined : section}
+      data-flip-mark={isBelow ? undefined : signOf(node)}
+    >
+      <div
+        className="row"
+        data-open={swiped?.id === agent.id && swiped.isOpen ? "" : undefined}
+        data-acts={actsOf(agent).length}
+        data-starter={below.length > 0 ? "" : undefined}
+      >
+        {swiped?.id === agent.id && <Behind agent={agent} />}
+        <a
+          href={`/a/${agent.id}`}
+          data-agent={agent.id}
+          aria-current={agent.id === selected ? "page" : undefined}
+          onPointerDown={() => warmStream(agent.id)}
+          onPointerEnter={() => warmStream(agent.id)}
+          onClick={(event) => {
+            if (justClosed()) {
+              event.preventDefault();
+            } else if (!event.metaKey && !event.ctrlKey) {
+              event.preventDefault();
+              go(`/a/${agent.id}`, selected !== undefined && window.innerWidth >= 860);
+            }
+          }}
+        >
+          <Row node={node} now={now} isBelow={isBelow} isAway={isAway} />
+        </a>
+        {below.length > 0 && (
+          <Started
+            below={below}
+            isOpen={shows}
+            onToggle={() => {
+              if (justClosed()) {
+                return;
+              }
+              setOpen(!shows);
+              localStorage.setItem(key, shows ? "closed" : "open");
+              onLayoutChange();
+            }}
+          />
+        )}
+        <Under agent={agent} />
+      </div>
+      {shows && below.length > 0 && (
+        <Rows {...of} nodes={children.toSorted((a, b) => askRank(a) - askRank(b))} isBelow />
+      )}
+    </li>
   );
 }
 
@@ -1063,7 +1090,7 @@ function kindOf(agent: AgentRow, asker: AgentRow | undefined, now: number): stri
   return isAmiss ? "amiss" : (asker ?? agent).needsYou;
 }
 
-/** One agent: what it asks, does, waits for or came to, and the project it is in. */
+/** One agent: what it asks, does, waits for or came to, and the project it is in. One that another started says so only when it needs its owner. */
 function Row({
   node,
   now,
@@ -1076,6 +1103,7 @@ function Row({
   isAway: boolean;
 }) {
   const { agent } = node;
+  const isOneProject = useContext(OneProjectContext);
   const workspace = useWorkspace();
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
   const { state } = moveOf(agent);
@@ -1089,9 +1117,12 @@ function Row({
     asker === undefined ? lineOf(agent) : [`${asker.name}: ${lineOf(asker).join(" · ")}`];
   const comesBack = !isAway && agent.later !== undefined && isBack(agent, familyOf(node), now);
   const due = isAway ? dueOf(node) : undefined;
+  const kind = isAway ? undefined : kindOf(agent, asker, now);
   const parts = [
     comesBack ? { name: "back", text: "Back, as you asked" } : undefined,
-    isBelow ? undefined : agent.project && { name: "project", text: agent.project.name },
+    isBelow || isOneProject
+      ? undefined
+      : agent.project && { name: "project", text: agent.project.name },
     whose === undefined ? undefined : { name: "whose", text: whose },
     landed === undefined ? undefined : { name: "stage", text: landed.label },
     ...said.map((text) => ({ name: undefined, text })),
@@ -1109,12 +1140,8 @@ function Row({
           <State agent={agent} now={now} />
         )}
       </span>
-      {parts.length > 0 && (
-        <span
-          className="line"
-          data-kind={isAway ? undefined : kindOf(agent, asker, now)}
-          title={parts.map(({ text }) => text).join(" · ")}
-        >
+      {parts.length > 0 && (!isBelow || kind !== undefined) && (
+        <span className="line" data-kind={kind} title={parts.map(({ text }) => text).join(" · ")}>
           {parts.map(({ name, text }, index) => (
             <Fragment key={text}>
               {index > 0 && " · "}

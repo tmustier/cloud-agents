@@ -12,8 +12,11 @@
   transition: color var(--semantic-transition-feedback);
 }
 
-.list .bar h1 .heading-jump:hover {
-  color: var(--semantic-color-text-warning);
+/* A phone keeps :hover on what was pressed last. */
+@media (hover: hover) {
+  .list .bar h1 .heading-jump:hover {
+    color: var(--semantic-color-text-warning);
+  }
 }
 
 .list .bar h1[data-urgent-bump] {
@@ -37,7 +40,7 @@
 }
 
 .list .group h2 svg,
-.list .started > svg,
+.list .started svg,
 .list .resting svg {
   transition: rotate var(--semantic-transition-movement-indicator);
 }

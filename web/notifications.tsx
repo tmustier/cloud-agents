@@ -1,8 +1,7 @@
-import { Button, Popover } from "@earendil-works/elanor-react";
+import { Button } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { go, useAction } from "./hooks.ts";
-import { BellIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 
 /** Whether this device is told, and if it can't be, why. */
@@ -158,21 +157,19 @@ export function useNotificationPresses(): void {
   }, []);
 }
 
-/** The bell in the list's bar: whether this device is notified, and the way to change that. */
+/** Whether this device is notified, and once pressed, what of and the way to change that. */
 export function Notifications() {
   const [state, setState] = useState<State>();
+  const [isOpen, setOpen] = useState(false);
   const { pending, problem, run } = useAction();
-  const look = useCallback(async () => {
-    try {
-      setState(await stateNow());
-    } catch {
+  const look = useCallback(
+    () =>
       // Turning it on says what is wrong.
-      setState("off");
-    }
-  }, []);
+      stateNow().then(setState, () => setState("off")),
+    [],
+  );
   useEffect(() => {
-    const first = setTimeout(() => void look(), DEFER_PUSH_MS);
-    return () => clearTimeout(first);
+    void look();
   }, [look]);
   const change = (work: () => Promise<void>) =>
     void run(async () => {
@@ -183,34 +180,31 @@ export function Notifications() {
       }
     });
   return (
-    <Popover.Root onOpenChange={(isOpen) => isOpen && void look()}>
-      <Popover.Trigger
-        className="icon"
-        aria-label={state === "on" ? "Notifications, on" : "Notifications, off"}
-        data-on={state === "on" ? "" : undefined}
+    <>
+      <button
+        type="button"
+        className="menu-item"
+        aria-expanded={isOpen}
+        onClick={() => setOpen(!isOpen)}
       >
-        <BellIcon />
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner side="bottom" align="end" sideOffset={4}>
-          <Popover.Popup>
-            <div className="notify">
-              <Popover.Title>Notifications</Popover.Title>
-              <p>{WORDS[state ?? "off"]}</p>
-              <Notice problem={problem} />
-              {(state === "on" || state === "off" || state === undefined) && (
-                <Button
-                  disabled={pending || state === undefined}
-                  hierarchy={state === "on" ? "secondary" : "primary"}
-                  onClick={() => change(state === "on" ? turnOff : turnOn)}
-                >
-                  {state === "on" ? "Turn off for this device" : "Turn on"}
-                </Button>
-              )}
-            </div>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+        Notifications
+        <span className="quiet">{state === undefined ? "" : state === "on" ? "On" : "Off"}</span>
+      </button>
+      {isOpen && (
+        <div className="notify">
+          <p>{WORDS[state ?? "off"]}</p>
+          <Notice problem={problem} />
+          {(state === "on" || state === "off" || state === undefined) && (
+            <Button
+              disabled={pending || state === undefined}
+              hierarchy={state === "on" ? "secondary" : "primary"}
+              onClick={() => change(state === "on" ? turnOff : turnOn)}
+            >
+              {state === "on" ? "Turn off for this device" : "Turn on"}
+            </Button>
+          )}
+        </div>
+      )}
+    </>
   );
 }
