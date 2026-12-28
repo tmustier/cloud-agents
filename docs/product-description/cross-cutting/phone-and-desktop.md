@@ -22,11 +22,11 @@ The list + opens New agent. On a phone, hold or slide from the bottom-right + fo
 
 ### Ending at once
 
-Phone back-swiping starts inside the main screen, not within the outer 24 px or on a field, native dialog, dialog role, map, remote desktop or a control reserving its own swipe. A genuinely horizontally overflowing region keeps horizontal movement. Text selection also takes precedence. A row swipe on the list is a different gesture. The sheet can close without going back.
+Swipe right from the chat, even the edge, an unfocused message box or a wide code block already at its left end. If the code has scrolled to the right, that gesture scrolls it back first. The focused editor, inputs, a text selection, dialogs, map and remote screen keep their own gestures. A sheet can close without going back. The list’s own row swipe still leaves 24 px for the browser at either edge.
 
 ### Becoming a run
 
-Back commits past 35% of the screen or with a fast swipe over 40 px. Otherwise the screen returns. On a phone the list can be visible underneath during a return. History may lead to an earlier page, with the list or the current agent as fallback. A wide list click from chat normally replaces the current chat entry; Search links normally add one.
+A short, fast flick can go back; moving the finger back towards the starting point can cancel a long one. The page adds 200 ms of the release velocity to the drag and compares that distance to 30% of the width. The list can take a press at release, before the departing chat finishes sliding away. The + stays under the chat. History may lead to an earlier page, with the list or the current agent as fallback. A wide list click from chat normally replaces the current chat entry; Search links normally add one.
 
 With a fine pointer Enter sends and Shift+Enter writes another line. With a coarse primary pointer plain Enter writes a line and the modified submit shortcut or Send submits. A temporary input can focus during a touch on + so that focus passes to the real composer with the keyboard open. The page uses the visible viewport for available height.
 
@@ -107,7 +107,7 @@ Source: `web/main.tsx`, `web/page.css`, `web/chat.tsx`, `web/drag-new.ts`, `web/
 
 ## Edge cases
 
-A narrow horizontal scroll can take ownership of a back swipe only when content actually overflows. A narrow palette omits row-stepping actions even though keyboard commands still exist. Phones can expose link and time controls on a message by pressing it. A short screen may require vertical scrolling to see the last suggested reply.
+A wide code block at its left edge no longer prevents a back swipe. A narrow palette omits row-stepping actions even though keyboard commands still exist. Phones can expose link and time controls on a message by pressing it. A short screen may require vertical scrolling to see the last suggested reply.
 
 ## Open questions and verification
 

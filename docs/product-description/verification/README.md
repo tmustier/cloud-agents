@@ -1,0 +1,81 @@
+# Checks and evidence
+
+The [description](../README.md) is about the app on 28 December 2026. The [verdict tables](../verdicts/) link observed effects to code, tests and unresolved choices. They are not a claim that every interruption was reproduced on every device.
+
+## What ran
+
+| Surface | Evidence and limits |
+| --- | --- |
+| Code, formatting and types | `npm run check`; `npm test` (875 tests in 106 files); `npm run check:clients` (69 tests). Includes row state, quiet periods, approvals, question meaning, settled-end receipts, send ordering, archive scope, projects, secrets, member status, Pi sessions and CLI behaviour. |
+| Small state models | `npm run check:specs` checked nine configurations of eight TLA+ models. [Approval delivery](../../../specs/ApprovalDelivery.tla) now includes stopping the task, withdrawing the call, consistent decisions and eventual delivery or stop. These models abstract the implementation. They do not establish that the deployed system is free of races. |
+| Invented lists and conversations | `node scripts/preview-page.mjs 4193`. Phone and wide layouts, including 402×780, 390×844, 1024×768 and 1440×900. The preview is useful for layout, not evidence of delivery. For example, a previous preview’s timer finished a stopped run; that fixture now stops too. |
+| Random interaction | `npm run test:ui` (737 actions at 402×780) and `npm run test:ui -- 120 1424 850` (604 at 1424×850) reported no broken rules on `71e0f83`. [Page rules](../../../test/ui/page.rules.ts) include visible choices matching submitted answers, similar rows lining up, press feedback and clearance for the last row. These are samples, not exhaustive paths. |
+| Local Worker | `npm run test:offline` runs [the actual Worker and page](../../../test/offline.e2e.test.ts) with a stand-in model, disposable local state, simulated providers and browser windows. Individual cases below can be selected with `-t`. `npm run dev:offline` opens the same kind of Worker for manual inspection. |
+| Test deployment | `npm run test:e2e` deploys a disposable Worker and uses real agents. The combined run on `d4cf02c` passed 28 tests. Five GitHub-dependent cases were skipped: repository start, repository secrets, setup reuse, repository profile registration and a job with repository credentials. The sandbox’s outbound GitHub login is not an `E2E_GITHUB_TOKEN` for another Worker. |
+| Other clients | Pi 1.12.0 talking to the offline Worker, plugin model and server tests, CLI parsing tests, signed Slack event replay and locally rendered messages. [Pi](../interfaces/pi-plugin.md), [CLI](../interfaces/cli.md) and [Slack](../interfaces/slack.md) describe the actual boundaries. |
+
+## Paths worth repeating
+
+| Situation | Reproduction and expected observation | Evidence |
+| --- | --- | --- |
+| Stopped approval | Park an email, Stop, then park the same email on a fresh task. The first button cannot send the second email. Two simultaneous presses on a live call retain one recorded decision. | Offline “withdraws only the stopped call” and “keeps one delivered decision”; [before Stop](../pictures/current/while-approval.png) · [after](../pictures/current/after-stop.png). |
+| A changed question | Pick a reply, choose to write instead and leave it empty. Only visible answers count. Change the action behind an option or replace Yes/No with a new question before the press reaches the Worker. The stale submission cannot act on it. | `test/asks.test.ts`; offline “ties a one-press suggested reply”, “settles a question once” and “keeps a question for Restore”; [writing](../pictures/current/own-words.png) · [changing a pick](../pictures/current/changing-a-pick.png). |
+| Stop and an outstanding send | Delay the first send, Stop, then start another turn. The catch-up checks just the pending operation ids. An unsent draft survives. Another writer’s withdrawn text and files remain in history. | `test/phone.test.ts`; offline “does not abort a newer turn”, “shares an agent with another member” and “steers by default”; [stopped run](../pictures/current/run-stopped.png). |
+| Stop a family | Stop a family containing an idle child with an open question. The original question still needs an answer. | Offline “keeps an idle agent’s question”; [menu](../pictures/current/phone-menu.png). |
+| Archive a schedule | Try Archive on an idle scheduled agent. See what would end. Cancel, then end the schedule separately and undo it. Confirm the schedule still exists after the hold. | `test/archive.test.ts`; offline “warns before archiving a schedule”; [sheet](../pictures/current/archive-with-schedule.png) · [watch Undo](../pictures/current/undo-watch.png). |
+| A start leaves its screen | Press +, slide to a project, send and swipe away. A delayed success must not pull the owner back. Reload before a successful response and check that the accepted task is not offered again. | Offline “starts a new agent in a project”, “stays in the list” and “doesn't bring back an accepted new task”; [phone project choice](../pictures/current/plus-projects.png) · [short viewport](../pictures/current/start-without-github.png). |
+| Family and reader | Expand Offline mode. Two active descendants and three finished ones have different affordances. A direct child question is not cleared by reading a report in its parent. | [Expanded family](../pictures/current/active-children.png), `test/agent-rows.test.ts`, `test/sections.test.ts`. |
+| Map and file | Pick two places from full-screen details, then open a photo. Check the topmost hit target, not just whether the viewer mounted. Collapse a turn that sent a file with a note. The note is still beside the file. | Offline “renders a native interactive map” and “shows the note under a finished file”; [photo](../pictures/current/place-photo.png) · [file](../pictures/current/file-note.png). |
+| Settings forms | Try creating a secret with an existing name in the same scope, editing a disabled member and opening a project after the repository lookup failed. | `test/secrets.test.ts`, `test/members.test.ts`, `test/agent-projects.test.ts`; [Settings](../global/settings.md). |
+
+No physical iPhone, VoiceOver, locked-phone notification delivery, real email recipient, production Slack room or full-duration cookie-expiry and backup-retention clock was used for this review. A visible end does not prove that a person read it. A successful push request does not prove its notification appeared. The late judge/Skip ordering was inspected in code, not forced against a remote judge.
+
+## Counting the review
+
+Count numbered level-three and level-four headings in each [original note](../raw/) before its “State machines” heading. Join their IDs to the first column of the [verdict tables](../verdicts/). The 425 source IDs each occur once in the decisions. The other 23 verdict IDs are new findings. Count the 44 later headings by **file and ID**, since P23 is reused. S1 and S-1 are different. The original 24 B cases have a separate [crosswalk](../bug-triage.md#pilot-b-01-to-b-24), not a second vote. The high subset includes AP-17’s high component.
+
+<details>
+<summary>Recount and check for missing or repeated IDs from the repository root</summary>
+
+```sh
+node --input-type=module <<'JS'
+import { readFileSync, readdirSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const notes = dir => {
+  const base = `docs/product-description/${dir}/`;
+  return readdirSync(base).filter(f => f.endsWith('.md')).map(f => readFileSync(base + f, 'utf8'));
+};
+const headings = /^#{3,4} ([A-Z]+-?\d+)/gm;
+const original = new Map();
+let machines = 0;
+for (const text of notes('raw')) {
+  const [findings, ...later] = text.split(/^## State machines/im);
+  machines += [...later.join('').matchAll(headings)].length;
+  const items = [...findings.matchAll(headings)];
+  for (const [i, item] of items.entries()) {
+    const id = item[1];
+    const body = findings.slice(item.index, items[i+1]?.index);
+    const severity = body.split('\n').filter(l => /Severity/i.test(l)).join(' ');
+    const level = ['high','medium','low'].find(s => new RegExp(`\\b${s}\\b`,'i').test(severity));
+    assert(!original.has(id) && (level || id === 'S22'), id);
+    original.set(id, level ?? 'low');
+  }
+}
+const decisions = new Map();
+for (const text of notes('verdicts')) {
+  for (const [,id,reason] of text.matchAll(/^\|\s*([A-Z]+-?\d+)\s*\|\s*(fixed|gone|duplicate|left)\s*\|/gm)) {
+    assert(!decisions.has(id), id);
+    decisions.set(id, reason);
+  }
+}
+for (const id of original.keys()) assert(decisions.has(id), id);
+console.log({ findings: original.size, machines, additional: decisions.size - original.size });
+for (const group of ['high','medium','low','additional']) {
+  const totals = { fixed: 0, gone: 0, duplicate: 0, left: 0 };
+  for (const [id, value] of decisions) if ((original.get(id) ?? 'additional') === group) totals[value]++;
+  console.log(group, totals);
+}
+JS
+```
+
+</details>

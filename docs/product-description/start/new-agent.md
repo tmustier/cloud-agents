@@ -16,7 +16,7 @@ On a phone the list opens first; from 860 px the right side of `/` is already �
 
 The card shows Project, Model and available thinking and speed choices. Project offers “No project”, existing projects with repository notes and then “Repositories” not already represented. Search tests every space-separated word against name and note, ignoring case. “New project” stays available and a search without results offers to make that name. Creating it here gives it no repository. The project is saved even if the owner never starts the task.
 
-On a phone a tap on the bottom-right + opens the form. Holding it for 260 ms or sliding up 28 px by touch reveals [project choices above the thumb](../pictures/current/plus-projects.png). Recent projects come first, followed by others known to this device and “No project”. Lift level with one to choose it. Lift on the + to leave the choices open for a tap. Press the cross, press outside or use Escape to close. With no known projects a tap still works. A row swipe hides the whole control.
+On a phone a tap on the bottom-right + opens the form. Holding it for 260 ms or sliding up 28 px by touch reveals [project choices above the thumb](../pictures/current/plus-projects.png). Recent projects come first, followed by others known to this device and “No project”. On a supporting phone a tick can mark the menu opening and each new project the finger passes. On iOS a finger that stays still may not feel the tick until it moves. Lift level with one to choose it. Lift on the + to leave the choices open for a tap. Press the cross, press outside or use Escape to close. With no known projects a tap still works. A row swipe hides the whole control.
 
 On a wide screen the + is in the bar. A list tap and a drag are distinct: 8 px with a mouse or 28 px by touch starts dragging. Releasing on a project picks its address. Moving near the list edge after leaving the edges scrolls. Escape cancels an active drag. A touch that slides slightly but lifts in or near the button can still be a tap.
 
@@ -50,7 +50,7 @@ stateDiagram-v2
     Elsewhere --> Elsewhere: accepted in background
 ```
 
-Source: `web/new-agent.tsx`, `web/project-picker.tsx`, `web/last-choice.ts`, `web/model-picker.tsx`, `web/message-box.tsx`, `web/draft.ts`, `web/drag-new.ts`, `web/hold-new.tsx`, `web/hooks.ts`, `src/control.ts`, `src/outcome.ts`, `test/offline.e2e.test.ts`.
+Source: `web/new-agent.tsx`, `web/project-picker.tsx`, `web/last-choice.ts`, `web/model-picker.tsx`, `web/message-box.tsx`, `web/draft.ts`, `web/drag-new.ts`, `web/hold-new.tsx`, `web/haptics.ts`, `web/hooks.ts`, `src/control.ts`, `src/outcome.ts`, `test/offline.e2e.test.ts`.
 
 ## Variants
 

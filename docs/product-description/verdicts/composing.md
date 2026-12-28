@@ -7,7 +7,7 @@ Compared [December 26](../raw/composing.md) with `8fc68b4` and the changes in `8
 | SE-1 | fixed | `Agent.stop` and run-only `abort` share `#abortRun`. Each human input the harness actually withdraws is recorded without model input. A family Stop no longer depends on a page catching the reply. |
 | SE-2 | fixed | The Worker uses the abort receipt, not the pressing tab’s live queue. Reopened a stopped chat and saw the retained withdrawal. |
 | SE-3 | fixed | File metadata travels into the passive record; `Files` draws it. Stopped with `test.txt` queued at 390 px, saw the card in the withdrawn bubble there and at 1440 px. |
-| SE-4 | fixed | Run and family Stop in chat wait for earlier local sends to that agent, including an in-progress draft save. `test/phone.test.ts` checks ordering. This cannot recall requests from another device or a timed-out connection. |
+| SE-4 | fixed | Both Stops interrupt immediately. `stopNow` follows any outstanding local sends with a check of just their ids. `test/phone.test.ts` and the offline guarded-abort case cover this ordering. This cannot recall requests from another device or a timed-out connection. |
 | SE-5 | fixed | `recoverDraft` checks stored message keys against entries and queue. Delayed the HTTP response 20 seconds after acceptance, reloaded: no duplicate in the editor. `test/drafts.test.ts` covers two identical bodies with different keys. |
 | SE-6 | fixed | `MessageBox` keeps the square available independently of editor contents. Verified Stop with an unsent draft. |
 | SE-7 | fixed | The timed swap and its animation are removed. Stop sits before the voice controls, not at Send’s old position. |
@@ -18,7 +18,7 @@ Compared [December 26](../raw/composing.md) with `8fc68b4` and the changes in `8
 | SE-12 | fixed | `useSending` and `Chat` match the exact key in queued, accepted and withdrawn entries, including retries older than the local press. No text-only or four-second duplicate on a matching receipt. |
 | SE-13 | fixed | `web/sending.ts` keeps per-agent delivery order and visible pending sends outside the mounted chat. `test/phone.test.ts` exercises serialisation even after a rejection. |
 | SE-14 | left | Timeout wording is now human-readable (`problemOf`). A failed-send notice remains until editing or retry; connectivity alone does not mean a failed send was delivered. |
-| SE-15 | left | There is no general recall after dispatch. Cancelling fetch cannot undo server acceptance. SE-4 orders Stop after dispatch; withdrawal applies only while waiting. |
+| SE-15 | left | There is no general recall after dispatch. Cancelling fetch cannot undo server acceptance. SE-4 catches outstanding sends by id; withdrawal applies only while waiting. |
 | SE-16 | duplicate | SE-2 records the original author and text on the Worker, never transfers another participant’s input into a draft. |
 | SE-17 | duplicate | AP-1 and AP-2 own the lifetime of the approval and late decisions. |
 | SE-18 | fixed | “Send to restore” in the archived composer now says what submission will do. Only the recipient is restored. Offline archived-question regression. |

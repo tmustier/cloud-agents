@@ -18,7 +18,7 @@
 | PD-16 | left | Some touch targets, including project filters, remain visually below 44 px. Several buttons extend hit areas separately. A global density change is not implied by the old measurements. |
 | PD-17 | left | The wide list still reserves 300 px. Making it responsive trades room with the chat and work pane; no width preference was specified. |
 | PD-18 | duplicate | AP-7. Approval cards can still occupy substantial height. They are actionable tool decisions, not the removed list answer pills. Compacting them could obscure what is approved. |
-| PD-19 | left | A horizontally overflowing region keeps the gesture while a table that fits does not. This preserves direct horizontal scrolling (scrollsSideways). |
+| PD-19 | left | A right swipe now goes back from the start of a wide table or code block and from an unfocused box (`scrollsBack`, `43f0b99`). Which surface has the gesture is still not advertised; a scrolled block, remote session or frame can keep it. |
 | PD-20 | gone | Old unread-only filtering is gone. Marking a row read can still move it to another section, matching the new section model. |
 | PD-21 | fixed | Named CSS anchor follows More instead of the window edge; confirmed matching right edges at 860 in a 1440 px preview with Changes open. Unsupported browsers use the edge fallback. |
 | PD-22 | fixed | Added bottom safe-area padding for files, portal, Settings and Usage (web/page.css). Real home-indicator insets were not measured. |
