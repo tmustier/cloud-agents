@@ -51,7 +51,7 @@ environment on to `agy`, `HTTPS_PROXY` included.
 - `POST /turns` `{ id, prompt, history?, missed?, model?, effort?, instructions?, tools }` → `{ turn, from }`. The turn's
   events are those after `from`.
   `id` makes it safe to repeat: a known id changes nothing and answers the same, also after the turn has ended and
-  after a restart. `prompt` is ACP content blocks. `tools` are ours, `[{ name, description, inputSchema }]`, served
+  after a restart. Only a turn that failed before `agy` took its prompt (`unheard`, or nobody signed in) is run anew. `prompt` is ACP content blocks. `tools` are ours, `[{ name, description, inputSchema }]`, served
   to `agy` by MCP from then on. `instructions` is appended to `agy`'s system prompt when a session is made or taken
   up again. `history` is the conversation so far as text; it is used only when the session has to be made anew (a
   replaced sandbox, an agent that used another model before, a session `agy` no longer has), and then goes in front
@@ -133,6 +133,8 @@ is the tools that only wait, `machine.ts` starts the bridge, `models.ts` is the 
 
 **One request of Pi** posts what `agy` has not heard yet (results of our tools, then each new message as a turn), and
 streams events until `agy` runs a tool or its turn ends.
+When its owner tries again after a failure the chat has shown (`KeptBridge.failure`), what `agy` never heard is sent
+again, and otherwise it is asked to go on from there.
 
 - *`agy`'s own tools.* The message ends with a call of our `bash`, `read` or `edit` when the step is one, so that every
   client shows it as such, and otherwise of the tool `antigravity`. Its id (`agy-<epoch>-step-<seq>-<end>`) makes the

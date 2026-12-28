@@ -341,12 +341,38 @@ describe("the Antigravity bridge", () => {
     expect((await untilEnd()).at(-1)).toMatchObject({ type: "end", stop: "end" });
   });
 
+  it("runs a turn anew that failed before agy heard it, also after a restart", async () => {
+    const dir = folder();
+    writeFileSync(join(dir, "signed-out"), "");
+    const first = await bridge(dir);
+    await first.turn("one", "hi");
+    await first.untilEnd();
+    expect(await first.turn("one", "hi")).toEqual({ turn: "one~1", from: 1 });
+    await first.untilEnd(1);
+    first.child.kill();
+    rmSync(join(dir, "signed-out"));
+    const second = await bridge(dir);
+    const again = { turn: "one~2", from: 2 };
+    expect(await second.turn("one", "hi")).toEqual(again);
+    expect(without(await second.untilEnd(2))).toEqual([
+      { type: "text", text: "You said: hi" },
+      { type: "end", stop: "end" },
+    ]);
+    expect(await second.turn("one", "hi")).toEqual(again);
+  });
+
   it("ends the turn with agy's error: nobody signed in, a refusal, agy gone", async () => {
     const dir = folder();
     const signedOut = await bridge(dir, { STAND_IN_AUTH: "none" });
     await signedOut.turn("one", "hi");
     expect(without(await signedOut.untilEnd())).toEqual([
-      { type: "end", stop: "error", error: "Authentication required", code: -32_000 },
+      {
+        type: "end",
+        stop: "error",
+        error: "Authentication required",
+        code: -32_000,
+        unheard: true,
+      },
     ]);
 
     const { turn, untilEnd } = await bridge(folder());
@@ -370,6 +396,7 @@ describe("the Antigravity bridge", () => {
     expect(without(await untilEnd(6))).toEqual([
       {
         type: "end",
+        unheard: true,
         stop: "error",
         error: 'agy does not offer model "no-such-model". It offers: fast, deep',
       },
