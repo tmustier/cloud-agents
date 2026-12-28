@@ -32,11 +32,7 @@ it.each(["ada", "bob"])(
     objects.Agent.getByName.mockImplementation((id) => {
       let agent = agents.get(id);
       if (agent === undefined) {
-        const state = nodeState(id);
-        Object.assign(state.storage, {
-          put: async (key: string, value: unknown) => state.storage.kv.put(key, value),
-        });
-        agent = new Agent(state, env);
+        agent = new Agent(nodeState(id), env);
         Object.assign(agent.harness, { root: async () => {} });
         agent.deliver = deliver;
         agents.set(id, agent);

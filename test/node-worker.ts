@@ -70,6 +70,10 @@ export function nodeState(name: string): DurableObjectState {
         list: ({ prefix = "" } = {}) => Array.from(kv).filter(([key]) => key.startsWith(prefix)),
       },
       get: async (key: string) => kv.get(key),
+      put: async (key: string, value: unknown) => {
+        kv.set(key, value);
+      },
+      delete: async (key: string) => kv.delete(key),
       sql: nodeSql(),
       transactionSync: (work: () => void) => work(),
     },
