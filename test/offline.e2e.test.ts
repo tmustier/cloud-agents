@@ -1659,10 +1659,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(
         (await page.run(`document.querySelector(".live-page").contentDocument === null`)).value,
       ).toBe(true);
-      await page.pressAt(".live-page", 100);
-      await until(
-        `document.querySelector(".field")?.innerText.includes("Picked, origin null") === true`,
-      );
+      // A press before the frame listens is lost, and a second pick takes the place of the first.
+      await vi.waitUntil(async () => {
+        await page.pressAt(".live-page", 100);
+        const { value } = await page.run(`document.querySelector(".field")?.innerText`);
+        return String(value).includes("Picked, origin null");
+      }, WAIT);
       await press(".field .send");
       await until(`document.querySelector(".live-page").clientHeight === 500`);
       await shows("You said: Picked, origin null, cookie refused");
