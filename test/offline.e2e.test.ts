@@ -94,14 +94,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
     return json["id"];
   };
+  /** Waits until the transcript of `id` has `text`, and shows all of it if that never comes. */
   const says = (id: string, role: string, text: string) =>
     vi.waitFor(async () => {
       const lines = await rows(`/agents/${id}/transcript`);
-      expect(lines).toContainEqual({
-        role,
-        text: expect.stringContaining(text),
-        at: expect.any(Number),
-      });
+      if (!lines.some((line) => line["role"] === role && String(line["text"]).includes(text))) {
+        const said = lines.map((line) => `${String(line["role"])}: ${String(line["text"])}`);
+        throw new Error(`No ${role} said ${JSON.stringify(text)} in:\n${said.join("\n")}`);
+      }
     }, WAIT);
   const approval = (agentId: string) =>
     vi.waitUntil(
@@ -196,7 +196,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const port = Number(new URL(worker.url).port);
     await worker.stop();
     expect(offlineServers(port)).toEqual([]);
-    worker = await startOffline({ port, state });
+    // They wake while their connector is still signing in again.
+    const headers = { authorization: `Bearer ${worker.token}` };
+    const look = (id: string) =>
+      fetch(`${worker.url}/agents/${id}/transcript`, { headers }).then(
+        async (response) => response.text(),
+        () => "not up yet",
+      );
+    const waking = new AbortController();
+    const looks = (async () => {
+      while (!waking.signal.aborted) {
+        await Promise.all([look(allowed), look(refused), setTimeout(100)]);
+      }
+    })();
+    worker = await startOffline({ port, state }).finally(() => waking.abort());
+    await looks;
     await worker.api("POST", `/approvals/${String(yes)}`, { allow: true });
     await worker.api("POST", `/approvals/${String(no)}`, { allow: false, reason: "not today" });
     await says(allowed, "assistant", "It returned: Sent email 1 to yes@example.com");
@@ -2013,10 +2027,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(
         (await page.run(`document.querySelector(".live-page").contentDocument === null`)).value,
       ).toBe(true);
-      await page.pressAt(".live-page", 100);
-      await until(
-        `document.querySelector(".field")?.innerText.includes("Picked, origin null") === true`,
-      );
+      // A press before the frame listens is lost, and a second pick takes the place of the first.
+      await vi.waitUntil(async () => {
+        await page.pressAt(".live-page", 100);
+        const { value } = await page.run(`document.querySelector(".field")?.innerText`);
+        return String(value).includes("Picked, origin null");
+      }, WAIT);
       await press(".field .send");
       await until(`document.querySelector(".live-page").clientHeight === 500`);
       await shows("You said: Picked, origin null, cookie refused");

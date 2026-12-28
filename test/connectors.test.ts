@@ -11,6 +11,7 @@ import {
   gate,
   isRead,
   normalizeCallResult,
+  offeredTools,
   parseAddedConnector,
   readOwnApp,
   withAccess,
@@ -259,6 +260,28 @@ function parseLinear() {
   }
   return linear;
 }
+
+const listedTool = (name: string, serverId = "post") => ({ name, serverId, inputSchema: {} });
+
+describe("the tools of a connector", () => {
+  const post = { id: "post", url: "https://post.example.com/mcp" };
+  const kept = { url: post.url, tools: [listedTool("send_email")] };
+
+  it("stay while it connects again or can't be reached", () => {
+    for (const state of [undefined, "connecting", "discovering", "failed", "authenticating"]) {
+      expect(offeredTools(post, state, [listedTool("other", "else")], kept)).toEqual(kept.tools);
+    }
+  });
+
+  it("are those it lists once it does, and never another server's", () => {
+    expect(offeredTools(post, "ready", [listedTool("send")], kept)).toEqual([listedTool("send")]);
+    expect(offeredTools(post, "ready", [], kept)).toEqual([]);
+    expect(offeredTools({ ...post, url: "https://new.example.com" }, "failed", [], kept)).toEqual(
+      [],
+    );
+    expect(offeredTools(post, "failed", [], undefined)).toEqual([]);
+  });
+});
 
 describe("an app of the owner's at a provider", () => {
   it("is an id and a secret, without the blanks of a paste", () => {

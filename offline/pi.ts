@@ -79,7 +79,7 @@ copyPiRoam();
 const hasWorker = await isTaken(WORKER_PORT);
 const worker = hasWorker
   ? { url: `http://localhost:${WORKER_PORT}`, token: "offline", stop: async () => {} }
-  : await startOffline({ port: WORKER_PORT, state: ".cloudflare/offline" });
+  : await startOffline({ port: WORKER_PORT, state: ".cloudflare/offline", watches: true });
 
 mkdirSync(join(home, ".config/cloud-agents"), { recursive: true });
 writeFileSync(
