@@ -14,6 +14,13 @@ The [description](../README.md) is about the app on 28 December 2026. The [verdi
 | Test deployment | `npm run test:e2e` deploys a disposable Worker and uses real agents. The combined run on `71e0f83` passed 28 tests. Five GitHub-dependent cases were skipped: repository start, repository secrets, setup reuse, repository profile registration and a job with repository credentials. The sandbox’s outbound GitHub login is not an `E2E_GITHUB_TOKEN` for another Worker. |
 | Other clients | Pi 1.12.0 talking to the offline Worker, plugin model and server tests, CLI parsing tests, signed Slack event replay and locally rendered messages. [Pi](../interfaces/pi-plugin.md), [CLI](../interfaces/cli.md) and [Slack](../interfaces/slack.md) describe the actual boundaries. |
 
+## After the main review
+
+The [main release](https://github.com/tmustier/cloud-agents/commit/725d7eb) added only documentation after `71e0f83`. It included 23 extra findings (22 fixed). The [Stop and Slack follow-up](https://github.com/tmustier/cloud-agents/commit/0164dd7) brings that to 25 (24 fixed). On `0164dd7`, 877 unit tests, 69 client tests and 81 offline tests passed. The phone run covered 688 actions with no broken rules. Two new failure cases:
+
+- **SE-20:** delay a send while Stop is in flight. Queue a new send before the catch-up has finished, including when the first Stop request fails. The next send now waits for that check (`test/phone.test.ts`).
+- **S23:** post a signed Slack button press for an open question after archiving. The local Worker previously accepted it (200); it now rejects it (409), leaves the question intact and accepts it after Restore (200). This is a signed replay, not a message sent to a Slack workspace.
+
 ## Paths worth repeating
 
 | Situation | Reproduction and expected observation | Evidence |

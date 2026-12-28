@@ -14,6 +14,8 @@ The original review counted headings. **425 were findings; 44 were state-machine
 
 **Fixed** means a change in this review addresses the stated problem. **Gone** means the premise no longer held on recheck, often because the product changed independently. **Duplicate** directs the reader to the deciding finding, which itself can be left open. **Left** includes partial repairs, feature requests and conscious trade-offs as well as defects. Counts are of reports, not code changes or distinct bugs. The severity rows take the highest original label within each heading, not a new assessment of today’s harm (S22’s individual points all say low). Some high reports cover several effects; AP-17 has a high part alongside 55 high headings. S10 still describes stale copies of Slack cards even though S11 resolves the clipped text and link.
 
+[All 149 recommendations](remaining.md): 22 reports worth fixing next, 121 to leave for now and six that reduce to three choices about alerts and sharing.
+
 ## What remains most important
 
 | ID | What can still happen | Why it remains |
