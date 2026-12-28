@@ -143,6 +143,7 @@ describe("deliveries", () => {
     expect(readGitHubDelivery("pull_request", { action: "closed", pull_request })).toMatchObject({
       key: "closed:2026-12-23T11:27:56Z",
       text: "It was merged",
+      closure: { at: Date.parse(pull_request.closed_at), merged: true },
       final: true,
     });
   });
