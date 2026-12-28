@@ -115,7 +115,7 @@ import { projectText, repoRefusal } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
-import { callText, Watchdog } from "./watchdog";
+import { callText, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
@@ -962,7 +962,10 @@ export class Agent extends DurableObject<Env> {
         entriesFrom: (min) => this.#entriesFrom(min),
         entriesBack: () => this.#entriesBack(),
         ask: (context, signal) => this.#askObserver(context, signal),
-        note: (text) => this.#noteFromWatchdog(text),
+        note: async (text, first) => {
+          const root = await (await this.harness.pi()).root(BACKGROUND_CONTEXT);
+          return noteFromWatchdog(root, first, await this.#owner(), text);
+        },
         stop: async (calls) => {
           const pi = await this.harness.pi();
           await Promise.all(calls.map((id) => pi.abortTask(id, BACKGROUND_CONTEXT)));
@@ -4693,28 +4696,6 @@ export class Agent extends DurableObject<Env> {
       throw new Error(message.errorMessage ?? message.stopReason);
     }
     return answerText(message);
-  }
-
-  async #noteFromWatchdog(text: string): Promise<void> {
-    const envelope: MessageEnvelope = {
-      owner: await this.#owner(),
-      requester: "watchdog",
-      author: "Watchdog",
-      source: "watchdog",
-      text,
-    };
-    const { owner, requester, author, source } = envelope;
-    try {
-      await this.harness.submit(formatDeliveredMessage(envelope), {
-        whenBusy: "steer",
-        whenIdle: "reject",
-        entry: { kind: "cloud.message", data: { owner, requester, author, source } },
-      });
-    } catch (error) {
-      if (!isJsonObject(error) || error["name"] !== "ConversationIdle") {
-        throw error;
-      }
-    }
   }
 
   /** The model that says what `answer` came to: its maker's small one, or for the Antigravity CLI, which is no model to ask, the watchdog's. */
