@@ -1961,7 +1961,14 @@ async function dispatchSlackMessage(
     return;
   }
 
-  const boundAgentId = await control.slackThreadAgent(event.channel, event.threadTs);
+  const thread = await control.slackThread(event.channel, event.threadTs);
+  if (thread && "job" in thread) {
+    await reply(
+      "This is a job alert. No agent received your reply. To start a task, send a new direct message outside this thread.",
+    );
+    return;
+  }
+  const boundAgentId = thread?.agentId;
   if (command.kind === "status") {
     if (boundAgentId === undefined) {
       await reply("No agent is bound to this thread yet.");

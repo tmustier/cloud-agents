@@ -619,6 +619,67 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
   });
 
+  it("keeps a job alert reply out of the fleet but starts a task on a fresh Slack DM", async () => {
+    await slackButtons();
+    await slackBot("offline-bot");
+    const watch = "/job-watches/missing-slack-job";
+    const seen = (await rows("/offline/slack")).length;
+    const post = (part: string) =>
+      vi.waitUntil(
+        async () =>
+          (await rows("/offline/slack"))
+            .slice(seen)
+            .find((row) => String(row["text"]).includes(part)),
+        WAIT,
+      );
+    try {
+      await worker.api("PUT", watch);
+      const notice = await post("missing-slack-job is missing");
+      const before = await listed();
+      async function send(ts: string, root?: JsonObject) {
+        const body = JSON.stringify({
+          type: "event_callback",
+          event_id: `Evt${ts}`,
+          event: {
+            type: "message",
+            channel_type: "im",
+            channel: (root ?? notice)?.["channel"],
+            user: "U0FFL1NE",
+            ts,
+            thread_ts: root?.["ts"],
+            text: "Check why the job is missing",
+          },
+        });
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const response = await fetch(`${worker.url}/slack/events`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-slack-request-timestamp": timestamp,
+            "x-slack-signature": await signSlackRequest("offline-slack", timestamp, body),
+          },
+          body,
+        });
+        expect(response.status).toBe(200);
+      }
+      expect(notice?.["ts"]).toBeTruthy();
+      await send("8888.000001", notice);
+      await post("outside this thread");
+      expect(sorted(await listed())).toEqual(sorted(before));
+      await send("8888.000002");
+      await post("Started agent");
+      expect(await listed()).toHaveLength(before.length + 1);
+      const investigator = await start('/alert_owner {"message":"Investigation in progress"}');
+      const alert = await post("Investigation in progress");
+      await send("8888.000003", alert);
+      await says(investigator, "user", "Check why the job is missing");
+      expect(await listed()).toHaveLength(before.length + 2);
+    } finally {
+      await worker.api("DELETE", watch);
+      await worker.api("DELETE", "/credentials/slack-bot");
+    }
+  });
+
   it("rejects a Slack answer after Archive and accepts that question again after Restore", async () => {
     const press = await slackButtons();
     const id = await start(
