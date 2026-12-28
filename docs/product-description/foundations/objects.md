@@ -55,7 +55,7 @@ The agent, its current run and its machine have different lifetimes. A conversat
 
 The sandbox can stop while the conversation stays open. The ordinary idle check is a minute after the last work, or five minutes if a program such as a server was left waiting. A recent interaction with the machine or a message to the agent keeps it around for at least 20 minutes under this idle policy. Work in progress and CPU use can postpone the check. A deliberate Stop or the platform replacing a machine is different.
 
-The usual sandbox has four virtual CPUs, 3 GiB memory and 10 GB disk. A project that outgrew it can start with 6 GiB and 12 GB instead, for a week from the recorded need. The owner does not pick that size in New agent.
+The usual sandbox has four virtual CPUs, 2 GiB memory and 9 GB disk. If the agent or its repository needed more in the past week, the next sandbox can start with 3 GiB and 10 GB or 6 GiB and 12 GB instead. The owner does not pick that size in New agent.
 
 Working files are backed up periodically, normally every ten minutes while working, and when saving on stop. An unchanged portable backup can be reused. This is not a disk image of every running process. Git-ignored tool caches can be omitted. A project with setup and a recognised locked npm or pnpm install can rebuild ignored dependencies rather than storing them in the portable copy. A runner works on the paired machine’s own files. [Archive](../chat/archiving.md) explains the separate clock for deleting old sandbox backups.
 
