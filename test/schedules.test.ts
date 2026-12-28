@@ -1,6 +1,6 @@
 import type { LifecycleJobContext } from "agents/lifecycle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { ScriptEnd } from "../src/schedule.ts";
+import type { Schedule, ScriptEnd } from "../src/schedule.ts";
 import { Schedules } from "../src/schedules.ts";
 import { nodeSql } from "./node-sql.ts";
 
@@ -26,20 +26,27 @@ afterEach(() => {
   jobs.clear();
 });
 
+const due = (id: string): LifecycleJobContext => ({
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the id counts here.
+  job: { id } as LifecycleJobContext["job"],
+  attempt: 1,
+});
+
 function setUp(end: () => ScriptEnd = () => ({ exitCode: 0, output: "", errors: "" })) {
   const told = new Array<string>();
-  const schedules = new Schedules({
+  const options = {
     sql: nodeSql(),
     machine: {
-      start: async () => {},
-      look: async () => end(),
-      kill: async () => {},
-      rest: async () => {},
+      start: vi.fn(async () => {}),
+      look: vi.fn(async (): Promise<ScriptEnd | "running" | "gone"> => end()),
+      kill: vi.fn(async () => {}),
+      rest: vi.fn(async () => {}),
     },
-    wake: async (id) => void told.push(id),
-    unanswered: async () => [],
-    changed: async () => {},
-  });
+    wake: vi.fn(async (id: string, _text: string) => void told.push(id)),
+    unanswered: vi.fn(async (): Promise<Array<string>> => []),
+    changed: vi.fn(async (_schedules: Array<Schedule>) => {}),
+  };
+  const schedules = new Schedules(options);
   const hourly = (script?: string) =>
     schedules.add({
       time: { everyMinutes: 60, offsetMinutes: 0 },
@@ -51,9 +58,7 @@ function setUp(end: () => ScriptEnd = () => ({ exitCode: 0, output: "", errors: 
   /** Runs what is due by now, as the platform would, until the schedule waits again. */
   const work = async (id: string) => {
     for (let at = jobs.get(id); at !== undefined && at <= Date.now(); at = jobs.get(id)) {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the id counts here.
-      const job = { id } as LifecycleJobContext["job"];
-      const outcome = await schedules.onJob({ job, attempt: 1 });
+      const outcome = await schedules.onJob(due(id));
       if (jobs.get(id) !== at) {
         continue;
       }
@@ -68,7 +73,7 @@ function setUp(end: () => ScriptEnd = () => ({ exitCode: 0, output: "", errors: 
     }
   };
   const one = () => schedules.list()[0];
-  return { schedules, hourly, work, one, told };
+  return { schedules, hourly, work, one, told, options };
 }
 
 describe("a schedule", () => {
@@ -101,6 +106,8 @@ describe("a schedule", () => {
     await schedules.onStart();
     expect(jobs.has(id)).toBe(false);
     await schedules.run(id);
+    jobs.clear();
+    await schedules.onStart();
     await work(id);
     expect(one()).toMatchObject({ isPaused: true, last: { result: "quiet" }, runs: { all: 1 } });
     expect(jobs.has(id)).toBe(false);
@@ -113,15 +120,100 @@ describe("a schedule", () => {
   it("is paused once the run that has begun is over", async () => {
     const { schedules, hourly, one } = setUp();
     const { id } = await hourly("true");
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the id counts here.
-    const due = { job: { id } as LifecycleJobContext["job"], attempt: 1 };
     vi.setSystemTime(NOON + HOUR);
-    await schedules.onJob(due);
+    await schedules.onJob(due(id));
     expect(await schedules.run(id)).toBe(false);
     await schedules.pause(id, true);
     expect(jobs.has(id)).toBe(true);
-    expect(await schedules.onJob(due)).toBeUndefined();
+    expect(await schedules.onJob(due(id))).toBeUndefined();
     expect(one()).toMatchObject({ isPaused: true, last: { result: "quiet" } });
+  });
+
+  it.each(["pause", "stop", "run"])(
+    "honours %s while checking for unanswered wakes",
+    async (edit) => {
+      const { schedules, hourly, options } = setUp();
+      const { id } = await hourly("true");
+      vi.setSystemTime(NOON + HOUR);
+      options.unanswered.mockImplementationOnce(async () => {
+        if (edit === "pause") {
+          await schedules.pause(id, true);
+        } else if (edit === "stop") {
+          await schedules.remove(id);
+        } else {
+          await schedules.run(id);
+        }
+        return [];
+      });
+      await schedules.onJob(due(id));
+      expect(options.machine.start).not.toHaveBeenCalled();
+      expect(jobs.has(id)).toBe(edit === "run");
+    },
+  );
+
+  it("stops a script even when its sandbox was still starting at cancellation", async () => {
+    const { schedules, hourly, options } = setUp();
+    const { id } = await hourly("true");
+    vi.setSystemTime(NOON + HOUR);
+    let running = false;
+    options.machine.start.mockImplementation(async () => {
+      await schedules.remove(id);
+      running = true;
+    });
+    options.machine.kill.mockImplementation(async () => {
+      running = false;
+    });
+    await schedules.onJob(due(id));
+    expect(options.machine.start).toHaveBeenCalledOnce();
+    expect(running).toBe(false);
+  });
+
+  it("keeps an interrupted receipt from putting an ended schedule back on the list", async () => {
+    const { schedules, hourly, options } = setUp();
+    const { id } = await hourly();
+    vi.setSystemTime(NOON + HOUR);
+    let listed: Array<Schedule> | undefined;
+    options.changed.mockImplementation(async (rows) => {
+      if (rows.length > 0) {
+        await schedules.remove(id);
+      }
+      listed = rows;
+    });
+    await schedules.onJob(due(id));
+    expect(listed).toEqual([]);
+  });
+
+  it("replays a failed list update without waking for the next hour early", async () => {
+    const { schedules, hourly, one, told, options } = setUp();
+    const { id } = await hourly();
+    vi.setSystemTime(NOON + HOUR);
+    options.changed.mockRejectedValueOnce(new Error("interrupted"));
+    await expect(schedules.onJob(due(id))).rejects.toThrow("interrupted");
+    options.changed.mockClear();
+    const again = new Schedules(options);
+    await again.onStart();
+    expect(await again.onJob(due(id))).toEqual({ rescheduleAt: NOON + 2 * HOUR });
+    expect(told).toHaveLength(1);
+    expect(one()?.runs).toEqual({ all: 1, woke: 1 });
+    expect(options.changed).toHaveBeenLastCalledWith([one()]);
+  });
+
+  it("keeps a script's news across an interrupted wake, even if the sandbox goes away", async () => {
+    const { schedules, hourly, one, options } = setUp(() => ({
+      exitCode: 0,
+      output: "news",
+      errors: "",
+    }));
+    const { id } = await hourly("echo news");
+    vi.setSystemTime(NOON + HOUR);
+    await schedules.onJob(due(id));
+    options.wake.mockRejectedValueOnce(new Error("interrupted"));
+    await expect(schedules.onJob(due(id))).rejects.toThrow("interrupted");
+    options.machine.look.mockResolvedValue("gone");
+    const again = new Schedules(options);
+    await again.onJob(due(id));
+    expect(options.wake.mock.calls[1]).toEqual(options.wake.mock.calls[0]);
+    expect(one()?.runs).toEqual({ all: 1, woke: 1 });
   });
 
   it("keeps why its script failed", async () => {
@@ -136,8 +228,8 @@ describe("a schedule", () => {
     expect(one()?.last).toMatchObject({ result: "failed", why: "no route to host" });
   });
 
-  it("can't rest when it comes only once", async () => {
-    const { schedules } = setUp();
+  it("runs a one-off only once, even when brought forward and its list update retried", async () => {
+    const { schedules, options } = setUp();
     const { id } = await schedules.add({
       time: { once: NOON + HOUR },
       message: "Look",
@@ -145,5 +237,12 @@ describe("a schedule", () => {
       maxMinutes: 10,
     });
     expect(await schedules.pause(id, true)).toBe(false);
+    await schedules.run(id);
+    options.changed.mockRejectedValueOnce(new Error("interrupted"));
+    await expect(schedules.onJob(due(id))).rejects.toThrow("interrupted");
+    options.changed.mockClear();
+    expect(await schedules.onJob(due(id))).toBeUndefined();
+    expect(options.changed).toHaveBeenCalledWith([]);
+    expect(options.wake).toHaveBeenCalledOnce();
   });
 });

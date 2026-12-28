@@ -101,11 +101,10 @@ function parseTime(args: JsonObject, defaultZone: string, now: number): Schedule
     throw new Error("at must be HH:MM");
   }
   if (date !== undefined) {
-    const wall = typeof date === "string" ? Date.parse(`${date}T${local.at}:00Z`) : Number.NaN;
-    if (Number.isNaN(wall) || days !== undefined) {
+    if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || days !== undefined) {
       throw new Error("date must be YYYY-MM-DD, without days");
     }
-    return { once: instantOf(wall, local.timeZone) };
+    return { once: instantOf(Temporal.PlainDate.from(date), local.at, local.timeZone) };
   }
   const time = { at: local.at, timeZone: local.timeZone };
   if (days === undefined) {
