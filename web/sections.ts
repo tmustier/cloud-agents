@@ -121,7 +121,7 @@ function sectionOf(node: AgentNode, now: number): SectionName | undefined {
   return family.some((one) => moveOf(one).state === "standing") ? undefined : "done";
 }
 
-const treesOf = (agents: ReadonlyArray<AgentRow>): ReadonlyArray<AgentNode> => [
+export const treesOf = (agents: ReadonlyArray<AgentRow>): ReadonlyArray<AgentNode> => [
   ...treeOf(agents.filter(({ archivedAt }) => archivedAt === undefined)),
   ...treeOf(agents.filter(({ archivedAt }) => archivedAt !== undefined)),
 ];

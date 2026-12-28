@@ -7,10 +7,9 @@ import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
 import { createContext, lazy, memo, Suspense, useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { signOf } from "../clients/pi-roam/agent-groups.ts";
-import type { Mark } from "../clients/pi-roam/agent-groups.ts";
+import { treesOf } from "./sections.ts";
 import type { AgentLanding, AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { familyOf, treeOf } from "../clients/pi-roam/agent-tree.ts";
+import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { didOf, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
 import type {
@@ -51,7 +50,7 @@ const MapView = lazy(() => import("./map-view.tsx").then((m) => ({ default: m.Ma
 import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
 import { withoutPictureMarks } from "./sending.ts";
-import { startedWords } from "./started.ts";
+import { childOrder, startedWords } from "./started.ts";
 
 const NONE: ReadonlyArray<AgentLanding> = [];
 
@@ -345,7 +344,7 @@ export function nodesOf(agents: ReadonlyArray<AgentRow>): Map<string, AgentNode>
     nodes.set(node.agent.id, node);
     node.children.forEach(keep);
   };
-  treeOf(agents).forEach(keep);
+  treesOf(agents).forEach(keep);
   return nodes;
 }
 
@@ -378,17 +377,6 @@ function StartedAgents({
   );
 }
 
-const FIRST: ReadonlyArray<Mark> = [
-  "needsYou",
-  "failed",
-  "working",
-  "retrying",
-  "waiting",
-  "unread",
-  "done",
-  "none",
-];
-
 /** What the agents an agent `started`, and those below them, are up to: one line that opens to a line for each. */
 export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
   const now = useNow();
@@ -396,7 +384,7 @@ export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
     return null;
   }
   // As in the list: those that need their owner first, then those at work.
-  const children = started.toSorted((a, b) => FIRST.indexOf(signOf(a)) - FIRST.indexOf(signOf(b)));
+  const children = started.toSorted(childOrder);
   return (
     <Fold
       title={

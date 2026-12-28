@@ -7,6 +7,7 @@ import {
   projectsIn,
   sectionsOf,
   standingOf,
+  treesOf,
 } from "../web/sections.ts";
 
 const DAY = 24 * 3_600_000;
@@ -217,4 +218,18 @@ describe("the list's sections", () => {
       ["No project", 1],
     ]);
   });
+});
+
+it("keeps archived children out of the live family and preserves their own tree", () => {
+  const trees = treesOf([
+    agent("head"),
+    agent("child", { parentId: "head", archivedAt: NOW }),
+    agent("grandchild", { parentId: "child", archivedAt: NOW }),
+  ]);
+  expect(
+    trees.map((node) => [node.agent.id, node.children.map((child) => child.agent.id)]),
+  ).toEqual([
+    ["head", []],
+    ["child", ["grandchild"]],
+  ]);
 });
