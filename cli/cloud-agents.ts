@@ -180,7 +180,7 @@ const USAGE = `cloud-agents <command>
   watches <id> [--stop <url>]   What wakes the agent on GitHub, or end one of these
   schedules <id> [--stop|--run|--pause|--resume <schedule>]
                                 What the agent does later or repeatedly; end one, have it run now, or let it rest and go on
-  archive <id>                  Hide an agent and its children; a new message brings one back
+  archive <id>                  Hide an agent and its children; a new message brings one back, without its files after a week
   restore <id>                  Bring an archived agent and its children back
   checkpoint-sandbox <id>       Save the agent's /workspace to R2 and container snapshot now
   test-copy-login <worker>      Give a test copy made by scripts/test-copy.sh the model sign-in, from its folder

@@ -208,6 +208,11 @@ function setUp({
     },
   };
   const files = {
+    delete: async (keys: Array<string>) => {
+      for (const key of keys) {
+        r2.delete(key);
+      }
+    },
     get: async (key: string) => {
       const text = r2.get(key);
       return text === undefined ? null : { body: new Blob([text]).stream() };
@@ -429,6 +434,26 @@ describe("workspace backups", () => {
     expect(state.record).toMatchObject({ r2Key: FIRST, previous: { r2Key: SECOND } });
   });
 
+  it("deletes both backups while no machine runs, and starts over afterwards", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.saveWorkspace();
+    await sandbox.saveWorkspace();
+    expect(await sandbox.deleteBackups()).toBe(false);
+    expect(r2.size).toBe(2);
+
+    await sandbox.stop();
+    expect(await sandbox.deleteBackups()).toBe(true);
+    expect(r2.size).toBe(0);
+    expect(state.record).toBeUndefined();
+    expect(state.notices.at(-1)).toContain("were deleted");
+
+    await sandbox.ready();
+    expect(state.files).toBe("");
+    expect(state.problems.at(-1)).toBeUndefined();
+  });
+
   it("stops, and leaves the backup alone, when the files can't be restored", async () => {
     const { sandbox, state, r2 } = setUp();
     r2.set(FIRST, "work");
@@ -552,7 +577,7 @@ describe("workspace backups", () => {
       size: { isBig: async () => isBig, outgrew: async () => void (isBig = true) },
     });
     await sandbox.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 2, memoryMib: 3072, diskMb: 10_000 });
+    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 3072, diskMb: 10_000 });
     expect(state.entrypoint).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
     state.usage = `peak ${2 * 2 ** 30}`;
     await sandbox.saveWorkspace();
@@ -562,7 +587,7 @@ describe("workspace backups", () => {
     expect(isBig).toBe(true);
     await sandbox.stop();
     await sandbox.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 2, memoryMib: 6144, diskMb: 12_000 });
+    expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 6144, diskMb: 12_000 });
   });
 
   it("saves files while a portal is in use, and the machine once it is quiet", async () => {

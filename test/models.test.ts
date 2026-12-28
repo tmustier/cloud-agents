@@ -162,6 +162,7 @@ describe("models", () => {
     expect(sent[0]?.beta).toContain("fast-mode-2026-02-01");
     expect(sent[0]?.beta).toContain("existing-beta");
     expect(sent[1]?.body).not.toHaveProperty("speed");
+    expect(JSON.stringify(sent[1]?.body)).toContain('"ttl":"1h"');
     expect(sent[1]?.beta).not.toContain("fast-mode");
   });
 
