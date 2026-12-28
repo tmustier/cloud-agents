@@ -1026,6 +1026,8 @@ const LONG_TEST = {
   printedAt: now - 4 * MINUTE,
 };
 const readers = new Map();
+const queuedByAgent = new Map();
+let nextQueuedId = 1;
 /** Entries are numbered from 1. */
 const withEnd = (one) => ({
   ...one,
@@ -1035,7 +1037,7 @@ const live = (id) => ({
   busy: agents.find((one) => one.id === id)?.status === "running",
   partial: [],
   tools: id === "works" ? [LONG_TEST] : [],
-  queued: [],
+  queued: queuedByAgent.get(id) ?? [],
   compacting: false,
   model: "anthropic/claude-opus-5-5",
   thinking: "medium",
@@ -1231,13 +1233,21 @@ const READS = {
   entries: () => ({ entries: [] }),
 };
 const WRITES = {
-  messages: (one, { text, answers }) => {
+  messages: (one, { text, answers, steer }) => {
     const said = (answers ?? []).map(({ id, text: answer }) => {
       const ask = one.asks.find((other) => other.id === id);
       return `${ask.question}\n→ ${answer}`;
     });
     one.asks = answers && one.asks.filter(({ id }) => answers.every((other) => other.id !== id));
-    hear(one, answers ? said.join("\n\n") : text);
+    const spoken = answers ? said.join("\n\n") : text;
+    if (one.status === "running") {
+      const list = queuedByAgent.get(one.id) ?? [];
+      list.push({ id: nextQueuedId++, text: spoken, steer: steer === true });
+      queuedByAgent.set(one.id, list);
+      tell(one.id, { type: "update", entries: [], live: live(one.id) });
+      return;
+    }
+    hear(one, spoken);
   },
   project: (one, { project }) => {
     const family = agents.filter((known) => known.id === one.id || known.parentId === one.id);

@@ -1,8 +1,9 @@
-import { Chip, Composer } from "@earendil-works/elanor-react";
+import { Chip, Composer, Menu } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { CheckCircleIcon } from "@earendil-works/elanor-icons-react/check-circle";
+import { ScheduleSendIcon } from "@earendil-works/elanor-icons-react/schedule-send";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import {
@@ -20,8 +21,10 @@ import {
 import type { Message, MessageChip, Written } from "./draft.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import { KeysView } from "./keys.tsx";
 import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";
+import { keyNames } from "./shortcuts.ts";
 import { Suggestions } from "./suggestions.tsx";
 import type { Command } from "./suggestions.tsx";
 import type { VoiceTask } from "./voice-replies.ts";
@@ -34,6 +37,10 @@ const NO_COMMANDS: ReadonlyArray<Command> = [];
 
 // agent-default (not a user rule): 2026-12-26 — how long Send keeps its place after a press, so that a second press doesn't stop the agent.
 const SWAP_MS = 700;
+// agent-default (not a user rule): 2026-12-28 — how long Send is held before the queue menu opens, and how far a finger may drift.
+const HOLD_MS = 380;
+const HOLD_MOVE_PX = 10;
+const QUEUE_SHORTCUT = { key: "Enter", alt: true } as const;
 
 export type Sent = Written & { key: string };
 
@@ -44,6 +51,7 @@ export function MessageBox({
   onTask,
   placeholder,
   send,
+  queue,
   onStop,
   footer,
   actionsRef,
@@ -59,6 +67,8 @@ export function MessageBox({
   onTask?: VoiceTask;
   placeholder: string;
   send: (message: Sent) => Promise<void>;
+  /** Sends after the running turn finishes instead of steering it; offered on press-and-hold, right-click and Alt+Enter. */
+  queue?: ((message: Sent) => Promise<void>) | undefined;
   /** Resolves to messages the stop dropped, to write in the box again. */
   onStop?: (() => Promise<string>) | undefined;
   footer?: ReactNode;
@@ -179,10 +189,30 @@ export function MessageBox({
   });
   const mismatch = needsAudioModel(message, model);
   const waiting = uploading(message) || voice.recording || mismatch;
-  const submit = async () => {
+  const sendDisabled = pending || text === "" || waiting;
+  const canQueue = queue !== undefined && !sendDisabled;
+  const field = useRef<HTMLDivElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [holding, setHolding] = useState(false);
+  const hold = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number }>(undefined);
+  const suppressClick = useRef(false);
+  const isMenuOpen = menuOpen && canQueue;
+
+  const clearHold = () => {
+    if (hold.current !== undefined) {
+      clearTimeout(hold.current.timer);
+      hold.current = undefined;
+    }
+    setHolding(false);
+  };
+  useEffect(() => clearHold, [canQueue]);
+
+  const submit = async (deliver: (sent: Sent) => Promise<void> = send) => {
     if (text === "" || waiting) {
       return;
     }
+    setMenuOpen(false);
+    clearHold();
     const said = JSON.stringify({ text, files });
     const key = tried.current?.said === said ? tried.current.key : crypto.randomUUID();
     tried.current = undefined;
@@ -190,7 +220,7 @@ export function MessageBox({
       const sent = await run(async () => {
         const release = await holdDraft(draft);
         try {
-          await send({ text, files, key });
+          await deliver({ text, files, key });
           dropDraft(draft);
         } finally {
           release();
@@ -211,7 +241,7 @@ export function MessageBox({
     setJustSent(true);
     const release = await holdDraft(draft);
     try {
-      await send({ text, files, key });
+      await deliver({ text, files, key });
       settle();
     } catch (error) {
       tried.current = { said, key };
@@ -224,6 +254,9 @@ export function MessageBox({
       release();
     }
   };
+  const queueHint = touch.matches
+    ? "Hold to queue"
+    : `Send now (hold or ${keyNames(QUEUE_SHORTCUT).join("+")} to queue)`;
   return (
     <Composer.Root
       value={message}
@@ -241,7 +274,16 @@ export function MessageBox({
       submitShortcut={touch.matches ? "mod-enter" : "enter"}
       readOnly={pending}
       actionsRef={actionsRef}
-      onSubmit={() => void submit()}
+      onSubmit={(_, details) => {
+        const event = details.event;
+        const isQueue =
+          queue !== undefined &&
+          event !== undefined &&
+          "key" in event &&
+          "altKey" in event &&
+          event.altKey === true;
+        void submit(isQueue ? queue : send);
+      }}
       onAttach={(picked, details) => {
         const chips = picked.map((file) => ({
           chip: { kind: "file" as const, id: crypto.randomUUID(), label: file.name },
@@ -267,7 +309,7 @@ export function MessageBox({
           )}
           {voice.header}
         </Composer.Header>
-        <Composer.InputGroup className="field">
+        <Composer.InputGroup ref={field} className="field">
           <Suggestions listFiles={listFiles} commands={commands} actionsRef={actionsRef} />
           <Composer.Attach multiple />
           <Composer.Prompt aria-label={placeholder} placeholder={placeholder} maxRows={12} />
@@ -290,9 +332,108 @@ export function MessageBox({
               key="send"
               className="send"
               data-swap={hasSwappedAction ? "" : undefined}
-              disabled={pending || text === "" || waiting}
+              data-holding={holding ? "" : undefined}
+              disabled={sendDisabled}
+              title={canQueue ? queueHint : undefined}
+              onPointerDown={(event) => {
+                suppressClick.current = false;
+                if (!canQueue || event.button !== 0) {
+                  return;
+                }
+                clearHold();
+                const x = event.clientX;
+                const y = event.clientY;
+                const timer = setTimeout(() => {
+                  hold.current = undefined;
+                  setHolding(false);
+                  suppressClick.current = true;
+                  navigator.vibrate?.(10);
+                  setMenuOpen(true);
+                }, HOLD_MS);
+                hold.current = { timer, x, y };
+                setHolding(true);
+              }}
+              onPointerMove={(event) => {
+                const current = hold.current;
+                if (current === undefined) {
+                  return;
+                }
+                if (
+                  Math.hypot(event.clientX - current.x, event.clientY - current.y) > HOLD_MOVE_PX
+                ) {
+                  clearHold();
+                }
+              }}
+              onPointerUp={(event) => {
+                clearHold();
+                if (!suppressClick.current) {
+                  return;
+                }
+                const under = document.elementFromPoint(event.clientX, event.clientY);
+                if (under?.closest('[data-send-action="queue"]') !== null && queue !== undefined) {
+                  suppressClick.current = false;
+                  setMenuOpen(false);
+                  void submit(queue);
+                }
+              }}
+              onPointerCancel={clearHold}
+              onPointerLeave={clearHold}
+              onContextMenu={(event) => {
+                if (!canQueue) {
+                  return;
+                }
+                event.preventDefault();
+                clearHold();
+                setMenuOpen(true);
+              }}
+              onClick={(event) => {
+                if (suppressClick.current) {
+                  event.preventDefault();
+                  queueMicrotask(() => {
+                    suppressClick.current = false;
+                  });
+                }
+              }}
             />
           )}
+          <Menu.Root
+            open={isMenuOpen}
+            modal={false}
+            onOpenChange={(open, details) => {
+              if (!open && suppressClick.current && details.reason === "outside-press") {
+                return;
+              }
+              setMenuOpen(open);
+            }}
+          >
+            <Menu.Portal>
+              <Menu.Positioner anchor={field} side="top" align="end" sideOffset={8}>
+                <Menu.Popup className="send-menu">
+                  <Menu.Item
+                    data-send-action="queue"
+                    icon={<ScheduleSendIcon />}
+                    onPointerUp={() => {
+                      if (suppressClick.current && queue !== undefined) {
+                        suppressClick.current = false;
+                        setMenuOpen(false);
+                        void submit(queue);
+                      }
+                    }}
+                    onClick={() => {
+                      if (queue !== undefined) {
+                        void submit(queue);
+                      }
+                    }}
+                  >
+                    <span className="send-menu-item">
+                      <span>Queue after this run</span>
+                      <KeysView keys={QUEUE_SHORTCUT} />
+                    </span>
+                  </Menu.Item>
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
         </Composer.InputGroup>
         <Composer.Footer className="footer">{footer}</Composer.Footer>
       </Composer.Panel>

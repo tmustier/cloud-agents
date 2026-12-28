@@ -1968,4 +1968,56 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
     });
   });
+
+  it("steers by default while busy, and queues on press-and-hold of Send or Alt+Enter", async () => {
+    await onRunner("hold-queue", async (cwd) => {
+      const id = await start('/bash {"command":"touch begun.txt; sleep 600"}', {
+        target: "runner:hold-queue",
+        cwd,
+      });
+      await vi.waitUntil(() => existsSync(join(cwd, "begun.txt")), WAIT);
+      const chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
+      await chat.during(async () => {
+        await chat.until("document.querySelector('button[aria-label=\"Stop\"]') !== null");
+        await chat.write("Queue this by hold");
+        await chat.until(`(() => {
+          const btn = document.querySelector("button.send");
+          if (btn === null || btn.disabled) return false;
+          const r = btn.getBoundingClientRect();
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientX: cx, clientY: cy, pointerId: 1, pointerType: "touch" }));
+          return true;
+        })()`);
+        await setTimeout(450);
+        await chat.until(`(() => {
+          const btn = document.querySelector("button.send");
+          if (btn === null) return false;
+          const r = btn.getBoundingClientRect();
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, clientX: cx, clientY: cy, pointerId: 1, pointerType: "touch" }));
+          btn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, clientX: cx, clientY: cy }));
+          return document.querySelector('[data-send-action="queue"]') !== null;
+        })()`);
+        await chat.press('[data-send-action="queue"]');
+        await chat.shows("Queue this by hold");
+        await chat.shows("Queued");
+
+        await chat.send("Steer right now");
+        await chat.shows("Steer right now");
+        await chat.shows("Sending to the running agent");
+
+        await chat.write("Queue with alt enter");
+        await chat.until(`(() => {
+          const box = document.querySelector('[role="textbox"]');
+          if (box === null) return false;
+          box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", altKey: true, bubbles: true, cancelable: true }));
+          return true;
+        })()`);
+        await chat.shows("Queue with alt enter");
+      });
+      await worker.api("POST", `/agents/${id}/stop`);
+    });
+  });
 });

@@ -186,11 +186,15 @@ export function parseSlackCommand(text: string): SlackCommand {
   if (trimmed === "!stop --tree") {
     return { kind: "stop", tree: true };
   }
+  const queueMatch = /^(?:!queue|queue:)\s+([\s\S]+)$/i.exec(trimmed);
+  if (queueMatch?.[1]) {
+    return { kind: "message", text: queueMatch[1].trim(), steer: false };
+  }
   const steerMatch = /^(?:!steer|steer:)\s+([\s\S]+)$/i.exec(trimmed);
   if (steerMatch?.[1]) {
     return { kind: "message", text: steerMatch[1].trim(), steer: true };
   }
-  return { kind: "message", text: trimmed, steer: false };
+  return { kind: "message", text: trimmed, steer: true };
 }
 
 export function parseSlackInteractionPayload(rawFormBody: string): SlackApprovalAction | undefined {

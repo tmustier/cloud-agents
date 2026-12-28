@@ -942,7 +942,7 @@ export function Chat({
                 composer.current?.insert(text, { space: true });
                 composer.current?.focus();
               }}
-              send={(text, key) => post({ text, files: [], key }, false, false)}
+              send={(text, key) => post({ text, files: [], key }, true, false)}
             />
           )}
           {access === "view" ? (
@@ -968,7 +968,10 @@ export function Chat({
               answers={answers}
               commands={commands}
               actionsRef={composer}
-              send={(message) => post(message, busy, true)}
+              send={(message) => post(message, true, true)}
+              queue={
+                busy || onTheirWay.length > 0 ? (message) => post(message, false, true) : undefined
+              }
               sendsAtOnce
               onStop={busy ? stop : undefined}
               footer={!narrow && models !== undefined && live !== undefined && pickers}

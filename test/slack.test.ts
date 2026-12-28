@@ -229,7 +229,7 @@ describe("slack helpers", () => {
     expect(stripBotMention("<@U0123ABC> hello")).toBe("hello");
   });
 
-  it("parses Slack slash-like commands and steer prefixes", () => {
+  it("parses Slack slash-like commands and steer/queue prefixes", () => {
     expect(parseSlackCommand("!ls")).toEqual({ kind: "fleet" });
     expect(parseSlackCommand("!fleet")).toEqual({ kind: "fleet" });
     expect(parseSlackCommand("!approvals")).toEqual({ kind: "approvals" });
@@ -246,10 +246,20 @@ describe("slack helpers", () => {
       text: "change plan",
       steer: true,
     });
+    expect(parseSlackCommand("!queue after this")).toEqual({
+      kind: "message",
+      text: "after this",
+      steer: false,
+    });
+    expect(parseSlackCommand("queue: run tests next")).toEqual({
+      kind: "message",
+      text: "run tests next",
+      steer: false,
+    });
     expect(parseSlackCommand("Draft the reply")).toEqual({
       kind: "message",
       text: "Draft the reply",
-      steer: false,
+      steer: true,
     });
   });
 

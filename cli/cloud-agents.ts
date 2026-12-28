@@ -170,8 +170,8 @@ const USAGE = `cloud-agents <command>
   diff <id>                     What the agent changed in its workspace; never wakes its sandbox
   sql "<query>"                 Query every transcript of your agents with SQLite SQL; without a query, the tables
   shell <id>                    Open a terminal in the agent's sandbox, waking it
-  send [--steer] [--wait] <id> <text...>
-                                Message an agent (steer joins the current run)
+  send [--queue] [--wait] <id> <text...>
+                                Message an agent (--queue waits until the run ends)
   wait <id> <operationId>       Wait for one operation to settle
   abort <id>                    Stop the agent's current work
   stop [--tree] <id>            Abort an agent and stop its sandbox (--tree includes children)
@@ -858,7 +858,9 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "send": {
-      const steer = flag(rest, "--steer");
+      const queue = flag(rest, "--queue");
+      flag(rest, "--steer");
+      const steer = !queue;
       const wait = flag(rest, "--wait");
       const [id, ...words] = positional(rest);
       const agentId = need(id);
