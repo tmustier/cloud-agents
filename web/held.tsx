@@ -54,6 +54,7 @@ export const ARCHIVE = "archive ";
 export const LATER = "later ";
 
 export const END = "end ";
+const REPORT = "report ";
 
 const isAboutList = (key: string) =>
   key.startsWith(ARCHIVE) || key.startsWith(LATER) || key.startsWith(END);
@@ -221,10 +222,9 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
   const [sentAnswers, setSentAnswers] = useState<ReadonlyMap<string, PendingAnswer>>(new Map());
   const [problems, setProblems] = useState<ReadonlyMap<string, Problem>>(new Map());
-  const [result, setResult] = useState<{ notice: string | Problem }>();
-  const report = useCallback((notice: string | Problem) => setResult({ notice }), []);
+  const [result, setResult] = useState<{ notice: string }>();
   useEffect(() => {
-    if (typeof result?.notice === "string") {
+    if (result !== undefined) {
       // agent-default (not a user rule): 2026-12-28 — as long as the adjacent Undo for Archive.
       const timer = setTimeout(() => setResult(undefined), 5000);
       return () => clearTimeout(timer);
@@ -237,6 +237,14 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     timed.current.delete(key);
     setPresses(new Map(timed.current));
     setProblems((before) => without(before, key));
+  }, []);
+  const report = useCallback((problem: string | Problem) => {
+    if (typeof problem === "string") {
+      setResult({ notice: problem });
+      return;
+    }
+    const key = `${REPORT}${crypto.randomUUID()}`;
+    setProblems((before) => new Map([...before, [key, problem]]));
   }, []);
   const send = useCallback(
     async (key: string) => {
@@ -316,7 +324,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   const shown = [...presses].flatMap(([key, { said, about, ms, until }]) =>
     about === undefined ? [] : [{ key, said, about, ms, until }],
   );
-  const failed = [...problems].filter(([key]) => isAboutList(key));
+  const failed = [...problems].filter(([key]) => isAboutList(key) || key.startsWith(REPORT));
   return (
     <HeldContext value={held}>
       {children}
@@ -324,11 +332,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
         <div className="toasts">
           {result !== undefined && (
             <Toast onGone={() => setResult(undefined)}>
-              {typeof result.notice === "string" ? (
-                <span>{result.notice}</span>
-              ) : (
-                <Notice problem={result.notice} />
-              )}
+              <span>{result.notice}</span>
             </Toast>
           )}
           {failed.map(([key, problem]) => (

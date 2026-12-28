@@ -8,6 +8,7 @@ import type { Models, ProjectRow } from "./api.ts";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { namesIn } from "./draft.ts";
+import { useHeld } from "./held.tsx";
 import { back, go, problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
@@ -21,6 +22,7 @@ import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
+import { afterSwipe } from "./swipe-back.ts";
 
 /** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
 const LAST_PLACE = /^last-(?:project|repository)\//;
@@ -64,14 +66,6 @@ function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Pl
     ? NOWHERE
     : places?.find((one) => one.kind === "project" && one.id === asked);
 }
-
-/** Shows the agent `id`, with the voice call if there is one. */
-function show(id: string): void {
-  liveCall.follow(id);
-  go(`/a/${id}`, true);
-}
-
-let pendingStart: Promise<string> | undefined;
 
 export function NewAgent({
   models,
@@ -161,13 +155,24 @@ export function NewAgent({
     rememberChoice(all, next);
   };
   const screen = useRef<HTMLElement>(null);
-  const [earlier, setEarlier] = useState(() => pendingStart);
-  const [sending, setSending] = useState(false);
-  useEffect(() => {
-    const ready = () => setEarlier(undefined);
-    void earlier?.then(ready, ready);
-  }, [earlier]);
-  const busy = sending || earlier !== undefined;
+  const { report } = useHeld();
+  const [busy, setSending] = useState(false);
+  const received = useMemo(
+    () =>
+      new Set(
+        agents.flatMap(({ requestId }) =>
+          requestId?.startsWith("new:") ? [requestId.split(":")[1] ?? ""] : [],
+        ),
+      ),
+    [agents],
+  );
+  const show = (id: string, from: string) =>
+    afterSwipe(() => {
+      if (screen.current !== null && location.href === from) {
+        liveCall.follow(id);
+        go(`/a/${id}`, true);
+      }
+    });
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
     { text, files, key }: Sent,
@@ -197,12 +202,7 @@ export function NewAgent({
         const signature = Array.from(
           new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
         ).join(".");
-        const previous = sessionStorage.getItem("starting-agent");
-        requestId =
-          previous?.startsWith(`${signature}:`) === true
-            ? previous.slice(signature.length + 1)
-            : crypto.randomUUID();
-        sessionStorage.setItem("starting-agent", `${signature}:${requestId}`);
+        requestId = `new:${key}:${signature}`;
       }
       const { id } = await api.start({ ...input, requestId });
       return id;
@@ -277,51 +277,51 @@ export function NewAgent({
           )}
         </div>
       </div>
-      {earlier === undefined && (
-        <MessageBox
-          draft="new"
-          model={choice?.model}
-          placeholder="Describe a task"
-          focused
-          actionsRef={actions}
-          send={async (message) => {
-            const from = location.href;
-            setSending(true);
-            pendingStart = start(message, true);
+      <MessageBox
+        draft="new"
+        received={received}
+        model={choice?.model}
+        placeholder="Describe a task"
+        focused
+        actionsRef={actions}
+        send={async (message) => {
+          const from = location.href;
+          setSending(true);
+          try {
+            show(await start(message, true), from);
+          } catch (error) {
+            if (screen.current === null || location.href !== from) {
+              const { text, signedOut } = problemOf(error);
+              report({
+                text: `The new agent didn’t start: ${text} What you wrote is back in New agent.`,
+                signedOut,
+              });
+            }
+            throw error;
+          } finally {
+            setSending(false);
+          }
+        }}
+        onTask={async (text, hear) => {
+          const key = crypto.randomUUID();
+          if (starting.current !== undefined) {
+            const id = await starting.current;
+            const forget = hear(key);
             try {
-              const id = await pendingStart;
-              sessionStorage.removeItem("starting-agent");
-              if (screen.current !== null && location.href === from) {
-                show(id);
-              }
-            } finally {
-              pendingStart = undefined;
-              setSending(false);
+              await api.send(id, { text, files: [], steer: true, id: key });
+            } catch (error) {
+              forget();
+              throw error;
             }
-          }}
-          onTask={async (text, hear) => {
-            const key = crypto.randomUUID();
-            if (starting.current !== undefined) {
-              const id = await starting.current;
-              const forget = hear(key);
-              try {
-                await api.send(id, { text, files: [], steer: true, id: key });
-              } catch (error) {
-                forget();
-                throw error;
-              }
-              return;
-            }
-            const from = location.href;
-            const id = await start({ text, files: [], key }, false, (started) =>
-              hear(taskMessageId(started)),
-            );
-            if (screen.current !== null && location.href === from) {
-              show(id);
-            }
-          }}
-        />
-      )}
+            return;
+          }
+          const from = location.href;
+          const id = await start({ text, files: [], key }, false, (started) =>
+            hear(taskMessageId(started)),
+          );
+          show(id, from);
+        }}
+      />
     </section>
   );
 }

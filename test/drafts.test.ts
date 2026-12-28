@@ -87,6 +87,22 @@ describe("a draft on the page", () => {
     expect(inTab("a")).toBe("");
   });
 
+  it("comes back before what was written meanwhile, in the box that is open by then", async () => {
+    drafts.storeDraft("a", ["Yes"]);
+    const settle = drafts.keepWhileSent("a", ["Yes"], "first");
+    drafts.storeDraft("a", []);
+    drafts.storeDraft("a", ["more"]);
+    const taken: Array<unknown> = [];
+    const stop = drafts.takeReturned("a", (message) => taken.push(message));
+    settle();
+    drafts.returnToDraft("a", ["Yes"]);
+    expect(taken).toEqual([["Yes"]]);
+    expect(drafts.storedDraft("a")).toEqual(["Yes", "\n\n", "more"]);
+    stop();
+    drafts.returnToDraft("a", ["Again"]);
+    expect(taken).toHaveLength(1);
+  });
+
   it("is back in the box when the page was reloaded while it was sent", () => {
     kept.set(
       "draft/a",

@@ -271,8 +271,13 @@ export const api = {
       keepalive: outlivesPage,
     });
   },
-  decide: ({ key, agentId, taskId }: Approval, allow: boolean) =>
-    changeForSure(`/approvals/${key}`, { allow, agentId, taskId }),
+  decide: ({ key, agentId, taskId }: Approval, allow: boolean, reason?: string) =>
+    changeForSure(`/approvals/${key}`, {
+      allow,
+      agentId,
+      taskId,
+      ...(reason !== undefined && { reason }),
+    }),
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),

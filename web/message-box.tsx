@@ -8,14 +8,15 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import {
   before,
-  dropDraft,
   holdDraft,
   keepWhileSent,
   newerDraft,
   recoverDraft,
   needsAudioModel,
+  returnToDraft,
   storeDraft,
   storedDraft,
+  takeReturned,
   toSend,
   uploading,
 } from "./draft.ts";
@@ -73,7 +74,6 @@ export function MessageBox({
   send: (message: Sent) => Promise<void>;
   /** Sends after the running turn finishes instead of steering it; offered on press-and-hold, right-click and Alt+Enter. */
   queue?: ((message: Sent) => Promise<void>) | undefined;
-  /** Resolves to messages the stop dropped, to write in the box again. */
   onStop?: (() => Promise<void>) | undefined;
   footer?: ReactNode;
   actionsRef: RefObject<ComposerActions<MessageChip> | null>;
@@ -120,6 +120,18 @@ export function MessageBox({
     };
   }, [draft, received]);
   const newestReceipt = received === undefined ? undefined : Array.from(received).at(-1);
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = true;
+    const stop = takeReturned(draft, (returned) => {
+      isTouched.current = true;
+      setMessage((now) => before(returned, now));
+    });
+    return () => {
+      isOpen.current = false;
+      stop();
+    };
+  }, [draft]);
   useEffect(
     () =>
       answers?.attach((change) => {
@@ -239,12 +251,23 @@ export function MessageBox({
     const said = JSON.stringify({ text, files });
     const key = tried.current?.said === said ? tried.current.key : crypto.randomUUID();
     tried.current = undefined;
+    const written = message;
     if (!sendsAtOnce) {
       const sent = await run(async () => {
+        const settle = keepWhileSent(draft, written, key);
+        storeDraft(draft, []);
         const release = await holdDraft(draft);
         try {
           await deliver({ text, files, key });
-          dropDraft(draft);
+          settle();
+        } catch (error) {
+          settle();
+          if (isOpen.current) {
+            storeDraft(draft, written);
+          } else {
+            returnToDraft(draft, written);
+          }
+          throw error;
         } finally {
           release();
         }
@@ -256,7 +279,6 @@ export function MessageBox({
       }
       return;
     }
-    const written = message;
     const settle = keepWhileSent(draft, written, key);
     answers?.sent(written);
     setMessage([]);
@@ -273,10 +295,8 @@ export function MessageBox({
       }
       tried.current = { said, key };
       settle();
-      // The box may be gone by now: the draft it would have kept gets the message back all the same.
-      storeDraft(draft, before(written, storedDraft(draft)));
+      returnToDraft(draft, written);
       setFailed(problemOf(error));
-      setMessage((now) => before(written, now));
     } finally {
       const release = await held;
       release();
