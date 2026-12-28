@@ -240,9 +240,6 @@ export async function answerCodex(request: Request): Promise<Response> {
   return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
     headers: {
       "content-type": "text/event-stream",
-      "x-codex-primary-used-percent": "88",
-      "x-codex-primary-window-minutes": "300",
-      "x-codex-primary-reset-at": String(Math.floor(Date.now() / 1000) + 3600),
     },
   });
 }

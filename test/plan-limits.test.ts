@@ -1,6 +1,7 @@
 import { createModels } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it, vi } from "vite-plus/test";
+import { usageIn } from "../src/chatgpt-usage.ts";
 import {
   agyLimits,
   limitsIn,
@@ -123,4 +124,24 @@ it("tells an agent what is left of each subscription, or nothing", () => {
     "Left of your owner's subscriptions: antigravity 23% of 168 h until 2026-12-30T12:12Z (as of 2026-12-28T13:24Z)",
   );
   expect(plansLine({})).toBe("");
+});
+
+it("reads what ChatGPT says of its plan when asked", () => {
+  const window = {
+    used_percent: 38,
+    limit_window_seconds: 604_800,
+    reset_after_seconds: 9,
+    reset_at: 1_798_700_000,
+  };
+  expect(
+    usageIn(
+      { plan_type: "pro", rate_limit: { primary_window: window, secondary_window: null } },
+      5,
+    ),
+  ).toEqual({
+    at: 5,
+    windows: [{ hours: 168, used: 0.38, resetsAt: 1_798_700_000_000 }],
+  });
+  expect(usageIn({ plan_type: "free", rate_limit: null }, 5)).toBeUndefined();
+  expect(usageIn("no", 5)).toBeUndefined();
 });

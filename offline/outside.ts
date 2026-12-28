@@ -20,6 +20,18 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       if (pathname === "/backend-api/codex/realtime/calls") {
         return new Response("v=0\r\nanswer", { headers: { "content-type": "application/sdp" } });
       }
+      if (pathname === "/backend-api/wham/usage") {
+        return Response.json({
+          plan_type: "pro",
+          rate_limit: {
+            primary_window: {
+              used_percent: 88,
+              limit_window_seconds: 18_000,
+              reset_at: Math.floor(Date.now() / 1000) + 3600,
+            },
+          },
+        });
+      }
       return answerCodex(request);
     case "api.anthropic.com":
       return answerModel(request);

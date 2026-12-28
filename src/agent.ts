@@ -1015,14 +1015,16 @@ export class Agent extends DurableObject<Env> {
     }
     this.#askedAgyAt = now;
     try {
-      const heard = agyLimits(await this.#antigravity.limits(), Date.now());
-      if (heard !== undefined) {
-        this.#plans[ANTIGRAVITY] = heard;
-        await (await this.#control()).keepPlanLimits(await this.#owner(), { [ANTIGRAVITY]: heard });
+      const printed = await this.#antigravity.limits();
+      const heard = agyLimits(printed, Date.now());
+      if (heard === undefined) {
+        throw new Error(`It printed ${printed.length} characters: ${printed.slice(0, 200)}`);
       }
+      this.#plans[ANTIGRAVITY] = heard;
+      await (await this.#control()).keepPlanLimits(await this.#owner(), { [ANTIGRAVITY]: heard });
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify({ event: "agy_limits_unread", error: formatError(error) }));
+      console.error(JSON.stringify({ event: "agy_limits_unread", error: formatError(error) }));
     }
   }
 
@@ -1720,7 +1722,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out. Your own id is marked. The last line says how much is left of each model subscription.",
+          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out. Your own id is marked. The first line says how much is left of each model subscription.",
         parameters: { type: "object", properties: {} },
         replay: "safe",
         execute: async () => {
@@ -1745,7 +1747,7 @@ export class Agent extends DurableObject<Env> {
             })
             .join("\n");
           const left = plansLine(plans);
-          const text = [agents || "No agents.", left].filter(Boolean).join("\n\n");
+          const text = [left, agents || "No agents."].filter(Boolean).join("\n\n");
           return { output: [{ type: "text", text }] };
         },
       },
