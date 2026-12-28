@@ -39,21 +39,28 @@ function withoutContainers(config: CloudflareConfig): CloudflareConfig {
   };
 }
 
-// agent-default (not a user rule): 2026-12-28 — the "minute" a schedule waits here.
+// agent-default (not a user rule): 2026-12-28 — how long what waits a minute waits here.
 const MINUTE_MS = 2000;
-/** Schedules of a build for the tests wait seconds for minutes, so that a test sees one come due. */
+const MINUTES = [
+  { file: "/src/schedule.ts", minute: /(const MINUTE_MS = )60_000/ },
+  { file: "/src/slack-card-store.ts", minute: /(const RETRY_MS = )60_000/ },
+  { file: "/src/outcome.ts", minute: /(const TELL_AGAIN_MS = \{ first: )60_000/ },
+];
+
+/** A build for the tests waits seconds for a minute, so that a test sees a schedule come due or an alert go out again. */
 export function shortMinutes(): Plugin {
   return {
     name: "short-minutes",
     enforce: "pre",
     apply: (_config, { command, mode }) => command === "build" && mode === "offline",
     transform(code, id) {
-      if (!id.endsWith("/src/schedule.ts")) {
+      const waits = MINUTES.find(({ file }) => id.endsWith(file));
+      if (waits === undefined) {
         return null;
       }
-      const shorter = code.replace(/const MINUTE_MS = 60_?000/, `const MINUTE_MS = ${MINUTE_MS}`);
+      const shorter = code.replace(waits.minute, `$1${MINUTE_MS}`);
       if (shorter === code) {
-        throw new Error("src/schedule.ts no longer says how long a minute is");
+        throw new Error(`${waits.file} no longer says how long a minute is`);
       }
       return shorter;
     },
