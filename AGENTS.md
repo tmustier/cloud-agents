@@ -43,7 +43,7 @@ npm run test:e2e:smoke # page and docs only; still deploys and runs real agents
 npm run fmt         # formats code with oxfmt via Vite+
 ```
 
-Run `npm run check` and `npm test` after every change, and `npm run test:offline` after one to the Worker or page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
+Run `npm run check` and `npm test` after every change, `npm run test:offline` after one to the Worker or page, and `npm run test:ui` after one to the page. Before deploying to production, run `npm run test:e2e`. Only if all changes since the previous release are confined to the page (`web/`, `index.html`) or documentation may `npm run test:e2e:smoke` replace it. Worker, sandbox, credential, shared code and build changes always need the full suite.
 
 ## Releasing
 
