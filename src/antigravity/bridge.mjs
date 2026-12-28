@@ -45,6 +45,9 @@ const TOOL_STATUS = {
   completed: "done",
   failed: "failed",
 };
+// Once the desktop has started a session bus, agy looks for its sign-in in a keyring there, which the sandbox has none
+// of, and no longer in its file. Over SSH it always uses the file.
+const SSH_CONNECTION = "127.0.0.1 0 127.0.0.1 22";
 const USAGE_FIELDS = [
   "inputTokens",
   "outputTokens",
@@ -175,7 +178,7 @@ class Agy {
       ],
       {
         cwd: CWD,
-        env: process.env,
+        env: { ...process.env, SSH_CONNECTION },
         stdio: ["pipe", "pipe", stderr],
       },
     );

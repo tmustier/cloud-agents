@@ -8,7 +8,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const DIR = process.env["STAND_IN_DIR"] ?? process.cwd();
-const IS_SIGNED_IN = process.env["STAND_IN_AUTH"] !== "none";
+// As the real one, it doesn't see its sign-in's file while there is a session bus, except over SSH.
+const SEES_FILE =
+  process.env["SSH_CONNECTION"] !== undefined ||
+  !existsSync(join(process.env["XDG_RUNTIME_DIR"] ?? "/nowhere", "bus"));
+const IS_SIGNED_IN = process.env["STAND_IN_AUTH"] !== "none" && SEES_FILE;
 const ANSWERS_STEER_AT_ONCE = process.env["STAND_IN_STEER"] === "early";
 const CAN_RESUME = process.env["STAND_IN_NO_RESUME"] !== "1";
 const SESSIONS_FILE = join(DIR, "sessions.json");

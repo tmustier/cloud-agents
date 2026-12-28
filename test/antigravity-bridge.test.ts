@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
@@ -331,6 +331,14 @@ describe("the Antigravity bridge", () => {
       { type: "end", stop: "end" },
     ]);
     expect(received(dir, "session/load")).toHaveLength(1);
+  });
+
+  it("keeps agy to its sign-in's file once the desktop has a session bus", async () => {
+    const dir = folder();
+    writeFileSync(join(dir, "bus"), "");
+    const { turn, untilEnd } = await bridge(dir, { XDG_RUNTIME_DIR: dir });
+    await turn("one", "hi");
+    expect((await untilEnd()).at(-1)).toMatchObject({ type: "end", stop: "end" });
   });
 
   it("ends the turn with agy's error: nobody signed in, a refusal, agy gone", async () => {

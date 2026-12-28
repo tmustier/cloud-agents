@@ -200,6 +200,8 @@ Tests: `test/antigravity-provider.test.ts` runs a real Pi harness on the real br
 `agy` 1.6.4, signed in, driven through the bridge on 26 December 2026:
 
 - The sign-in is one small file, `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`, and works in another sandbox.
+- Once the desktop runs, and with it a D-Bus session bus, `agy` ignores that file for a keyring and says nobody is signed
+  in, at its next start or token refresh (28 December 2026). `SSH_CONNECTION` in its environment keeps it to the file.
 - Model traffic takes `HTTPS_PROXY` as the sign-in does. It needs `daily-cloudcode-pa`, `aicode`, `oauth2`, `www` and
   `play` at `googleapis.com`, and `lh3.googleusercontent.com`.
 - The system-prompt append takes effect, our tools can be called directly, and images in a prompt are seen.
