@@ -95,6 +95,7 @@ import { TopicList, Topics } from "./topics.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { isPutOffIn } from "../clients/pi-roam/later.ts";
+import { useBringBack } from "./away.ts";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
@@ -542,6 +543,7 @@ export function Chat({
     [agent, agents, busy],
   );
   const putAway = useAskArchive(refresh);
+  const bringBack = useBringBack(agents);
   const leaveTo = (next: string) => {
     if (narrow) {
       toList();
@@ -559,7 +561,7 @@ export function Chat({
   const isHideable = agent !== undefined && !archived && ancestorsOf(agents, id).length === 0;
   const isHidden = agent !== undefined && isPutOffIn(agents, agent);
   const laterItem = isHidden
-    ? { name: "later", label: "Show in the list again", run: () => api.later(id, null) }
+    ? { name: "later", label: "Show in the list again", run: () => bringBack.show(id) }
     : {
         name: "later",
         label: "Hide until later…",
@@ -642,7 +644,7 @@ export function Chat({
         ]
       : []),
     ...(isHideable ? [laterItem] : []),
-    ...(archived ? [{ name: "restore", label: "Restore", run: () => api.restore(id) }] : []),
+    ...(archived ? [{ name: "restore", label: "Restore", run: () => bringBack.restore(id) }] : []),
     ...(archived ? [] : [{ name: "archive", label: "Archive", run: archive }]),
   ];
   const items = isMine ? ownItems : [usageItem];
@@ -905,7 +907,7 @@ export function Chat({
                 aria-label={archiveLabel}
                 title={archiveLabel}
                 disabled={action.pending}
-                onClick={() => (archived ? act(() => api.restore(id)) : void archive())}
+                onClick={() => (archived ? act(() => bringBack.restore(id)) : void archive())}
               >
                 {archived ? <UnarchiveIcon /> : <ArchiveIcon />}
               </button>

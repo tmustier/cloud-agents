@@ -4305,7 +4305,25 @@ a.sub:active {
 
   flex: 1;
   min-inline-size: 0;
+  /* agent-default (not a user rule): 2026-12-29 — the most of the page that writing takes, with the keyboard up too. */
+  max-block-size: min(12lh + 16px, var(--page-height, 100dvh) * 0.4);
   margin-inline: 0;
+}
+
+.field[data-roomy] {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.field[data-roomy] > [role="presentation"] {
+  --composer-indent: 10px;
+
+  flex-basis: 100%;
+  order: -1;
+}
+
+.field[data-roomy] > button:first-of-type {
+  margin-inline-end: auto;
 }
 
 .field > button {
@@ -4705,6 +4723,17 @@ dialog.later {
   margin-block-start: auto;
 }
 
+.start:has(> .notice) ~ .box .field > [role="presentation"] {
+  /* agent-default (not a user rule): 2026-12-29 — leaves room for the notice above a phone's keyboard too. */
+  max-block-size: min(12lh + 16px, var(--page-height, 100dvh) * 0.25);
+}
+
+.setup-room {
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+}
+
 .setup {
   display: flex;
   flex-direction: column;
@@ -4810,29 +4839,86 @@ button.setup-line:is(:active, [data-popup-open]) {
   margin-block-start: -2px;
 }
 
+.setup-line > .mode {
+  display: none;
+}
+
 @media (width >= 860px) {
   .start {
     padding-inline: 16px;
   }
 
-  .start > .setup {
+  .setup-room > .setup {
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
 
-  .start > .setup > .setup-line ~ .setup-line::before {
+  .setup-room > .setup > .setup-line ~ .setup-line::before {
     inset: 14px auto 14px 0;
     border: 0;
     border-inline-start: var(--line);
   }
 
-  .start > .setup > .levels {
+  .setup-room > .setup > .levels {
     margin: 0 8px 8px;
   }
 
   /* The levels alone, without speeds beside them. */
-  .start > .setup > .levels:not(.levels ~ .levels, :has(~ .levels)) {
+  .setup-room > .setup > .levels:not(.levels ~ .levels, :has(~ .levels)) {
     grid-column: 1 / -1;
+  }
+}
+
+/* agent-default (not a user rule): 2026-12-29 — as writing takes the room above a phone's keyboard, the card gives up its speeds, then becomes one line. */
+@media (width < 860px) {
+  /* As high as the card is whole, with a row for the levels and with one more for the speeds. */
+  .setup-room {
+    flex: 0 1 152px;
+    min-block-size: 52px;
+    container: setup / size;
+  }
+
+  .setup-room:has(.levels ~ .levels) {
+    flex-basis: 198px;
+  }
+
+  @container setup (height < 198px) {
+    .setup-room > .setup > .levels ~ .levels {
+      display: none;
+    }
+  }
+
+  @container setup (height < 152px) {
+    .setup-room > .setup {
+      flex-direction: row;
+    }
+
+    .setup-room > .setup > .levels,
+    .setup-room > .setup > .setup-line > :is(.from:not(.mode), svg:last-child) {
+      display: none;
+    }
+
+    .setup-room > .setup > .setup-line {
+      flex: 1 1 auto;
+      gap: 8px;
+    }
+
+    .setup-room > .setup > .setup-line ~ .setup-line {
+      flex-shrink: 0;
+      max-inline-size: 65%;
+    }
+
+    .setup-room > .setup > .setup-line > .mode {
+      display: block;
+      flex: none;
+      margin-inline: 0;
+    }
+
+    .setup-room > .setup > .setup-line ~ .setup-line::before {
+      inset: 14px auto 14px 0;
+      border: 0;
+      border-inline-start: var(--line);
+    }
   }
 }
 
