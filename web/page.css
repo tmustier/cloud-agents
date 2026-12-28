@@ -83,6 +83,11 @@ body {
   }
 }
 
+/* Elanor/Base UI portals mount in <body> with z-index: auto, so #root must isolate internal z-indices. */
+#root {
+  isolation: isolate;
+}
+
 main {
   display: grid;
   block-size: var(--page-height, 100dvh);

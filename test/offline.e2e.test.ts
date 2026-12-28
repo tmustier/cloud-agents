@@ -1042,8 +1042,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
   });
 
-  const openPage = async (path = "/") => {
-    const page = await openInChrome(`${worker.url}${path}`, { width: 1280, height: 800 });
+  const openPage = async (path = "/", size = { width: 1280, height: 800 }) => {
+    const page = await openInChrome(`${worker.url}${path}`, size);
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
     const press = (selector: string) => {
@@ -1908,5 +1908,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `${path}/settings`, { model: sol, speed: "ultrafast" });
     await worker.api("POST", `${path}/messages`, { text: "Fourth" });
     await says(id, "assistant", "Tier: ultrafast; efforts: high");
+  });
+
+  it("opens the chat menu sheet on mobile and usage modal on desktop above the chat pane", async () => {
+    const id = await start("Hello");
+    await says(id, "assistant", "You said: Hello");
+    const mobile = await openPage(`/a/${id}`, { width: 375, height: 812 });
+    await mobile.during(async () => {
+      await mobile.press('button[aria-label="More"]');
+      await mobile.until(`(() => {
+        const sheet = document.querySelector(".sheet");
+        if (sheet === null) return false;
+        const rect = sheet.getBoundingClientRect();
+        return rect.height > 0 && sheet.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      })()`);
+    });
+    const desktop = await openPage(`/a/${id}`);
+    await desktop.during(async () => {
+      await desktop.press('button[aria-label="More"]');
+      await desktop.until(`(() => {
+        const button = [...document.querySelectorAll("#more button")].find((one) => one.textContent === "Tokens and cost");
+        button?.click();
+        return button !== undefined;
+      })()`);
+      await desktop.until(`(() => {
+        const modal = document.querySelector(".usage");
+        if (modal === null) return false;
+        const rect = modal.getBoundingClientRect();
+        return rect.height > 0 && modal.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      })()`);
+    });
   });
 });
