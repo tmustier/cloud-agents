@@ -69,7 +69,7 @@ async function sharingAnswer(
 /** An agent with nothing to say to a message wakes nobody with that. Whoever started it still hears that it is done. */
 const isNothing = (payload: ChildResultPayload, ids: ReadonlyArray<string>): boolean =>
   payload.status === "done" &&
-  payload.text === NO_REPLY &&
+  payload.text?.trim() === NO_REPLY &&
   ids.every((id) => id.startsWith("msg:"));
 
 /** Returns whether delivery needs another attempt. */
