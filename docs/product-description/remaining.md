@@ -1,30 +1,44 @@
-# The 149 left on 28 December
+# The 149 reports reconsidered after the review
 
-These are recommendations, not changes to the [review verdicts](bug-triage.md). Some reports contain several requests: the grouping follows the part still worth acting on. The [original steps](raw/) and [evidence by ID](verdicts/) give the detail. `S4` is Slack; `S-4` is Settings. Two subsequent releases have already changed how Scheduled and Settings work.
+At [the first follow-up](https://github.com/tmustier/cloud-agents/commit/147320d), 149 of the 425 original reports had not been fixed, superseded or identified as duplicates. They are not 149 separate bugs. The [original steps](raw/) and [verdict by ID](verdicts/) explain each one. `S4` is Slack; `S-4` is Settings.
 
-## Fix next · 22
+**Now:** 10 fixed, 14 still to do and 125 kept on purpose for now. The six initial questions about policy are settled: one successful alert route (G-3 and S12), no separate unread mark or notification route for other writers yet (SH-1 and SH-2), and less disclosure to members (S-22 and ST22). None now needs a decision.
 
-| IDs | What I would change, and how to tell it worked |
+## Fixed after the first follow-up · 10
+
+| IDs | What to check |
 | --- | --- |
-| AP-15, G-8 | Retry a failed first approval alert while the same call is pending. A decision, Stop or expiry ends retries. This is recovery, not extra reminders after a successful delivery. |
-| G-24, INS-11 | Follow the particular question and recipient. A child answering a direct request from the owner can need the owner; a routine report to its parent cannot. An alert about A must not silence a later question about B. |
-| INS-22 | Keep a progress sentence out of the final-answer slot when the last step failed or produced no text. Test the list, notifications and CLI together. |
+| AP-15, G-8 | Fail both available delivery routes, then restart the Worker. Only an approval still pending can retry. No reminders after acceptance. |
+| G-24, INS-11 | Ask a child directly. Its new question can reach the owner even after an unrelated alert. A matching question need not arrive twice. |
+| INS-22 | An empty or failed last step cannot turn the previous progress sentence into the answer. |
+| S10 | Decide elsewhere. The private approval notification and the card returned by `!approvals` both lose their buttons. |
+| S18 | A reply to a job alert explains how to start a separate task. A cost-alert reply is for the agent investigating the cost, not a new agent. |
+| CO-11 | Type in the same draft on two devices a day apart by their clocks. Both versions remain available; sending one does not consume the other. |
+| L28, W-12 | A failed refresh stays visible on a long list. A fresh merge or close invalidates earlier repository status; a late old read cannot put it back. |
+
+The separate additional finding **H-29** is fixed too: a late manual compaction failure leaves a receipt that survives restart. It is outside the 149.
+
+## Still to do · 14
+
+| IDs | What to change, and how to tell it worked |
+| --- | --- |
 | AP-14, AP-18 | In the existing approval record distinguish who requested work from who decided, with time and a link to the call. Preserve mixed or unknown authors rather than blaming the most recent writer. |
-| S10 | Keep the private Slack message reference per posted card. Close the copies on decision, withdrawal and expiry. A stale press is already harmless but the card can still look live. |
-| S18 | A reply to a cost or job alert can accidentally start a paid, unrelated agent. Identify those alert threads and explain how to start a task explicitly. |
-| CO-11 | Test simultaneous edits on devices with skewed clocks. Detect competing revisions and keep a recoverable copy rather than silently losing the newer draft. |
-| L28, W-12 | A failed refresh must still be apparent after scrolling. Invalidate stale repository status when newer webhook news contradicts it. Test disconnection and out-of-order arrivals. |
 | PD-16, PD-25 | Measure actual hit areas and test the critical secondary text on touch. Expand missed targets without spreading out the list; make necessary hover-only information reachable. |
 | TR-22 | Offer “Show all” only for the call with omitted content. Test a turn with two calls, only one clipped. |
 | ST13, ST21 | Name the agents affected by project removal, distinguish active families from total agents and explain that existing grants survive. Avoid promising Undo. |
 | S-20, S-23 | Give an actionable, safe connection failure reason when known. Stop offering Disable on the protected deployment owner, rather than waiting for the server to refuse it. |
 | INS-13 | Use the actual execution location in the remaining runner descriptions and receipts. A runner is not the cloud sandbox. |
 | PI-16, PI-29 | Give concurrent Pi approval cards independent busy states and show deadlines. Give watch and schedule removal the same chance to undo as the page. |
+| S-22, ST22 | Keep names available for collaboration. Only administrators need directory details, and a shared chat does not by itself grant access to project metadata. |
 
-## Leave as they are for now · 121
+## Kept on purpose for now · 125
+
+These are continuing limits or product choices, not repairs. A report can remain reproducible even though it is not on the immediate work list.
 
 | IDs | Why |
 | --- | --- |
+| G-3, S12 | A full push accepted by a signed-in device normally suppresses Slack. Keep one successful route rather than interrupt twice. Acceptance is not a read receipt. |
+| SH-1, SH-2 | Keep approvals and notifications with the owner. Private read positions are not interchangeable. Revisit individual unread marks if shared writing becomes common. |
 | AP-7, AP-8 | Pending requests need to remain findable; stacking more cards over the open phone chat would obscure the thing being read. Revisit with real many-card examples. |
 | AP-19, CLI-13, W-27 | The button, shell command and tool name serve different audiences. Renaming working commands breaks scripts and does not resolve a delivery problem. |
 | AR-4, AR-8, AR-9, AR-14 | Keep intentional archive as read, split live and archived trees, and retain history. Restoring an ancestor can revive unrelated work. The sensible destination depends on the open panes. |
@@ -51,13 +65,3 @@ These are recommendations, not changes to the [review verdicts](bug-triage.md). 
 | TR-7, TR-8, TR-14, TR-18, TR-19, TR-23, TR-24, TR-27 | Keep the answer anchor, visible evidence, literal human text and bounded history pages. New folding rules could hide work, move interactive content or load a very large turn. Rich Markdown is separate from sandboxed HTML. |
 | W-4, W-15 | Scheduled now shows the latest receipt per job. A complete event ledger is separate. Ending future runs should not retract news already delivered. |
 | W-16, W-17, W-23, W-24, W-25, W-26 | The remote computer needs space and keyboard focus. A visit may wake it. Pointer ownership, full touch emulation, always-visible costs and a portal browser are larger remote-desktop features. |
-
-## Only Thomas can settle the trade-off · 6
-
-| IDs | Choice | Recommendation |
-| --- | --- | --- |
-| G-3, S12 | If push accepts an important alert but nobody opens it, should Slack also interrupt? | Keep one successful route unless missed requests justify an additional private Slack alert. Push acceptance is not a read receipt. |
-| SH-1, SH-2 | Who should be told when a shared writer, rather than the owner, asks for work? | Give each writer a personal unread mark for their answer. Keep approvals with the owner. Do not copy the owner’s private read state to members. |
-| S-22, ST22 | Should workspace membership expose emails and disabled accounts, and should sharing an agent expose the owner’s project name? | Minimise disclosure: member names for collaboration, directory details for admins, project metadata only with project access. These are distinct permissions, not just hidden labels. |
-
-The separate new finding **H-29** is not part of the 149. I would also fix it: if manual compaction fails after its start was acknowledged, leave a durable failure result.

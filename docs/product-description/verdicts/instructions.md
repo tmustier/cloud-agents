@@ -11,16 +11,16 @@
 | INS-7 | gone | `sharingAnswer` groups operations to the same recipient. `isNothing` suppresses a bare NO_REPLY to asynchronous messages but still returns a child start’s result. Repeated substantive replies can still wake the sender. |
 | INS-8 | gone | Only user messages or non-agent wakes of a root are ordinarily owed. A root can report useful news; a silent turn preserves its prior outcome. `Agent.#submit`, `#judgeRun`. |
 | INS-9 | fixed | An unjudged answer owed to the owner and any open explicit ask keep the chat in view. The tool states the uncertainty exception. Offline tests compare a normal no-judge answer and `/quiet`; a user may still archive manually. |
-| INS-10 | left | A failed direct alert tells the agent it did not reach the owner. The failure remains in the folded step, not a separate permanent notification in chat. |
-| INS-11 | left | A successful alert still counts as telling the owner for that run (`#noteTold`, `#toldElsewhere`). The preamble now says so. Notifying again about an unrelated final question requires telling distinct alerts apart. |
+| INS-10 | kept | A failed direct alert tells the agent it did not reach the owner. The failure remains in the folded step, not a separate permanent notification in chat. |
+| INS-11 | fixed | Direct alerts record the question IDs whose text they repeated, or the exact answer. A different question or later failure still qualifies. `alertReceipt` and `alreadyAlerted` in `src/outcome.ts`; the offline Slack service received both a direct alert and a different final question, but only one copy of a repeated question. |
 | INS-12 | duplicate | TR-20. Single-file notes appear under the attachment with the work folded. The matched before/after caption stays separate. |
 | INS-13 | left | The file tools now describe local paths, and the machine paragraph distinguishes runners. Some generic wording about the sandbox remains in scheduling and older file envelopes; not all runner tools have identical environments. |
 | INS-14 | fixed | The judge prompt now includes the character bounds used by `parseVerdict` alongside the word targets. Input remains validated even if the model ignores them. |
 | INS-15 | fixed | Watchdog instructions describe checking progress rather than asking for an unused narrative. A stopped call identifies the watchdog and owner, not “wut” (`src/watchdog.ts`, offline interruption test). |
-| INS-16 | left | Replacement notices still arrive with a coding tool, not all tools. The agent may report lost edits, but there is no independent record of which unbacked writes existed. |
+| INS-16 | kept | Replacement notices still arrive with a coding tool, not all tools. The agent may report lost edits, but there is no independent record of which unbacked writes existed. |
 | INS-17 | fixed | `buildPreamble` explains source, author, requester and reply routing. A message from the owner need not carry a transport label. Pi has its own sender envelope. |
 | INS-18 | fixed | `unsureVerdict` now drops the routing line and keeps underscores in identifiers. Red→green `test/outcome.test.ts`. Reading clears the provisional need. |
 | INS-19 | fixed | The stop event carries its actor (member, owner, agent id or Slack). A stop of an idle agent that ended no run is not fabricated as an interrupted turn. `Agent.#abortAndRecord`, timeline and shared client model. |
 | INS-20 | gone | No Ship command injects repository instructions. |
 | INS-21 | gone | `withDoing` supplies a short description to bash and `stepOf` prefers it when present. A raw command can still be the fallback. |
-| INS-22 | left | `#lastSaid` takes the newest nonempty answer, independently of the entry that settled the turn. Without a final text this may be progress; the failure record remains distinct. |
+| INS-22 | fixed | `lastSaid` checks the latest assistant message, not the latest nonempty text. `test/last-said.test.ts` checks the judge, alert text, shared list/CLI line and chat fold. A failed phone preview kept the provider error visible and the progress text inside “Ran a command”. |

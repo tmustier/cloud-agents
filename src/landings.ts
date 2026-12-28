@@ -1,5 +1,6 @@
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
+import type { PullClosure } from "./github-watch";
 import { planLook } from "./landing";
 import type { BranchHead, LandingBook } from "./landing";
 import { formatError } from "./parse";
@@ -21,6 +22,12 @@ export class Landings extends LifecycleCapability {
     await this.book.look(Date.now());
     const next = this.book.nextLookAt();
     return next === undefined ? undefined : { rescheduleAt: Math.max(next, Date.now()) };
+  }
+
+  async closed(repo: string, number: number, closure: PullClosure): Promise<void> {
+    if (this.book.closed(repo, number, closure)) {
+      await this.#plan();
+    }
   }
 
   /** Takes what an agent's sandbox says, and asks GitHub about what is new in it. */

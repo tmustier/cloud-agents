@@ -22,8 +22,6 @@ const SONNET = "anthropic/claude-sonnet-5-5";
 const QUICK = { model: "anthropic/claude-haiku-5-5", thinking: "off" };
 // agent-default (not a user rule): 2026-12-26
 const POLL_MS = 1000;
-const COMMAND_SECONDS = 420;
-const lasting = (seconds: number) => `for i in $(seq 1 ${seconds}); do echo $i; sleep 1; done`;
 const onDesktop = (tool: string, args: string) =>
   `cua-driver call ${tool} '{"session":"e2e","target":{"kind":"desktop","display_id":"primary"},${args}}' >/dev/null`;
 
@@ -177,8 +175,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
   const smoke = { tags: "smoke" };
 
   /**
-   * Cloudflare answers "internal error; reference = …" now and then, mostly just after a deploy. What is safe to ask again
-   * is then asked again: reads, and starts, as `requestId` makes a repeated one give the same agent.
+   * Cloudflare can reset an object mid-request as a deploy rolls out. Reads and starts are safe to ask again:
+   * `requestId` makes a repeated start give the same agent.
    */
   async function api(
     method: string,
@@ -193,7 +191,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
       if (
         answer.status < 500 ||
         !(isStart || method === "GET") ||
-        !String(error).startsWith("internal error; reference =")
+        !(
+          String(error).startsWith("internal error; reference =") ||
+          error === "Durable Object reset because its code was updated."
+        )
       ) {
         break;
       }
@@ -310,6 +311,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
         VITEST: "",
         CLOUD_AGENTS_WORKER: workerName,
         FAST_STARTS: "on",
+        E2E_INTERRUPT: "1",
         CLOUDFLARE_API_TOKEN: cfToken,
         CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
         ...settings,
@@ -348,29 +350,75 @@ describe.concurrent("ephemeral deployment e2e", () => {
     }
   }
 
-  let interrupted: { command: string; script: string } | undefined;
+  let interrupted: Awaited<ReturnType<typeof interruptWork>> | undefined;
+  // agent-default (not a user rule): 2026-12-26
+  const resumeWait = { timeout: 720_000, interval: POLL_MS };
 
-  // A busy object may keep the old version for up to an hour after a deploy (`code_update_strategy`), or restart sooner.
+  async function runningToken(id: string) {
+    const shell = terminal(id, expect);
+    try {
+      // agent-default (not a user rule): 2026-12-28 — the same wait as a terminal in the other end-to-end cases.
+      await vi.waitFor(() => expect(shell.output()).toContain('{"type":"live"}'), {
+        timeout: 120_000,
+        interval: 200,
+      });
+      shell.type(
+        "until [ -s /tmp/started ]; do sleep 0.2; done; echo started:$(cat /tmp/started); exit\r",
+      );
+      return await vi.waitUntil(() => shell.output().match(/started:([a-f0-9-]{36})/)?.[1], {
+        timeout: 120_000,
+        interval: POLL_MS,
+      });
+    } finally {
+      shell.close();
+    }
+  }
+
   async function interruptWork() {
+    const mark = 'token=$(cat /proc/sys/kernel/random/uuid); echo "$token" > /tmp/started';
+    const follow = [
+      "follower() { pgrep -nf '^tail .* /run/commands/.*/out$'; }",
+      "until first=$(follower); do sleep 0.2; done",
+      mark,
+      "echo started:$token follower:$first",
+      'until next=$(follower) && [ "$next" != "$first" ]; do sleep 1; done',
+      "echo lasted:$token follower:$next",
+    ].join("; ");
     const [command, script] = await Promise.all([
       startNamed(
         "deploy-command",
-        `Run exactly this as one bash call with a timeout of 900 seconds, and reply with its last two lines: ${lasting(COMMAND_SECONDS)}; echo "followed for $(ps -o etimes= -C tail | sort -n | head -1) seconds"; echo lasted`,
+        `Run exactly this as one bash call with a timeout of 900 seconds, and reply with its output: ${follow}`,
       ),
       startNamed(
         "deploy-script",
-        `Use the schedule tool once with in_minutes 1, script_minutes 15 and this script: ${lasting(COMMAND_SECONDS - 60)} > /dev/null; echo script-lasted. Then end your turn. When it wakes you, reply with exactly what it printed.`,
+        `Use the schedule tool once with in_minutes 15, script_minutes 15 and this script: \`${mark}; until [ -e /tmp/resumed ]; do sleep 1; done; echo script-lasted:$token\`. Then end your turn. When it wakes you, reply with exactly what it printed.`,
       ),
     ]);
-    await vi.waitUntil(
-      async () => (await isRunning(command, "bash")) && (await isRunning(script, "schedule")),
+    const path = `/agents/${script}/schedules`;
+    const run = await vi.waitUntil(
+      async () => {
+        const { json } = await api("GET", path);
+        const schedule = Array.isArray(json) ? json.find(isJsonObject) : undefined;
+        return typeof schedule?.["id"] === "string" ? schedule["id"] : undefined;
+      },
       { timeout: 120_000, interval: POLL_MS },
     );
+    expect((await api("POST", path, { run })).status).toBe(200);
+    const [commandToken, scriptToken] = await Promise.all([
+      runningToken(command),
+      runningToken(script),
+    ]);
     deploy(resolveCloudflareToken(), {
       E2E_TIME_ZONE:
         process.env["CLOUD_AGENTS_TIME_ZONE"] === "Europe/Paris" ? "UTC" : "Europe/Paris",
     });
-    return { command, script };
+    // `cf deploy` returns before the new code reaches every Durable Object. An immediate rollout can reset agents
+    // started in that gap, including those of unrelated tests.
+    const output = await vi.waitUntil(async () => {
+      const result = await resultsOf(command);
+      return result.includes(`lasted:${commandToken}`) ? result : undefined;
+    }, resumeWait);
+    return { command, commandToken, output, script, scriptToken };
   }
 
   // oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring its fixtures argument to access the suite.
@@ -453,28 +501,75 @@ describe.concurrent("ephemeral deployment e2e", () => {
     }
   });
 
-  it("finishes the work a deploy interrupts", { tags: "redeploy" }, async () => {
+  it("finishes the work a deploy interrupts", { tags: "redeploy" }, async ({ expect }) => {
     if (interrupted === undefined) {
       throw new Error("The work did not start before the redeploy");
     }
-    const { command, script } = interrupted;
-    const results = await vi.waitUntil(
-      async () => {
-        const entries = (await Promise.all([transcript(command), transcript(script)])).flat();
-        const texts = entries.flatMap((entry) =>
-          entry["role"] === "user" || entry["role"] === "tool call" ? [] : [String(entry["text"])],
-        );
-        return texts.some((text) => /^lasted$/m.test(text)) &&
-          texts.some((text) => text.includes("which printed:\n\nscript-lasted"))
-          ? { entries, texts }
-          : undefined;
-      },
-      // agent-default (not a user rule): 2026-12-26
-      { timeout: 720_000, interval: 5000 },
+    const { command, commandToken, output, script, scriptToken } = interrupted;
+    const followers = [...output.matchAll(/follower:(\d+)/g)].map((match) => match[1]);
+    expect(output).toContain(`started:${commandToken}`);
+    expect(followers).toHaveLength(2);
+    expect(followers[0]).not.toBe(followers[1]);
+    const shell = terminal(script, expect);
+    try {
+      await shell.see('{"type":"live"}');
+      shell.type("touch /tmp/resumed && echo script-''released; exit\r");
+      await shell.see("script-released");
+    } finally {
+      shell.close();
+    }
+    await vi.waitUntil(
+      async () =>
+        (await transcript(script)).some(
+          (entry) =>
+            entry["role"] !== "tool call" &&
+            entry["role"] !== "user" &&
+            String(entry["text"]).includes(`which printed:\n\nscript-lasted:${scriptToken}`),
+        ),
+      resumeWait,
     );
-    expect(results.entries.filter((entry) => entry["role"] === "tool error")).toEqual([]);
-    // Whether the agent kept its old version or restarted and followed the command again, it saw it to the end.
-    expect(results.texts.join("\n")).toMatch(/^followed for +\d+ seconds$/m);
+    const entries = (await Promise.all([transcript(command), transcript(script)])).flat();
+    expect(entries.filter((entry) => entry["role"] === "tool error")).toEqual([]);
+  });
+
+  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async ({
+    expect,
+  }) => {
+    const started = await api("POST", "/agents", {
+      name: "terminal-e2e",
+      ...QUICK,
+      task: "Reply with ok. Use no tools.",
+    });
+    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
+      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
+    }
+    const agentId = started.json["id"];
+    expect((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
+
+    const first = terminal(agentId, expect);
+    await first.see('{"type":"live"}');
+    first.type("stty size; tty; X=kept$((40+2)); echo typed > /workspace/typed.txt; pwd\r");
+    await first.see("30 100");
+    await first.see("/dev/pts/");
+    await first.see("/workspace");
+    first.close();
+    // Longer than an idle Durable Object stays in memory by itself.
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 150_000);
+    });
+    const second = terminal(agentId, expect);
+    await second.see("30 100");
+    await second.see('{"type":"live"}');
+    second.type("echo again-$X; exit 3\r");
+    await second.see("again-kept42");
+    await second.see('{"type":"exit","code":3}');
+    await second.ended();
+
+    expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
+    expect((await api("GET", `/agents/${agentId}/changes`)).json).toMatchObject({
+      state: "saved",
+      repos: [{ path: "", files: [{ path: "typed.txt", status: "added" }] }],
+    });
   });
 
   it("serves the built page and its script behind the page login", smoke, async () => {
@@ -1224,6 +1319,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       closed = event.code;
     });
     return {
+      output: () => seen,
       type: (text: string) => socket.send(new TextEncoder().encode(text)),
       see: (text: string) =>
         check.poll(() => seen, { timeout: 120_000, interval: 200 }).toContain(text),
@@ -1367,46 +1463,6 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     } finally {
       expect((await api("DELETE", `/profiles/${profile}`)).status).toBe(200);
     }
-  });
-
-  it("opens a terminal, keeps its shell for the next connection, and saves what it changed", async ({
-    expect,
-  }) => {
-    const started = await api("POST", "/agents", {
-      name: "terminal-e2e",
-      ...QUICK,
-      task: "Reply with ok. Use no tools.",
-    });
-    if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
-      throw new Error(`Unexpected start response: ${JSON.stringify(started.json)}`);
-    }
-    const agentId = started.json["id"];
-    expect((await api("GET", `/agents/${agentId}/terminal?cols=80&rows=24`)).status).toBe(426);
-
-    const first = terminal(agentId, expect);
-    await first.see('{"type":"live"}');
-    first.type("stty size; tty; X=kept$((40+2)); echo typed > /workspace/typed.txt; pwd\r");
-    await first.see("30 100");
-    await first.see("/dev/pts/");
-    await first.see("/workspace");
-    first.close();
-    // Longer than an idle Durable Object stays in memory by itself.
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 150_000);
-    });
-    const second = terminal(agentId, expect);
-    await second.see("30 100");
-    await second.see('{"type":"live"}');
-    second.type("echo again-$X; exit 3\r");
-    await second.see("again-kept42");
-    await second.see('{"type":"exit","code":3}');
-    await second.ended();
-
-    expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
-    expect((await api("GET", `/agents/${agentId}/changes`)).json).toMatchObject({
-      state: "saved",
-      repos: [{ path: "", files: [{ path: "typed.txt", status: "added" }] }],
-    });
   });
 
   it("verifies signed Slack Events API and interaction webhooks idempotently", async () => {
@@ -1863,6 +1919,16 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const runnerDir = mkdtempSync(join(tmpdir(), "cloud-agents-runner-e2e-"));
     const marker = `runner-ok-${Date.now().toString(36)}`;
     writeFileSync(join(runnerDir, "seed.txt"), `${marker}\n`, "utf8");
+    writeFileSync(
+      join(runnerDir, "square.png"),
+      "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAAiklEQVR42u3QMQ0AAAjAsPk3DQ44uZpUQavhpECQIEGCBAkSJAhBggQJEiRIkCAECRIkSJAgQYJQIEiQIEGCBAkShCBBggQJEiRIEIIECRIkSJAgQQgSJEiQIEGCBAlCkCBBggQJEiQIQYIECRIkSJAgBAkSJEiQIEGCBCFIkCBBggQJEoQgQYLeLK/h3g6RPleGAAAAAElFTkSuQmCC",
+      "base64",
+    );
+    writeFileSync(
+      join(runnerDir, "node"),
+      `#!/bin/sh\n"$RUNNER_NODE" "$@" && printf '%s\\n' "$5" >> reader-ran\n`,
+      { mode: 0o755 },
+    );
 
     const reg = await api("POST", "/runners", {
       id: "e2e-mac",
@@ -1889,7 +1955,12 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       ],
       {
         cwd: ROOT,
-        env: { ...process.env, CLOUD_AGENTS_URL: workerUrl },
+        env: {
+          ...process.env,
+          CLOUD_AGENTS_URL: workerUrl,
+          PATH: `${runnerDir}:${process.env["PATH"]}`,
+          RUNNER_NODE: process.execPath,
+        },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
@@ -1924,7 +1995,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         ...QUICK,
         target: "runner:e2e-mac",
         cwd: runnerDir,
-        task: `Read seed.txt in your working directory, write "ack:${marker}" to output.txt, and reply with the exact contents of seed.txt.`,
+        task: 'Use the read tool in parallel on seed.txt and square.png in your working directory. Write "ack:" followed by the text from seed.txt to output.txt. Reply with the exact text from seed.txt and the colour of the square.',
       });
       expect(start.status).toBe(201);
       if (
@@ -1960,6 +2031,11 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         settled?.text?.includes(marker),
         `Expected marker ${marker} in reply: ${settled?.text ?? "(empty)"}\nDaemon logs:\n${daemonLogs.join("")}`,
       ).toBe(true);
+      expect(settled?.text).toMatch(/blue/i);
+      const batches = readFileSync(join(runnerDir, "reader-ran"), "utf8");
+      expect(batches).toContain("seed.txt");
+      expect(batches).toContain("square.png");
+      expect(await resultsOf(agentId)).toContain("[image]");
       expect(readFileSync(join(runnerDir, "output.txt"), "utf8").includes(`ack:${marker}`)).toBe(
         true,
       );

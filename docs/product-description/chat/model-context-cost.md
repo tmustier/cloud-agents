@@ -49,7 +49,7 @@ The bar ring is for the owner and can be absent if there are no live plan window
 
 The controls return to the live setting after the last save; failure shows a notice. No extra message announces a change and ordinary answers don’t carry a visible model byline. A successful model switch also feeds recent choices on this device.
 
-“Compact the conversation” can show “Compacting the conversation…” even at rest. A short conversation can be refused. An accepted request is not a completion receipt. A completed summary sits after the material it summarises. At the end of a settled chat, trailing summaries no longer suppress suggestions for the preceding answer. A reset or intervening turn is different.
+“Compact the conversation” can show “Compacting the conversation…” even at rest. An immediate refusal says “This conversation is still too short to compact.” If the model fails after the request was accepted, the chat instead shows “Couldn’t compact the conversation:” and the reason below the last answer. Reopening the chat shows the failure again. This is not a failed agent run. To retry, choose “Compact the conversation” again. The failure is hidden during compaction and clears when a summary succeeds. A completed summary sits after the material it summarises. At the end of a settled chat, trailing summaries no longer suppress suggestions for the preceding answer. A reset or intervening turn is different.
 
 Source: `web/chat.tsx`, `web/settled.ts`, `web/last-choice.ts`, `src/agent.ts`, `src/timeline-view.ts`.
 
@@ -113,10 +113,10 @@ After a failed change the owner is left in the chat with the old value showing a
 
 ## Edge cases
 
-The picker can show a model that has stopped being available on another device. A member’s catalogue may not contain the owner’s model, leaving the denominator unknown. Changing devices during an in-flight save does not transfer the queue of unsent picks. A delayed compaction failure may have no separate message after the initial request returns.
+The picker can show a model that has stopped being available on another device. A member’s catalogue may not contain the owner’s model, leaving the denominator unknown. Changing devices during an in-flight save does not transfer the queue of unsent picks. The chat shows the latest compaction failure only if it was a manual request, not a history of failures.
 
 ## Open questions and verification
 
-Previewed phone controls, the desktop footer and the plan ring. With the first save held in Chrome, High then Low produced two requests in order. Late failures were checked in code; test/settled.test.ts checks summary and reset handling. No paid model call was made. See [verdicts](../verdicts/sharing.md).
+Previewed phone controls, the desktop footer and the plan ring. With the first save held in Chrome, High then Low produced two requests in order. In `test/offline.e2e.test.ts` at `f5edf49`, Chrome showed the reason after the offline Worker restarted and removed it after a successful retry with a different model. `test/settled.test.ts` checks summary and reset handling. No paid model call was made. See [verdicts](../verdicts/sharing.md).
 
-Verified against tmustier/cloud-agents commit `f8ff6e2`.
+Verified against tmustier/cloud-agents commit `f8ff6e2`, with manual compaction updated at `f5edf49`.

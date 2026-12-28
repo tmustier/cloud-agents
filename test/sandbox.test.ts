@@ -5,6 +5,8 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { Observation } from "everystate";
+import { assertConforms } from "./conform";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
 import { Sandbox, sandboxInstance } from "../src/sandbox";
@@ -62,6 +64,8 @@ function setUp({
   const r2 = new Map<string, string>();
   const state = {
     files: "",
+    image: "image",
+    snapshotFiles: "",
     running: false,
     profileSaves: 0,
     profileDeleted: false,
@@ -75,7 +79,9 @@ function setUp({
     packFails: false,
     unpackFails: false,
     hasChanged: true,
-    whileUploading: () => {},
+    whileUploading: (): void | Promise<void> => {},
+    whileStopping: async () => {},
+    whileLoading: async () => {},
     notices: new Array<string>(),
     project: undefined as Project | undefined,
     kept: undefined as ProjectSnapshot | undefined,
@@ -147,12 +153,14 @@ function setUp({
       return state.usage;
     }
     if (command.startsWith("cat /run/sandbox-image")) {
-      return "image";
+      return state.image;
     }
     return "";
   };
   const container = {
-    images: { sandbox: "image" },
+    get images() {
+      return { sandbox: state.image };
+    },
     get running() {
       return state.running;
     },
@@ -165,10 +173,15 @@ function setUp({
       state.instances.push(options.instance);
       state.entrypoint = options.entrypoint.join(" ");
       state.starts.push(options.containerSnapshot?.id ?? options.image ?? "");
+      const snapshot = options.containerSnapshot?.id === "snapshot";
+      if (snapshot && !state.takesSnapshots) {
+        throw new Error("snapshot expired");
+      }
       state.running = true;
-      state.files = "";
+      state.files = snapshot ? state.snapshotFiles : "";
     },
     destroy: async () => {
+      await state.whileStopping();
       state.running = false;
     },
     interceptAllOutboundHttp: async () => {},
@@ -180,6 +193,7 @@ function setUp({
         throw new Error("no snapshots here");
       }
       await state.whileSnapshotting();
+      state.snapshotFiles = state.files;
       return { id: "snapshot", size: 1 };
     },
     exec: async (args: Array<string>, options?: { stdin?: ReadableStream }) => {
@@ -225,7 +239,7 @@ function setUp({
       return text === undefined ? null : { body: new Blob([text]).stream() };
     },
     put: async (key: string, body: ReadableStream) => {
-      state.whileUploading();
+      await state.whileUploading();
       r2.set(key, await new Response(body).text());
     },
   };
@@ -297,6 +311,7 @@ function setUp({
       checkedOut: async (isThere) => void state.checkedOut.push(isThere),
     },
     secrets: async () => {
+      await state.whileLoading();
       if (state.versionFails) {
         throw new Error("Control restarts");
       }
@@ -313,6 +328,19 @@ function setUp({
       return next;
     },
   };
+}
+
+async function uploading({ sandbox, state }: ReturnType<typeof setUp>, isRoutine = false) {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  state.whileUploading = () => {
+    state.whileUploading = () => {};
+    started.resolve();
+    return release.promise;
+  };
+  const backup = sandbox.saveWorkspace(isRoutine);
+  await started.promise;
+  return { backup, release };
 }
 
 describe("workspace backups", () => {
@@ -518,6 +546,30 @@ describe("workspace backups", () => {
     expect(state.notices).toEqual([expect.stringContaining("failed")]);
   });
 
+  it.each(["same", "upgrade", "expired", "unavailable"])(
+    "restores the last checkpoint, checking the image and falling back to R2 (%s)",
+    async (how) => {
+      const { sandbox, state } = setUp();
+      await sandbox.ready();
+      state.takesSnapshots = how !== "unavailable";
+      state.files = "my work";
+      await sandbox.stop();
+      if (how === "upgrade") {
+        state.image = "new";
+      } else if (how === "expired") {
+        state.takesSnapshots = false;
+      }
+      await sandbox.ready();
+      expect(state.files).toBe("my work");
+      const starts =
+        how === "same" ? ["snapshot"] : how === "expired" ? ["snapshot", "image"] : [state.image];
+      expect(state.starts.slice(1)).toEqual(starts);
+      if (how === "expired") {
+        expect(state.record?.containerSnapshotId).toBeUndefined();
+      }
+    },
+  );
+
   it("backs up while the agent works, unless nothing changed", async () => {
     const { sandbox, state, r2 } = setUp();
     await sandbox.ready();
@@ -559,6 +611,73 @@ describe("workspace backups", () => {
     expect(state.running).toBe(false);
     expect(state.record?.r2Key).toBeDefined();
     expect(await sandbox.rest()).toBeUndefined();
+  });
+
+  it("obeys the idle deadlines across cold alarms, including a return during the last save", async () => {
+    const minute = 60_000;
+    const trace: Array<Observation> = [];
+    for (const first of ["idle", "working", "programs", "owner"]) {
+      for (const during of ["absent", "work", "owner", "late"]) {
+        const { sandbox, restart, state } = setUp();
+        let machine = sandbox;
+        const observe = (action: string, params?: Array<unknown>, delay?: number) => {
+          const remaining = Math.max(0, machine.restsAt - Date.now()) / minute;
+          trace.push({ action, params, state: { running: machine.running, remaining, delay } });
+        };
+        const advance = (minutes: number) => {
+          vi.setSystemTime(Date.now() + minutes * minute);
+          observe("Advance", [minutes]);
+        };
+        const cold = async () => {
+          machine = await restart();
+          observe("Reconstruct");
+        };
+        const activity = (owner: boolean) => {
+          if (owner) {
+            machine.noteInteraction();
+          } else {
+            machine.noteWork();
+          }
+          observe("Activity", [owner]);
+        };
+        const alarm = async (probe: string) => {
+          state.left = probe;
+          const again = await machine.rest();
+          observe("Alarm", [probe], again === undefined ? 0 : (again - Date.now()) / minute);
+        };
+        await machine.ready();
+        observe("Start");
+        if (first === "owner") {
+          activity(true);
+        }
+        advance(1);
+        await cold();
+        if (first !== "idle") {
+          await alarm(first === "owner" ? "idle" : first);
+          advance(first === "owner" ? 19 : first === "programs" ? 4 : 1);
+          await cold();
+        }
+        state.left = "";
+        state.whileUploading = () => {
+          observe("BeginSave");
+          if (during !== "absent") {
+            activity(during === "owner");
+            if (during === "late") {
+              advance(1);
+            }
+          }
+        };
+        const next = await machine.rest();
+        observe("FinishSave", undefined, next === undefined ? 0 : (next - Date.now()) / minute);
+        state.whileUploading = () => {};
+        if (machine.running) {
+          advance(20);
+          await cold();
+          await alarm("idle");
+        }
+      }
+    }
+    assertConforms("SandboxLifecycle", trace);
   });
 
   it("stops even if every idle check starts a fresh object", async () => {
@@ -626,6 +745,20 @@ describe("workspace backups", () => {
     expect(await (await restart()).rest()).toBeUndefined();
     expect(state.running).toBe(false);
     expect(r2.size).toBe(0);
+  });
+
+  it("cancels a start suspended in Control when the owner stops the machine", async () => {
+    const owner = Promise.withResolvers<string>();
+    const { sandbox, state } = setUp({ loadOwner: () => owner.promise });
+    const start = sandbox.prepare();
+    const stop = sandbox.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    owner.resolve("ada");
+    await expect(start).rejects.toThrow("stopped while starting");
+    await stop;
+    expect(state.starts).toEqual([]);
+    await sandbox.ready();
+    expect(state.starts).toEqual(["image"]);
   });
 
   it("does not launch a machine without its idle check", async () => {
@@ -764,6 +897,159 @@ describe("workspace backups", () => {
     await sandbox.saveVisits(true);
     await sandbox.saveVisits(false);
     expect(state.record).toBe(saved);
+  });
+
+  it.each(["stop", "rest", "restAfterScripts"] as const)(
+    "two tools waiting for %s share one new machine",
+    async (end) => {
+      for (const stillRunning of [true, false]) {
+        const { sandbox, state } = setUp();
+        if (end === "restAfterScripts") {
+          await sandbox.startScript("one", "true", 10);
+        } else {
+          await sandbox.ready();
+        }
+        vi.setSystemTime(sandbox.restsAt);
+        const stopping = Promise.withResolvers<void>();
+        const stopped = Promise.withResolvers<void>();
+        state.whileStopping = async () => {
+          state.running = stillRunning;
+          stopping.resolve();
+          await stopped.promise;
+        };
+        const shutdown = sandbox[end]();
+        await stopping.promise;
+        const tools = [sandbox.ready(), sandbox.ready()];
+        stopped.resolve();
+        await Promise.all([shutdown, ...tools]);
+        expect(state.starts, `running during destroy: ${stillRunning}`).toEqual(["image", "image"]);
+        expect(sandbox.running).toBe(true);
+      }
+    },
+  );
+
+  it.each(["stop", "rest", "checkpoint"] as const)(
+    "%s only shares an in-flight backup that includes its edits",
+    async (save) => {
+      for (const isRoutine of [false, true]) {
+        for (const changed of [true, false]) {
+          const machine = setUp();
+          const { sandbox, state, r2 } = machine;
+          await sandbox.ready();
+          state.files = "one";
+          const { backup, release } = await uploading(machine, isRoutine);
+          if (changed) {
+            state.files = "two";
+            sandbox.noteWork();
+          }
+          vi.setSystemTime(sandbox.restsAt);
+          const second = sandbox[save]();
+          release.resolve();
+          await Promise.all([backup, second]);
+          const expected = changed ? "two" : "one";
+          expect(r2.get(state.record?.r2Key ?? ""), JSON.stringify({ isRoutine, changed })).toBe(
+            expected,
+          );
+          expect(r2.size).toBe(changed || isRoutine ? 2 : 1);
+          expect(sandbox.dirty).toBe(false);
+          if (save !== "checkpoint") {
+            expect(sandbox.running).toBe(false);
+            await sandbox.ready();
+            expect(state.files).toBe(expected);
+            expect(state.notices).toEqual([]);
+          }
+        }
+      }
+    },
+  );
+
+  it("takes a fresh backup on stop even if the older upload failed", async () => {
+    const machine = setUp();
+    const { sandbox, state, restart } = machine;
+    await sandbox.ready();
+    state.files = "one";
+    const { backup, release } = await uploading(machine);
+    state.files = "two";
+    sandbox.noteWork();
+    const stop = sandbox.stop();
+    release.reject(new Error("upload failed"));
+    await expect(backup).rejects.toThrow("upload failed");
+    await stop;
+    await (await restart()).ready();
+    expect(state.files).toBe("two");
+  });
+
+  it.each([true, false])(
+    "remembers a write during upload across object restarts (last save fails: %s)",
+    async (fails) => {
+      const machine = setUp();
+      const { sandbox, state, restart } = machine;
+      await sandbox.ready();
+      state.files = "one";
+      const { backup, release } = await uploading(machine);
+      state.files = "two";
+      sandbox.noteWork();
+      release.resolve();
+      await backup;
+      const reopened = await restart();
+      expect(reopened.dirty).toBe(true);
+      state.packFails = fails;
+      await reopened.stop();
+      expect(state.unsaved).toBe(fails);
+      await (await restart()).ready();
+      expect(state.files).toBe(fails ? "one" : "two");
+      expect(state.notices.some((notice) => notice.includes("later changes are gone"))).toBe(fails);
+    },
+  );
+
+  it("keeps the warning if the workspace changes during a forced stop's last upload", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.files = "before";
+    state.whileUploading = () => {
+      state.files = "after";
+      sandbox.noteWork();
+    };
+    await sandbox.stop();
+    await sandbox.ready();
+    expect(state.notices).toEqual([expect.stringContaining("later changes are gone")]);
+  });
+
+  it("keeps the machine if a new script starts while the previous one's files upload", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.startScript("first", "true", 10);
+    await sandbox.killScript("first");
+    state.whileUploading = () => sandbox.startScript("next", "true", 10);
+    await sandbox.restAfterScripts();
+    expect(sandbox.running).toBe(true);
+    state.whileUploading = () => {};
+    await sandbox.restAfterScripts();
+    expect(sandbox.running).toBe(false);
+  });
+
+  it("keeps the machine when an incoming tool is still getting ready during an idle save", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    vi.setSystemTime(sandbox.restsAt);
+    const upload = Promise.withResolvers<void>();
+    const tool = Promise.withResolvers<void>();
+    const loading = Promise.withResolvers<void>();
+    state.whileUploading = () => {
+      upload.resolve();
+      return loading.promise;
+    };
+    const alarm = sandbox.rest();
+    await upload.promise;
+    state.whileLoading = async () => {
+      loading.resolve();
+      await tool.promise;
+    };
+    const incoming = sandbox.ready();
+    const next = await alarm;
+    tool.resolve();
+    await incoming;
+    expect(next).toBe(sandbox.restsAt);
+    expect(sandbox.running).toBe(true);
   });
 
   it("still counts changes made during a backup as unsaved", async () => {

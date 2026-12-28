@@ -66,10 +66,11 @@ import {
   verifySlackSignature,
 } from "./slack";
 import { agentPage } from "./owner-message";
+import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
-import { isDraftKey, parseDraft } from "./drafts";
+import { draftEdit, isDraftKey, isRevision, parseDraft } from "./drafts";
 import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
@@ -745,12 +746,31 @@ async function answerApi(
     const draftKey = parts[0] === "drafts" && parts.length === 2 ? parts[1] : undefined;
     if (draftKey !== undefined && isDraftKey(draftKey)) {
       if (request.method === "GET") {
+        const revision = url.searchParams.get("revision");
+        if (revision !== null) {
+          if (!isRevision(revision)) {
+            return json({ error: "not a draft revision" }, 400);
+          }
+          const draft = await control.draftVersion(
+            draftKey,
+            revision,
+            url.searchParams.has("next"),
+          );
+          const message: unknown = JSON.parse(draft.message);
+          return json({ ...draft, message });
+        }
         const kept = await control.draft(draftKey);
         return new Response(`{"message":${kept?.message ?? "[]"},"at":${kept?.at ?? 0}}`, {
           headers: { "content-type": "application/json", "cache-control": "no-store" },
         });
       }
       const body = request.method === "POST" ? await readJsonObject(request) : undefined;
+      if (body !== undefined && "revision" in body) {
+        const edit = draftEdit(body);
+        return edit === undefined
+          ? json({ error: "not a draft" }, 400)
+          : json(await control.editDraft(draftKey, edit));
+      }
       const draft = body === undefined ? undefined : parseDraft(body);
       if (draft === undefined) {
         return json({ error: "not a draft" }, 400);
@@ -1196,7 +1216,10 @@ async function answerApi(
           first,
         );
         if (body["sendsDraft"] === true) {
-          await control.dropDraft("new");
+          const revision = body["draftRevision"];
+          if (revision === undefined || isRevision(revision)) {
+            await control.dropDraft("new", revision);
+          }
         }
         return json({ ...record, operationId }, created ? 201 : 200);
       }
@@ -1472,7 +1495,10 @@ async function answerApi(
           throw error;
         }
         if (body["sendsDraft"] === true) {
-          await control.dropDraft(id);
+          const revision = body["draftRevision"];
+          if (revision === undefined || isRevision(revision)) {
+            await control.dropDraft(id, revision);
+          }
         }
         return json(receipt);
       }
@@ -1916,8 +1942,10 @@ async function dispatchSlackMessage(
   const defaultOwner = env.OWNER;
   const control = controlForOwner(owner, defaultOwner);
   const command = parseSlackCommand(event.text);
-  const reply = (text: string, blocksJson?: string) =>
-    control.postSlackReply(owner, event.channel, event.threadTs, text, blocksJson).catch(() => {});
+  const reply = (text: string, blocksJson?: string, call?: SlackCall) =>
+    control
+      .postSlackReply(owner, event.channel, event.threadTs, text, blocksJson, call)
+      .catch(() => {});
 
   if (event.hasFiles) {
     await reply(
@@ -1968,12 +1996,23 @@ async function dispatchSlackMessage(
           agentId: item.agentId,
         }),
       });
-      await reply(slackEscape(viewOf(item).title), JSON.stringify(blocks));
+      await reply(slackEscape(viewOf(item).title), JSON.stringify(blocks), {
+        agentId: item.agentId,
+        taskId: item.taskId,
+        key: item.key,
+      });
     }
     return;
   }
 
-  const boundAgentId = await control.slackThreadAgent(event.channel, event.threadTs);
+  const thread = await control.slackThread(event.channel, event.threadTs);
+  if (thread && "job" in thread) {
+    await reply(
+      "This is a job alert. No agent received your reply. To start a task, send a new direct message outside this thread.",
+    );
+    return;
+  }
+  const boundAgentId = thread?.agentId;
   if (command.kind === "status") {
     if (boundAgentId === undefined) {
       await reply("No agent is bound to this thread yet.");
@@ -2120,6 +2159,7 @@ async function handleSlackInteractions(
       allow,
       allow ? undefined : "Refused from Slack",
       action.of,
+      action.userId,
     );
     if ("conflict" in approval) {
       throw new Error(approval.conflict);

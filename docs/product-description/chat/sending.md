@@ -41,7 +41,7 @@ A rejected send puts the written parts back **before** any new draft, separated 
 
 ### Becoming a run
 
-The Worker checks access and files and passes the message to the agent. At rest either choice starts work. If busy, a steer goes into the current run’s inbox, a follow-up waits for the next run. Acceptance is not the same as the agent having read the message. A repeated key refers to the same submission. The Worker clears a submitted draft; automatic replies and speech sent outside the box do not clear it.
+The Worker checks access and files and passes the message to the agent. At rest either choice starts work. If busy, a steer goes into the current run’s inbox, a follow-up waits for the next run. Acceptance is not the same as the agent having read the message. A repeated key refers to the same submission. The Worker clears only the revision this editor submitted, even if another device has saved a different version in the meantime; automatic replies and speech sent outside the box do not clear it.
 
 > Technical note: sends from this page to one agent run in order across visits to the chat. A save already in flight precedes delivery. The page matches a local bubble to a queue item or transcript entry by message ID, not by equal text. After success the temporary copy expires after four seconds even if the chat has not caught up. Different tabs have independent chains.
 
@@ -151,6 +151,6 @@ The available transcript may be incomplete, especially offline. A single recover
 
 ## Open questions and verification
 
-Seen in the offline Worker in Chrome: a waiting message with a file, Stop while drafting, the same file retained in the withdrawn bubble, and the draft left alone. Delayed the HTTP response, reloaded, checked a second tab and found no duplicate text in either editor. Cross-device network races and real voice providers were not simulated. [Decisions and remaining limitations](../verdicts/composing.md).
+Seen in the offline Worker in Chrome: a waiting message with a file, Stop while drafting, the same file retained in the withdrawn bubble, and the draft left alone. Delayed the HTTP response, reloaded, checked a second tab and found no duplicate text in either editor. A separate two-browser offline test verified sending one competing draft and reopening the other. Real voice providers were not simulated. [Decisions and remaining limitations](../verdicts/composing.md).
 
 Verified against tmustier/cloud-agents commit `899fe9d`.

@@ -16,15 +16,15 @@ Twelve kinds of row exist. The first nine come from entries; the last three are 
 
 | Row | Comes from | Looks like | Offers |
 | --- | --- | --- | --- |
-| **Message** | an entry sent to the agent by a person, or by another agent | A grey rounded bubble on the **right**, at most 88 % of the column. Top to bottom inside it: a small grey name (only when needed, see below); attached pictures, recordings and files; quoted lines (those starting with "> ") as a grey block with a rule at its left; the text as plain text with line breaks kept (no Markdown); at the bottom right a link sign and the time. | "Copy a link to this message"; the time. On a device without hover the link and time are hidden until the bubble is tapped, and hidden again on the next tap. No copy, no quote. |
-| **Answer** | each non-empty text part of an entry by the agent | Markdown prose on the left, full width, no bubble. Under it: "Copy answer", "Read answer aloud", "Quote answer", "Copy a link to this message", the time. | Copy puts the Markdown source on the clipboard. Quote inserts a chip into the message box (label: the first 80 characters with `# * \` > \|` and line breaks removed) and moves the cursor there. The link is `<origin>/a/<agent>#m<entry>-<part>`. |
+| **Message** | an entry sent to the agent by a person, or by another agent | From a person: a grey rounded bubble on the **right**, at most 88 % of the column. Top to bottom inside it: a small grey name (only when needed, see below); attached pictures, recordings and files; quoted lines (those starting with "> ") as a grey block with a rule at its left; the text as plain text with line breaks kept (no Markdown); at the bottom right a link sign and the time. From another agent: a block on the **left** with a line around it and no fill, its sender's name as a link, and smaller text drawn as Markdown. One longer than about seven lines fades out above “Show all”, which becomes “Show less”. | "Copy a link to this message"; the time. On a device without hover the link and time are hidden until the bubble is tapped, and hidden again on the next tap. No copy, no quote. |
+| **Answer** | each non-empty text part of an entry by the agent | Markdown prose on the left, full width, no bubble. When only other agents asked for it, a small grey “Reply to *name*” above it links to them: the Worker also sends them that answer. It is left out when a person wrote during the same run, or when the start of the run is not loaded. Under it: "Copy answer", "Read answer aloud", "Quote answer", "Copy a link to this message", the time. | Copy puts the Markdown source on the clipboard. Quote inserts a chip into the message box (label: the first 80 characters with `# * \` > \|` and line breaks removed) and moves the cursor there. The link is `<origin>/a/<agent>#m<entry>-<part>`. |
 | **Thought** | each non-empty thinking part | Only ever inside a line of steps: "Thought ›" (or "Thinking…" while being written), opening to grey plain text with line breaks. | Nothing. No time. |
 | **Call** | a tool call, joined with its result and with what is live about it | Only ever inside a line of steps, or alone as one line: a bold verb, the call's *gist* in monospace, a note, a chevron. See "A call's seven statuses". | Opens to arguments and output, or a diff; "Show all of it" when shortened. No copy, no link, no clock time. |
 | **Picture** | an image part in an entry by the agent | A picture in the grid, as in [made-things.md](made-things.md). Rare: models return text. | Opens the viewer. |
 | **Error** | an entry by the agent that failed | An error line: muted after recovery, retry colour while retrying, red at failure. Repeated failures can show the attempt count and interval. If the provider's text contains `"message": "…"`, only that message shows ("Overloaded"); otherwise the raw text. | Nothing. No time. |
 | **Marker** | a summary or a reset entry | A grey line "Compacted from *N* tokens ›" (or "Compacted ›") or "New context ›", opening to the summary's text as Markdown. | Time if supplied. |
 | **Report** | a child agent's result | A grey line "*Kid one* finished ›" or "*Kid two* ended without an answer ›", the name underlined and linked to the child. Opens to the child's last answer as Markdown, or for the second form to the reason in plain words ("failed: The model's provider is overloaded"). | The link to the child. No time, no copy, no quote, no link to itself. |
-| **Event** | news from GitHub or Cloudflare, a schedule coming due, a watchdog note or “Run: Stopped” | A grey line "*source*: *first line*" and the time at its right. The source is a link "weather-app#41" (or "repo@abc1234" for a commit) when the news is about a GitHub address, otherwise the word "Cloudflare", "Schedule" or "Watchdog". With one line it is plain text that wraps. With more, the line is a fold ending in "›" that opens to the rest as Markdown; its first line wraps when open. | The link to GitHub (new tab). The time. No copy, no link to itself. |
+| **Event** | news from GitHub or Cloudflare, a schedule coming due, a watchdog note or “Run: Stopped” | A grey line "*source*: *first line*" and the time at its right. The source is a link "weather-app#41" (or "repo@abc1234" for a commit) when the news is about a GitHub address, otherwise the word "Cloudflare", "Schedule" or "Watchdog". With one line it is plain text that wraps. With more, the line is a fold ending in "›" that opens to the rest as Markdown; its first line wraps when open. News from a watch is reworded for the reader: “You are no longer watching it”, meant for the agent, is left out, and a commit without checks says “No checks started within 10 minutes, so the agent stopped waiting for them”. | The link to GitHub (new tab). The time. No copy, no link to itself. |
 | **Steps** | every run of thoughts and calls between two other rows | One grey line that opens. See "The line of steps". | |
 | **Made** | the calls in one line of steps, or in a whole folded turn | Pairs, pictures, files, maps, live pages and started agents; see [made-things.md](made-things.md). | |
 | **Turn** | everything between a waking row and the last answer after it, once folded | One grey line "Worked for *span* ›" that opens. See "Folding". | |
@@ -84,7 +84,7 @@ Consecutive calls and thoughts share a line. A single finished step can appear a
 
 ### Folding
 
-Each message, report or event begins a visible section. The first loaded entry may be only part of one. These boundaries are not run IDs: a watchdog or steer can break up one run. The last consecutive block of answers usually stays visible; earlier prose and steps lie under a fold. A section ending in calls or thoughts folds all its work rather than treating an interim sentence as its final answer. The things it made are gathered just below the fold. “Run: Stopped” remains as its own timestamped event; a partial answer may still be present.
+Each message, report or event begins a visible section. The first loaded entry may be only part of one. These boundaries are not run IDs: a watchdog or steer can break up one run. The text parts of the final reply usually stay visible; earlier prose and steps lie under a fold. A section ending in calls, thoughts, a failed reply or an empty reply folds the work rather than presenting a progress sentence as the answer. A final provider error stays visible outside that fold. The things it made are gathered just below the fold. “Run: Stopped” remains as its own timestamped event; a partial answer may still be present.
 
 “Worked for” measures from the waking entry to the last answer timestamp when a second or more separates them. It includes waiting time. A shorter or untimed section summarises actions instead, e.g. “Ran 2 commands”. A failure count is appended for failed calls. The outside line opens the work; each nested call or thought can open separately.
 
@@ -116,7 +116,7 @@ Opening an answer, fold, picture or child link does not prompt the agent. A load
 
 ### Becoming a run
 
-See [sending](sending.md). A local “Sending…” bubble is not yet confirmed. A queued bubble includes files and, where applicable, the other author. Once the agent takes the message it is a history entry. Text being written does not yet have the completed answer’s buttons.
+See [sending](sending.md). A local “Sending…” bubble is not yet confirmed. A queued message is drawn as it will be once taken, with “Queued” or what else it waits for beside its sender: a person’s as a bubble, another agent’s as a block on the left, a child’s report as “*Kid one* finished · Queued ›”, news as an event. Once the agent takes the message it is a history entry. Text being written does not yet have the completed answer’s buttons.
 
 ### While the agent works
 
@@ -124,7 +124,7 @@ The newest turn opens. New rows and size changes follow the end while the reader
 
 ### When it ends
 
-Near the end, the work folds and the page tries to keep the answer at the same height. Away from the end, the newest turn stays open until the reader returns. A failed run can show “The run ended:” and “Try again”. A stopped one can have a partial answer and withdrawn bubbles. An agent that replies only `NO_REPLY` contributes no visible answer. The history is not erased by archiving.
+Near the end, the work folds and the page tries to keep the answer at the same height. Away from the end, the newest turn stays open until the reader returns. A failed run can show “The run ended:” and “Try again”. A stopped one can have a partial answer and withdrawn bubbles. An agent that replies only `NO_REPLY` contributes no visible answer. One that says only an emoji reacts: the emoji sits on the corner of the message it answers, between steps or at the end, and there is no answer below. After news or a child’s report it stays an ordinary answer. The history is not erased by archiving.
 
 Source: `web/chat.tsx`, `web/hooks.ts` (`useTimeline`, `useSeen`), `web/kept.ts`, `web/settled.ts`, `src/timeline-view.ts`, `src/agent.ts`.
 
@@ -148,7 +148,7 @@ Source: `web/chat.tsx`, `web/chat-rows.tsx` (`Clock`, `LinkButton`, `Fold`), `we
 
 ### Markdown
 
-Answers, opened reports, opened events and markers are drawn as Markdown with single line breaks kept. Messages from people and agents are not: their text is shown as typed.
+Answers, opened reports, opened events and markers are drawn as Markdown with single line breaks kept. So are messages from other agents. Messages from people are not: their text is shown as typed.
 
 Seen in the fixture at both sizes ([picture](../pictures/transcript/narrow-markdown-table-events-reports-markers.png)):
 

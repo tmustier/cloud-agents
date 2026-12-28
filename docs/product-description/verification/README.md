@@ -23,6 +23,29 @@ The [main release](https://github.com/tmustier/cloud-agents/commit/725d7eb) adde
 
 The two original counts that changed later were **178 fixed → 179** and **64 gone → 63**. The scrolling Settings release brought back S-19. A fresh visit with all remote reads blocked gave eight notices in one page. [The fix](https://github.com/tmustier/cloud-agents/commit/1111d7b) uses one retry and keeps Voice. The phone regression checks that the retry control is below the header and that the requested part comes back. An open project edit also survived a failed refresh and successful retry in the preview. This is the same original finding, not a 26th new one.
 
+### Correct notifications and late failures
+
+The [Stop, Slack and Settings release](https://github.com/tmustier/cloud-agents/commit/147320d) passed 881 unit, 69 client, 83 local and 28 deployed tests, with the same five GitHub exclusions. Phone and desktop checks sampled 804 and 597 actions. This is the baseline of the [149 reconsidered reports](../remaining.md).
+
+The next group changed the treatment of six original reports and H-29. The [new Slack tests](../../../test/offline.e2e.test.ts) all failed on that baseline with just a local Slack Web API stand-in and passed with the changes. In particular:
+
+- **AP-15/G-8:** two requests encountered HTTP 503. Stop one and restart the Worker. After a minute, only the pending one is posted. [SQLite tests](../../../test/approval-alert.test.ts) also cover an unavailable route, deadlines, identical arguments and the interval between a successful post and registering its thread.
+- **G-24/INS-11:** a child asked by the owner can now notify them. An alert and a different question arrive separately; an explicit question repeated verbatim by a direct alert arrives once. This is an identity and text check, not semantic matching of paraphrases.
+- **S10:** request a private copy with `!approvals`, refuse on the page, and check that the two exact Slack timestamps are updated without buttons. It cannot discover copies from before tracking started, or edit messages after Slack permanently refuses access.
+- **H-29:** accept a manual compaction, fail it later, restart the Worker and open on a phone. Its saved failure is visible until superseded. A retry can succeed. **INS-22:** the last tool step and its progress cannot substitute for an empty or failed reply. See [the answer-boundary tests](../../../test/last-said.test.ts).
+
+**Release checks.** The combined build at `84a0e62` includes the concurrent phone text layout and Restore changes. Production-mode builds before and after merging the new offline runner (`ba9816c`) matched across all 346 output files. `9950d0c` changes the two new tests to restart that same prebuilt Worker. After testing the busy Archive by its commitment rather than racing Dismiss, the prebuilt Worker passed 89 of 89 offline cases (`aa1b74f`). Separating four independent portal startup outcomes kept each within the standard test deadline (`1e1185f`); `npm run check`, 910 unit tests, 69 Pi tests and nine model configurations passed. `test:ui` tried 724 actions at 402×780 and 570 at 1424×850 without a broken rule. The combined live suite passed 28 tests, with the same five missing GitHub cases.
+
+The first follow-up reached production in [154e554](https://github.com/tmustier/cloud-agents/commit/154e5546d91bf6ca1c6eeddc6d01085459e7487a), with the profile-loading repair, updated runtime and reactions. [Workers Builds](https://github.com/tmustier/cloud-agents/runs/162100449729) finished on 28 December at 23:02 UTC.
+
+### Second group: a second writer, a failed refresh and the right Slack thread
+
+- **CO-11:** two devices edit one draft with clocks two days apart. Both survive, sending one keeps the other, and repeating an acknowledged edit does not revive it. A first integrated run reached 95/96: a receipt or window focus during Open draft could silently cancel the switch. The regression interleaves the two reads; the explicit choice now wins. See [draft tests](../../../test/drafts.test.ts) and the two-device Worker test.
+- **L28/W-12:** lose a refresh deep in the list, see the same stale-data warning until a successful read, and replay an older repository result after a close or merge. See [the Worker tests](../../../test/offline.e2e.test.ts) and [repository transitions](../../../test/landing.test.ts).
+- **S18:** a reply to a job alert has no agent to prompt. A reply to a cost alert belongs to the investigator already named in the thread. A fresh Slack message still starts an agent.
+
+`5c97d66` passed checks, 947 unit tests, 74 client tests, 96 offline tests and eight model configurations. This integration also includes the separate workspace persistence fix: [the sandbox tests](../../../test/sandbox.test.ts) exercise the storage implementation itself; [SandboxLifecycle](../../../specs/SandboxLifecycle.tla) checks the remaining model.
+
 ## Paths worth repeating
 
 | Situation | Reproduction and expected observation | Evidence |
@@ -72,7 +95,7 @@ for (const text of notes('raw')) {
 }
 const decisions = new Map();
 for (const text of notes('verdicts')) {
-  for (const [,id,reason] of text.matchAll(/^\|\s*([A-Z]+-?\d+)\s*\|\s*(fixed|gone|duplicate|left)\s*\|/gm)) {
+  for (const [,id,reason] of text.matchAll(/^\|\s*([A-Z]+-?\d+)\s*\|\s*(fixed|gone|duplicate|kept|left)\s*\|/gm)) {
     assert(!decisions.has(id), id);
     decisions.set(id, reason);
   }
@@ -80,7 +103,7 @@ for (const text of notes('verdicts')) {
 for (const id of original.keys()) assert(decisions.has(id), id);
 console.log({ findings: original.size, machines, additional: decisions.size - original.size });
 for (const group of ['high','medium','low','additional']) {
-  const totals = { fixed: 0, gone: 0, duplicate: 0, left: 0 };
+  const totals = { fixed: 0, gone: 0, duplicate: 0, kept: 0, left: 0 };
   for (const [id, value] of decisions) if ((original.get(id) ?? 'additional') === group) totals[value]++;
   console.log(group, totals);
 }

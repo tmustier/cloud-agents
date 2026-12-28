@@ -1,11 +1,13 @@
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { STEP_TOOL } from "./antigravity/conversation.ts";
+import { reactionOf } from "../clients/pi-roam/reaction.ts";
 import { asksLine } from "../clients/pi-roam/whose-move.ts";
 import { asksText } from "./asks.ts";
 import type { Ask } from "./asks.ts";
 import { isJsonObject } from "./parse.ts";
 import type { AgentRecord } from "./protocol.ts";
+import { pushedWords } from "./web-push.ts";
 
 /** What the last message to an agent asked, kept until its run has ended and been judged. */
 export type Asked = {
@@ -13,6 +15,9 @@ export type Asked = {
   at: number;
   /** False when another agent asked: that one gets the answer, so it is no news to the owner. */
   owed: boolean;
+  /** An owner who addresses a child directly can need its reply even though it has a parent. */
+  byOwner?: boolean;
+  alert?: AlertReceipt;
   /** Set once its run ended: until it is judged, that is all there is to say. */
   ended?: Ended;
   /** What the run before came to, when no person wrote since: it stands if this one has nothing to say. */
@@ -226,10 +231,25 @@ export function withOpenQuestion(outcome: Outcome, open: OpenQuestion | undefine
   };
 }
 
-/** What a run that `ended` came to when all it said was `NO_REPLY`: what the one before it did. */
-export function quietOutcome(ended: Ended, before: Outcome | undefined): Omit<Outcome, "owed"> {
+/** Whether `answer` gives its owner nothing to read: it is `NO_REPLY`, or one emoji that shows on their message. */
+export function isQuiet(answer: string): boolean {
+  return answer === NO_REPLY || reactionOf(answer) !== undefined;
+}
+
+/** What a run that `ended` came to when its `answer` was quiet: what the one before it did, or else the emoji. */
+export function quietOutcome(
+  ended: Ended,
+  before: Outcome | undefined,
+  answer: string,
+): Omit<Outcome, "owed"> {
+  const reaction = reactionOf(answer);
   return before === undefined
-    ? { ...ended, needsAnswer: false, replies: [] }
+    ? {
+        ...ended,
+        needsAnswer: false,
+        replies: [],
+        ...(reaction !== undefined && { line: `Reacted with ${reaction}` }),
+      }
     : {
         ...before,
         through: ended.through,
@@ -282,13 +302,53 @@ const TELL_AFTER_MS = 15_000;
 // agent-default (not a user rule): 2026-12-26 — waits between tries double from the first to the last.
 const TELL_AGAIN_MS = { first: 60_000, last: 60 * 60_000 };
 
+type AlertReceipt = { message: string; questions: Array<string> };
+
+/** The open questions a successful direct alert actually repeated, identified before sending. */
+export function alertReceipt(
+  message: string,
+  open: ReadonlyArray<Ask>,
+  prior?: AlertReceipt,
+): AlertReceipt {
+  const shown = pushedWords(message, "message");
+  const lines = new Set(message.split("\n").map((line) => pushedWords(line, "message")));
+  const questions = open.flatMap(({ question, id }) => {
+    const words = pushedWords(question, "message");
+    return prior?.questions.includes(id) ||
+      (words !== "" && lines.has(words) && shown.includes(words))
+      ? [id]
+      : [];
+  });
+  return { message, questions };
+}
+
+/** A different question, even one with the same headline and different options, needs its own alert. */
+export function alreadyAlerted(
+  receipt: AlertReceipt | undefined,
+  answer: string,
+  open: ReadonlyArray<Ask>,
+): boolean {
+  if (receipt === undefined) {
+    return false;
+  }
+  return open.length > 0
+    ? open.every(({ id }) => receipt.questions.includes(id))
+    : answer !== "" && answer === receipt.message;
+}
+
 /** When to tell the owner about a run judged `now`; undefined for one that need not reach them. */
 export function tellAt(
-  run: Pick<Outcome, "owed" | "needsAnswer" | "unsure"> & { failed: boolean; isChild: boolean },
+  run: Pick<Outcome, "owed" | "needsAnswer" | "unsure"> & {
+    failed: boolean;
+    isChild: boolean;
+    byOwner?: boolean;
+  },
   now: number,
 ): number | undefined {
   const asks = run.needsAnswer && run.unsure !== true;
-  return run.owed && !run.isChild && (asks || run.failed) ? now + TELL_AFTER_MS : undefined;
+  return run.owed && (!run.isChild || run.byOwner === true) && (asks || run.failed)
+    ? now + TELL_AFTER_MS
+    : undefined;
 }
 
 /** What an ended run came to: its answer, or the inputs that got none. */
@@ -304,14 +364,18 @@ export function isInputOf(
     : failed.includes(input.id);
 }
 
+/** The next attempt after a transient notification failure. */
+export function retryTellAt(tries: number, now: number): number {
+  return now + Math.min(TELL_AGAIN_MS.first * 2 ** tries, TELL_AGAIN_MS.last);
+}
+
 /** `outcome` after it was told, or after a try that failed. */
 export function afterTelling(outcome: Outcome, delivered: boolean, now: number): Outcome {
   const { tellAt: _, tellTries = 0, ...rest } = outcome;
   if (delivered) {
     return rest;
   }
-  const wait = Math.min(TELL_AGAIN_MS.first * 2 ** tellTries, TELL_AGAIN_MS.last);
-  return { ...rest, tellAt: now + wait, tellTries: tellTries + 1 };
+  return { ...rest, tellAt: retryTellAt(tellTries, now), tellTries: tellTries + 1 };
 }
 
 export async function judge(

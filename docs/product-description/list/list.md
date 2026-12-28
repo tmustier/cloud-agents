@@ -16,6 +16,12 @@ The list has no visible title; “Agents” is there for screen readers. A phone
 
 Projects appear as a sideways strip, which on a phone stays in place as the list scrolls, when there are at least two choices, including “No project” where applicable. They come from the owner’s families outside Archived, newest request to the head first. Hovering or picking holds their order. Pick again to clear. The list, count, approval cards and + follow that choice; Search and Scheduled do not.
 
+### The cloud
+
+The cloud of the app’s icon sits at the end of the list, awake while one of the owner’s agents works and asleep otherwise; it hops as one starts. When the last thing that needed the owner is settled, a glad one comes up from the foot of the list for under three seconds. After an answer given in a chat on a phone, it waits until the list is back in sight. Where a list bounces, as on an iPhone, pulling it down shows the cloud behind its top; nothing else happens, as the list refreshes by itself. None of them takes a press, is read out, or moves when the device asks for reduced motion.
+
+An app opened from a home screen shows the cloud while it loads. It floats off as soon as there is a list, in about half a second, and presses go through it. A browser tab doesn’t show it.
+
 ### Ending at once
 
 Pressing a heading folds it. Only non-empty sections appear; Done, Later and Archived start closed. The small number on a parent opens its children. “N quiet for days” opens Done families with neither activity nor a read in over three days. Opening a child can reveal a fold; the owner can close it again.
@@ -81,7 +87,7 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/hooks.ts`, `web/main.tsx`,
 | Another wake | A deferred family may return | A new request for the owner cuts short Later. |
 | Reload | Folds survive; project filter resets | A cached list can precede the fresh one. |
 | Hide and return | No read just for being hidden | Returning requests the current list. |
-| Network loss | A failure notice can sit above old rows | The chat link and list can recover separately. |
+| Network loss | A failed refresh stays visible while the saved rows scroll | The chat link and list can recover separately. |
 | Sign-in ends | Sign in again | The page clears cached work on detecting sign-out. |
 | Another device or member | No shared filter | Reads on another device affect the next refresh. |
 | Target changes | Rename changes row text | Archiving splits the active and archived trees. |
@@ -97,7 +103,7 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/hooks.ts`, `web/main.tsx`,
 
 **Archived agents.** A restored family is placed by its current state.
 
-**Offline and reconnection.** The visible page normally reads every five seconds and on return. The open agent’s working state can come from the live conversation first.
+**Offline and reconnection.** The visible page normally reads every five seconds and on return. After a failed read, the notice stays in view even at the bottom of the list. It gives the last successful refresh time or says “Showing the saved list.” A fresh list clears it. The open agent’s working state can come from the live conversation first.
 
 **Other devices and members.** Shared rows identify their owner when known. A view-only member cannot decide an approval.
 
@@ -117,4 +123,4 @@ An entire project can consist of folded sections. A project filter goes away if 
 
 Seen in Chrome preview at 390 and 1440 px: sections, questions versus approval, project strip and opening another row by keyboard. Timing, ordering and missed-run cutoffs checked in source and section tests. The preview’s invented states are not a test of delivery.
 
-Verified against tmustier/cloud-agents commit `5985339`.
+Verified against tmustier/cloud-agents commit `5985339`, with failed list refreshes checked at `3551dbc`.

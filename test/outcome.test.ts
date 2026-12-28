@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
   afterTelling,
+  alertReceipt,
+  alreadyAlerted,
   attentionOf,
   automaticName,
   failureLine,
@@ -11,6 +13,7 @@ import {
   judgeModelFor,
   Judging,
   outcomeAlert,
+  isQuiet,
   quietOutcome,
   parseVerdict,
   SMALL_MODELS,
@@ -219,6 +222,14 @@ it("names an agent started in a voice call after its task, without the transcrip
 describe("telling the owner", () => {
   const asks = { owed: true, needsAnswer: true, failed: false, isChild: false };
 
+  it("includes a child answering the owner directly, but not one reporting to its parent or another writer", () => {
+    const child = { ...asks, isChild: true, byOwner: true };
+    expect(tellAt(child, 100)).toBeGreaterThan(100);
+    expect(tellAt({ ...child, needsAnswer: false, failed: true }, 100)).toBeGreaterThan(100);
+    expect(tellAt({ ...child, byOwner: false }, 100)).toBeUndefined();
+    expect(tellAt({ ...child, owed: false }, 100)).toBeUndefined();
+  });
+
   it("is for questions and failures of agents they started", () => {
     expect(tellAt(asks, 100)).toBeGreaterThan(100);
     expect(tellAt({ ...asks, needsAnswer: false, failed: true }, 100)).toBeGreaterThan(100);
@@ -226,6 +237,29 @@ describe("telling the owner", () => {
     expect(tellAt({ ...asks, unsure: true }, 100)).toBeUndefined();
     expect(tellAt({ ...asks, isChild: true }, 100)).toBeUndefined();
     expect(tellAt({ ...asks, owed: false }, 100)).toBeUndefined();
+  });
+
+  it("counts an earlier alert for the same explicit question and not another request", () => {
+    const first = { id: "A", question: "Book the train?", options: [], at: 1 };
+    const other = { id: "B", question: "Pay now?", options: [], at: 2 };
+    const done = alertReceipt("**Book the train?**\nIt leaves at six.", [first, other]);
+    expect(alreadyAlerted(done, "Conditions changed.", [first])).toBe(true);
+    expect(alreadyAlerted(done, "", [other])).toBe(false);
+    expect(alreadyAlerted(done, "", [first, other])).toBe(false);
+    expect(alreadyAlerted(done, "", [{ ...first, id: "new terms" }])).toBe(false);
+    const both = alertReceipt("Pay now?", [first, other], done);
+    expect(alreadyAlerted(both, "", [first, other])).toBe(true);
+    expect(alreadyAlerted(alertReceipt("Time for lunch.", [first]), "", [first])).toBe(false);
+    expect(
+      alreadyAlerted(alertReceipt(`${"a".repeat(1000)}\nBook the train?`, [first]), "", [first]),
+    ).toBe(false);
+  });
+
+  it("does not suppress a different inferred question or any question after a failed alert", () => {
+    const done = alertReceipt("Pay now?", []);
+    expect(alreadyAlerted(done, "Pay now?", [])).toBe(true);
+    expect(alreadyAlerted(done, "Pay for the flight?", [])).toBe(false);
+    expect(alreadyAlerted(undefined, "Pay now?", [])).toBe(false);
   });
 
   it("is tried again, ever later, until it worked", () => {
@@ -385,10 +419,22 @@ describe("a question that waits", () => {
   });
 
   it("is all there is after a run that had nothing to say, which is news to nobody", () => {
-    const quiet = quietOutcome(ended, asked);
+    const quiet = quietOutcome(ended, asked, "NO_REPLY");
     expect(quiet).toMatchObject({ through: 9, quietSince: 4, needsAnswer: true });
-    expect(quietOutcome({ at: 7, through: 12 }, { ...quiet, owed: true }).quietSince).toBe(4);
-    expect(quietOutcome(ended, undefined)).toEqual({ ...ended, needsAnswer: false, replies: [] });
+    expect(quietOutcome({ at: 7, through: 12 }, { ...quiet, owed: true }, "👍").quietSince).toBe(4);
+    const nothing = { ...ended, needsAnswer: false, replies: [] };
+    expect(quietOutcome(ended, undefined, "NO_REPLY")).toEqual(nothing);
+    const line = "Reacted with 👍";
+    expect(quietOutcome(ended, undefined, "👍")).toEqual({ ...nothing, line });
+  });
+
+  it("takes one emoji for a reaction, and words or more emojis for an answer", () => {
+    for (const quiet of ["NO_REPLY", "👍", "❤️", "❤", "👍🏽", "👩‍💻", "🇦🇺", " 🎉\n"]) {
+      expect(isQuiet(quiet), quiet).toBe(true);
+    }
+    for (const answer of ["", "OK", "1", "👍 Done", "👍👍", "👍 🎉", ":+1:"]) {
+      expect(isQuiet(answer), answer).toBe(false);
+    }
   });
 });
 

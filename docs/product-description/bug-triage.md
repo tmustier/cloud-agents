@@ -4,19 +4,19 @@
 
 The original review counted headings. **425 were findings; 44 were state-machine notes**, including two different P23s. The [machine crosswalk](state-machines.md#the-44-additions-by-original-note) accounts for all 44. The earlier pilot (B-01–B-24) overlapping these areas is reconciled below, not added again.
 
-| Population | Entries | Fixed | Gone | Duplicate | Left |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 26 December findings | 425 | 179 | 63 | 34 | 149 |
-| Of those, high or partly high | 56 | 39 | 6 | 6 | 5 |
-| Of those, medium | 194 | 80 | 28 | 17 | 69 |
-| Of those, low | 175 | 60 | 29 | 11 | 75 |
-| Additional findings in this pass | 25 | 24 | 0 | 0 | 1 |
+| Population | Entries | Fixed | Gone | Duplicate | Kept | Left |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 26 December findings | 425 | 189 | 63 | 34 | 125 | 14 |
+| Of those, high or partly high | 56 | 39 | 6 | 6 | 5 | 0 |
+| Of those, medium | 194 | 84 | 28 | 17 | 61 | 4 |
+| Of those, low | 175 | 66 | 29 | 11 | 59 | 10 |
+| Additional findings in this pass | 25 | 25 | 0 | 0 | 0 | 0 |
 
-**Fixed** means a change in this review addresses the stated problem. **Gone** means the premise no longer held on recheck, often because the product changed independently. **Duplicate** directs the reader to the deciding finding, which itself can be left open. **Left** includes partial repairs, feature requests and conscious trade-offs as well as defects. Counts are of reports, not code changes or distinct bugs. The severity rows take the highest original label within each heading, not a new assessment of today’s harm (S22’s individual points all say low). Some high reports cover several effects; AP-17 has a high part alongside 55 high headings. S10 still describes stale copies of Slack cards even though S11 resolves the clipped text and link.
+**Fixed** means the review addressed the problem. **Gone** means the premise no longer held on recheck. **Duplicate** points to another report, whose own status matters. **Kept** means the limitation or behaviour remains on purpose for now, not that it was fixed. **Left** is work still outstanding. These are reports, not separate changes. Severity takes the highest original label in each heading; AP-17 contains a high part alongside 55 high headings. S22’s individual points are low.
 
-[All 149 recommendations](remaining.md): 22 reports worth fixing next, 121 to leave for now and six that reduce to three choices about alerts and sharing.
+[The 149 reconsidered reports](remaining.md) separate completed repairs, remaining work and continuing limits. The six questions about policy have been settled. The five high reports below are kept on purpose, not five fixes still to do.
 
-## What remains most important
+## The five high trade-offs
 
 | ID | What can still happen | Why it remains |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ The original review counted headings. **425 were findings; 44 were state-machine
 | [SH-1](verdicts/sharing.md) | A writer on someone else’s agent has no personal answer mark. | The Worker keeps the owner’s cursor. A writer-specific cursor and delivery policy would be different data, not a copy of the owner’s private attention. |
 | [S4](verdicts/slack.md) | A Slack requester hears the answer to their message, not all later scheduled or page work. | Replies are addressed per operation. Mirroring later prompts to a channel could reveal unrelated work. |
 
-Other limitations worth knowing: approval alerts have no separate retry/reminder queue (AP-15, G-8); a saved list can outlive a failed refresh (L28); manual compaction has no durable receipt for a late failure (H-29); an unsent card edit is not a synced draft; and automatic forwarding of a child’s later result is not implemented (INS-1). The child is told how to send that result to its parent. Forwarding every subsequent turn would need recipient identity, retry and loop handling.
+Other limitations worth knowing: an unsent card edit is not a synced draft; and automatic forwarding of a child’s later result is not implemented (INS-1). The child is told how to send that result to its parent. Forwarding every subsequent turn would need recipient identity, retry and loop handling.
 
 ## The common causes
 
@@ -46,23 +46,23 @@ Other limitations worth knowing: approval alerts have no separate retry/reminder
 
 The left link retains the original wording, steps and severity, including historical expectations that no longer apply. The right link gives the verdict and evidence for each ID. Columns count original findings only; additional IDs are below. `S-1` is Settings and `S1` is Slack.
 
-| Original notes | Entries | Fixed | Gone | Duplicate | Left | Decisions |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| [approvals](raw/approvals.md) | 30 | 8 | 10 | 4 | 8 | [approvals](verdicts/approvals.md) |
-| [cli](raw/cli.md) | 25 | 16 | 1 | 1 | 7 | [cli](verdicts/cli.md) |
-| [composing](raw/composing.md) | 32 | 13 | 1 | 6 | 12 | [composing](verdicts/composing.md) |
-| [global](raw/global.md) | 30 | 8 | 4 | 1 | 17 | [global](verdicts/global.md) |
-| [header](raw/header.md) | 28 | 17 | 6 | 2 | 3 | [header](verdicts/header.md) |
-| [instructions](raw/instructions.md) | 22 | 10 | 5 | 2 | 5 | [instructions](verdicts/instructions.md) |
-| [list](raw/list.md) | 30 | 12 | 10 | 3 | 5 | [list](verdicts/list.md) |
-| [phone-and-desktop](raw/phone-and-desktop.md) | 31 | 13 | 5 | 5 | 8 | [phone-and-desktop](verdicts/phone-and-desktop.md) |
-| [pi](raw/pi.md) | 29 | 6 | 0 | 1 | 22 | [pi](verdicts/pi.md) |
-| [settings](raw/settings.md) | 28 | 14 | 3 | 0 | 11 | [settings](verdicts/settings.md) |
-| [sharing](raw/sharing.md) | 37 | 15 | 5 | 5 | 12 | [archive](verdicts/archive.md) · [sharing](verdicts/sharing.md) |
-| [slack](raw/slack.md) | 22 | 10 | 0 | 2 | 10 | [slack](verdicts/slack.md) |
-| [start](raw/start.md) | 23 | 11 | 4 | 1 | 7 | [start](verdicts/start.md) |
-| [transcript](raw/transcript.md) | 28 | 15 | 2 | 0 | 11 | [transcript](verdicts/transcript.md) |
-| [waking](raw/waking.md) | 30 | 11 | 7 | 1 | 11 | [waking](verdicts/waking.md) |
+| Original notes | Entries | Fixed | Gone | Duplicate | Kept | Left | Decisions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| [approvals](raw/approvals.md) | 30 | 9 | 10 | 4 | 5 | 2 | [approvals](verdicts/approvals.md) |
+| [cli](raw/cli.md) | 25 | 16 | 1 | 1 | 7 | 0 | [cli](verdicts/cli.md) |
+| [composing](raw/composing.md) | 32 | 14 | 1 | 6 | 11 | 0 | [composing](verdicts/composing.md) |
+| [global](raw/global.md) | 30 | 10 | 4 | 1 | 15 | 0 | [global](verdicts/global.md) |
+| [header](raw/header.md) | 28 | 17 | 6 | 2 | 3 | 0 | [header](verdicts/header.md) |
+| [instructions](raw/instructions.md) | 22 | 12 | 5 | 2 | 2 | 1 | [instructions](verdicts/instructions.md) |
+| [list](raw/list.md) | 30 | 13 | 10 | 3 | 4 | 0 | [list](verdicts/list.md) |
+| [phone-and-desktop](raw/phone-and-desktop.md) | 31 | 13 | 5 | 5 | 6 | 2 | [phone-and-desktop](verdicts/phone-and-desktop.md) |
+| [pi](raw/pi.md) | 29 | 6 | 0 | 1 | 20 | 2 | [pi](verdicts/pi.md) |
+| [settings](raw/settings.md) | 28 | 14 | 3 | 0 | 8 | 3 | [settings](verdicts/settings.md) |
+| [sharing](raw/sharing.md) | 37 | 15 | 5 | 5 | 12 | 0 | [archive](verdicts/archive.md) · [sharing](verdicts/sharing.md) |
+| [slack](raw/slack.md) | 22 | 12 | 0 | 2 | 8 | 0 | [slack](verdicts/slack.md) |
+| [start](raw/start.md) | 23 | 11 | 4 | 1 | 4 | 3 | [start](verdicts/start.md) |
+| [transcript](raw/transcript.md) | 28 | 15 | 2 | 0 | 10 | 1 | [transcript](verdicts/transcript.md) |
+| [waking](raw/waking.md) | 30 | 12 | 7 | 1 | 10 | 0 | [waking](verdicts/waking.md) |
 
 ### Additional findings
 
@@ -99,7 +99,7 @@ The [original pilot](https://github.com/tmustier/cloud-agents/blob/6ac2e7d/docs/
 | B-11 | Fixed. No answer buttons in the list. A stale chat Yes cannot answer the next question, even when the next one also offers Yes. | `suggestedFor`, NS-4/15; delayed HTTP regression. |
 | B-12 | Gone in the list. Immediate chat suggestions hide on submission; held questions offer Undo. | P8, P9. |
 | B-13 | Fixed. A reconnecting chat identifies the gap and cannot supply a new read receipt. | TR-17, `settledEntry`. |
-| B-14 | Partly fixed. A failed list read can show its age. Scrolling can leave that message out of view. | L28. |
+| B-14 | Fixed. The refresh warning stays in sight after scrolling and clears on recovery. | L28. |
 | B-15 | Kept. Matching stream and list is intentional. A trailing compaction summary need not invalidate the previous answer. | `repliesAt`, NS-11. |
 | B-16 | Fixed for the two page controls. Only the count-bearing menu item stops descendants. Slack has no light Stop. | H-5, L1, S8. |
 | B-17 | Changed. Waiting, Working, Held up, Scheduled and approval are different things. Not every client names them alike. | [Glossary](glossary.md), W-2. |

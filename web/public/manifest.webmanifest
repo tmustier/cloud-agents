@@ -3,7 +3,10 @@
   "short_name": "Agents",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#fcfcfc",
-  "theme_color": "#fcfcfc",
-  "icons": [{ "src": "/icon.png", "sizes": "512x512", "type": "image/png" }]
+  "background_color": "#2b2f55",
+  "theme_color": "#fff7ee",
+  "icons": [
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
 }

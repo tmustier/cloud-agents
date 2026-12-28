@@ -35,6 +35,7 @@ import { moveOf } from "../clients/pi-roam/whose-move.ts";
 import { receiptOf, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
+import { NappingCloud, PulledCloud, SunnyCloud, useAllClear } from "./cloud.tsx";
 import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
@@ -181,11 +182,27 @@ function useDeferredListData(
   return useSyncExternalStore(gate.subscribe, gate.getSnapshot);
 }
 
+function keepRowsInView(notice: HTMLDivElement | null) {
+  const scroll = notice?.parentElement;
+  if (!notice || !scroll) {
+    return;
+  }
+  const resize = new ResizeObserver(() => {
+    scroll.style.scrollPaddingBlockStart = `${notice.offsetHeight}px`;
+  });
+  resize.observe(notice);
+  return () => {
+    resize.disconnect();
+    scroll.style.scrollPaddingBlockStart = "";
+  };
+}
+
 export function AgentList({
   agents: incomingAgents,
   approvals: incomingApprovals,
   problem,
   selected,
+  isInSight,
   refresh,
   onPrefetchScheduled,
   onPrefetchUsage,
@@ -195,6 +212,8 @@ export function AgentList({
   approvals: Approvals;
   problem: Problem | undefined;
   selected: string | undefined;
+  /** Whether nothing lies over it, as a chat does on a phone. */
+  isInSight: boolean;
   refresh: () => Promise<void>;
   onPrefetchScheduled?: () => void;
   onPrefetchUsage?: () => void;
@@ -314,6 +333,15 @@ export function AgentList({
   const dragNew = useDragNew(swipes.scroller, pressNew);
   const filterKey = project === undefined ? "all" : (project.id ?? "none");
   const approvalsKey = `${cards.waiting.map(({ agentId, taskId, key }) => `${agentId}/${taskId}/${key}`).join(",")}#${cards.problem?.text ?? ""}`;
+  const asking = sections
+    .filter(({ name }) => name === "pinned" || name === "needsYou")
+    .flatMap(({ nodes }) => nodes)
+    .filter((node) => needsOwner(node, now)).length;
+  const isAllClear = useAllClear(agents === undefined ? undefined : asking, isInSight);
+  const isAnyWorking = agents?.some(
+    ({ status, access, archivedAt }) =>
+      status === "running" && access === undefined && archivedAt === undefined,
+  );
   const hasFilters = projects.length > 1;
   const filters = <Projects projects={projects} picked={project} onPick={setPicked} />;
   return (
@@ -351,9 +379,14 @@ export function AgentList({
           )}
         </div>
       </header>
+      <PulledCloud scroller={swipes.scroller} />
       <div className="scroll" ref={swipes.scroller}>
         {!swipes.narrow && hasFilters && filters}
-        <Notice problem={problem} />
+        {problem !== undefined && (
+          <div className="list-problem" ref={keepRowsInView}>
+            <Notice problem={problem} />
+          </div>
+        )}
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
         <FlipScope
@@ -400,7 +433,9 @@ export function AgentList({
             ))}
           </SwipedContext>
         </FlipScope>
+        {isAnyWorking !== undefined && !isAllClear && <NappingCloud isAsleep={!isAnyWorking} />}
       </div>
+      {isAllClear && <SunnyCloud />}
       {swipes.narrow && swipes.context.swiped === undefined && (
         <HoldNew label={startLabel} recent={projects} onPress={pressNew} />
       )}
