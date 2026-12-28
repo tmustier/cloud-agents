@@ -1249,6 +1249,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("shows the note under a finished file when the tool is folded", async () => {
+    const id = await start(
+      '/send_file {"content":"First test","name":"results.txt","note":"All three checks passed."}',
+    );
+    const { until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(
+        'document.querySelector(".made .file-note")?.innerText === "All three checks passed."',
+      );
+      await until('document.querySelector(".made a")?.innerText === "results.txt"');
+    });
+  });
+
   it("shows the email a draft's number stands for, and sends it unless the press is taken back", async () => {
     const task = [
       '/tool_search {"query":"superhuman draft email"}',

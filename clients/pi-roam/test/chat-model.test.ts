@@ -256,7 +256,9 @@ it("keeps files, pictures and started agents out of the fold", () => {
 	}));
 	const entries = [
 		said(1, "user", "go"),
-		...used(2, "send_file", 'Uploaded file "a (1).png" (12 bytes, image/png). fileId=f-1 (notified agent x)'),
+		...used(2, "send_file", 'Uploaded file "a (1).png" (12 bytes, image/png). fileId=f-1 (notified agent x)', {
+			note: "The north entrance",
+		}),
 		...used(
 			3,
 			"ui",
@@ -272,7 +274,7 @@ it("keeps files, pictures and started agents out of the fold", () => {
 	const made = rows[2];
 	assert.ok(made?.kind === "made");
 	assert.deepEqual(made.files, [
-		{ id: "f-1", name: "a (1).png", contentType: "image/png", size: 12 },
+		{ id: "f-1", name: "a (1).png", contentType: "image/png", size: 12, note: "The north entrance" },
 		{ id: "m-1", name: "sydney.map.json", contentType: "application/vnd.cloud-agents.map+json", size: 99 },
 	]);
 	assert.deepEqual(made.agents, [{ callId: "c5", name: "Kid" }]);

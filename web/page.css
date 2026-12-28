@@ -436,6 +436,10 @@ p.under {
 }
 
 /* What scrolls keeps its layers to itself, below the buttons that float over it. */
+.list > .scroll {
+  scrollbar-gutter: stable;
+}
+
 .scroll {
   isolation: isolate;
   flex: 1;
@@ -1191,6 +1195,11 @@ p.under {
 
 .inside .turn > .fold {
   padding-inline-start: 0;
+}
+
+.file-note {
+  font-size: var(--text-dense);
+  overflow-wrap: anywhere;
 }
 
 .made {

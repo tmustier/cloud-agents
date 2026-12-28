@@ -429,7 +429,8 @@ function sentFile(call: Call): TimelineFile[] {
 	)
 		return [];
 	const file = namedFile(call.output);
-	return file === undefined ? [] : [file];
+	const note = call.name === "send_file" ? call.arguments.note?.trim() : undefined;
+	return file === undefined ? [] : [{ ...file, ...(note && { note }) }];
 }
 
 const changeOf = (
