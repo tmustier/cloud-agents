@@ -2491,9 +2491,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
           await new Promise((resolve) => setTimeout(resolve, 16));
           touch("touchmove", by, down);
         }
+        const plus = document.querySelector(".new").getBoundingClientRect();
+        const over = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2);
         touch("touchend", ...path.at(-1));
         const { pointerEvents, visibility } = getComputedStyle(document.querySelector(".list"));
-        return pointerEvents + " " + visibility;
+        return pointerEvents + " " + visibility + (over.closest(".chat") === null ? ", + over the chat" : "");
       })()`);
     const open = async () => {
       await phone.page.run("history.forward()");
