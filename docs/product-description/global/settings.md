@@ -2,13 +2,15 @@
 
 ## Summary
 
-In the list, open “Settings and more” (⋯), then “Settings”. `/settings` replaces the chat, not the list on wide screens. The sections, in order, are Models, GitHub and other keys, Connections, Your details, Secrets, Voice, Projects and Workspace. The name of the signed-in person is at the foot. Workspace is shared; the credentials belong to the person looking. Voice choices belong to this browser.
+Open “Settings and more” (⋯) in the list, then “Settings”. The index has three groups: Models, Connections, Secrets and Your details; Projects and Members; Voice and Platform keys. “Signed in as” and the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
 
-Source: `web/agent-list.tsx`, `web/settings.tsx`.
+Below 860 px, `/settings` shows the index and a press opens one part in its place. The heading changes to the part’s name. The back arrow is “All settings” within a part and “All agents” on the index. On a wider screen the agent list stays beside Settings. A sticky index marks the current part beside its rows. `/settings` starts on Models there. Each part has its own address, such as `/settings/secrets`.
+
+Source: `web/agent-list.tsx`, `web/settings.tsx`, `web/settings-parts.ts`, `web/page.css`.
 
 ## The simple case
 
-An admin scrolls to Workspace → New agents and selects “Workspace can prompt”. The default has not changed yet. The warning names the **owner** of each future agent, not necessarily the admin: workspace members can ask that agent to read the owner’s other agents and run commands with the owner’s sign-ins, connections and secrets at their cost. “Cancel” restores the saved choice. “Save” changes the starting point for future agents, not existing ones.
+An admin opens Members → “Who can open new agents” and selects “Workspace can prompt”. The default has not changed yet. The warning names the **owner** of each future agent, not necessarily the admin: workspace members can ask that agent to read the owner’s other agents and run commands with the owner’s sign-ins, connections and secrets at the owner’s cost. “Cancel” restores the saved choice. “Save” changes the starting point for future agents, not existing ones.
 
 Source: `web/settings-workspace.tsx`, `web/workspace.ts`.
 
@@ -16,143 +18,121 @@ Source: `web/settings-workspace.tsx`, `web/workspace.ts`.
 
 ```mermaid
 stateDiagram-v2
-    Reading --> Rows
-    Reading --> Notice: section unavailable
-    Notice --> Reading: foreground or reconnect
-    Rows --> Editing: Add or Change
-    Editing --> Rows: Cancel
-    Editing --> Saving: Save
-    Rows --> Confirming: Remove
-    Confirming --> Rows: Keep, Escape or press elsewhere
+    Index --> Part: choose a section
+    Part --> Index: back on phone
+    Part --> Rows: data available
+    Part --> Notice: read failed
+    Notice --> Part: foreground or reconnect
+    Rows --> Editing: expand a row
+    Editing --> Rows: fold without saving
+    Editing --> Saving: submit
+    Editing --> Confirming: Remove
+    Confirming --> Editing: Keep, Escape or press elsewhere
     Confirming --> Saving: confirm
     Saving --> Editing: form error
-    Saving --> Reading: accepted
+    Saving --> Rows: accepted and refreshed
 ```
 
 ### Starting
 
-Sections read separately. One can show “Loading…” or a failure while another is usable. Models and Keys each need the provider list. Your details supplies billing addresses to Secrets. Voice can show local choices even without the Worker.
+Settings requests the lists for the index together. Counts appear as each is known, only when positive. Models counts signed-in providers. Connections counts listed connections, including unfinished ones, plus GitHub if it has a token. Members counts active people, even though disabled people are still listed inside. Secrets, Projects and Platform keys count their entries. Voice and Your details have no counts. A missing number can therefore mean zero or not yet known.
 
 ### Ending at once
 
-An invalid name, missing value or incomplete payment card keeps the main button unavailable. Changing the open form within a section can discard unfinished text. Removing a stored value generally changes the action to a question beside “Keep”. Escape or pressing elsewhere disarms that question, not an ordinary form.
+Press an expandable row to reveal its controls. Press its heading again to fold it and discard unfinished text. Several rows can be open together. The two ways to add a connection share a space: switching between them closes the other. An invalid name, missing value or incomplete card keeps the submit button unavailable. “Remove” on stored keys and similar risky actions become a question beside “Keep”. Escape or pressing elsewhere disarms the question, not the ordinary form.
 
 ### Becoming a run
 
-No chat run starts. A form submits its values; an immediate choice such as a card’s billing address sends at selection. Model sign-in begins on opening its panel. Voice preferences save as they change.
+No chat run starts. Most forms submit with “Save”, “Add” or “Create”. Some choices, including a stored card’s billing address, apply at selection. Opening a provider that has a subscription but no sign-in starts sign-in at once. Voice preferences save locally as they change.
 
 ### While the agent works
 
-The saving control is disabled, not the whole screen. A server error stays with the form when it is still open. Each provider has its own sign-in steps. Settings does not pause running agents.
+The saving button is disabled, not the whole screen. Errors appear with the still-open form. Switching parts replaces the rows, closes their editors and starts the new part at the top. A part that has not loaded can show “Loading…” or a notice; it does not show all the other parts’ errors.
 
 ### When it ends
 
-After a successful write the affected section normally reads again. The form closes, or a sign-in offers “Done”. A replaced secret is not revealed. A replacement dated today may look identical to the previous row.
+A successful save normally closes that row and refreshes its data and count. A replaced value is not revealed. Replacing a key twice in one day may leave the same date. A completed model sign-in closes its row automatically.
 
-Source: `web/settings-part.tsx`, `web/hooks.ts`, `web/settings-*.tsx`.
+Source: `web/settings.tsx`, `web/settings-part.tsx`, `web/hooks.ts`.
 
 ## The parts
 
 ### Models
 
-Heading "Models". Under it: "Agents use the models of the providers you are signed in to. A subscription’s sign-in is renewed by itself."
+`/settings/models` shows providers with plan names where applicable. An unconfigured row says “Sign in” or “Add key”. An existing one says “Signed in” or “API key”; open it for the date, the available ways to change it, and “Sign out” or “Remove key”. Switching to a paid-by-use API key replaces the subscription sign-in for that provider.
 
-One row per provider, named by its subscription where it has one: "Anthropic (Claude Pro/Max)", "OpenAI (ChatGPT Plus/Pro)", "OpenRouter", "OpenCode Go". The grey line is one of "Not signed in", "Signed in since 14 Dec 2026", or "Uses an API key, paid by use, since 26 Dec 2026". Buttons, as they apply:
+“Asking the provider…” can lead to a code to copy and enter in a new tab, a link followed by a code or return address to paste here, or a provider question. “Use a link instead” and “Use a code instead” switch methods when offered. The page checks a waiting sign-in every two seconds when it needs no input here. A failed attempt offers “Try again”. Switching methods, folding this row or leaving Models ends that attempt; the provider tab may still be open. Opening a *different* provider row need not close this one.
 
-| Button | When | What it does |
-| --- | --- | --- |
-| "Sign in" / "Sign in again" | the provider has a subscription sign-in; "again" when signed in that way | opens the sign-in panel (below) |
-| "Use an API key" / "Replace the key" | the provider takes a key; "Replace" when a key is in use | opens a password field "*Provider* API key" with "Save" and "Cancel" |
-| "Sign out" | signed in either way | risky: "Sign out?" and "Keep"; then removes the sign-in |
-
-A provider has one sign-in at a time. Storing an API key for Claude while signed in with the subscription replaces the subscription sign-in, and signing in replaces the key; neither button says so. The key's value is not checked: anything is accepted and shows as "Uses an API key…".
-
-**The sign-in panel.** Opening it starts a sign-in on the Worker at once and shows "Asking the provider…". Then one of:
-
-- *A code to type at the provider* (ChatGPT): "Open the provider’s page, sign in, and type this code there:", the code in large type ("ND75-5SR1P") with a copy button, a button "Open auth.openai.com" (new tab), and "This page goes on by itself once the provider knows it’s you." The page asks the Worker every 2 seconds. Under it: "Use a link instead" and "Cancel".
-- *A link, then a code to paste here* (Claude): a button "Open claude.ai" (new tab), a text field labelled with the provider's own question ("Paste the code Anthropic shows after you sign in:"), "Continue" (greyed while empty) and "Cancel".
-- *A link whose last page is pasted here* ("Use a link instead"): the button to open the provider, the note "After you sign in, the browser tries to open a page on this device that isn’t there. Copy that page’s address and paste it below.", a field, and "Use a code instead".
-- *A choice*, if the provider asks one the Worker cannot answer for the person: the question and one outlined button per option.
-
-It ends as "Signed in." with a "Done" button (the row above already reads "Signed in since …", and every model picker in the page re-reads its models), or as a red notice with the reason in one line ("The provider said: …", "The provider refused that code.") and "Try again", the other way where there is one, and "Close".
-
-Closing the panel by any means (Cancel, the row's button again, opening "Use an API key" on any row, leaving Settings) ends the sign-in on the Worker without a word. A sign-in in progress also ends when: the same provider's sign-in is started anywhere else (another tab or device of the same person; the first panel then shows "This sign-in is over. Start it again."), 20 minutes pass, or the Worker restarts. Returning from the provider's tab to find the panel gone or over means starting again and getting a new code.
-
-> Technical note: sign-ins in progress live in the memory of the person's `Control` object, kept awake by a 15-second timer while one waits. Nothing about them is stored.
-
-Source: `web/settings-models.tsx`, `src/logins.ts`, `src/index.ts` (`/logins`, `/credentials`), `src/models.ts` (`signIns`), `test/logins.test.ts`. Seen in the preview: code flow to "Signed in."; the paste flow refused and "Try again"; "Sign out?" / "Keep"; text typed into the paste field gone after leaving and returning.
-
-### GitHub and other keys
-
-Heading "GitHub and other keys". Under it: "Agents never see these. GitHub’s is added to their requests to GitHub, outside their machines."
-
-- A "GitHub" row is always there: "No token" with "Set a token", or "Token set on 16 Nov 2026" with "Replace" and "Remove" (risky). The form adds an outlined button "Make a token on GitHub" above the field "GitHub token"; it opens `github.com/settings/tokens/new` in a new tab with the description "cloud-agents" and the scopes `repo`, `workflow`, `read:org`, `admin:repo_hook` filled in.
-- One row per other stored key, named exactly as stored ("slack-bot"): "Set on 16 Nov 2026", "Replace" (field "New value of slack-bot") and "Remove" (risky).
-- "Add a key" at the end opens: "Name, such as slack-bot or cloudflare-observability", "Value", "Save", "Cancel". Under them, once a name is typed and wrong: "Name it with letters, digits, dots and hyphens." (underscores also pass) or "That name is already in use. Check Model sign-ins or the keys above."
-
-The names matter and the screen does not list them. The product looks for keys called `slack-bot`, `cloudflare-alerts`, `cloudflare-observability` and `cloudflare-analytics` (the last turns on Cloudflare costs in [Usage](usage.md) and the daily cost check); any other name is stored and used by nothing unless something asks for it by that name. They are documented only in the repository's README.
-
-“Add a key” reserves provider IDs, existing keys and `github`, even if a provider has no active sign-in. Use the named row to replace a key. The GitHub token link opens GitHub in another tab.
-
-Source: `web/settings-keys.tsx`, `web/settings-models.tsx`.
+Source: `web/settings-models.tsx`, `src/logins.ts`.
 
 ### Connections
 
-“Add a connection” opens the directory. Pick a service, supply a key, sign in, or supply the service’s app details when asked. In a normal browser the sign-in takes over the tab; a successful return scrolls Settings to Connections and identifies the connected service. A standalone home-screen app can take a separate browser path. A connection still starting is checked every two seconds. “Not signed in yet” and “Couldn’t connect” are settled states with actions, not progress indicators.
+`/settings/connections` starts with GitHub once credentials load. “Add token” or “Connected” opens the token form, including “Make a token on GitHub” in a new tab. A saved token shows its date, “New GitHub token” and “Remove”.
 
-A working service says how freely agents can use it. “Manage” opens access controls where available, counts of tools offered and needing approval, and “Disconnect” with a second press. Some services accept “Add another account” as a new named connection. Others manage addresses within one connection: the default is identified and a link opens a separate sign-in for another account.
+Other rows show the app, account if named, and access (“Read only”, “Asks first” or “Full access”) or a next step. Open a working row to see tool counts, change access on added connections, add another account where supported, or “Disconnect” with a second press. A service that handles several accounts itself can show the default address and open a separate sign-in for another.
 
-“Add one by its address” asks for the server’s tool prefix, HTTPS address, description, authentication and access. A server using a key is registered before its key is set. For an OAuth server, a failed attempt to **start** sign-in removes the new registration and leaves the form and error. Leaving after reaching the provider is different: the service may remain unfinished, with “Sign in” or “Try again” and “Remove”.
+- “Add app” opens the directory. Depending on the service, sign in, enter an API key or supply app details. Normal browser sign-in takes over this tab. Success returns to Connections and can show “*Service* is connected. New agents can use it.” A home-screen app can take a separate browser path.
+- “Add MCP server” asks for the name, HTTPS address, description, authentication and access. A key-based server is registered before its key is set. A failure to **start** OAuth removes the new registration and leaves the form with its error. Leaving after reaching the provider can instead leave a row waiting for sign-in.
 
-Source: `web/settings-connections.tsx`, `web/connector-forms.tsx`, `web/connector-directory.tsx`, `src/index.ts`.
+“Connecting…” is checked again every two seconds. “Couldn’t connect” is not a progress indicator. Open the row for “Try again” or the key field. “Remove” on an unfinished connection acts immediately.
 
-### Your details
-
-Phone, email and named addresses are details for filling forms, separate from login email and secrets. Enter a phone with its country code. An address can be made the default, edited or removed. A card can refer to one of these addresses. These are details the agent can ask to read.
-
-Source: `web/settings-details.tsx`, `src/addresses.ts`.
+Source: `web/settings-connections.tsx`, `web/settings-keys.tsx`, `web/connector-rows.ts`, `web/connector-forms.tsx`, `src/index.ts`.
 
 ### Secrets
 
-“Every agent” and repository headings separate scopes. A repository overrides the same name for every agent. “Add a secret” asks for a variable name, repository (blank for every agent), value and how agents get it. A duplicate within one scope is refused, including if someone else just added it. “Replace the value” changes only the value. “Remove” asks again.
+`/settings/secrets` groups names under “All repositories” and individual repositories. A repository-specific entry overrides the same name for all repositories. “Add secret” asks for a type, name, value or card details and “For agents in”. The repository picker starts on “All repositories”. An add cannot replace an existing secret in that scope. Open the existing row for “New value” or “Replace card”, or to remove it.
 
-- “Added to requests”: name trusted HTTPS hosts, optionally paths, and a header when Authorization: Bearer is not right. The agent can use the secret without seeing it.
-- “In the environment”: the agent and programs it runs can read and send the value. The warning is beside this choice.
-- “Typed into pages”: a payment card (number, expiry, security code and name) or one line of text. “No asking” or “Ask first” decides whether typing needs approval. A stored row can switch that choice. Without addresses the row points to Your details; with one it names it; with several the billing choice saves immediately.
+- “API key”: enter trusted hosts, optionally with paths. A blank header uses Authorization: Bearer. The agent uses the key without reading it.
+- “Environment variable”: agents and the programs they run can read, print and send the value.
+- “Payment card” and “Text for web forms”: typed into a page without revealing the value to the agent. “Ask me each time” starts off for a new secret. On a saved one the switch applies immediately and the row says “Asks first” when enabled. A card can also use an address from Your details.
 
 Source: `web/settings-secrets.tsx`, `src/secret-store.ts`, `src/secrets-api.ts`.
 
-### Voice
+### Your details
 
-Choose voice and language, drag “Speed” and “Pause before sending”, or press “Test” for a spoken sample. “Playing…” lasts through the sample. The preferences live on this device, not in another member’s settings or on a second phone. These are for the direct voice conversation, not the separate live call.
+`/settings/details` has “Contact” for phone and email and “Addresses” for named addresses. Open a stored address to edit, remove or make it the default. “Add address” creates another. Agents can read these details for forms. This email is separate from the member’s sign-in email.
 
-Source: `web/settings-voice.tsx`, `web/voice/prefs.ts`.
+Source: `web/settings-details.tsx`, `src/addresses.ts`.
 
 ### Projects
 
-“New project” appears once the project list loads. A row has its name, repository if any, agent count, optional sharing, “Change” and “Remove”. Removing it leaves agents in no project. Changing its sharing can change existing agents, unlike the workspace default. See [Projects](../chat/projects.md).
+`/settings/projects` lists names, repository and sharing where applicable, and agent counts. Open a row to edit it. “Remove” warns “Its agents stay, in no project.” “New project” appears once the list loads and submits with “Create”. Changing a project’s sharing can affect existing agents, unlike the workspace default. See [Projects](../chat/projects.md).
 
 Source: `web/settings-projects.tsx`.
 
-### Workspace
+### Members
 
-Everyone sees the directory, with names, IDs, roles, email or “No email on file”, and disabled rows. An admin can add a member, change name, email or role, disable someone else, or explicitly “Let in again”. Editing a disabled row preserves the block. The member ID cannot be changed. The deployment owner remains an admin. An email here does not grant entry through Cloudflare Access by itself.
+`/settings/members` shows names, “(you)”, email or “No email on file”, and “Admin” or “Disabled” where applicable. Only admins can expand these rows to edit name, sign-in email and role, or choose “Add member”. The ID is set at creation. The deployment owner remains an admin. Adding an email does not grant entry through Cloudflare Access by itself.
 
-“New agents” is read-only for non-admins. An admin can stage Private, Workspace can read or Workspace can prompt and save the change described above. Project or explicit choices take precedence.
+“Disable” asks again. Editing a disabled member leaves them disabled; “Enable” lets them in. Under “Who can open new agents”, members see the default and admins can change it as described above. Project and explicit choices take precedence.
 
 Source: `web/settings-workspace.tsx`, `src/members.ts`, `src/index.ts`.
+
+### Voice
+
+`/settings/voice` has Voice and Language selectors, Speed (0.70–1.50×) and Pause before sending (0.4–1.6 seconds). “Play a sample” becomes “Playing…” during playback. The note distinguishes tapping the phone in a chat to talk from holding it for Codex Live. Preferences belong to this browser, not a second phone.
+
+Source: `web/settings-voice.tsx`, `web/voice/prefs.ts`.
+
+### Platform keys
+
+`/settings/platform` is for cloud-agents and named jobs. “Add key” offers unused known keys, including “Slack bot token”, “Slack signing secret”, “Cloudflare costs”, “Cloudflare errors”, “Cloudflare alerts” and “Cloudflare deploys”. Pick one to see its purpose, or choose “Other” to type a name. For example, “Cloudflare costs” stores the `cloudflare-analytics` key used by [Usage](usage.md).
+
+An existing key opens to its description where known, date added, “New value” and “Remove”. Model providers, GitHub, connector credentials and the internally generated `web-push` key are not listed as platform keys. Their names cannot be reused in this form.
+
+Source: `web/settings-keys.tsx`.
 
 ## Variants
 
 | Variant | Set before | Changed during |
 | --- | --- | --- |
-| Device | Narrow: replaces the list; back arrow "All agents" and swipe-back (not from inside a field); every part in one column; fields are 16 px so the phone does not zoom; opening a form opens the keyboard. Wide: beside the list in a column at most 760 px wide; no back or close control. The parts, words and buttons are the same at both widths. | Resizing keeps open forms and typed text. |
+| Device | Below 860 px: index or one part. Wide: agent list, index and selected part. | A named route keeps its part on resize. At bare `/settings`, narrowing replaces Models with the index. |
 | The agent's state | No effect on the screen. A working agent gets a new or replaced secret at its next step; a removed sign-in, key or connection fails it at its next use, in its own chat. | Same. |
 | Whose agent | Everything here is the reader's own. Another member's agent that the reader prompts runs with its owner's sign-ins, connections and secrets, not the reader's. | Changing the workspace default affects future agents; a project change can affect existing agents; described in [chat/sharing.md](../chat/sharing.md). |
-| Kind of agent | Secrets go by the repository an agent started in, not by its project; an agent in no repository gets only "Every agent" secrets. Connections and model sign-ins apply to every kind, runner or sandbox. | No effect. |
-| Keys held | Enter submits a valid form. Escape disarms a dangerous action. | Use Cancel to abandon an inline edit. |
+| Kind of agent | Repository scope follows the starting repository, not project membership. | Changing projects does not change which repository supplied the secrets. |
+| Keys held | Enter submits a valid form. Escape disarms a risky action. | Fold an ordinary row to discard its inputs. |
 
-Admin and member differ only in "Workspace": a member has no "Change", "Disable", "Let in again" or "Add a member", and reads the default as a sentence. The Worker refuses those requests from a member with "admin role required" whatever the page shows. Everything else on the screen is the same for both.
+Admin and member differ in Members: non-admins can read the directory and the default but cannot edit either.
 
 ## Cancel and interrupt
 
@@ -160,9 +140,9 @@ Admin and member differ only in "Workspace": a member has no "Change", "Disable"
 
 | Event | A form open or a button armed | A request in flight, or waiting at a provider |
 | --- | --- | --- |
-| Stop | No effect; no agent is involved. "Cancel" or "Keep" is the local stop. | A request cannot be cancelled. A model sign-in is cancelled by "Cancel" or by closing its panel. An OAuth sign-in for a connection has no cancel; "Disconnect" removes it. |
+| Stop | No run to stop. Fold a row or press “Keep” on a confirmation. | A sent write cannot be recalled. Folding a pending model sign-in cancels the attempt, not its external tab. |
 | Sending another message meanwhile | Not possible from this screen. | Same. |
-| Going elsewhere in the page | Every open form, typed value and armed button is lost without a question, at both widths. On a desktop a click on any agent in the list beside it does this. | The request completes on the Worker; its result is not shown. A model sign-in is cancelled on leaving. A connection's sign-in survives and shows as "Waits for you to sign in." on return. |
+| Going elsewhere in the page | Changing parts or leaving Settings loses unfinished forms. Opening a sibling row usually keeps them. | A sent write can finish off screen. An unfinished connection may still offer “Sign in” on return. |
 | The agent finishes, asks or fails meanwhile | No effect here. Wide: the list beside it updates. Narrow: nothing shows. | Same. |
 | An approval or another agent's question arrives | Wide: the card appears above the list. Narrow: nothing shows until the owner goes back. | Same. |
 | The agent is woken by something else | No effect. | No effect. |
@@ -172,11 +152,11 @@ Admin and member differ only in "Workspace": a member has no "Change", "Disable"
 | The sign-in runs out | The page reloads itself to sign in again unless the cursor is in a text field at that moment; a form whose field has lost focus, or whose focus is on the role drop-down or a button, is lost in the reload. | The request fails with the sign-in notice and a "Sign in" button, which reloads. |
 | Second device or tab, or another member | Rows changed elsewhere appear when this tab is next shown. Two tabs replacing the same value: the last one wins, silently. | Starting the same provider's model sign-in elsewhere ends this one: "This sign-in is over. Start it again." An admin disabling the reader ends the reader's access at their next request. |
 | The target changes underneath | A key, secret, project or member removed elsewhere: its row and any form under it go at the next read. | A save on something just removed: the Worker's own refusal ("no such secret", "no such project") or, for keys and members, it is created again. |
-| The window changes | Open forms are kept. The keyboard opening scrolls the field into view (the browser's doing). | No effect. |
+| The window changes | A route change can discard a form; the keyboard itself does not. | The selected part follows the address and width as above. |
 
 ## Interactions with other systems
 
-**Access and sharing.** Each member has their own copy of everything but the member list and the workspace default. There are no workspace-wide keys or secrets. Changing "New agents" changes how every member's future agents are shared and none that exist. An admin cannot see or change another member's sign-ins, keys, connections or secrets.
+**Access and sharing.** Each member has their own copy of everything but the member list and the workspace default. There are no workspace-wide keys or secrets. Changing “Who can open new agents” changes how every member's future agents are shared and none that exist. An admin cannot see or change another member's sign-ins, keys, connections or secrets.
 
 **What is kept, and where.** Credentials, connections, contact details and projects are saved for the member on the Worker. The directory and workspace default are shared. Voice is local. Normal form drafts are not stored.
 
@@ -186,15 +166,15 @@ Admin and member differ only in "Workspace": a member has no "Change", "Disable"
 
 **Offline and reconnection.** Each part fails by itself with its own notice and reads again when the page is shown again or comes back online. Nothing is queued.
 
-**Other devices and members.** See the table. A change by an admin to a member's role takes effect at that member's next read of "Workspace".
+**Other devices and members.** See the table. A change by an admin to a member's role takes effect at that member's next read of Members.
 
 **Notifications and unread.** None. A connection that stops working, a sign-in that expires or a key that is refused is discovered only when an agent fails for it or the owner opens this screen.
 
 **Slack, the command line and Pi.** CLI alternatives include `login`, `creds key`, `connectors add`, `secrets set`, `users add` and `workspace sharing`. The web edit of a disabled person differs from adding that ID again via CLI.
 
-**Phone and desktop.** The same screen. The only differences are the back arrow and the width of the column.
+**Phone and desktop.** On a phone the part replaces the index; on desktop the selected link remains marked beside it.
 
-**Keyboard and assistive technology.** Labelled sections, grouped rows and notices with alert semantics. A changed destructive action is a new button, not a dialog.
+**Keyboard and assistive technology.** The index is a named navigation region with real links and a current-page marker. Expandable row buttons report their open state. Errors are alerts.
 
 ## Edge cases
 
@@ -202,6 +182,6 @@ A change on another device is not a lock on an open form. The last replacement c
 
 ## Open questions and verification
 
-Seen in the preview: the eight sections, disabled member actions and the staged workspace warning. Secret conflicts and disabled-state preservation are covered by storage tests. Provider windows, genuine credentials and changes across devices were read from code, not tried. See [verdicts](../verdicts/settings.md).
+The redesigned navigation, labels and merged safeguards were checked in code. Storage tests cover duplicate secrets and disabled members. Provider sign-ins, cross-device behavior and the redesigned screens were not exercised in this documentation pass. See [verdicts](../verdicts/settings.md).
 
-Verified against tmustier/cloud-agents commit `f8ff6e2`.
+Verified against tmustier/cloud-agents commits `41dd55b` (released redesign) and `8ab340e` (merged fixes).
