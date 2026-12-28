@@ -1,8 +1,30 @@
 import type { Ask } from "./asks.ts";
 import { isAgentBusy } from "./protocol.ts";
 import type { AgentFleetReport, AgentRecord, AgentRunState } from "./protocol.ts";
+import type { Sql as StoredSql } from "./sql.ts";
 
 type Sql = { exec: (query: string, ...bindings: Array<string | number | null>) => object };
+
+// agent-default (not a user rule): 2026-12-28 — Thomas agreed to 30 days after archiving, or sooner; a week is when Amp
+// deletes an idle machine.
+const BACKUPS_KEPT_MS = 7 * 24 * 3_600_000;
+// agent-default (not a user rule): 2026-12-28 — agents whose backups are deleted at a time, as each one's object wakes for it.
+const DELETED_AT_ONCE = 20;
+
+/** The agents archived for long enough that their files are to go, those longest archived first. */
+export function withOldBackups(sql: StoredSql, owner: string, now: number): Array<string> {
+  return sql
+    .exec<{ id: string }>(
+      `SELECT id FROM agents WHERE owner = ? AND archived_at < ?
+         AND (backups_deleted_at IS NULL OR backups_deleted_at < archived_at)
+       ORDER BY archived_at LIMIT ?`,
+      owner,
+      now - BACKUPS_KEPT_MS,
+      DELETED_AT_ONCE,
+    )
+    .toArray()
+    .map(({ id }) => id);
+}
 
 /** What a running agent does now. */
 export function writeStep(sql: Sql, owner: string, id: string, step: string, now: number): void {
