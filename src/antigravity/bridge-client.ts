@@ -27,6 +27,13 @@ export type CallEvent = Placed & {
   arguments: JsonObject;
 };
 
+export type UsageEvent = Placed & {
+  type: "usage";
+  used?: number;
+  size?: number;
+  usage?: { [field: string]: number };
+};
+
 export type EndEvent = Placed & {
   type: "end";
   stop: "end" | "cancelled" | "refused" | "length" | "error";
@@ -35,6 +42,8 @@ export type EndEvent = Placed & {
   /** The bridge was started again while the turn ran. */
   interrupted: boolean;
   usage?: { [field: string]: number };
+  used?: number;
+  size?: number;
 };
 
 /** One line of the bridge's event log (docs/antigravity/README.md). */
@@ -43,11 +52,14 @@ export type BridgeEvent =
   | ToolEvent
   | CallEvent
   | (Placed & { type: "result" })
+  | UsageEvent
   | EndEvent;
 
 export type PromptBlock =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string };
+
+export type ResultBlock = PromptBlock;
 
 export type TurnRequest = {
   id: string;
@@ -60,9 +72,17 @@ export type TurnRequest = {
   tools: Array<{ name: string; description: string; inputSchema: object }>;
 };
 
-export type BridgeOption = { id: string; values: Array<{ value: string; name: string }> };
+export type BridgeOption = {
+  id: string;
+  current?: string;
+  values: Array<{ value: string; name: string }>;
+};
 
-export type BridgeHealth = { turn: string | undefined; options: Array<BridgeOption> };
+export type BridgeHealth = {
+  turn: string | undefined;
+  options: Array<BridgeOption>;
+  contextWindow?: number;
+};
 
 /** The bridge did not answer, or not as its contract says. Asking again is safe: its requests change nothing twice. */
 export class BridgeUnreachable extends Error {
@@ -139,6 +159,18 @@ export function parseEvent(value: unknown): BridgeEvent | undefined {
         ? { ...placed, type, id, name, arguments: isJsonObject(given) ? given : {} }
         : undefined;
     }
+    case "usage": {
+      const usage = usageIn(value["usage"]);
+      const used = typeof value["used"] === "number" ? value["used"] : undefined;
+      const size = typeof value["size"] === "number" ? value["size"] : undefined;
+      return {
+        ...placed,
+        type,
+        ...(used !== undefined && { used }),
+        ...(size !== undefined && { size }),
+        ...(usage !== undefined && { usage }),
+      };
+    }
     case "end": {
       const stop = STOPS.find((one) => one === value["stop"]);
       if (stop === undefined) {
@@ -146,6 +178,8 @@ export function parseEvent(value: unknown): BridgeEvent | undefined {
       }
       const usage = usageIn(value["usage"]);
       const error = stringIn(value["error"]);
+      const used = typeof value["used"] === "number" ? value["used"] : undefined;
+      const size = typeof value["size"] === "number" ? value["size"] : undefined;
       return {
         ...placed,
         type,
@@ -154,6 +188,8 @@ export function parseEvent(value: unknown): BridgeEvent | undefined {
         ...(error !== undefined && { error }),
         ...(typeof value["code"] === "number" && { code: value["code"] }),
         ...(usage !== undefined && { usage }),
+        ...(used !== undefined && { used }),
+        ...(size !== undefined && { size }),
       };
     }
     default:
@@ -167,9 +203,11 @@ function parseOptions(value: unknown): Array<BridgeOption> {
       return [];
     }
     const { id, values } = option;
+    const current = stringIn(option["current"]);
     return [
       {
         id,
+        ...(current !== undefined && { current }),
         values: (Array.isArray(values) ? values : []).flatMap((entry: unknown) => {
           const chosen = isJsonObject(entry) ? stringIn(entry["value"]) : undefined;
           return chosen === undefined || !isJsonObject(entry)
@@ -218,8 +256,12 @@ export class Bridge {
   }
 
   async health(): Promise<BridgeHealth> {
-    const { turn, options } = await this.#ask("GET", "/health");
-    return { turn: stringIn(turn), options: parseOptions(options) };
+    const { turn, options, contextWindow } = await this.#ask("GET", "/health");
+    return {
+      turn: stringIn(turn),
+      options: parseOptions(options),
+      ...(typeof contextWindow === "number" && contextWindow > 0 && { contextWindow }),
+    };
   }
 
   /** The events after `after`, waiting for the first of them; none when there was none in that time. */
@@ -248,12 +290,31 @@ export class Bridge {
   }
 
   /** Answers a `call`. False when nobody waits for it any more, as its turn is over, and it was not answered before. */
-  async postResult(id: string, text: string, isError: boolean): Promise<boolean> {
+  async postResult(
+    id: string,
+    text: string,
+    isError: boolean,
+    content?: ReadonlyArray<ResultBlock>,
+  ): Promise<boolean> {
     const { delivered } = await this.#ask("POST", "/results", {
-      body: { id, text, isError },
+      body: { id, text, isError, ...(content !== undefined && { content }) },
       unknown: { delivered: false },
     });
     return delivered === true;
+  }
+
+  /** Asks `agy` to compact its live session context. */
+  async compact(
+    signal?: AbortSignal,
+  ): Promise<{ compacted: boolean; used?: number; size?: number }> {
+    const { compacted, used, size } = await this.#ask("POST", "/compact", {
+      ...(signal !== undefined && { signal }),
+    });
+    return {
+      compacted: compacted === true,
+      ...(typeof used === "number" && { used }),
+      ...(typeof size === "number" && { size }),
+    };
   }
 
   async cancel(): Promise<void> {

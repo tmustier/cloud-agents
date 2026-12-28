@@ -1,5 +1,6 @@
 /** A model's id in words: `anthropic/claude-sonnet-5-5` is Claude Sonnet 5.5. */
 export function modelName(id: string): string {
+	if (id === "antigravity/default") return "Antigravity";
 	const words: string[] = [];
 	for (const word of (id.split("/").at(-1) ?? id).split("-")) {
 		const last = words.at(-1);

@@ -104,7 +104,14 @@ const STEPS = {
       toolCallId: tool.id,
       status: "in_progress",
     });
-    if (tool.output !== undefined) {
+    if (tool.diff !== undefined) {
+      update(run.sessionId, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: tool.id,
+        status: tool.failed === true ? "failed" : "completed",
+        content: [{ type: "diff", ...tool.diff }],
+      });
+    } else if (tool.output !== undefined) {
       update(run.sessionId, {
         sessionUpdate: "tool_call_update",
         toolCallId: tool.id,
@@ -139,7 +146,10 @@ const STEPS = {
     run.release = () => abort.abort();
     try {
       const result = await mcp(servers.get(run.sessionId), "tools/call", call, abort.signal);
-      STEPS.text(run, `${result.isError ? "tool failed" : "tool said"}: ${result.content[0].text}`);
+      const parts = (result.content ?? []).map((item) =>
+        item.type === "image" ? `image:${item.mimeType}:${item.data}` : item.text,
+      );
+      STEPS.text(run, `${result.isError ? "tool failed" : "tool said"}: ${parts.join(" | ")}`);
     } catch (error) {
       if (!run.cancelled) {
         throw error;
@@ -151,13 +161,23 @@ const STEPS = {
       run.release = resolve;
     });
   },
-  usage: (run, turnUsage) => {
+  usage: (run, given) => {
+    const hasEnvelope =
+      given &&
+      typeof given === "object" &&
+      ("used" in given || "size" in given || "turnUsage" in given);
+    const used = hasEnvelope ? given.used : 10;
+    const size = hasEnvelope ? given.size : 100;
+    const turnUsage = hasEnvelope ? given.turnUsage : given;
     update(run.sessionId, {
       sessionUpdate: "usage_update",
-      used: 10,
-      size: 100,
-      _meta: { antigravity: { turnUsage } },
+      ...(used !== undefined && { used }),
+      ...(size !== undefined && { size }),
+      ...(turnUsage !== undefined && { _meta: { antigravity: { turnUsage } } }),
     });
+  },
+  resultUsage: (run, usage) => {
+    run.resultUsage = usage;
   },
   stop: (run, reason) => {
     run.stop = reason;
@@ -173,6 +193,9 @@ const STEPS = {
 function stepsOf(prompt) {
   const texts = prompt.filter((block) => block.type === "text").map((block) => block.text);
   const last = texts.at(-1) ?? "";
+  if (last === "/compact") {
+    return [{ usage: { used: 500, size: 1_048_576 } }, { text: "Compacted." }];
+  }
   if (last.startsWith("[")) {
     return JSON.parse(last);
   }
@@ -187,7 +210,13 @@ async function runTurn(run) {
   turn = null;
   for (const id of run.prompts) {
     if (run.error === undefined) {
-      send({ id, result: { stopReason: run.cancelled ? "cancelled" : run.stop } });
+      send({
+        id,
+        result: {
+          stopReason: run.cancelled ? "cancelled" : run.stop,
+          ...(run.resultUsage !== undefined && { usage: run.resultUsage }),
+        },
+      });
     } else {
       send({ id, error: run.error });
     }

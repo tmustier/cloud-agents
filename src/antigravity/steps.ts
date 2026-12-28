@@ -22,8 +22,11 @@ const says = (text: string, isError = false): ToolExecutionResult => ({
   isError,
 });
 
-/** An edit as the bridge writes it, as a patch: its lines are not numbered, as the CLI does not say where they are. */
+/** An edit as the bridge writes it, as a unified patch. */
 function patchOf(output: string): string | undefined {
+  if (output.startsWith("@@ -")) {
+    return output;
+  }
   return output.startsWith("--- ")
     ? output.replaceAll(/^--- (.*)$/gm, "@@ -1 +1 @@ $1")
     : undefined;

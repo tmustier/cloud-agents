@@ -60,8 +60,16 @@ describe("the Antigravity bridge", () => {
       { type: "tool", ...tool, first: 3, status: "done", output: "a\nb" },
       { type: "text", text: "permission: once" },
       { type: "text", text: "fs: -32601" },
+      { type: "usage", used: 10, size: 100, usage: { inputTokens: 5, outputTokens: 2 } },
+      { type: "usage", used: 10, size: 100, usage: { inputTokens: 1, outputTokens: 1 } },
       { type: "text", text: "Done." },
-      { type: "end", stop: "end", usage: { inputTokens: 6, outputTokens: 3 } },
+      {
+        type: "end",
+        stop: "end",
+        used: 10,
+        size: 100,
+        usage: { inputTokens: 6, outputTokens: 3 },
+      },
     ]);
 
     const [start] = received(dir, "started");
@@ -379,5 +387,200 @@ describe("the Antigravity bridge", () => {
     expect((await call("GET", "/events?after=-1")).status).toBe(400);
     expect((await call("GET", "/mcp")).status).toBe(405);
     expect((await call("GET", "/nothing")).status).toBe(404);
+  });
+
+  it("emits step deltas for cumulative turnUsage and remainder from prompt result without double-counting", async () => {
+    const dir = folder();
+    const { turn, untilEnd } = await bridge(dir);
+    await turn("one", [
+      {
+        usage: {
+          used: 11_752,
+          size: 1_048_576,
+          turnUsage: {
+            inputTokens: 11_639,
+            outputTokens: 113,
+            cachedReadTokens: 0,
+            totalTokens: 11_752,
+          },
+        },
+      },
+      {
+        usage: {
+          used: 17_482,
+          size: 1_048_576,
+          turnUsage: {
+            inputTokens: 17_188,
+            outputTokens: 406,
+            cachedReadTokens: 11_639,
+            totalTokens: 29_233,
+          },
+        },
+      },
+      {
+        resultUsage: {
+          inputTokens: 19_000,
+          outputTokens: 506,
+          cachedReadTokens: 28_639,
+          totalTokens: 48_145,
+        },
+      },
+      { text: "Done." },
+    ]);
+    const events = await untilEnd();
+    expect(without(events)).toEqual([
+      {
+        type: "usage",
+        used: 11_752,
+        size: 1_048_576,
+        usage: {
+          inputTokens: 11_639,
+          outputTokens: 113,
+          cachedReadTokens: 0,
+          totalTokens: 11_752,
+        },
+      },
+      {
+        type: "usage",
+        used: 17_482,
+        size: 1_048_576,
+        usage: {
+          inputTokens: 5549,
+          outputTokens: 293,
+          cachedReadTokens: 11_639,
+          totalTokens: 17_481,
+        },
+      },
+      { type: "text", text: "Done." },
+      {
+        type: "usage",
+        used: 17_482,
+        size: 1_048_576,
+        usage: {
+          inputTokens: 1812,
+          outputTokens: 100,
+          cachedReadTokens: 17_000,
+          totalTokens: 18_912,
+        },
+      },
+      {
+        type: "end",
+        stop: "end",
+        used: 17_482,
+        size: 1_048_576,
+        usage: {
+          inputTokens: 19_000,
+          outputTokens: 506,
+          cachedReadTokens: 28_639,
+          totalTokens: 48_145,
+        },
+      },
+    ]);
+  });
+
+  it("refreshes the agy session when instructions or tools change between turns", async () => {
+    const dir = folder();
+    const { turn, untilEnd } = await bridge(dir);
+    await turn("one", [{ tools: true }], {
+      instructions: "Secrets: none",
+      tools: [TOOL],
+    });
+    expect(without(await untilEnd())[0]).toEqual({ type: "text", text: "tools: send_file" });
+
+    // Unchanged instructions and tools reuse the live session without restarting agy.
+    await turn("two", [{ tools: true }], {
+      instructions: "Secrets: none",
+      tools: [TOOL],
+    });
+    await untilEnd(2);
+    expect(received(dir, "session/resume")).toHaveLength(0);
+
+    // Adding a tool or changing instructions restarts agy and resumes the same session.
+    const extra = { name: "type_secret", description: "Types a secret", inputSchema: {} };
+    await turn("three", [{ tools: true }], {
+      instructions: "Secrets: CARD",
+      tools: [TOOL, extra],
+    });
+    const third = await untilEnd(4);
+    expect(without(third)[0]).toEqual({ type: "text", text: "tools: send_file, type_secret" });
+    const resumed = received(dir, "session/resume");
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]?.params["_meta"]).toMatchObject({
+      antigravity: { systemPrompt: { append: "Secrets: CARD" } },
+    });
+  });
+
+  it("emits minimal unified diffs with line numbers for edits and new files", async () => {
+    const dir = folder();
+    const { turn, untilEnd } = await bridge(dir);
+    const oldLines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
+    const newLines = [...oldLines];
+    newLines[6] = "line 7 changed";
+    await turn("one", [
+      {
+        tool: {
+          id: "e1",
+          title: "Edit a.txt",
+          kind: "edit",
+          input: { Path: "/w/a.txt" },
+          diff: { path: "/w/a.txt", oldText: oldLines.join("\n"), newText: newLines.join("\n") },
+        },
+      },
+      {
+        tool: {
+          id: "w1",
+          title: "Write b.txt",
+          kind: "edit",
+          input: { Path: "/w/b.txt", Content: "alpha\nbeta" },
+          diff: { path: "/w/b.txt", oldText: "", newText: "alpha\nbeta" },
+        },
+      },
+    ]);
+    const done = (await untilEnd()).filter(
+      (event) => event["type"] === "tool" && event["status"] === "done",
+    );
+    expect(done[0]?.["output"]).toBe(
+      [
+        "@@ -4,7 +4,7 @@ /w/a.txt",
+        " line 4",
+        " line 5",
+        " line 6",
+        "-line 7",
+        "+line 7 changed",
+        " line 8",
+        " line 9",
+        " line 10",
+      ].join("\n"),
+    );
+    expect(done[1]?.["output"]).toBe(["@@ -0,0 +1,2 @@ /w/b.txt", "+alpha", "+beta"].join("\n"));
+  });
+
+  it("delivers image content blocks in MCP tool results and compacts via POST /compact", async () => {
+    const dir = folder();
+    const { turn, until, untilEnd, call } = await bridge(dir);
+    expect((await call("POST", "/compact")).json).toEqual({ compacted: false });
+    await turn("one", [{ mcp: { name: "send_file", arguments: {} } }], { tools: [TOOL] });
+    await until((event) => event["type"] === "call");
+    await call("POST", "/results", {
+      id: "call-1",
+      text: "shot",
+      content: [
+        { type: "text", text: "Screenshot" },
+        { type: "image", data: "aW1n", mimeType: "image/png" },
+      ],
+    });
+    const rest = await untilEnd(1);
+    expect(without(rest)).toContainEqual({
+      type: "text",
+      text: "tool said: Screenshot | image:image/png:aW1n",
+    });
+
+    const compacted = await call("POST", "/compact");
+    expect(compacted).toEqual({
+      status: 200,
+      json: { compacted: true, used: 500, size: 1_048_576 },
+    });
+    // Compaction output is not added to the turn event stream.
+    expect((await call("GET", "/events?after=0&wait=0")).json["events"]).toHaveLength(4);
   });
 });

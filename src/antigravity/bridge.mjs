@@ -287,6 +287,10 @@ function allowing(options) {
 let agy = null;
 let agyStarting = null;
 let liveSession = null;
+let sessionConfig = null;
+let lastInstructions = undefined;
+let lastUsed = null;
+let lastSize = null;
 let options = null;
 let running = null;
 
@@ -296,6 +300,7 @@ function startAgy() {
       if (agy === exited) {
         agy = null;
         liveSession = null;
+        sessionConfig = null;
       }
     });
     try {
@@ -370,17 +375,34 @@ async function reopenSession(params) {
   }
 }
 
+function configKey(instructions, tools) {
+  return createHash("sha256")
+    .update(JSON.stringify({ instructions: instructions ?? null, tools }))
+    .digest("hex");
+}
+
 /** Resolves to whether the session was made anew, so that the conversation so far has to be told to it. */
-async function ensureSession(instructions) {
+async function ensureSession(instructions, tools = state.tools) {
+  const wanted = configKey(instructions, tools);
+  if (liveSession !== null && sessionConfig === wanted) {
+    return false;
+  }
+  if (liveSession !== null && sessionConfig !== wanted) {
+    log("instructions or tools changed; restarting agy to refresh session");
+    const old = agy;
+    agy = null;
+    liveSession = null;
+    sessionConfig = null;
+    old?.stop();
+  }
   if (!agy) {
     await startAgy();
   }
-  if (liveSession !== null) {
-    return false;
-  }
+  lastInstructions = instructions;
   const params = sessionParams(instructions);
   if (state.session !== null && (await reopenSession(params))) {
     liveSession = state.session;
+    sessionConfig = wanted;
     return false;
   }
   const made = await agy.request("session/new", params);
@@ -388,6 +410,7 @@ async function ensureSession(instructions) {
   state.session = String(made.sessionId);
   saveState();
   liveSession = state.session;
+  sessionConfig = wanted;
   return true;
 }
 
@@ -417,7 +440,7 @@ async function choose(optionId, wanted, mustExist) {
 }
 
 async function prepare(request) {
-  const isNew = await ensureSession(request.instructions);
+  const isNew = await ensureSession(request.instructions, request.tools);
   if (request.model !== undefined) {
     await choose("model", request.model, true);
   }
@@ -460,6 +483,52 @@ function addUsage(total, more) {
   return sum;
 }
 
+/**
+ * `agy`'s `usage_update` carries a cumulative running `turnUsage` per prompt, while incremental
+ * reporters send smaller step counts. Returns the step delta and updated running total.
+ */
+function diffUsage(prev, next) {
+  if (!prev) {
+    return { delta: next, latest: next };
+  }
+  const isCumulative = Object.entries(prev).every(([field, count]) => (next[field] ?? 0) >= count);
+  if (!isCumulative) {
+    return { delta: next, latest: addUsage(prev, next) };
+  }
+  const delta = {};
+  for (const field of USAGE_FIELDS) {
+    if (typeof next[field] === "number") {
+      const change = next[field] - (prev[field] ?? 0);
+      if (change > 0) {
+        delta[field] = change;
+      }
+    }
+  }
+  return {
+    delta: Object.keys(delta).length > 0 ? delta : null,
+    latest: { ...prev, ...next },
+  };
+}
+
+function remainderUsage(total, emitted) {
+  if (!total) {
+    return null;
+  }
+  if (!emitted) {
+    return total;
+  }
+  const extra = {};
+  for (const field of USAGE_FIELDS) {
+    if (typeof total[field] === "number") {
+      const diff = total[field] - (emitted[field] ?? 0);
+      if (diff > 0) {
+        extra[field] = diff;
+      }
+    }
+  }
+  return Object.keys(extra).length > 0 ? extra : null;
+}
+
 function startTurn(turn, request) {
   const run = {
     turn,
@@ -468,6 +537,10 @@ function startTurn(turn, request) {
     cancelled: false,
     last: { stop: "end" },
     reported: null,
+    emitted: null,
+    promptUsage: null,
+    used: undefined,
+    size: lastSize ?? undefined,
     tools: new Map(),
     calls: new Map(),
     ready: null,
@@ -495,7 +568,11 @@ function addPrompt(run, blocksFor) {
         sessionId: liveSession,
         prompt: blocksFor(isNew),
       });
-      return { stop: STOPS[result.stopReason] ?? "end", usage: usageOf(result) };
+      const usage = usageOf(result);
+      if (usage) {
+        run.promptUsage = run.promptUsage ? addUsage(run.promptUsage, usage) : usage;
+      }
+      return { stop: STOPS[result.stopReason] ?? "end", usage };
     })
     .catch((error) => ({
       stop: "error",
@@ -520,13 +597,24 @@ function finish(run) {
   for (const answer of run.calls.values()) {
     answer({ text: "The turn ended before this was answered.", isError: true });
   }
-  const { stop, error, code, usage } = run.last;
-  const total = usage ?? run.reported;
+  const { stop, error, code } = run.last;
+  const size = run.size ?? lastSize ?? undefined;
+  const total = run.promptUsage ?? run.emitted;
+  const extra = remainderUsage(run.promptUsage, run.emitted);
+  if (extra) {
+    emit(run.turn, "usage", {
+      ...(run.used !== undefined && { used: run.used }),
+      ...(size !== undefined && { size }),
+      usage: extra,
+    });
+  }
   emit(run.turn, "end", {
     stop: run.cancelled ? "cancelled" : stop,
     ...(error !== undefined && { error }),
     ...(code !== undefined && { code }),
     ...(total && { usage: total }),
+    ...(run.used !== undefined && { used: run.used }),
+    ...(size !== undefined && { size }),
   });
   running = null;
   run.end();
@@ -551,6 +639,149 @@ function cancel() {
   }
 }
 
+// agent-default (not a user rule): 2026-12-28 — lines of context around each changed hunk in unified edit diffs.
+const DIFF_CONTEXT = 3;
+// agent-default (not a user rule): 2026-12-28 — LCS table cell budget before falling back to a single trimmed hunk.
+const MAX_LCS_CELLS = 2_000_000;
+
+function diffOps(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (m * n > MAX_LCS_CELLS) {
+    return [
+      ...a.map((line) => ({ kind: "remove", line })),
+      ...b.map((line) => ({ kind: "add", line })),
+    ];
+  }
+  const cols = n + 1;
+  const dp = new Int32Array((m + 1) * cols);
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i * cols + j] =
+        a[i] === b[j]
+          ? dp[(i + 1) * cols + (j + 1)] + 1
+          : Math.max(dp[(i + 1) * cols + j], dp[i * cols + (j + 1)]);
+    }
+  }
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      ops.push({ kind: "same", line: a[i] });
+      i++;
+      j++;
+    } else if (dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
+      ops.push({ kind: "remove", line: a[i] });
+      i++;
+    } else {
+      ops.push({ kind: "add", line: b[j] });
+      j++;
+    }
+  }
+  while (i < m) {
+    ops.push({ kind: "remove", line: a[i++] });
+  }
+  while (j < n) {
+    ops.push({ kind: "add", line: b[j++] });
+  }
+  return ops;
+}
+
+function unifiedDiff(path, oldText, newText) {
+  const added = String(newText ?? "").split("\n");
+  if (typeof oldText !== "string" || oldText === "") {
+    return [`@@ -0,0 +1,${added.length} @@ ${path}`, ...added.map((line) => `+${line}`)].join("\n");
+  }
+  const removed = oldText.split("\n");
+  let prefix = 0;
+  const shortest = Math.min(removed.length, added.length);
+  while (prefix < shortest && removed[prefix] === added[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < shortest - prefix &&
+    removed[removed.length - 1 - suffix] === added[added.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const midOld = removed.slice(prefix, removed.length - suffix);
+  const midNew = added.slice(prefix, added.length - suffix);
+  if (midOld.length === 0 && midNew.length === 0) {
+    return `@@ -1,0 +1,0 @@ ${path}`;
+  }
+  const fullOps = [];
+  const leadStart = Math.max(0, prefix - DIFF_CONTEXT);
+  for (let i = leadStart; i < prefix; i++) {
+    fullOps.push({ kind: "same", line: removed[i] });
+  }
+  fullOps.push(...diffOps(midOld, midNew));
+  const trailEnd = Math.min(removed.length, removed.length - suffix + DIFF_CONTEXT);
+  for (let i = removed.length - suffix; i < trailEnd; i++) {
+    fullOps.push({ kind: "same", line: removed[i] });
+  }
+  const changed = [];
+  for (let idx = 0; idx < fullOps.length; idx++) {
+    if (fullOps[idx].kind !== "same") {
+      changed.push(idx);
+    }
+  }
+  const ranges = [];
+  for (const idx of changed) {
+    const start = Math.max(0, idx - DIFF_CONTEXT);
+    const end = Math.min(fullOps.length, idx + DIFF_CONTEXT + 1);
+    const last = ranges.at(-1);
+    if (last && start <= last.end) {
+      last.end = Math.max(last.end, end);
+    } else {
+      ranges.push({ start, end });
+    }
+  }
+  const hunks = [];
+  let oldPos = leadStart + 1;
+  let newPos = leadStart + 1;
+  let cursor = 0;
+  for (let r = 0; r < ranges.length; r++) {
+    const { start, end } = ranges[r];
+    while (cursor < start) {
+      const op = fullOps[cursor++];
+      if (op.kind !== "add") {
+        oldPos++;
+      }
+      if (op.kind !== "remove") {
+        newPos++;
+      }
+    }
+    const hunkOldStart = oldPos;
+    const hunkNewStart = newPos;
+    let oldCount = 0;
+    let newCount = 0;
+    const lines = [];
+    while (cursor < end) {
+      const op = fullOps[cursor++];
+      if (op.kind === "same") {
+        lines.push(` ${op.line}`);
+        oldPos++;
+        newPos++;
+        oldCount++;
+        newCount++;
+      } else if (op.kind === "remove") {
+        lines.push(`-${op.line}`);
+        oldPos++;
+        oldCount++;
+      } else {
+        lines.push(`+${op.line}`);
+        newPos++;
+        newCount++;
+      }
+    }
+    const label = r === 0 ? ` ${path}` : "";
+    hunks.push(`@@ -${hunkOldStart},${oldCount} +${hunkNewStart},${newCount} @@${label}`, ...lines);
+  }
+  return hunks.join("\n");
+}
+
 function textOfContent(content) {
   if (!Array.isArray(content)) {
     return null;
@@ -560,15 +791,7 @@ function textOfContent(content) {
     if (item.type === "content" && isObject(item.content) && item.content.type === "text") {
       parts.push(String(item.content.text));
     } else if (item.type === "diff") {
-      const removed = typeof item.oldText === "string" ? item.oldText.split("\n") : [];
-      const added = String(item.newText ?? "").split("\n");
-      parts.push(
-        [
-          `--- ${item.path}`,
-          ...removed.map((line) => `-${line}`),
-          ...added.map((line) => `+${line}`),
-        ].join("\n"),
-      );
+      parts.push(unifiedDiff(item.path, item.oldText, item.newText));
     }
   }
   return parts.length > 0 ? parts.join("\n") : null;
@@ -622,15 +845,56 @@ function onUpdate(params) {
     noteOptions(update);
     return;
   }
+  if (update.sessionUpdate === "usage_update") {
+    if (typeof update.used === "number") {
+      lastUsed = update.used;
+    }
+    if (typeof update.size === "number" && update.size > 0) {
+      lastSize = update.size;
+    }
+  }
   const run = running;
   if (!run || run.sent === 0 || params.sessionId !== liveSession) {
     return;
   }
+  const kind = update.sessionUpdate;
+  if (kind === "usage_update") {
+    const used = typeof update.used === "number" && update.used > 0 ? update.used : undefined;
+    const size = typeof update.size === "number" && update.size > 0 ? update.size : undefined;
+    if (used !== undefined) {
+      run.used = used;
+    }
+    if (size !== undefined) {
+      run.size = size;
+    }
+    const turn = usageOf(update);
+    let delta = null;
+    if (turn) {
+      const next = diffUsage(run.reported, turn);
+      run.reported = next.latest;
+      delta = next.delta;
+      if (delta) {
+        run.emitted = run.emitted ? addUsage(run.emitted, delta) : delta;
+      }
+    }
+    if (used !== undefined || size !== undefined || delta !== null) {
+      emit(run.turn, "usage", {
+        ...(used !== undefined && { used }),
+        ...(size !== undefined && { size }),
+        ...(delta && { usage: delta }),
+      });
+    }
+    return;
+  }
   const usage = usageOf(update);
   if (usage) {
-    run.reported = addUsage(run.reported ?? {}, usage);
+    const next = diffUsage(run.reported, usage);
+    run.reported = next.latest;
+    if (next.delta) {
+      run.emitted = run.emitted ? addUsage(run.emitted, next.delta) : next.delta;
+      emit(run.turn, "usage", { usage: next.delta });
+    }
   }
-  const kind = update.sessionUpdate;
   if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
     if (
       !run.cancelled &&
@@ -691,8 +955,11 @@ async function answerMcp(message) {
     case "tools/list":
       return reply({ tools: state.tools });
     case "tools/call": {
-      const { text, isError } = await callTool(params);
-      return reply({ content: [{ type: "text", text }], isError: isError === true });
+      const { text, content, isError } = await callTool(params);
+      return reply({
+        content: Array.isArray(content) && content.length > 0 ? content : [{ type: "text", text }],
+        isError: isError === true,
+      });
     }
     default:
       return {
@@ -777,20 +1044,73 @@ async function postTurn(body) {
   return entry;
 }
 
+function parseResultContent(value) {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const blocks = [];
+  for (const item of value) {
+    if (!isObject(item)) {
+      continue;
+    }
+    if (item.type === "text" && typeof item.text === "string") {
+      blocks.push({ type: "text", text: item.text });
+    } else if (
+      item.type === "image" &&
+      typeof item.data === "string" &&
+      typeof item.mimeType === "string"
+    ) {
+      blocks.push({ type: "image", data: item.data, mimeType: item.mimeType });
+    }
+  }
+  return blocks.length > 0 ? blocks : undefined;
+}
+
 function postResult(body) {
-  if (!isObject(body) || typeof body.id !== "string" || typeof body.text !== "string") {
-    throw new BadRequest("A result needs an id and a text");
+  if (
+    !isObject(body) ||
+    typeof body.id !== "string" ||
+    (typeof body.text !== "string" && !Array.isArray(body.content))
+  ) {
+    throw new BadRequest("A result needs an id and a text or content");
   }
   if (!callIds.has(body.id)) {
     return { status: 404, json: { error: `No call has the id ${body.id}` } };
   }
+  const content = parseResultContent(body.content);
   const answer = running?.calls.get(body.id);
   if (answer) {
     emit(running.turn, "result", { id: body.id });
-    answer({ text: body.text, isError: body.isError === true });
+    answer({
+      text: typeof body.text === "string" ? body.text : "",
+      content,
+      isError: body.isError === true,
+    });
   }
   const isDelivered = events.some((event) => event.type === "result" && event.id === body.id);
   return { status: 200, json: { delivered: isDelivered } };
+}
+
+async function postCompact() {
+  if (running !== null) {
+    return { status: 409, json: { error: "A turn is running" } };
+  }
+  if (state.session === null) {
+    return { status: 200, json: { compacted: false } };
+  }
+  await ensureSession(lastInstructions, state.tools);
+  await agy.request("session/prompt", {
+    sessionId: liveSession,
+    prompt: [{ type: "text", text: "/compact" }],
+  });
+  return {
+    status: 200,
+    json: {
+      compacted: true,
+      ...(lastUsed !== null && { used: lastUsed }),
+      ...(lastSize !== null && { size: lastSize }),
+    },
+  };
 }
 
 function count(url, name) {
@@ -862,6 +1182,7 @@ async function route(request) {
           session: state.session,
           turn: running?.turn ?? null,
           options,
+          ...(lastSize !== null && { contextWindow: lastSize }),
         },
       };
     case "GET /events":
@@ -870,6 +1191,8 @@ async function route(request) {
       return { status: 200, json: await postTurn(await readJson(request)) };
     case "POST /results":
       return postResult(await readJson(request));
+    case "POST /compact":
+      return postCompact();
     case "POST /cancel":
       cancel();
       return { status: 200, json: {} };

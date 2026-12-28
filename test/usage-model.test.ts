@@ -36,6 +36,15 @@ it("adds rows up, the largest first by what is shown", () => {
     ["a", 202],
     ["b", 41],
   ]);
+  const tied = sharesOf(
+    [
+      { model: "antigravity/small", ...usage(0, 100) },
+      { model: "antigravity/big", ...usage(0, 50_000) },
+    ],
+    ({ model }) => model,
+    "cost",
+  );
+  expect(tied.map(({ key }) => key)).toEqual(["antigravity/big", "antigravity/small"]);
   expect(cachedShare(usage(3, 10, 30))).toBe(0.75);
   expect(cachedShare(usage(0, 0))).toBeUndefined();
 });

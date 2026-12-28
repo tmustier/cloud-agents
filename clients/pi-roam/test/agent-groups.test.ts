@@ -158,10 +158,11 @@ it("names models in words", () => {
 		[
 			"anthropic/claude-sonnet-5-5",
 			"agy/gemini-4-neon-medium",
+			"antigravity/default",
 			"openai/gpt-6.3-astra",
 			"x/claude-opus-5-20260101",
 		].map(modelName),
-		["Claude Sonnet 5.5", "Gemini 4 Neon Medium", "GPT 6.3 Astra", "Claude Opus 5 20260101"],
+		["Claude Sonnet 5.5", "Gemini 4 Neon Medium", "Antigravity", "GPT 6.3 Astra", "Claude Opus 5 20260101"],
 	);
 });
 

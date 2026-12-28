@@ -65,19 +65,24 @@ environment on to `agy`, `HTTPS_PROXY` included.
   - `text` `{ text }` and `thought` `{ text }`: pieces as they come.
   - `tool` `{ id, first, title, kind, input, status, output? }`: a tool `agy` runs itself; again whenever it changes,
     `first` being the `seq` of its first event, with
-    `status` `running`, `done` or `failed`. `output` is text: what `agy` shows for the call, an edit as removed and
-    added lines, or else its raw output. A tool still `running` when the turn ends gets a last event with `failed`
-    before the `end`, so every tool is closed.
+    `status` `running`, `done` or `failed`. `output` is text: what `agy` shows for the call, a unified diff with line
+    numbers for file edits/writes, or else its raw output. A tool still `running` when the turn ends gets a last event
+    with `failed` before the `end`, so every tool is closed.
   - `call` `{ id, name, arguments }`: `agy` called one of ours and waits for `POST /results`. If the turn ends
     first, `agy` is told so as the tool's error.
   - `result` `{ id }`: that call was answered.
-  - `end` `{ stop, error?, code?, interrupted?, usage? }`: `stop` is `end`, `cancelled`, `refused`, `length` or `error`. `error`
+  - `usage` `{ used?, size?, usage? }`: emitted on each `usage_update` (and for any final-step remainder from
+    `session/prompt` right before `end`). `used` is current context occupancy, `size` is the model's context window,
+    and `usage` is the per-step delta of ACP usage fields.
+  - `end` `{ stop, error?, code?, interrupted?, usage?, used?, size? }`: `stop` is `end`, `cancelled`, `refused`, `length` or `error`. `error`
     is the message and `code` the ACP error code when `agy` answered an error: nobody signed in is
-    `{ stop: "error", error: "Authentication required", code: -32000 }`. `usage` has those of `inputTokens`,
+    `{ stop: "error", error: "Authentication required", code: -32000 }`. `usage` has the turn totals of `inputTokens`,
     `outputTokens`, `totalTokens`, `thoughtTokens`, `cachedReadTokens` and `cachedWriteTokens` that `agy` gave.
     `interrupted` is true when the bridge was started again while the turn ran.
-- `POST /results` `{ id, text, isError? }` → `{ delivered }`; answers that `call`. Repeating it changes nothing and
-  answers the same. `delivered` is false for a call whose turn ended before it was answered. An id no `call` event had is 404.
+- `POST /results` `{ id, text, content?, isError? }` → `{ delivered }`; answers that `call` (with optional structured
+  text/image MCP `content` blocks). Repeating it changes nothing and answers the same. `delivered` is false for a call
+  whose turn ended before it was answered. An id no `call` event had is 404.
+- `POST /compact` → `{ compacted, used?, size? }`; runs `/compact` on the open ACP session between turns.
 - `POST /cancel` → `{}`; cancels the running turn; it ends with `stop: "cancelled"`. Without one it does nothing.
   Calls that wait for an answer get an error at once, and what `agy` still says is dropped. An `agy` that has not ended the turn after 10 seconds is
   stopped; the next turn starts it again.
@@ -104,10 +109,14 @@ describe either; both are from the 1.6.4 binary:
   makes it a cloud agent, so the model should see them (agent default, not requested). The changelog also warns
   that many eager tools "could exceed the customization token budget and drop tools"; if that happens, drop this.
 
-Usage: `agy` advertises `turnUsage`, and its types put it in `_meta.antigravity.turnUsage` of a `usage_update`,
-with ACP's usage fields. The bridge adds up those it gets in a turn, and prefers `usage` in the answer to
-`session/prompt` if there is one. Whether `agy` reports a turn once, in parts or as a running total is not known,
-so the sum may count twice.
+Usage: `agy` emits `usage_update` with `used` (current context occupancy), `size` (context window, e.g. `1048576`),
+and cumulative `_meta.antigravity.turnUsage`, plus final `usage` in the answer to `session/prompt`. The bridge
+computes per-step deltas from `turnUsage` (and any remainder from `session/prompt`), emitting `usage` events so each
+Pi assistant message carries its own step's token counts, `totalTokens = used` (exact context size), and cache share.
+
+Dynamic refresh: when `instructions` or `tools` change between turns (for example, a secret or connector was added, or
+a release updated tools), the bridge restarts `agy` and calls `session/resume` with the updated `systemPrompt.append`
+and MCP tool list, keeping conversation history intact.
 
 Steering: each `POST /turns` in a running turn is one more `session/prompt`. The turn ends when `agy` has answered
 all of them, with the stop of the last answer. Google says only that the second prompt "steers that turn instead
@@ -173,12 +182,14 @@ judge". The watchdog asks GPT-6 Luna and does nothing without a ChatGPT sign-in.
 **Models.** `antigravity/default` leaves the choice to the CLI. The others come from what `agy models` printed at the
 sign-in, until a session's `options` replace them for all of the owner's agents.
 
-**Usage.** Booked from each turn's `end`, at no cost, under `antigravity/<model>`. Messages carry none, because Pi would
-take a turn's total for the size of its context and compact far too early. So `sessions_sql` shows zero tokens for them.
+**Usage.** Each assistant message carries its stretch's token delta (`input`, `output`, `cacheRead`, `cacheWrite`, at no
+cost) with `totalTokens` set to `agy`'s reported `used` context occupancy, so `pi.usage`, the UI context/cache meters,
+`sessions_sql`, and `papercuts` all work identically to Pi durable models without triggering premature compaction.
+The reported `size` updates the model's `contextWindow` in `antigravityPlan`.
 
-Known gaps: only text goes back to `agy` from our tools, an image as `[image]`. Rewinding the conversation in Pi does not
-rewind `agy`'s memory of it. `agy`'s shell commands inherit `HTTPS_PROXY`, so their traffic takes the proxy too, which
-connects them directly unless routing is on.
+Known gaps: rewinding the conversation in Pi does not rewind `agy`'s memory of it. `agy`'s shell commands inherit
+`HTTPS_PROXY`, so their traffic takes the proxy too, which connects them directly unless routing is on. Inline audio
+blocks are omitted (text note).
 
 Tests: `test/antigravity-provider.test.ts` runs a real Pi harness on the real bridge and the stand-in;
 `test/antigravity-machine.test.ts` has the parts without a process.

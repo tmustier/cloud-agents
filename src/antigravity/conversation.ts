@@ -9,7 +9,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "../parse";
-import type { CallEvent, PromptBlock, ToolEvent } from "./bridge-client";
+import type { CallEvent, PromptBlock, ResultBlock, ToolEvent } from "./bridge-client";
 import { ANTIGRAVITY } from "./sign-in";
 
 /** The bridge's name for our tools' server (`MCP_SERVER` in bridge.mjs). */
@@ -173,33 +173,75 @@ export function promptOf(
 ): Array<PromptBlock> {
   return typeof message.content === "string"
     ? [{ type: "text", text: message.content }]
-    : message.content.map((part) =>
-        part.type === "text"
-          ? { type: "text", text: part.text }
-          : { type: "image", data: dataOf(part), mimeType: part.mimeType },
-      );
+    : message.content.map((part) => {
+        if (part.type === "text") {
+          return { type: "text", text: part.text };
+        }
+        if (part.mimeType.startsWith("audio/")) {
+          return {
+            type: "text",
+            text: "[Audio omitted: this model does not accept inline audio.]",
+          };
+        }
+        return { type: "image", data: dataOf(part), mimeType: part.mimeType };
+      });
 }
 
 function resultText(result: ToolResultMessage): string {
   return textOf(result.content);
 }
 
-/** A result as the CLI gets it: with how to call what a search loaded, as its list of tools stays as it was. */
-export function answerText(result: ToolResultMessage, tools: ReadonlyArray<Tool>): string {
-  const text = resultText(result);
+function toolSearchAddon(
+  result: ToolResultMessage,
+  tools: ReadonlyArray<Tool>,
+): string | undefined {
   const details: unknown = result.details;
   const loaded: unknown = isJsonObject(details) ? details["loaded"] : undefined;
   if (result.toolName !== "tool_search" || !Array.isArray(loaded)) {
-    return text;
+    return undefined;
   }
   const found = tools.filter(({ name }) => loaded.includes(name));
   return found.length === 0
-    ? text
+    ? undefined
     : [
-        text,
         `Call them with ${CALL_TOOL}. Their arguments, as JSON Schema:`,
         ...found.map(({ name, parameters }) => `${name}: ${JSON.stringify(parameters)}`),
       ].join("\n");
+}
+
+/** A result as the CLI gets it: with how to call what a search loaded, as its list of tools stays as it was. */
+export function answerText(result: ToolResultMessage, tools: ReadonlyArray<Tool>): string {
+  const text = resultText(result);
+  const addon = toolSearchAddon(result, tools);
+  return addon === undefined ? text : `${text}\n${addon}`;
+}
+
+/** Structured MCP content blocks for a tool result when it contains images; undefined for plain text results. */
+export function answerContent(
+  result: ToolResultMessage,
+  tools: ReadonlyArray<Tool>,
+  dataOf: (image: ImageContent) => string,
+): Array<ResultBlock> | undefined {
+  const hasImage = result.content.some(
+    (part) => part.type === "image" && !part.mimeType.startsWith("audio/"),
+  );
+  if (!hasImage) {
+    return undefined;
+  }
+  const blocks: Array<ResultBlock> = result.content.map((part) => {
+    if (part.type === "text") {
+      return { type: "text", text: part.text };
+    }
+    if (part.mimeType.startsWith("audio/")) {
+      return { type: "text", text: "[Audio omitted: this model does not accept inline audio.]" };
+    }
+    return { type: "image", data: dataOf(part), mimeType: part.mimeType };
+  });
+  const addon = toolSearchAddon(result, tools);
+  if (addon !== undefined) {
+    blocks.push({ type: "text", text: addon });
+  }
+  return blocks;
 }
 
 /** The tools the CLI is given beside its own. */
@@ -268,6 +310,9 @@ function firstText(input: JsonObject, names: ReadonlyArray<string>): string | un
   return names.map((name) => input[name]).find((value) => typeof value === "string");
 }
 
+const WRITE_KEYS = ["Content", "content"];
+const EDIT_KEYS = ["Target", "Edits", "edits", "Replacement", "oldText", "old_string"];
+
 /** A step of the CLI as a call of the tool of ours that does the same, or else of `STEP_TOOL`. */
 export function shownStep(step: ToolEvent): ShownCall {
   const command = firstText(step.input, COMMANDS);
@@ -280,7 +325,12 @@ export function shownStep(step: ToolEvent): ShownCall {
     return { name: "read", arguments: { path } };
   }
   if (step.kind === "edit" && path !== undefined) {
-    return { name: "edit", arguments: { path, edits: [] } };
+    const isWrite =
+      firstText(step.input, WRITE_KEYS) !== undefined &&
+      EDIT_KEYS.every((key) => step.input[key] === undefined);
+    return isWrite
+      ? { name: "write", arguments: { path } }
+      : { name: "edit", arguments: { path, edits: [] } };
   }
   return { name: STEP_TOOL, arguments: { title: step.title || step.kind, ...step.input } };
 }

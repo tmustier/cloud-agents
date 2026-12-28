@@ -219,7 +219,7 @@ import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
 import { historyText } from "./antigravity/conversation";
 import { BridgeMachine } from "./antigravity/machine";
 import type { KeptBridge } from "./antigravity/machine";
-import { offeredIn, planModels } from "./antigravity/models";
+import { offeredIn, planModels, withContextWindow } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { antigravityProvider, providerWithoutSteps } from "./antigravity/provider";
 import { ANTIGRAVITY, signInMachine, usesAntigravity } from "./antigravity/sign-in";
@@ -964,11 +964,17 @@ export class Agent extends DurableObject<Env> {
         );
       },
       offered: (options) => {
-        const plan = offeredIn(options);
-        if (
-          plan !== undefined &&
-          JSON.stringify(plan) !== JSON.stringify(kv.get<PlanModels>("antigravityPlan"))
-        ) {
+        const previous = kv.get<PlanModels>("antigravityPlan");
+        const plan = offeredIn(options, previous);
+        if (plan !== undefined && JSON.stringify(plan) !== JSON.stringify(previous)) {
+          kv.put("antigravityPlan", plan);
+          this.ctx.waitUntil(this.#control().then((control) => control.setAntigravityPlan(plan)));
+        }
+      },
+      contextWindow: (model, size) => {
+        const previous = kv.get<PlanModels>("antigravityPlan") ?? { models: [] };
+        const plan = withContextWindow(previous, model, size);
+        if (plan !== previous) {
           kv.put("antigravityPlan", plan);
           this.ctx.waitUntil(this.#control().then((control) => control.setAntigravityPlan(plan)));
         }
@@ -982,12 +988,6 @@ export class Agent extends DurableObject<Env> {
       },
       notice: () => this.#takeSandboxNotice(),
       dataOf: (image) => imageData(image, images),
-      spent: async (turn, model, usage) => {
-        if (kv.get<string>("antigravitySpent") !== turn) {
-          await this.#bookUsage({ provider: ANTIGRAVITY, id: model }, usage);
-          kv.put("antigravitySpent", turn);
-        }
-      },
     });
   }
 
@@ -3135,6 +3135,16 @@ export class Agent extends DurableObject<Env> {
   async compact(): Promise<boolean> {
     const pi = await this.harness.pi();
     const conversation = await pi.root(BACKGROUND_CONTEXT);
+    const { model } = await conversation.agent(BACKGROUND_CONTEXT);
+    if (
+      model?.provider === ANTIGRAVITY &&
+      this.ctx.storage.kv.get<KeptBridge>("antigravityBridge") !== undefined
+    ) {
+      await this.#antigravity
+        .bridge()
+        .then((bridge) => bridge.compact())
+        .catch(() => {});
+    }
     const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
     this.sync.trigger();
     const settled = await Promise.race([

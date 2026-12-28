@@ -27,7 +27,7 @@ export function sharesOf<Row extends ModelUsage>(
 ): Array<Share> {
   return [...Map.groupBy(rows, keyOf)]
     .map(([key, own]) => ({ key, ...sumOf(own) }))
-    .toSorted((a, b) => amountOf(b, measure) - amountOf(a, measure));
+    .toSorted((a, b) => amountOf(b, measure) - amountOf(a, measure) || tokensOf(b) - tokensOf(a));
 }
 
 type Spender = {

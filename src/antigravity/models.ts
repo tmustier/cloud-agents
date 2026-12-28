@@ -2,10 +2,19 @@ import type { Model, ThinkingLevelMap } from "@earendil-works/pi-ai";
 import type { BridgeOption } from "./bridge-client";
 import { ANTIGRAVITY } from "./sign-in";
 
-export type PlanModel = { id: string; name: string };
+export type PlanModel = {
+  id: string;
+  name: string;
+  contextWindow?: number;
+  efforts?: Array<string>;
+};
 
 /** What a plan offers. `efforts` are the CLI's thinking levels, once a session of it told them. */
-export type PlanModels = { models: Array<PlanModel>; efforts?: Array<string> };
+export type PlanModels = {
+  models: Array<PlanModel>;
+  efforts?: Array<string>;
+  contextWindow?: number;
+};
 
 /** Leaves the model to the CLI, which works before it is known what a plan has. */
 export const DEFAULT_CHOICE = "default";
@@ -39,8 +48,9 @@ function levelsOf(efforts: ReadonlyArray<string> | undefined): ThinkingLevelMap 
 }
 
 function modelOf(
-  { id, name }: PlanModel,
+  { id, name, contextWindow, efforts: ownEfforts }: PlanModel,
   efforts: ReadonlyArray<string> | undefined,
+  defaultWindow: number | undefined,
 ): Model<string> {
   return {
     id,
@@ -49,10 +59,10 @@ function modelOf(
     provider: ANTIGRAVITY,
     baseUrl: "",
     reasoning: true,
-    thinkingLevelMap: levelsOf(efforts),
+    thinkingLevelMap: levelsOf(ownEfforts ?? efforts),
     input: ["text", "image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: CONTEXT_TOKENS,
+    contextWindow: contextWindow ?? defaultWindow ?? CONTEXT_TOKENS,
     maxTokens: 0,
   };
 }
@@ -86,19 +96,69 @@ export function printedModels(printed: string): Array<PlanModel> {
   return [...new Map(models.map((model) => [model.id, model])).values()];
 }
 
-/** What a session of the CLI offers. */
-export function offeredIn(options: ReadonlyArray<BridgeOption>): PlanModels | undefined {
-  const valuesOf = (id: string) => options.find((option) => option.id === id)?.values ?? [];
-  const models = valuesOf("model").map(({ value, name }) => ({ id: value, name }));
-  const efforts = valuesOf("thought_level").map(({ value }) => value);
-  return models.length === 0 ? undefined : { models, ...(efforts.length > 0 && { efforts }) };
+/** What a session of the CLI offers, keeping known per-model limits and efforts from `previous`. */
+export function offeredIn(
+  options: ReadonlyArray<BridgeOption>,
+  previous?: PlanModels,
+): PlanModels | undefined {
+  const optionOf = (id: string) => options.find((option) => option.id === id);
+  const modelOption = optionOf("model");
+  const thoughtOption = optionOf("thought_level");
+  const prior = new Map((previous?.models ?? []).map((model) => [model.id, model]));
+  const efforts = (thoughtOption?.values ?? []).map(({ value }) => value);
+  const currentModel = modelOption?.current;
+  const models = (modelOption?.values ?? []).map(({ value, name }): PlanModel => {
+    const before = prior.get(value);
+    const ownEfforts = currentModel === value && efforts.length > 0 ? efforts : before?.efforts;
+    return {
+      id: value,
+      name,
+      ...(before?.contextWindow !== undefined && { contextWindow: before.contextWindow }),
+      ...(ownEfforts !== undefined && { efforts: ownEfforts }),
+    };
+  });
+  if (models.length === 0) {
+    return undefined;
+  }
+  const fallbackEfforts = efforts.length > 0 ? efforts : previous?.efforts;
+  return {
+    models,
+    ...(fallbackEfforts !== undefined && { efforts: fallbackEfforts }),
+    ...(previous?.contextWindow !== undefined && { contextWindow: previous.contextWindow }),
+  };
+}
+
+/** Records the context window size reported by `usage_update` for `modelId`. */
+export function withContextWindow(plan: PlanModels, modelId: string, size: number): PlanModels {
+  if (!Number.isInteger(size) || size <= 0) {
+    return plan;
+  }
+  if (modelId === DEFAULT_CHOICE) {
+    return plan.contextWindow === size ? plan : { ...plan, contextWindow: size };
+  }
+  let found = false;
+  const models = plan.models.map((model) => {
+    if (model.id !== modelId) {
+      return model;
+    }
+    found = true;
+    return model.contextWindow === size ? model : { ...model, contextWindow: size };
+  });
+  const contextWindow = plan.contextWindow ?? size;
+  if (!found && plan.contextWindow === contextWindow) {
+    return plan;
+  }
+  return { ...plan, models, contextWindow };
 }
 
 /** The models to choose from: the CLI's own choice, those of `plan`, and `chosen` even when it is not known to be one. */
-export function planModels({ models, efforts }: PlanModels, chosen?: string): Array<Model<string>> {
+export function planModels(
+  { models, efforts, contextWindow }: PlanModels,
+  chosen?: string,
+): Array<Model<string>> {
   const known = [DEFAULT_MODEL, ...models.filter(({ id }) => id !== DEFAULT_CHOICE)];
   const isKnown = chosen === undefined || known.some(({ id }) => id === chosen);
   return [...known, ...(isKnown ? [] : [{ id: chosen, name: chosen }])].map((model) =>
-    modelOf(model, efforts),
+    modelOf(model, efforts, contextWindow),
   );
 }

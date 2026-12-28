@@ -3,16 +3,23 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import { parseEvent } from "../src/antigravity/bridge-client.ts";
 import {
+  answerContent,
   formatPlace,
   historyText,
   isOwnAccount,
   parsePlace,
+  promptOf,
   shownStep,
   standingOf,
 } from "../src/antigravity/conversation.ts";
 import { BridgeMachine } from "../src/antigravity/machine.ts";
 import type { KeptBridge } from "../src/antigravity/machine.ts";
-import { offeredIn, planModels, printedModels } from "../src/antigravity/models.ts";
+import {
+  offeredIn,
+  planModels,
+  printedModels,
+  withContextWindow,
+} from "../src/antigravity/models.ts";
 import { usageOf } from "../src/antigravity/provider.ts";
 import { modelOptions } from "../src/models.ts";
 
@@ -216,6 +223,31 @@ describe("an Antigravity plan's models", () => {
     ]);
     expect(modelOptions(new Set(["antigravity"]))).toEqual([]);
     expect(planModels({ models: [] }, "new").map(({ id }) => id)).toEqual(["default", "new"]);
+
+    // Per-model context window and efforts are preserved across updates.
+    const sized = withContextWindow(plan!, "m1", 1_048_576);
+    const updated = offeredIn(
+      [
+        {
+          id: "model",
+          current: "m2",
+          values: [
+            { value: "m1", name: "Model 1" },
+            { value: "m2", name: "Model 2" },
+          ],
+        },
+        { id: "thought_level", values: [{ value: "medium", name: "Medium" }] },
+      ],
+      sized,
+    );
+    const listed = modelOptions(new Set(["antigravity"]), updated);
+    expect(listed.find((one) => one.id === "antigravity/m1")).toMatchObject({
+      contextWindow: 1_048_576,
+    });
+    expect(listed.find((one) => one.id === "antigravity/m2")).toMatchObject({
+      thinking: ["medium"],
+      contextWindow: 1_048_576,
+    });
   });
 });
 
@@ -282,6 +314,15 @@ describe("the conversation, for the CLI", () => {
       name: "edit",
       arguments: { path: "/w/note.txt", edits: [] },
     });
+    const write = step({
+      title: "File note.txt",
+      kind: "edit",
+      input: { Path: "/w/note.txt", Content: "hello", Overwrite: true },
+    });
+    expect(shownStep(write)).toEqual({
+      name: "write",
+      arguments: { path: "/w/note.txt" },
+    });
     const search = step({
       title: '"Node LTS" on Web',
       kind: "search",
@@ -317,5 +358,44 @@ describe("the conversation, for the CLI", () => {
     });
     expect(within).toEqual(apart);
     expect(apart).toMatchObject({ input: 60, output: 7, cacheRead: 40, cost: { total: 0 } });
+  });
+
+  it("replaces audio attachments with a text note and forwards image tool results", () => {
+    const blocks = promptOf(
+      {
+        role: "user",
+        timestamp: 1,
+        content: [
+          { type: "text", text: "Listen" },
+          { type: "image", mimeType: "audio/wav", data: "AAA" },
+          { type: "image", mimeType: "image/png", data: "stored:1" },
+        ],
+      },
+      (img) => `decoded:${img.data}`,
+    );
+    expect(blocks).toEqual([
+      { type: "text", text: "Listen" },
+      { type: "text", text: "[Audio omitted: this model does not accept inline audio.]" },
+      { type: "image", mimeType: "image/png", data: "decoded:stored:1" },
+    ]);
+    const toolContent = answerContent(
+      {
+        role: "toolResult",
+        toolCallId: "c1",
+        toolName: "snap",
+        isError: false,
+        timestamp: 1,
+        content: [
+          { type: "text", text: "ok" },
+          { type: "image", mimeType: "image/jpeg", data: "stored:2" },
+        ],
+      },
+      [],
+      (img) => `decoded:${img.data}`,
+    );
+    expect(toolContent).toEqual([
+      { type: "text", text: "ok" },
+      { type: "image", mimeType: "image/jpeg", data: "decoded:stored:2" },
+    ]);
   });
 });

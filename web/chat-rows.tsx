@@ -884,6 +884,9 @@ function CallWords({ call }: { call: Call }) {
       </b>
     );
   }
+  if (call.name === "antigravity") {
+    return <b>{call.arguments["title"] || "Antigravity"}</b>;
+  }
   const doing = call.name === "bash" ? call.arguments["doing"] : undefined;
   if (doing !== undefined && doing !== "") {
     return <b>{doing}</b>;

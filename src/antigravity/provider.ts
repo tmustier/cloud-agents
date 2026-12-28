@@ -24,6 +24,7 @@ import type {
   ToolEvent,
 } from "./bridge-client";
 import {
+  answerContent,
   answerText,
   calledTool,
   formatCallId,
@@ -64,8 +65,8 @@ export type AntigravityHost = {
   notice: () => string | undefined;
   /** An image's base64 data, which the conversation may only refer to. */
   dataOf: (image: ImageContent) => string;
-  /** Counts what a turn used, once for each `turn`. */
-  spent: (turn: string, model: string, usage: Usage) => Promise<void>;
+  /** Hears the real context window size reported by `usage_update` for `model`. */
+  contextWindow?: (model: string, size: number) => void;
 };
 
 // agent-default (not a user rule): 2026-12-26 — how long after the CLI's turn an abort of the agent's run may show.
@@ -108,9 +109,44 @@ export function usageOf(given: { [field: string]: number }): Usage {
   };
 }
 
+function addPiUsage(a: Usage | undefined, b: Usage): Usage {
+  if (a === undefined) {
+    return b;
+  }
+  const reasoning =
+    a.reasoning !== undefined || b.reasoning !== undefined
+      ? (a.reasoning ?? 0) + (b.reasoning ?? 0)
+      : undefined;
+  return {
+    ...NO_USAGE,
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+    totalTokens: a.totalTokens + b.totalTokens,
+    ...(reasoning !== undefined && { reasoning }),
+  };
+}
+
+function applyUsage(
+  message: AssistantMessage,
+  delta: Usage | undefined,
+  context: number | undefined,
+): void {
+  if (delta === undefined && context === undefined) {
+    return;
+  }
+  const base = delta ?? { ...NO_USAGE };
+  const totalTokens =
+    context !== undefined && context > 0
+      ? context
+      : base.totalTokens || base.input + base.output + base.cacheRead + base.cacheWrite;
+  message.usage = { ...base, totalTokens };
+}
+
 /** What the CLI is told beside its own system prompt. */
 function instructionsOf(prompt: string): string {
-  return `You run inside a cloud agent platform, which gives you what follows. Where it names the tools read, write, edit and bash, use your own tools for files and commands: they work on the same machine. The other tools it names are those of the MCP server "cloud"; those that tool_search loads are called with its tool call_tool.
+  return `You run inside a cloud agent platform, which gives you what follows. Where it names the tools read, write, edit and bash, use your own tools for files and commands: they work on the same machine. The other tools it names are those of the MCP server "cloud" (exposed as mcp_cloud_<name>); those that tool_search loads are called with its tool call_tool (mcp_cloud_call_tool).
 
 ${prompt}`;
 }
@@ -296,9 +332,10 @@ async function post(
       continue;
     }
     const text = answerText(result, tools);
+    const content = answerContent(result, tools, host.dataOf);
     if (
       here === undefined ||
-      !(await bridge.postResult(`call-${call.seq}`, text, result.isError))
+      !(await bridge.postResult(`call-${call.seq}`, text, result.isError, content))
     ) {
       lead.push(`Your call of ${result.toolName} ended after your turn did. Its result:\n${text}`);
     }
@@ -390,6 +427,16 @@ async function answer(
   const mark = () => {
     told.message.responseId = formatPlace({ epoch: bridge.epoch, turn, seq: reader.seq });
   };
+  let stretchUsage: Usage | undefined;
+  let stretchContext: number | undefined;
+  let stretchSize: number | undefined;
+  let sawUsageEvent = false;
+  const recordSize = (size: number | undefined) => {
+    if (size !== undefined && size > 0) {
+      stretchSize = size;
+      host.contextWindow?.(model.id, size);
+    }
+  };
   for (let isResumed = false; ;) {
     const event = await reader.peek({ turn });
     if (event === undefined) {
@@ -407,6 +454,7 @@ async function answer(
           });
           told.call(id, one.type === "call" ? calledTool(one) : shownStep(one));
         }
+        applyUsage(told.message, stretchUsage, stretchContext);
         mark();
         told.done("toolUse");
         return;
@@ -416,19 +464,40 @@ async function answer(
     reader.take();
     if (event.type === "text" || event.type === "thought") {
       told.say(event.type === "text" ? "text" : "thinking", event.text);
+      continue;
+    }
+    if (event.type === "usage") {
+      sawUsageEvent = true;
+      if (event.used !== undefined && event.used > 0) {
+        stretchContext = event.used;
+      }
+      recordSize(event.size);
+      if (event.usage !== undefined) {
+        stretchUsage = addPiUsage(stretchUsage, usageOf(event.usage));
+      }
+      continue;
     }
     if (event.type !== "end") {
       continue;
     }
-    if (event.usage !== undefined) {
-      await host.spent(`${bridge.epoch}/${event.seq}`, model.id, usageOf(event.usage));
+    if (event.used !== undefined && event.used > 0) {
+      stretchContext = event.used;
+    }
+    recordSize(event.size);
+    if (!sawUsageEvent && event.usage !== undefined) {
+      stretchUsage = addPiUsage(stretchUsage, usageOf(event.usage));
     }
     if (event.turn !== turn) {
       continue;
     }
     host.machine.ended();
     if (event.stop === "end" || event.stop === "length") {
-      host.offered((await bridge.health().catch(() => undefined))?.options ?? []);
+      const health = await bridge.health().catch(() => undefined);
+      host.offered(health?.options ?? []);
+      if (stretchSize === undefined) {
+        recordSize(health?.contextWindow);
+      }
+      applyUsage(told.message, stretchUsage, stretchContext);
       mark();
       told.done(event.stop === "end" ? "stop" : "length");
       return;
@@ -443,6 +512,7 @@ async function answer(
       ({ turn } = await posted.goOn(String(event.seq), why));
       continue;
     }
+    applyUsage(told.message, stretchUsage, stretchContext);
     if (event.code === AUTH_REQUIRED) {
       host.machine.signInAgain();
     }

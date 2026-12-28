@@ -164,6 +164,9 @@ const VERBS = {
 
 function CallWords({ call }: { readonly call: Call }) {
 	const { t } = useMessages(messages);
+	if (call.name === "antigravity") {
+		return <span className={styles.tool}>{call.arguments.title || "Antigravity"}</span>;
+	}
 	const known = Object.entries(VERBS).find(([name]) => name === call.name)?.[1][isGoing(call) ? 0 : 1];
 	return (
 		<>

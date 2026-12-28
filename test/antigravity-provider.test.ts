@@ -2,7 +2,6 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
-import type { Usage } from "@earendil-works/pi-ai";
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -31,6 +30,7 @@ import type { AntigravityHost } from "../src/antigravity/provider.ts";
 import { ANTIGRAVITY } from "../src/antigravity/sign-in.ts";
 import { stepTool, withSteps } from "../src/antigravity/steps.ts";
 import { isJsonObject } from "../src/parse.ts";
+import { rowsOf } from "../src/sessions.ts";
 import { toTimelineEntries } from "../src/timeline-view.ts";
 import { bridge as runBridge, folder, received, TOKEN } from "./antigravity/run-bridge.ts";
 
@@ -62,7 +62,7 @@ async function agent(
   let open: string | undefined;
   let refusal: Awaited<ReturnType<AntigravityHost["refusal"]>>;
   const notices: Array<string> = [];
-  const spent = new Map<string, Usage>();
+  const windows = new Map<string, number>();
   const ran: Array<string> = [];
   let offered: ReadonlyArray<BridgeOption> = [];
   let signIns = 0;
@@ -128,8 +128,8 @@ async function agent(
       refusal: async () => refusal,
       notice: () => notices.shift(),
       ...images,
-      spent: async (turn, _model, usage) => {
-        spent.set(turn, usage);
+      contextWindow: (model, size) => {
+        windows.set(model, size);
       },
     }),
   );
@@ -174,12 +174,24 @@ async function agent(
           own("bash", obj({ command: str() })),
           own("read", obj({ path: str() }, { open: true })),
           own("edit", obj({ path: str() }, { open: true })),
+          own("write", obj({ path: str() }, { open: true })),
         ],
       }),
       steps,
     ),
   );
   registry.install(createToolSearchExtension());
+  const imageTool = defineTool({
+    name: "snap",
+    description: "Takes a picture",
+    parameters: obj({}),
+    execute: async () => ({
+      output: [
+        { type: "text", text: "Captured" },
+        { type: "image", mimeType: "image/png", data: "stored:0123456789abcdef:8" },
+      ],
+    }),
+  });
   registry.install(
     defineExtension({
       name: "ours",
@@ -187,6 +199,7 @@ async function agent(
         textTool("send"),
         textTool("start"),
         textTool("linear_list", { deferred: true }),
+        imageTool,
         stepTool(steps),
       ],
       hooks: [
@@ -254,7 +267,7 @@ async function agent(
     faux,
     notices,
     ran,
-    spent,
+    windows,
     waiting,
     submit,
     seen,
@@ -311,10 +324,22 @@ const call = (name: string, text: string) => ({ mcp: { name, arguments: { text }
 
 describe("the Antigravity CLI as an agent's model", () => {
   it("shows a whole turn, runs our tools once and the CLI's own never", async () => {
-    const { say, seen, ran, dir, spent, entries, offered, openTurn } = await agent();
+    const { say, seen, ran, dir, pi, windows, entries, offered, openTurn } = await agent();
     const result = await say([
       { thought: "Hm." },
       { text: "Looking. " },
+      {
+        usage: {
+          used: 11_752,
+          size: 1_048_576,
+          turnUsage: {
+            inputTokens: 11_639,
+            outputTokens: 113,
+            cachedReadTokens: 0,
+            totalTokens: 11_752,
+          },
+        },
+      },
       shell("t1", "ls", "a\nb"),
       {
         tool: {
@@ -330,7 +355,18 @@ describe("the Antigravity CLI as an agent's model", () => {
       {
         tool: { id: "t3", title: "Search the web", kind: "search", input: { q: "x" }, output: "y" },
       },
-      { usage: { inputTokens: 100, outputTokens: 7, cachedReadTokens: 40, totalTokens: 107 } },
+      {
+        usage: {
+          used: 17_482,
+          size: 1_048_576,
+          turnUsage: {
+            inputTokens: 17_188,
+            outputTokens: 406,
+            cachedReadTokens: 11_639,
+            totalTokens: 29_233,
+          },
+        },
+      },
       { text: "Done." },
     ]);
     expect(result.status).toBe("done");
@@ -352,10 +388,27 @@ describe("the Antigravity CLI as an agent's model", () => {
       "Done.",
     ]);
     expect(ran).toEqual(["send hello"]);
-    expect([...spent.values()]).toEqual([
-      expect.objectContaining({ input: 60, output: 7, cacheRead: 40, totalTokens: 107 }),
+    const rawEntries = await entries();
+    const timeline = toTimelineEntries(
+      rawEntries.map((entry) => ({ ...entry, id: Number(entry.id) })),
+    );
+    const measured = timeline.filter((entry) => entry.context !== undefined);
+    expect(measured.map(({ context, cached }) => ({ context, cached }))).toEqual([
+      { context: 11_752, cached: 0 },
+      { context: 17_482, cached: 11_639 / (5549 + 11_639) },
     ]);
-    expect([...spent.values()][0]?.cost.total).toBe(0);
+    const booked = (await pi.usage(BACKGROUND_CONTEXT)).models["antigravity/deep"];
+    expect(booked).toMatchObject({
+      input: 17_188,
+      output: 406,
+      cacheRead: 11_639,
+      cost: { total: 0 },
+    });
+    const sessionMsgs = rowsOf(
+      rawEntries.map((entry) => ({ ...entry, id: Number(entry.id) })),
+    ).messages.filter((row) => row.role === "assistant" && (row.inputTokens ?? 0) > 0);
+    expect(sessionMsgs).toHaveLength(2);
+    expect(windows.get("deep")).toBe(1_048_576);
     expect(offered().map(({ id }) => id)).toEqual(["model", "thought_level"]);
     expect(openTurn()).toBeUndefined();
 
@@ -364,7 +417,7 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect(received(dir, "session/set_config_option").map(({ params }) => params["value"])).toEqual(
       ["deep", "High"],
     );
-    const calls = (await entries())
+    const calls = rawEntries
       .flatMap(({ model = [] }) => model)
       .flatMap((message) => (message.role === "assistant" ? message.content : []))
       .flatMap((part) => (part.type === "toolCall" ? [part.id] : []));
@@ -372,10 +425,44 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect(calls.every((id) => /^[\w-]{1,64}$/.test(id))).toBe(true);
   });
 
+  it("passes tool result images to agy and distinguishes file writes with unified patches", async () => {
+    const { say, seen, entries } = await agent();
+    const result = await say([
+      { mcp: { name: "snap", arguments: {} } },
+      {
+        tool: {
+          id: "w1",
+          title: "Write hello.txt",
+          kind: "edit",
+          input: { Path: "/w/hello.txt", Content: "hi\nthere" },
+          diff: { path: "/w/hello.txt", oldText: "", newText: "hi\nthere" },
+        },
+      },
+      { text: "All set." },
+    ]);
+    expect(result.status).toBe("done");
+    expect(await seen()).toEqual([
+      "snap {}",
+      "gave: Captured\n[image]",
+      "tool said: Captured | image:image/png:aW1hZ2U=",
+      'write {"path":"/w/hello.txt"}',
+      "gave: @@ -0,0 +1,2 @@ /w/hello.txt\n+hi\n+there",
+      "All set.",
+    ]);
+    const writeResult = toTimelineEntries(
+      (await entries()).map((entry) => ({ ...entry, id: Number(entry.id) })),
+    )
+      .flatMap((entry) => entry.parts)
+      .find((part) => part.type === "tool_result" && part.name === "write");
+    expect(writeResult?.type === "tool_result" ? writeResult.patch : undefined).toBe(
+      "@@ -0,0 +1,2 @@ /w/hello.txt\n+hi\n+there",
+    );
+  });
+
   it("offers our tools without those the CLI has itself, and calls what a search loaded", async () => {
     const { say, seen, ran, prompts } = await agent();
     await say([{ tools: true }]);
-    expect(await seen()).toEqual(["tools: tool_search, send, start, call_tool"]);
+    expect(await seen()).toEqual(["tools: tool_search, send, start, snap, call_tool"]);
     await say([
       { mcp: { name: "tool_search", arguments: { query: "linear issues", limit: 1 } } },
       {
