@@ -218,8 +218,8 @@ button {
   padding-inline-start: 12px;
 }
 
-.logo-mark {
-  block-size: 26px;
+.list .bar .buttons {
+  margin-inline-start: auto;
 }
 
 .changes .bar h1,

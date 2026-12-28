@@ -50,7 +50,6 @@ import { useAskArchive, askLater } from "./later-dialog.tsx";
 import "./list-motion.css";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
 import type { AgentMeta } from "./list-motion.ts";
-import { LogoMark } from "./logo.tsx";
 import { Notice } from "./notice.tsx";
 import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
@@ -321,7 +320,7 @@ export function AgentList({
       <header className="bar">
         <h1 className="sr-only">Agents</h1>
         <SearchTrigger />
-        {swipes.narrow && (hasFilters ? filters : <LogoMark />)}
+        {swipes.narrow && hasFilters && filters}
         <div className="buttons">
           <button
             type="button"
