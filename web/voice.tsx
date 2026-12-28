@@ -4,6 +4,7 @@ import { Button, IconButton } from "@earendil-works/elanor-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from "react";
 import type { TimelineEntry, TimelineLive } from "../src/timeline.ts";
+import { ticks } from "./haptics.ts";
 import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { dictation, record, voiceSamples, wav } from "./record.ts";
@@ -177,6 +178,7 @@ export function CallButton({
 
   return (
     <IconButton
+      ref={ticks}
       hierarchy="tertiary"
       className="call call-hold"
       data-holding={pressing ? "" : undefined}
@@ -377,6 +379,7 @@ export function useVoice(options: Voice) {
     buttons: !saved && !active && !call && speechState === undefined && (
       <>
         <IconButton
+          ref={ticks}
           hierarchy="tertiary"
           aria-label={label}
           title={label}
@@ -389,6 +392,7 @@ export function useVoice(options: Voice) {
           <CallButton onTap={startSpeech} onHold={() => void liveCall.start()} />
         ) : (
           <IconButton
+            ref={ticks}
             hierarchy="tertiary"
             className="call"
             aria-label="Start voice call"
@@ -486,6 +490,7 @@ export function useVoice(options: Voice) {
             {speechState.error ?? (speechState.muted ? "Muted" : phaseLabel(speechState.phase))}
           </span>
           <IconButton
+            ref={ticks}
             density="compact"
             hierarchy="tertiary"
             aria-label={speechState.muted ? "Unmute microphone" : "Mute microphone"}
@@ -494,7 +499,7 @@ export function useVoice(options: Voice) {
           >
             {speechState.muted ? <MicOffIcon /> : <MicIcon />}
           </IconButton>
-          <Button density="compact" hierarchy="tertiary" onClick={stopSpeech}>
+          <Button ref={ticks} density="compact" hierarchy="tertiary" onClick={stopSpeech}>
             End
           </Button>
         </div>
@@ -511,11 +516,11 @@ export function useVoice(options: Voice) {
             <div className="voice">
               <MicIcon />
               <span role="status">{active.status}</span>
-              <Button density="compact" hierarchy="tertiary" onClick={cancel}>
+              <Button ref={ticks} density="compact" hierarchy="tertiary" onClick={cancel}>
                 Cancel
               </Button>
               {active.finish && (
-                <Button density="compact" onClick={active.finish}>
+                <Button ref={ticks} density="compact" onClick={active.finish}>
                   Finish
                 </Button>
               )}
@@ -549,7 +554,12 @@ export function useVoice(options: Voice) {
             <div className="voice">
               {call.meter ? <CallMeter analyser={call.meter} /> : <CallIcon />}
               <span role="status">{call.status}</span>
-              <Button density="compact" hierarchy="tertiary" onClick={() => liveCall.hangUp()}>
+              <Button
+                ref={ticks}
+                density="compact"
+                hierarchy="tertiary"
+                onClick={() => liveCall.hangUp()}
+              >
                 Hang up
               </Button>
             </div>

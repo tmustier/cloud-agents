@@ -6,6 +6,7 @@ import { askView } from "../src/ask-view.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { api } from "./api.ts";
 import type { Approval } from "./api.ts";
+import { ticks } from "./haptics.ts";
 import { HeldPress, prefersReducedMotion, useHeightMorph, useHeld } from "./held.tsx";
 import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -225,15 +226,17 @@ function ApprovalCard({
           <div className="buttons">
             {wanted === "" ? (
               <>
-                <Button onClick={() => decide(true)}>
+                <Button ref={ticks} onClick={() => decide(true)}>
                   Approve {hasKeys && <KeyHint name="approve" />}
                 </Button>
-                <Button hierarchy="secondary" onClick={() => decide(false)}>
+                <Button ref={ticks} hierarchy="secondary" onClick={() => decide(false)}>
                   Don’t {hasKeys && <KeyHint name="refuse" />}
                 </Button>
               </>
             ) : (
-              <Button onClick={() => decide(false)}>Send back with this change</Button>
+              <Button ref={ticks} onClick={() => decide(false)}>
+                Send back with this change
+              </Button>
             )}
             <span className="quiet">Until {moment(approval.until, "en")}</span>
           </div>

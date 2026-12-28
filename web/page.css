@@ -4291,6 +4291,32 @@ a.sub:active {
   block-size: 100%;
 }
 
+:where(button:has(> .tick)) {
+  position: relative;
+}
+
+.tick {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.field > button > .tick {
+  inset: -4px;
+}
+
+:disabled > .tick {
+  display: none;
+}
+
+.tick > input {
+  position: absolute;
+  visibility: hidden;
+}
+
 .field > button::after,
 .to-end::after {
   position: absolute;
