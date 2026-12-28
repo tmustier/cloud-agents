@@ -3575,11 +3575,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await shows("is still working");
         await press("dialog.later button");
         await until(`location.pathname === "/"`);
-        await press('.toast [aria-label="Dismiss"]');
+        await vi.waitFor(async () => {
+          expect(await listing(id)).toBeUndefined();
+        }, WAIT);
       });
-      await vi.waitFor(async () => {
-        expect(await listing(id)).toBeUndefined();
-      }, WAIT);
     });
   });
 
