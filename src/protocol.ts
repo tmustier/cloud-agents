@@ -281,11 +281,13 @@ export function deriveAgentRunState(input: {
 }
 
 const FILE_LIST =
+  "Attached files (use read_file_ref with the fileId to inspect or save to this machine):";
+const LEGACY_FILE_LIST =
   "Attached files (use read_file_ref with the fileId to inspect or save to your sandbox):";
 
 /** `text` as its author wrote it, without the list of files `formatDeliveredMessage` put after it. */
 export function withoutFileList(text: string): string {
-  const at = text.lastIndexOf(FILE_LIST);
+  const at = Math.max(text.lastIndexOf(FILE_LIST), text.lastIndexOf(LEGACY_FILE_LIST));
   return at === -1 ? text : text.slice(0, at).trimEnd();
 }
 

@@ -7,7 +7,33 @@ import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { watchLabel } from "../clients/pi-roam/watch-label.ts";
 import { MarkSign } from "./agent-list.tsx";
+import { useCoarsePointer } from "./hooks.ts";
 import { CloseIcon } from "./icons.tsx";
+
+function WatchAddress({ url, label }: { url: string; label: string }) {
+  const touch = useCoarsePointer();
+  if (!touch) {
+    return (
+      <a href={url} target="_blank" rel="noreferrer" title={url}>
+        {label}
+      </a>
+    );
+  }
+  return (
+    <Popover.Root>
+      <Popover.Trigger className="watch-address">{label}</Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="top" sideOffset={8}>
+          <Popover.Popup aria-label={label}>
+            <a className="touch-detail" href={url} target="_blank" rel="noreferrer">
+              {url}
+            </a>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
 
 /**
  * What an agent at rest waits for before it goes on by itself, where the chat says "Working…" while it runs:
@@ -38,10 +64,7 @@ export function Awaited({
           <li key={url}>
             <MarkSign mark="waiting" />
             <span>
-              Waiting for {what}{" "}
-              <a href={url} target="_blank" rel="noreferrer" title={url}>
-                {label}
-              </a>
+              Waiting for {what} <WatchAddress url={url} label={label} />
               <button
                 type="button"
                 className="icon"
@@ -131,9 +154,7 @@ export function WatchChips({
             <VisibilityIcon />
           </Chip.Icon>
           <Chip.Label>
-            <a href={url} target="_blank" rel="noreferrer" title={url}>
-              Watching {watchLabel(url)}
-            </a>
+            <WatchAddress url={url} label={`Watching ${watchLabel(url)}`} />
           </Chip.Label>
           <Chip.Remove
             aria-label={`Stop watching ${watchLabel(url)}`}

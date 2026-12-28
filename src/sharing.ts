@@ -58,6 +58,7 @@ export function mayCall(access: AgentAccess, method: string, action: string | un
 /** `record` as a member who is not its owner gets it: without what is the owner's alone to see or to answer. */
 export function forMember(record: AgentRecord, access: SharedAccess): AgentRecord {
   const {
+    project: _project,
     unread: _unread,
     needsYou: _needsYou,
     replies: _replies,

@@ -31,7 +31,10 @@ export async function answerModel(request: Request): Promise<Response> {
   if (refusal !== undefined) {
     return refusal;
   }
-  const turn = observed(body["messages"]) ?? judged(body["messages"]) ?? nextTurn(body["messages"]);
+  const turn =
+    observed(body["messages"]) ??
+    judged(body["messages"]) ??
+    nextTurn(body["messages"], body["tools"]);
   const wordMs = /slowly/i.test(JSON.stringify(body["messages"])) ? SLOW_WORD_MS : 0;
   return new Response(events(String(body["model"]), turn, wordMs), {
     headers: {
@@ -111,7 +114,7 @@ function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
 }
 
 /** What the model does next in a conversation given as Anthropic's `messages`. */
-export function nextTurn(messages: ReadonlyArray<unknown>): Turn {
+export function nextTurn(messages: ReadonlyArray<unknown>, tools?: unknown): Turn {
   let asked = "";
   let called = 0;
   let returned: string | undefined;
@@ -137,6 +140,13 @@ export function nextTurn(messages: ReadonlyArray<unknown>): Turn {
   }
   if (reaction !== undefined) {
     return { text: reaction };
+  }
+  const offered = /^\/offered (.+)$/m.exec(asked)?.[1]?.split(" ");
+  if (offered !== undefined && Array.isArray(tools)) {
+    const found = tools
+      .filter(isJsonObject)
+      .filter((tool) => offered.includes(String(tool["name"])));
+    return { text: `Offered: ${JSON.stringify(found)}` };
   }
   if (/^\/quiet$/m.test(asked)) {
     return { text: "NO_REPLY" };

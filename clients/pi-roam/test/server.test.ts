@@ -137,6 +137,34 @@ it("lists the Worker's agents, newest first, and the approvals still waiting, on
 	});
 });
 
+it("keeps the saved draft and applies the call's explicit overrides for Pi's approval", async () => {
+	worker.approvals = [
+		{
+			key: "k1",
+			agentId: "a2",
+			taskId: "7",
+			tool: "gmail__send_draft",
+			arguments: { draftId: "435a", to: "new@example.org" },
+			draft: { to: "old@example.org", subject: "Tomorrow", body: "Hello", attachments: ["report.pdf"] },
+			createdAt: 5,
+			until: 9,
+		},
+	];
+	const { ann, connection } = await as("participant");
+	await k.holding(ann, k.pi, connection, async (ref, ctx) => {
+		await until(ref.approvals!, (rows) => rows.length === 1, within("the saved draft", ctx));
+		const [row] = ref.approvals!.value;
+		assert.ok(row);
+		assert.deepEqual(JSON.parse(row.arguments), {
+			draftId: "435a",
+			to: "new@example.org",
+			subject: "Tomorrow",
+			body: "Hello",
+			attachments: ["report.pdf"],
+		});
+	});
+});
+
 it("lets a Participant decide and end what an agent waits for, each followed by a refresh", async () => {
 	const { ann, connection } = await as("participant");
 	await k.holding(ann, k.pi, connection, async (ref, ctx) => {

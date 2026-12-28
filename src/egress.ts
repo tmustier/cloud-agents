@@ -13,6 +13,9 @@ import {
   leavesUntouched,
 } from "./egress-policy";
 import type { EgressLogEntry } from "./egress-policy";
+import { formatError } from "./parse";
+import { mergedIn, pushesIn } from "./pushes";
+import type { Merge, Push } from "./pushes";
 import { selectTunnel } from "./runner-network";
 import { logEgress } from "./egress-log";
 import { connectDestination, runnerDoName } from "./runner-protocol";
@@ -262,7 +265,12 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
       // Redirects return to the sandbox so credentials never leak and every redirect hop is re-checked and logged.
       const { route, runners } = await this.#forwarding(agentId);
+      const pushes = credential === undefined ? undefined : pushesIn(forwarded);
+      const token = forwarded.headers.get("authorization");
       const response = await this.#forward(forwarded, route, runners, credential);
+      if (pushes !== undefined && response.ok) {
+        this.ctx.waitUntil(this.#recordPushes(agentId, pushes(response), token ?? ""));
+      }
       if (
         route === "off" &&
         this.ctx.props.agentId &&
@@ -308,6 +316,29 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       }
       this.#logEgress(entry);
       return new Response(`Upstream request failed: ${host}`, { status: 502 });
+    }
+  }
+
+  /** Tells Control which commits the agent put on GitHub, so that their checks and builds count as its own. */
+  async #recordPushes(
+    agentId: string,
+    found: Promise<Array<Push | Merge>>,
+    authorization: string,
+  ): Promise<void> {
+    try {
+      const pushes: Array<Push> = [];
+      for (const one of await found) {
+        const push = "sha" in one ? one : await mergedCommit(one, authorization);
+        if (push !== undefined) {
+          pushes.push(push);
+        }
+      }
+      if (pushes.length > 0) {
+        await this.#control().recordPushes(agentId, pushes);
+      }
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.error(JSON.stringify({ event: "pushes_unrecorded", error: formatError(error) }));
     }
   }
 
@@ -508,6 +539,23 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
     const control = exports.Control.getByName(controlNameForOwner(entry.owner, this.env.OWNER));
     this.ctx.waitUntil(logEgress(control, entry));
   }
+}
+
+/** The commit a pull request was merged as; none while it only waits to be. */
+async function mergedCommit(
+  { pullRequest }: Merge,
+  authorization: string,
+): Promise<Push | undefined> {
+  const response = await fetch("https://api.github.com/graphql", {
+    method: "POST",
+    headers: { authorization, "content-type": "application/json", "user-agent": "cloud-agents" },
+    body: JSON.stringify({
+      query:
+        "query ($id: ID!) { node(id: $id) { ... on PullRequest { mergeCommit { oid } repository { nameWithOwner } } } }",
+      variables: { id: pullRequest },
+    }),
+  });
+  return mergedIn(await response.text());
 }
 
 /** Cloudflare adds these headers on the way into a container; with both twice, Node refuses the WebSocket. */

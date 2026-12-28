@@ -17,6 +17,8 @@ import {
   timingSafeEqualStrings,
 } from "./auth";
 import type { AuthPrincipal } from "./auth";
+import { isMonth, parsePrice } from "./bills";
+import { visibleMembers } from "./members";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
@@ -321,13 +323,7 @@ async function bootFor(
       workspace: {
         me: { owner, role },
         sharing: info.sharing,
-        members: info.members.map((member) => ({
-          owner: member.owner,
-          displayName: member.displayName,
-          role: member.role,
-          email: member.email ?? null,
-          disabled: member.disabledAt !== undefined,
-        })),
+        members: visibleMembers(info.members, role, env.OWNER),
       },
       ...(chatId !== undefined && snapshot !== undefined && { chat: { id: chatId, snapshot } }),
     });
@@ -413,6 +409,16 @@ async function answerApi(
         slackUserId: user?.slackUserId ?? null,
       });
     }
+    if (
+      request.method === "GET" &&
+      parts[0] === "projects" &&
+      parts.length === 3 &&
+      parts[1] !== undefined &&
+      parts[2] === "agents"
+    ) {
+      const affected = await control.affectedAgents(parts[1]);
+      return affected === undefined ? json({ error: "no such project" }, 404) : json(affected);
+    }
     if (parts[0] === "projects" && parts.length <= 2) {
       const id = parts[1];
       if (request.method === "GET" && id === undefined) {
@@ -488,13 +494,7 @@ async function answerApi(
         return json({
           me: { owner, role: principal.role },
           sharing: await directory.defaultSharing(),
-          members: members.map((member) => ({
-            owner: member.owner,
-            displayName: member.displayName,
-            role: member.role,
-            email: member.email ?? null,
-            disabled: member.disabledAt !== undefined,
-          })),
+          members: visibleMembers(members, principal.role, env.OWNER),
         });
       }
     }
@@ -536,6 +536,9 @@ async function answerApi(
       }
       const targetOwner = parts[1];
       if (request.method === "DELETE" && parts.length === 2 && targetOwner !== undefined) {
+        if (targetOwner === env.OWNER) {
+          return json({ error: "Cannot disable the primary deployment owner" }, 400);
+        }
         return json(await directory.disableUser(targetOwner));
       }
     }
@@ -866,6 +869,20 @@ async function answerApi(
       return /^[1-9]\d{0,2}$/.test(days)
         ? json(await control.usageReport(owner, Number(days)))
         : json({ error: "days must be a number from 1 to 999" }, 400);
+    }
+    if (parts[0] === "bills" && request.method === "GET" && parts.length === 1) {
+      const month = url.searchParams.get("month") ?? undefined;
+      return month === undefined || isMonth(month)
+        ? json(await control.bills(owner, month))
+        : json({ error: "month must be YYYY-MM" }, 400);
+    }
+    if (parts[0] === "plan-prices" && request.method === "PUT" && parts.length === 2) {
+      const monthly = parsePrice((await readOptionalJsonObject(request))["monthly"]);
+      if (monthly === undefined || parts[1] === undefined) {
+        return json({ error: "monthly must be dollars, or null" }, 400);
+      }
+      await control.setPlanPrice(owner, parts[1], monthly);
+      return json({ ok: true });
     }
     if (parts[0] === "search" && request.method === "GET" && parts.length === 1) {
       return json(
@@ -1389,6 +1406,10 @@ async function answerApi(
         }
         if (parts[4] === "images" && /^\d+$/.test(parts[5] ?? "")) {
           return await agent.entryImage(Number(raw), Number(parts[5]));
+        }
+        if (parts[4] === "approvals" && parts.length === 5) {
+          const task = await agent.resultTaskId(Number(raw));
+          return json(task === undefined ? [] : await reached.control.approvalOutcomes(id, task));
         }
         const entry = await agent.timelineEntry(Number(raw));
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
@@ -1952,7 +1973,7 @@ async function dispatchSlackMessage(
       .slice(0, 25)
       .map(({ agent: a, depth }) => {
         const indent = "  ".repeat(depth);
-        const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
+        const cost = a.usageCost > 0 ? ` $${a.usageCost.toFixed(2)} at API prices` : "";
         return `${indent}• *${slackEscape(a.name)}* \`${a.id.slice(0, 8)}\`${cost}\n${indent}  ${slackEscape(moveLine(moveOf(a)))}`;
       });
     await reply(lines.length > 0 ? lines.join("\n") : "No cloud agents yet.");
@@ -1968,6 +1989,7 @@ async function dispatchSlackMessage(
     for (const item of pending.slice(0, 10)) {
       const agent = await control.agent(owner, item.agentId);
       const blocks = buildApprovalBlocks({
+        writers: await control.slackApprovalWriters(item),
         agentName: agent?.name ?? item.agentId,
         agentId: item.agentId,
         taskId: item.taskId,
@@ -2155,6 +2177,7 @@ async function handleSlackInteractions(
     const agentRecord = await control.agent(owner, approval.agentId);
     if (action.responseUrl !== undefined) {
       const resolvedBlocks = buildApprovalResolvedBlocks({
+        writers: await control.slackApprovalWriters(approval),
         agentName: agentRecord?.name ?? approval.agentId,
         view: viewOf(approval),
         allow,

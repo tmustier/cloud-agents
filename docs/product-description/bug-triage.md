@@ -6,13 +6,13 @@ The original review counted headings. **425 were findings; 44 were state-machine
 
 | Population | Entries | Fixed | Gone | Duplicate | Kept | Left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 26 December findings | 425 | 189 | 63 | 34 | 125 | 14 |
+| 26 December findings | 425 | 202 | 63 | 34 | 125 | 1 |
 | Of those, high or partly high | 56 | 39 | 6 | 6 | 5 | 0 |
-| Of those, medium | 194 | 84 | 28 | 17 | 61 | 4 |
-| Of those, low | 175 | 66 | 29 | 11 | 59 | 10 |
+| Of those, medium | 194 | 87 | 28 | 17 | 61 | 1 |
+| Of those, low | 175 | 76 | 29 | 11 | 59 | 0 |
 | Additional findings in this pass | 25 | 25 | 0 | 0 | 0 | 0 |
 
-**Fixed** means the review addressed the problem. **Gone** means the premise no longer held on recheck. **Duplicate** points to another report, whose own status matters. **Kept** means the limitation or behaviour remains on purpose for now, not that it was fixed. **Left** is work still outstanding. These are reports, not separate changes. Severity takes the highest original label in each heading; AP-17 contains a high part alongside 55 high headings. S22’s individual points are low.
+**Fixed** means the review addressed the problem. **Gone** means the premise no longer held on recheck. **Duplicate** points to another report, whose own status matters. **Kept** means the limitation or behaviour remains on purpose for now, not that it was fixed. **Left** includes one partly fixed report: [PD-16](verdicts/phone-and-desktop.md). Individual diff lines and 90-day chart marks remain smaller than 44 px. These are reports, not separate changes. Severity takes the highest original label in each heading; AP-17 contains a high part alongside 55 high headings. S22’s individual points are low.
 
 [The 149 reconsidered reports](remaining.md) separate completed repairs, remaining work and continuing limits. The six questions about policy have been settled. The five high reports below are kept on purpose, not five fixes still to do.
 
@@ -48,20 +48,20 @@ The left link retains the original wording, steps and severity, including histor
 
 | Original notes | Entries | Fixed | Gone | Duplicate | Kept | Left | Decisions |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| [approvals](raw/approvals.md) | 30 | 9 | 10 | 4 | 5 | 2 | [approvals](verdicts/approvals.md) |
+| [approvals](raw/approvals.md) | 30 | 11 | 10 | 4 | 5 | 0 | [approvals](verdicts/approvals.md) |
 | [cli](raw/cli.md) | 25 | 16 | 1 | 1 | 7 | 0 | [cli](verdicts/cli.md) |
 | [composing](raw/composing.md) | 32 | 14 | 1 | 6 | 11 | 0 | [composing](verdicts/composing.md) |
 | [global](raw/global.md) | 30 | 10 | 4 | 1 | 15 | 0 | [global](verdicts/global.md) |
 | [header](raw/header.md) | 28 | 17 | 6 | 2 | 3 | 0 | [header](verdicts/header.md) |
-| [instructions](raw/instructions.md) | 22 | 12 | 5 | 2 | 2 | 1 | [instructions](verdicts/instructions.md) |
+| [instructions](raw/instructions.md) | 22 | 13 | 5 | 2 | 2 | 0 | [instructions](verdicts/instructions.md) |
 | [list](raw/list.md) | 30 | 13 | 10 | 3 | 4 | 0 | [list](verdicts/list.md) |
-| [phone-and-desktop](raw/phone-and-desktop.md) | 31 | 13 | 5 | 5 | 6 | 2 | [phone-and-desktop](verdicts/phone-and-desktop.md) |
-| [pi](raw/pi.md) | 29 | 6 | 0 | 1 | 20 | 2 | [pi](verdicts/pi.md) |
-| [settings](raw/settings.md) | 28 | 14 | 3 | 0 | 8 | 3 | [settings](verdicts/settings.md) |
+| [phone-and-desktop](raw/phone-and-desktop.md) | 31 | 14 | 5 | 5 | 6 | 1 | [phone-and-desktop](verdicts/phone-and-desktop.md) |
+| [pi](raw/pi.md) | 29 | 8 | 0 | 1 | 20 | 0 | [pi](verdicts/pi.md) |
+| [settings](raw/settings.md) | 28 | 17 | 3 | 0 | 8 | 0 | [settings](verdicts/settings.md) |
 | [sharing](raw/sharing.md) | 37 | 15 | 5 | 5 | 12 | 0 | [archive](verdicts/archive.md) · [sharing](verdicts/sharing.md) |
 | [slack](raw/slack.md) | 22 | 12 | 0 | 2 | 8 | 0 | [slack](verdicts/slack.md) |
-| [start](raw/start.md) | 23 | 11 | 4 | 1 | 4 | 3 | [start](verdicts/start.md) |
-| [transcript](raw/transcript.md) | 28 | 15 | 2 | 0 | 10 | 1 | [transcript](verdicts/transcript.md) |
+| [start](raw/start.md) | 23 | 14 | 4 | 1 | 4 | 0 | [start](verdicts/start.md) |
+| [transcript](raw/transcript.md) | 28 | 16 | 2 | 0 | 10 | 0 | [transcript](verdicts/transcript.md) |
 | [waking](raw/waking.md) | 30 | 12 | 7 | 1 | 10 | 0 | [waking](verdicts/waking.md) |
 
 ### Additional findings

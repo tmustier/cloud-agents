@@ -8,7 +8,7 @@ Source: `web/plan-limits.tsx`, `web/figures.tsx`, `web/chat.tsx`.
 
 ## The simple case
 
-On a phone press More. In the preview’s “Rain alerts” sheet, below the shortcuts are the model button, “Off”, “Low”, “Med”, “High”, then the card reporting “Context: 84K of 1M tokens (8%)”, “Last request cached: 93%” and “Model cost: $1.27”. Press a level to change it. Press the card itself to open “Tokens and cost”. These numbers are invented, not a bill.
+On a phone press More. In the preview’s “Rain alerts” sheet, below the shortcuts are the model button, “Off”, “Low”, “Med”, “High”, then the card reporting “Context: 84K of 1M tokens (8%)”, “Last request cached: 93%” and “At API prices: $1.27”. Press a level to change it. Press the card itself to open “Tokens and cost”. These numbers are invented, not a bill.
 
 On a desktop the owner uses the controls under the message box. Pressing the figures opens a panel first; choose “By model and tool”. When present, the subscription ring also offers “Tokens and cost”.
 
@@ -55,7 +55,7 @@ Source: `web/chat.tsx`, `web/settled.ts`, `web/last-choice.ts`, `src/agent.ts`, 
 
 ### Reading the cost breakdown
 
-“Model cost” is this agent’s recorded model cost at list prices. In the dialog, “Models + Cloudflare” adds the agent’s own infrastructure when known, with separate rows for each component. “Agents it started” is **additional**. “Cached over all requests” can differ from the latest request. The model table includes request counts. The tool table estimates returned tokens from characters, not a separate provider bill. [Usage](../global/usage.md) instead selects a period and groups descendants under their family head.
+“At API prices” is what this agent’s tokens would cost through the provider’s API, which a subscription doesn’t charge. The line under the message box leaves it out. In the dialog, “Models” has it, and “Billed” has what Cloudflare and GitHub charge for the agent, when known; the two are never added up. The agents it started have a row of their own in each. “Cached over all requests” can differ from the latest request. The model table includes request counts. The tool table estimates returned tokens from characters, not a separate provider bill. [Usage](../global/usage.md) instead selects a period and groups descendants under their family head.
 
 Source: `web/agent-usage.tsx`, `web/usage-model.ts`, `src/usage.ts`.
 
@@ -83,7 +83,7 @@ Source: `web/agent-usage.tsx`, `web/usage-model.ts`, `src/usage.ts`.
 | The page is hidden or closed and shown again | The model list is not read again. The limits are read again when the list is next opened. "Tokens and cost", if open, reads again on return. | Figures catch up through the live link and the list. |
 | The network is lost | Pending values give way to the last live state on failure. | Figures can stay stale until reconnection. |
 | The sign-in runs out | The request fails with "You're signed out."; the page reloads itself to sign in. The pick is lost. | No effect. |
-| Second device or tab, or another member | The other device's pickers follow through the live link at once; "Model cost" follows within a list refresh. Two devices changing at once: the last request wins, and each shows its own pick until its live state arrives. A member cannot change either. | The same. |
+| Second device or tab, or another member | The other device's pickers follow through the live link at once; "At API prices" follows within a list refresh. Two devices changing at once: the last request wins, and each shows its own pick until its live state arrives. A member cannot change either. | The same. |
 | The target changes underneath | Archived, restored, renamed, moved: no effect. The provider signed out elsewhere: the page's model list is read again only after a sign-in change *in this tab*, so a stale list can offer a model the Worker now refuses ("no such model"). | The same. |
 | The window changes | See Device. The on-screen keyboard opens only if the owner taps "Search models". | No effect. |
 
@@ -105,11 +105,11 @@ After a failed change the owner is left in the chat with the old value showing a
 
 **Notifications and unread.** No alert for a pick. A summary is a new entry for read tracking but does not displace suggestions by itself.
 
-**Slack, the command line and Pi.** Slack and the CLI show the model id per agent (`!ls`, `cloud-agents ls`) and the cost; neither shows context. Pi is told the choice for a session it shows. `agents_list` gives agents each other's "model" and "spend".
+**Slack, the command line and Pi.** Slack and the CLI show the model id per agent (`!ls`, `cloud-agents ls`) and the use “at API prices”; neither shows context. Pi is told the choice for a session it shows. `agents_list` gives agents each other's "model" and use at API prices.
 
 **Phone and desktop.** See the simple case. The phone header no longer has a model subtitle.
 
-**Keyboard and assistive technology.** Search models accepts typing and arrow navigation. The figures button identifies context and cost. The sheet card’s accessible name begins “Tokens and cost by model and tool”.
+**Keyboard and assistive technology.** Search models accepts typing and arrow navigation. The figures button identifies context. The sheet card’s accessible name begins “Tokens and cost by model and tool”.
 
 ## Edge cases
 

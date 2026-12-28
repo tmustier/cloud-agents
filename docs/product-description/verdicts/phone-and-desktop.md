@@ -15,7 +15,7 @@
 | PD-13 | fixed | The phone More sheet wraps the full title, and the model has a separate setup control rather than competing with the status text (web/chat.tsx, web/page.css). |
 | PD-14 | fixed | Reply labels wrap inside the button, including unbroken words. Compared long labels at 390 px; only excessive total height scrolls vertically. |
 | PD-15 | fixed | Touch padding now targets decision buttons rather than the approval’s argument summary (web/page.css). |
-| PD-16 | left | Some touch targets, including project filters, remain visually below 44 px. Several buttons extend hit areas separately. A global density change is not implied by the old measurements. |
+| PD-16 | left | Partly fixed in `83073ef`. At 390 px, Chrome touch hit tests gave the phone sheet’s thinking levels and Usage switches 44 px of height and portal Copy address 44 × 44 between Reload and Open. List filters, group folds, Archive all and answer actions already had extended targets. No list layout change. The 19.5 px diff lines still take a tap across their full width and 90-day bars are still about 4 px wide; sliding now previews each day. Making every line and column independently 44 px would move the content. |
 | PD-17 | kept | The wide list still reserves 300 px. Making it responsive trades room with the chat and work pane; no width preference was specified. |
 | PD-18 | duplicate | AP-7. Approval cards can still occupy substantial height. They are actionable tool decisions, not the removed list answer pills. Compacting them could obscure what is approved. |
 | PD-19 | kept | A right swipe now goes back from the start of a wide table or code block and from an unfocused box (`scrollsBack`, `43f0b99`). Which surface has the gesture is still not advertised; a scrolled block, remote session or frame can keep it. |
@@ -24,7 +24,7 @@
 | PD-22 | fixed | Added bottom safe-area padding for files, portal, Settings and Usage (web/page.css). Real home-indicator insets were not measured. |
 | PD-23 | gone | No list question pills or project-group drop zones remain. The drag targets project filters instead (Projects). |
 | PD-24 | kept | Holding or sliding from the phone + now shows recent projects; the gesture still has no hint on the closed button. Tapping a project and then + gives the same destination without dragging. |
-| PD-25 | left | Some secondary details still use title attributes. Full conversations and the phone sheet cover primary content; complete touch equivalents would need another interaction design. |
+| PD-25 | fixed | `83073ef`: More wraps the status; tap a timestamp for the date including year and seconds, a watch name for the full address and link. Slide across Usage for daily amounts without changing the selection. Chrome touch tested GitHub and Worker addresses; offline tests use touch events for the time, neighbouring Copy link target and chart selection. |
 | PD-26 | kept | The owner bubble still toggles actions on press (web/chat-rows.tsx). Permanently exposing actions changes transcript density. |
 | PD-27 | duplicate | G-1. Current row links are selected correctly. Narrow Search still omits the stepping actions. |
 | PD-28 | kept | Standalone launch still uses /, one icon and light launch colours. Manifest changes and a bespoke reload control are separate installed-app choices. |

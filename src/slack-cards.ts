@@ -13,11 +13,12 @@ export class SlackCards extends LifecycleCapability {
   readonly #wait: (work: Promise<void>) => void;
   constructor(
     sql: Sql,
+    writers: ConstructorParameters<typeof SlackCardStore>[1],
     token: () => Promise<string | undefined>,
     wait: (work: Promise<void>) => void,
   ) {
     super(id);
-    this.#store = new SlackCardStore(sql);
+    this.#store = new SlackCardStore(sql, writers);
     this.#token = token;
     this.#wait = wait;
   }

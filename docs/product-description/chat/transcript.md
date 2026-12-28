@@ -72,11 +72,11 @@ The *gist* is the first line only of the first of these arguments that exists: `
 
 Opened, a call shows each argument under its name in a grey monospace box (at most half the window high, scrolling inside), then the output in another. A call that returned a patch (an edit) shows only the diff, not its arguments, and its output only if it failed. Tool output is shown exactly as the model got it, including lines such as `<harness>` / `[error] Command exited with code 1` / `</harness>`.
 
-**Shortened text.** The Worker sends at most 8,000 characters of any one tool argument or result: the first 4,000, a line "… *N* characters left out …", and the last 4,000 (agent default, marked in `src/timeline-view.ts`). A call whose entry had anything shortened gets a centred grey button "Show all of it" at the bottom of its opened row. Pressing it fetches the whole entry (and the result's entry), replaces arguments, output and diff with the full text, and removes the button; there is no way back to the short form short of leaving the chat. A failure shows as a red notice in the row. Running tools' live output is shortened the same way with no button. Answers and messages are never shortened.
+**Shortened text.** For a tool argument, output or patch longer than 8,000 characters, the Worker normally sends the first 4,000, a line “… *N* characters left out …”, then the last 4,000 (agent default in `src/timeline-view.ts`). “Show all of it” appears inside an opened call only when something on display was shortened. A long argument on another call, or output hidden by a successful edit’s diff, does not count. Pressing fetches the entries needed by this call. “Show less” returns to the shorter view without a request. A failed fetch leaves the short text and a notice. Expanding arguments does not freeze running output: live text can still change. If the finished result arrives shortened, “Show all of it” can fetch that too. The temporary live tail itself cannot be expanded. Messages and answers are not shortened this way.
 
 The tab keeps last known tool statuses, failure and queue, but not the unfinished text or output. A call with neither a result nor a known status still defaults to failed; this is not proof the tool returned an error.
 
-Source: `clients/pi-roam/chat-model.ts` (`callRow`, `ABORTED`, `gist`, `isGoing`), `web/chat-rows.tsx` (`CallRow`, `CallWords`, `callNote`, `VERBS`, `unclipped`), `src/timeline-view.ts` (`MAX_TEXT`, `shorten`, `toLiveTool`), `web/kept.ts` (`keep`), `web/diff.tsx`.
+Source: `clients/pi-roam/chat-model.ts` (`callRow`, `expandedCall`, `ABORTED`, `gist`, `isGoing`), `web/chat-rows.tsx` (`CallRow`, `CallWords`, `callNote`, `VERBS`), `src/timeline-view.ts` (`MAX_TEXT`, `shorten`, `toLiveTool`), `web/kept.ts` (`keep`), `web/diff.tsx`.
 
 ### The line of steps
 
@@ -142,7 +142,7 @@ Loaded history is kept while the chat is in the tab's memory. If the live link d
 
 ### Time stamps
 
-Messages, answers, events and dated context markers show local time. A prior date includes the day; hovering exposes the full date. Steps show durations, not clock times. Reports have no time control.
+Messages, answers, events and dated context markers show local time. A prior date includes the day; hovering exposes the full date and time, including the year. With a touch screen, tap the message or answer to reveal the time, then tap the time itself for those details. Steps show durations, not clock times. Reports have no time control.
 
 Source: `web/chat.tsx`, `web/chat-rows.tsx` (`Clock`, `LinkButton`, `Fold`), `web/hooks.ts` (`useTarget`), `src/agent.ts` (`timelinePage`).
 

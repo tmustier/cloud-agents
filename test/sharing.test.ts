@@ -93,6 +93,7 @@ describe("who reaches an agent", () => {
       usageOutput: 4,
       usageCost: 0.5,
       sharing: "view",
+      project: { id: "private", name: "Garden" },
       unread: true,
       needsYou: "approval",
       replies: ["Yes"],
@@ -100,6 +101,7 @@ describe("who reaches an agent", () => {
       portals: [{ port: 5173, title: "Shop", path: "/" }],
       requestId: "r1",
     };
+    expect(forMember(record, "prompt")).not.toHaveProperty("project");
     expect(forMember(record, "view")).toEqual({
       id: "a1",
       owner: "ada",

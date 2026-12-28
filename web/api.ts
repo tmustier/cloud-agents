@@ -1,3 +1,5 @@
+import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
+import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentChanges } from "../src/changes.ts";
@@ -20,9 +22,10 @@ import type {
 import type { Details, ShownDetails } from "../src/details.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
 import type { Sharing } from "../src/sharing.ts";
-import type { AgentProject, ProjectChange } from "../src/agent-projects.ts";
+import type { AffectedAgent, AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { Limits } from "../src/plan-limits.ts";
 import type { Found } from "../src/said.ts";
+import type { Bills } from "../src/bills.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
 import type { TimelineEntry, TimelineEvent, TimelineFile, TimelinePage } from "../src/timeline.ts";
 
@@ -102,6 +105,7 @@ async function write<T>(
 
 /** A tool call that runs once its owner approves these exact arguments. */
 export type Approval = {
+  prompts?: Array<ApprovalPrompt>;
   key: string;
   agentId: string;
   taskId: string;
@@ -132,13 +136,7 @@ const remove = (path: string): Promise<void> => change(path, {}, "DELETE");
 /** Who the page's login is (`GET /whoami`). */
 export type Person = { owner: string; role: "admin" | "member"; displayName: string };
 
-export type Member = {
-  owner: string;
-  displayName: string;
-  role: "admin" | "member";
-  email: string | null;
-  disabled: boolean;
-};
+export type { Member };
 
 /** Who is signed in, the members, and how a new agent is shared (`GET /workspace`). */
 export type Workspace = {
@@ -245,6 +243,8 @@ export const api = {
   },
   earlier: (id: string, through: number) =>
     read<TimelinePage>(`/agents/${id}/entries?through=${through}`),
+  decisions: (id: string, entry: number) =>
+    read<Array<ApprovalOutcome>>(`/agents/${id}/entries/${entry}/approvals`),
   entry: (id: string, entry: number) => read<TimelineEntry>(`/agents/${id}/entries/${entry}`),
   files: async (id: string): Promise<Array<string>> => {
     // No time limit: the agent's machine may have to start.
@@ -277,6 +277,10 @@ export const api = {
     }),
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
+  bills: (month?: string) => read<Bills>(`/bills${month === undefined ? "" : `?month=${month}`}`),
+  /** What a subscription costs a month, in dollars; null takes the price away. */
+  setPlanPrice: (provider: string, monthly: number | null) =>
+    change(`/plan-prices/${encodeURIComponent(provider)}`, { monthly }, "PUT"),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
   limits: () => read<Limits>("/limits"),
   search: (text: string) => read<Array<Found>>(`/search?q=${encodeURIComponent(text)}`),
@@ -378,6 +382,7 @@ export const api = {
     write<Workspace>("/workspace", { sharing }, TIMEOUT_MS, "PUT"),
   projects: async (): Promise<Array<ProjectRow>> =>
     (await read<{ projects: Array<ProjectRow> }>("/projects")).projects,
+  affectedAgents: (id: string) => read<Array<AffectedAgent>>(`/projects/${id}/agents`),
   addProject: (of: ProjectChange & { name: string }) => write<AgentProject>("/projects", of),
   /** A `sharing` shares the agents in it so at once; null lets new ones follow the workspace. */
   changeProject: (id: string, of: ProjectChange) => change(`/projects/${id}`, of, "PUT"),
@@ -399,7 +404,7 @@ export const api = {
     owner: string;
     displayName?: string;
     email?: string;
-    role?: Member["role"];
+    role?: Person["role"];
     keepDisabled?: true;
   }) => change("/users", of),
   disableMember: (owner: string) => remove(`/users/${encodeURIComponent(owner)}`),

@@ -60,6 +60,50 @@ export type ConnectResult = {
   error?: string;
 };
 
+type ConnectionFailure = { error: string; recovery?: "retry" | "sign-in" };
+
+/** An actionable category, without returning a provider's response body, URL or credentials. */
+export function connectionFailure(
+  error: string | null | undefined,
+  auth: Connector["auth"],
+): ConnectionFailure {
+  const reason = error ?? "";
+  if (/invalid_client|unauthorized_client|redirect_uri_mismatch/i.test(reason)) {
+    return { error: "The service rejected the app. Check its client ID, secret and redirect URI." };
+  }
+  if (/\b429\b|rate limit|too many requests/i.test(reason)) {
+    return { error: "The service received too many requests. Try again later.", recovery: "retry" };
+  }
+  if (/\b(408|504)\b|timed? ?out|etimedout/i.test(reason)) {
+    return { error: "The connection timed out. Try again later.", recovery: "retry" };
+  }
+  if (
+    /\b(401|403)\b|unauthori[sz]ed|forbidden|access.denied|invalid_(grant|token)|invalid api key/i.test(
+      reason,
+    )
+  ) {
+    return auth === "bearer"
+      ? { error: "The service refused access. Check the API key and its permissions." }
+      : {
+          error: "The service refused access. Sign in again with an account that has access.",
+          recovery: "sign-in",
+        };
+  }
+  if (/\b(404|405|410)\b|not found|invalid url/i.test(reason)) {
+    return { error: "No MCP server answered there. Check the server address." };
+  }
+  if (/\b5\d\d\b|unavailable/i.test(reason)) {
+    return { error: "The service is unavailable. Try again later.", recovery: "retry" };
+  }
+  if (/fetch failed|failed to fetch|network|econn|enotfound|dns/i.test(reason)) {
+    return {
+      error: "Couldn’t reach the service. Check the address or try again later.",
+      recovery: "retry",
+    };
+  }
+  return { error: "Couldn’t connect" };
+}
+
 /** An account that a connection reaches. */
 export type ConnectorAccount = { email: string; isDefault: boolean };
 
@@ -74,6 +118,8 @@ export type ConnectorStatusRow = {
   service?: string;
   account?: string;
   state: string;
+  error?: string;
+  recovery?: ConnectionFailure["recovery"];
   tools: number;
   offered: number;
   approval: number;

@@ -53,14 +53,7 @@ function shorten(text: string): string {
 
 /** `full` keeps every character; otherwise long tool text is shortened and the entry marked `clipped`. */
 export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry | undefined {
-  let clipped = false;
-  const clip: Clip = full
-    ? whole
-    : (text) => {
-        const short = shorten(text);
-        clipped ||= short !== text;
-        return short;
-      };
+  const clip = full ? whole : shorten;
   const result: TimelineEntry = { id: entry.id, role: "user", parts: [] };
   if (
     entry.kind === "cloud.stopped" &&
@@ -101,16 +94,23 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
     } else if (message.role === "toolResult") {
       result.role = "tool";
       result.at = message.timestamp;
+      const text = plainText(message.content);
       const part: Extract<TimelinePart, { type: "tool_result" }> = {
         type: "tool_result",
         callId: message.toolCallId,
         name: message.toolName,
-        text: clip(plainText(message.content)),
+        text: clip(text),
         isError: message.isError,
       };
+      if (part.text !== text) {
+        part.clipped = true;
+      }
       const details: unknown = message.details;
       if (isJsonObject(details) && typeof details["patch"] === "string") {
         part.patch = clip(details["patch"]);
+        if (part.patch !== details["patch"]) {
+          part.patchClipped = true;
+        }
       }
       if (message.durationMs !== undefined) {
         part.durationMs = message.durationMs;
@@ -156,7 +156,13 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
       result.parts = withoutFiles(result.parts, files);
     }
   }
-  if (clipped) {
+  if (
+    result.parts.some(
+      (part) =>
+        (part.type === "tool_call" && part.clipped) ||
+        (part.type === "tool_result" && (part.clipped || part.patchClipped)),
+    )
+  ) {
     result.clipped = true;
   }
   return result;
@@ -415,12 +421,20 @@ function contentParts(content: Content, clip: Clip): Array<TimelinePart> {
     if (part.type === "image") {
       return { type: "image", mimeType: part.mimeType };
     }
-    return {
+    const call: Extract<TimelinePart, { type: "tool_call" }> = {
       type: "tool_call",
       callId: part.id,
       name: part.name,
-      arguments: clipArguments(part.arguments, clip),
+      arguments: {},
     };
+    call.arguments = clipArguments(part.arguments, (text) => {
+      const short = clip(text);
+      if (short !== text) {
+        call.clipped = true;
+      }
+      return short;
+    });
+    return call;
   });
 }
 

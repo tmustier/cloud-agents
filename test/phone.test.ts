@@ -122,14 +122,10 @@ describe("a message on its way", () => {
 });
 
 describe("the line under an agent's name", () => {
-  it("gives the context and the cost, then the model briefly", () => {
-    const measures = { context: 477_300, size: 1_000_000, cached: 0.9, spent: 12.23 };
-    expect(figureLine("Claude Opus 5.6", "medium", measures)).toBe(
-      "477.3K/1M · $12.23 · Opus 5.6 med",
-    );
-    expect(
-      figureLine("GPT 5", "off", { context: undefined, size: undefined, cached: 0, spent: 0 }),
-    ).toBe("– · $0.00 · GPT 5");
+  it("gives the context, then the model briefly", () => {
+    const measures = { context: 477_300, size: 1_000_000 };
+    expect(figureLine("Claude Opus 5.6", "medium", measures)).toBe("477.3K/1M · Opus 5.6 med");
+    expect(figureLine("GPT 5", "off", { context: undefined, size: undefined })).toBe("– · GPT 5");
   });
 });
 

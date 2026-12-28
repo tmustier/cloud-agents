@@ -96,7 +96,13 @@ it("keeps the page's addresses apart from those of the token API", () => {
   expect(kindOf("/settings")).toBe("page");
   expect(kindOf("/settings/secrets")).toBe("page");
   expect(kindOf("/api/usage-report?days=1")).toBe("api");
-  for (const path of ["/usage-report?days=1", "/search?q=x", "/limits", "/agents/a1/usage"]) {
+  for (const path of [
+    "/usage-report?days=1",
+    "/bills?month=2026-12",
+    "/search?q=x",
+    "/limits",
+    "/agents/a1/usage",
+  ]) {
     expect(kindOf(path)).toBeUndefined();
   }
 });
@@ -144,6 +150,7 @@ describe("what the page may ask for", () => {
       "/models",
       "/limits",
       "/usage-report",
+      "/bills",
       "/search",
       "/files/f1",
       "/agents/a1/entries/4/images/0",
@@ -210,6 +217,8 @@ describe("what the page may ask for", () => {
     expect(ask("GET", "/api/files/f1?agent=a1")).toBeUndefined();
     expect(ask("PUT", "/api/workspace", own)).toBeUndefined();
     expect(ask("GET", "/api/projects")).toBeUndefined();
+    expect(ask("GET", "/api/projects/3f0c/agents")).toBeUndefined();
+    expect(ask("DELETE", "/api/projects/3f0c/agents", own)).toBe("not available here");
     expect(ask("POST", "/api/projects", own)).toBeUndefined();
     expect(ask("POST", "/api/projects")).toBe("sent from another site");
     expect(ask("PUT", "/api/projects/3f0c", own)).toBeUndefined();

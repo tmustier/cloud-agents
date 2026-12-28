@@ -224,13 +224,12 @@ describe("the Antigravity bridge", () => {
       },
       { type: "end", stop: "cancelled" },
     ]);
-    expect((await call("POST", "/cancel")).status).toBe(200);
-
     expect(await next).toEqual({ turn: "two", from: events.length });
     expect(without(await untilEnd(events.length))).toEqual([
       { type: "text", text: "You said: still there?" },
       { type: "end", stop: "end" },
     ]);
+    expect((await call("POST", "/cancel")).status).toBe(200);
   });
 
   it.each([

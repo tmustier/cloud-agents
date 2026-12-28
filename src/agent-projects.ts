@@ -12,6 +12,9 @@ export type AgentProject = {
   sharing?: Sharing;
 };
 
+/** One agent that removing the project or changing its sharing affects. */
+export type AffectedAgent = { name: string; child: boolean; archived: boolean };
+
 /** What `PUT /projects/:id` changes. `null` takes the repository away, or lets the agents follow the workspace. */
 export type ProjectChange = { name?: string; repo?: string | null; sharing?: Sharing | null };
 
@@ -141,6 +144,21 @@ export class AgentProjects {
     this.#sql.exec("UPDATE agents SET project = NULL WHERE project = ?", id);
     this.#sql.exec("DELETE FROM projects WHERE id = ?", id);
     return true;
+  }
+
+  /** Includes archived agents and children. Undefined if this owner has no such project. */
+  affected(id: string): Array<AffectedAgent> | undefined {
+    if (this.get(id) === undefined) {
+      return undefined;
+    }
+    return this.#sql
+      .exec<{ name: string; child: number; archived: number }>(
+        `SELECT name, parent_id IS NOT NULL AS child, archived_at IS NOT NULL AS archived
+           FROM agents WHERE project = ? ORDER BY archived, created_at, id`,
+        id,
+      )
+      .toArray()
+      .map(({ name, child, archived }) => ({ name, child: child === 1, archived: archived === 1 }));
   }
 
   /** The agents in it. */

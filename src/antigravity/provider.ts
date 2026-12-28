@@ -1,4 +1,5 @@
 import {
+  calculateCost,
   createAssistantMessageEventStream,
   getCurrentSystemPrompt,
   getCurrentTools,
@@ -93,7 +94,7 @@ const NO_USAGE: Usage = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
-/** The CLI's count in Pi's terms, where cached tokens are not among the input. A subscription's tokens cost nothing. */
+/** The CLI's count in Pi's terms, where cached tokens are not among the input. */
 export function usageOf(given: { [field: string]: number }): Usage {
   const { inputTokens = 0, outputTokens = 0, cachedReadTokens = 0, cachedWriteTokens = 0 } = given;
   const { totalTokens, thoughtTokens } = given;
@@ -135,6 +136,7 @@ function addPiUsage(a: Usage | undefined, b: Usage): Usage {
 
 function applyUsage(
   message: AssistantMessage,
+  model: Model<string>,
   delta: Usage | undefined,
   context: number | undefined,
 ): void {
@@ -146,7 +148,8 @@ function applyUsage(
     context !== undefined && context > 0
       ? context
       : base.totalTokens || base.input + base.output + base.cacheRead + base.cacheWrite;
-  message.usage = { ...base, totalTokens };
+  message.usage = { ...base, cost: { ...base.cost }, totalTokens };
+  calculateCost(model, message.usage);
 }
 
 /** What the CLI is told beside its own system prompt. */
@@ -476,7 +479,7 @@ async function answer(
           });
           told.call(id, one.type === "call" ? calledTool(one) : shownStep(one));
         }
-        applyUsage(told.message, stretchUsage, stretchContext);
+        applyUsage(told.message, model, stretchUsage, stretchContext);
         mark();
         told.done("toolUse");
         return;
@@ -520,7 +523,7 @@ async function answer(
       if (stretchSize === undefined) {
         recordSize(health?.contextWindow);
       }
-      applyUsage(told.message, stretchUsage, stretchContext);
+      applyUsage(told.message, model, stretchUsage, stretchContext);
       mark();
       told.done(event.stop === "end" ? "stop" : "length");
       return;
@@ -535,7 +538,7 @@ async function answer(
       ({ turn } = await posted.goOn(String(event.seq), why));
       continue;
     }
-    applyUsage(told.message, stretchUsage, stretchContext);
+    applyUsage(told.message, model, stretchUsage, stretchContext);
     if (event.code === AUTH_REQUIRED) {
       host.machine.signInAgain();
     }

@@ -191,15 +191,17 @@ What Pi shows and the page does not: "Stopped" with a stop icon under a stopped 
 
 **Stopping.** While the agent works and the box is empty, the send arrow is a square, "Stop". Pressing it ends the run: the partial answer stays, "Stopped" appears under it, the owner's own waiting steer is put back in the message box, and a message another client had queued disappears (seen with one from the CLI; the CLI is told nothing). The agent is `idle`. There is no "Stop it and its agents" in Pi; Archive is refused for a busy family.
 
-**Approvals.** Under the message box of the session whose agent asks, never elsewhere: a heading "Waiting for your approval", then one bordered card per call with the tool's name in bold, its arguments (a lone argument as code, a `bash` command highlighted; several as "name: value" lines), and "Approve" and "Refuse". [picture](../pictures/pi/approval-under-the-message-box.png) Pressing either decides that very call and re-reads the lists; the card goes. Refusing asks for no reason. The card does not say when the approval runs out. Both buttons of every card share one in-flight state. Meanwhile the session's row shows Pi's "Working" mark, the step shows a running timer, the message box offers Stop, and Pi's own "Inbox" still says "0 requests waiting". Approvals of other agents are not shown anywhere in Pi until their session is opened. Seen: approval shown, "Refuse" pressed, the agent answered "Your owner refused this, so it was not run."
+**Approvals.** Under the message box of the session whose agent asks, “Waits for your approval” has one card per call. [Two email cards and a schedule being stopped](../pictures/pi/approval-and-undo.png) (Pi in Chrome at 410 px). “Send this email?” shows the recipients, subject, message and attachments supplied by the service. The text of HTML mail includes the destinations of links. “Open the draft” opens the service when it provided a link. If Pi has only a draft id, or lacks the recipients or message, it offers “Open the chat” and **no Approve button**. Other calls show the tool's name and arguments, with a lone argument as code and a `bash` command highlighted.
 
-**Watches and schedules.** Chips under the message box (below the approvals): an eye and "Watching *repo#6*" (a link that opens GitHub or Cloudflare in a new tab) with a cross "Stop watching *repo#6*"; a calendar and the schedule's words ("Every 1 h", "Weekdays at 09:00", a date and time for a single one) with a cross "Stop the schedule: Every 1 h". Pressing a schedule opens a popover: its words as title, its message, "Wakes the agent only if this script prints something or fails:" and the script if it has one, "Next: Sat 26 Dec, 21:44", and "Last: *when*, woke the agent / nothing to report / the script failed / skipped, the agent was still busy". [picture](../pictures/pi/schedule-chip-and-popover.png) The crosses act at once with no confirmation. *Portals* have no chip in Pi. Chips and cards are read from the list the plugin keeps, refreshed every 5 s while the session's page is visible.
+“Approve” and “Don’t” decide that call. Typing in “Or say what to change” replaces the buttons with “Send back with this change”, a refusal with the reason, not an edit. Clearing it restores the available buttons. “Until” gives the local deadline; after it, “Expired” replaces the controls. Only the card being decided waits or shows its error. Success refreshes the lists. The session row still shows Pi's “Working” mark. The step shows a running timer and the message box offers Stop. Pi's own “Inbox” does not count these approvals. Open an agent’s session to see its cards.
+
+**Watches and schedules.** Chips under the message box (below the approvals): an eye and "Watching *repo#6*" (a link that opens GitHub or Cloudflare in a new tab) with a cross "Stop watching *repo#6*"; a calendar and the schedule's words ("Every 1 h", "Weekdays at 09:00", a date and time for a single one) with a cross "Stop the schedule: Every 1 h". Pressing a schedule opens a popover: its words as title, its message, "Wakes the agent only if this script prints something or fails:" and the script if it has one, "Next: Sat 26 Dec, 21:44", and "Last: *when*, woke the agent / nothing to report / the script failed / skipped, the agent was still busy". [picture](../pictures/pi/schedule-chip-and-popover.png) Press the cross and the chip offers “Undo” for five seconds before Pi sends the request. Each chip waits separately. Leaving the session before the timer fires cancels the unsent request. *Portals* have no chip in Pi. Chips and cards are read from the list the plugin keeps, refreshed every 5 s while the session's page is visible.
 
 **Files.** Sent from Pi: Pi's "Attach files" and `@` mentions; the agent receives them as mentions, with pictures fitted to its model. Sent by the agent (`send_file`): only the tool step shows; there is no file row, picture or before-and-after in Pi (read). The session's files are under "Add a view" › "Files".
 
 **The model shown.** Pi's pickers show Pi's setting for the session. For a session made for an agent started elsewhere, the plugin picks Pi's name for the agent's model if Pi offers it (seen: "Claude Opus 5.5 (Anthropic)") and otherwise the first model Pi offers; the agent keeps its own model either way. Changing the model or thinking in Pi changes the agent's. A change made elsewhere is shown in Pi if Pi offers that model through the same provider; "whoever chose last wins". If Pi does not offer the agent's model, Pi shows another model's name while the agent runs on its own (inference from `chosenElsewhere` and `showInPi`; not seen). Context, cache and cost under the box are Pi's own, for this conversation.
 
-Source: `cloud-message.tsx`, `chat-rows.tsx`, `chat-model.ts` (`sentRow`, `rowsOf`, `didOf`, `gist`, `isGoing`), `pictures.tsx`, `approvals.tsx`, `watch-chips.tsx`, `watch-label.ts`, `schedule-label.ts`, `fresh-list.ts`, `in-cloud.tsx`, `src/pi-session/session-host.ts` (`submit`, `chosenElsewhere`, `showInPi`), `src/pi-session/input.ts`, `src/agent.ts` (`#connectPi`, `deliver`), `test/chat-model.test.ts`; seen as marked.
+Source: `cloud-message.tsx`, `chat-rows.tsx`, `chat-model.ts` (`sentRow`, `rowsOf`, `didOf`, `gist`, `isGoing`), `pictures.tsx`, `approvals.tsx`, `letter.ts`, `watch-chips.tsx`, `watch-label.ts`, `schedule-label.ts`, `fresh-list.ts`, `in-cloud.tsx`, `src/pi-session/session-host.ts` (`submit`, `chosenElsewhere`, `showInPi`), `src/pi-session/input.ts`, `src/agent.ts` (`#connectPi`, `deliver`), `test/chat-model.test.ts`; seen as marked.
 
 ### The agents list inside Pi
 
@@ -235,7 +237,7 @@ Source: `cloud-machine.ts`, `sandboxes.ts`, `cloud-repositories.ts`, `desktop-pa
 | Browse and edit the sandbox's files; terminals; Pi's Changes view | Families: children under their parent, "*N* agents", one mark for all |
 | `@` mentions of Pi's files, people, sessions | Projects, moving an agent, sharing with the workspace |
 | Pi’s own “Pin” and “Rename” | Suggested replies and answers to open questions |
-| “Delete…” for the Pi session | Approvals of every agent in one place; the approval’s deadline |
+| “Delete…” for the Pi session | Approvals of every agent in one place |
 | Local sessions and cloud sessions in one list; Pi's projects and sharing of a session | Portals; landings ("PR 12 open"); files and pictures the agent sent; before and after |
 | Pi's agents driving cloud agents (`agents`, `start`, `send`, `wait`, `abort`, `stop`) | "Mark as unread", seen across devices; notifications |
 | Another plugin drawing agents anywhere in Pi (`tmustier-cloud/contract`) | Reading an archived agent without restoring it; agents on runners; other members' shared agents |
@@ -248,7 +250,7 @@ The situations are those of [agent-states](../foundations/agent-states.md#the-sa
 | Situation | Pi's row | In the open session | Pi's word | Tool / contract row |
 | --- | --- | --- | --- | --- |
 | Working | cloud, name, animated mark in place of the time | live steps with timers; Stop | "Working" (the mark's name) | `status: running`, `activity` |
-| Waits for an approval | **the same as working** | "Waiting for your approval" card under the box; the step's timer runs; Stop offered | "Waiting for your approval" | `waiting_approval`, `needsYou: approval`, `approvals: n` |
+| Waits for an approval | **the same as working** | "Waits for your approval" card under the box; the step's timer runs; Stop offered | "Waits for your approval" | `waiting_approval`, `needsYou: approval`, `approvals: n` |
 | Asked a question (owed) | time; Pi's blue dot if it ended while the session was closed | the answer; nothing more | — | `idle`, `needsYou: question`, `replies` |
 | Finished, not yet seen | the same | the answer | — (Pi's dot is Pi's) | `idle`, `unread: true` |
 | Finished, seen | time | — | — | `idle` |
@@ -270,7 +272,6 @@ Words that differ:
 | The sandbox as a place | "sandbox" (Settings, Desktop) | the machine "Cloud"; "Where it runs" on the start screen and "Where it works" in a session |
 | An agent with no repository | "No project" / no repository | "Scratch folder" |
 | The connection | sign-in | "Cloud agents" (the thing), "Configured for *url*" |
-| Heading of an approval | "Waits for your approval" (row), card | "Waiting for your approval" |
 | A waiting message | "Queued", "Sending to the running agent" | "Queued (follow-up)", "Queued (steer)" |
 | A child's report | report row | "*Name* finished" / "*Name* ended without an answer" |
 | Putting away | “Archive” | “Archive” (comes back if busy); “Delete…” removes the session |
@@ -298,7 +299,7 @@ stateDiagram-v2
     queued_steer --> [*] : Cancel
     queued_steer --> working : the agent takes it at its next step
     working --> waits_for_approval : a gated call (card under the box)
-    waits_for_approval --> working : Approve, Refuse, or 24 hours
+    waits_for_approval --> working : Approve, Don’t, or 24 hours
     working --> answered : nothing left to do
     working --> stopped : Stop ("Stopped", partial answer kept)
     waits_for_approval --> stopped : Stop
@@ -367,7 +368,7 @@ After Stop the owner is left in the session with their steer back in the box. Af
 
 **Phone and desktop.** Pi's own layouts. The plugin has no width-dependent behaviour except the Desktop pane's touch handling.
 
-**Keyboard and assistive technology.** The cloud mark is announced "Cloud" before the name. The approvals block is a section with a level-2 heading "Waiting for your approval". Chips' crosses are named "Stop watching *x*" and "Stop the schedule: *when*". Archive rows are buttons described "Restores and opens it"; the cloud in them is an image named "Cloud". The Desktop canvas is focusable and named "Desktop"; its status line has role `status`. "Approve" and "Refuse" do not name the tool they decide.
+**Keyboard and assistive technology.** The cloud mark is announced "Cloud" before the name. The approvals block is a section with a level-2 heading "Waits for your approval". Chips' crosses are named "Stop watching *x*" and "Stop the schedule: *when*". Archive rows are buttons described "Restores and opens it"; the cloud in them is an image named "Cloud". The Desktop canvas is focusable and named "Desktop"; its status line has role `status`. The decision buttons and refusal field name their tool for screen readers. “Undo” names the watch or schedule.
 
 ## Edge cases
 
@@ -389,4 +390,4 @@ In 1.12.0, “Cloud” was disabled before importing the CLI sign-in. After impo
 
 Not exercised here: a real repository clone, terminal or desktop, two independent Pis, or a revoked token mid-turn. The list still can’t distinguish an approval from work, and the plugin has no reliable end-of-transcript visibility signal to mark a Worker answer seen. [Verdicts](../verdicts/pi.md).
 
-Verified against tmustier/cloud-agents commit `d0454d4`.
+Original walkthrough: tmustier/cloud-agents `d0454d4`. The refreshed approval cards were checked in `test/waits.test.tsx` (Chrome) and `test/server.test.ts` (saved draft and recipient override).

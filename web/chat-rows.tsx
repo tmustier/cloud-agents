@@ -5,7 +5,7 @@ import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
+import { CopyButton, FileCard, IconButton, Popover } from "@earendil-works/elanor-react";
 import {
   createContext,
   Fragment,
@@ -23,7 +23,7 @@ import { treesOf } from "./sections.ts";
 import type { AgentLanding, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
-import { didOf, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
+import { didOf, expandedCall, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
 import type {
   Call,
   Made,
@@ -39,6 +39,7 @@ import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
 import { answeredIn } from "./answered.ts";
 import type { Answered } from "./answered.ts";
+import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, Marks, NodeSign } from "./agent-list.tsx";
@@ -46,7 +47,7 @@ import { BeforeAfter } from "./before-after.tsx";
 import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { usePresence, useRetained } from "./held.tsx";
-import { useAction, useNow } from "./hooks.ts";
+import { useAction, useCoarsePointer, useNow } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { countText } from "./figure-text.ts";
@@ -147,7 +148,7 @@ export const ChatRow = memo(function ChatRow({
         <AnswerRow row={row} agent={agent} target={target} landings={landings} onQuote={onQuote} />
       );
     case "steps":
-      return <StepsRow steps={row.steps} going={going} whole={whole} />;
+      return <StepsRow agent={agent} steps={row.steps} going={going} whole={whole} />;
     case "report":
       return (
         <Fold
@@ -187,7 +188,7 @@ export const ChatRow = memo(function ChatRow({
           <div className="turn">
             {row.rows.length === 1 && row.rows[0]?.kind === "steps"
               ? row.rows[0].steps.map((step) => (
-                  <StepRow key={step.key} step={step} whole={whole} />
+                  <StepRow agent={agent} key={step.key} step={step} whole={whole} />
                 ))
               : row.rows.map((inner) => (
                   <ChatRow
@@ -627,11 +628,29 @@ const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" 
 function Clock({ at }: { at: number }) {
   const when = new Date(at);
   const [today] = useState(() => new Date().toDateString());
-  return (
-    <time dateTime={when.toISOString()} title={when.toLocaleString()}>
+  const touch = useCoarsePointer();
+  const full = when.toLocaleString();
+  const time = (
+    <time dateTime={when.toISOString()} title={full}>
       {when.toDateString() === today ? "" : `${day.format(when)}, `}
       {clock.format(when)}
     </time>
+  );
+  return touch ? (
+    <Popover.Root>
+      <Popover.Trigger className="stamp" aria-label={full}>
+        {time}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="top" sideOffset={8}>
+          <Popover.Popup>
+            <Popover.Title className="touch-detail">{full}</Popover.Title>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  ) : (
+    time
   );
 }
 
@@ -907,10 +926,12 @@ function didWords(steps: ReadonlyArray<Step>): string {
 const TAIL_EXIT_MS = 180;
 
 function StepsRow({
+  agent,
   steps,
   going,
   whole,
 }: {
+  agent: string;
   steps: ReadonlyArray<Step>;
   going: boolean;
   whole: Whole;
@@ -928,7 +949,7 @@ function StepsRow({
   const tailPresence = usePresence(hasTail, TAIL_EXIT_MS);
   const shownTail = useRetained(hasTail ? tailText : undefined, tailPresence.mounted);
   if (steps.length === 1 && last !== undefined && !going && !tailPresence.mounted) {
-    return <StepRow step={last} whole={whole} />;
+    return <StepRow agent={agent} step={last} whole={whole} />;
   }
   const now = running ?? (last?.kind === "thought" ? last : undefined);
   const { failed } = didOf(steps);
@@ -957,7 +978,7 @@ function StepsRow({
         }
       >
         {steps.map((step) => (
-          <StepRow key={step.key} step={step} whole={whole} />
+          <StepRow agent={agent} key={step.key} step={step} whole={whole} />
         ))}
       </Fold>
       {tailPresence.mounted && (
@@ -1006,9 +1027,9 @@ function Silence({ call }: { call: Call }) {
   );
 }
 
-function StepRow({ step, whole }: { step: Step; whole: Whole }) {
+function StepRow({ agent, step, whole }: { agent: string; step: Step; whole: Whole }) {
   return step.kind === "call" ? (
-    <CallRow call={step} whole={whole} />
+    <CallRow agent={agent} key={step.callId} call={step} whole={whole} />
   ) : (
     <Fold title={step.writing ? "Thinking…" : "Thought"}>
       <p className="thought">{step.text}</p>
@@ -1071,12 +1092,28 @@ function callNote(call: Call): ReactNode {
   ) : null;
 }
 
-function CallRow({ call, whole }: { call: Call; whole: Whole }) {
+function CallRow({ agent, call, whole }: { agent: string; call: Call; whole: Whole }) {
   const { pending, problem, run } = useAction();
-  const [full, setFull] = useState<Array<TimelineEntry>>();
-  const shown = full === undefined ? call : unclipped(call, full);
+  const [full, setFull] = useState<Array<TimelineEntry>>([]);
+  const shown = expandedCall(call, full);
+  const toggle = async () => {
+    if (shown.clippedIn.length === 0) {
+      setFull([]);
+    } else {
+      const more = await whole(shown.clippedIn);
+      setFull([...full, ...more]);
+    }
+  };
   return (
     <Fold title={<CallWords call={call} />} note={callNote(call)}>
+      {call.resultEntry !== undefined && (
+        <ApprovalDetails
+          key={`${agent}:${call.resultEntry}`}
+          agent={agent}
+          entry={call.resultEntry}
+          tool={call.name}
+        />
+      )}
       {shown.patch === undefined ? (
         Object.entries(shown.arguments).map(([name, value]) => (
           <div key={name}>
@@ -1090,29 +1127,12 @@ function CallRow({ call, whole }: { call: Call; whole: Whole }) {
       {shown.output !== "" && (shown.patch === undefined || call.status === "failed") && (
         <pre className="code output">{shown.output}</pre>
       )}
-      {call.clippedIn.length > 0 && full === undefined && (
-        <button
-          type="button"
-          className="plain"
-          disabled={pending}
-          onClick={() => void run(async () => setFull(await whole(call.clippedIn)))}
-        >
-          Show all of it
+      {call.clippedIn.length > 0 && (
+        <button type="button" className="plain" disabled={pending} onClick={() => void run(toggle)}>
+          {shown.clippedIn.length > 0 ? "Show all of it" : "Show less"}
         </button>
       )}
       <Notice problem={problem} />
     </Fold>
   );
-}
-
-function unclipped(call: Call, entries: ReadonlyArray<TimelineEntry>): Call {
-  const parts = entries.flatMap((entry) => entry.parts);
-  const asked = parts.find((part) => part.type === "tool_call" && part.callId === call.callId);
-  const result = parts.find((part) => part.type === "tool_result" && part.callId === call.callId);
-  return {
-    ...call,
-    arguments: asked?.type === "tool_call" ? asked.arguments : call.arguments,
-    output: result?.type === "tool_result" ? result.text : call.output,
-    patch: result?.type === "tool_result" ? result.patch : call.patch,
-  };
 }

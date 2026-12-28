@@ -1,5 +1,5 @@
 import { defineExtension, defineSignal, hook, ToolTask } from "@earendil-works/pi-durable";
-import type { JsonObject } from "@earendil-works/pi-durable";
+import type { EntryRecord, JsonObject, TaskId } from "@earendil-works/pi-durable";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 import { askView } from "./ask-view.ts";
 import type { AskView } from "./ask-view.ts";
@@ -28,7 +28,54 @@ export type ApprovalDecision = {
   at: number;
 };
 
+export type ApprovalPrompt = { author: string; entry: number };
+
+export type ApprovalOutcome = {
+  prompts?: Array<ApprovalPrompt>;
+  tool: string;
+  owner: string;
+  outcome: "approved" | "refused" | "expired" | "withdrawn";
+  at: number;
+};
+
+/** The first placed message per writer. The ordinary single-owner turn needs no label. */
+export function approvalPrompts(
+  owner: string,
+  entries: ReadonlyArray<Pick<EntryRecord, "kind" | "data"> & { id: number }>,
+): Array<ApprovalPrompt> | undefined {
+  const writers = new Map<string, number>();
+  for (const { kind, data, id } of entries) {
+    if (kind !== "cloud.message" || !isJsonObject(data) || data["source"] !== "user") {
+      continue;
+    }
+    const author = data["author"];
+    if (typeof author === "string" && author && !writers.has(author)) {
+      writers.set(author, id);
+    }
+  }
+  if (writers.size === 0 || (writers.size === 1 && writers.has(owner))) {
+    return undefined;
+  }
+  return Array.from(writers, ([author, entry]) => ({ author, entry }));
+}
+
+/** Pi appends a result for the model's tool, not for any calls nested inside it. */
+export function resultTask(
+  task: number,
+  nested: ReadonlyArray<{ taskId: number; parentTaskId: number }> = [],
+): string {
+  let outer = task;
+  for (const slot of nested.toReversed()) {
+    if (slot.taskId === outer) {
+      outer = slot.parentTaskId;
+    }
+  }
+  return String(outer);
+}
+
 export type ApprovalAsk = {
+  prompts?: Array<ApprovalPrompt>;
+  resultTaskId?: string;
   owner: string;
   requester: string;
   taskId: string;
@@ -81,7 +128,9 @@ export type ApprovalRecord = ApprovalAsk & {
  */
 export function approvalExtension(
   needsApproval: (tool: string, args: JsonObject) => boolean | Promise<boolean>,
-  identity: () => Promise<{ owner: string; requester: string }>,
+  identity: (
+    task: TaskId,
+  ) => Promise<Pick<ApprovalAsk, "owner" | "requester" | "prompts" | "resultTaskId">>,
   ask: (request: ApprovalAsk, args: JsonObject) => Promise<ApprovalDecision | undefined>,
   received: (taskId: string, key: string) => void,
 ) {
@@ -99,11 +148,11 @@ export function approvalExtension(
           const until = await api.memo(`approvals.until.${key}`, api.now() + WAIT_MS, context);
           const state = await api.readSignal(Approval, key, context);
           if (state === undefined) {
-            const { owner, requester } = await identity();
+            const who = await identity(api.taskId);
             // Runs again on every wake; Control deduplicates by (agent_id, task_id, key) and returns any committed decision.
             const taskId = String(api.taskId);
             const existing = await ask(
-              { owner, requester, taskId, key, tool: call.name, argumentsJson, until },
+              { ...who, taskId, key, tool: call.name, argumentsJson, until },
               args,
             );
             if (existing !== undefined) {

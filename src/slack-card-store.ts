@@ -6,7 +6,7 @@ import {
   slackUpdateMessage,
   slackVerdict,
 } from "./slack";
-import type { SlackPostResult, SlackResolution } from "./slack";
+import type { SlackPostResult, SlackResolution, SlackWriter } from "./slack";
 import type { Sql } from "./sql";
 
 export type SlackCall = AskingCall & { key: string };
@@ -19,7 +19,7 @@ const DUE = `CASE WHEN a.decision IS NULL AND a.withdrawn_at IS NULL THEN MAX(a.
        ELSE c.retry_at END`;
 const CARDS = `FROM slack_cards c JOIN approvals a USING(agent_id,task_id,key)`;
 
-type Card = {
+type Card = SlackCall & {
   channel: string;
   ts: string;
   tool: string;
@@ -36,8 +36,10 @@ type Card = {
 
 export class SlackCardStore {
   readonly #sql: Sql;
-  constructor(sql: Sql) {
+  readonly #writers: (call: SlackCall) => Promise<Array<SlackWriter>>;
+  constructor(sql: Sql, writers: (call: SlackCall) => Promise<Array<SlackWriter>>) {
     this.#sql = sql;
+    this.#writers = writers;
     sql.exec(
       `CREATE TABLE IF NOT EXISTS slack_cards(
         channel TEXT NOT NULL, ts TEXT NOT NULL, agent_id TEXT NOT NULL, task_id TEXT NOT NULL, key TEXT NOT NULL,
@@ -65,7 +67,7 @@ export class SlackCardStore {
   async retireOne(token: () => Promise<string | undefined>, now: number) {
     const [row] = this.#sql
       .exec<Card>(
-        `SELECT c.channel,c.ts,c.shown,a.tool,a.arguments AS argumentsJson,a.draft,
+        `SELECT c.channel,c.ts,c.shown,c.agent_id AS agentId,c.task_id AS taskId,c.key,a.tool,a.arguments AS argumentsJson,a.draft,
       COALESCE(g.name,c.agent_id) AS agentName,a.slack_actor AS actor,a.until,a.delivered_at,a.withdrawn_at,
       json_extract(a.decision,'$.allow') AS allow
       ${CARDS} LEFT JOIN agents g ON g.id=c.agent_id WHERE ${DUE}<=? ORDER BY ${DUE} LIMIT 1`,
@@ -91,7 +93,12 @@ export class SlackCardStore {
           channel,
           ts,
           text: slackEscape(`${slackVerdict(status)}: ${view.title}`),
-          blocks: buildApprovalResolvedBlocks({ agentName, view, ...status }),
+          blocks: buildApprovalResolvedBlocks({
+            agentName,
+            view,
+            writers: await this.#writers(row),
+            ...status,
+          }),
         });
         if (
           !result.ok &&
