@@ -190,6 +190,7 @@ import {
   hostKeptStopping,
   collectDescendants,
   formatFleetTree,
+  withoutFinished,
   isAgentBusy,
   taskMessageId,
 } from "./protocol";
@@ -1808,19 +1809,32 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out. Your own id is marked. The first line says how much is left of each model subscription.",
-        parameters: { type: "object", properties: {} },
+          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out, and finished ones that other agents started are only counted. Your own id is marked. The first line says how much is left of each model subscription.",
+        parameters: {
+          type: "object",
+          properties: {
+            finished: {
+              type: "boolean",
+              description: "true lists the finished ones that other agents started too.",
+            },
+          },
+        },
         replay: "safe",
-        execute: async () => {
+        execute: async (rawArgs) => {
           const owner = await this.#owner();
           const control = this.#controlFor(owner);
           const [rows, { plans }] = await Promise.all([
             control.listAgents(owner),
             control.planLimits(owner),
           ]);
-          const tree = formatFleetTree(rows);
+          const all = formatFleetTree(rows);
+          const listsAll = isJsonObject(rawArgs) && rawArgs["finished"] === true;
+          const tree = listsAll
+            ? all.map((entry) => ({ ...entry, finished: 0 }))
+            : withoutFinished(all, self);
           const agents = tree
-            .map(({ agent: a, depth }) => {
+            .map(({ agent: a, depth, finished }) => {
+              const over = finished === 0 ? "" : `\n${"  ".repeat(depth + 1)}${finished} finished`;
               const indent = "  ".repeat(depth);
               const sandboxTag = a.sandbox ? " sandbox:on" : "";
               const costTag = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
@@ -1829,7 +1843,7 @@ export class Agent extends DurableObject<Env> {
                 a.schedules === undefined ? "" : ` schedules:${a.schedules.length}`,
                 a.watches === undefined ? "" : ` watches:${a.watches.length}`,
               ].join("");
-              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${a.task.slice(0, 300)}`;
+              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${a.task.slice(0, 300)}${over}`;
             })
             .join("\n");
           const left = plansLine(plans);

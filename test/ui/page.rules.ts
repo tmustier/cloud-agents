@@ -33,7 +33,7 @@ const fingerPress = registerCustomAction(
     const PRESSABLE = "button, a[href], summary, [role=option], [role=menuitem]";
     // A device's files, microphone and voice, which a test browser has none of, and what may be where it leads already.
     const MOOT =
-      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .heading-jump, .call, [aria-label='Attach files'], [aria-label='Dictate message'], [aria-label^='Read a']";
+      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .heading-jump, .call, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Fit all places'], [aria-label='Dictate message'], [aria-label^='Read a']";
     // agent-default (not a user rule): 2026-12-28 — how far a finger slides before a browser makes no click of it.
     const TAP_PX = 10;
     const target = document.elementFromPoint(x, y);
@@ -224,3 +224,52 @@ const sticksOut = extract(({ document }) =>
 
 /** 28 December 2026: an agent's name ran off the side of the phone. */
 export const nothingRunsOffTheSide = always(() => sticksOut.current.length === 0);
+
+const middleOf = (one: Element) => {
+  const { left, width } = one.getBoundingClientRect();
+  return Math.round(left + width / 2);
+};
+
+const startOf = (one: Element) => {
+  const range = one.ownerDocument.createRange();
+  range.selectNodeContents(one);
+  return Math.round(range.getBoundingClientRect().left);
+};
+
+/** Rows and headings of the list that stand elsewhere than the first of their kind, unless a finger pushes them. */
+const outOfLine = extract(({ document }) => {
+  const list = document.querySelector(".list > .scroll");
+  if (list === null || list.getBoundingClientRect().width === 0) {
+    return [];
+  }
+  // The dots of an agent at work never rest.
+  const isMoving = document
+    .getAnimations()
+    .some((one) => one.effect?.getComputedTiming().iterations !== Infinity);
+  if (isMoving) {
+    return [];
+  }
+  const off = (kind: string, selector: string, place: (one: Element) => number) => {
+    const all = [...list.querySelectorAll(selector)].filter(
+      (one) =>
+        one.checkVisibility() && one.closest("[data-open], :has(> .behind), .approval") === null,
+    );
+    const [first] = all;
+    return first === undefined
+      ? []
+      : all.flatMap((one) =>
+          Math.abs(place(one) - place(first)) > 1
+            ? [
+                `${kind} of ${one.parentElement?.textContent?.slice(0, 40)}: ${place(one)}, not ${place(first)} as ${first.closest(".row, .head")?.textContent?.slice(0, 40)}`,
+              ]
+            : [],
+        );
+  };
+  return [
+    ...off("mark", ".group .sign:last-child, .row > a > .sign", middleOf),
+    ...off("text", ".group h2 button, .group > ul > li > .row > a > .name", startOf),
+  ];
+});
+
+/** Thomas, 28 December 2026: "we have inconsistencies in alignment/form between similar rows". */
+export const similarRowsLineUp = always(() => outOfLine.current.length === 0);

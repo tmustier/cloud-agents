@@ -22,7 +22,7 @@ import { isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { ancestorsOf, canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
+import { ancestorsOf, canArchive, familyOf, isInPlay } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isBack, isPutOffIn } from "../clients/pi-roam/later.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
@@ -824,10 +824,14 @@ function Group({
         <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
           <h2>
             <button type="button" aria-expanded={!folded} onClick={onToggle}>
-              {folded && id !== "later" && <Marks nodes={nodes} now={now} />}
               {heading}
               <span className="count">{nodes.length + resting.length}</span>
               <ChevronIcon />
+              {folded && id !== "later" && (
+                <span className="marks">
+                  <Marks nodes={nodes} now={now} />
+                </span>
+              )}
             </button>
           </h2>
           {id === "done" && (
@@ -913,8 +917,8 @@ function Resting({
             onLayoutChange();
           }}
         >
-          <ChevronIcon />
           {nodes.length} quiet for days
+          <ChevronIcon />
         </button>
       </div>
       {shows && (
@@ -1079,7 +1083,10 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
   const key = `started/${markOf(agent.id)}`;
   const [isOpen, setOpen] = useState(() => localStorage.getItem(key) === "open");
   const below = children.flatMap(familyOf);
-  const shows = isOpen || below.some((one) => one.id === selected);
+  const inPlay = below.filter(isInPlay);
+  const live = children.filter((child) => familyOf(child).some(isInPlay));
+  const finished = children.filter((child) => !live.includes(child));
+  const shows = below.some((one) => one.id === selected) || (isOpen && inPlay.length > 0);
   return (
     <li
       data-flip-id={isBelow ? undefined : `agent:${agent.id}`}
@@ -1090,7 +1097,6 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
         className="row"
         data-open={swiped?.id === agent.id && swiped.isOpen ? "" : undefined}
         data-acts={actsOf(agent).length}
-        data-starter={below.length > 0 ? "" : undefined}
       >
         {swiped?.id === agent.id && <Behind agent={agent} />}
         <a
@@ -1110,9 +1116,9 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
         >
           <Row node={node} now={now} isBelow={isBelow} isAway={isAway} />
         </a>
-        {below.length > 0 && (
+        {inPlay.length > 0 && (
           <Started
-            below={below}
+            below={inPlay}
             isOpen={shows}
             onToggle={() => {
               if (justClosed()) {
@@ -1126,10 +1132,36 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
         )}
         <Under agent={agent} />
       </div>
-      {shows && below.length > 0 && (
-        <Rows {...of} nodes={children.toSorted((a, b) => askRank(a) - askRank(b))} isBelow />
+      {shows && live.length > 0 && (
+        <Rows {...of} nodes={live.toSorted((a, b) => askRank(a) - askRank(b))} isBelow />
       )}
+      {shows && finished.length > 0 && <Finished {...of} nodes={finished} />}
     </li>
+  );
+}
+
+/** The agents of a family that are over, behind one line. */
+function Finished({ nodes, ...of }: RowsOf & { nodes: ReadonlyArray<AgentNode> }) {
+  const [isOpen, setOpen] = useState(false);
+  const all = nodes.flatMap(familyOf);
+  const shows = isOpen || all.some(({ id }) => id === of.selected);
+  return (
+    <>
+      <div className="resting below">
+        <button
+          type="button"
+          aria-expanded={shows}
+          onClick={() => {
+            setOpen(!shows);
+            of.onLayoutChange();
+          }}
+        >
+          {all.length} finished
+          <ChevronIcon />
+        </button>
+      </div>
+      {shows && <Rows {...of} nodes={nodes} isBelow />}
+    </>
   );
 }
 
