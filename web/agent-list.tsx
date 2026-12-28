@@ -236,7 +236,9 @@ export function AgentList({
     }
     return { meta: nextMeta, sectionCounts: counts };
   }, [shown, folds]);
-  const countAsking = (list: ReadonlyArray<{ name: SectionName; nodes: ReadonlyArray<AgentNode> }>) =>
+  const countAsking = (
+    list: ReadonlyArray<{ name: SectionName; nodes: ReadonlyArray<AgentNode> }>,
+  ) =>
     list
       .filter(({ name }) => name === "pinned" || name === "needsYou")
       .flatMap(({ nodes }) => nodes)
