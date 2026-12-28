@@ -19,7 +19,7 @@ This README covers setting it up, using it and releasing it. How a part behaves 
 | Slack                                              | `src/slack.ts`, `slack-app-manifest.yaml`                                  |
 | Pi sessions on the Worker, and the Pi Roam plugin  | `src/pi-session/`, `clients/pi-roam` ([README](clients/pi-roam/README.md)) |
 | The command line                                   | `cli/cloud-agents.ts`                                                      |
-| Races, recovery and TLA+ models                    | [State checks](specs/README.md)                                             |
+| Races, recovery and TLA+ models                    | [State checks](specs/README.md)                                            |
 
 `Control` stores sign-ins. `Egress` adds credentials to eligible requests outside the sandbox. Software in the sandbox can still use those permissions. Antigravity runs signed in inside its sandbox; environment secrets and approved form values also enter the sandbox. See [Secrets](#secrets), [build and release security](docs/build-trust.md) and the [architecture map](docs/architecture.html).
 
