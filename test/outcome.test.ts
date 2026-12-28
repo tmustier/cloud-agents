@@ -13,6 +13,7 @@ import {
   judgeModelFor,
   Judging,
   outcomeAlert,
+  isQuiet,
   quietOutcome,
   parseVerdict,
   SMALL_MODELS,
@@ -418,10 +419,22 @@ describe("a question that waits", () => {
   });
 
   it("is all there is after a run that had nothing to say, which is news to nobody", () => {
-    const quiet = quietOutcome(ended, asked);
+    const quiet = quietOutcome(ended, asked, "NO_REPLY");
     expect(quiet).toMatchObject({ through: 9, quietSince: 4, needsAnswer: true });
-    expect(quietOutcome({ at: 7, through: 12 }, { ...quiet, owed: true }).quietSince).toBe(4);
-    expect(quietOutcome(ended, undefined)).toEqual({ ...ended, needsAnswer: false, replies: [] });
+    expect(quietOutcome({ at: 7, through: 12 }, { ...quiet, owed: true }, "👍").quietSince).toBe(4);
+    const nothing = { ...ended, needsAnswer: false, replies: [] };
+    expect(quietOutcome(ended, undefined, "NO_REPLY")).toEqual(nothing);
+    const line = "Reacted with 👍";
+    expect(quietOutcome(ended, undefined, "👍")).toEqual({ ...nothing, line });
+  });
+
+  it("takes one emoji for a reaction, and words or more emojis for an answer", () => {
+    for (const quiet of ["NO_REPLY", "👍", "❤️", "❤", "👍🏽", "👩‍💻", "🇦🇺", " 🎉\n"]) {
+      expect(isQuiet(quiet), quiet).toBe(true);
+    }
+    for (const answer of ["", "OK", "1", "👍 Done", "👍👍", "👍 🎉", ":+1:"]) {
+      expect(isQuiet(answer), answer).toBe(false);
+    }
   });
 });
 

@@ -4,6 +4,7 @@ import { isJsonObject, parseJsonObject } from "../src/parse.ts";
 type Turn = { text?: string; call?: { name: string; input: JsonObject } };
 
 const CALL = /^\/([\w-]+) (\{.*\})$/gm;
+const REACT = /^\/react (\S+)$/m;
 const REFUSE = /^\/refuse (\{.*\})$/m;
 // agent-default (not a user rule): 2026-12-28 — slow enough to see an answer arrive, for a message that says "slowly".
 const SLOW_WORD_MS = 30;
@@ -13,7 +14,7 @@ const SLOW_WORD_MS = 30;
  * calls, one per turn; then it answers with what the last one returned. Without any, it repeats the message. The line
  * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit, which
  * `"after":90` says lasts that many seconds more. `"summary":true` targets the summarizer, `"delay"` delays the refusal in milliseconds.
- * After `/quiet` it has nothing to say.
+ * After `/quiet` it has nothing to say. `/react 👍` is all it says, or all it says before the first tool it calls.
  */
 export async function answerModel(request: Request): Promise<Response> {
   const body: unknown = await request.json();
@@ -130,8 +131,12 @@ export function nextTurn(messages: ReadonlyArray<unknown>): Turn {
   }
   const calls = [...asked.replace(REFUSE, "").matchAll(CALL)];
   const [, name, input] = calls[called] ?? [];
+  const reaction = called === 0 ? REACT.exec(asked)?.[1] : undefined;
   if (name !== undefined && input !== undefined) {
-    return { text: `I'll use ${name}.`, call: { name, input: parseJsonObject(input) } };
+    return { text: reaction ?? `I'll use ${name}.`, call: { name, input: parseJsonObject(input) } };
+  }
+  if (reaction !== undefined) {
+    return { text: reaction };
   }
   if (/^\/quiet$/m.test(asked)) {
     return { text: "NO_REPLY" };

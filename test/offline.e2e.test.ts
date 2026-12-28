@@ -725,6 +725,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     },
   );
 
+  it("shows an answer of one emoji on the message it answers, and is no news to its owner", async () => {
+    const id = await start("Shall I bring a coat?");
+    await vi.waitFor(async () => expect((await agent(id))?.["unread"]).toBe(true), WAIT);
+    const { page, until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await worker.api("POST", `/agents/${id}/messages`, { text: "On the ferry\n/react 👍" });
+      await until(`document.querySelector(".said .reactions")?.innerText === "👍"`);
+      const { value } = await page.run("document.querySelectorAll('.spoken').length");
+      expect(value).toBe(1);
+    });
+    await vi.waitFor(
+      async () => expect((await agent(id))?.["activity"]).toBe("Reacted with 👍"),
+      WAIT,
+    );
+    const after = await agent(id);
+    expect(after?.["unread"]).toBeUndefined();
+    expect(after?.["needsYou"]).toBeUndefined();
+  });
+
   it("returns one answer for a task and a steer admitted while a tool waits", async () => {
     const parent = await start(`/agent_start {"task":${JSON.stringify(mail("join@example.com"))}}`);
     await says(parent, "tool result", "Started child agent");
