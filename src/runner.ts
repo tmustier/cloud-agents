@@ -12,6 +12,7 @@ import {
 } from "./runner-protocol";
 import type { RunnerControlMessage, RunnerPresenceUpdate } from "./runner-protocol";
 import { objectName } from "./object-name.ts";
+import { closeReason } from "./websocket-close.ts";
 
 type DaemonAttachment = {
   role: "daemon";
@@ -50,7 +51,7 @@ export class Runner extends DurableObject<Env> {
 
   #sharing(tunnel = false): WebSocket | undefined {
     const daemon = this.#activeDaemon(this.#meta().epoch);
-    if (daemon?.readyState !== WebSocket.OPEN) {
+    if (daemon === undefined) {
       return undefined;
     }
     const info = readAttachment(daemon);
@@ -92,8 +93,8 @@ export class Runner extends DurableObject<Env> {
   }
 
   #activeDaemon(epoch: number): WebSocket | undefined {
-    const sockets = this.ctx.getWebSockets(`daemon:${epoch}`);
-    return sockets[0];
+    const daemon = this.ctx.getWebSockets(`daemon:${epoch}`)[0];
+    return daemon?.readyState === WebSocket.OPEN ? daemon : undefined;
   }
 
   isOnline(): boolean {
@@ -106,9 +107,10 @@ export class Runner extends DurableObject<Env> {
     const nextMeta: RunnerMeta = { ...meta, epoch: meta.epoch + 1 };
     this.#saveMeta(nextMeta);
     this.#network.disconnect();
+    const message = closeReason(reason);
     for (const ws of this.ctx.getWebSockets()) {
       try {
-        ws.close(4001, reason);
+        ws.close(4001, message);
       } catch {
         // Ignore already-closed sockets.
       }
@@ -273,7 +275,7 @@ export class Runner extends DurableObject<Env> {
           const agentWs = this.ctx.getWebSockets(`session:${meta.epoch}:${ctrl.sessionId}`)[0];
           if (agentWs !== undefined) {
             try {
-              agentWs.close(1000, ctrl.reason ?? "runner session closed");
+              agentWs.close(1000, closeReason(ctrl.reason ?? "runner session closed"));
             } catch {
               // Ignore already-closed socket.
             }
@@ -359,9 +361,10 @@ export class Runner extends DurableObject<Env> {
     }
     if (attachment.role === "daemon") {
       this.#network.disconnect();
+      const message = closeReason(`runner disconnected: ${reason}`);
       for (const agentWs of this.ctx.getWebSockets(`epoch:${meta.epoch}`)) {
         try {
-          agentWs.close(1012, `runner disconnected: ${reason}`);
+          agentWs.close(1012, message);
         } catch {
           // Ignore already-closed socket.
         }
