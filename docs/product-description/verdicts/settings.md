@@ -3,31 +3,31 @@
 | ID | Verdict | Reason and evidence |
 | --- | --- | --- |
 | S-1 | fixed | NewSecret requests creation only; SecretStore checks the normalized repository and name at write time. test/secrets.test.ts covers a duplicate, a repository override and replacement. |
-| S-2 | fixed | MemberForm sends keepDisabled. Members.upsert keeps the stored disabled_at even with stale form data; Let in again remains explicit. test/members.test.ts. |
-| S-3 | fixed | Preview: selecting prompt now shows the scope, cost and Save/Cancel before any write. WorkspacePart distinguishes future owners from the admin. |
-| S-4 | gone | Connections now offers Manage on a working connection; Disconnect asks again. No Connect again. |
+| S-2 | fixed | MemberForm sends keepDisabled. Members.upsert preserves disabled_at; the distinct Enable action restores access. test/members.test.ts. |
+| S-3 | fixed | Members → Who can open new agents stages the choice and shows scope, cost and Save/Cancel before any write. settings-workspace.tsx NewAgents. |
+| S-4 | gone | Expand a working connection to manage it; Disconnect asks again. No Connect again action. |
 | S-5 | fixed | settings-connections.tsx keeps the address form mounted through OAuth startup and removes the new registration if startup fails. No live provider tested. |
-| S-6 | fixed | Keys now reserves every provider from signIns, including those filtered out of displayed credentials, plus github. The Add form cannot submit a collision. |
+| S-6 | fixed | Platform keys → Add key reserves every model provider, github, web-push and stored names. Other cannot submit a collision. settings-keys.tsx. |
 | S-7 | fixed | Usage mounts a separate RangeReport for each selected range. A new range starts with Loading and has its own error and retry instead of showing old totals. |
 | S-8 | fixed | FigureCard and Figures label model cost; Used labels Models + Cloudflare and descendants separately. Usage explains family totals. |
 | S-9 | fixed | CloudflareNote suppresses the estimate on incomplete reads and handles “now”; CloudflareLedger groups identical reasons. test/cloudflare-costs.test.ts. |
 | S-10 | fixed | Control.putCredential invalidates the analytics read time. A stale in-flight key cannot make the ledger fresh again. Next read retries; historical usage stays. |
-| S-11 | fixed | Usage names Account Analytics Read, cloudflare-analytics and the Settings section rather than referring to Control and README. |
+| S-11 | fixed | Usage identifies Account Analytics Read and cloudflare-analytics rather than Control and README. In the redesigned Settings the entry is Platform keys → Add key → Cloudflare costs. |
 | S-12 | left | Each range starts with all days and projects. An old span can be outside the new range. Cost/Tokens keeps the same days. |
-| S-13 | left | Forms are transient; persisting unsaved credentials or blocking navigation is a product choice. settings-*.tsx holds form state locally. |
-| S-14 | left | Model sign-in is still tied to an open form. Keeping an unattended provider challenge active changes login lifetime. settings-models.tsx SignIn. |
-| S-15 | gone | Normal web OAuth navigates in the same tab and returns to Settings with connected. Standalone home-screen windows and secondary accounts still have separate flows. |
-| S-16 | left | Most changes close the form and refresh the row. Same-day key replacement has no distinct receipt; adding a global success indicator is a design choice. |
-| S-17 | left | Immediate choices, Save forms and destructive confirmations remain distinct. Workspace default now uses Save like project sharing. |
-| S-18 | fixed | Act disarms on Escape and outside pointerdown; Keep still works. Ordinary inline forms retain their Cancel controls, not a global Escape binding. |
-| S-19 | left | Projects now waits for a successful initial read before offering New project. Other parts still report independent errors and retry on reconnect or foreground, rather than one global notice. |
+| S-13 | left | Independent Item rows can stay open together. Folding one or changing the selected part still discards its unsaved fields. Persisting credentials or blocking navigation remains a product choice. |
+| S-14 | left | A different provider row no longer closes this one. Folding the signing-in row, switching methods or leaving Models still cancels the attempt without closing the provider tab. settings-models.tsx SignIn. |
+| S-15 | gone | Normal web OAuth returns in the same tab to /settings/connections with connected. Home-screen and additional-account flows can differ. |
+| S-16 | left | SaveForm closes the row and refreshes on success. Same-day replacement still has no distinct receipt. A returned app sign-in can show a status message. |
+| S-17 | left | SaveForm standardizes submit controls, but stored switches and Enable apply immediately, ordinary edits submit, and risky actions ask again. These are distinct operations. |
+| S-18 | fixed | Act disarms on Escape, Keep or an outside pointer press. Fold the row to abandon an ordinary inline form; Escape is not a global form shortcut. |
+| S-19 | gone | Settings mounts only the selected part, not six sections of notices. Projects waits for data before showing New project. Reads still retry on foreground or reconnect rather than a universal retry button. |
 | S-20 | left | stateOf no longer adds a period to Connecting… and offers Try again. Failed rows still lack a provider reason in ConnectorStatusRow. |
-| S-21 | fixed | stateOf says No email on file; it no longer infers whether the signed-in reader can sign in. |
+| S-21 | fixed | Members shows No email on file, without inferring whether the signed-in reader can sign in. |
 | S-22 | left | /workspace returns the member directory including email and disabled state. Redefining visibility is an access-policy change. |
-| S-23 | left | Members protects the primary admin in storage. WorkspacePart cannot distinguish that row from another admin; self-demotion of other admins remains possible. |
+| S-23 | left | Members protects the primary admin in storage. The Members screen cannot distinguish that row from another admin; self-demotion of other admins remains possible. |
 | S-24 | gone | Settings and Usage are entries in Settings and more, not two competing icons. On wide layouts the list remains available; no separate close button. |
 | S-25 | left | Removed the Cloudflare chart swatch in Tokens. Account-wide allocation, judge rows, current project grouping and tap-to-select day amounts remain; usage-model.ts and Days. |
 | S-26 | left | useRead refreshes on foreground and reconnect. Usage remains a snapshot while continuously visible, rather than polling for bill changes. |
 | S-27 | fixed | CloudflareNote now discloses that a jump can start an investigation and fixes, including before setup. Control.#tellCloudflareJump unchanged. |
-| S-28 | left | Settings now includes Your details, Voice and the connection directory. CLI-only administration still has no general settings page; no single broken interaction. |
+| S-28 | left | The index includes Your details, Voice, Members and Platform keys. Connections offers access changes for added services. API token creation and standing instructions remain CLI tasks; adding administration screens is a product choice. |
 | S-29 | fixed | New finding: a failed address-based OAuth startup could unmount the form before its notice arrived. The form closes after startup, not before it. |
