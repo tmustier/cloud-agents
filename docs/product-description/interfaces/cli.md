@@ -75,7 +75,7 @@ The synopsis below groups related flags. `cloud-agents help` gives the full spel
 
 | Usage line | Help text | What it prints |
 | --- | --- | --- |
-| `projects` | "List your projects: named groups of agents, with or without a repository" | `<name>⇥<repo or ->⇥<sharing or "as the workspace">⇥<n> active families`; `1 active family` for one. This counts unarchived top-level agents. Nothing when none. |
+| `projects` | "List your projects: named groups of agents, with or without a repository" | `<name>⇥<repo or ->⇥<sharing or "as the workspace">⇥<n> agents`; `1 agent` for one. This counts unarchived top-level agents. Nothing when none. |
 | `projects add <name> [--repo owner/name] [--sharing private\|view\|prompt]` | "Make a project. Agents started in it start in its repository" | The same line without the count (seen). A duplicate: `… 400 There is a project Alpha already.` (seen). |
 | `projects set <name> [--name N] [--repo owner/name\|none] [--sharing private\|view\|prompt\|default]` | "Change one. A sharing also shares the agents in it now; default lets new ones follow the workspace again" | The line, plus `⇥2 agents shared so now` when agents changed (seen). |
 | `projects rm <name>` | "Remove one. Its agents stay as they are, in no project" | "removed *name*" (seen). |

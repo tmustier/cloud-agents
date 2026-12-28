@@ -40,7 +40,7 @@ stateDiagram-v2
 
 The call itself is the request for permission; a preliminary Yes/No question is not needed. A gated call pauses before running. A connector can also pause by asking its own question. If it wants more than a yes the agent can supply, the call returns an explanation rather than a blank form. When an approval first opens, the owner is alerted; returning from a restart does not generate a second alert for the same call. The list has the pending count and the calls in one read. A fresh chat also requests the list when its set of parked calls changes. Ordinary polling is every five seconds while visible.
 
-When a workspace member has written to the shared agent, [Asked by](../pictures/current/approval-writer.png) links to their first message in the run. If several people contributed, each name is a separate link. It shows which prompts the agent had taken up, not which person intended that particular action. A later queued message is not one of those prompts. An owner’s ordinary task adds no field.
+When a workspace member has written to the shared agent, [Asked by](../pictures/current/approval-writer.png) links to their first message in the run. If several people contributed, each name is a separate link. It shows which prompts the agent had taken up, not which person intended that particular action. A later queued message is not one of those prompts. An owner’s ordinary task, another agent or a schedule alone adds no such line. The owner’s Slack notification and the `!approvals` copy use the same “Asked by” attribution.
 
 For a Gmail confirmation that means the same thing as the exact call already approved, one yes is enough. A server asking for a new decision can require a new card. An “allow once” choice is not permission to allow the tool always. A further question after the connector has been answered can mean the action did not run.
 
@@ -118,7 +118,7 @@ Source: `web/held.tsx` (`sendAll`, `press`), `web/api.ts` (`changeForSure`), `we
 
 **Notifications and unread.** The owner can be notified immediately, without waiting for the end-of-run assessment. Full push delivery suppresses the Slack fallback. A transient failure of the available routes starts a retry after one minute. The wait doubles to an hour at most, only while that exact call is open. Acceptance stops retries; it isn’t a decision. The bot removes buttons from its tracked Slack copies on decision, withdrawal or expiry.
 
-**Slack, the command line and Pi.** See [Slack](../interfaces/slack.md), [CLI](../interfaces/cli.md), [Pi](../interfaces/pi-plugin.md). A legacy button naming only the full key can’t decide a call when more than one has ever had that key. The CLI can provide a reason with `refuse`.
+**Slack, the command line and Pi.** See [Slack](../interfaces/slack.md), [CLI](../interfaces/cli.md), [Pi](../interfaces/pi-plugin.md). A legacy button naming only the full key can’t decide a call when more than one has ever had that key. The CLI can provide a reason with `refuse`. [Pi shows the letter](../pictures/pi/approval-and-undo.png) when it has the details. For an ID-only draft it offers the chat and refusal, not “Approve”.
 
 **Phone and desktop.** Other agents’ cards aren’t in the phone chat. The list scrolls when there are more than fit.
 

@@ -2,9 +2,9 @@
 
 ## Summary
 
-Open “Settings and more” (⋯) in the list, then “Settings”. The index has three groups: Models, Connections, Secrets and Your details; Projects and Members; Voice and Platform keys. “Signed in as” and the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
+Open “Settings and more” (⋯) in the list, then “Settings”. The index has three groups: Models, Connections, Secrets and Your details; Projects, Chrome profiles and Members; Voice and Platform keys. “Signed in as” and the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
 
-The eight parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
+The nine parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
 
 Source: `web/agent-list.tsx`, `web/settings.tsx`, `web/settings-parts.ts`, `web/page.css`.
 
@@ -74,7 +74,7 @@ Other rows show the app, account if named, and access (“Read only”, “Asks 
 - “Add app” opens the directory. Depending on the service, sign in, enter an API key or supply app details. Normal browser sign-in takes over this tab. Success returns to Connections and can show “*Service* is connected. New agents can use it.” A home-screen app can take a separate browser path.
 - “Add MCP server” asks for the name, HTTPS address, description, authentication and access. A key-based server is registered before its key is set. A failure to **start** OAuth removes the new registration and leaves the form with its error. Leaving after reaching the provider can instead leave a row waiting for sign-in.
 
-“Connecting…” is checked again every two seconds. Open “Couldn’t connect” to see what went wrong and what to try next. For example, a refusal suggests checking the API key and permissions or signing in with an account that has access. A timeout or rate limit suggests trying later. If the cause is unclear, the row says so. The page and `cloud-agents connectors` use the same explanation without quoting the provider’s response. The row offers “Try again” or the key field. “Remove” on an unfinished connection acts immediately.
+“Connecting…” is checked again every two seconds. Open [“Couldn’t connect”](../pictures/current/failed-connection.png) for the cause, if known. A refused sign-in offers “Sign in again” and starts the provider’s flow. A rejected key opens the key field. “Try again” is for temporary failures such as a timeout, rate limit or unavailable service. An unknown cause gets no extra explanation. The page and `cloud-agents connectors` do not repeat the provider’s raw response. “Remove” on an unfinished connection acts immediately.
 
 Source: `web/settings-connections.tsx`, `web/settings-keys.tsx`, `web/connector-rows.ts`, `web/connector-forms.tsx`, `src/connector-policy.ts`, `src/connectors.ts`, `src/index.ts`.
 
@@ -100,11 +100,17 @@ Source: `web/settings-details.tsx`, `src/addresses.ts`.
 
 Source: `web/settings-projects.tsx`.
 
+### Chrome profiles
+
+`/settings/profiles` lists saved sandbox Chrome profiles. “New profile” asks for 3–32 letters, digits or hyphens. Selecting that profile for a sandbox restores cookies and site data. Anything running in the sandbox can use the sign-ins. If two sandboxes change one profile, the last save wins. “Delete” asks again before removing the saved sign-ins. A deployment without profile storage shows a setup note instead.
+
+Source: `web/settings-profiles.tsx`, `web/profile-dialog.tsx`, `src/profile-archive.ts`.
+
 ### Members
 
 `/settings/members` lists active names and marks your own with “(you)”. Admins also see disabled accounts, “Admin” or “Disabled” where applicable, and the email or “No email on file”. The same distinction applies to `cloud-agents workspace`. The Worker sends ordinary members only the ID and display name of each active person, both on first opening the page and on subsequent reads.
 
-Admins can expand a row to edit the name, sign-in email and role, or choose “Add member”. The ID is set at creation. The deployment owner’s row has no role selector or “Disable”. Another admin choosing “Member” for themselves sees “You’ll lose admin access. Another admin can restore it.” The change takes effect on Save. Adding an email does not grant entry through Cloudflare Access by itself.
+Admins can expand a row to edit the name, sign-in email and role, or choose “Add member”. The ID is set at creation. The deployment owner’s row has no role selector or “Disable”. Another admin choosing “Member” for themselves sees [“You’ll lose admin access. Another admin can restore it.”](../pictures/current/self-demotion.png) This also works when the deployment owner is the only other admin. The change takes effect on Save. Adding an email does not grant entry through Cloudflare Access by itself.
 
 “Disable” asks again. Editing a disabled member [leaves them disabled](../pictures/current/disabled-member.png); “Enable” lets them in. Under “Who can open new agents”, members see the default and admins can change it as described above. Project and explicit choices take precedence.
 

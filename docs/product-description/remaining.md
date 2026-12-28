@@ -18,10 +18,10 @@ At [the first follow-up](https://github.com/tmustier/cloud-agents/commit/147320d
 | AP-14, AP-18 | The owner can follow the [writer links](pictures/current/approval-writer.png) from an approval. Open the [finished step](pictures/current/approval-history.png) to read the exact decision and time. A queued message does not take credit for a call already waiting. |
 | PD-25 | Tap a timestamp or watch label for the full detail. Slide over the Usage chart to inspect a day without selecting it. Long status text wraps in More, not the list. |
 | TR-22 | In a turn with two calls, only the one whose visible text was cut offers “Show all of it”. Tapping “Show less” returns to the shorter view. |
-| ST13, ST21 | Settings counts active families, not all agents. When changing sharing or removing a project, expand the count to check the names, children and archived agents. Removal leaves their current grants alone. |
-| S-20, S-23 | Open a failed connection for a safe explanation and next step. The deployment owner’s row offers neither Disable nor a role change. Other administrators see a warning before demoting themselves. |
+| ST13, ST21 | Settings counts the same agent rows as the list. Changing access or removing a project shows the total affected, including children and archived agents. “Show them” lists the first ten and counts the rest. Removal leaves their current grants alone. |
+| S-20, S-23 | A refused sign-in offers “Sign in again”. Only temporary failures offer “Try again”. The deployment owner’s row offers neither Disable nor a role change. Other administrators see a warning before demoting themselves. |
 | INS-13 | A runner has local files, not a cloud sandbox. The tool list and file receipts say which machine is involved. The sandbox’s route and scheduled scripts aren’t offered on runners. |
-| PI-16, PI-29 | Two Pi approval cards have separate deadlines and pending states, even for identical requests. Ending a watch or schedule offers five seconds to undo it. |
+| PI-16, PI-29 | Pi shows the letter or, for an ID alone, links to the chat instead of offering Approve. Cards have separate deadlines and pending states, even for identical requests. Ending a watch or schedule offers five seconds to undo it. |
 | S-22, ST22 | Members see active names. Only admins get directory emails and disabled accounts. A shared conversation alone does not expose its owner’s project ID or name. |
 
 The separate additional finding **H-29** is fixed too: a late manual compaction failure leaves a receipt that survives restart. It is outside the 149.
