@@ -20,7 +20,7 @@ it("runs only the Cloud machine's sessions in the cloud", () => {
 		agent: "",
 		archived: false,
 	});
-	assert.equal(placementAt({ machine: "cloud", folder: `/cloud/agents/${S2}` }, given).agent, S2);
+	assert.equal(placementAt({ machine: "cloud", folder: `/cloud/agents/${S2}` }, given).agent, "");
 	assert.deepEqual(placementAt({ machine: "mac", folder: "/" }, given), HERE);
 	assert.deepEqual(placementAt({ machine: "gone", folder: "/" }, given), HERE);
 });

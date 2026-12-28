@@ -8,7 +8,6 @@ import {
 	obj,
 	type PiRoamPrincipal,
 	type Reference,
-	reportError,
 	SessionId,
 	until,
 	webSocketLink,
@@ -23,9 +22,9 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { MachineHosts } from "@earendil-works/pi-roam/v1/server/environments";
 import { AgentKind, ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
-import { ArchiveSync, archiveAgent, placementApi, serveArchiveSync } from "./cloud-archive.ts";
-import { cloudConnector, isSessionFolder } from "./cloud-machine.ts";
-import { agentIn, folderOfAgent, HOME, repoIn } from "./cloud-paths.ts";
+import { ArchiveSync, placementApi, serveArchiveSync } from "./cloud-archive.ts";
+import { cloudConnector } from "./cloud-machine.ts";
+import { folderOfAgent, HOME, repoIn } from "./cloud-paths.ts";
 import { CloudMachine, type ConnectionId, ConnectionKind } from "./contract.ts";
 import { agentOf, HERE, Placement, PlacementStore, servePlacements } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
@@ -133,14 +132,6 @@ export function serveCloudSessions(
 				await inner.remove(session, context);
 				await runtime.value.host.root(async (root) => {
 					const kept = await root.get(SessionPlacement, { session });
-					const placement = await until(kept.placement, (value) => value !== undefined, root);
-					if (placement.at === "cloud") {
-						// Without its connection nothing can reach the agent, and the session must still go.
-						const api = await placementApi(placement, fetchImpl, root).catch((error: unknown) =>
-							reportError(`cloud-agents: ${session}: could not archive its agent`, error, root),
-						);
-						if (api) await archiveAgent(api, agentOf(session, placement));
-					}
 					await kept.forget({}, root);
 				}, context);
 				followed.get(session)?.release();
@@ -191,7 +182,7 @@ async function settled(
 	const gives = await ctx.get(Gives, { workspace: session, callerKey: caller });
 	const given = await until(gives.answers, (value) => value !== undefined, ctx);
 	const placement = location === null ? HERE : placementAt(location, given);
-	if (location === null || placement.at !== "cloud" || isSessionFolder(location.folder)) {
+	if (location === null || placement.at !== "cloud" || location.folder === `${HOME}/scratch/${session}`) {
 		await kept.settle(placement, ctx);
 		return placement;
 	}
@@ -206,11 +197,11 @@ async function settled(
 
 /** Where a session at `location` lives, given the things its agent has (by id). */
 export function placementAt(
-	{ machine, folder }: { readonly machine: string; readonly folder: string },
+	{ machine }: { readonly machine: string; readonly folder: string },
 	given: Readonly<Record<string, { readonly kind: string }>>,
 ): Placement {
 	if (given[machine]?.kind !== CloudMachine.name) return HERE;
 	const connection = Object.entries(given).find(([, { kind }]) => kind === ConnectionKind.name)?.[0];
 	if (connection === undefined) throw new Error("This Pi has no cloud-agents connection.");
-	return { at: "cloud", connection, agent: agentIn(folder), archived: false };
+	return { at: "cloud", connection, agent: "", archived: false };
 }

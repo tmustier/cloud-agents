@@ -175,13 +175,18 @@ export function serveSessionList(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 			const agents = await workerApi(fetchImpl, url, token).agents();
 			const now = await placed(ctx);
 			for (const agent of agents) {
-				const known = now.get(agent.id);
-				const archived = agent.archivedAt !== undefined;
-				if (known === undefined) {
-					if (!isSession(agent) || agent.createdAt > Date.now() - NEW_MS) continue;
-					await wake(await open(agent.id, agent.name, agent.model, ctx), ctx);
-				} else if (known.archived !== archived && before.get(agent.id)?.archived === known.archived) {
-					await follow(known.session, archived, ctx);
+				try {
+					const known = now.get(agent.id);
+					const archived = agent.archivedAt !== undefined;
+					if (known === undefined) {
+						if (!isSession(agent) || agent.createdAt > Date.now() - NEW_MS) continue;
+						await wake(await open(agent.id, agent.name, agent.model, ctx), ctx);
+					} else if (known.archived !== archived && before.get(agent.id)?.archived === known.archived) {
+						await follow(known.session, archived, ctx);
+					}
+				} catch (error) {
+					if (ctx.abortSignal?.aborted) throw error;
+					reportError(`cloud-agents: could not match ${agent.id}`, error, ctx);
 				}
 			}
 			return null;
