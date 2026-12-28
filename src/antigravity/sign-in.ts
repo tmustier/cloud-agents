@@ -27,31 +27,38 @@ export function signInMachine(owner: string): string {
 
 export const AGY = "/opt/agy/agy";
 export const PROXY = "http://127.0.0.1:7421";
-const WAITING = "/run/antigravity-sign-in";
+/** Carries the ticket that lets a machine store or fetch the sign-in's files. */
+export const SIGN_IN_HEADER = "X-Antigravity-Start";
+
+const SIGN_INS = "/run/antigravity-sign-in";
+/** The folder of one sign-in, which `AGY_ATTEMPT` names. The CLI keeps everything it writes under its home there. */
+const ATTEMPT = `${SIGN_INS}/$AGY_ATTEMPT`;
 
 /**
  * Bash that leaves the CLI installed and its connections going out as it makes them (`leavesUntouched`). The CLI
- * updates itself where it runs; here it must not, between a sign-in's two steps.
+ * updates itself where it runs; here it must not, between a sign-in's two steps. Its installer fails when two run at
+ * once. What keeps running gets no hold of the lock.
  */
 export const WITH_AGY = `
 export HOME=/root AGY_CLI_DISABLE_AUTO_UPDATE=true HTTPS_PROXY=${PROXY}
+exec 9>/run/agy.lock && flock 9
 is_proxying() { curl -fsS -m 2 ${PROXY}/ready >/dev/null 2>&1; }
 if ! is_proxying; then
-  (setsid nohup node /usr/local/sbin/browser-proxy.ts >/tmp/agy-proxy.log 2>&1 &)
+  (setsid nohup node /usr/local/sbin/browser-proxy.ts >/tmp/agy-proxy.log 2>&1 9>&- &)
   for _ in $(seq 50); do is_proxying && break; sleep 0.2; done
 fi
 if [ ! -x ${AGY} ]; then
   mkdir -p /opt/agy
   curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /opt/agy >/tmp/agy-install.log 2>&1 \\
     || { echo "FAILED The Antigravity CLI could not be installed: $(tail -n 1 /tmp/agy-install.log)"; exit 0; }
-fi`;
+fi
+exec 9>&-`;
 
 /** Starts the CLI's own sign-in and prints what it says, with Google's link in it. The CLI then waits for a code. */
 export const START_SIGN_IN = `${WITH_AGY}
-rm -rf ${WAITING} "$HOME/.gemini"
-mkdir -p ${WAITING} && cd ${WAITING} && mkfifo in
-(setsid nohup sleep 900 >in 2>/dev/null &)
-(setsid nohup sh -c '${AGY} login --no-browser <in >out 2>&1; echo $? >exit' >/dev/null 2>&1 &)
+mkdir -p "${ATTEMPT}/home" && cd "${ATTEMPT}" && mkfifo in || { echo "FAILED The sign-in has no folder on its machine."; exit 0; }
+export HOME="$PWD/home"
+setsid nohup sh -c 'echo $$ >group; sleep 900 >in & ${AGY} login --no-browser <in >out 2>&1; echo $? >exit' >/dev/null 2>&1 &
 for _ in $(seq 100); do
   grep -q 'https://accounts.google.com/' out 2>/dev/null && break
   [ -e exit ] && break
@@ -75,34 +82,31 @@ const NOT_THE_SIGN_IN = [
 
 /**
  * Gives the waiting CLI the code in `AGY_CODE`, and once it is signed in puts the files it keeps that in at
- * `SIGN_IN_PATH`, after checking that they alone sign a CLI in. Prints `OK` and the models the plan has, or `FAILED`
- * and why.
+ * `SIGN_IN_PATH`, after checking that they alone sign a CLI in under another home, as they have to in a sandbox.
+ * Prints `OK` and the models the plan has, or `FAILED` and why.
  */
 export function finishSignIn(ca: string, host: string): string {
   return `${WITH_AGY}
-cd ${WAITING} 2>/dev/null || { echo "FAILED No sign-in was waiting for a code. Start again."; exit 0; }
+cd "${ATTEMPT}" 2>/dev/null || { echo "FAILED No sign-in was waiting for a code. Start again."; exit 0; }
 said() { grep -v '^$' out | tail -n 1 | cut -c1-200; }
 [ ! -e exit ] || { echo "FAILED $(said)"; exit 0; }
-pgrep -x agy >/dev/null || { echo "FAILED The Antigravity CLI no longer waits for a code. Start again."; exit 0; }
+kill -0 "$(cat group)" 2>/dev/null || { echo "FAILED The Antigravity CLI no longer waits for a code. Start again."; exit 0; }
 timeout 5 sh -c 'printf "%s\\n" "$AGY_CODE" >in' || { echo "FAILED The Antigravity CLI took no code."; exit 0; }
 for _ in $(seq 300); do [ -e exit ] && break; sleep 0.2; done
 [ -e exit ] || { echo "FAILED The Antigravity CLI did not answer within a minute."; exit 0; }
 [ "$(cat exit)" = 0 ] || { echo "FAILED $(said)"; exit 0; }
-cd "$HOME"
-tar -czf ${WAITING}/kept.tgz ${NOT_THE_SIGN_IN} .gemini
-rm -rf .gemini && tar -xzf ${WAITING}/kept.tgz
+tar -czf kept.tgz -C home ${NOT_THE_SIGN_IN} .gemini
+mkdir -p elsewhere && tar -xzf kept.tgz -C elsewhere
+export HOME="$PWD/elsewhere"
 ${AGY} login --status >/dev/null 2>&1 || {
-  echo "FAILED Signed in, but not by the files the CLI keeps under ~/.gemini: $(tar -tzf ${WAITING}/kept.tgz | grep -v '/$' | tr '\\n' ' ' | cut -c1-600)"
-  rm -rf ${WAITING} .gemini; exit 0
+  echo "FAILED Signed in, but not by the files the CLI keeps under ~/.gemini: $(tar -tzf kept.tgz | grep -v '/$' | tr '\\n' ' ' | cut -c1-600)"
+  exit 0
 }
-base64 -w 0 ${WAITING}/kept.tgz | curl -fsS --noproxy '*' --retry 2 --cacert ${ca} -X PUT --data-binary @- https://${host}${SIGN_IN_PATH} >/dev/null \\
-  || { echo "FAILED The sign-in could not be stored."; rm -rf ${WAITING} .gemini; exit 0; }
+base64 -w 0 kept.tgz | curl -fsS --noproxy '*' --retry 2 --cacert ${ca} -X PUT -H "${SIGN_IN_HEADER}: $AGY_ATTEMPT" --data-binary @- https://${host}${SIGN_IN_PATH} >/dev/null \\
+  || { echo "FAILED The sign-in could not be stored."; exit 0; }
 echo OK
-timeout 20 ${AGY} models 2>/dev/null | head -n 60
-rm -rf ${WAITING} .gemini`;
+timeout 20 ${AGY} models 2>/dev/null | head -n 60`;
 }
-
-export const SIGN_IN_HEADER = "X-Antigravity-Start";
 
 // agent-rule (not a user rule): 2026-12-27 — Thomas agreed to isolation; only the owner's Antigravity sandbox starting its CLI gets the sign-in.
 export function usesAntigravity(
@@ -167,8 +171,10 @@ function lastLine(text: string): string | undefined {
   return text.trim().split("\n").at(-1)?.slice(0, 200) || undefined;
 }
 
-/** Bash that leaves nothing of a sign-in on the machine, which then stops by itself when nobody uses it. */
-export const END_SIGN_IN = `pkill -x agy; rm -rf ${WAITING} /root/.gemini`;
+/** Bash that leaves nothing of one sign-in on the machine, which then stops by itself when nobody uses it. */
+export const END_SIGN_IN = `cd "${ATTEMPT}" 2>/dev/null || exit 0
+kill -- "-$(cat group)" 2>/dev/null
+cd / && rm -rf "${ATTEMPT}"`;
 
 /** Runs bash on the machine of a sign-in and gives what it printed. */
 export type RunOnMachine = (script: string, env: Record<string, string>) => Promise<string>;
@@ -204,43 +210,24 @@ export async function signInToAntigravity(
   return modelsIn(said);
 }
 
-/**
- * The sign-ins of each owner, one after the other: they share a machine, the files on it and the wait for what it
- * stores, so one that was given up has to be over before the next starts.
- */
-export class AntigravitySignIns {
-  readonly #awaited = new Set<string>();
-  readonly #last = new Map<string, Promise<void>>();
+/** Which sign-in of each owner may store its files: the newest, by its own ticket, until it ends or is cancelled. */
+export class SignInTickets {
+  readonly #newest = new Map<string, { ticket: string; signal: AbortSignal | undefined }>();
 
-  /** Whether a sign-in of `owner` is running, whose files may be stored. */
-  isAwaited(owner: string): boolean {
-    return this.#awaited.has(owner);
+  issue(owner: string, signal?: AbortSignal): string {
+    const ticket = crypto.randomUUID();
+    this.#newest.set(owner, { ticket, signal });
+    return ticket;
   }
 
-  /** Does `signIn` once the owner's earlier ones are over, then `cleanUp`, for which only the next one waits. */
-  async run<T>(
-    owner: string,
-    signal: AbortSignal | undefined,
-    signIn: () => Promise<T>,
-    cleanUp: () => Promise<void>,
-  ): Promise<T> {
-    const before = this.#last.get(owner);
-    const over = Promise.withResolvers<void>();
-    this.#last.set(owner, over.promise);
-    await before;
-    if (signal?.aborted === true) {
-      over.resolve();
-      signal.throwIfAborted();
-    }
-    this.#awaited.add(owner);
-    try {
-      return await signIn();
-    } finally {
-      this.#awaited.delete(owner);
-      void cleanUp().then(
-        () => over.resolve(),
-        () => over.resolve(),
-      );
+  allows(owner: string, ticket: string): boolean {
+    const newest = this.#newest.get(owner);
+    return newest?.ticket === ticket && newest.signal?.aborted !== true;
+  }
+
+  end(owner: string, ticket: string): void {
+    if (this.#newest.get(owner)?.ticket === ticket) {
+      this.#newest.delete(owner);
     }
   }
 }

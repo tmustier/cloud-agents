@@ -31,7 +31,8 @@ pass `--agent`, never strip its default components. We add to it only by MCP ser
 4. **Sign-in** (Worker and page). Settings → Models, with the existing `Logins` flow: a link to open, then the code.
    `agy login --no-browser` runs in a container through the tunnel. Its token files go from that sandbox to `Control`
    and from `Control` into sandboxes by the internal host `Egress` answers, as `--env` secrets do; never through an
-   `Agent` or a transcript. `agy` gives up on a code after 5 minutes.
+   `Agent` or a transcript. `agy` gives up on a code after 5 minutes. Attempts share the machine but not a folder, a home
+   or a process group, and `Control` stores only what comes with the newest attempt's ticket.
 
 ## Bridge contract
 

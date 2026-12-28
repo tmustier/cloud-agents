@@ -24,6 +24,9 @@ const control = vi.hoisted(() => ({
   agentSecretHosts: vi.fn<(agentId: string) => Promise<Array<string>>>(),
   agentSecretHeaders: vi.fn<(...of: [string, string, string]) => Promise<Array<object>>>(),
   agentSecretExports: vi.fn<(agentId: string) => Promise<string>>(),
+  keepAntigravitySignIn: vi.fn<
+    (owner: string, agentId: string, files: string, ticket: string) => Promise<boolean>
+  >(async (_owner, _agentId, _files, ticket) => ticket === "newest"),
   redeemTypedSecret: vi.fn<(agentId: string, ticket: string) => Promise<object | undefined>>(),
   secret: vi.fn<(owner: string, provider: string) => Promise<string>>(
     async (_, provider) => `${provider}-value`,
@@ -51,6 +54,12 @@ function fake<T>(parts: unknown): T {
 }
 
 let agents = 0;
+
+async function putSignIn(headers: HeadersInit): Promise<number> {
+  const url = "https://environment.cloud-agents.internal/antigravity";
+  const request = new Request(url, { method: "PUT", headers, body: "files" });
+  return (await send(request, {}, { agentId: "machine" })).response.status;
+}
 
 /** What reaches the internet when a sandbox sends `request`. */
 async function send(
@@ -94,6 +103,18 @@ afterEach(() => {
 });
 
 describe("a sandbox's requests", () => {
+  it("stores an Antigravity sign-in only by the ticket it comes with", async () => {
+    expect(await putSignIn({ "X-Antigravity-Start": "newest" })).toBe(204);
+    expect(control.keepAntigravitySignIn).toHaveBeenLastCalledWith(
+      "ada",
+      "machine",
+      "files",
+      "newest",
+    );
+    expect(await putSignIn({ "X-Antigravity-Start": "older" })).toBe(403);
+    expect(await putSignIn({})).toBe(403);
+  });
+
   it("skips forwarding lookups on legacy interception bindings and explicit off bindings", async () => {
     control.forwarding.mockClear();
     for (const props of [{}, { routingOff: true }]) {

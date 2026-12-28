@@ -341,15 +341,20 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   /** The files the Antigravity CLI is signed in by: put by the machine of a sign-in, fetched by a sandbox that runs it. */
   async #antigravitySignIn(request: Request, agentId: string): Promise<Response> {
     const { owner } = this.ctx.props;
+    const ticket = request.headers.get(SIGN_IN_HEADER);
     if (request.method === "PUT") {
       const files = (await request.text()).trim();
       if (files === "" || files.length > MOST_SIGN_IN_CHARS) {
         return new Response("Not a sign-in", { status: 400 });
       }
-      const isKept = await this.#control().keepAntigravitySignIn(owner, agentId, files);
+      const isKept = await this.#control().keepAntigravitySignIn(
+        owner,
+        agentId,
+        files,
+        ticket ?? "",
+      );
       return new Response(null, { status: isKept ? 204 : 403 });
     }
-    const ticket = request.headers.get(SIGN_IN_HEADER);
     if (
       request.method !== "GET" ||
       !ticket ||

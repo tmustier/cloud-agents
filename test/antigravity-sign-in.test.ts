@@ -1,13 +1,20 @@
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
-import { describe, expect, it } from "vite-plus/test";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 import {
-  AntigravitySignIns,
+  END_SIGN_IN,
   failureIn,
   finishSignIn,
   linkIn,
   modelsIn,
   signInMachine,
   signInToAntigravity,
+  SignInTickets,
+  START_SIGN_IN,
   takeSignIn,
   usesAntigravity,
 } from "../src/antigravity/sign-in.ts";
@@ -113,83 +120,111 @@ describe("signing in to Antigravity", () => {
   });
 });
 
-async function settle(): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  setTimeout(resolve, 0);
-  await promise;
-}
+describe("which sign-in may store its files", () => {
+  it("is the newest, whatever an older one does", () => {
+    const tickets = new SignInTickets();
+    const older = tickets.issue("owner");
+    const newer = tickets.issue("owner");
+    expect(tickets.allows("owner", older)).toBe(false);
+    tickets.end("owner", older);
+    expect(tickets.allows("owner", newer)).toBe(true);
+    expect(tickets.allows("other", newer)).toBe(false);
+    expect(tickets.allows("owner", "")).toBe(false);
+    tickets.end("owner", newer);
+    expect(tickets.allows("owner", newer)).toBe(false);
+  });
 
-/** One machine, which gives a link when the test says so and on which every finish stores the sign-in if it is awaited. */
-function shared() {
-  const turns = new AntigravitySignIns();
-  const did: Array<string> = [];
-  const links: Array<(said: string) => void> = [];
-  const logins = new Logins((_provider, interaction) =>
-    turns.run(
-      "owner",
-      interaction.signal,
-      async () => {
-        await signInToAntigravity(
-          async (script) => {
-            if (script === "finish") {
-              did.push("finish");
-              return turns.isAwaited("owner") ? "OK" : "FAILED The sign-in could not be stored.";
-            }
-            did.push("start");
-            const link = Promise.withResolvers<string>();
-            links.push(link.resolve);
-            return link.promise;
-          },
-          interaction,
-          "finish",
-        );
+  it("is none once it was cancelled", () => {
+    const tickets = new SignInTickets();
+    const cancel = new AbortController();
+    const ticket = tickets.issue("owner", cancel.signal);
+    expect(tickets.allows("owner", ticket)).toBe(true);
+    cancel.abort();
+    expect(tickets.allows("owner", ticket)).toBe(false);
+  });
+
+  it("ends a cancelled one that waits for its code", async () => {
+    const logins = new Logins(async (_provider, interaction) => {
+      await signInToAntigravity(async () => ASKS, interaction, "finish").finally(() =>
+        ended.resolve(),
+      );
+    });
+    const ended = Promise.withResolvers<void>();
+    const { id } = await logins.start("antigravity");
+    logins.cancel(id);
+    await ended.promise;
+  });
+});
+
+/** Stands in for the CLI: gives a link, takes the code "good" and keeps it under its home. */
+const CLI = `#!/bin/bash
+kept="$HOME/.gemini/antigravity-cli/token"
+case "$*" in
+  "login --no-browser") echo "${LINK}"; read -r code
+    [ "$code" = good ] || { echo "Error: invalid_grant"; exit 1; }
+    mkdir -p "$(dirname "$kept")"; echo "$HOME" >"$kept" ;;
+  "login --status") [ -s "$kept" ] ;;
+  models) echo Gemini ;;
+esac
+`;
+/** Stands in for curl: the proxy is always up, the installer needs a moment, and what is put is kept by its ticket. */
+const CURL = `#!/bin/bash
+case "$*" in
+  */ready) ;;
+  *install.sh) echo 'echo in >>"$ROOT/installs"; sleep 0.5; cp "$ROOT/cli" "$ROOT/agy/agy"; chmod +x "$ROOT/agy/agy"' ;;
+  *PUT*) while [ "$1" != -H ]; do shift; done; cat >"$ROOT/put-\${2#*: }" ;;
+esac
+`;
+
+// flock and setsid are Linux's, as the machine is.
+describe.skipIf(process.platform !== "linux")("two sign-ins on one machine", () => {
+  const root = mkdtempSync(join(tmpdir(), "agy-sign-in-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "bin"));
+  mkdirSync(join(root, "agy"));
+  writeFileSync(join(root, "cli"), CLI);
+  writeFileSync(join(root, "bin", "curl"), CURL, { mode: 0o755 });
+
+  const run = async (attempt: string, script: string, code = ""): Promise<string> => {
+    const here = script
+      .replaceAll("/opt/agy", join(root, "agy"))
+      .replaceAll("/run/", `${root}/`)
+      .replaceAll("HOME=/root", `HOME=${root}`);
+    const { stdout } = await promisify(execFile)("bash", ["-c", here], {
+      env: {
+        PATH: `${join(root, "bin")}:${process.env["PATH"]}`,
+        ROOT: root,
+        AGY_ATTEMPT: attempt,
+        AGY_CODE: code,
       },
-      async () => void did.push("clean"),
-    ),
-  );
-  return { did, links, logins, turns };
-}
+    });
+    return stdout;
+  };
 
-describe("Antigravity sign-ins started while another runs", () => {
-  it("stores the second one's sign-in, though the first ends in between", async () => {
-    const { did, links, logins, turns } = shared();
-    void logins.start("antigravity");
-    await settle();
-    const second = logins.start("antigravity");
-    await settle();
-    expect(did).toEqual(["start"]);
-    links[0]?.("");
-    await settle();
-    expect(did).toEqual(["start", "clean", "start"]);
-    links[1]?.(ASKS);
-    const { id } = await second;
-    expect(await logins.answer(id, "4/0Acode")).toMatchObject({ state: "done" });
-    await settle();
-    expect(did).toEqual(["start", "clean", "start", "finish", "clean"]);
-    expect(turns.isAwaited("owner")).toBe(false);
+  it("go on side by side, and the end of one leaves the other", async () => {
+    const started = await Promise.all([run("a", START_SIGN_IN), run("b", START_SIGN_IN)]);
+    expect(started.map(linkIn)).toEqual([{ url: LINK }, { url: LINK }]);
+    expect(readFileSync(join(root, "installs"), "utf8")).toBe("in\n");
+    await run("a", END_SIGN_IN);
+    expect(readdirSync(join(root, "antigravity-sign-in"))).toEqual(["b"]);
+    const finish = finishSignIn("/ca", "own.host");
+    expect(failureIn(await run("a", finish, "good"))).toContain("No sign-in was waiting");
+    expect(modelsIn(await run("b", finish, "good"))).toBe("Gemini");
+    expect(readdirSync(root).filter((name) => name.startsWith("put-"))).toEqual(["put-b"]);
+    await run("b", END_SIGN_IN);
+    expect(readdirSync(join(root, "antigravity-sign-in"))).toEqual([]);
   });
 
-  it("lets the next one go on when one that waits for its code is cancelled", async () => {
-    const { did, links, logins } = shared();
-    const first = logins.start("antigravity");
-    await settle();
-    links[0]?.(ASKS);
-    logins.cancel((await first).id);
-    void logins.start("antigravity");
-    await settle();
-    expect(did).toEqual(["start", "clean", "start"]);
-  });
-
-  it("never starts one that was cancelled while it waited", async () => {
-    const { did, links, logins } = shared();
-    void logins.start("antigravity");
-    await settle();
-    void logins.start("antigravity");
-    void logins.start("antigravity");
-    await settle();
-    links[0]?.(ASKS);
-    await settle();
-    expect(did).toEqual(["start", "clean", "start"]);
+  it("say why Google refused a code, and leave nothing running", async () => {
+    await run("c", START_SIGN_IN);
+    const group = readFileSync(join(root, "antigravity-sign-in", "c", "group"), "utf8").trim();
+    expect(failureIn(await run("c", finishSignIn("/ca", "own.host"), "bad"))).toContain(
+      "Google did not take that code",
+    );
+    await run("c", END_SIGN_IN);
+    const { stdout } = await promisify(execFile)("ps", ["-eo", "pgid=,stat="]);
+    const running = stdout.split("\n").map((line) => line.trim().split(/\s+/));
+    expect(running.filter(([pgid, stat]) => pgid === group && stat?.[0] !== "Z")).toEqual([]);
   });
 });
 
