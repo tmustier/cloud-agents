@@ -33,7 +33,7 @@ const fingerPress = registerCustomAction(
     const PRESSABLE = "button, a[href], summary, [role=option], [role=menuitem]";
     // A device's files, microphone, voice and place, which a test browser has none of, and what may be where it leads already.
     const MOOT =
-      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .heading-jump, .call, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Fit all places'], [aria-label='Show my location'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label^='Read a']";
+      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .call, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Fit all places'], [aria-label='Show my location'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label^='Read a']";
     // agent-default (not a user rule): 2026-12-28 — how far a finger slides before a browser makes no click of it.
     const TAP_PX = 10;
     const target = document.elementFromPoint(x, y);
@@ -203,13 +203,15 @@ const covered = extract(({ document, window }) => {
       y < window.innerHeight &&
       one.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
       one.closest("[inert]") === null;
+    const row = one.closest(".filters")?.getBoundingClientRect();
+    const isPushedOut = row !== undefined && (x < row.left || x > row.right);
     const isBehind = hasChatOver && one.closest(".list") !== null;
     let isMoving = false;
     for (let up: Element | null = one; up !== null; up = up.parentElement) {
       isMoving ||= up.getAnimations().length > 0;
     }
     const hit = document.elementFromPoint(x, y);
-    return !isShown || isBehind || isMoving || hit === null || one.contains(hit)
+    return !isShown || isPushedOut || isBehind || isMoving || hit === null || one.contains(hit)
       ? []
       : [`${one.getAttribute("aria-label") ?? one.className} under ${hit.outerHTML.slice(0, 90)}`];
   });

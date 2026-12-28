@@ -6,19 +6,19 @@ The first decision is whose move it is. A family appears once, under its head. P
 
 ## The simple case
 
-In the preview, “8 need you” is a button that scrolls to the top. “Pinned” has one family. In “Needs you”, “Reply to the venue” asks for permission to send an email and “Rain alerts” asks “Open a pull request for the rain alerts?” The email has decision buttons. To answer Rain alerts, open it. The number beside “Offline mode” opens five agents it started.
+In the preview, the projects stand at the top. “Pinned” has one family. In “Needs you”, “Reply to the venue” asks for permission to send an email and “Rain alerts” asks “Open a pull request for the rain alerts?” The email has decision buttons. To answer Rain alerts, open it. The number beside “Offline mode” opens five agents it started.
 
 ## The interaction, event by event
 
 ### Starting
 
-“Agents” becomes “1 needs you” or “N need you” when there are families needing attention, counting Pinned too. Search and “Settings and more” are at the top. The phone’s + stays at bottom right; hold or slide from it to choose a project. A wide screen has + in the bar. The menu includes “Scheduled”, “Usage”, “Notifications” and “Settings”. The Scheduled count covers repeating jobs, one-offs and Worker watches, not short checks. A missed run, even in a short check, replaces the number with “A run is missing” and adds a dot to the menu button. “No agents yet. Start one with +.” is for an empty account, not a list waiting to load.
+The list has no visible title; “Agents” is there for screen readers. A phone has the projects, Search and “Settings and more” in the bar. A wide screen has the search field and “Settings and more” in the bar, and the projects below it. The phone’s + stays at bottom right; hold or slide from it to choose a project. A wide screen has + in the bar. The menu includes “Scheduled”, “Usage”, “Notifications” and “Settings”. The Scheduled count covers repeating jobs, one-offs and Worker watches, not short checks. A missed run, even in a short check, replaces the number with “A run is missing” and adds a dot to the menu button. “No agents yet. Start one with +.” is for an empty account, not a list waiting to load.
 
-Projects appear as a sideways strip when there are at least two choices, including “No project” where applicable. They come from the owner’s families outside Archived, newest request to the head first. Hovering or picking holds their order. Pick again to clear. The list, count, approval cards and + follow that choice; Search and Scheduled do not.
+Projects appear as a sideways strip, which on a phone stays in place as the list scrolls, when there are at least two choices, including “No project” where applicable. They come from the owner’s families outside Archived, newest request to the head first. Hovering or picking holds their order. Pick again to clear. The list, count, approval cards and + follow that choice; Search and Scheduled do not.
 
 ### Ending at once
 
-Pressing a heading folds it. Only non-empty sections appear; Done, Later and Archived start closed. The Needs you heading is redundant without Pinned: there is then no separate visible button and the section stays open. The small number on a parent opens its children. “N quiet for days” opens Done families with neither activity nor a read in over three days. Opening a child can reveal a fold; the owner can close it again.
+Pressing a heading folds it. Only non-empty sections appear; Done, Later and Archived start closed. The small number on a parent opens its children. “N quiet for days” opens Done families with neither activity nor a read in over three days. Opening a child can reveal a fold; the owner can close it again.
 
 ### Becoming a run
 
@@ -105,13 +105,13 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/hooks.ts`, `web/main.tsx`,
 
 **Slack, the command line and Pi.** Changes accepted there surface here on refresh. Pi’s groups are not this page’s sections.
 
-**Phone and desktop.** On a phone Search is a magnifier; on wide screens it is a field-shaped trigger. The + is at bottom right on a phone and in the bar on a wide screen.
+**Phone and desktop.** On a phone Search is a magnifier; on wide screens it is a field-shaped trigger in the bar. The + is at bottom right on a phone and in the bar on a wide screen.
 
 **Keyboard and assistive technology.** Heading buttons expose expanded state. Mark labels include “working”, “unread” and “waiting, goes on by itself”.
 
 ## Edge cases
 
-An entire project can consist of folded sections. A project filter goes away if the available choices shrink below two. Pinned can contain work that needs the owner, so the bar count need not equal the Needs you section count. Later shows a due label rather than the usual mark.
+An entire project can consist of folded sections. A project filter goes away if the available choices shrink below two. Pinned can contain work that needs the owner, which the count beside Needs you leaves out. Later shows a due label rather than the usual mark.
 
 ## Open questions and verification
 
