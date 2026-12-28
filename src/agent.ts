@@ -59,6 +59,7 @@ import {
   approvalExtension,
   approvalPrompts,
   resultTask,
+  approvalReceipts,
   digest,
   refusal,
   UNANSWERED,
@@ -121,7 +122,7 @@ import { projectText, repoRefusal } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
-import { callText, Watchdog } from "./watchdog";
+import { callText, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
@@ -217,7 +218,7 @@ import type {
   RunFailure,
 } from "./protocol";
 import { lastSaid } from "./last-said";
-import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-view";
+import { TimelineFeed, toTimelineEntries, toTimelineEntry, toTimelinePage } from "./timeline-view";
 import type {
   LiveTool,
   TimelineEntry,
@@ -519,6 +520,7 @@ export class Agent extends DurableObject<Env> {
   #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
+  readonly #approvalReceipts: ReturnType<typeof approvalReceipts>;
   readonly #judging = new Judging();
   /** Google's Antigravity CLI on this agent's machine, for as long as it is the agent's model. */
   readonly #antigravity: BridgeMachine;
@@ -532,7 +534,6 @@ export class Agent extends DurableObject<Env> {
   readonly #afterFailedRun = new AfterFailedRun();
   #networkChange = Promise.resolve();
   #settlingInput = Promise.resolve();
-  #aborting = Promise.resolve();
   #voiceMode: { language?: string; until: number } | undefined;
   #isAskingAgain = false;
 
@@ -546,6 +547,7 @@ export class Agent extends DurableObject<Env> {
     if (container === undefined) {
       throw new Error("Agent Durable Object requires a bound container");
     }
+    this.#approvalReceipts = approvalReceipts(ctx.storage.kv);
     this.#retries = new ModelRetries(ctx.storage.kv);
     this.sandboxRest = new SandboxRest(
       async () => {
@@ -801,6 +803,7 @@ export class Agent extends DurableObject<Env> {
                 draft === undefined ? ask : { ...ask, draftJson: JSON.stringify(draft) },
               );
             },
+            this.#approvalReceipts.remember,
           ),
         );
         this.registry.install(
@@ -978,7 +981,10 @@ export class Agent extends DurableObject<Env> {
         entriesFrom: (min) => this.#entriesFrom(min),
         entriesBack: () => this.#entriesBack(),
         ask: (context, signal) => this.#askObserver(context, signal),
-        note: (text) => this.#noteFromWatchdog(text),
+        note: async (text, first) => {
+          const root = await (await this.harness.pi()).root(BACKGROUND_CONTEXT);
+          return noteFromWatchdog(root, first, await this.#owner(), text);
+        },
         stop: async (calls) => {
           const pi = await this.harness.pi();
           await Promise.all(calls.map((id) => pi.abortTask(id, BACKGROUND_CONTEXT)));
@@ -3224,13 +3230,14 @@ export class Agent extends DurableObject<Env> {
       },
     });
     const envelope: MessageEnvelope = {
-      id: first.messageId ?? taskMessageId(record.id),
+      id: taskMessageId(record.id),
       owner: record.owner,
       requester: record.requester,
       author: record.parentId !== undefined ? record.requester : record.owner,
       source: record.parentId !== undefined ? "agent" : "user",
       text: record.task,
       keepOnAbort: record.parentId !== undefined,
+      ...first.message,
     };
     if (replyTo !== undefined) {
       envelope.replyTo = replyTo;
@@ -3374,6 +3381,7 @@ export class Agent extends DurableObject<Env> {
     return spawnInputOf(record);
   }
 
+  // Pi queues inputs admitted while it aborts a run, but starts no run for them until the next input.
   async #settleInOrder<T>(work: () => Promise<T>): Promise<T> {
     const before = this.#settlingInput;
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -3394,8 +3402,6 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #submit(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
-    // Pi queues an input that arrives while it aborts a run, and starts no run with it before the next input.
-    await this.#aborting;
     const { kv } = this.ctx.storage;
     const byOwner = sent.source === "user" && sent.requester === sent.owner;
     const open = byOwner ? (kv.get<Array<Ask>>("asks") ?? []) : [];
@@ -3416,7 +3422,6 @@ export class Agent extends DurableObject<Env> {
     const skipped = byOwner ? kv.get<string>("skipped") : undefined;
     const text = [settled?.text ?? sent.text, skipped].filter(Boolean).join("\n\n");
     const envelope = { ...sent, text };
-    await this.ctx.storage.delete("stopped");
     const entryData: JsonObject = {
       owner: envelope.owner,
       requester: envelope.requester,
@@ -3447,6 +3452,7 @@ export class Agent extends DurableObject<Env> {
       operationId,
     });
     if (receipt.accepted) {
+      kv.delete("stopped");
       const isUser = envelope.source === "user";
       const record = await this.ctx.storage.get<AgentRecord>("record");
       this.#runAsked(
@@ -3707,11 +3713,19 @@ export class Agent extends DurableObject<Env> {
       const result = await this.harness.signal(Number(taskId) as TaskId, Approval, key, payload);
       this.sync.trigger();
       if (result === "delivered" || result === "duplicate") {
-        const control = await this.#control();
-        await control.markApprovalDelivered(this.#selfId(), taskId, key);
+        this.#approvalReceipts.remember(taskId, key);
+      } else if (!this.#approvalReceipts.has(taskId, key)) {
+        return result;
       }
-      return result;
+      await this.#confirmApproval(taskId, key);
+      return result === "delivered" ? result : "duplicate";
     });
+  }
+
+  async #confirmApproval(taskId: string, key: string) {
+    const control = await this.#control();
+    await control.markApprovalDelivered(this.#selfId(), taskId, key);
+    this.#approvalReceipts.forget(taskId, key);
   }
 
   async signalChildResult(taskId: string, key: string, payload: ChildResultPayload) {
@@ -3756,25 +3770,18 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #abortRun(by: string, onlyPending?: ReadonlyArray<string>): Promise<void> {
-    const aborting = this.#aborting.then(async () => {
-      if (
-        onlyPending !== undefined &&
-        !(await this.harness.pending()).some(({ operationId }) => onlyPending.includes(operationId))
-      ) {
-        return;
-      }
-      const { pi, live } = await this.#live();
-      await this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined, by));
-    });
-    this.#aborting = aborting.then(
-      () => {},
-      () => {},
-    );
-    await aborting;
+    if (
+      onlyPending !== undefined &&
+      !(await this.harness.pending()).some(({ operationId }) => onlyPending.includes(operationId))
+    ) {
+      return;
+    }
+    const { pi, live } = await this.#live();
+    await this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined, by));
   }
 
   async abort(person: string, onlyPending?: ReadonlyArray<string>): Promise<void> {
-    await this.#abortRun(person, onlyPending);
+    await this.#settleInOrder(() => this.#abortRun(person, onlyPending));
     this.sync.trigger();
     const record = this.ctx.storage.kv.get<AgentRecord>("record");
     if (record !== undefined) {
@@ -3786,13 +3793,8 @@ export class Agent extends DurableObject<Env> {
    * Asks the model again at once: after a run that failed, or instead of waiting for the next try. False when there is
    * nothing to try again.
    */
-  async retry(): Promise<boolean> {
-    const asking = this.#aborting.then(() => this.#askAgain());
-    this.#aborting = asking.then(
-      () => {},
-      () => {},
-    );
-    return asking;
+  retry(): Promise<boolean> {
+    return this.#settleInOrder(() => this.#askAgain());
   }
 
   async #askAgain(): Promise<boolean> {
@@ -3877,13 +3879,16 @@ export class Agent extends DurableObject<Env> {
   }
 
   async stop(by: string): Promise<string | undefined> {
-    await this.ctx.storage.put("stopped", true);
-    await this.#abortRun(by);
-    await this.#runnerTarget?.stop();
-    await this.schedules.remove();
-    await this.portals.close();
-    const warning = await this.sandbox.stop();
-    await this.#controlFor(await this.#owner()).unwatch(this.#selfId());
+    const warning = await this.#settleInOrder(async () => {
+      this.ctx.storage.kv.put("stopped", true);
+      await this.#abortRun(by);
+      await this.#runnerTarget?.stop();
+      await this.schedules.remove();
+      await this.portals.close();
+      const stopped = await this.sandbox.stop();
+      await this.#controlFor(await this.#owner()).unwatch(this.#selfId());
+      return stopped;
+    });
     await this.#reconcile();
     return warning;
   }
@@ -4435,14 +4440,7 @@ export class Agent extends DurableObject<Env> {
       { maxEntryId: through as EntryId },
       TIMELINE_PAGE + 1,
     );
-    const page: TimelinePage = {
-      entries: toTimelineEntries(items.slice(0, TIMELINE_PAGE).reverse()),
-    };
-    const next = items[TIMELINE_PAGE];
-    if (next !== undefined) {
-      page.earlier = Number(next.id);
-    }
-    return page;
+    return toTimelinePage(items, TIMELINE_PAGE);
   }
 
   /** The durable task whose settled result the reader opened. */
@@ -4647,6 +4645,9 @@ export class Agent extends DurableObject<Env> {
     if (state?.kind === "expired") {
       return notRun(UNANSWERED);
     }
+    if (state !== undefined) {
+      this.#approvalReceipts.remember(String(api.taskId), key);
+    }
     let decision: { allow: boolean; reason?: string | undefined } | undefined = state?.value;
     if (decision === undefined && (await this.#isApproved(tool, args, question, api.taskId))) {
       decision = { allow: true };
@@ -4795,28 +4796,6 @@ export class Agent extends DurableObject<Env> {
       throw new Error(message.errorMessage ?? message.stopReason);
     }
     return answerText(message);
-  }
-
-  async #noteFromWatchdog(text: string): Promise<void> {
-    const envelope: MessageEnvelope = {
-      owner: await this.#owner(),
-      requester: "watchdog",
-      author: "Watchdog",
-      source: "watchdog",
-      text,
-    };
-    const { owner, requester, author, source } = envelope;
-    try {
-      await this.harness.submit(formatDeliveredMessage(envelope), {
-        whenBusy: "steer",
-        whenIdle: "reject",
-        entry: { kind: "cloud.message", data: { owner, requester, author, source } },
-      });
-    } catch (error) {
-      if (!isJsonObject(error) || error["name"] !== "ConversationIdle") {
-        throw error;
-      }
-    }
   }
 
   /** The model that says what `answer` came to: its maker's small one, or for the Antigravity CLI, which is no model to ask, the watchdog's. */
@@ -5254,6 +5233,11 @@ export class Agent extends DurableObject<Env> {
       },
       { has: (id) => pendingOps.has(answeredBy(id)) },
     );
+    for (const { taskId, key } of this.#approvalReceipts.pending()) {
+      await this.#confirmApproval(taskId, key).catch(() => {
+        needsRetry = true;
+      });
+    }
     if (ended && !needsRetry) {
       await this.#archiveIfAsked(record, stopped ? "aborted" : how).catch(() => {
         needsRetry = true;

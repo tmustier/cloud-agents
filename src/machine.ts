@@ -1,9 +1,9 @@
 import { formatError } from "./parse.ts";
 import { TERMINAL_CLOSED } from "./terminal.ts";
+import { closeReason } from "./websocket-close.ts";
 
 // agent-default (not a user rule): 2026-12-22 — bytes in flight before the daemon has to wait for its client.
 const WINDOW_BYTES = 4 * 1024 * 1024;
-const CLOSE_REASON_BYTES = 123;
 
 export type DaemonProcess = Pick<ExecProcess, "kill"> & {
   readonly stdin: WritableStream<Uint8Array> | null;
@@ -93,11 +93,6 @@ export function relayDaemon(socket: ClientSocket, open: () => Promise<DaemonProc
     },
     leave,
   };
-}
-
-function closeReason(text: string): string {
-  const bytes = new TextEncoder().encode(text).subarray(0, CLOSE_REASON_BYTES);
-  return new TextDecoder().decode(bytes, { stream: true });
 }
 
 export function isDaemonToken(token: string): boolean {

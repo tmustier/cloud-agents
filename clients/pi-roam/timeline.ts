@@ -142,22 +142,34 @@ export const IDLE: TimelineLive = {
   compacting: false,
 };
 
+export type Known = {
+  readonly entries: ReadonlyArray<TimelineEntry>;
+  readonly earlier?: number | undefined;
+};
+
+/** Keeps connected history even when the snapshot's cursor points at an omitted bookkeeping entry. */
+export function joinKnown(known: Known | undefined, feed: Known): Known {
+  const through = feed.earlier;
+  if (
+    known === undefined ||
+    through === undefined ||
+    (known.earlier !== undefined && known.earlier >= through) ||
+    (known.entries.at(-1)?.id ?? -1) < through
+  ) {
+    return feed;
+  }
+  const older = known.entries.filter((entry) => entry.id <= through);
+  return { entries: [...older, ...feed.entries], earlier: known.earlier };
+}
+
 /** Applies one event. A snapshot after a reconnect keeps older entries it connects to. */
 export function applyTimelineEvent(
   current: Timeline | undefined,
   event: TimelineEvent,
 ): Timeline | undefined {
   if (event.type === "snapshot") {
-    const first = event.earlier;
-    const connects =
-      current !== undefined &&
-      first !== undefined &&
-      current.entries.some((entry) => entry.id === first);
-    if (connects) {
-      const older = current.entries.filter((entry) => entry.id <= first);
-      return withEarlier([...older, ...event.entries], current.earlier, event.live);
-    }
-    return withEarlier(event.entries, event.earlier, event.live);
+    const { entries, earlier } = joinKnown(current, event);
+    return withEarlier(entries, earlier, event.live);
   }
   if (current === undefined) {
     return undefined;

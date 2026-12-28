@@ -803,6 +803,8 @@ export class Sandbox {
     await this.#enter("script");
     this.#untouched = undefined;
     const folder = scriptFolder(id);
+    const schedule = scriptFolder(id.split(".", 1)[0] ?? id);
+    const prune = `for old in ${schedule} ${schedule}.*; do if [ -e "$old/exit" ]; then rm -rf "$old"; fi; done`;
     const run = [
       `echo $$ > ${folder}/pid`,
       AWAIT_READY,
@@ -816,7 +818,7 @@ export class Sandbox {
       [
         "sh",
         "-c",
-        `rm -rf ${folder} && mkdir -p ${folder} && { setsid sh -c '${run}' < /dev/null > /dev/null 2>&1 & }`,
+        `${prune}; mkdir -p ${folder} && { setsid sh -c '${run}' < /dev/null > /dev/null 2>&1 & }`,
       ],
       { cwd: this.#folder(), env: { ...SHELL_ENV, SCHEDULED_SCRIPT: script } },
     );
@@ -1270,19 +1272,20 @@ export class Sandbox {
 
   async #start(epoch: number, reason: WakeReason): Promise<void> {
     const isForScript = reason === "script";
-    if (!isForScript) {
-      this.#lastScript = undefined;
-    } else if (
-      this.#lastScript !== undefined ||
-      (!this.#container.running && this.#transition === undefined)
-    ) {
-      this.#lastScript = Symbol("script");
-    }
     while (this.#transition !== undefined) {
       await this.#transition;
     }
     if (epoch !== this.#epoch) {
       throw new Error("Sandbox was stopped while starting");
+    }
+    if (!isForScript) {
+      this.#lastScript = undefined;
+    } else if (
+      this.#lastScript !== undefined ||
+      !this.#container.running ||
+      this.#restoring.get()
+    ) {
+      this.#lastScript = Symbol("script");
     }
     // A container still marked as being restored was cut off at it, for example by a deploy.
     if (!this.#container.running || this.#restoring.get()) {

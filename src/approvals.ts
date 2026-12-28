@@ -87,6 +87,22 @@ export type ApprovalAsk = {
   until: number;
 };
 
+/** Signals Pi accepted but Control may not yet know about. Pi drops its signal memos on task completion. */
+export function approvalReceipts(kv: SyncKvStorage) {
+  const prefix = "approvalReceipt:";
+  const name = (taskId: string, key: string) => `${prefix}${taskId}:${key}`;
+  return {
+    remember: (taskId: string, key: string) => kv.put(name(taskId, key), { taskId, key }),
+    has: (taskId: string, key: string) => kv.get(name(taskId, key)) !== undefined,
+    forget: (taskId: string, key: string) => kv.delete(name(taskId, key)),
+    pending: () =>
+      Array.from(
+        kv.list<Pick<ApprovalAsk, "taskId" | "key">>({ prefix }),
+        ([, receipt]) => receipt,
+      ),
+  };
+}
+
 /** What an approval shows of the call that waits for it. */
 export const viewOf = ({
   tool,
@@ -116,6 +132,7 @@ export function approvalExtension(
     task: TaskId,
   ) => Promise<Pick<ApprovalAsk, "owner" | "requester" | "prompts" | "resultTaskId">>,
   ask: (request: ApprovalAsk, args: JsonObject) => Promise<ApprovalDecision | undefined>,
+  received: (taskId: string, key: string) => void,
 ) {
   return defineExtension({
     name: "approvals",
@@ -146,6 +163,7 @@ export function approvalExtension(
           if (state.kind === "expired") {
             return { block: UNANSWERED };
           }
+          received(String(api.taskId), key);
           return state.value.allow ? undefined : { block: refusal(state.value.reason) };
         },
       }),

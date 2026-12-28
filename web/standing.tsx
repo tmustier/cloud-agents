@@ -165,13 +165,15 @@ export function JobDetails({
         <Button hierarchy="secondary" disabled={pending || isRunning} onClick={() => act("run")}>
           {isRunning ? "Running…" : "Run now"}
         </Button>
-        <Button
-          hierarchy="secondary"
-          disabled={pending}
-          onClick={() => act(isPaused ? "resume" : "pause")}
-        >
-          {isPaused ? "Resume" : "Pause"}
-        </Button>
+        {!("once" in row.time) && (
+          <Button
+            hierarchy="secondary"
+            disabled={pending}
+            onClick={() => act(isPaused ? "resume" : "pause")}
+          >
+            {isPaused ? "Resume" : "Pause"}
+          </Button>
+        )}
         <Button hierarchy="tertiary" disabled={pending} onClick={() => endSchedule(id)}>
           End
         </Button>

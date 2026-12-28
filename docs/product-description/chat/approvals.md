@@ -54,9 +54,9 @@ Reading the card, following its agent link or closing a draft window changes not
 
 ### Becoming a run
 
-The run is already there. When the held press leaves this device, the Worker checks the owner, agent, tool task and key. A second call with identical arguments has a different task or agent. The first recorded decision wins. A repeat can finish delivering that same decision; it cannot reverse it. A press on an old card is rejected, even if the same email is waiting again. If the task ended before taking the signal, this is not reported as a successful delivery.
+The run is already there. When the held press leaves this device, the Worker checks the owner, agent, tool task and key. A second call with identical arguments has a different task or agent. The first recorded decision wins. A repeat can finish delivering that same decision; it cannot reverse it. If Pi took the decision but Control missed the acknowledgement, the agent keeps a receipt until Control confirms it. A press on an old card is rejected, even if the same email is waiting again. If the task ended before taking the signal, this is not reported as a successful delivery.
 
-Source: `src/index.ts` (`deliverDecision`, approvals route, Slack interaction), `src/control.ts` (`decide`, `requestApproval`, `closeUndelivered`), `src/approvals.ts` (`approvalToDecide`, `onlyCall`), `specs/ApprovalDelivery.tla`.
+Source: `src/index.ts` (`deliverDecision`, approvals route, Slack interaction), `src/control.ts` (`decide`, `requestApproval`, `closeUndelivered`), `src/approvals.ts` (`approvalToDecide`, `onlyCall`), `test/approval-delivery.test.ts`.
 
 ### While the agent works
 
@@ -134,4 +134,4 @@ Source: `src/owner-message.ts`, `src/control.ts`, `src/approvals.ts`, `web/appro
 
 ## Open questions and verification
 
-Exercised the phone layout with the offline Worker and a stand-in mail service: message behind an approval, Stop, card gone. Unconsumed messages now stay in the conversation as withdrawals, not in the composer. The earlier pictures show the lifetime of the card; they predate the change field. The integrated regressions also exercise Gmail’s matching and differing requests, the correction reason and simultaneous presses. The offline regression also stops, repeats identical arguments, tries the old card, stops the family member and archives it. `test/approvals.test.ts` checks old keys and delivery retries. `specs/ApprovalDelivery.tla` covers stop before, during and after the decision, not external delivery. Real mail, notification services and a 24-hour expiry were not exercised here. See [verdicts](../verdicts/approvals.md).
+Exercised the phone layout with the offline Worker and a stand-in mail service: message behind an approval, Stop, card gone. Unconsumed messages now stay in the conversation as withdrawals, not in the composer. The earlier pictures show the lifetime of the card; they predate the change field. The integrated regressions also exercise Gmail’s matching and differing requests, the correction reason and simultaneous presses. The offline regression also stops, repeats identical arguments, tries the old card, stops the family member and archives it. `test/approvals.test.ts` checks old keys and delivery retries. `test/approval-delivery.test.ts` checks cancellation and a lost acknowledgement, not delivery by the outside service. Real mail, notification services and a 24-hour expiry were not exercised here. See [verdicts](../verdicts/approvals.md).

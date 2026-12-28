@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { jobsOf, jobsSummary, lastWords, nextWords, oftenWords } from "../web/scheduled.ts";
@@ -63,6 +63,8 @@ describe("what runs by itself", () => {
     );
     expect(oftenWords(row("a", { time: { everyMinutes: 30 } }))).toBe("Every 30 min");
     expect(oftenWords(row("a", { time: { everyMinutes: 120 } }))).toBe("Every 2 hours");
+    expect(nextWords(row("a", { nextAt: NOW }), NOW)).toBe("Due");
+    expect(nextWords(row("a", { nextAt: NOW - HOUR }), NOW)).toBe("Missed");
     expect(nextWords(row("a", { nextAt: NOW + 120_000 }), NOW)).toBe("in 2 min");
     expect(nextWords(row("a", { nextAt: NOW + 2 * HOUR }), NOW)).toBe("14:00");
     expect(nextWords(row("a", { isPaused: true }), NOW)).toBe("Paused");
@@ -76,5 +78,16 @@ describe("what runs by itself", () => {
       text: "did not run yesterday",
       isAmiss: true,
     });
+  });
+
+  it("calls the previous local day yesterday across a 25-hour Sunday", () => {
+    vi.stubEnv("TZ", "Europe/London");
+    try {
+      const now = Date.parse("2027-10-31T23:30:00Z");
+      const last = { at: Date.parse("2027-10-30T11:00:00Z"), result: "woke" };
+      expect(lastWords(row("a", { nextAt: now + HOUR, last }), now)?.text).toBe("ran yesterday");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

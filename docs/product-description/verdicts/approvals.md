@@ -3,7 +3,7 @@
 | ID | Verdict | Reason and evidence |
 | --- | --- | --- |
 | AP-1 | fixed | The Worker withdraws pending calls as soon as their Pi tool task closes. Offline: abort a parked tool, then stop a second one; neither leaves a card or a count. See `Agent.#report`, `Control.withdrawApprovals`. |
-| AP-2 | fixed | A decision on a withdrawn call gets 409; a signal that missed its task cannot claim delivery. `test/approvals.test.ts`, `test/offline.e2e.test.ts`, `specs/ApprovalDelivery.tla`. |
+| AP-2 | fixed | A decision on a withdrawn call gets 409; a signal that missed its task cannot claim delivery. `test/approvals.test.ts`, `test/offline.e2e.test.ts`, `test/approval-delivery.test.ts`. |
 | AP-3 | fixed | The page, Control and the harness use agent, task and argument key. The regression stops an email, starts the same one again and presses the first button; only the second remains live. |
 | AP-4 | duplicate | AP-1. The stopped task no longer has a card. Archive after stopping it succeeds in the offline regression. |
 | AP-5 | fixed | A message behind an approval says “Queued until you approve or decline”. To actually change the call use the card’s “Or say what to change” field, not the composer (`web/chat.tsx`, `web/approvals.tsx`). |

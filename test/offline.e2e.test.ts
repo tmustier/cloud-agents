@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import type { Observation } from "everystate";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { buildOffline } from "../offline/built.ts";
 import { startOffline } from "../offline/start.ts";
@@ -21,6 +22,8 @@ import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { wav } from "../web/record.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 import { closeChrome, openInChrome } from "./chrome.ts";
+import { SLACK_SECRET, slackMention } from "./slack-event.ts";
+import { assertConforms } from "./conform.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 /** Where test runs side by side leave a folder for each test they take: scripts/test-offline.mjs names one for all. */
@@ -293,6 +296,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
   });
 
+  it("keeps a stop and archive through replays of the start and a withdrawn send", async () => {
+    const task = mail("replay@example.com");
+    const requestId = randomUUID();
+    const startOnce = () => start(task, { requestId });
+    const id = await startOnce();
+    await approval(id);
+    const queued = { id: randomUUID(), text: "Check this too", steer: true };
+    const sendOnce = async () => (await worker.api("POST", `/agents/${id}/messages`, queued)).json;
+    expect(await sendOnce()).toMatchObject({ accepted: true });
+    await worker.api("POST", `/agents/${id}/archive`, { stops: true, ends: [] });
+    expect((await worker.api("GET", `/agents/${id}/wait/${queued.id}`)).json).toMatchObject({
+      status: "unanswered",
+      reason: "aborted",
+    });
+    expect(await startOnce()).toBe(id);
+    expect(await sendOnce()).toMatchObject({ accepted: false });
+    await worker.api("POST", `/agents/${id}/abort`, { onlyPending: [queued.id] });
+    expect((await worker.api("GET", `/agents/${id}`)).json).toMatchObject({
+      status: "stopped",
+      archivedAt: expect.any(Number),
+      pending: [],
+      busy: false,
+    });
+    await worker.api("POST", `/agents/${id}/messages`, { text: "New request" });
+    await says(id, "assistant", "You said: New request");
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+  });
+
   it("keeps an idle agent’s question and line through a family stop", async () => {
     const id = await start(ask({ question: "Which day?" }));
     await vi.waitFor(
@@ -491,7 +522,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   async function slackButtons() {
-    const secret = "offline-slack";
+    const secret = SLACK_SECRET;
     await worker.api("PUT", "/credentials/slack-signing-secret", { type: "api_key", key: secret });
     const { json: me } = await worker.api("GET", "/whoami");
     const owner = isJsonObject(me) ? String(me["owner"]) : "";
@@ -520,6 +551,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
   const slackBot = (key: string) =>
     worker.api("PUT", "/credentials/slack-bot", { type: "api_key", key });
   const slackCalls = () => rows("/offline/slack");
+
+  it("runs and answers a Slack post once even when Slack retries after the answer", async () => {
+    await slackButtons();
+    await slackBot("offline-bot");
+    const root = "177.0001";
+    const post = async (ts: string, text: string) => {
+      const request = await slackMention(worker.url, {
+        user: "U0FFL1NE",
+        ts,
+        text,
+        thread_ts: ts === root ? undefined : root,
+      });
+      expect((await fetch(request)).status).toBe(200);
+    };
+    const replies = async () =>
+      (await slackCalls())
+        .filter(({ channel, thread_ts }) => channel === "C1" && thread_ts === root)
+        .map(({ text }) => String(text));
+    try {
+      await post(root, "First");
+      await vi.waitFor(async () => expect(await replies()).toContain("You said: First"), WAIT);
+      await post(root, "First");
+      await post("177.0002", "!queue Next");
+      await vi.waitFor(async () => expect(await replies()).toContain("You said: Next"), WAIT);
+      expect((await replies()).toSorted()).toEqual([
+        expect.stringContaining("Started agent"),
+        "You said: First",
+        "You said: Next",
+      ]);
+      const thread = (await rows("/agents")).filter(
+        ({ requestId }) => requestId === `slack:C1:${root}`,
+      );
+      expect(thread).toHaveLength(1);
+      const transcript = await rows(`/agents/${String(thread[0]?.["id"])}/transcript`);
+      expect(transcript.filter(({ role }) => role === "user").map(({ text }) => text)).toEqual([
+        "First",
+        "Next",
+      ]);
+    } finally {
+      await worker.api("DELETE", "/credentials/slack-bot");
+    }
+  });
 
   async function requestCards() {
     const body = JSON.stringify({
@@ -839,32 +912,118 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(after?.["needsYou"]).toBeUndefined();
   });
 
-  it("returns one answer for a task and a steer admitted while a tool waits", async () => {
-    const parent = await start(`/agent_start {"task":${JSON.stringify(mail("join@example.com"))}}`);
-    await says(parent, "tool result", "Started child agent");
-    const child = (await rows("/agents")).find((row) => row["parentId"] === parent)?.["id"];
-    if (typeof child !== "string") {
-      throw new Error("Child not started");
-    }
-    const key = await approval(child);
-    await worker.api("POST", `/agents/${parent}/messages`, {
-      text: `/agent_send {"id":"${child}","text":"Include a summary","steer":true}`,
-    });
-    await says(parent, "tool result", "Delivered message");
-    const chat = await openPage(`/a/${child}`, { width: 390, height: 844 });
-    await chat.during(async () => {
-      await chat.until('document.querySelectorAll(".said[data-agents] .agent-link").length === 2');
-      await chat.until(
-        `/ · Queued until you approve or decline\\s+Include a summary/.test([...document.querySelectorAll(".said[data-agents]")].at(-1).innerText)`,
+  it.each([
+    { wait: true, result: "done" },
+    { wait: true, result: "aborted" },
+    { wait: true, result: "model_error" },
+    { wait: false, result: "done" },
+    { wait: false, result: "aborted" },
+    { wait: false, result: "model_error" },
+  ])(
+    "delivers a $result child once through start replays (wait: $wait)",
+    async ({ wait, result }) => {
+      const task = mail(`child-${wait}-${result}@example.com`);
+      const parent = await start(
+        `/agent_start ${JSON.stringify({ task, name: "Reporter", wait })}`,
       );
-    });
-    await worker.api("POST", `/approvals/${String(key)}`, { allow: false, reason: "not today" });
-    await says(parent, "assistant", `finished operations task:${child}, msg:${parent}:`);
-    const messages = (await rows(`/agents/${parent}/transcript`)).filter((line) =>
-      String(line["role"]).startsWith("message (child_result"),
-    );
-    expect(messages).toHaveLength(1);
-  });
+      const children = async () =>
+        (await rows("/agents")).filter((row) => row["parentId"] === parent);
+      const child = await vi.waitUntil(async () => (await children())[0], WAIT);
+      const id = child["id"];
+      const requestId = child["requestId"];
+      if (typeof id !== "string" || typeof requestId !== "string") {
+        throw new Error(`Missing child registration: ${JSON.stringify(child)}`);
+      }
+      const key = await approval(id);
+      const replay = async () =>
+        expect(await start(task, { requestId, parentId: parent })).toBe(id);
+      const trace: Array<Observation> = [];
+      const pending = async () => {
+        const { json } = await worker.api("GET", `/agents/${id}`);
+        if (!isJsonObject(json) || !Array.isArray(json["pending"])) {
+          throw new Error(`Missing submissions: ${JSON.stringify(json)}`);
+        }
+        return json["pending"].filter(isJsonObject).map((row) => String(row["operationId"]));
+      };
+      const observe = async (operations: Array<string>) => {
+        const lines = await rows(`/agents/${parent}/transcript`);
+        const messages = lines.filter((line) =>
+          String(line["role"]).startsWith("message (child_result"),
+        );
+        const signals = lines.filter(
+          (line) =>
+            (line["role"] === "tool result" || line["role"] === "tool error") &&
+            String(line["text"]).startsWith("Child agent "),
+        );
+        const replies = [...signals, ...messages].map((line) => String(line["text"]));
+        return {
+          children: (await children()).length,
+          signals: signals.length,
+          messages: messages.length,
+          covered: operations.filter((op) => replies.some((reply) => reply.includes(op))).length,
+        };
+      };
+      const active = async () => {
+        const operations = await pending();
+        return { inputs: operations.length, ...(await observe(operations)) };
+      };
+      trace.push({ action: "Start", params: [wait], state: await active() });
+      await replay();
+      trace.push({ action: "Replay", state: await active() });
+      if (!wait && result === "done") {
+        await worker.api("POST", `/agents/${parent}/messages`, {
+          text: `/agent_send {"id":"${id}","text":"Include a summary","steer":true}`,
+        });
+        await says(parent, "tool result", "Delivered message");
+        trace.push({ action: "Steer", state: await active() });
+        const chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
+        await chat.during(async () => {
+          await chat.until(
+            'document.querySelectorAll(".said[data-agents] .agent-link").length === 2',
+          );
+          await chat.until(
+            `/ · Queued until you approve or decline\\s+Include a summary/.test([...document.querySelectorAll(".said[data-agents]")].at(-1).innerText)`,
+          );
+        });
+      }
+      assertConforms("AgentOrchestration", trace);
+      const operations = await pending();
+      if (result === "model_error") {
+        await worker.api("POST", `/agents/${id}/messages`, {
+          text: `Refuse ${id}\n/refuse {"times":1,"status":400}`,
+          steer: true,
+        });
+      }
+      if (result === "aborted") {
+        await worker.api("POST", `/agents/${id}/stop`);
+      } else {
+        await worker.api("POST", `/approvals/${String(key)}`, {
+          allow: false,
+          reason: "not today",
+        });
+      }
+      const { json } = await worker.api("GET", `/agents/${id}/wait/task:${id}`);
+      const outcome = isJsonObject(json) ? (json["reason"] ?? json["status"] ?? null) : null;
+      trace.push({ action: "Settle", params: [result], state: { outcome } });
+      await says(parent, "assistant", `Child agent "Reporter" (${id})`);
+      if (result === "done" && !wait) {
+        await says(parent, "assistant", `finished operations task:${id}, msg:${parent}:`);
+      } else if (result !== "done") {
+        await says(parent, "assistant", `ended unanswered (${result})`);
+      }
+      trace.push({ action: "Deliver", state: await observe(operations) });
+      await replay();
+      const inputs = (await rows(`/agents/${id}/transcript`)).filter((line) =>
+        String(line["role"]).startsWith("message (agent:"),
+      );
+      trace.push({
+        action: "Replay",
+        state: { inputs: inputs.length, ...(await observe(operations)) },
+      });
+      assertConforms("AgentOrchestration", trace);
+      expect(await pending()).toEqual([]);
+    },
+  );
 
   it("starts an agent and waits for its answer, and archives both", async () => {
     const id = await start('/agent_start {"task":"Say cheese","wait":true}');
@@ -1484,13 +1643,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
         cwd,
       });
       await vi.waitUntil(() => existsSync(join(cwd, "begun.txt")), WAIT);
+      const queued = { id: randomUUID(), text: "Withdraw this" };
+      await worker.api("POST", `/agents/${id}/messages`, queued);
       runner.kill("SIGSTOP");
-      const stopped = worker.api("POST", `/agents/${id}/abort`);
-      await setTimeout(500);
-      const sent = worker.api("POST", `/agents/${id}/messages`, { text: "Still there?" });
-      await setTimeout(500);
-      runner.kill("SIGCONT");
-      await Promise.all([stopped, sent]);
+      try {
+        const stopped = worker.api("POST", `/agents/${id}/abort`);
+        expect((await worker.api("GET", `/agents/${id}/wait/${queued.id}`)).json).toMatchObject({
+          status: "unanswered",
+          reason: "aborted",
+        });
+        const sent = worker.api("POST", `/agents/${id}/messages`, { text: "Still there?" });
+        await Promise.all([stopped, sent]);
+      } finally {
+        runner.kill("SIGCONT");
+      }
       await says(id, "assistant", "You said: Still there?");
     });
   });

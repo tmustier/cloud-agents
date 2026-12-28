@@ -1,6 +1,7 @@
 import { reactionOf } from "./reaction.ts";
 import {
 	IDLE,
+	type Known,
 	type LiveTool,
 	type QueuedMessage,
 	type Timeline,
@@ -142,15 +143,7 @@ export type Turn = {
 	readonly rows: readonly Shown[];
 };
 
-export type Known = { readonly entries: readonly TimelineEntry[]; readonly earlier?: number | undefined };
-
-export function joinKnown(known: Known | undefined, feed: Known): Known {
-	const newest = known?.entries.at(-1)?.id;
-	if (known === undefined || newest === undefined || feed.earlier === undefined || newest < feed.earlier) return feed;
-	const from = feed.earlier;
-	const older = known.entries.filter((entry) => entry.id <= from);
-	return older.length === 0 ? feed : { entries: [...older, ...feed.entries], earlier: known.earlier };
-}
+export { joinKnown, type Known } from "./timeline.ts";
 
 export function withPage(known: Known, page: TimelinePage): Known {
 	const first = known.entries[0]?.id ?? Number.POSITIVE_INFINITY;
