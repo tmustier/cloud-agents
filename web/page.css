@@ -5559,7 +5559,7 @@ button.number {
   background: linear-gradient(var(--fill), var(--fill)), var(--semantic-color-background-canvas);
   box-shadow: var(--semantic-shadow-popup);
   color: var(--semantic-color-text-primary);
-  font-size: 15px;
+  font-size: var(--text-dense);
   font-weight: 500;
   pointer-events: auto;
   text-overflow: ellipsis;

@@ -26,7 +26,7 @@ Swipe right from the chat, even the edge, an unfocused message box or a wide cod
 
 ### Becoming a run
 
-A short, fast flick can go back; moving the finger back towards the starting point can cancel a long one. The page adds 200 ms of the release velocity to the drag and compares that distance to 30% of the width. The list can take a press at release, before the departing chat finishes sliding away. The + stays under the chat. History may lead to an earlier page, with the list or the current agent as fallback. A wide list click from chat normally replaces the current chat entry; Search links normally add one.
+A short, fast flick can go back; moving the finger back towards the starting point can cancel a long one. The page adds 200 ms of the release velocity to the drag and compares that distance to 30% of the width. A supporting phone can tick when the drag passes the threshold in either direction or when a flick commits. Android can vibrate across the chat. On iOS this uses a narrow strip at the left edge and a quick flick may be silent. The feel on a physical phone was not verified. The list can take a press at release, before the departing chat finishes sliding away. The + stays under the chat. History may lead to an earlier page, with the list or the current agent as fallback. A wide list click from chat normally replaces the current chat entry; Search links normally add one.
 
 With a fine pointer Enter sends and Shift+Enter writes another line. With a coarse primary pointer plain Enter writes a line and the modified submit shortcut or Send submits. A temporary input can focus during a touch on + so that focus passes to the real composer with the keyboard open. The page uses the visible viewport for available height.
 
