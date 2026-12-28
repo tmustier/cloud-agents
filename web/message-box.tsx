@@ -4,10 +4,12 @@ import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { CheckCircleIcon } from "@earendil-works/elanor-icons-react/check-circle";
 import { ScheduleSendIcon } from "@earendil-works/elanor-icons-react/schedule-send";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode, RefObject } from "react";
 import {
   before,
+  copiesOf,
+  watchCopies,
   holdDraft,
   keepWhileSent,
   newerDraft,
@@ -109,6 +111,17 @@ export function MessageBox({
   const ways = useRef(new Map<string, AbortController>());
   useEffect(() => storeDraft(draft, message), [draft, message]);
   const isTouched = useRef(false);
+  const copies = useSyncExternalStore(
+    (notify) => watchCopies(draft, notify),
+    () => copiesOf(draft),
+  );
+  const switchDraft = async () => {
+    const selected = await newerDraft(draft, () => isOpen.current, true);
+    if (selected !== undefined && isOpen.current) {
+      isTouched.current = false;
+      setMessage(selected);
+    }
+  };
   const latest = useRef(received);
   useEffect(() => {
     latest.current = received;
@@ -278,6 +291,7 @@ export function MessageBox({
     const said = JSON.stringify({ text, files });
     const key = tried.current?.said === said ? tried.current.key : crypto.randomUUID();
     tried.current = undefined;
+    isTouched.current = true;
     const written = message;
     if (!sendsAtOnce) {
       const sent = await run(async () => {
@@ -381,6 +395,21 @@ export function MessageBox({
       <Composer.Panel className="box">
         <Composer.Header>
           <Notice problem={problem ?? failed} />
+          {copies > (message.length === 0 ? 0 : 1) && (
+            <div className="draft-copies quiet">
+              <span>
+                {copies} {copies === 1 ? "draft" : "drafts"} saved
+              </span>
+              <button
+                type="button"
+                className="link"
+                disabled={waiting || pending}
+                onClick={() => void run(switchDraft)}
+              >
+                {message.length === 0 ? "Open draft" : "Switch drafts"}
+              </button>
+            </div>
+          )}
           {mismatch && (
             <Notice
               problem={{

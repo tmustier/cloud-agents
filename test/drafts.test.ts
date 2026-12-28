@@ -20,15 +20,21 @@ vi.stubGlobal("sessionStorage", storageOf(kept));
 vi.stubGlobal("localStorage", storageOf(lasting));
 
 const saved: Array<{ key: string; text: string }> = [];
-const worker = { draft: { message: [] as Array<string>, at: 0 }, fails: false };
+const edits: Array<{ base: string; revision: string }> = [];
+const worker = { draft: { message: [] as Array<string>, revision: "", count: 0 }, fails: false };
 vi.mock("../web/api.ts", () => ({
   api: {
     draft: async () => worker.draft,
-    keepDraft: async (key: string, draft: { message: Array<string> }) => {
+    keepDraft: async (
+      key: string,
+      draft: { message: Array<string>; base: string; revision: string },
+    ) => {
       if (worker.fails) {
         throw new Error("offline");
       }
+      edits.push(draft);
       saved.push({ key, text: draft.message.join("") });
+      return { count: draft.message.length ? 1 : 0 };
     },
   },
 }));
@@ -43,7 +49,8 @@ beforeEach(() => {
   kept.clear();
   lasting.clear();
   saved.length = 0;
-  worker.draft = { message: [], at: 0 };
+  edits.length = 0;
+  worker.draft = { message: [], revision: "", count: 0 };
   worker.fails = false;
 });
 
@@ -124,13 +131,43 @@ describe("a draft on the page", () => {
     expect(drafts.storedDraft("a")).toEqual(["Yes"]);
   });
 
-  it("gives way to a newer one written elsewhere", async () => {
+  it("takes a remote revision only while the local copy is clean, even across skewed clocks", async () => {
     drafts.storeDraft("a", ["old"]);
-    worker.draft = { message: ["from the desk"], at: Date.now() + 1000 };
-    expect(await drafts.newerDraft("a")).toEqual(["from the desk"]);
-    expect(drafts.storedDraft("a")).toEqual(["from the desk"]);
-    worker.draft = { message: ["older"], at: 1 };
+    worker.draft = { message: ["from the desk"], revision: crypto.randomUUID(), count: 1 };
     expect(await drafts.newerDraft("a")).toBeUndefined();
+    expect(drafts.storedDraft("a")).toEqual(["old"]);
+    await vi.runAllTimersAsync();
+    vi.setSystemTime(0);
+    expect(await drafts.newerDraft("a")).toEqual(["from the desk"]);
+    worker.draft = { message: ["late read"], revision: crypto.randomUUID(), count: 1 };
+    const late = drafts.newerDraft("a");
+    drafts.storeDraft("a", ["typing meanwhile"]);
+    expect(await late).toBeUndefined();
+    expect(drafts.storedDraft("a")).toEqual(["typing meanwhile"]);
+  });
+
+  it("advances the edit base when a save finishes after more typing", async () => {
+    drafts.storeDraft("a", ["one"]);
+    drafts.saveDrafts();
+    drafts.storeDraft("a", ["two"]);
+    await vi.runAllTimersAsync();
+    expect(saved).toEqual([
+      { key: "a", text: "one" },
+      { key: "a", text: "two" },
+    ]);
+    expect(drafts.storedDraft("a")).toEqual(["two"]);
+    expect(edits[0]?.base).toBe("");
+    expect(edits[1]?.base).toBe(edits[0]?.revision);
+    expect(drafts.draftRevision("a")).toBe(edits[1]?.revision);
+  });
+
+  it("keeps typing here if switching cannot save it", async () => {
+    drafts.storeDraft("a", ["only here"]);
+    worker.fails = true;
+    await expect(drafts.newerDraft("a", () => true, true)).rejects.toThrow(
+      "Couldn’t save this draft",
+    );
+    expect(drafts.storedDraft("a")).toEqual(["only here"]);
   });
 
   it("is taken off the device where an earlier release left it", () => {

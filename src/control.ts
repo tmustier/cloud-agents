@@ -433,6 +433,9 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
 				owner TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
 				PRIMARY KEY (owner, key))`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS draft_versions (
+        owner TEXT NOT NULL, key TEXT NOT NULL, revision TEXT NOT NULL, message TEXT NOT NULL,
+        PRIMARY KEY (owner, key, revision))`);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS push_devices (
 				owner TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
 				created_at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (owner, endpoint))`);
@@ -1390,12 +1393,81 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Forgets the draft for `key`, which was sent. */
-  dropDraft(key: string): void {
+  dropDraft(key: string, revision?: string): void {
+    if (revision !== undefined) {
+      this.ctx.storage.sql.exec(
+        "DELETE FROM draft_versions WHERE owner = ? AND key = ? AND revision = ?",
+        this.#owner(),
+        key,
+        revision,
+      );
+      return;
+    }
     this.ctx.storage.sql.exec(
       "UPDATE drafts SET message = '[]', at = at + 1 WHERE owner = ? AND key = ?",
       this.#owner(),
       key,
     );
+  }
+
+  #adoptDraft(key: string) {
+    const draft = this.draft(key);
+    if (draft === undefined || draft.message === "[]") {
+      return;
+    }
+    this.ctx.storage.sql.exec(
+      "INSERT INTO draft_versions VALUES (?, ?, ?, ?)",
+      this.#owner(),
+      key,
+      crypto.randomUUID(),
+      draft.message,
+    );
+    this.dropDraft(key);
+  }
+
+  #draftCount(key: string) {
+    return this.ctx.storage.sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM draft_versions WHERE owner = ? AND key = ?",
+        this.#owner(),
+        key,
+      )
+      .one().n;
+  }
+
+  /** Prefers the revision in this editor, or cycles to the next saved copy. */
+  draftVersion(key: string, revision: string, next: boolean) {
+    this.#adoptDraft(key);
+    const row = this.ctx.storage.sql
+      .exec<{ message: string; revision: string }>(
+        `SELECT message, revision FROM draft_versions WHERE owner = ? AND key = ?
+       ORDER BY revision ${next ? ">" : ">="} ? DESC, revision LIMIT 1`,
+        this.#owner(),
+        key,
+        revision,
+      )
+      .toArray()[0];
+    return {
+      message: row?.message ?? "[]",
+      revision: row?.revision ?? "",
+      count: this.#draftCount(key),
+    };
+  }
+
+  /** Consumes only the edited revision. Two edits of the same base leave both drafts recoverable. */
+  editDraft(key: string, edit: { message: string; base: string; revision: string }) {
+    this.#adoptDraft(key);
+    if (edit.message !== "[]") {
+      this.ctx.storage.sql.exec(
+        "INSERT OR IGNORE INTO draft_versions VALUES (?, ?, ?, ?)",
+        this.#owner(),
+        key,
+        edit.revision,
+        edit.message,
+      );
+    }
+    this.dropDraft(key, edit.base);
+    return { count: this.#draftCount(key) };
   }
 
   /** The key browsers subscribe with, made the first time one asks. */

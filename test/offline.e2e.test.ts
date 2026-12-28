@@ -2261,6 +2261,78 @@ describe("the Worker and its page, without containers and with a stand-in model"
     ).toBe("no-store");
   });
 
+  it("keeps both draft revisions across stale sends, clears and retries", async () => {
+    const id = await start("Draft revisions");
+    const path = `/drafts/${id}`;
+    const read = async (revision = "") =>
+      (await worker.api("GET", `${path}?revision=${revision}`)).json;
+    const edit = async (base: string, revision: string, text: string) =>
+      (await worker.api("POST", path, { message: text ? [text] : [], base, revision })).json;
+    await worker.api("POST", path, { message: ["old page"], at: 9_999_999_999_999 });
+    const adopted = await read();
+    if (!isJsonObject(adopted) || typeof adopted["revision"] !== "string") {
+      throw new Error("No migrated draft");
+    }
+    const base = adopted["revision"];
+    expect(adopted).toMatchObject({ message: ["old page"], count: 1 });
+    const left = crypto.randomUUID();
+    const right = crypto.randomUUID();
+    await Promise.all([edit(base, left, "left"), edit(base, right, "right")]);
+    expect(await edit(base, left, "left")).toMatchObject({ count: 2 });
+    expect(await edit(base, crypto.randomUUID(), "")).toMatchObject({ count: 2 });
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: "older",
+      sendsDraft: true,
+      draftRevision: base,
+    });
+    expect(await read(left)).toMatchObject({ message: ["left"], count: 2 });
+    expect(await read(right)).toMatchObject({ message: ["right"], count: 2 });
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: "left",
+      sendsDraft: true,
+      draftRevision: left,
+    });
+    expect(await read()).toMatchObject({ message: ["right"], count: 1 });
+    expect(await edit(right, crypto.randomUUID(), "")).toMatchObject({ count: 0 });
+  });
+
+  it("switches between competing drafts on two devices with opposite clock skew", async () => {
+    const id = await start("Shared draft");
+    await worker.api("POST", `/drafts/${id}`, {
+      message: ["Plan"],
+      base: "",
+      revision: crypto.randomUUID(),
+    });
+    const phone = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await phone.during(async () => {
+      const desk = await openPage(`/a/${id}`);
+      await desk.during(async () => {
+        for (const side of [phone, desk]) {
+          await side.until(`${BOX}?.textContent === "Plan"`);
+          await side.page.run(
+            `(() => {const now=Date.now; Date.now=()=>now()+${side === phone ? -86_400_000 : 86_400_000}; ${BOX}.focus(); document.execCommand('selectAll');})()`,
+          );
+        }
+        await desk.write("From desk");
+        await desk.until(
+          `JSON.parse(sessionStorage.getItem("draft/${id}"))?.isSaved && ${BOX}.textContent === "From desk"`,
+        );
+        await phone.write("From phone");
+        await phone.shows("2 drafts saved");
+        await phone.press(".draft-copies button");
+        await phone.until(`${BOX}.textContent === "From desk"`);
+        await phone.press(".draft-copies button");
+        await phone.until(`${BOX}.textContent === "From phone"`);
+        await phone.press('button[aria-label="Send"]');
+        await phone.shows("1 draft saved");
+        await phone.until(`${BOX}.textContent === ""`);
+        await phone.press(".draft-copies button");
+        await phone.until(`${BOX}.textContent === "From desk"`);
+        await desk.until(`${BOX}.textContent === "From desk"`);
+      });
+    });
+  });
+
   it("makes a key for browsers to subscribe with, and takes no subscription from elsewhere", async () => {
     const { json } = await worker.api("GET", "/push");
     expect(json).toMatchObject({ key: expect.stringMatching(/^B[\w-]{86}$/), on: false });
@@ -2861,7 +2933,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await until(`${BOX}?.textContent === "Refused"`);
     });
-    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
+    const draft = (await worker.api("GET", "/drafts/new?revision=")).json;
+    if (isJsonObject(draft) && draft["revision"]) {
+      await worker.api("POST", "/drafts/new", {
+        message: [],
+        base: draft["revision"],
+        revision: crypto.randomUUID(),
+      });
+    }
   });
 
   it("tries again after a failure with the model picked beside it, which the next new agent starts with", async () => {
