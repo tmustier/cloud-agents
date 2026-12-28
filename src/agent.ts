@@ -230,6 +230,7 @@ import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, isOnlyPings, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox, isStillBig, sandboxInstance } from "./sandbox";
+import { SandboxRest } from "./sandbox-rest";
 import type { SandboxEvent } from "./sandbox-usage";
 import { historyText } from "./antigravity/conversation";
 import { BridgeMachine } from "./antigravity/machine";
@@ -458,35 +459,6 @@ class AgentSyncCapability extends LifecycleCapability {
   }
 }
 
-/** Stops the agent's sandbox once nobody has worked on it or used it for a while; see `Sandbox.rest`. */
-class SandboxRest extends LifecycleCapability {
-  readonly #rest: () => Promise<number | undefined>;
-  readonly #isAwake: () => boolean;
-
-  constructor(rest: () => Promise<number | undefined>, isAwake: () => boolean) {
-    super("cloud-agent-sandbox-rest");
-    this.#rest = rest;
-    this.#isAwake = isAwake;
-  }
-
-  override onStart(): void {
-    if (this.#isAwake()) {
-      this.trigger();
-    }
-  }
-
-  trigger(): void {
-    void this.lifecycleServices?.jobs
-      .push({ id: "sandbox-rest", fn: "rest", time: Date.now(), singleflight: true })
-      .catch(() => {});
-  }
-
-  async onJob(): Promise<LifecycleJobOutcome> {
-    const again = await this.#rest();
-    return again === undefined ? undefined : { rescheduleAt: again };
-  }
-}
-
 /**
  * Cloudflare ends a chain of calls between Workers and Durable Objects at 16. A run goes on after the call that started
  * it was answered, and its calls then continue the chain of whichever call reached the agent last: one from another
@@ -576,7 +548,11 @@ export class Agent extends DurableObject<Env> {
       () => this.sandbox.running,
     );
     this.sandbox = new Sandbox({
-      awake: () => this.sandboxRest.trigger(),
+      awake: () => this.sandboxRest.arm(),
+      activity: {
+        get: () => ctx.storage.kv.get("sandboxActivity"),
+        put: (activity) => ctx.storage.kv.put("sandboxActivity", activity),
+      },
       record: (event) => void this.#keepSandboxEvent(event),
       size: {
         isBig: async () => {
@@ -702,7 +678,6 @@ export class Agent extends DurableObject<Env> {
         }),
       async (connectorId) => (await this.#control()).connector(connectorId),
     );
-    void ctx.blockConcurrencyWhile(() => this.sandbox.keepAfterRestart());
     this.sync = new AgentSyncCapability(async () => {
       const again = await this.#reconcile();
       await this.#indexSaid();
@@ -1052,6 +1027,10 @@ export class Agent extends DurableObject<Env> {
       .use(this.schedules)
       .use(portalJobs);
     void ctx.blockConcurrencyWhile(async () => {
+      await this.sandboxRest.recover();
+      await this.sandbox.keepAfterRestart();
+    });
+    void ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS pending_replies (
 				operation_id TEXT PRIMARY KEY,
 				parent_id TEXT,
@@ -1077,6 +1056,10 @@ export class Agent extends DurableObject<Env> {
         this.ctx.storage.sql.exec("ALTER TABLE pending_replies ADD COLUMN continued_by TEXT");
       }
     });
+  }
+
+  async onAlarm(): Promise<void> {
+    await this.sandboxRest.repair();
   }
 
   consumeAntigravityStart(owner: string, ticket: string): boolean {
