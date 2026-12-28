@@ -5,11 +5,11 @@ import { once } from "node:events";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { buildPage } from "../offline/page.ts";
+import { buildOffline } from "../offline/built.ts";
 
 const slices = Number(process.argv[2] ?? availableParallelism());
 const from = performance.now();
-const page = buildPage();
+const build = await buildOffline();
 const ends = await Promise.all(
   Array.from({ length: slices }, async (_, slice) => {
     const run = spawn(
@@ -20,7 +20,7 @@ const ends = await Promise.all(
         env: {
           ...process.env,
           SUITE: "offline",
-          OFFLINE_PAGE: page,
+          OFFLINE_BUILD: build,
           OFFLINE_SLICE: `${slice}/${slices}`,
         },
         stdio: ["ignore", "pipe", "pipe"],

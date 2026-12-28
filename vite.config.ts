@@ -2,7 +2,7 @@ import { join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { defineConfig } from "vite-plus";
-import { builtPage, pluginOptions, shortMinutes } from "./offline/config.ts";
+import { pluginOptions, shortMinutes } from "./offline/config.ts";
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 const piRoamCode = {
@@ -39,9 +39,7 @@ export default defineConfig((run) => ({
     ],
   },
   ssr: { optimizeDeps: inDependencies },
-  plugins: process.env["VITEST"]
-    ? []
-    : [shortMinutes(), builtPage(), cloudflare(pluginOptions(run))],
+  plugins: process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))],
   fmt: {
     ignorePatterns: [".cloudflare/**", ".wrangler/**", "clients/**", "container/**", "docs/**"],
   },

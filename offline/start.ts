@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { isJsonObject } from "../src/parse.ts";
+import { serveBuilt } from "./built.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const CF = join(ROOT, "node_modules/cf/bin/cf");
@@ -23,14 +24,58 @@ export type OfflineWorker = {
 export async function startOffline(of: {
   port: number;
   state: string;
-  /** The folder of a built page, to serve instead of its modules. */
-  page?: string;
+  /** A folder of `buildOffline`, to serve that instead of what the source is by now. */
+  build?: string;
 }): Promise<OfflineWorker> {
   const url = `http://localhost:${of.port}`;
   const token = "offline";
   if (await isTaken(of.port)) {
     throw new Error(`Port ${of.port} is in use, perhaps by an offline Worker that still runs`);
   }
+  const { hasEnded, stop } =
+    of.build === undefined
+      ? develop(of)
+      : { hasEnded: () => false, stop: await serveBuilt({ ...of, build: of.build }) };
+
+  const api = async (method: string, path: string, body?: unknown): Promise<{ json: unknown }> => {
+    const response = await fetch(`${url}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      throw new Error(`${method} ${path} answered ${response.status}: ${text.slice(0, 500)}`);
+    }
+    return { json: text === "" ? undefined : JSON.parse(text) };
+  };
+
+  try {
+    const deadline = Date.now() + START_MS;
+    while (!(await api("GET", "/whoami").then(Boolean, () => false))) {
+      if (hasEnded() || Date.now() > deadline) {
+        throw new Error("The local Worker did not start");
+      }
+      await new Promise((resolve) => {
+        setTimeout(resolve, POLL_MS);
+      });
+    }
+    await api("PUT", "/credentials/anthropic", { type: "api_key", key: "offline" });
+    const { json: connected } = await api("POST", "/connectors/superhuman");
+    const signIn = isJsonObject(connected) ? connected["authUrl"] : undefined;
+    if (typeof signIn === "string") {
+      const state = new URL(signIn).searchParams.get("state") ?? "";
+      await fetch(`${url}/connectors/callback?code=offline&state=${encodeURIComponent(state)}`);
+    }
+    return { url, token, api, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+/** Serves the source as it is, with every change to it. */
+function develop(of: { port: number; state: string }) {
   // cf ends only once the server it started has, which is in a process group of its own; npx would end before it.
   const server = spawn(
     process.execPath,
@@ -43,7 +88,7 @@ export async function startOffline(of: {
     ]),
     {
       cwd: ROOT,
-      env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state, OFFLINE_PAGE: of.page ?? "" },
+      env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state },
       stdio: "inherit",
       detached: true,
     },
@@ -72,42 +117,7 @@ export async function startOffline(of: {
       process.off(ending, end);
     }
   };
-
-  const api = async (method: string, path: string, body?: unknown): Promise<{ json: unknown }> => {
-    const response = await fetch(`${url}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      throw new Error(`${method} ${path} answered ${response.status}: ${text.slice(0, 500)}`);
-    }
-    return { json: text === "" ? undefined : JSON.parse(text) };
-  };
-
-  try {
-    const deadline = Date.now() + START_MS;
-    while (!(await api("GET", "/whoami").then(Boolean, () => false))) {
-      if (hasEnded || Date.now() > deadline) {
-        throw new Error("The local Worker did not start");
-      }
-      await new Promise((resolve) => {
-        setTimeout(resolve, POLL_MS);
-      });
-    }
-    await api("PUT", "/credentials/anthropic", { type: "api_key", key: "offline" });
-    const { json: connected } = await api("POST", "/connectors/superhuman");
-    const signIn = isJsonObject(connected) ? connected["authUrl"] : undefined;
-    if (typeof signIn === "string") {
-      const state = new URL(signIn).searchParams.get("state") ?? "";
-      await fetch(`${url}/connectors/callback?code=offline&state=${encodeURIComponent(state)}`);
-    }
-    return { url, token, api, stop };
-  } catch (error) {
-    await stop();
-    throw error;
-  }
+  return { hasEnded: () => hasEnded, stop };
 }
 
 function isTaken(port: number): Promise<boolean> {

@@ -1,22 +1,19 @@
-import { readFileSync } from "node:fs";
-import { join, normalize } from "node:path";
+import { join } from "node:path";
 import type { CloudflareConfig, PluginConfig } from "@cloudflare/vite-plugin";
 import type { Plugin } from "vite-plus";
 
 type WorkerExports = NonNullable<NonNullable<CloudflareConfig["worker"]>["exports"]>;
 
-/** `cf dev --mode offline`: without containers, with stand-ins for what is outside the Worker, and data of its own. */
+/** `cf dev --mode offline`, and the build in a temporary folder that the tests serve: without containers, with stand-ins for what is outside the Worker, and data of its own. */
 export function pluginOptions({ command, mode }: { command: string; mode: string }): PluginConfig {
   if (mode !== "offline") {
     return {};
   }
-  if (command !== "serve") {
+  if (command !== "serve" && process.cwd() === join(import.meta.dirname, "..")) {
     throw new Error("Offline mode is only for development: it can't be built or deployed");
   }
   return {
     config: withoutContainers,
-    // Servers that start side by side all find the same port free.
-    inspectorPort: false,
     persistState: { path: process.env["OFFLINE_STATE"] || ".cloudflare/offline" },
   };
 }
@@ -42,20 +39,12 @@ function withoutContainers(config: CloudflareConfig): CloudflareConfig {
 
 // agent-default (not a user rule): 2026-12-28 — the "minute" a schedule waits here.
 const MINUTE_MS = 2000;
-const TYPES = new Map([
-  ["js", "text/javascript"],
-  ["css", "text/css"],
-  ["woff2", "font/woff2"],
-  ["svg", "image/svg+xml"],
-  ["png", "image/png"],
-]);
-
-/** Schedules wait seconds for minutes, so that a test sees one come due. */
+/** Schedules of a build for the tests wait seconds for minutes, so that a test sees one come due. */
 export function shortMinutes(): Plugin {
   return {
     name: "short-minutes",
     enforce: "pre",
-    apply: (_config, { mode }) => mode === "offline",
+    apply: (_config, { command, mode }) => command === "build" && mode === "offline",
     transform(code, id) {
       if (!id.endsWith("/src/schedule.ts")) {
         return null;
@@ -65,34 +54,6 @@ export function shortMinutes(): Plugin {
         throw new Error("src/schedule.ts no longer says how long a minute is");
       }
       return shorter;
-    },
-  };
-}
-
-/** Serves the page from the folder `OFFLINE_PAGE` names, as built, in one load of a few files rather than of every module. */
-export function builtPage(): Plugin {
-  const folder = process.env["OFFLINE_PAGE"] ?? "";
-  return {
-    name: "built-page",
-    apply: (_config, { mode }) => mode === "offline" && folder !== "",
-    configureServer(server) {
-      server.middlewares.use((request, response, next) => {
-        const path = normalize((request.url ?? "").split("?")[0] ?? "");
-        if (!path.startsWith("/assets/")) {
-          next();
-          return;
-        }
-        response.setHeader(
-          "content-type",
-          TYPES.get(path.split(".").at(-1) ?? "") ?? "application/octet-stream",
-        );
-        response.setHeader("cache-control", "max-age=31536000, immutable");
-        response.end(readFileSync(join(folder, path)));
-      });
-    },
-    transformIndexHtml: {
-      order: "post",
-      handler: () => readFileSync(join(folder, "index.html"), "utf8"),
     },
   };
 }

@@ -11,7 +11,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
-import { buildPage } from "../offline/page.ts";
+import { buildOffline } from "../offline/built.ts";
 import { startOffline } from "../offline/start.ts";
 import type { OfflineWorker } from "../offline/start.ts";
 import { isJsonObject } from "../src/parse.ts";
@@ -82,7 +82,7 @@ const drinkQuestion = (question: string) =>
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
   const state = join(folder, "state");
-  const built = process.env["OFFLINE_PAGE"] ?? buildPage();
+  let build: string;
   let worker: OfflineWorker;
 
   const rows = async (path: string): Promise<Array<JsonObject>> => {
@@ -120,7 +120,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   beforeAll(async () => {
     vi.stubEnv("CLOUD_AGENTS_OWNER", "offline");
-    worker = await startOffline({ port: await freePort(), state, page: built });
+    build = process.env["OFFLINE_BUILD"] ?? (await buildOffline());
+    worker = await startOffline({ port: await freePort(), state, build });
   });
 
   afterAll(async () => {
@@ -201,7 +202,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const port = Number(new URL(worker.url).port);
     await worker.stop();
     expect(offlineServers(port)).toEqual([]);
-    worker = await startOffline({ port, state, page: built });
+    worker = await startOffline({ port, state, build });
     await worker.api("POST", `/approvals/${String(yes)}`, { allow: true });
     await worker.api("POST", `/approvals/${String(no)}`, { allow: false, reason: "not today" });
     await says(allowed, "assistant", "It returned: Sent email 1 to yes@example.com");
@@ -1209,12 +1210,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       worker.api("POST", `/agents/${id}/messages`, {
         answers: [{ id: isJsonObject(left) ? left["id"] : "", text }],
       });
-    await answers("Tide");
+    await answers("Tide, slowly");
     const immediate = await listing(id);
     expect(immediate).toMatchObject({ status: "running" });
     expect(immediate).not.toHaveProperty("asks");
     expect(immediate).not.toHaveProperty("needsYou");
-    await says(id, "user", "Which name?\n→ Tide");
+    await says(id, "user", "Which name?\n→ Tide, slowly");
     await expect(answers("Moon")).rejects.toThrow("not open any more");
     await vi.waitFor(async () => {
       expect(await listing(id)).not.toHaveProperty("asks");
@@ -1655,10 +1656,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(
         (await page.run(`document.querySelector(".live-page").contentDocument === null`)).value,
       ).toBe(true);
-      await page.pressAt(".live-page", 100);
-      await until(
-        `document.querySelector(".field")?.innerText.includes("Picked, origin null") === true`,
-      );
+      // Chrome drops a press on a frame it hasn't drawn yet.
+      await vi.waitFor(async () => {
+        await page.pressAt(".live-page", 100);
+        const { value } = await page.run(`document.querySelector(".field")?.innerText`);
+        expect(value).toContain("Picked, origin null");
+      }, WAIT);
       await press(".field .send");
       await until(`document.querySelector(".live-page").clientHeight === 500`);
       await shows("You said: Picked, origin null, cookie refused");
