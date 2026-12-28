@@ -1,0 +1,619 @@
+import { isJsonObject, parseJsonObject } from "../../src/parse.ts";
+import type { TimelineEntry, TimelineLive, TimelinePart } from "../../src/timeline.ts";
+import { BargeInDetector, Pcm16kResampler } from "./barge-in.ts";
+import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
+import { SpeechPlayback } from "./playback.ts";
+import { bargeInPhase, echoCancellationFor } from "./policy.ts";
+import { AGENT_AUDIO, MAX_SPEAK_TEXT, parseRoomFrame } from "./protocol.ts";
+import type { RoomCommand } from "./protocol.ts";
+import { isStopCommand, SpeechChunker } from "./speech-text.ts";
+import type { VoicePrefs } from "./prefs.ts";
+
+export type SpeechPhase =
+  | "connecting"
+  | "listening"
+  | "hearing"
+  | "working"
+  | "preparing"
+  | "speaking"
+  | "error";
+
+export type SpeechState = {
+  phase: SpeechPhase;
+  muted: boolean;
+  level: number;
+  audioBlocked: boolean;
+  captions: { user: string; assistant: string };
+  error?: string;
+};
+
+export type SpeechSessionCallbacks = {
+  roomUrl: (silence: number) => string;
+  setVoiceMode: (active: boolean, language?: string) => Promise<void>;
+  send: (text: string, key: string) => Promise<void>;
+  stopAgent: () => Promise<void>;
+  onState: (state: SpeechState) => void;
+};
+
+const MIC_CONSTRAINTS_BASE: MediaTrackConstraints = {
+  noiseSuppression: true,
+  autoGainControl: false,
+  channelCount: 1,
+};
+
+function textOfParts(parts: ReadonlyArray<TimelinePart>): string {
+  return parts
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .join("\n")
+    .trim();
+}
+
+function microphoneError(error: unknown): string {
+  if (error instanceof DOMException) {
+    if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") {
+      return "Microphone permission was denied.";
+    }
+    if (error.name === "NotFoundError") {
+      return "No microphone was found.";
+    }
+  }
+  return error instanceof Error ? error.message : "Could not open the microphone.";
+}
+
+/**
+ * Live speech-to-speech session against the Worker's pi-speech room: streams mic audio with barge-in,
+ * sends transcribed turns to the agent, and reads streaming/committed agent replies aloud sentence by sentence.
+ */
+export class SpeechSession {
+  readonly #cb: SpeechSessionCallbacks;
+  readonly #playback: SpeechPlayback;
+  readonly #bargeIn = new BargeInDetector(16_000);
+  readonly #resampler = new Pcm16kResampler();
+  readonly #interruption: Interruption;
+  #prefs: VoicePrefs;
+  #socket: WebSocket | undefined;
+  #micStream: MediaStream | undefined;
+  #micContext: AudioContext | undefined;
+  #micNode: AudioNode | undefined;
+  #wakeLock: WakeLockSentinel | undefined;
+  #voiceKeepAlive: ReturnType<typeof setInterval> | undefined;
+  #stopped = false;
+  #muted = false;
+  #connected = false;
+  #hearing = false;
+  #busy = false;
+  #speaking = false;
+  #preparing = false;
+  #audioBlocked = false;
+  #micBlockedUntil = 0;
+  #lastSpokeAt = 0;
+  #level = 0;
+  #captions = { user: "", assistant: "" };
+  #error: string | undefined;
+  #throughEntryId = 0;
+  #partialChunker = new SpeechChunker();
+  #partialRunKey = 0;
+  #partialSpokenCount = 0;
+  #speakIndex = 0;
+  #pendingSpeakIds = new Set<string>();
+  #currentTtsSampleRate = 44_100;
+  readonly #recentSaid: Array<string> = [];
+  #sending = Promise.resolve();
+  #visibilityHandler: (() => void) | undefined;
+
+  constructor(prefs: VoicePrefs, callbacks: SpeechSessionCallbacks, lastEntryId: number) {
+    this.#prefs = prefs;
+    this.#cb = callbacks;
+    this.#throughEntryId = lastEntryId;
+    this.#playback = new SpeechPlayback({
+      setMicInputBlockedUntil: (time) => {
+        this.#micBlockedUntil = time;
+      },
+      onSpeakingChange: (speaking) => {
+        this.#speaking = speaking;
+        if (!speaking) {
+          this.#lastSpokeAt = Date.now();
+          this.#preparing = false;
+        }
+        this.#emit();
+      },
+      onPlaybackAudio: (samples, sampleRate) => {
+        this.#bargeIn.handlePlaybackAudio(samples, sampleRate);
+      },
+      onLevel: (level) => {
+        if (this.#speaking) {
+          this.#level = level;
+          this.#emit();
+        }
+      },
+      onStalled: () => {
+        this.#audioBlocked = true;
+        this.#emit();
+      },
+      onContextState: (context) => {
+        this.#audioBlocked = context.state === "suspended";
+        this.#emit();
+      },
+    });
+    this.#interruption = new Interruption({
+      state: () => ({
+        busy: this.#busy,
+        speaking: this.#speaking || this.#preparing,
+        echoing: Date.now() - this.#lastSpokeAt < ECHO_TAIL_MS,
+        said: () => this.#recentSaid,
+      }),
+      cutSpeech: () => this.interruptSpeech(true),
+      stopRun: () => {
+        void this.#cb.stopAgent().catch(() => {});
+      },
+      dropStream: () => {
+        this.#bargeIn.resetStreaming();
+        this.#sendCommand({ type: "reset" });
+      },
+    });
+  }
+
+  /** Must be called synchronously inside the user's tap gesture so iOS Safari unlocks playback. */
+  async start(): Promise<void> {
+    this.#playback.unlock();
+    this.#emit();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.#fail("Live voice needs a browser with microphone support.");
+      return;
+    }
+    try {
+      const devices = navigator.mediaDevices.enumerateDevices
+        ? await navigator.mediaDevices.enumerateDevices().catch(() => [])
+        : [];
+      const echoCancellation = echoCancellationFor(devices);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { ...MIC_CONSTRAINTS_BASE, echoCancellation },
+      });
+      if (this.#stopped) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        return;
+      }
+      this.#micStream = stream;
+      this.#setupMicCapture(stream);
+      void this.#requestWakeLock();
+      this.#visibilityHandler = () => {
+        if (!document.hidden && !this.#stopped) {
+          void this.#requestWakeLock();
+          void this.#playback.existingContext?.resume().catch(() => {});
+        }
+      };
+      document.addEventListener("visibilitychange", this.#visibilityHandler);
+      void this.#cb.setVoiceMode(true, this.#prefs.language).catch(() => {});
+      // agent-default (not a user rule): 2026-12-28 — refresh voice-mode TTL every 5 minutes while connected.
+      this.#voiceKeepAlive = setInterval(() => {
+        if (!this.#stopped) {
+          void this.#cb.setVoiceMode(true, this.#prefs.language).catch(() => {});
+        }
+      }, 5 * 60_000);
+      this.#connectSocket();
+    } catch (error) {
+      this.#fail(microphoneError(error));
+    }
+  }
+
+  updatePrefs(prefs: VoicePrefs): void {
+    const pauseChanged = prefs.pause !== this.#prefs.pause;
+    this.#prefs = prefs;
+    if (this.#connected) {
+      this.#sendCommand({
+        type: "config",
+        voice: prefs.voice,
+        speed: prefs.speed,
+        language: prefs.language,
+      });
+      if (pauseChanged) {
+        this.#sendCommand({ type: "vad", silence: prefs.pause });
+      }
+    }
+  }
+
+  setMuted(muted: boolean): void {
+    this.#muted = muted;
+    if (muted) {
+      this.#hearing = false;
+      this.#bargeIn.resetStreaming();
+      this.#interruption.reset();
+      this.#sendCommand({ type: "reset" });
+    }
+    this.#emit();
+  }
+
+  unblock(): void {
+    this.#playback.unlock();
+    this.#audioBlocked = false;
+    this.#emit();
+  }
+
+  interruptSpeech(forBargeIn = false): void {
+    this.#pendingSpeakIds.clear();
+    this.#preparing = false;
+    if (forBargeIn) {
+      this.#playback.cancelSpeechForBargeIn();
+    } else {
+      this.#playback.cancelSpeech();
+    }
+    this.#sendCommand({ type: "cancel" });
+    this.#emit();
+  }
+
+  /** Feeds timeline updates from the chat so new streaming and committed agent replies are spoken aloud. */
+  updateTimeline(entries: ReadonlyArray<TimelineEntry>, live: TimelineLive | undefined): void {
+    if (this.#stopped) {
+      return;
+    }
+    const wasBusy = this.#busy;
+    this.#busy = live?.busy === true;
+    const partialText = live ? textOfParts(live.partial) : "";
+    if (partialText && partialText !== "NO_REPLY") {
+      const sentences = this.#partialChunker.push(partialText, false);
+      for (const sentence of sentences) {
+        this.#partialSpokenCount++;
+        this.#queueSpeak(sentence);
+      }
+    }
+    for (const entry of entries) {
+      if (entry.id <= this.#throughEntryId) {
+        continue;
+      }
+      this.#throughEntryId = entry.id;
+      if (entry.role === "assistant" && entry.error === undefined) {
+        const text = textOfParts(entry.parts);
+        if (text && text !== "NO_REPLY") {
+          const rest = this.#partialChunker.push(text, true);
+          for (const sentence of rest) {
+            this.#queueSpeak(sentence);
+          }
+        }
+        this.#partialChunker = new SpeechChunker();
+        this.#partialRunKey++;
+        this.#partialSpokenCount = 0;
+      }
+    }
+    if (wasBusy && !this.#busy && this.#partialSpokenCount > 0) {
+      this.#partialChunker = new SpeechChunker();
+      this.#partialRunKey++;
+      this.#partialSpokenCount = 0;
+    }
+    this.#emit();
+  }
+
+  stop(): void {
+    if (this.#stopped) {
+      return;
+    }
+    this.#stopped = true;
+    clearInterval(this.#voiceKeepAlive);
+    this.#voiceKeepAlive = undefined;
+    if (this.#visibilityHandler) {
+      document.removeEventListener("visibilitychange", this.#visibilityHandler);
+      this.#visibilityHandler = undefined;
+    }
+    void this.#wakeLock?.release().catch(() => {});
+    this.#wakeLock = undefined;
+    this.#sendCommand({ type: "cancel" });
+    this.#socket?.close(1000, "ended");
+    this.#socket = undefined;
+    this.#micNode?.disconnect();
+    this.#micNode = undefined;
+    if (this.#micContext) {
+      void this.#micContext.close().catch(() => {});
+      this.#micContext = undefined;
+    }
+    if (this.#micStream) {
+      for (const track of this.#micStream.getTracks()) {
+        track.stop();
+      }
+      this.#micStream = undefined;
+    }
+    this.#playback.close();
+    void this.#cb.setVoiceMode(false).catch(() => {});
+  }
+
+  #connectSocket(): void {
+    const url = this.#cb.roomUrl(this.#prefs.pause);
+    const ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    this.#socket = ws;
+    ws.addEventListener("open", () => {
+      if (this.#stopped || this.#socket !== ws) {
+        return;
+      }
+      this.#connected = true;
+      this.#sendCommand({
+        type: "config",
+        voice: this.#prefs.voice,
+        speed: this.#prefs.speed,
+        language: this.#prefs.language,
+      });
+      this.#sendCommand({ type: "vad", silence: this.#prefs.pause });
+      this.#emit();
+    });
+    ws.addEventListener("message", (event) => {
+      if (this.#stopped || this.#socket !== ws) {
+        return;
+      }
+      if (typeof event.data === "string") {
+        this.#handleEvent(event.data);
+      } else {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- binaryType is "arraybuffer".
+        this.#handleBinary(new Uint8Array(event.data as ArrayBuffer));
+      }
+    });
+    ws.addEventListener("error", () => {
+      if (!this.#stopped && this.#socket === ws) {
+        this.#fail("Could not connect to the voice server.");
+      }
+    });
+    ws.addEventListener("close", (event) => {
+      if (this.#stopped || this.#socket !== ws) {
+        return;
+      }
+      this.#connected = false;
+      this.#fail(event.reason || "Voice connection closed.");
+    });
+  }
+
+  #setupMicCapture(stream: MediaStream): void {
+    const context = new AudioContext();
+    this.#micContext = context;
+    const source = context.createMediaStreamSource(stream);
+    const processor = context.createScriptProcessor(1024, 1, 1);
+    const silent = context.createGain();
+    silent.gain.value = 0;
+    processor.onaudioprocess = (event) => {
+      if (this.#stopped || this.#muted || !this.#connected) {
+        return;
+      }
+      const input = event.inputBuffer.getChannelData(0);
+      const rate = event.inputBuffer.sampleRate;
+      const pcm = this.#resampler.push(input, rate);
+      if (pcm.length === 0) {
+        return;
+      }
+      let energy = 0;
+      for (const sample of input) {
+        energy += sample * sample;
+      }
+      const rms = Math.sqrt(energy / Math.max(1, input.length));
+      if (!this.#speaking) {
+        this.#level = Math.min(1, rms * 8);
+      }
+      this.#interruption.tick();
+      if (Date.now() < this.#micBlockedUntil) {
+        return;
+      }
+      const phase = bargeInPhase({
+        hearing: this.#hearing || this.#interruption.pending,
+        playing: this.#speaking || this.#preparing,
+      });
+      const result = this.#bargeIn.observeMic(input, rate, pcm, phase, this.#speaking);
+      if (result.triggered && result.preroll) {
+        this.#interruption.trigger();
+        this.#sendAudio(result.preroll);
+        return;
+      }
+      if (this.#bargeIn.shouldStreamMicNormally(phase) || this.#bargeIn.isStreaming()) {
+        this.#sendAudio(pcm);
+      }
+    };
+    source.connect(processor);
+    processor.connect(silent);
+    silent.connect(context.destination);
+    this.#micNode = processor;
+  }
+
+  #sendAudio(pcm: Int16Array): void {
+    const ws = this.#socket;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+    ws.send(bytes.slice());
+  }
+
+  #sendCommand(command: RoomCommand): void {
+    const ws = this.#socket;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    ws.send(JSON.stringify(command));
+  }
+
+  #queueSpeak(sentence: string): void {
+    const trimmed = sentence.slice(0, MAX_SPEAK_TEXT).trim();
+    if (!trimmed) {
+      return;
+    }
+    this.#recentSaid.push(trimmed);
+    if (this.#recentSaid.length > 20) {
+      this.#recentSaid.shift();
+    }
+    this.#captions = {
+      ...this.#captions,
+      assistant: this.#captions.assistant ? `${this.#captions.assistant} ${trimmed}` : trimmed,
+    };
+    const id = `ca-${this.#partialRunKey}-${++this.#speakIndex}`;
+    this.#pendingSpeakIds.add(id);
+    if (!this.#speaking) {
+      this.#preparing = true;
+    }
+    this.#sendCommand({ type: "speak", id, text: trimmed });
+    this.#emit();
+  }
+
+  #handleEvent(raw: string): void {
+    let event: unknown;
+    try {
+      event = parseJsonObject(raw);
+    } catch {
+      return;
+    }
+    if (!isJsonObject(event)) {
+      return;
+    }
+    switch (event["type"]) {
+      case "speech_start":
+        this.#hearing = true;
+        this.#interruption.speechStart();
+        this.#emit();
+        return;
+      case "speech_end":
+        this.#hearing = false;
+        this.#bargeIn.resetStreaming();
+        this.#emit();
+        return;
+      case "interim":
+        if (typeof event["text"] === "string") {
+          this.#captions = { ...this.#captions, user: event["text"] };
+          this.#interruption.interim(event["text"]);
+          this.#emit();
+        }
+        return;
+      case "final": {
+        this.#hearing = false;
+        this.#bargeIn.resetStreaming();
+        const spoken = typeof event["text"] === "string" ? event["text"] : "";
+        const { text } = this.#interruption.final(spoken);
+        if (text !== undefined) {
+          this.#captions = { user: text, assistant: "" };
+          if (isStopCommand(text)) {
+            this.interruptSpeech();
+            void this.#cb.stopAgent().catch(() => {});
+          } else {
+            this.#deliverTranscript(text);
+          }
+        }
+        this.#emit();
+        return;
+      }
+      case "tts_start": {
+        const sampleRate =
+          typeof event["sampleRate"] === "number" && Number.isFinite(event["sampleRate"])
+            ? event["sampleRate"]
+            : 44_100;
+        this.#currentTtsSampleRate = sampleRate;
+        this.#preparing = false;
+        if (!this.#playback.speaking) {
+          this.#playback.startPcmStream(sampleRate);
+        }
+        this.#emit();
+        return;
+      }
+      case "tts_done":
+        if (typeof event["id"] === "string") {
+          this.#pendingSpeakIds.delete(event["id"]);
+        }
+        if (this.#pendingSpeakIds.size === 0) {
+          this.#preparing = false;
+          this.#playback.finishPcmStream();
+        }
+        this.#emit();
+        return;
+      case "tts_error":
+        if (typeof event["id"] === "string") {
+          this.#pendingSpeakIds.delete(event["id"]);
+        }
+        if (this.#pendingSpeakIds.size === 0) {
+          this.#preparing = false;
+        }
+        this.#emit();
+        return;
+      case "error":
+        this.#fail(
+          typeof event["message"] === "string" && event["message"] !== ""
+            ? event["message"]
+            : "Voice server error.",
+        );
+        return;
+      default:
+        return;
+    }
+  }
+
+  #handleBinary(bytes: Uint8Array): void {
+    const frame = parseRoomFrame(bytes);
+    if (!frame || frame.kind !== AGENT_AUDIO) {
+      return;
+    }
+    if (!this.#pendingSpeakIds.has(frame.id) && !this.#playback.speaking) {
+      return;
+    }
+    this.#playback.pushPcmAudio(frame.pcm, this.#currentTtsSampleRate);
+  }
+
+  #deliverTranscript(text: string): void {
+    const key = crypto.randomUUID();
+    this.#sending = this.#sending
+      .then(async () => {
+        if (this.#stopped) {
+          return;
+        }
+        if (this.#busy) {
+          await this.#cb.stopAgent().catch(() => {});
+        }
+        await this.#cb.send(text, key);
+      })
+      .catch((error: unknown) => {
+        if (!this.#stopped) {
+          this.#error = error instanceof Error ? error.message : "Could not send message.";
+          this.#emit();
+        }
+      });
+  }
+
+  async #requestWakeLock(): Promise<void> {
+    try {
+      this.#wakeLock = await navigator.wakeLock?.request("screen");
+    } catch {
+      // Wake lock is optional and may be refused when battery saver is on.
+    }
+  }
+
+  #fail(message: string): void {
+    this.#error = message;
+    this.#emit();
+  }
+
+  #phase(): SpeechPhase {
+    if (this.#error !== undefined) {
+      return "error";
+    }
+    if (!this.#connected) {
+      return "connecting";
+    }
+    if (this.#hearing) {
+      return "hearing";
+    }
+    if (this.#speaking) {
+      return "speaking";
+    }
+    if (this.#preparing) {
+      return "preparing";
+    }
+    if (this.#busy) {
+      return "working";
+    }
+    return "listening";
+  }
+
+  #emit(): void {
+    if (this.#stopped) {
+      return;
+    }
+    this.#cb.onState({
+      phase: this.#phase(),
+      muted: this.#muted,
+      level: this.#level,
+      audioBlocked: this.#audioBlocked,
+      captions: this.#captions,
+      ...(this.#error !== undefined && { error: this.#error }),
+    });
+  }
+}

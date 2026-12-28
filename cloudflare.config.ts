@@ -26,6 +26,7 @@ const owner = process.env["CLOUD_AGENTS_OWNER"] || "owner";
 // scripts/deploy.sh names the images it built or found; without it the CLI builds them from the Dockerfiles.
 const sandboxImage = process.env["SANDBOX_IMAGE"];
 const jobsImage = process.env["JOBS_IMAGE"];
+const speechImage = process.env["SPEECH_IMAGE"];
 
 // Durable Object-managed containers select instance size at runtime in src/sandbox.ts, not per application.
 const sandbox = defineContainer({
@@ -41,6 +42,16 @@ const jobs = defineContainer({
   schedulingPolicy: "durable-object",
   images: {
     jobs: jobsImage ? { reference: jobsImage } : { dockerfile: "./container-jobs/Dockerfile" },
+  },
+});
+
+const speech = defineContainer({
+  name: `${workerName}-speech`,
+  schedulingPolicy: "durable-object",
+  images: {
+    speech: speechImage
+      ? { reference: speechImage }
+      : { dockerfile: "./container-speech/Dockerfile" },
   },
 });
 
@@ -71,7 +82,7 @@ const placed = live ? { placement: { region: "aws:eu-west-2" } } : {};
 
 export default defineConfig({
   accountId,
-  containers: [sandbox, jobs],
+  containers: [sandbox, jobs, speech],
   worker: {
     name: workerName,
     compatibilityDate: "2026-12-01",
@@ -115,6 +126,7 @@ export default defineConfig({
       Directory: exports.durableObject({ storage: "sqlite" }),
       Runner: exports.durableObject({ storage: "sqlite" }),
       Sessions: exports.durableObject({ storage: "sqlite" }),
+      Speech: exports.durableObject({ storage: "sqlite", container: speech }),
     },
   },
 });

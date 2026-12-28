@@ -19,6 +19,7 @@ const account = process.env["CLOUDFLARE_ACCOUNT_ID"];
 const IMAGES = [
   { variable: "SANDBOX_IMAGE", name: "cloud-agents-sandbox", context: "container" },
   { variable: "JOBS_IMAGE", name: "cloud-agents-jobs", context: "container-jobs" },
+  { variable: "SPEECH_IMAGE", name: "cloud-agents-speech", context: "container-speech" },
 ];
 
 function fingerprint(context) {

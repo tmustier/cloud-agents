@@ -16,15 +16,31 @@ import { CloseIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
 
+import type { PendingAnswer } from "./list-motion.ts";
+
 /** A press that has not been sent yet. */
-type Press = { said: string; about?: string | undefined; ms: number; until: number };
-type ToPress = { said: string; about?: string; ms: number; send: () => Promise<void> };
+type Press = {
+  said: string;
+  about?: string | undefined;
+  ms: number;
+  until: number;
+  answers?: PendingAnswer | undefined;
+};
+type ToPress = {
+  said: string;
+  about?: string;
+  ms: number;
+  answers?: PendingAnswer;
+  send: () => Promise<void>;
+};
 type Timed = Press & { send: () => Promise<void>; timer: ReturnType<typeof setTimeout> };
 
 type Held = {
   presses: ReadonlyMap<string, Press>;
   /** Sent, and maybe not in the list yet. */
   sent: ReadonlySet<string>;
+  /** Answers held in their undo window or in flight to the Worker. */
+  answers: ReadonlyArray<PendingAnswer>;
   problems: ReadonlyMap<string, Problem>;
   /** Sends once `ms` are over in which it can be taken back. With `about`, a line on the page says so meanwhile. */
   press: (key: string, of: ToPress) => void;
@@ -199,6 +215,7 @@ function without<T>(map: ReadonlyMap<string, T>, key: string): ReadonlyMap<strin
 export function HeldPresses({ children }: { children: React.ReactNode }) {
   const [presses, setPresses] = useState<ReadonlyMap<string, Press>>(new Map());
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
+  const [sentAnswers, setSentAnswers] = useState<ReadonlyMap<string, PendingAnswer>>(new Map());
   const [problems, setProblems] = useState<ReadonlyMap<string, Problem>>(new Map());
   const timed = useRef(new Map<string, Timed>());
   const undo = useCallback((key: string) => {
@@ -214,9 +231,15 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
         return;
       }
       setSent((before) => new Set([...before, key]));
+      if (one.answers !== undefined) {
+        const pending = one.answers;
+        setSentAnswers((before) => new Map([...before, [key, pending]]));
+      }
       undo(key);
-      const forget = () =>
+      const forget = () => {
         setSent((before) => new Set([...before].filter((other) => other !== key)));
+        setSentAnswers((before) => (before.has(key) ? without(before, key) : before));
+      };
       try {
         await one.send();
         if (isAboutList(key)) {
@@ -231,10 +254,18 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     [undo],
   );
   const press = useCallback<Held["press"]>(
-    (key, { said, about, ms, send: work }) => {
+    (key, { said, about, ms, answers, send: work }) => {
       undo(key);
       const timer = setTimeout(() => void send(key), ms);
-      timed.current.set(key, { said, about, ms, until: Date.now() + ms, send: work, timer });
+      timed.current.set(key, {
+        said,
+        about,
+        ms,
+        until: Date.now() + ms,
+        answers,
+        send: work,
+        timer,
+      });
       setPresses(new Map(timed.current));
     },
     [undo, send],
@@ -251,9 +282,16 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     document.addEventListener("visibilitychange", sendAll);
     return () => document.removeEventListener("visibilitychange", sendAll);
   }, [send]);
+  const answers = useMemo(
+    () => [
+      ...[...presses.values()].flatMap((one) => (one.answers === undefined ? [] : [one.answers])),
+      ...sentAnswers.values(),
+    ],
+    [presses, sentAnswers],
+  );
   const held = useMemo(
-    () => ({ presses, sent, problems, press, undo }),
-    [presses, sent, problems, press, undo],
+    () => ({ presses, sent, answers, problems, press, undo }),
+    [presses, sent, answers, problems, press, undo],
   );
   const [newest] = [...presses].slice(-1);
   useOffered(

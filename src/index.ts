@@ -1,4 +1,5 @@
 import { dictate, liveCall } from "./voice";
+import { parseVoiceLanguage, roomName } from "./speech";
 import { profileName } from "./chrome-profile";
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
@@ -81,6 +82,7 @@ export { Job } from "./job";
 export { JobEgress } from "./job-egress";
 export { Runner } from "./runner";
 export { Sessions } from "./sessions-db";
+export { Speech } from "./speech";
 
 const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -345,6 +347,20 @@ async function answerApi(
     if (url.pathname === "/voice/call" && request.method === "POST") {
       const offer = await readOptionalJsonObject(request);
       return await liveCall(offer["sdp"], () => control.renewedSecret(owner, "openai-codex"));
+    }
+    if (url.pathname === "/voice/voices" && request.method === "GET") {
+      return await exports.Speech.getByName("default").fetch(
+        new Request("https://speech.internal/voices", { method: "GET" }),
+      );
+    }
+    if (url.pathname === "/voice/sample" && request.method === "POST") {
+      return await exports.Speech.getByName("default").fetch(
+        new Request("https://speech.internal/sample", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: await request.text(),
+        }),
+      );
     }
     if (url.pathname === "/voice/transcribe" && request.method === "POST") {
       const ai = env.AI;
@@ -1248,6 +1264,35 @@ async function answerApi(
             headers: { upgrade: "websocket" },
           }),
         );
+      }
+      if (action === "voice") {
+        if (request.method === "POST" && parts[3] === undefined) {
+          const body = await readJsonObject(request);
+          if (body === undefined || typeof body["active"] !== "boolean") {
+            return json({ error: "active boolean is required" }, 400);
+          }
+          const language = parseVoiceLanguage(body["language"]);
+          await agent.setVoiceMode(body["active"], language);
+          return json({ ok: true });
+        }
+        if (request.method === "GET" && parts[3] === "room") {
+          if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+            return json({ error: "websocket upgrade required" }, 426);
+          }
+          const user = await directory.user(owner);
+          const displayName = user?.displayName ?? owner;
+          return await exports.Speech.getByName("default").fetch(
+            new Request(`https://speech.internal/room${url.search}`, {
+              headers: {
+                upgrade: "websocket",
+                "x-room": roomName(owner, id),
+                "x-participant-id": owner,
+                "x-participant-name": displayName,
+              },
+            }),
+          );
+        }
+        return json({ error: "not found" }, 404);
       }
       if (action === "desktop") {
         const channel = parseDesktopChannel(parts[3]);

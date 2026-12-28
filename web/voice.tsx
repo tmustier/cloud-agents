@@ -1,7 +1,9 @@
 import { CallIcon } from "@earendil-works/elanor-icons-react/call";
 import { MicIcon } from "@earendil-works/elanor-icons-react/mic";
 import { Button, IconButton } from "@earendil-works/elanor-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from "react";
+import type { TimelineEntry, TimelineLive } from "../src/timeline.ts";
 import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { dictation, record, voiceSamples, wav } from "./record.ts";
@@ -11,16 +13,52 @@ import { liveCall, useLiveCall } from "./live-call.ts";
 import type { SpokenTask } from "./live-call.ts";
 import { AUDIO_MODEL } from "./draft.ts";
 import { api } from "./api.ts";
+import { MicOffIcon } from "./icons.tsx";
+import { loadVoicePrefs } from "./voice/prefs.ts";
+import { SpeechSession } from "./voice/speech-session.ts";
+import type { SpeechPhase, SpeechState } from "./voice/speech-session.ts";
+
+// agent-default (not a user rule): 2026-12-28 — press-and-hold threshold on the phone button to launch Codex Live.
+export const CODEX_HOLD_MS = 450;
+const HOLD_MOVE_SLOP_PX = 12;
+
+export type SpeechChat = {
+  agentId: string;
+  entries: ReadonlyArray<TimelineEntry>;
+  live: TimelineLive | undefined;
+  send: (text: string, key: string) => Promise<void>;
+  stop: () => Promise<void>;
+};
 
 type Voice = {
   model: string | undefined;
   pending: boolean;
   insert: (result: File | string) => void;
   task: SpokenTask;
+  speech: SpeechChat | undefined;
   report: (problem: Problem | undefined) => void;
 };
 
 type Active = { status: string; finish?: () => void };
+
+function phaseLabel(phase: SpeechPhase): string {
+  switch (phase) {
+    case "connecting":
+      return "Connecting voice…";
+    case "listening":
+      return "Listening";
+    case "hearing":
+      return "Hearing you";
+    case "working":
+      return "Working…";
+    case "preparing":
+      return "Preparing speech…";
+    case "speaking":
+      return "Speaking";
+    case "error":
+      return "Voice error";
+  }
+}
 
 function CallMeter({ analyser }: { analyser: AnalyserNode }) {
   const bar = useRef<HTMLDivElement>(null);
@@ -73,6 +111,91 @@ function CallMeter({ analyser }: { analyser: AnalyserNode }) {
   );
 }
 
+/** Tap triggers live pi-speech voice; press-and-hold (or Shift+click) triggers Codex Live. */
+export function CallButton({
+  onTap,
+  onHold,
+  disabled,
+}: {
+  onTap: () => void;
+  onHold: () => void;
+  disabled?: boolean;
+}) {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const startAt = useRef<{ x: number; y: number }>(undefined);
+  const held = useRef(false);
+  const [pressing, setPressing] = useState(false);
+
+  const clear = () => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    startAt.current = undefined;
+    setPressing(false);
+  };
+
+  useEffect(() => clear, []);
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (disabled || (event.pointerType === "mouse" && event.button !== 0)) {
+      return;
+    }
+    held.current = false;
+    startAt.current = { x: event.clientX, y: event.clientY };
+    setPressing(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      held.current = true;
+      timer.current = undefined;
+      setPressing(false);
+      navigator.vibrate?.(15);
+      onHold();
+    }, CODEX_HOLD_MS);
+  };
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const origin = startAt.current;
+    if (!origin || timer.current === undefined) {
+      return;
+    }
+    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > HOLD_MOVE_SLOP_PX) {
+      clear();
+    }
+  };
+
+  const onClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (held.current) {
+      held.current = false;
+      return;
+    }
+    clear();
+    if (event.shiftKey) {
+      onHold();
+    } else {
+      onTap();
+    }
+  };
+
+  return (
+    <IconButton
+      hierarchy="tertiary"
+      className="call-hold"
+      data-holding={pressing ? "" : undefined}
+      aria-label="Start voice mode (hold for Codex Live)"
+      title="Tap for live voice · hold for Codex Live"
+      disabled={disabled}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={clear}
+      onPointerCancel={clear}
+      onPointerLeave={clear}
+      onContextMenu={(event) => event.preventDefault()}
+      onClick={onClick}
+    >
+      <CallIcon />
+    </IconButton>
+  );
+}
+
 export function useVoice(options: Voice) {
   const latest = useRef(options);
   useLayoutEffect(() => {
@@ -82,30 +205,94 @@ export function useVoice(options: Voice) {
   const call = useLiveCall();
   const [words, setWords] = useState("");
   const transcript = useRef<HTMLDivElement>(null);
+  const [saved, setSaved] = useState<File>();
+  const [active, setActive] = useState<Active>();
+  const [speechState, setSpeechState] = useState<SpeechState>();
+  const orbRef = useRef<HTMLButtonElement>(null);
+  const speechSession = useRef<SpeechSession>(undefined);
+  const current = useRef<AbortController>(undefined);
+
   useLayoutEffect(() => {
     const box = transcript.current;
     if (box) {
       box.scrollTop = box.scrollHeight;
     }
-  }, [words, call?.captions]);
-  const [saved, setSaved] = useState<File>();
-  const [active, setActive] = useState<Active>();
-  const current = useRef<AbortController>(undefined);
+  }, [words, call?.captions, speechState?.captions]);
+
+  useLayoutEffect(() => {
+    orbRef.current?.style.setProperty("--level", (speechState?.level ?? 0).toFixed(3));
+  }, [speechState?.level]);
+
+  const stopSpeech = () => {
+    speechSession.current?.stop();
+    speechSession.current = undefined;
+    setSpeechState(undefined);
+  };
+
   const cancel = () => {
+    stopSpeech();
     current.current?.abort();
     current.current = undefined;
     setActive(undefined);
     setWords("");
   };
+
   useLayoutEffect(() => {
     window.addEventListener("pagehide", cancel);
     return () => {
       window.removeEventListener("pagehide", cancel);
+      speechSession.current?.stop();
+      speechSession.current = undefined;
       current.current?.abort();
     };
   }, []);
+
+  const speechEntries = options.speech?.entries;
+  const speechLive = options.speech?.live;
+  useEffect(() => {
+    if (speechSession.current && speechEntries !== undefined) {
+      speechSession.current.updateTimeline(speechEntries, speechLive);
+    }
+  }, [speechEntries, speechLive]);
+
+  const startSpeech = () => {
+    const target = latest.current.speech;
+    if (!target || speechSession.current || current.current || call) {
+      return;
+    }
+    options.report(undefined);
+    const prefs = loadVoicePrefs();
+    const lastId = target.entries.at(-1)?.id ?? 0;
+    const session = new SpeechSession(
+      prefs,
+      {
+        roomUrl: (silence) => api.voiceRoomUrl(target.agentId, silence),
+        setVoiceMode: (on, language) => api.setVoiceMode(target.agentId, on, language),
+        send: (text, key) => {
+          const currentTarget = latest.current.speech;
+          if (!currentTarget) {
+            return Promise.reject(new Error("Agent unavailable"));
+          }
+          return currentTarget.send(text, key);
+        },
+        stopAgent: () => {
+          const currentTarget = latest.current.speech;
+          return currentTarget ? currentTarget.stop() : Promise.resolve();
+        },
+        onState: (next) => {
+          if (speechSession.current === session) {
+            setSpeechState(next);
+          }
+        },
+      },
+      lastId,
+    );
+    speechSession.current = session;
+    void session.start();
+  };
+
   const start = async () => {
-    if (current.current) {
+    if (current.current || speechSession.current) {
       return;
     }
     const controller = new AbortController();
@@ -181,11 +368,13 @@ export function useVoice(options: Voice) {
       }
     }
   };
+
   const label = options.model === AUDIO_MODEL ? "Record voice message" : "Dictate message";
+
   return {
     recover: (file: File) => setSaved(file),
     recording: active !== undefined,
-    buttons: !saved && !active && !call && (
+    buttons: !saved && !active && !call && speechState === undefined && (
       <>
         <IconButton
           hierarchy="tertiary"
@@ -196,14 +385,18 @@ export function useVoice(options: Voice) {
         >
           <MicIcon />
         </IconButton>
-        <IconButton
-          hierarchy="tertiary"
-          aria-label="Start voice call"
-          title="Talk to Codex Live, which hands tasks to the agent"
-          onClick={() => void liveCall.start()}
-        >
-          <CallIcon />
-        </IconButton>
+        {options.speech !== undefined ? (
+          <CallButton onTap={startSpeech} onHold={() => void liveCall.start()} />
+        ) : (
+          <IconButton
+            hierarchy="tertiary"
+            aria-label="Start voice call"
+            title="Talk to Codex Live, which hands tasks to the agent"
+            onClick={() => void liveCall.start()}
+          >
+            <CallIcon />
+          </IconButton>
+        )}
       </>
     ),
     header: saved ? (
@@ -231,6 +424,69 @@ export function useVoice(options: Voice) {
           Discard
         </Button>
       </div>
+    ) : speechState !== undefined ? (
+      <>
+        {(speechState.captions.user || speechState.captions.assistant) && (
+          <div className="dictation call-captions" ref={transcript} aria-live="polite">
+            {speechState.captions.user && (
+              <div>
+                <strong>You</strong> {speechState.captions.user}
+              </div>
+            )}
+            {speechState.captions.assistant && (
+              <div>
+                <strong>Agent</strong> {speechState.captions.assistant}
+              </div>
+            )}
+          </div>
+        )}
+        {speechState.audioBlocked && (
+          <div className="voice">
+            <span>Voice audio is blocked.</span>
+            <Button density="compact" onClick={() => speechSession.current?.unblock()}>
+              Enable sound
+            </Button>
+          </div>
+        )}
+        <div className="voice" data-voice-phase={speechState.phase}>
+          <button
+            ref={orbRef}
+            type="button"
+            className="voice-orb"
+            data-phase={speechState.phase}
+            aria-label={
+              speechState.phase === "speaking" ? "Stop speaking" : phaseLabel(speechState.phase)
+            }
+            title={
+              speechState.phase === "speaking"
+                ? "Tap to stop speaking"
+                : phaseLabel(speechState.phase)
+            }
+            onClick={() => {
+              if (speechState.audioBlocked) {
+                speechSession.current?.unblock();
+              } else if (speechState.phase === "speaking" || speechState.phase === "preparing") {
+                speechSession.current?.interruptSpeech();
+              }
+            }}
+          />
+          <span role="status">
+            {speechState.error ?? (speechState.muted ? "Muted" : phaseLabel(speechState.phase))}
+          </span>
+          <IconButton
+            density="compact"
+            hierarchy="tertiary"
+            aria-label={speechState.muted ? "Unmute microphone" : "Mute microphone"}
+            aria-pressed={speechState.muted}
+            onClick={() => speechSession.current?.setMuted(!speechState.muted)}
+          >
+            {speechState.muted ? <MicOffIcon /> : <MicIcon />}
+          </IconButton>
+          <Button density="compact" hierarchy="tertiary" onClick={stopSpeech}>
+            End
+          </Button>
+        </div>
+      </>
     ) : (
       <>
         {active && (
@@ -281,7 +537,7 @@ export function useVoice(options: Voice) {
             <div className="voice">
               {call.meter ? <CallMeter analyser={call.meter} /> : <CallIcon />}
               <span role="status">{call.status}</span>
-              <Button density="compact" hierarchy="tertiary" onClick={liveCall.hangUp}>
+              <Button density="compact" hierarchy="tertiary" onClick={() => liveCall.hangUp()}>
                 Hang up
               </Button>
             </div>

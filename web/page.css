@@ -3928,6 +3928,105 @@ a.sub:active {
   overflow-wrap: anywhere;
 }
 
+.call-hold {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+.call-hold[data-holding] {
+  transform: scale(0.92);
+  color: var(--accent-text);
+  transition: transform 0.15s ease;
+}
+
+.voice-orb {
+  --level: 0;
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--round-full);
+  flex: none;
+  cursor: pointer;
+  background: var(--accent);
+  box-shadow: 0 0 0 calc(2px + var(--level) * 5px)
+    color-mix(in srgb, var(--accent) 26%, transparent);
+  transition:
+    background 0.2s ease,
+    transform 0.15s ease;
+}
+.voice-orb[data-phase="connecting"] {
+  background: var(--quiet);
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+.voice-orb[data-phase="listening"] {
+  background: var(--accent);
+  animation: voice-pulse 2.2s ease-in-out infinite;
+}
+.voice-orb[data-phase="hearing"] {
+  background: var(--semantic-color-text-positive);
+  box-shadow: 0 0 0 calc(2px + var(--level) * 7px)
+    color-mix(in srgb, var(--semantic-color-text-positive) 30%, transparent);
+}
+.voice-orb[data-phase="working"] {
+  background: var(--semantic-color-text-warning, #d97706);
+  animation: voice-pulse 1s ease-in-out infinite;
+}
+.voice-orb[data-phase="preparing"],
+.voice-orb[data-phase="speaking"] {
+  background: #8b5cf6;
+  box-shadow: 0 0 0 calc(2px + var(--level) * 7px) color-mix(in srgb, #8b5cf6 32%, transparent);
+}
+.voice-orb[data-phase="error"] {
+  background: var(--semantic-color-text-negative);
+}
+
+@keyframes voice-pulse {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.voice-settings {
+  display: grid;
+  gap: 14px;
+  margin-block-start: 8px;
+}
+.voice-setting {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-dense);
+}
+.voice-setting > span {
+  color: var(--quiet);
+}
+.voice-setting-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.voice-setting select {
+  flex: 1;
+  min-inline-size: 0;
+  padding: 6px 10px;
+  border-radius: var(--round-small);
+  border: var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.voice-setting input[type="range"] {
+  inline-size: 100%;
+  accent-color: var(--accent);
+}
+
 .field {
   --composer-padding: 7px;
   --composer-prompt-padding: 8px;
@@ -5088,11 +5187,75 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 }
 
 .desktop .screen {
+  position: relative;
   flex: 1;
   min-block-size: 0;
   overflow: hidden;
-  padding-block-end: env(safe-area-inset-bottom);
   transition: opacity var(--semantic-transition-fade-content);
+}
+
+.desktop-cursor {
+  position: absolute;
+  inline-size: 14px;
+  block-size: 14px;
+  margin-inline-start: -7px;
+  margin-block-start: -7px;
+  border-radius: var(--round-full);
+  border: 2px solid var(--surface);
+  background: var(--accent);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  transition:
+    background 0.12s ease,
+    transform 0.12s ease;
+}
+
+.desktop-cursor[data-dragging] {
+  background: var(--semantic-color-text-warning, #d97706);
+  transform: scale(1.25);
+}
+
+.desktop .bar button[aria-pressed="true"] {
+  color: var(--accent-text);
+}
+
+.desktop-keys {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-block-start: var(--line);
+  background: var(--surface);
+  -webkit-overflow-scrolling: touch;
+}
+
+.desktop-keys::-webkit-scrollbar {
+  display: none;
+}
+
+.desktop-keys button {
+  flex: none;
+  min-inline-size: 34px;
+  padding: 6px 8px;
+  border: var(--line);
+  border-radius: var(--round-small);
+  background: var(--fill);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-dense);
+  cursor: pointer;
+}
+
+.desktop-keys button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.desktop-keys button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .desktop .screen[data-dim] {

@@ -43,6 +43,7 @@ export function Questions({
     press(key, {
       said: answers.map(({ text }) => text).join(" · "),
       ms: HOLD_MS,
+      answers: { agentId: agent.id, ids: answers.map(({ id }) => id), at: Date.now() },
       send: async () => {
         await api.answer(agent.id, answers, once);
         setPicked(NONE);

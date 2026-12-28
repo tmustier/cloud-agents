@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import {
   applyLiveBusy,
+  applyPendingAnswers,
+  asWorking,
   classifyArrival,
   computeRowMotion,
   computeScrollCompensation,
@@ -57,6 +59,93 @@ describe("applyLiveBusy", () => {
     expect(applyLiveBusy(list, { id: "running", busy: false })).toEqual([
       agent("running", { status: "idle" }),
     ]);
+  });
+
+  it("drops stale idle activity when starting a run and keeps open asks on already-running agents", () => {
+    const q1 = { id: "q1", question: "Build voice?", options: [] };
+    const idleAsking = [
+      agent("a", { status: "idle", needsYou: "question", activity: "Build voice?", asks: [q1] }),
+    ];
+    expect(applyLiveBusy(idleAsking, { id: "a", busy: true })).toEqual([
+      agent("a", { status: "running", needsYou: undefined, asks: [q1] }),
+    ]);
+
+    const runningAsking = [
+      agent("b", { status: "running", needsYou: "question", activity: "Reading", asks: [q1] }),
+    ];
+    expect(applyLiveBusy(runningAsking, { id: "b", busy: true })).toBe(runningAsking);
+  });
+});
+
+describe("asWorking and applyPendingAnswers", () => {
+  const q1 = { id: "q1", question: "Build voice?", options: [] };
+  const q2 = { id: "q2", question: "Ship now?", options: [] };
+
+  it("switches an answered or replied agent to working immediately while preserving approvals and live steps", () => {
+    const asking = agent("a", {
+      status: "idle",
+      needsYou: "question",
+      activity: "Build voice?",
+      asks: [q1],
+      replies: ["Yes"],
+      unread: true,
+      archivedAt: 900,
+      later: { at: 900 },
+    });
+    expect(asWorking(asking, 2000)).toEqual(agent("a", { status: "running", askedAt: 2000 }));
+
+    const running = agent("b", {
+      status: "running",
+      activity: "Running tests",
+      retry: { at: 3000, why: "Rate limited" },
+    });
+    expect(asWorking(running, 2000)).toEqual(
+      agent("b", {
+        status: "running",
+        activity: "Running tests",
+        retry: { at: 3000, why: "Rate limited" },
+        askedAt: 2000,
+      }),
+    );
+
+    const approval = agent("c", {
+      status: "waiting_approval",
+      pendingApprovals: 1,
+      needsYou: "approval",
+      asks: [q1],
+    });
+    expect(asWorking(approval, 2000)).toEqual(
+      agent("c", {
+        status: "waiting_approval",
+        pendingApprovals: 1,
+        needsYou: "approval",
+        askedAt: 2000,
+      }),
+    );
+  });
+
+  it("moves fully answered agents to working, trims partially answered asks, and stops once the server catches up", () => {
+    const list = [
+      agent("one", { needsYou: "question", activity: "Build voice?", asks: [q1] }),
+      agent("two", { needsYou: "question", activity: "2 questions: Build voice?", asks: [q1, q2] }),
+    ];
+    expect(
+      applyPendingAnswers(list, [
+        { agentId: "one", ids: ["q1"], at: 2000 },
+        { agentId: "two", ids: ["q1"], at: 2000 },
+      ]),
+    ).toEqual([
+      agent("one", { status: "running", askedAt: 2000 }),
+      agent("two", {
+        needsYou: "question",
+        activity: "2 questions: Build voice?",
+        asks: [q2],
+        askedAt: 2000,
+      }),
+    ]);
+
+    const settled = [agent("one", { status: "idle", activity: "All done" })];
+    expect(applyPendingAnswers(settled, [{ agentId: "one", ids: ["q1"], at: 2000 }])).toBe(settled);
   });
 });
 

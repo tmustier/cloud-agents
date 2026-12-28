@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { joinKnown, withPage } from "../clients/pi-roam/chat-model.ts";
@@ -7,6 +7,7 @@ import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
 import { holdKeyboard } from "./keyboard.ts";
+import { asWorking } from "./list-motion.ts";
 import {
   claimWarmStream,
   forgetAll,
@@ -271,9 +272,20 @@ export function useRead<T>(read: () => Promise<T>) {
   return { value: found?.value, problem, refresh };
 }
 
+export type ReplyHandle = {
+  /** Keeps the optimistic working state until a fresh list poll lands after the send succeeded. */
+  delivered: () => void;
+  /** Reverts the optimistic working state when the send fails. */
+  failed: () => void;
+};
+
 /** Every agent, read again while the page shows, with pending approvals fetched in the same pass. */
 export function useAgents() {
   const [agents, setAgents] = useState<ReadonlyArray<AgentRow> | undefined>(storedAgents);
+  const [replying, setReplying] = useState<ReadonlyMap<string, { count: number; at: number }>>(
+    () => new Map(),
+  );
+  const [listVersion, setListVersion] = useState(0);
   const [approvals, setApprovals] = useState<Approvals>(() => ({
     waiting: storedApprovals(),
     problem: undefined,
@@ -320,6 +332,7 @@ export function useAgents() {
             : { waiting: previous.waiting, problem: undefined },
         );
       }
+      setListVersion((version) => version + 1);
       setProblem((previous) => (previous === undefined ? previous : undefined));
     } catch (error) {
       if (request !== latest.current) {
@@ -334,6 +347,59 @@ export function useAgents() {
       setProblem(problem);
     }
   }, []);
+  const beginReply = useCallback(
+    (id: string): ReplyHandle => {
+      const at = Date.now();
+      latest.current += 1;
+      setReplying((previous) => {
+        const current = previous.get(id);
+        return new Map([...previous, [id, { count: (current?.count ?? 0) + 1, at }]]);
+      });
+      let released = false;
+      const release = () => {
+        if (released) {
+          return;
+        }
+        released = true;
+        setReplying((previous) => {
+          const current = previous.get(id);
+          if (current === undefined) {
+            return previous;
+          }
+          const next = new Map(previous);
+          if (current.count <= 1) {
+            next.delete(id);
+          } else {
+            next.set(id, { ...current, count: current.count - 1 });
+          }
+          return next;
+        });
+      };
+      const delivered = () => {
+        setAgents((previous) => {
+          if (previous === undefined) {
+            return previous;
+          }
+          const next = previous.map((one) => (one.id === id ? asWorking(one, at) : one));
+          agentsJson.current = JSON.stringify(next);
+          storeAgents(next);
+          return next;
+        });
+        void refresh().finally(release);
+      };
+      return { delivered, failed: release };
+    },
+    [refresh],
+  );
+  const visibleAgents = useMemo(() => {
+    if (agents === undefined || replying.size === 0) {
+      return agents;
+    }
+    return agents.map((one) => {
+      const pending = replying.get(one.id);
+      return pending === undefined ? one : asWorking(one, pending.at);
+    });
+  }, [agents, replying]);
   useShown(() => void refresh());
   useEffect(() => {
     const first = wasBootedFresh() ? undefined : setTimeout(() => void refresh());
@@ -347,7 +413,15 @@ export function useAgents() {
       clearInterval(timer);
     };
   }, [refresh]);
-  return { agents, approvals, problem, refresh, markRead };
+  return {
+    agents: visibleAgents,
+    approvals,
+    problem,
+    refresh,
+    markRead,
+    beginReply,
+    listVersion,
+  };
 }
 
 /**

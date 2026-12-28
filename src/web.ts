@@ -14,13 +14,13 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:list|models|limits|usage-report|search|repositories|projects|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|agents|${AGENT}(?:\/(?:stream|snapshot|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+      String.raw`^\/(?:list|models|limits|usage-report|search|repositories|projects|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|voice\/voices|agents|${AGENT}(?:\/(?:stream|snapshot|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
     ),
   ],
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:voice\/(?:transcribe|call)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/accounts)?|projects|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|later|desktop|watches|schedules|portals|sharing|project))$`,
+      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/accounts)?|projects|agents|${AGENT}\/(?:messages|settings|name|compact|abort|stop|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project))$`,
     ),
   ],
   [
@@ -34,7 +34,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
     new RegExp(String.raw`^\/(?:credentials|secrets|connectors|logins|users|projects)\/${NAMED}$`),
   ],
 ]);
-const SOCKETS = /^\/agents\/[\w-]{1,100}\/desktop\/(?:stream|control)$/;
+const SOCKETS = /^\/agents\/[\w-]{1,100}\/(?:desktop\/(?:stream|control)|voice\/room)$/;
 
 // agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.
 const FILE_CACHE = "private, max-age=31536000, immutable";

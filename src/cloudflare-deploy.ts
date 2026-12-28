@@ -170,7 +170,7 @@ function isImage(image: unknown, account: string): image is string {
   return (
     typeof image === "string" &&
     image.startsWith(prefix) &&
-    /^(sandbox|jobs)@sha256:[0-9a-f]{64}$/.test(image.slice(prefix.length))
+    /^(sandbox|jobs|speech)@sha256:[0-9a-f]{64}$/.test(image.slice(prefix.length))
   );
 }
 
@@ -219,7 +219,7 @@ function checkMigrations(value: unknown): void {
 }
 
 function applicationOwner(name: unknown): string | undefined {
-  const match = typeof name === "string" && /^(.+)-(agent|jobs)$/.exec(name);
+  const match = typeof name === "string" && /^(.+)-(agent|jobs|speech)$/.exec(name);
   return match && isTestCopyName(match[1]) ? match[1] : undefined;
 }
 
@@ -536,7 +536,7 @@ async function checkedRequest(request: Request, account: string, token: string):
   }
   if (operation === "POST containers/image-preparations") {
     const image = parseJsonObject(await request.text())["image"];
-    ensureAllowed(isImage(image, account), "Expected a pinned sandbox or jobs image");
+    ensureAllowed(isImage(image, account), "Expected a pinned sandbox, jobs or speech image");
     return json({ image });
   }
   if (operation === "POST containers/registries/registry.cloudflare.com/credentials") {
