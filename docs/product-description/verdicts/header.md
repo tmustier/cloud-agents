@@ -19,7 +19,7 @@
 | H-15 | gone | No narrow subtitle rotates through repository, activity and figures. More has an accessible description. |
 | H-16 | fixed | Rename agent has Cancel, rejects blank and unchanged names, retains typed input on errors and closes after success. Previewed with Changes alongside. |
 | H-17 | gone | ArchiveButton’s double press is gone. The bar and menu use the same archive action. |
-| H-18 | gone | Chat now shows Compacting the conversation… for a manual request or live compaction. Late failure reporting remains limited; H-29. |
+| H-18 | gone | Chat now shows Compacting the conversation… for a manual request or live compaction. See H-29 for the separate failure receipt. |
 | H-19 | duplicate | SH-3: controls now require the agent row before assuming ownership. |
 | H-20 | duplicate | AR-3 on archived actions, handled by the archive workstream. Chat now has a Restore icon. |
 | H-21 | left | SH-5 covers cost and model. Wide repository and project details are still not repeated above the chat. |
@@ -30,4 +30,4 @@
 | H-26 | fixed | Changed age wording, singular overflow, previous path, distinct removed-line labels, narrow title and empty messages. The exact diff base is still not printed. |
 | H-27 | fixed | Rename only calls showModal when open is false. |
 | H-28 | left | withNews counts other agents, including children, rather than filter families. The two affordances answer different questions. |
-| H-29 | left | A manual compaction still has no durable late-failure receipt after the HTTP response. A live progress label cannot guarantee success. |
+| H-29 | fixed | `f5edf49`: `src/timeline-view.ts` now passes Pi’s saved manual compaction error through both updates and snapshots. `web/chat.tsx` shows “Couldn’t compact the conversation:” and the reason, separate from a run failure. Before the fix the update lost the error and Chrome showed only the last answer. `test/timeline.test.ts` and `test/offline.e2e.test.ts` cover acceptance followed by failure, a Worker restart, reopening on a phone, clearing the receipt on successful retry, ordinary success and the immediate too-short refusal (409). |
