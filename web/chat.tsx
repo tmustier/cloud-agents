@@ -30,7 +30,8 @@ import {
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { archivePlan, lossOf, stopLabel } from "./archive.ts";
-import { needsDragStrip, ticksDrags } from "./haptics.ts";
+import { DragStrip } from "./drag-strip.tsx";
+import { needsDragStrip } from "./haptics.ts";
 import type { ReplyHandle } from "./hooks.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
@@ -958,6 +959,7 @@ export function Chat({
             setAway(!atEnd.current);
           }}
         >
+          {needsDragStrip && <DragStrip />}
           <div ref={content} className="rows">
             {known?.earlier !== undefined && (
               <button
@@ -1133,11 +1135,6 @@ export function Chat({
               : problem
           }
         />
-        {needsDragStrip && (
-          <div className="drag-strip" aria-hidden="true">
-            <div ref={ticksDrags} />
-          </div>
-        )}
         <div className="dock">
           {toEndPresence.mounted && (
             <button
