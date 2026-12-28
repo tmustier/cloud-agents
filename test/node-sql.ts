@@ -9,9 +9,13 @@ export function nodeSql(): Sql {
       query: string,
       ...bindings: Array<string | number | null>
     ) {
-      const rows = database.prepare(query).all(...bindings);
+      const statement = database.prepare(query);
+      if (statement.columns().length === 0) {
+        return { toArray: () => [], rowsWritten: Number(statement.run(...bindings).changes) };
+      }
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- As with SqlStorage, the caller names the row its query has.
-      return { toArray: () => rows as Array<Row> };
+      const rows = statement.all(...bindings) as Array<Row>;
+      return Object.assign(rows.values(), { toArray: () => rows });
     },
   };
 }
