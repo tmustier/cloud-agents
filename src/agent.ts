@@ -2398,7 +2398,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "alert_owner",
-        description: `Send your owner a message that reaches their phone, through Slack. Their reply reaches you. For what they asked to be told or reminded of, what cannot wait until they next look, and what you cannot go on without. ${WHEN_TO_ALERT} Calls that need their approval tell them by themselves.`,
+        description: `Notify your owner on their signed-in devices, falling back to Slack. A Slack reply reaches you. For what they asked to be told or reminded of, what cannot wait until they next look, and what you cannot go on without. ${WHEN_TO_ALERT} Calls that need their approval tell them by themselves.`,
         parameters: {
           type: "object",
           required: ["message"],

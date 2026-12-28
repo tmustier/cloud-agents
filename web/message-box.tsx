@@ -280,6 +280,18 @@ export function MessageBox({
       actionsRef={actionsRef}
       onSubmit={(_, details) => {
         const event = details.event;
+        if (
+          event !== undefined &&
+          "key" in event &&
+          commands.length > 0 &&
+          /^\/[\w-]+$/.test(text)
+        ) {
+          setFailed({
+            text: "No command selected. Press Send to send this as text.",
+            signedOut: false,
+          });
+          return;
+        }
         const isQueue =
           queue !== undefined &&
           event !== undefined &&
@@ -336,6 +348,7 @@ export function MessageBox({
               key="send"
               className="send"
               data-swap={hasSwappedAction ? "" : undefined}
+              data-queue={canQueue ? "" : undefined}
               data-holding={holding ? "" : undefined}
               disabled={sendDisabled}
               title={canQueue ? queueHint : undefined}

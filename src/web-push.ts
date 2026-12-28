@@ -203,13 +203,15 @@ export function pushedBy(status: number): Pushed {
   return status === 429 || status >= 500 ? "failed" : "refused";
 }
 
-/** What a notification says of a message to the owner: its headline, or else how it ends, where a question stands. */
-export function pushedWords(text: string): string {
+/** A question usually ends the answer. Direct alerts lead with the main point; failures include the reason below it. */
+export function pushedWords(text: string, kind: "outcome" | "message" = "outcome"): string {
   const parts = text
     .split(/\n{2,}/)
     .map((part) => part.trim())
     .filter((part) => part !== "");
   const headline = /^\*\*(.+)\*\*$/s.exec(parts[0] ?? "")?.[1];
-  const words = (headline ?? parts.at(-1) ?? "").replaceAll(/\*\*|`/g, "").replaceAll(/\s+/g, " ");
+  const words = (kind === "message" ? parts.join(" ") : (headline ?? parts.at(-1) ?? ""))
+    .replaceAll(/\*\*|`/g, "")
+    .replaceAll(/\s+/g, " ");
   return words.length > MOST_PUSHED ? `${words.slice(0, MOST_PUSHED - 1)}…` : words;
 }

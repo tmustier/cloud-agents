@@ -1323,6 +1323,9 @@ export class Control extends DurableObject<Env> {
     until: number | undefined,
     tellsIt: boolean,
   ): Promise<Delivery> {
+    if (!tellsIt && !this.hasPushDevice(device.endpoint)) {
+      return { kind: "unavailable", why: "Notifications are off for this device" };
+    }
     this.ctx.storage.sql.exec(
       `INSERT INTO push_devices (owner, endpoint, p256dh, auth, created_at, until) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (owner, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, until = excluded.until`,
@@ -1466,7 +1469,8 @@ export class Control extends DurableObject<Env> {
   }
 
   #alert(agentId: string, text: string, isAsking: boolean, onSent?: () => void): Promise<Delivery> {
-    const agentName = this.agent(this.#owner(), agentId)?.name ?? agentId;
+    const agent = this.agent(this.#owner(), agentId);
+    const agentName = agent?.name ?? agentId;
     const url = agentPage({
       domain: this.env.DOMAIN,
       isPrimary: this.#owner() === this.env.OWNER,
@@ -1481,7 +1485,11 @@ export class Control extends DurableObject<Env> {
     });
     return this.#messageOwner(
       agentId,
-      { text: `${agentName}: ${text}`, blocks, words: pushedWords(text) },
+      {
+        text: `${agentName}: ${text}`,
+        blocks,
+        words: pushedWords(text, isAsking && agent?.status !== "failed" ? "outcome" : "message"),
+      },
       onSent,
     );
   }

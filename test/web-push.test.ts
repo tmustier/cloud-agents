@@ -124,6 +124,12 @@ describe("a browser's subscription", () => {
 });
 
 describe("what a notification says", () => {
+  it("keeps the main point of an alert and the reason for a failure", () => {
+    expect(pushedWords("Flights cancelled.\n\nChecking alternatives.", "message")).toBe(
+      "Flights cancelled. Checking alternatives.",
+    );
+    expect(pushedWords("**Stopped**\n\nNo quota left", "message")).toBe("Stopped No quota left");
+  });
   it("is the headline, or else the end of the message", () => {
     expect(pushedWords("**Asks whether to merge**\n\nA long answer.\n\nShall I merge?")).toBe(
       "Asks whether to merge",

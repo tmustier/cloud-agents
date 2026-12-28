@@ -10,10 +10,13 @@ export type Notified = Delivery & { inFull: boolean };
 
 /** How a message sent two ways went: delivered if one took it, and worth another try if one may yet. */
 function eitherWay(one: Delivery, other: Delivery): Delivery {
-  const all = [one, other];
-  return (
-    all.find(({ kind }) => kind === "delivered") ?? all.find(({ kind }) => kind === "failed") ?? one
-  );
+  if (one.kind === "delivered" || other.kind === "delivered") {
+    return { kind: "delivered" };
+  }
+  return {
+    kind: one.kind === "failed" || other.kind === "failed" ? "failed" : "unavailable",
+    why: `${one.why}; ${other.why}`,
+  };
 }
 
 /**
