@@ -198,7 +198,7 @@ export function useTarget(): string | undefined {
   return /^#m(\d+(?:-\d+)?)$/.exec(hash)?.[1];
 }
 
-function useShown(onShown: () => void): void {
+export function useShown(onShown: () => void): void {
   const latest = useRef(onShown);
   useEffect(() => {
     latest.current = onShown;

@@ -4961,6 +4961,17 @@ button.setup-line:is(:active, [data-popup-open]) {
   white-space: nowrap;
 }
 
+@supports (anchor-name: --more) {
+  button[popovertarget="more"].icon {
+    anchor-name: --more;
+  }
+
+  #more.menu {
+    position-anchor: --more;
+    inset: anchor(bottom) anchor(right) auto auto;
+  }
+}
+
 .menu {
   position: fixed;
   inset: calc(50px + env(safe-area-inset-top)) 8px auto auto;

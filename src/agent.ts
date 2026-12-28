@@ -3504,9 +3504,26 @@ export class Agent extends DurableObject<Env> {
     await this.#antigravity.stopWith(aborting);
   }
 
-  async abort(): Promise<void> {
-    await this.#abortRun();
+  async abort(person: string): Promise<void> {
+    const aborting = this.#aborting.then(() => this.#abortFor(person));
+    this.#aborting = aborting.then(
+      () => {},
+      () => {},
+    );
+    await aborting;
     this.sync.trigger();
+  }
+
+  async #abortFor(person: string): Promise<void> {
+    const pi = await this.harness.pi();
+    const kept = await this.#keepQueued(pi, undefined, person);
+    try {
+      await this.#antigravity.stopWith(this.harness.abort());
+    } finally {
+      if (kept.size > 0) {
+        await this.#keepQueued(pi, kept);
+      }
+    }
   }
 
   /**
@@ -3584,6 +3601,7 @@ export class Agent extends DurableObject<Env> {
   async #keepQueued(
     pi: Harness,
     lent?: ReadonlySet<SubmissionId>,
+    exceptAuthor?: string,
   ): Promise<ReadonlySet<SubmissionId>> {
     const changed = new Set<SubmissionId>();
     await pi.commit(async (tx) => {
@@ -3591,6 +3609,17 @@ export class Agent extends DurableObject<Env> {
       for (const item of (await tx.doc(InboxDoc, ROOT_CONVERSATION_ID)).items) {
         if (item.mode === "write") {
           continue;
+        }
+        if (exceptAuthor !== undefined) {
+          const data = item.entry?.data;
+          if (
+            item.entry?.kind !== "cloud.message" ||
+            !isJsonObject(data) ||
+            data["source"] !== "user" ||
+            data["author"] === exceptAuthor
+          ) {
+            continue;
+          }
         }
         if (lent?.has(item.id)) {
           delete item.onAbort;

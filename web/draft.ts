@@ -33,7 +33,10 @@ export function toSend(message: Message): Written {
         return `\`${part.path}\``;
       }
       if (part.kind === "comment") {
-        return `\n\nOn ${part.on}:\n> ${part.code}\n\n${part.text}\n\n`;
+        const fence = "`".repeat(
+          Math.max(3, ...Array.from(part.code.matchAll(/`+/g), ([ticks]) => ticks.length + 1)),
+        );
+        return `\n\nOn ${part.on}:\n${fence}\n${part.code}\n${fence}\n\n${part.text}\n\n`;
       }
       if (part.kind === "answer") {
         return `\n\n${part.text}\n\n`;

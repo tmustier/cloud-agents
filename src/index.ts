@@ -1544,7 +1544,7 @@ async function answerApi(
           : json({ error: "This conversation is still too short to compact." }, 409);
       }
       if (request.method === "POST" && action === "abort") {
-        await agent.abort();
+        await agent.abort(owner);
         return json({ aborted: true });
       }
       if (request.method === "POST" && action === "retry") {

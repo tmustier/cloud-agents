@@ -168,7 +168,7 @@ export function Chat({
     onLiveBusy?.(reportedBusy);
   }, [reportedBusy, onLiveBusy]);
   const workspace = useWorkspace();
-  const access = agent?.access ?? "owner";
+  const access = agent === undefined ? "view" : (agent.access ?? "owner");
   const isMine = access === "owner";
   const ownerName = nameIn(workspace, agent?.owner);
   const me = workspace?.me.owner ?? (isMine ? agent?.owner : undefined);
@@ -214,7 +214,7 @@ export function Chat({
     }
     const path = shows ? `/a/${id}/changes` : `/a/${id}`;
     if (location.pathname !== path) {
-      go(path);
+      go(path, isRoomy);
     }
   };
 
@@ -446,17 +446,18 @@ export function Chat({
   const model = live?.model ?? agent?.model ?? usual?.model ?? "";
   const thinking = live?.thinking ?? usual?.thinking ?? "";
   const choice: Choice = picked ?? { model, thinking, speed: live?.speed ?? "standard" };
+  const changing = useAction();
+  const saves = useRef(Promise.resolve());
   const configure = (next: Choice) => {
-    void action.run(async () => {
-      setPicked(next);
-      try {
+    setPicked(next);
+    saves.current = saves.current.then(async () => {
+      await changing.run(async () => {
         await api.settings(id, next);
         if (models !== undefined && next.model !== model) {
           rememberChoice(models, next);
         }
-      } finally {
-        setPicked(undefined);
-      }
+      });
+      setPicked((current) => (current === next ? undefined : current));
     });
   };
   // A summary starts the context over; its size is known with the next answer.
@@ -563,7 +564,7 @@ export function Chat({
       label: "Mark as unread",
       run: async () => {
         await api.seen(id, 0);
-        go("/");
+        toList();
       },
     },
     usageItem,
@@ -605,7 +606,9 @@ export function Chat({
       label: seesChanges ? "Hide changed files" : "Show changed files",
       run: () => showWork(!seesChanges),
     },
-    { name: "reply", label: "Write a message", run: () => composer.current?.focus() },
+    ...(access === "view"
+      ? []
+      : [{ name: "reply", label: "Write a message", run: () => composer.current?.focus() }]),
     ...(hasDesktop
       ? [{ name: "desktop", label: "Show the desktop", run: () => go(`/a/${id}/desktop`) }]
       : []),
@@ -654,7 +657,7 @@ export function Chat({
   const figures = {
     context: measured?.context,
     cached: measured?.cached,
-    size: models?.models.find((one) => one.id === choice.model)?.contextWindow,
+    size: models?.models.find((one) => one.id === (measured?.model ?? model))?.contextWindow,
     spent: agent?.usageCost ?? 0,
     onUsage: () => {
       setShowMore(false);
@@ -675,6 +678,7 @@ export function Chat({
       {isMine && (
         <ModelPicker models={models.models} value={choice} onChange={configure} inCard={narrow} />
       )}
+      {!narrow && !isMine && <span className="quiet">{modelName(choice.model)}</span>}
       {!narrow && <Figures {...figures} />}
     </>
   );
@@ -949,7 +953,7 @@ export function Chat({
                 onEnd={(schedule) => act(() => api.schedule(id, "stop", schedule))}
               />
             )}
-            <Notice problem={action.problem} />
+            <Notice problem={action.problem ?? changing.problem} />
             {isMine && (
               <Standing
                 agent={id}
@@ -998,7 +1002,7 @@ export function Chat({
           )}
           {isMine && (
             <NextSteps
-              replies={repliesAt(read, agent)}
+              replies={repliesAt(read, agent, known?.entries)}
               about={newest}
               busy={busy || live === undefined || onTheirWay.length > 0}
               onArchive={
@@ -1016,8 +1020,8 @@ export function Chat({
               send={(text, key) => post({ text, files: [], key }, true, false)}
             />
           )}
-          {access === "view" ? (
-            <ReadOnly owner={ownerName} />
+          {agent === undefined ? null : access === "view" ? (
+            <ReadOnly owner={ownerName} model={model ? modelName(model) : undefined} />
           ) : (
             <MessageBox
               key={id}
@@ -1042,7 +1046,13 @@ export function Chat({
                   await stop();
                 },
               }}
-              placeholder={isMine ? "Message this agent" : `Message ${ownerName}’s agent`}
+              placeholder={
+                isMine
+                  ? "Message this agent"
+                  : narrow
+                    ? `Message ${ownerName}’s agent`
+                    : `Message ${ownerName}’s agent · Uses their sign-ins and budget`
+              }
               uploadTo={isMine ? undefined : id}
               files={files}
               answers={answers}
@@ -1082,7 +1092,7 @@ export function Chat({
                         {[agent?.project?.name, agent?.repo].filter(Boolean).join(" · ")}
                       </p>
                     )}
-                    {!isMine && (
+                    {!isMine && agent !== undefined && (
                       <p className="quiet">
                         {ownerName}’s agent, shared with the workspace to{" "}
                         {access === "prompt"
@@ -1162,7 +1172,10 @@ export function Chat({
           <Rename
             name={agent.name}
             onClose={() => setRenaming(false)}
-            onRename={(name) => act(() => api.rename(id, name))}
+            onRename={async (name) => {
+              await api.rename(id, name);
+              await refresh();
+            }}
           />
         )}
       </section>
@@ -1170,7 +1183,21 @@ export function Chat({
       <PanelContext value={isRoomy ? { tabs, close: () => showWork(false) } : undefined}>
         <div className="beside-slot" inert={!seesPanel && isRoomy}>
           {renderedPanel?.kind === "changes" && (
-            <Changes id={id} read={changes} onComment={comment} />
+            <Changes
+              id={id}
+              name={agent?.name}
+              read={changes}
+              onComment={
+                access === "view"
+                  ? undefined
+                  : (path, line) => {
+                      comment(path, line);
+                      if (!isRoomy) {
+                        back(`/a/${id}`);
+                      }
+                    }
+              }
+            />
           )}
           {renderedPanel?.kind === "desktop" && (
             <Suspense fallback={<p className="quiet pad">Loading desktop…</p>}>
@@ -1197,22 +1224,48 @@ function Rename({
   onClose,
 }: {
   name: string;
-  onRename: (name: string) => void;
+  onRename: (name: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const action = useAction();
+  const [next, setNext] = useState(name);
+  const ready = !action.pending && next.trim() !== "" && next.trim() !== name;
   return (
-    <dialog ref={(element) => element?.showModal()} aria-label="Rename" onClose={onClose}>
+    <dialog
+      className="share"
+      ref={(element) => {
+        if (element?.open === false) {
+          element.showModal();
+        }
+      }}
+      aria-label="Rename"
+      onClose={onClose}
+    >
       <form
-        method="dialog"
         onSubmit={(event) => {
-          const next = new FormData(event.currentTarget).get("name");
-          if (typeof next === "string" && next.trim() !== "" && next.trim() !== name) {
-            onRename(next.trim());
+          event.preventDefault();
+          if (ready) {
+            void action.run(() => onRename(next.trim())).then((saved) => saved && onClose());
           }
         }}
       >
-        <Input name="name" aria-label="Name" defaultValue={name} autoFocus />
-        <Button type="submit">Rename</Button>
+        <h2>Rename agent</h2>
+        <Input
+          name="name"
+          aria-label="Name"
+          value={next}
+          onChange={(event) => setNext(event.target.value)}
+          autoFocus
+        />
+        <Notice problem={action.problem} />
+        <div className="share-acts">
+          <Button type="submit" disabled={!ready}>
+            Rename
+          </Button>
+          <button type="button" className="plain" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
       </form>
     </dialog>
   );
