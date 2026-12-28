@@ -155,9 +155,13 @@ import type { SelectedModel } from "./models";
 import {
   DEFAULT_MODEL,
   DEFAULT_THINKING,
+  LEVELS,
+  modelOptions,
   modelProviders,
+  parseModes,
   persistentInstructions,
   providerWithModes,
+  readSettings,
   selectModel,
 } from "./models";
 import { flushReplies } from "./replies";
@@ -341,6 +345,7 @@ Other agents and files:
 - agent_transcript reads any of your owner's agent transcripts, with times (omit id for your own); sessions_sql queries all of them as a database, for questions across agents and over time.
 - When you mention another agent to your owner, write its id (the whole id, or its first eight characters): their page shows it as that agent's name, which opens it.
 - agent_start starts a child agent (on a cloud sandbox or on a paired \`runner:<id>\`). By default it returns immediately and the child's reply arrives later as a message that wakes you; pass wait=true to park until it finishes and receive the result inline.
+- agent_settings changes the model, effort or speed of an agent, yourself included.
 - agent_send messages an existing agent (with optional steer=true or wait=true). When one answer settles several of your asynchronous requests, you get one message listing their operation IDs.
 - agent_stop stops an agent (pass tree=true to stop it and all of its descendants).
 - agent_archive puts finished agents away, yourself included, when your owner or your task asks for it.
@@ -1929,6 +1934,7 @@ export class Agent extends DurableObject<Env> {
               type: "string",
               description: "Optional provider/model override (defaults to your own model).",
             },
+            ...MODE_PARAMETERS,
             wait: {
               type: "boolean",
               description: "If true, park until the child finishes and return its answer directly.",
@@ -2031,7 +2037,11 @@ export class Agent extends DurableObject<Env> {
           if (childAllowedDomains !== undefined) {
             spawnInput.allowedDomains = childAllowedDomains;
           }
-          const first: FirstMessage = {};
+          const modes = parseModes(model, args["thinking"], args["speed"]);
+          if ("error" in modes) {
+            return toolSays(`${modes.error}. Nothing was started.`, true);
+          }
+          const first: FirstMessage = modes;
           if (typeof args["repo"] === "string" && args["repo"].trim() !== "") {
             const refusal = repoRefusal(resolvedTarget);
             if (refusal !== undefined) {
@@ -2069,6 +2079,46 @@ export class Agent extends DurableObject<Env> {
               },
             ],
           };
+        },
+      },
+      {
+        name: "agent_settings",
+        description:
+          "Change the model, the effort or the speed of one of your owner's cloud agents, yourself included, from its next model request on. It doesn't wake the agent.",
+        parameters: {
+          type: "object",
+          required: ["id"],
+          properties: {
+            id: { type: "string", description: "Agent id from agents_list." },
+            model: { type: "string", description: "Its new provider/model." },
+            ...MODE_PARAMETERS,
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const id = typeof args["id"] === "string" ? args["id"].trim() : "";
+          const owner = await this.#owner();
+          const control = this.#controlFor(owner);
+          const target = await control.agent(owner, id);
+          if (target === undefined) {
+            return toolSays(`No agent ${id}. Use agents_list.`, true);
+          }
+          const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
+          const change = readSettings(
+            args,
+            target.model,
+            modelOptions(new Set(signedIn), await control.antigravityPlan(owner)),
+          );
+          if ("error" in change) {
+            return toolSays(`${change.error}. Nothing was changed.`, true);
+          }
+          const changed = Object.entries(change).map(([name, value]) => `${name} ${value}`);
+          if (changed.length === 0) {
+            return toolSays("Give a model, thinking or speed to change.", true);
+          }
+          await (id === self ? this : exports.Agent.getByName(id)).configure(change);
+          return toolSays(`"${target.name}" now has ${changed.join(", ")}.`);
         },
       },
       {
@@ -4886,6 +4936,20 @@ function whyFailed(failure: RunFailure): string {
   const { reason, detail } = explainRunFailure(failure);
   return failureLine(detail ?? reason);
 }
+
+const MODE_PARAMETERS = {
+  thinking: {
+    type: "string",
+    enum: [...LEVELS, "persistent"],
+    description:
+      "How hard it thinks. persistent, for GPT-6.3 Astra alone, keeps going until the goal is reached and verified. Default: medium.",
+  },
+  speed: {
+    type: "string",
+    enum: ["standard", "fast", "ultrafast"],
+    description: "Faster costs more of the subscription, and only some models have it.",
+  },
+};
 
 function startingAfter<Tool extends ToolRegistration>(
   ready: () => Promise<void>,

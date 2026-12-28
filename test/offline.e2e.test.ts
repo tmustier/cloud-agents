@@ -1150,7 +1150,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const card = `document.querySelector(".chat .questions")`;
     const press = (scope: string, label: string) =>
       until(
-        `(() => { const button = [...(${scope}?.querySelectorAll("button") ?? [])].find((one) => one.innerText.startsWith(${JSON.stringify(label)}) && !one.disabled); button?.click(); return button !== undefined; })()`,
+        `(() => { const button = [...(${scope}?.querySelectorAll("button") ?? [])].find((one) => one.innerText.includes(${JSON.stringify(label)}) && !one.disabled); button?.click(); return button !== undefined; })()`,
       );
     await press(question("Release it?"), "Yes");
     await press(question("Tell Grace?"), "No");
@@ -2229,6 +2229,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `${path}/settings`, { model: sol, speed: "ultrafast" });
     await worker.api("POST", `${path}/messages`, { text: "Fourth" });
     await says(id, "assistant", "Tier: ultrafast; efforts: high");
+  });
+
+  it("lets an agent choose the effort and speed of one it starts, and change them", async () => {
+    await worker.api(
+      "PUT",
+      "/credentials/openai-codex",
+      await chatGptSignIn().read("openai-codex"),
+    );
+    const astra = { model: "openai-codex/gpt-6.3-astra", thinking: "persistent" };
+    const parent = await start(
+      `/agent_start ${JSON.stringify({ task: "First", ...astra, speed: "fast" })}`,
+    );
+    const child = await vi.waitUntil(
+      async () => (await rows("/agents")).find((row) => row["parentId"] === parent)?.["id"],
+      WAIT,
+    );
+    if (typeof child !== "string") {
+      throw new Error("The agent it started has no id");
+    }
+    await says(child, "assistant", "Tier: priority; efforts: disabled");
+    const change = { id: child, thinking: "high", speed: "standard" };
+    await worker.api("POST", `/agents/${parent}/messages`, {
+      text: `/agent_settings ${JSON.stringify(change)}`,
+    });
+    await says(parent, "assistant", "now has thinking high, speed standard");
+    await worker.api("POST", `/agents/${child}/messages`, { text: "Second" });
+    await says(child, "assistant", "Tier: standard; efforts: disabled → high");
+    const refused = await start(
+      `/agent_start ${JSON.stringify({ task: "No", thinking: "persistent" })}`,
+    );
+    await says(refused, "assistant", "does not support Persistent. Nothing was started.");
   });
 
   it("opens the chat menu sheet on mobile and usage modal on desktop above the chat pane", async () => {

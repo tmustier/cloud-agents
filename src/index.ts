@@ -8,7 +8,7 @@ import type { ProjectChange } from "./agent-projects";
 import type { Project } from "./project";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { accessEmail, accessSettings, pagePrincipal, signedInUntil } from "./access";
-import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseModes } from "./models";
+import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, parseModes, readSettings } from "./models";
 import {
   controlNameForOwner,
   extractBearerToken,
@@ -39,13 +39,7 @@ import { JOB_NAME } from "./job-spec";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
 import { answerSecrets } from "./secrets-api";
-import type {
-  AgentRecord,
-  AgentSettings,
-  FileRef,
-  FirstMessage,
-  MessageEnvelope,
-} from "./protocol";
+import type { AgentRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import { answerPortal, isPort, isPortalHost, portalEntrance, portalSettings } from "./portals";
 import { parseTestCopy } from "./test-copy";
 import { formatAgentTarget, parseAgentTarget, runnerDoName, networkRoute } from "./runner-protocol";
@@ -1406,27 +1400,15 @@ async function answerApi(
         }
       }
       if (request.method === "POST" && action === "settings") {
-        const body = await readOptionalJsonObject(request);
-        const change: AgentSettings = {};
-        if (body["model"] !== undefined) {
-          const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
-          const model = modelOptions(new Set(signedIn), await control.antigravityPlan(owner)).find(
-            ({ id: known }) => known === body["model"],
-          );
-          if (model === undefined) {
-            return json({ error: "no such model" }, 400);
-          }
-          change.model = model.id;
-        }
-        const modes = parseModes(
-          change.model ?? agentRecord.model,
-          body["thinking"],
-          body["speed"],
+        const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
+        const change = readSettings(
+          await readOptionalJsonObject(request),
+          agentRecord.model,
+          modelOptions(new Set(signedIn), await control.antigravityPlan(owner)),
         );
-        if ("error" in modes) {
-          return json(modes, 400);
+        if ("error" in change) {
+          return json(change, 400);
         }
-        Object.assign(change, modes);
         await agent.configure(change);
         return json({ ok: true });
       }
