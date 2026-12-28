@@ -124,7 +124,9 @@ import {
   slackEscape,
   slackPostMessage,
 } from "./slack";
-import type { SlackBlock } from "./slack";
+import type { SlackBlock, SlackPostResult } from "./slack";
+import { SlackCards } from "./slack-cards";
+import type { SlackCall } from "./slack-card-store";
 import { objectName } from "./object-name.ts";
 
 registerLazyOAuthFlows();
@@ -244,6 +246,7 @@ export class Control extends DurableObject<Env> {
   readonly #workerWatches: WorkerWatches;
   readonly #jobWatches: JobWatches;
   readonly #approvalAlerts: ApprovalAlertJobs;
+  readonly #slackCards: SlackCards;
   readonly #secrets: SecretStore;
   readonly #details: DetailsStore;
   readonly #projectSnapshots: ProjectSnapshots;
@@ -342,12 +345,18 @@ export class Control extends DurableObject<Env> {
       },
     });
     this.#approvalAlerts = new ApprovalAlertJobs(ctx.storage.sql, (notice) => this.#notify(notice));
+    this.#slackCards = new SlackCards(
+      ctx.storage.sql,
+      () => this.#resolveSlackBotToken(this.#owner()),
+      (work) => ctx.waitUntil(work),
+    );
     this.lifecycle = Lifecycle.install(this)
       .use(this.#approvalAlerts)
       .use(this.connectors.mcp)
       .use(this.#watches)
       .use(this.#landings)
-      .use(this.#jobWatches);
+      .use(this.#jobWatches)
+      .use(this.#slackCards);
     void ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
 				owner TEXT NOT NULL, provider TEXT NOT NULL, credential TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -427,6 +436,7 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql
         .exec(`CREATE INDEX IF NOT EXISTS idx_approval_alert ON approvals (alert_at)
         WHERE alert_at IS NOT NULL AND decision IS NULL AND withdrawn_at IS NULL`);
+      ensureColumn(this.ctx.storage.sql, "approvals", "slack_actor", "TEXT");
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
 				owner TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
 				PRIMARY KEY (owner, key))`);
@@ -1212,9 +1222,10 @@ export class Control extends DurableObject<Env> {
     allow: boolean,
     reason?: string,
     of?: AskingCall,
+    slackActor?: string,
   ): DecidedApproval | { conflict: string } {
     try {
-      return this.#decide(prefix, allow, reason, of);
+      return this.#decide(prefix, allow, reason, of, slackActor);
     } catch (error) {
       if (error instanceof Error && error.name === "ApprovalConflict") {
         return { conflict: error.message };
@@ -1223,7 +1234,13 @@ export class Control extends DurableObject<Env> {
     }
   }
 
-  #decide(prefix: string, allow: boolean, reason?: string, of?: AskingCall): DecidedApproval {
+  #decide(
+    prefix: string,
+    allow: boolean,
+    reason?: string,
+    of?: AskingCall,
+    slackActor?: string,
+  ): DecidedApproval {
     const now = Date.now();
     const { agentId, taskId, key, tool, argumentsJson, draftJson, decision } = approvalToDecide(
       { pending: this.approvals(true), recent: this.#approvalRows("undelivered") },
@@ -1233,12 +1250,14 @@ export class Control extends DurableObject<Env> {
     const made = decision ?? { allow, at: now, ...(reason && { reason }) };
     if (decision === undefined) {
       this.ctx.storage.sql.exec(
-        "UPDATE approvals SET decision = ? WHERE agent_id = ? AND task_id = ? AND key = ?",
+        "UPDATE approvals SET decision = ?, slack_actor = ? WHERE agent_id = ? AND task_id = ? AND key = ?",
         JSON.stringify(made),
+        slackActor ?? null,
         agentId,
         taskId,
         key,
       );
+      this.#slackCards.changed();
       this.#syncAgentApprovalCount(agentId);
     }
     return {
@@ -1260,6 +1279,7 @@ export class Control extends DurableObject<Env> {
       taskId,
       key,
     );
+    this.#slackCards.changed();
   }
 
   async #resolveSlackBotToken(owner: string): Promise<string | undefined> {
@@ -1286,7 +1306,7 @@ export class Control extends DurableObject<Env> {
       words,
       active,
     }: { text: string; blocks: Array<SlackBlock>; words: string; active?: () => boolean },
-    onSent = () => {},
+    onSent: (sent?: SlackPostResult) => void = () => {},
   ): Promise<Delivery> {
     const { delivery, inSlack } = await tellOwner({
       notify: () => this.#push(agentId, words, active),
@@ -1302,7 +1322,7 @@ export class Control extends DurableObject<Env> {
     agentId: string,
     text: string,
     blocks: Array<SlackBlock>,
-    onSent: () => void,
+    onSent: (sent: SlackPostResult) => void,
     active?: () => boolean,
   ): Promise<Delivery> {
     const owner = this.#owner();
@@ -1314,8 +1334,9 @@ export class Control extends DurableObject<Env> {
           ? undefined
           : slackPostMessage({ botToken, user, text: slackEscape(text), blocks });
       },
-      keep: ({ channel, ts }) => {
-        onSent();
+      keep: (sent) => {
+        onSent(sent);
+        const { channel, ts } = sent;
         if (channel !== undefined && ts !== undefined) {
           this.bindSlackThread(channel, ts, owner, agentId);
         }
@@ -1549,7 +1570,12 @@ export class Control extends DurableObject<Env> {
           [view.title, ...view.fields.map(({ name, value }) => `${name}: ${value}`)].join("\n"),
         ),
       },
-      sent,
+      (posted) => {
+        sent();
+        if (posted !== undefined) {
+          this.#slackCards.keep({ agentId, taskId: ask.taskId, key: ask.key }, posted);
+        }
+      },
     );
   }
 
@@ -1654,6 +1680,7 @@ export class Control extends DurableObject<Env> {
     threadTs: string,
     text: string,
     blocksJson?: string,
+    call?: SlackCall,
   ): Promise<boolean> {
     const botToken = await this.#resolveSlackBotToken(owner);
     if (botToken === undefined) {
@@ -1674,6 +1701,9 @@ export class Control extends DurableObject<Env> {
           return false;
         }
         throw new Error(`Slack chat.postMessage failed: ${result.error ?? "unknown"}`);
+      }
+      if (call) {
+        this.#slackCards.keep(call, result);
       }
     }
     return true;
@@ -1696,21 +1726,25 @@ export class Control extends DurableObject<Env> {
       }
     }
     if (changed) {
+      this.#slackCards.changed();
       this.#syncAgentApprovalCount(agentId, status);
     }
   }
 
   /** True when the call already picked up a decision on wake, before the signal reached it. */
   closeUndelivered(agentId: string, taskId: string, key: string): boolean {
-    return (
+    const delivered =
       this.ctx.storage.sql.exec(
         `UPDATE approvals SET withdrawn_at = ? WHERE agent_id = ? AND task_id = ? AND key = ? AND delivered_at IS NULL`,
         Date.now(),
         agentId,
         taskId,
         key,
-      ).rowsWritten === 0
-    );
+      ).rowsWritten === 0;
+    if (!delivered) {
+      this.#slackCards.changed();
+    }
+    return delivered;
   }
 
   #syncAgentApprovalCount(agentId: string, status: AgentRunState = "running"): void {

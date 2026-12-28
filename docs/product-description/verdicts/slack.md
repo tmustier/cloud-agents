@@ -9,7 +9,7 @@
 | S7 | left | Channels use app mentions. Reading ordinary channel conversation would require changing Slack subscriptions and permissions. |
 | S8 | left | `!stop` means the whole agent and `--tree` includes descendants. Run-only interrupt remains in the CLI and page, not a new Slack command. |
 | S9 | duplicate | AP-1: approval withdrawal on stop belongs to the shared lifecycle, not a Slack-specific transition. |
-| S10 | left | Errors now use `isBeside` so a stale press cannot erase the request. External decisions and expiry still do not refresh every copy: no per-call registry of posted cards. |
+| S10 | fixed | `SlackCards` edits tracked DM and `!approvals` copies by agent, task and key. `test/slack-card-store.test.ts` covers decisions outside Slack, late posts, withdrawal during an edit, expiry, restart and a rate-limited copy. A stale press still answers beside the request (`isBeside`). |
 | S11 | fixed | `approvalText` already marks an excerpt. `#notify` and `!approvals` now pass `agentPage` for the primary owner with a domain. Link and section size tested. |
 | S12 | left | `tellOwner` avoids a duplicate DM if a signed-in device took the push. `!status` shows approval state; `!approvals` retrieves cards privately. |
 | S13 | fixed | `Agent.#reconcile` no longer promises details from `!status`. Dispatch uses `moveLine`, including failure activity when available. |
