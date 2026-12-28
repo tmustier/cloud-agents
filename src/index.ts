@@ -65,6 +65,7 @@ import {
   verifySlackSignature,
 } from "./slack";
 import { agentPage } from "./owner-message";
+import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
@@ -1901,8 +1902,10 @@ async function dispatchSlackMessage(
   const defaultOwner = env.OWNER;
   const control = controlForOwner(owner, defaultOwner);
   const command = parseSlackCommand(event.text);
-  const reply = (text: string, blocksJson?: string) =>
-    control.postSlackReply(owner, event.channel, event.threadTs, text, blocksJson).catch(() => {});
+  const reply = (text: string, blocksJson?: string, call?: SlackCall) =>
+    control
+      .postSlackReply(owner, event.channel, event.threadTs, text, blocksJson, call)
+      .catch(() => {});
 
   if (event.hasFiles) {
     await reply(
@@ -1953,7 +1956,11 @@ async function dispatchSlackMessage(
           agentId: item.agentId,
         }),
       });
-      await reply(slackEscape(viewOf(item).title), JSON.stringify(blocks));
+      await reply(slackEscape(viewOf(item).title), JSON.stringify(blocks), {
+        agentId: item.agentId,
+        taskId: item.taskId,
+        key: item.key,
+      });
     }
     return;
   }
@@ -2105,6 +2112,7 @@ async function handleSlackInteractions(
       allow,
       allow ? undefined : "Refused from Slack",
       action.of,
+      action.userId,
     );
     if ("conflict" in approval) {
       throw new Error(approval.conflict);

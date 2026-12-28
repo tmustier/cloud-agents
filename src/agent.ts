@@ -83,6 +83,8 @@ import {
   uiViewType,
 } from "./ui-views";
 import {
+  alertReceipt,
+  alreadyAlerted,
   automaticName,
   failureLine,
   isInputOf,
@@ -213,6 +215,7 @@ import type {
   FirstMessage,
   RunFailure,
 } from "./protocol";
+import { lastSaid } from "./last-said";
 import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-view";
 import type {
   LiveTool,
@@ -392,7 +395,7 @@ Going ahead: judge for yourself when to act and when to ask first. Say in your l
 
 ${OUTSIDE_TEXT}
 
-What the list shows: a smaller model reads the last ${MAX_JUDGED} characters of your answer to describe the result and whether you need your owner. An automatic alert includes up to the last ${MAX_TOLD} characters; a phone notification may be shorter. A successful alert_owner already counts as telling them for this turn.
+What the list shows: a smaller model reads the last ${MAX_JUDGED} characters of your answer to describe the result and whether you need your owner. An automatic alert includes up to the last ${MAX_TOLD} characters; a phone notification may be shorter. A successful alert_owner can cover the same question. A different question or a later failure can still notify them.
 
 Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. A link to a file on your machine opens nothing for them: send them the file with send_file, or link to it on GitHub. In this order: the result, in a sentence; what you need from them, if anything; then what applies of \`**Chose for you:**\`, \`**Checked:**\`, \`**Not checked:**\` and \`**Left open:**\`, each with a line or a short list; then the rest, kept short, as they often read it on a phone. The page draws those four as a strip below the result and folds what follows them, showing the bold labels of its parts. Put each question with ask_owner, not in prose: in one line that a "yes" can only answer one way, with your pick and what each answer sets off. Your owner sees them with buttons right under your last message, so don't repeat them there. If another agent started you, that agent is the one to ask.
 
@@ -710,7 +713,9 @@ export class Agent extends DurableObject<Env> {
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
-        const codingTools = withDoing(readImagesSafely(createCodingTools()));
+        const codingTools = withDoing(
+          readImagesSafely(createCodingTools(), this.#runnerTarget?.read),
+        );
         const steps: StepSource = {
           bridge: (epoch) => this.#antigravity.known(epoch),
           stopTurn: () => this.#antigravity.stopTurn(),
@@ -2596,10 +2601,16 @@ export class Agent extends DurableObject<Env> {
             return { output: [{ type: "text", text }], isError: true };
           }
           const control = this.#controlFor(await this.#owner());
+          const { kv } = this.ctx.storage;
+          const start = kv.get<Asked>("asked")?.at;
+          const open = kv.get<Array<Ask>>("asks") ?? [];
           const failed = await control.alertOwner(this.#selfId(), message);
-          if (failed === undefined) {
-            const { live } = await this.#live();
-            this.#noteTold(live?.run?.inputs ?? []);
+          const current = kv.get<Asked>("asked");
+          if (failed === undefined && current !== undefined && current.at === start) {
+            kv.put<Asked>("asked", {
+              ...current,
+              alert: alertReceipt(message, open, current.alert),
+            });
           }
           const text =
             failed === undefined
@@ -3487,9 +3498,14 @@ export class Agent extends DurableObject<Env> {
     kv.put<Array<Ask>>("asks", left);
     kv.put("skipped", [kv.get<string>("skipped"), note].filter(Boolean).join("\n"));
     const outcome = kv.get<Outcome>("outcome");
-    if (left.length === 0 && outcome !== undefined) {
-      kv.put<Outcome>("outcome", { ...outcome, needsAnswer: false, replies: [] });
-      kv.delete("question");
+    if (outcome !== undefined && outcome.needsAnswer) {
+      if (left.length === 0) {
+        const { tellAt: _, tellTries: __, ...rest } = outcome;
+        kv.put<Outcome>("outcome", { ...rest, needsAnswer: false, replies: [] });
+        kv.delete("question");
+      } else {
+        kv.put<Outcome>("outcome", { ...outcome, ...questionOf(left) });
+      }
     }
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record !== undefined) {
@@ -4499,17 +4515,18 @@ export class Agent extends DurableObject<Env> {
    * Notes that a run has work to do, and for whom. What the last one came to is over once a person wrote; until then its
    * question stays open.
    */
-  #runAsked(text: string, owed: boolean, byPerson: boolean): void {
+  #runAsked(text: string, owed: boolean, byOwner: boolean): void {
     const { kv } = this.ctx.storage;
     const asked = kv.get<Asked>("asked");
-    const before = byPerson ? undefined : (kv.get<Outcome>("outcome") ?? asked?.before);
+    const before = byOwner ? undefined : (kv.get<Outcome>("outcome") ?? asked?.before);
     kv.put<Asked>("asked", {
       text: text.slice(0, MAX_JUDGED),
       at: Date.now(),
       owed: owed || asked?.owed === true,
+      byOwner: byOwner || (asked?.ended === undefined && asked?.byOwner === true),
       ...(before !== undefined && { before }),
     });
-    if (byPerson) {
+    if (byOwner) {
       kv.delete("question");
     }
     kv.delete("outcome");
@@ -4556,27 +4573,11 @@ export class Agent extends DurableObject<Env> {
   /** The answer to the last message, and when the conversation last grew. */
   async #lastSaid() {
     const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
-    const asked = items.findIndex((entry) => entry.model?.some(({ role }) => role === "user"));
-    const answers = (asked === -1 ? items : items.slice(0, asked)).flatMap((entry) =>
-      (entry.model ?? []).flatMap((message) =>
-        message.role === "assistant"
-          ? [{ entry: Number(entry.id), message, text: answerText(message) }]
-          : [],
-      ),
-    );
-    return {
-      answer: answers.find(({ text }) => text !== ""),
-      /** The entry that settled the inputs of the run, if it answered. */
-      settledBy: answers[0]?.entry,
-      at: items.flatMap((entry) => entry.model ?? []).find((message) => "timestamp" in message)
-        ?.timestamp,
-      /** The newest entry a client gets to see. */
-      through: Number(items.find((entry) => toTimelineEntry(entry) !== undefined)?.id ?? 0),
-    };
+    return lastSaid(items);
   }
 
-  /** Keeps which inputs' answers reached the owner in Slack, by whichever way. */
-  #noteTold(inputs: ReadonlyArray<SubmissionId>): void {
+  /** Keeps which inputs' answers reached the Slack thread that asked. */
+  #noteThreadReply(inputs: ReadonlyArray<SubmissionId>): void {
     const { kv } = this.ctx.storage;
     const known = kv.get<Array<SubmissionId>>("toldInputs") ?? [];
     kv.put("toldInputs", [...known, ...inputs].slice(-MAX_TOLD_INPUTS));
@@ -4875,7 +4876,8 @@ export class Agent extends DurableObject<Env> {
     } else if (isStillOpen === false) {
       kv.delete("question");
     }
-    this.#keepOutcome({ ...verdict, ...ended }, asked, record, false);
+    const told = alreadyAlerted(now.alert, answer?.text ?? "", asks);
+    this.#keepOutcome({ ...verdict, ...ended }, now, record, told ? "told" : "answered");
     const kept = kv.get<Outcome>("outcome");
     if (kept !== undefined) {
       // Only now: the owner was told of this question when it was asked.
@@ -4893,11 +4895,22 @@ export class Agent extends DurableObject<Env> {
     outcome: Omit<Outcome, "owed">,
     asked: Asked,
     record: AgentRecord,
-    failed: boolean,
+    end: "told" | "answered" | "failed",
   ): void {
     const { kv } = this.ctx.storage;
     const run = { ...outcome, owed: asked.owed };
-    const at = tellAt({ ...run, failed, isChild: record.parentId !== undefined }, Date.now());
+    const at =
+      end === "told"
+        ? undefined
+        : tellAt(
+            {
+              ...run,
+              failed: end === "failed",
+              isChild: record.parentId !== undefined,
+              byOwner: asked.byOwner === true,
+            },
+            Date.now(),
+          );
     kv.put<Outcome>("outcome", at === undefined ? run : { ...run, tellAt: at });
     kv.delete("asked");
   }
@@ -4929,7 +4942,7 @@ export class Agent extends DurableObject<Env> {
     }
     if (end === "failed") {
       const outcome = { ...ended, needsAnswer: false, replies: [] };
-      this.#keepOutcome(outcome, asked, record, true);
+      this.#keepOutcome(outcome, asked, record, "failed");
       kv.put<Asked>("failedAsked", asked);
     }
     kv.delete("asked");
@@ -4950,32 +4963,38 @@ export class Agent extends DurableObject<Env> {
       return outcome.tellAt - Date.now();
     }
     const { answer, settledBy } = await this.#lastSaid();
+    const inThread = await this.#repliedInSlack({
+      failed: failure?.inputs ?? [],
+      ...(failure === undefined && settledBy !== undefined && { answer: settledBy }),
+    });
+    const current = kv.get<Outcome>("outcome");
+    if (current?.through !== outcome.through || current.tellAt !== outcome.tellAt) {
+      return undefined;
+    }
     const text =
       failure === undefined
         ? outcomeAlert(
-            outcome.line,
+            current.line,
             answer?.text.replace(NO_REPLY, "") ?? "",
             kv.get<Array<Ask>>("asks") ?? [],
           )
         : outcomeAlert("It stopped before it was done", whyFailed(failure));
     const isDone =
-      (await this.#toldElsewhere({
-        failed: failure?.inputs ?? [],
-        ...(failure === undefined && settledBy !== undefined && { answer: settledBy }),
-      })) ||
+      inThread ||
       (await this.#controlFor(record.owner)
         .alertUnlessSeen(record.owner, record.id, outcome.through, text)
         .catch(() => false));
-    if (kv.get<Outcome>("outcome")?.through !== outcome.through) {
+    const latest = kv.get<Outcome>("outcome");
+    if (latest?.through !== outcome.through || latest.tellAt !== outcome.tellAt) {
       return undefined;
     }
-    const next = afterTelling(outcome, isDone, Date.now());
+    const next = afterTelling(latest, isDone, Date.now());
     kv.put<Outcome>("outcome", next);
     return next.tellAt === undefined ? undefined : next.tellAt - Date.now();
   }
 
-  /** Whether a Slack thread got this run's answer, or the agent alerted its owner during it. */
-  async #toldElsewhere(run: RunEnd): Promise<boolean> {
+  /** Whether a Slack thread got this run's answer. */
+  async #repliedInSlack(run: RunEnd): Promise<boolean> {
     for (const id of this.ctx.storage.kv.get<Array<SubmissionId>>("toldInputs") ?? []) {
       const input = await this.#submissions?.submission(id, BACKGROUND_CONTEXT);
       if (input !== undefined && isInputOf(run, input)) {
@@ -5203,7 +5222,7 @@ export class Agent extends DurableObject<Env> {
           );
           if (posted) {
             const inputs = await Promise.all(ids.map(submission));
-            this.#noteTold(inputs.flatMap((input) => (input ? [input.id] : [])));
+            this.#noteThreadReply(inputs.flatMap((input) => (input ? [input.id] : [])));
           }
         },
         delivered: (ids) =>

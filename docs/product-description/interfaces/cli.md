@@ -174,7 +174,7 @@ The CLI has no "before it becomes a run" that lasts: the request is sent as soon
 
 **Notifications and unread.** The CLI neither reads nor writes *seen*. Nothing read here clears *unread* or holds back the Slack or push alert. The CLI has no bell and prints nothing by itself.
 
-**Slack, the command line and Pi.** Slack and the CLI both use “Needs you” and steer by default. A decision in the CLI does not remove buttons from an old Slack card. Pi can import the saved CLI sign-in, not the shell’s environment override.
+**Slack, the command line and Pi.** Slack and the CLI both use “Needs you” and steer by default. A decision in the CLI also retires the buttons on tracked Slack cards for that call. Pi can import the saved CLI sign-in, not the shell’s environment override.
 
 **Phone and desktop.** This is a terminal, not the page. It has no phone layout or desktop pane.
 

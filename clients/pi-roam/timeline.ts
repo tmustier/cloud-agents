@@ -90,6 +90,8 @@ export type TimelineLive = {
   tools: Array<LiveTool>;
   queued: Array<QueuedMessage>;
   compacting: boolean;
+  /** Why the latest compaction failed, if requested by the owner and not since superseded. */
+  compactionFailure?: string;
   /** The `provider/model` and thinking level the next request uses. */
   model?: string;
   thinking?: string;

@@ -157,6 +157,7 @@ export function Settings({ part: asked }: { part: string | undefined }) {
     secrets,
     details,
     projects,
+    profiles,
     workspace,
   ];
   const first = signIns.problem;

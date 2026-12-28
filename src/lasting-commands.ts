@@ -13,15 +13,16 @@ import type { RemoteExecutionEnvOptions } from "@earendil-works/pi-env";
 const COMMANDS = "/run/commands";
 // agent-default (not a user rule): 2026-12-24 — how long a finished command's output is kept, in minutes.
 const KEPT_MINUTES = 10;
+// agent-default (not a user rule): 2026-12-28 — wait one output polling interval for the shell to finish before following it.
+const FOLLOW_SECONDS = 0.05;
 
 /** Which run of a command to start, or to follow if a restart cut off the one following it. */
 export type CommandRun = { id: string; isRestarted: boolean };
 
-const folderOf = (id: string) => `${COMMANDS}/${id}`;
+const folderOf = (id: string, commands = COMMANDS) => `${commands}/${id}`;
 
 // Whoever follows a command waits for its lock: after a restart nobody reaps it, so its pid stays in use once it ends.
 const RUN = String.raw`
-exec 9> "$1/lock"; flock 9
 echo $$ > "$1/pid.tmp"; mv "$1/pid.tmp" "$1/pid"
 merged='exec 2>&1; exec "$@"'
 if [ -n "$3" ]; then
@@ -35,18 +36,25 @@ echo "$code" > "$1/exit.tmp"; mv "$1/exit.tmp" "$1/exit"
 `;
 
 const START = String.raw`
-find ${COMMANDS} -mindepth 2 -maxdepth 2 -name pid -mmin +${KEPT_MINUTES} -printf '%h\n' 2>/dev/null | while read -r old; do
+find "$6" -mindepth 2 -maxdepth 2 -name pid -mmin +${KEPT_MINUTES} -printf '%h\n' 2>/dev/null | while read -r old; do
   [ -n "$(find "$old/exit" -mmin -${KEPT_MINUTES} 2>/dev/null)" ] || flock -n "$old/lock" rm -rf "$old" 2>/dev/null
 done
-mkdir -p "$1"
+mkdir -p "$1" || exit 137
+exec 9> "$1/lock"; flock 9 || exit 137
 setsid sh -c "$5" sh "$1" "$2" "$3" "$4" < /dev/null > "$1/out" 2> /dev/null &
+exec 9>&-
+if flock -w ${FOLLOW_SECONDS} "$1/lock" true; then
+  cat "$1/out"
+  IFS= read -r code 2>/dev/null < "$1/exit" || exit 137
+  exit "$code"
+fi
 `;
 
 const FOLLOW = String.raw`
 tries=0
-while [ ! -e "$1/pid" ] && [ "$tries" -lt 100 ]; do sleep 0.05; tries=$((tries + 1)); done
+while [ ! -e "$1/pid" ] && [ "$tries" -lt 100 ]; do sleep ${FOLLOW_SECONDS}; tries=$((tries + 1)); done
 flock "$1/lock" true &
-tail -c +1 -f -s 0.05 --pid=$! "$1/out" 2>/dev/null
+tail -c +1 -f -s ${FOLLOW_SECONDS} --pid=$! "$1/out" 2>/dev/null
 exit "$(cat "$1/exit" 2>/dev/null || echo 137)"
 `;
 
@@ -60,15 +68,18 @@ export const killCommand = (id: string) =>
  */
 export class LastingEnv extends RemoteExecutionEnv {
   readonly #run: CommandRun;
+  readonly #commands: string;
   readonly #kill: (id: string) => Promise<void>;
 
   constructor(
     options: RemoteExecutionEnvOptions,
     run: CommandRun,
     kill: (id: string) => Promise<void>,
+    commands = COMMANDS,
   ) {
     super(options);
     this.#run = run;
+    this.#commands = commands;
     this.#kill = kill;
   }
 
@@ -81,7 +92,7 @@ export class LastingEnv extends RemoteExecutionEnv {
       return super.exec(command, options, context);
     }
     const { id, isRestarted } = this.#run;
-    const folder = folderOf(id);
+    const folder = folderOf(id, this.#commands);
     if (isRestarted) {
       const kept = await this.exists(folder, context);
       if (!kept.ok || !kept.value) {
@@ -98,7 +109,7 @@ export class LastingEnv extends RemoteExecutionEnv {
     const milliseconds = timeout === undefined ? "" : String(Math.floor(timeout * 1000));
     const script = isRestarted ? FOLLOW : START + FOLLOW;
     const result = await super.exec(
-      ["sh", "-c", script, "sh", folder, command, seconds, milliseconds, RUN],
+      ["sh", "-c", script, "sh", folder, command, seconds, milliseconds, RUN, this.#commands],
       rest,
       context,
     );

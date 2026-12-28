@@ -8,30 +8,30 @@
 | AP-4 | duplicate | AP-1. The stopped task no longer has a card. Archive after stopping it succeeds in the offline regression. |
 | AP-5 | fixed | A message behind an approval says “Queued until you approve or decline”. To actually change the call use the card’s “Or say what to change” field, not the composer (`web/chat.tsx`, `web/approvals.tsx`). |
 | AP-6 | gone | The new card sends a reason as a refusal and changes its button to “Send back with this change” while editing. Integrated from `4bc2d41`. |
-| AP-7 | left | The list has its own scrolling area and long bodies fold, but multiple complete request cards can still take the first screen. Hiding pending decisions would need a different way to discover them. |
-| AP-8 | left | On a phone other calls are still in the list, not over this chat. Back counts news, not just approvals. A second set of cards would obscure the current task. |
+| AP-7 | kept | The list has its own scrolling area and long bodies fold, but multiple complete request cards can still take the first screen. Hiding pending decisions would need a different way to discover them. |
+| AP-8 | kept | On a phone other calls are still in the list, not over this chat. Back counts news, not just approvals. A second set of cards would obscure the current task. |
 | AP-9 | fixed | `Chat` asks for fresh list data when the parked calls change and after Stop. A network round trip remains; the five-second poll is not the only path. |
 | AP-10 | fixed | An exact stale decision now explains that the call was decided, stopped or expired, without printing the key. `approvalToDecide` and the 409 test. |
 | AP-11 | duplicate | CLI-26. Prefix/agent/task disambiguates identical calls, also covered by the real executable with stub responses. |
 | AP-12 | gone | `askView` now presents recipients, subject, body, attachments, draft link and warnings for mail, and the purpose of a typed secret. Unknown connector operations can still expose their own field names. |
 | AP-13 | fixed | The deadline stays next to the buttons. Long list bodies expand and fold via “Read all of it” and “Show less”; chat opens the whole body (`ApprovalCard`). |
 | AP-14 | left | Decision, delivery and withdrawal times are retained by Control but the conversation records the tool result rather than a separate audit event. A result cannot identify who looked at a shared button. |
-| AP-15 | left | `requestApproval` notifies on insertion, not on every wake. No reminder or retry queue for the initial alert. A new alert policy would affect all devices. |
+| AP-15 | fixed | `ApprovalAlertJobs` wakes Control after a transient first delivery failure. A restarted offline Worker retried the pending call once, not its stopped neighbour. A decision, withdrawal, deadline, acceptance or unavailable route ends retries. No extra reminders. |
 | AP-16 | duplicate | G-3. Acceptance by a signed-in device suppresses the Slack fallback. `!approvals` can retrieve the requests separately. |
-| AP-17 | duplicate | S11 covers marked excerpts and links, S10 covers preservation after refusal and remaining stale external copies. A stale press cannot approve a replacement (AP-2). |
+| AP-17 | duplicate | S11 covers marked excerpts and links, S10 covers preservation after refusal and retiring copies across interfaces. A stale press cannot approve a replacement (AP-2). |
 | AP-18 | left | Members now see “Waiting for … to decide” and “Queued until the owner decides”. The owner’s card identifies the agent, not reliably the author of the turn: a run can have several writers. |
-| AP-19 | left | Cards ask the concrete question and use “Approve” and “Don’t”; Slack, CLI, Pi and stored history still use different verbs. Kept existing client vocabulary. |
+| AP-19 | kept | Cards ask the concrete question and use “Approve” and “Don’t”; Slack, CLI, Pi and stored history still use different verbs. Kept existing client vocabulary. |
 | AP-20 | fixed | New: two presses of the same approval could race delivery and mark an executed call withdrawn. Agent records delivery in order and retries use the first stored reason. Offline simultaneous-press test. |
 | AP-21 | fixed | New: pending and retryable calls used the recent-history limit. Control now reads those two sets without a history cutoff. The history view still returns the latest 100. |
 | NS-1 | gone | Ship and Review no longer appear. Replies can arrive later but no longer replace either command. |
-| NS-2 | left | A send arrow distinguishes immediate Yes/No from text suggestions. Explicit questions, edits and Archive still have distinct effects and undo periods (`NextSteps`, `Questions`). |
+| NS-2 | kept | A send arrow distinguishes immediate Yes/No from text suggestions. Explicit questions, edits and Archive still have distinct effects and undo periods (`NextSteps`, `Questions`). |
 | NS-3 | fixed | The header and next-step Archive share `useAskArchive`, consequences and Undo. After a reply nothing that sends is substituted under the same finger (`NextSteps`). |
 | NS-4 | gone | The list has no reply buttons. The chat alone offers suggested replies for the matching, visible end (`settledEntry`, `repliesAt`). |
 | NS-5 | gone | No Ship suggestion based on branch state. A person can still ask the agent to ship. |
 | NS-6 | gone | No armed Ship state or delayed button swap. |
 | NS-7 | gone | No one-press Review command. The generic suggestions edit rather than send, except Yes and No. |
 | NS-8 | gone | No named Next action to truncate. Suggestions wrap at phone width (PD-2). |
-| NS-9 | left | Typing still hides next steps to leave room for the draft. Clearing it brings them back. This is not loss of the draft or of an explicit question. |
+| NS-9 | kept | Typing still hides next steps to leave room for the draft. Clearing it brings them back. This is not loss of the draft or of an explicit question. |
 | NS-10 | gone | Neither action exists after Stop or failure. Retry and the composer are separate. |
 | NS-11 | gone | The two commands are gone; suggested replies require a current stream with no pending work (`web/settled.ts`). |
 | NS-12 | fixed | New: writing the exact words of an option erased the editor. `Questions` keeps the mode separate from the text. Replayed in Chrome and the offline suite. |
