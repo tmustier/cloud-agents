@@ -1,8 +1,8 @@
 import { vi } from "vite-plus/test";
 import { nodeSql } from "./node-sql.ts";
-import worker, { Agent, Control, Directory } from "../src/index.ts";
+import worker, { Agent, Control, Directory, Egress } from "../src/index.ts";
 
-export { worker, Agent, Control, Directory };
+export { worker, Agent, Control, Directory, Egress };
 
 const objects = vi.hoisted(() => ({
   Agent: { getByName: vi.fn<(name: string) => Agent>() },
@@ -11,14 +11,19 @@ const objects = vi.hoisted(() => ({
 }));
 export { objects };
 
+const Entry = vi.hoisted(
+  () =>
+    class {
+      constructor(
+        readonly ctx: unknown,
+        readonly env: unknown,
+      ) {}
+    },
+);
+
 vi.mock("cloudflare:workers", () => ({
-  DurableObject: class {
-    constructor(
-      readonly ctx: unknown,
-      readonly env: unknown,
-    ) {}
-  },
-  WorkerEntrypoint: class {},
+  DurableObject: Entry,
+  WorkerEntrypoint: Entry,
   exports: objects,
 }));
 vi.mock("cloudflare:sockets", () => ({ connect: () => undefined }));
