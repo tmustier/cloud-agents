@@ -4,6 +4,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import { sumOf } from "../src/usage.ts";
 import type { AgentUsage } from "../src/usage.ts";
+import type { Billed } from "../src/bills.ts";
 import { Loading } from "./cloud.tsx";
 import { api } from "./api.ts";
 import { costText, countText, percentText } from "./figure-text.ts";
@@ -56,25 +57,31 @@ export function AgentUsageDialog({
   );
 }
 
-function Used({ usage, family }: { usage: AgentUsage; family: number }) {
-  const total = sumOf(usage.models);
-  const requests = new Map(usage.models.map((one) => [one.model, one.requests]));
-  const below = family + (usage.cloudflare?.below ?? 0);
-  const facts = [
-    ...(usage.cloudflare === undefined
-      ? [["Model cost", costText(total.cost)]]
+type Facts = ReadonlyArray<readonly [name: string, text: string]>;
+
+/** What GitHub and Cloudflare charge for it, which its models' prices are not part of. */
+function billedFacts({ cloudflare, github }: Billed): Facts {
+  const below = (cloudflare?.below ?? 0) + (github?.below ?? 0);
+  return [
+    ...(cloudflare === undefined ? [] : [["Cloudflare", costText(cloudflare.own)] as const]),
+    ...(github === undefined
+      ? []
       : [
-          ["Models + Cloudflare", costText(total.cost + usage.cloudflare.own)],
-          ["Models", costText(total.cost)],
-          ["Cloudflare", costText(usage.cloudflare.own)],
+          [
+            "GitHub",
+            github.minutes > 0
+              ? `${costText(github.own)}, ${countText(Math.round(github.minutes))} Actions minutes`
+              : costText(github.own),
+          ] as const,
         ]),
-    ...(below > 0 ? [["Agents it started", costText(below)]] : []),
-    ["Tokens", countText(tokensOf(total))],
-    ["Cached over all requests", percentText(cachedShare(total))],
-    ["Written", countText(total.output)],
+    ...(below > 0 ? [["Agents it started", costText(below)] as const] : []),
   ];
+}
+
+function FactList({ title, facts }: { title: string; facts: Facts }) {
   return (
-    <>
+    <section>
+      <h3>{title}</h3>
       <dl className="detail">
         {facts.map(([name, text]) => (
           <div key={name}>
@@ -83,10 +90,31 @@ function Used({ usage, family }: { usage: AgentUsage; family: number }) {
           </div>
         ))}
       </dl>
+    </section>
+  );
+}
+
+function Used({ usage, family }: { usage: AgentUsage; family: number }) {
+  const total = sumOf(usage.models);
+  const requests = new Map(usage.models.map((one) => [one.model, one.requests]));
+  const billed = billedFacts(usage.billed ?? {});
+  return (
+    <>
+      <FactList
+        title="Models"
+        facts={[
+          ["At API prices", costText(total.cost)],
+          ...(family > 0 ? [["Agents it started, at API prices", costText(family)] as const] : []),
+          ["Tokens", countText(tokensOf(total))],
+          ["Cached over all requests", percentText(cachedShare(total))],
+          ["Written", countText(total.output)],
+        ]}
+      />
+      {billed.length > 0 && <FactList title="Billed" facts={billed} />}
       {usage.models.length > 0 && (
         <UsageTable
           title="Model"
-          rows={sharesOf(usage.models, ({ model }) => model, "cost")}
+          rows={sharesOf(usage.models, ({ model }) => model)}
           nameOf={modelName}
           requestsOf={(model) => requests.get(model) ?? 0}
         />

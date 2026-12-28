@@ -1865,7 +1865,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out, and finished ones that other agents started are only counted. Your own id is marked. The first line says how much is left of each model subscription.",
+          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, what its tokens would cost at API prices, which a subscription doesn't charge, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out, and finished ones that other agents started are only counted. Your own id is marked. The first line says how much is left of each model subscription.",
         parameters: {
           type: "object",
           properties: {
@@ -1893,7 +1893,7 @@ export class Agent extends DurableObject<Env> {
               const over = finished === 0 ? "" : `\n${"  ".repeat(depth + 1)}${finished} finished`;
               const indent = "  ".repeat(depth);
               const sandboxTag = a.sandbox ? " sandbox:on" : "";
-              const costTag = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
+              const costTag = a.usageCost > 0 ? ` $${a.usageCost.toFixed(2)} at API prices` : "";
               const selfTag = a.id === self ? " (you)" : "";
               const wakeTag = [
                 a.schedules === undefined ? "" : ` schedules:${a.schedules.length}`,
@@ -4327,13 +4327,7 @@ export class Agent extends DurableObject<Env> {
     };
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record !== undefined) {
-      const cloudflare = await this.#controlFor(record.owner).cloudflareSpentOf(
-        record.owner,
-        record.id,
-      );
-      if (cloudflare !== undefined) {
-        usage.cloudflare = cloudflare;
-      }
+      usage.billed = await this.#controlFor(record.owner).billedOf(record.owner, record.id);
     }
     return usage;
   }

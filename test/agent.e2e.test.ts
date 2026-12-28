@@ -864,6 +864,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect(await read(`/agents/${agentId}/usage`)).toMatchObject({
       models: expect.arrayContaining([expect.objectContaining({ requests: 1 })]),
     });
+    expect(await read("/bills")).toMatchObject({ month: new Date().toISOString().slice(0, 7) });
     expect(await read("/limits")).toMatchObject({
       windows: expect.arrayContaining([expect.objectContaining({ hours: 168 })]),
     });

@@ -1,0 +1,60 @@
+import type { CloudflareBill, CloudflareRow } from "./cloudflare-costs";
+import type { GitHubBill, GitHubRow } from "./github-costs";
+
+/** What a provider with a key of its own, not a subscription, charges for a model on a day, at its list price. */
+export type KeyRow = { day: string; model: string; agentId: string; cost: number };
+
+/** A subscription with a fixed price, `provider` being `github` or a model provider's. */
+export type PlanPrice = {
+  provider: string;
+  /** In dollars, as the owner entered it. */
+  monthly?: number;
+};
+
+/** `GET /bills?month=`: what the owner is charged for a calendar month. Days are UTC, `YYYY-MM-DD`. */
+export type Bills = {
+  month: string;
+  /** Those that can be asked for, oldest first. */
+  months: Array<string>;
+  /** The days of `month` up to today. */
+  days: Array<string>;
+  /** The first day anything is known of. */
+  since?: string;
+  /** From when builds and GitHub Actions are known by the agent whose push started them. */
+  pushesSince?: number;
+  /** Absent until the owner gives Control a key to read it. */
+  cloudflare?: CloudflareBill;
+  /** Absent until the owner gives Control a key to read it. */
+  github?: GitHubBill;
+  keys: Array<KeyRow>;
+  plans: Array<PlanPrice>;
+};
+
+/** What an agent has added to bills: `own` its own part, `below` that of the agents it started. */
+export type Billed = {
+  cloudflare?: { own: number; below: number };
+  github?: { own: number; below: number; minutes: number };
+};
+
+export type { CloudflareRow, GitHubRow };
+
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+
+export const isMonth = (value: string): boolean => MONTH.test(value);
+
+/** The days of `month` up to `today`. */
+export function daysOf(month: string, today: string): Array<string> {
+  const [year = 0, number = 1] = month.split("-").map(Number);
+  const length = new Date(Date.UTC(year, number, 0)).getUTCDate();
+  return Array.from(
+    { length },
+    (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`,
+  ).filter((day) => day <= today);
+}
+
+/** A price in dollars a month as the page sends it: a number, or null to take it away. */
+export function parsePrice(value: unknown): number | null | undefined {
+  return value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0)
+    ? value
+    : undefined;
+}

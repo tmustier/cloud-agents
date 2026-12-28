@@ -20,6 +20,7 @@ const secrets = [
 
 const control = vi.hoisted(() => ({
   forwarding: vi.fn(async () => ({ route: "on", runners: ["home"] })),
+  recordPushes: vi.fn<(agentId: string, pushes: Array<object>) => Promise<void>>(async () => {}),
   recordEgress: vi.fn<(entry: { credential?: string }) => Promise<void>>(async () => {}),
   agentSecretHosts: vi.fn<(agentId: string) => Promise<Array<string>>>(),
   agentSecretHeaders: vi.fn<(...of: [string, string, string]) => Promise<Array<object>>>(),
@@ -221,6 +222,22 @@ describe("a sandbox's requests", () => {
     );
     const { request } = await send("https://api.github.com/user");
     expect(request?.headers.get("authorization")).toBe("Bearer own-value");
+  });
+
+  it("have the commits they put on GitHub noted for their agent, and arrive there unchanged", async () => {
+    const sha = "b".repeat(40);
+    const line = `${"a".repeat(40)} ${sha} refs/heads/main\0 report-status`;
+    const push = `${(line.length + 4).toString(16).padStart(4, "0")}${line}0000PACK`;
+    const url = "https://github.com/Ada/App.git/git-receive-pack";
+    const { request } = await send(
+      new Request(url, { method: "POST", body: push }),
+      {},
+      { agentId: "pusher" },
+    );
+    expect(await request?.text()).toBe(push);
+    await vi.waitFor(() =>
+      expect(control.recordPushes).toHaveBeenCalledWith("pusher", [{ repo: "ada/app", sha }]),
+    );
   });
 
   it("get the owner's read-only analytics key for Cloudflare's GraphQL only, unless they send their own", async () => {

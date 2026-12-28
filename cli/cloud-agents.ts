@@ -809,7 +809,7 @@ async function main(argv: Array<string>): Promise<void> {
         const facts = [
           a.archivedAt === undefined ? "" : " archived",
           a.sandbox ? " sandbox" : "",
-          a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "",
+          a.usageCost > 0 ? ` $${a.usageCost.toFixed(2)} at API prices` : "",
         ].join("");
         const shared =
           a.access !== undefined

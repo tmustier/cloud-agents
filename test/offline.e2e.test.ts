@@ -379,6 +379,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/archive`);
   });
 
+  it("bills the month with the prices the owner entered, and refuses others", async () => {
+    await worker.api("PUT", "/plan-prices/anthropic", { monthly: 200 });
+    const month = new Date().toISOString().slice(0, 7);
+    expect((await worker.api("GET", "/bills")).json).toMatchObject({
+      month,
+      months: [month],
+      plans: expect.arrayContaining([{ provider: "anthropic", monthly: 200 }]),
+    });
+    await worker.api("PUT", "/plan-prices/anthropic", { monthly: null });
+    expect((await worker.api("GET", `/bills?month=${month}`)).json).not.toMatchObject({
+      plans: expect.arrayContaining([{ provider: "anthropic", monthly: 200 }]),
+    });
+    await expect(worker.api("PUT", "/plan-prices/anthropic", { monthly: "x" })).rejects.toThrow();
+    await expect(worker.api("GET", "/bills?month=2026-13")).rejects.toThrow("YYYY-MM");
+  });
+
   it("explains a failed connection on the next read without forwarding the provider response", async () => {
     await worker.api("PUT", "/connectors/refused", {
       url: "https://refused.example.test/mcp",

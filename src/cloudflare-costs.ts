@@ -13,27 +13,31 @@ export type CloudflareProduct =
   | "d1"
   | "builds";
 
-/** What one product cost on one of Cloudflare's days (UTC), at list price. */
+/** What one product added to the bill on one of Cloudflare's days (UTC). */
 export type CloudflareRow = {
   day: string;
   product: CloudflareProduct;
-  /** The owner's agent it ran for: its sandbox and its Durable Object. */
+  /** The owner's agent it was for: its sandbox, its Durable Object, and the builds of the commits it pushed. */
   agentId?: string;
   /** The scheduled job whose container it was. */
   job?: string;
   cost: number;
 };
 
-/** `UsageReport.cloudflare`: the whole Cloudflare account's costs, as its analytics count them. */
-export type CloudflareCosts = {
+/** What the Cloudflare account is charged for a calendar month, as far as its analytics count it. */
+export type CloudflareBill = {
   /** When every product was last read; undefined while one never has been. */
   readAt?: number;
   /** Why some were not read the last time. */
   problem?: string;
+  /** The Workers Paid plan. */
+  plan: number;
+  /** What went past the usage the plan includes, on the day it did. */
   rows: Array<CloudflareRow>;
-  /** The calendar month so far: the plan, and what went past the usage it includes. */
-  month: { from: string; charge: number };
 };
+
+/** Minutes of Workers Builds by day, then by the agent whose push they built. */
+export type BuildMinutes = ReadonlyMap<string, ReadonlyMap<string, number>>;
 
 type MeterName =
   | "containerCpu"
@@ -126,6 +130,9 @@ const R2_CLASS_A = new Set([
 
 /** One meter's amount on a day, for whom: `agent:<id>`, `job:<name>` or "" for the account. */
 export type Reading = { day: string; meter: MeterName; subject: string; quantity: number };
+
+/** What one reading added to a month's bill. */
+type Share = Omit<Reading, "quantity"> & { cost: number };
 
 type Dataset = {
   name: string;
@@ -489,62 +496,86 @@ export class CloudflareLedger {
     );
   }
 
-  /** The costs on `days`, Cloudflare's, with `agentId` only for agents of `owner`. */
-  report(owner: string, days: ReadonlyArray<string>, now: number): CloudflareCosts {
-    const first = days[0] ?? utcDay(now);
-    const monthStart = `${utcDay(now).slice(0, 7)}-01`;
-    const stored = this.#sql
-      .exec<{ day: string; meter: string; subject: string; quantity: number; mine: number }>(
-        `SELECT day, meter, subject, quantity,
-           EXISTS (SELECT 1 FROM agents WHERE agents.owner = ? AND 'agent:' || agents.id = subject) AS mine
-         FROM cloudflare_usage WHERE day >= ? ORDER BY day`,
-        owner,
-        first < monthStart ? first : monthStart,
+  /** The months there are readings of, `YYYY-MM`, oldest first, and the first day read. */
+  months(): MonthsRead {
+    const rows = this.#sql
+      .exec<{ month: string; first: string }>(
+        "SELECT substr(day, 1, 7) AS month, MIN(day) AS first FROM cloudflare_usage GROUP BY month ORDER BY month",
       )
       .toArray();
+    return { months: rows.map(({ month }) => month), since: rows[0]?.first };
+  }
+
+  /** What `month` (`YYYY-MM`) costs, with `agentId` only for agents of `owner`. */
+  bill(owner: string, month: string, builds: BuildMinutes): CloudflareBill {
+    const mine = new Set(
+      this.#sql
+        .exec<{ id: string }>("SELECT id FROM agents WHERE owner = ?", owner)
+        .toArray()
+        .map(({ id }) => `agent:${id}`),
+    );
     const rows = new Map<string, CloudflareRow>();
-    const month = new Map<MeterName, number>();
-    for (const { day, meter, subject, quantity, mine } of stored) {
-      if (!isMeterName(meter)) {
-        continue;
-      }
-      if (day >= monthStart) {
-        month.set(meter, (month.get(meter) ?? 0) + quantity);
-      }
-      if (day < first) {
-        continue;
-      }
-      const row = rowOf(day, METERS[meter].product, subject, mine === 1);
+    for (const { day, meter, subject, cost } of this.#shares(month, builds)) {
+      const row = rowOf(day, METERS[meter].product, subject, mine.has(subject));
       const key = [row.day, row.product, row.agentId ?? "", row.job ?? ""].join("\n");
       const sum = rows.get(key) ?? row;
-      sum.cost += dayCost(METERS[meter], quantity, day);
+      sum.cost += cost;
       rows.set(key, sum);
     }
-    const problems = [...this.#reads().values()].flatMap(({ problem }) => problem ?? []);
-    const costs: CloudflareCosts = {
-      rows: [...rows.values()].filter(({ cost }) => cost > 0),
-      month: {
-        from: monthStart,
-        charge: monthCharge(
-          month,
-          daysBetween(monthStart, utcDay(now)) + 1,
-          daysInMonth(monthStart),
-        ),
-      },
+    const bill: CloudflareBill = {
+      plan: PLAN,
+      rows: [...rows.values()].filter(({ cost }) => cost !== 0),
     };
     const readAt = this.readAt();
     if (readAt !== undefined) {
-      costs.readAt = readAt;
+      bill.readAt = readAt;
     }
+    const problems = [...this.#reads().values()].flatMap(({ problem }) => problem ?? []);
     if (problems.length > 0) {
       const grouped = Map.groupBy(problems, (one) => one.slice(one.indexOf(": ") + 2));
-      costs.problem = Array.from(
+      bill.problem = Array.from(
         grouped,
         ([reason, failures]) =>
           `${failures.map((one) => one.slice(0, one.indexOf(": "))).join(", ")}: ${reason}`,
       ).join("; ");
     }
-    return costs;
+    return bill;
+  }
+
+  /** What each reading of `month` added to its bill: its part of what its meter was charged that day. */
+  #shares(month: string, builds: BuildMinutes): Array<Share> {
+    const readings = this.#sql
+      .exec<{ day: string; meter: string; subject: string; quantity: number }>(
+        "SELECT day, meter, subject, quantity FROM cloudflare_usage WHERE day >= ? AND day <= ? ORDER BY day",
+        `${month}-01`,
+        `${month}-31`,
+      )
+      .toArray()
+      .flatMap(({ day, meter, subject, quantity }) =>
+        isMeterName(meter) ? [{ day, meter, subject, quantity }] : [],
+      );
+    return [...Map.groupBy(readings, ({ meter }) => meter)].flatMap(([meter, ofMeter]) => {
+      const days = Map.groupBy(ofMeter, ({ day }) => day);
+      const used = new Map(
+        Array.from(days, ([day, ofDay]) => [
+          day,
+          ofDay.reduce((sum, { quantity }) => sum + quantity, 0),
+        ]),
+      );
+      return dayCharges(METERS[meter], month, used).flatMap(({ day, charge }) => {
+        const total = used.get(day) ?? 0;
+        const ofDay = days.get(day) ?? [];
+        const split = meter === "buildMinutes" ? byPusher(ofDay, builds.get(day)) : ofDay;
+        return total === 0
+          ? [{ day, meter, subject: "", cost: charge }]
+          : split.map(({ subject, quantity }) => ({
+              day,
+              meter,
+              subject,
+              cost: (charge * quantity) / total,
+            }));
+      });
+    });
   }
 
   /**
@@ -590,21 +621,16 @@ export class CloudflareLedger {
       .slice(0, count);
   }
 
-  /** What `ids` cost Cloudflare, each, on every day kept. */
-  spentBy(ids: ReadonlyArray<string>): Map<string, number> {
+  /** What each agent has added to the account's bills in every month kept, by its id. */
+  spentByAgent(buildsIn: (month: string) => BuildMinutes): Map<string, number> {
     const spent = new Map<string, number>();
-    for (const id of ids) {
-      const stored = this.#sql
-        .exec<{ day: string; meter: string; quantity: number }>(
-          "SELECT day, meter, quantity FROM cloudflare_usage WHERE subject = ?",
-          `agent:${id}`,
-        )
-        .toArray();
-      let cost = 0;
-      for (const { day, meter, quantity } of stored) {
-        cost += isMeterName(meter) ? dayCost(METERS[meter], quantity, day) : 0;
+    for (const month of this.months().months) {
+      for (const { subject, cost } of this.#shares(month, buildsIn(month))) {
+        if (subject.startsWith("agent:")) {
+          const id = subject.slice("agent:".length);
+          spent.set(id, (spent.get(id) ?? 0) + cost);
+        }
       }
-      spent.set(id, cost);
     }
     return spent;
   }
@@ -780,7 +806,7 @@ export function investigationTask(of: {
       : `The agents and jobs that cost the most that day: ${of.dearest.map(({ name, cost }) => `${name} ${money(cost)}`).join(", ")}.`;
   return `Your owner's Cloudflare costs crossed a line, and they asked for an agent to find out why. ${of.jump.text}
 
-${dearest} The Usage page (${of.usage}) shows the rest by day, product, project and agent. Costs there and above are at list price, before what the Workers Paid plan includes.
+${dearest} The Usage page (${of.usage}) shows the month's bill by day, product, project and agent. Costs above are at list price, before what the Workers Paid plan includes; those on the page are what it charges after that.
 
 Find out what is causing it, using Cloudflare's GraphQL analytics for account ${of.account} at https://api.cloudflare.com/client/v4/graphql. Send them without an Authorization header: your owner's read-only analytics key is added on the way out. Group the product's dataset by whatever pins it down: script, bucket, database, container instance (a container's instance has the id of the Durable Object that runs it, and Durable Objects' names are agent ids or <owner>:<job>), and by hour. Then find the code, job, repository or agent behind it. src/cloudflare-costs.ts in cloud-agents lists the datasets and prices it uses.
 
@@ -801,19 +827,63 @@ function dayCost(meter: Meter, quantity: number, day: string): number {
     : quantity * meter.price;
 }
 
-/** What `used` comes to, in a month of `length` days whose first `elapsed` it covers, after the plan's allowances. */
-function monthCharge(
-  used: ReadonlyMap<MeterName, number>,
-  elapsed: number,
-  length: number,
-): number {
-  let charge = PLAN;
-  for (const [name, quantity] of used) {
-    const meter = METERS[name];
-    charge +=
+/**
+ * What each day of `month` added to what `meter` is charged, given what was `used` on its days: nothing until the plan's
+ * allowance is gone. A level is charged by its average over the days read, for the part of the month they are.
+ */
+function dayCharges(
+  meter: Meter,
+  month: string,
+  used: ReadonlyMap<string, number>,
+): Array<{ day: string; charge: number }> {
+  const length = daysInMonth(`${month}-01`);
+  const last = [...used.keys()].toSorted().at(-1);
+  const charges: Array<{ day: string; charge: number }> = [];
+  let sum = 0;
+  let before = 0;
+  for (let date = 1; date <= length; date += 1) {
+    const day = `${month}-${String(date).padStart(2, "0")}`;
+    if (last === undefined || day > last) {
+      break;
+    }
+    sum += used.get(day) ?? 0;
+    const after =
       meter.isLevel === true
-        ? Math.max(0, quantity / elapsed - meter.included) * meter.price * (elapsed / length)
-        : Math.max(0, quantity - meter.included) * meter.price;
+        ? (Math.max(0, sum - meter.included * date) * meter.price) / length
+        : Math.max(0, sum - meter.included) * meter.price;
+    charges.push({ day, charge: after - before });
+    before = after;
   }
-  return charge;
+  return charges;
+}
+
+/** Build minutes, which Cloudflare counts for the account, given to the agents whose pushes were built. */
+function byPusher(
+  readings: ReadonlyArray<Omit<Reading, "day" | "meter">>,
+  minutes: ReadonlyMap<string, number> | undefined,
+): Array<Omit<Reading, "day" | "meter">> {
+  const total = readings.reduce((sum, { quantity }) => sum + quantity, 0);
+  const { parts, rest } = splitBy(total, minutes);
+  return [
+    ...parts.map(({ agentId, quantity }) => ({ subject: `agent:${agentId}`, quantity })),
+    { subject: "", quantity: rest },
+  ];
+}
+
+/** `since` is undefined when nothing was read yet. */
+export type MonthsRead = { months: Array<string>; since: string | undefined };
+
+export type Split = { parts: Array<{ agentId: string; quantity: number }>; rest: number };
+
+/** `total` given to agents by what is known of each, never more than there is, and what is left. */
+export function splitBy(total: number, known: ReadonlyMap<string, number> | undefined): Split {
+  const sum = [...(known?.values() ?? [])].reduce((all, one) => all + one, 0);
+  const scale = sum > total ? total / sum : 1;
+  return {
+    parts: Array.from(known ?? [], ([agentId, quantity]) => ({
+      agentId,
+      quantity: quantity * scale,
+    })),
+    rest: Math.max(0, total - sum),
+  };
 }

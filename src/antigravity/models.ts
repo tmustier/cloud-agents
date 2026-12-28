@@ -1,5 +1,6 @@
 import type { Model, ThinkingLevelMap } from "@earendil-works/pi-ai";
 import type { BridgeOption } from "./bridge-client";
+import { apiPrices } from "./prices";
 import { ANTIGRAVITY } from "./sign-in";
 
 export type PlanModel = {
@@ -61,7 +62,7 @@ function modelOf(
     reasoning: true,
     thinkingLevelMap: levelsOf(ownEfforts ?? efforts),
     input: ["text", "image"],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    cost: apiPrices(id),
     contextWindow: contextWindow ?? defaultWindow ?? CONTEXT_TOKENS,
     maxTokens: 0,
   };

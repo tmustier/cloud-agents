@@ -398,6 +398,10 @@ p.under {
   stroke-linecap: round;
 }
 
+.ring[data-full] span {
+  scale: 0.77;
+}
+
 .ring[data-low="soon"] circle + circle {
   stroke: var(--semantic-color-text-warning);
 }
@@ -447,7 +451,7 @@ p.under {
 }
 
 .plan h3,
-.limit h3 {
+.usage section > h3 {
   margin: 0 0 8px;
   font-size: var(--text-body);
   font-weight: 600;
@@ -594,13 +598,6 @@ p.under {
   font-weight: 600;
 }
 
-.usage .choices {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .total strong {
   font-size: var(--text-title);
   font-weight: 600;
@@ -650,38 +647,45 @@ p.under {
 }
 
 .days .column {
+  display: flex;
+  flex-direction: column-reverse;
   inline-size: 100%;
   max-inline-size: 56px;
   margin-inline: auto;
+  overflow: hidden;
   border-radius: 3px 3px 0 0;
+}
+
+.days .column > span {
+  flex: none;
   background: var(--quiet);
 }
 
-.days [aria-pressed="true"] .column,
-.days:not(:has([aria-pressed="true"])) .column {
+.days [aria-pressed="true"] .column > span,
+.days:not(:has([aria-pressed="true"])) .column > span,
+.swatch {
   background: var(--accent);
 }
 
-.days .column {
+.usage [data-part="1"] {
+  opacity: 0.5;
+}
+
+.usage [data-part="2"] {
+  opacity: 0.25;
+}
+
+.usage [data-part]:not([data-part="0"], [data-part="1"], [data-part="2"]) {
+  opacity: 0.12;
+}
+
+.legend {
   display: flex;
-  flex-direction: column;
-  justify-content: end;
-  overflow: hidden;
-}
-
-.days .cloudflare,
-.swatch {
-  background: var(--semantic-color-background-fill-primary-warning);
-}
-
-.days .cloudflare {
-  flex: none;
-  opacity: 0.6;
-}
-
-.days [aria-pressed="true"] .cloudflare,
-.days:not(:has([aria-pressed="true"])) .cloudflare {
-  opacity: 1;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding-block-start: 8px;
+  font-size: var(--text-label);
 }
 
 .swatch {
@@ -695,6 +699,26 @@ p.under {
 .used button.link {
   padding: 0;
   text-align: start;
+}
+
+.used th > a + button.link {
+  display: block;
+  font-size: var(--text-label);
+}
+
+.used .within > :is(th, td) {
+  padding-block: 5px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+}
+
+.used .within > th:first-child {
+  padding-inline-start: 14px;
+}
+
+.usage .low {
+  margin: 0;
+  color: var(--semantic-color-text-warning);
 }
 
 .used button.link:hover {
@@ -735,7 +759,7 @@ p.under {
   font-size: var(--text-dense);
 }
 
-.usage .detail + .used,
+.usage section + :is(section, .used),
 .used + .used {
   margin-block-start: 16px;
 }
@@ -4626,14 +4650,47 @@ a.sub:active {
   margin-block-start: 12px;
 }
 
-.limit {
-  padding: 8px 12px;
-  font-size: var(--text-dense);
+.plans-left {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.usage > .limit {
-  padding: 0;
-  font-size: inherit;
+.plans-left > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+}
+
+.plans-left .bar-left,
+.plans-left .quiet {
+  grid-column: 1 / -1;
+}
+
+.plans-left .quiet {
+  font-size: var(--text-label);
+}
+
+.bar-left {
+  overflow: hidden;
+  block-size: 6px;
+  border-radius: var(--round-full);
+  background: var(--fill);
+}
+
+.bar-left > span {
+  display: block;
+  block-size: 100%;
+  border-radius: var(--round-full);
+  background: var(--accent);
+}
+
+.plans-left [data-low] .left {
+  color: var(--semantic-color-text-warning);
+}
+
+.plans-left [data-low] .bar-left > span {
+  background: var(--semantic-color-text-warning);
 }
 
 .detail dt {

@@ -1,6 +1,6 @@
 import type { EntryRecord, UsageState } from "@earendil-works/pi-durable";
 import type { Usage } from "@earendil-works/pi-ai";
-import type { CloudflareCosts } from "./cloudflare-costs";
+import type { Billed } from "./bills";
 import type { Sql } from "./sql";
 
 export type ModelUsage = {
@@ -9,7 +9,7 @@ export type ModelUsage = {
   output: number;
   cacheRead: number;
   cacheWrite: number;
-  /** In dollars, at the provider's list price. */
+  /** In dollars, at the prices of the provider's API, which a subscription doesn't charge. */
   cost: number;
 };
 
@@ -24,14 +24,13 @@ export type UsageReport = {
   /** Every day asked for, oldest first, with today last. */
   days: Array<string>;
   rows: Array<UsageRow>;
-  /** What the Cloudflare account cost on those days; absent until the owner gives Control a key to read it. */
-  cloudflare?: CloudflareCosts;
+  /** The providers that charge for it, as the owner signed in with a key and not to a subscription. */
+  byKey: Array<string>;
 };
 
 /** `GET /agents/:id/usage`: all an agent has used. */
 export type AgentUsage = {
-  /** What it and the agents it started cost Cloudflare; absent until the owner gives Control a key to read it. */
-  cloudflare?: { own: number; below: number };
+  billed?: Billed;
   models: Array<ModelUsage & { model: string; requests: number }>;
   tools: Array<{
     name: string;
@@ -136,21 +135,31 @@ export class UsageLedger {
   }
 
   /** What `owner`'s agents used in the last `count` days. One Control may hold the agents of an earlier owner too. */
-  report(owner: string, count: number, now: number): UsageReport {
+  report(owner: string, count: number, now: number): Omit<UsageReport, "byKey"> {
     const today = Date.parse(this.#date.format(now));
     const days = Array.from({ length: count }, (_, index) =>
       new Date(today - (count - 1 - index) * 86_400_000).toISOString().slice(0, 10),
     );
-    const rows = this.#sql
+    return { since: this.#since, days, rows: this.rowsOn(owner, days) };
+  }
+
+  /** What `owner`'s agents used from the first of `days` to the last. */
+  rowsOn(owner: string, days: ReadonlyArray<string>): Array<UsageRow> {
+    return this.#sql
       .exec<UsedRow & { day: string; agent_id: string; model: string }>(
         `SELECT usage_days.* FROM usage_days JOIN agents ON agents.id = usage_days.agent_id
-         WHERE day >= ? AND agents.owner = ? ORDER BY day`,
+         WHERE day >= ? AND day <= ? AND agents.owner = ? ORDER BY day`,
         days[0] ?? "",
+        days.at(-1) ?? "",
         owner,
       )
       .toArray()
-      .map((row) => ({ day: row.day, model: row.model, agentId: row.agent_id, ...usageOf(row) }));
-    return { since: this.#since, days, rows };
+      .map((row) => ({
+        day: row.day,
+        agentId: row.agent_id,
+        model: row.model,
+        ...usageOf(row),
+      }));
   }
 
   #keepTotal(agentId: string, model: string, total: ModelUsage): void {

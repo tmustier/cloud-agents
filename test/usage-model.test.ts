@@ -3,13 +3,15 @@ import { costText, dayText, percentText } from "../web/figure-text.ts";
 import {
   ACCOUNT,
   cachedShare,
+  chargedBy,
+  chargesOf,
   costBelow,
   NO_PROJECT,
   placesOf,
   pressed,
   sharesOf,
-  spendsOf,
   tokensOf,
+  totalOf,
 } from "../web/usage-model.ts";
 
 const usage = (cost: number, input: number, cacheRead = 0) => ({
@@ -20,21 +22,16 @@ const usage = (cost: number, input: number, cacheRead = 0) => ({
   cost,
 });
 
-it("adds rows up, the largest first by what is shown", () => {
+it("adds rows up, the dearest first", () => {
   const rows = [
     { agentId: "a", ...usage(1, 100) },
     { agentId: "b", ...usage(3, 10, 30) },
     { agentId: "a", ...usage(1, 100) },
   ];
-  const byAgent = sharesOf(rows, ({ agentId }) => agentId, "cost");
-  expect(byAgent.map(({ key, cost }) => [key, cost])).toEqual([
-    ["b", 3],
-    ["a", 2],
-  ]);
-  const byTokens = sharesOf(rows, ({ agentId }) => agentId, "tokens");
-  expect(byTokens.map((row) => [row.key, tokensOf(row)])).toEqual([
-    ["a", 202],
-    ["b", 41],
+  const byAgent = sharesOf(rows, ({ agentId }) => agentId);
+  expect(byAgent.map((row) => [row.key, row.cost, tokensOf(row)])).toEqual([
+    ["b", 3, 41],
+    ["a", 2, 202],
   ]);
   const tied = sharesOf(
     [
@@ -42,7 +39,6 @@ it("adds rows up, the largest first by what is shown", () => {
       { model: "antigravity/big", ...usage(0, 50_000) },
     ],
     ({ model }) => model,
-    "cost",
   );
   expect(tied.map(({ key }) => key)).toEqual(["antigravity/big", "antigravity/small"]);
   expect(cachedShare(usage(3, 10, 30))).toBe(0.75);
@@ -99,8 +95,12 @@ it("puts each agent with the one its owner started, and in its project or its st
   expect(places.projectOf({ agentId: "child" })).toBe("p-app");
   expect(places.projectOf({ agentId: "grandchild" })).toBe("p-site");
   expect(places.projectOf({ agentId: "alone" })).toBe(NO_PROJECT);
-  expect(places.nameOf("p-site")).toBe("Site");
-  expect(places.nameOf(NO_PROJECT)).toBeUndefined();
+  expect(["p-site", NO_PROJECT, ACCOUNT, "p-gone"].map(places.projectName)).toEqual([
+    "Site",
+    "No project",
+    "Account-wide",
+    "p-gone",
+  ]);
   expect(places.projectOf({})).toBe(ACCOUNT);
 });
 
@@ -113,22 +113,35 @@ it("shows a pressed day, then the days to the next one pressed, then all", () =>
   expect(pressed(span, "2026-12-22")).toBeUndefined();
 });
 
-it("counts Cloudflare's costs beside the models', without tokens", () => {
-  const rows = spendsOf({
-    since: 0,
+it("lists what is billed by service, without the fixed plans", () => {
+  const charges = chargesOf({
+    month: "2026-12",
+    months: ["2026-12"],
     days: ["2026-12-26"],
-    rows: [{ day: "2026-12-26", agentId: "a", model: "m", ...usage(2, 10) }],
     cloudflare: {
+      plan: 5,
       rows: [
         { day: "2026-12-26", product: "sandboxes", agentId: "a", cost: 0.5 },
         { day: "2026-12-26", product: "workers", cost: 0.1 },
       ],
-      month: { from: "2026-12-01", charge: 5 },
     },
+    github: {
+      rows: [
+        { day: "2026-12-26", product: "Actions", agentId: "a", cost: 0, minutes: 12, worth: 0.07 },
+      ],
+    },
+    keys: [{ day: "2026-12-26", model: "openrouter/x/big-1", agentId: "b", cost: 2 }],
+    plans: [{ provider: "anthropic", monthly: 200 }],
   });
-  const byAgent = sharesOf(rows, ({ agentId = "" }) => agentId, "cost");
-  expect(byAgent.map(({ key, cost, input }) => [key, cost, input])).toEqual([
-    ["a", 2.5, 10],
-    ["", 0.1, 0],
+  expect(chargedBy(charges, ({ service }) => service)).toEqual([
+    { key: "openrouter", cost: 2, minutes: 0 },
+    { key: "cloudflare", cost: 0.6, minutes: 0 },
+    { key: "github", cost: 0, minutes: 12 },
   ]);
+  expect(chargedBy(charges, ({ agentId = "" }) => agentId)).toEqual([
+    { key: "b", cost: 2, minutes: 0 },
+    { key: "a", cost: 0.5, minutes: 12 },
+    { key: "", cost: 0.1, minutes: 0 },
+  ]);
+  expect(totalOf(charges).cost).toBeCloseTo(2.6);
 });

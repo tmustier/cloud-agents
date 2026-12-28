@@ -23,6 +23,7 @@ export type Measures = {
   size: number | undefined;
   /** The share of the last prompt read from the cache. */
   cached: number | undefined;
+  /** In dollars, at the prices of the provider's API. */
   spent: number;
 };
 
@@ -40,13 +41,13 @@ export const shareOf = ({ context, size }: Fill): number =>
 export const contextText = ({ context, size }: Fill): string =>
   `${context === undefined ? "–" : countText(context)}${size === undefined ? "" : `/${countText(size)}`}`;
 
-/** How full the context is, what the agent has cost, its model and thinking level, on one line that may be cut short. */
+/** How full the context is, the agent's model and thinking level, on one line that may be cut short. */
 export function figureLine(
   model: string,
   thinking: string,
-  measures: Measures,
+  measures: Fill,
   speed = "standard",
 ): string {
   const level = thinking === "" || thinking === "off" ? "" : ` ${SHORT.get(thinking) ?? thinking}`;
-  return `${contextText(measures)} · ${costText(measures.spent)} · ${model.replace(/^Claude /, "")}${level}${speed === "standard" ? "" : ` · ${speed}`}`;
+  return `${contextText(measures)} · ${model.replace(/^Claude /, "")}${level}${speed === "standard" ? "" : ` · ${speed}`}`;
 }
