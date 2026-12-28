@@ -111,10 +111,10 @@ function tell(towards: "forward" | "back", isShown = false, fromList = false): v
   }, NAV_MS);
 }
 
-export function go(path: string, replace = false): void {
+export function go(path: string, replace = false, writes = true): void {
   const before = location.pathname;
   const next = new URL(path, location.href).pathname;
-  if (next === "/new") {
+  if (next === "/new" && writes) {
     holdKeyboard();
   }
   if (replace) {

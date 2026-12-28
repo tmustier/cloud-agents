@@ -4,7 +4,7 @@ import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { CheckCircleIcon } from "@earendil-works/elanor-icons-react/check-circle";
 import { ScheduleSendIcon } from "@earendil-works/elanor-icons-react/schedule-send";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import {
   before,
@@ -21,6 +21,7 @@ import {
   uploading,
 } from "./draft.ts";
 import type { Message, MessageChip, Written } from "./draft.ts";
+import { handedOver, handOver } from "./handed.ts";
 import { ticks } from "./haptics.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -45,6 +46,12 @@ const HOLD_MOVE_PX = 10;
 const QUEUE_SHORTCUT = { key: "Enter", alt: true } as const;
 
 export type Sent = Written & { key: string; ready?: Promise<void> };
+
+const chipsOf = (picked: ReadonlyArray<File>) =>
+  picked.map((file) => ({
+    chip: { kind: "file" as const, id: crypto.randomUUID(), label: file.name },
+    file,
+  }));
 
 /** Keeps what is written until `send` succeeded; a second try carries the same `key`. */
 export function MessageBox({
@@ -90,7 +97,11 @@ export function MessageBox({
   /** What is picked in the chat's live pages goes in the box. */
   answers?: LiveAnswers;
 }) {
-  const [message, setMessage] = useState<Message>(() => storedDraft(draft));
+  const [handed] = useState(() => chipsOf(draft === "new" ? handedOver() : []));
+  const [message, setMessage] = useState<Message>(() => [
+    ...storedDraft(draft),
+    ...handed.map(({ chip }) => chip),
+  ]);
   const { pending, problem, run } = useAction();
   const [failed, setFailed] = useState<Problem>();
   const tried = useRef<{ said: string; key: string }>(undefined);
@@ -223,6 +234,19 @@ export function MessageBox({
       actionsRef.current?.focus();
     },
   });
+  const attachAll = (chips: ReturnType<typeof chipsOf>) => {
+    for (const { chip, file } of chips) {
+      void attach(chip, file);
+    }
+  };
+  const takeFiles = useEffectEvent(() => {
+    if (handed.length > 0 && handedOver().length > 0) {
+      handOver([]);
+      isTouched.current = true;
+      queueMicrotask(() => attachAll(handed));
+    }
+  });
+  useEffect(() => takeFiles(), []);
   const mismatch = needsAudioModel(message, model);
   const waiting = uploading(message) || voice.recording || mismatch;
   const sendDisabled = pending || text === "" || waiting;
@@ -346,14 +370,9 @@ export function MessageBox({
         void submit(isQueue ? queue : send);
       }}
       onAttach={(picked, details) => {
-        const chips = picked.map((file) => ({
-          chip: { kind: "file" as const, id: crypto.randomUUID(), label: file.name },
-          file,
-        }));
+        const chips = chipsOf(picked);
         if (details.insert(chips.map(({ chip }) => chip))) {
-          for (const { chip, file } of chips) {
-            void attach(chip, file);
-          }
+          attachAll(chips);
         }
       }}
     >
