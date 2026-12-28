@@ -22,12 +22,12 @@
 | H-18 | gone | Chat now shows Compacting the conversation… for a manual request or live compaction. See H-29 for the separate failure receipt. |
 | H-19 | duplicate | SH-3: controls now require the agent row before assuming ownership. |
 | H-20 | duplicate | AR-3 on archived actions, handled by the archive workstream. Chat now has a Restore icon. |
-| H-21 | left | SH-5 covers cost and model. Wide repository and project details are still not repeated above the chat. |
+| H-21 | kept | SH-5 covers cost and model. Wide repository and project details are still not repeated above the chat. |
 | H-22 | fixed | CSS anchors the desktop popover to More in supporting browsers. Verified with the Changes column in Chrome; older browsers retain the corner fallback. |
-| H-23 | left | Pin changes the list and the next menu label. No extra success message over chat. |
+| H-23 | kept | Pin changes the list and the next menu label. No extra success message over chat. |
 | H-24 | gone | No Changes stat. Show changed files is available without a count. |
 | H-25 | fixed | toSend fences code with more backticks than the quoted line contains. test/web.test.ts and narrow preview confirm the chip exports a code block. |
 | H-26 | fixed | Changed age wording, singular overflow, previous path, distinct removed-line labels, narrow title and empty messages. The exact diff base is still not printed. |
 | H-27 | fixed | Rename only calls showModal when open is false. |
-| H-28 | left | withNews counts other agents, including children, rather than filter families. The two affordances answer different questions. |
+| H-28 | kept | withNews counts other agents, including children, rather than filter families. The two affordances answer different questions. |
 | H-29 | fixed | `f5edf49`: `src/timeline-view.ts` now passes Pi’s saved manual compaction error through both updates and snapshots. `web/chat.tsx` shows “Couldn’t compact the conversation:” and the reason, separate from a run failure. Before the fix the update lost the error and Chrome showed only the last answer. `test/timeline.test.ts` and `test/offline.e2e.test.ts` cover acceptance followed by failure, a Worker restart, reopening on a phone, clearing the receipt on successful retry, ordinary success and the immediate too-short refusal (409). |

@@ -23,6 +23,17 @@ The [main release](https://github.com/tmustier/cloud-agents/commit/725d7eb) adde
 
 The two original counts that changed later were **178 fixed → 179** and **64 gone → 63**. The scrolling Settings release brought back S-19. A fresh visit with all remote reads blocked gave eight notices in one page. [The fix](https://github.com/tmustier/cloud-agents/commit/1111d7b) uses one retry and keeps Voice. The phone regression checks that the retry control is below the header and that the requested part comes back. An open project edit also survived a failed refresh and successful retry in the preview. This is the same original finding, not a 26th new one.
 
+### Correct notifications and late failures
+
+The [Stop, Slack and Settings release](https://github.com/tmustier/cloud-agents/commit/147320d) passed 881 unit, 69 client, 83 local and 28 deployed tests, with the same five GitHub exclusions. Phone and desktop checks sampled 804 and 597 actions. This is the baseline of the [149 reconsidered reports](../remaining.md).
+
+The next group changed the treatment of six original reports and H-29. The [new Slack tests](../../../test/offline.e2e.test.ts) all failed on that baseline with just a local Slack Web API stand-in and passed with the changes. In particular:
+
+- **AP-15/G-8:** two requests encountered HTTP 503. Stop one and restart the Worker. After a minute, only the pending one is posted. [SQLite tests](../../../test/approval-alert.test.ts) also cover an unavailable route, deadlines, identical arguments and the interval between a successful post and registering its thread.
+- **G-24/INS-11:** a child asked by the owner can now notify them. An alert and a different question arrive separately; an explicit question repeated verbatim by a direct alert arrives once. This is an identity and text check, not semantic matching of paraphrases.
+- **S10:** request a private copy with `!approvals`, refuse on the page, and check that the two exact Slack timestamps are updated without buttons. It cannot discover copies from before tracking started, or edit messages after Slack permanently refuses access.
+- **H-29:** accept a manual compaction, fail it later, restart the Worker and open on a phone. Its saved failure is visible until superseded. A retry can succeed. **INS-22:** the last tool step and its progress cannot substitute for an empty or failed reply. See [the answer-boundary tests](../../../test/last-said.test.ts).
+
 ## Paths worth repeating
 
 | Situation | Reproduction and expected observation | Evidence |
@@ -72,7 +83,7 @@ for (const text of notes('raw')) {
 }
 const decisions = new Map();
 for (const text of notes('verdicts')) {
-  for (const [,id,reason] of text.matchAll(/^\|\s*([A-Z]+-?\d+)\s*\|\s*(fixed|gone|duplicate|left)\s*\|/gm)) {
+  for (const [,id,reason] of text.matchAll(/^\|\s*([A-Z]+-?\d+)\s*\|\s*(fixed|gone|duplicate|kept|left)\s*\|/gm)) {
     assert(!decisions.has(id), id);
     decisions.set(id, reason);
   }
@@ -80,7 +91,7 @@ for (const text of notes('verdicts')) {
 for (const id of original.keys()) assert(decisions.has(id), id);
 console.log({ findings: original.size, machines, additional: decisions.size - original.size });
 for (const group of ['high','medium','low','additional']) {
-  const totals = { fixed: 0, gone: 0, duplicate: 0, left: 0 };
+  const totals = { fixed: 0, gone: 0, duplicate: 0, kept: 0, left: 0 };
   for (const [id, value] of decisions) if ((original.get(id) ?? 'additional') === group) totals[value]++;
   console.log(group, totals);
 }

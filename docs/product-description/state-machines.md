@@ -9,7 +9,7 @@ The 26 December inventory gave the core objects M1–13 and the page P1–22. Th
 | ID | States and transitions | Where to follow them |
 | --- | --- | --- |
 | M1 | Idle → running → waiting for approval → running → idle or failed. Stop the agent → stopped. New input can restart. The square interrupts a run, not necessarily the agent. | `src/protocol.ts`, `src/agent.ts`, [agent states](foundations/agent-states.md) |
-| M2 | Asked → ended → judged or uncertain → optionally awaiting an alert → told, seen or retry due. A new run supersedes judging. A silent wake can carry the old result forward. | `src/outcome.ts`, `src/agent.ts`, [turns](foundations/turn-model.md) |
+| M2 | Asked → ended → judged or uncertain → optionally awaiting an alert → told, seen or retry due. A new run supersedes judging. A silent wake can carry the old result forward. Direct alerts cover matching questions, not the whole run. | `src/outcome.ts`, `src/agent.ts`, [turns](foundations/turn-model.md) |
 | M3 | Unseen or seen through entry N; independently no need, approval, explicit or inferred question, or failure. Reading ends an inference, not an explicit request. | `attentionOf`, `writeSeen`, `writeSeenBelow` |
 | M4 | Active → self-archive requested or owner action → refused or archived. Restore target and below, or write just to one. A quiet sweep and removal of old backups have separate clocks. | `src/quiet.ts`, `src/agent-rows.ts`, [Archive](chat/archiving.md) |
 | M5 | Call parked → pending → decided → delivered. A closed task can withdraw an undelivered request. Expiry is not refusal. A new call with identical arguments has another task identity. | `src/approvals.ts`, `src/control.ts`, `specs/ApprovalDelivery.tla` |
