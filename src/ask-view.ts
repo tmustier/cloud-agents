@@ -1,3 +1,4 @@
+import { HEAD, plain, words } from "../clients/pi-roam/letter.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject, parseJsonObject } from "./parse.ts";
 
@@ -14,14 +15,6 @@ export type AskView = {
   url?: string;
 };
 
-const HEAD: ReadonlyArray<readonly [key: string, name: string]> = [
-  ["from", "From"],
-  ["to", "To"],
-  ["cc", "Cc"],
-  ["bcc", "Bcc"],
-  ["subject", "Subject"],
-  ["attachments", "Attached"],
-];
 /** The names services give the argument that says which saved draft to send. */
 export const DRAFT_IDS: ReadonlyArray<string> = ["draft_id", "draftId"];
 const SAID = new Set([...HEAD.map(([key]) => key), "body"]);
@@ -192,65 +185,4 @@ function typing({ secret, site, reason, part, ...others }: JsonObject): AskView 
 function sentence(name: string): string {
   const said = name.replaceAll(/[_-]+/g, " ").trim();
   return said.charAt(0).toUpperCase() + said.slice(1);
-}
-
-/** Text as it is, people by their addresses, and anything else as JSON. */
-function words(value: JsonObject[string]): string {
-  if (typeof value === "string") {
-    return value;
-  }
-  if (Array.isArray(value) && value.every((one) => typeof one === "string" || isPerson(one))) {
-    return value.map((one) => (typeof one === "string" ? one : person(one))).join(", ");
-  }
-  if (isPerson(value)) {
-    return person(value);
-  }
-  return typeof value === "object" && value !== null
-    ? JSON.stringify(value, null, 2)
-    : String(value);
-}
-
-const isPerson = (value: JsonObject[string]): value is JsonObject =>
-  isJsonObject(value) && typeof value["email"] === "string";
-
-function person(value: JsonObject[string]): string {
-  if (!isPerson(value)) {
-    return "";
-  }
-  const { name, email } = value;
-  return typeof name === "string" && name !== "" && name !== email
-    ? `${name} <${String(email)}>`
-    : String(email);
-}
-
-const ENTITIES = new Map([
-  ["amp", "&"],
-  ["lt", "<"],
-  ["gt", ">"],
-  ["quot", '"'],
-  ["#39", "'"],
-  ["nbsp", " "],
-]);
-
-/** A tag, but not an address in angle brackets. */
-const TAG = /<\/?[a-z][a-z0-9]*(?:\s[^>]*)?\/?>/i;
-
-/** The text of an HTML letter, with where its links lead. Text that holds no HTML stays as it is. */
-function plain(html: string): string {
-  if (!TAG.test(html)) {
-    return html;
-  }
-  return html
-    .replaceAll(
-      /<a\b[^>]*\bhref\s*=\s*["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi,
-      (_link, url: string, text: string) => (text.trim() === url ? url : `${text} (${url})`),
-    )
-    .replaceAll(/<li\b[^>]*>/gi, "• ")
-    .replaceAll(/<br\s*\/?>\s*(?=<\/(?:p|div|li)>)/gi, "")
-    .replaceAll(/<\/p>/gi, "\n\n")
-    .replaceAll(/<br\s*\/?>|<\/(?:div|li|h\d|tr|blockquote)>/gi, "\n")
-    .replaceAll(new RegExp(TAG, "gi"), "")
-    .replaceAll(/&(#?\w+);/g, (whole, name: string) => ENTITIES.get(name.toLowerCase()) ?? whole)
-    .replaceAll(/\n{3,}/g, "\n\n")
-    .trim();
 }

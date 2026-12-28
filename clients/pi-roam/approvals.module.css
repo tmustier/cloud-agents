@@ -26,11 +26,24 @@
 }
 
 .buttons {
+	flex-wrap: wrap;
+	align-items: center;
 	display: flex;
 	gap: 8px;
 }
 
-.deadline {
+.quiet {
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
+}
+
+.letter {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-block-size: 16rem;
+	overflow: auto;
+	font: var(--semantic-typography-ui-secondary);
+}
+.body {
+	margin-block-start: 8px;
 }
