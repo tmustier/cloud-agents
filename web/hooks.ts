@@ -238,6 +238,9 @@ export function problemOf(error: unknown): Problem {
   if (error instanceof Error && error.name === "SignedOut") {
     return { text: error.message, signedOut: true };
   }
+  if (error instanceof Error && error.name === "TimeoutError") {
+    return { text: "The server took too long to answer. Try again.", signedOut: false };
+  }
   if (error instanceof TypeError) {
     return { text: "Can't reach the server.", signedOut: false };
   }

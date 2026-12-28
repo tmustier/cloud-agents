@@ -8,7 +8,9 @@ import type { Models, ProjectRow } from "./api.ts";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { namesIn } from "./draft.ts";
-import { back, go } from "./hooks.ts";
+import { back, go, problemOf } from "./hooks.ts";
+import type { Problem } from "./hooks.ts";
+import { Notice } from "./notice.tsx";
 import { BackIcon } from "./icons.tsx";
 import { storedPlaces, storePlaces } from "./kept.ts";
 import { liveCall } from "./live-call.ts";
@@ -69,6 +71,8 @@ function show(id: string): void {
   go(`/a/${id}`, true);
 }
 
+let pendingStart: Promise<string> | undefined;
+
 export function NewAgent({
   models,
   agents,
@@ -89,44 +93,64 @@ export function NewAgent({
   );
   const [projects, setProjects] = useState<Array<ProjectRow> | undefined>(() => cached?.projects);
   const [picks, setPicks] = useState<Place>();
+  const [problem, setProblem] = useState<Problem>();
+  const [attempt, retry] = useState(0);
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      api.repositories().then(
-        (found) => found.map((one) => one.repo),
-        () => [] as Array<string>,
-      ),
-      api.projects().catch(() => [] as Array<ProjectRow>),
-    ]).then(([repos, projs]) => {
+    void Promise.allSettled([api.repositories(), api.projects()]).then(([repos, projs]) => {
       if (!active) {
         return;
       }
-      setRepositories(repos);
-      setProjects(projs);
-      storePlaces({ projects: projs, repositories: repos });
+      const found = repos.status === "fulfilled" ? repos.value.map((one) => one.repo) : undefined;
+      const listed = projs.status === "fulfilled" ? projs.value : undefined;
+      if (found !== undefined) {
+        setRepositories(found);
+      }
+      if (listed !== undefined) {
+        setProjects(listed);
+      }
+      if (found !== undefined && listed !== undefined) {
+        storePlaces({ projects: listed, repositories: found });
+        setProblem(undefined);
+      } else {
+        const failure =
+          projs.status === "rejected"
+            ? problemOf(projs.reason)
+            : repos.status === "rejected"
+              ? problemOf(repos.reason)
+              : undefined;
+        if (failure !== undefined) {
+          setProblem({
+            ...failure,
+            text: `Couldn't load ${listed === undefined ? "projects" : "repositories"}. ${failure.text}`,
+          });
+        }
+      }
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const places = useMemo(
     () =>
-      projects === undefined || repositories === undefined
+      (projects === undefined || repositories === undefined) && problem === undefined
         ? undefined
-        : byUse(placesOf(projects, repositories), agents),
-    [projects, repositories, agents],
+        : byUse(placesOf(projects ?? [], repositories ?? []), agents),
+    [projects, repositories, agents, problem],
   );
   // The device knows the place picked last only by its mark, so its name waits for the lists.
   const [hasLast] = useState(() => namesIn(localStorage).some((name) => LAST_PLACE.test(name)));
   const named = asked === undefined ? undefined : askedPlace(asked, places);
+  const last =
+    asked === undefined ? places?.find((one) => one.kind !== "none" && wasLast(one)) : undefined;
+  const place = picks ?? named ?? last ?? NOWHERE;
   const isFinding =
     picks === undefined &&
     named === undefined &&
-    places === undefined &&
-    (hasLast || asked !== undefined);
-  const place =
-    picks ?? named ?? places?.find((one) => one.kind !== "none" && wasLast(one)) ?? NOWHERE;
+    last === undefined &&
+    (asked !== undefined || (hasLast && (places === undefined || problem !== undefined)));
+  const missing = isFinding && places !== undefined;
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
   const pickPlace = (next: Place) => {
     setPicks(next);
@@ -136,27 +160,54 @@ export function NewAgent({
     setPicked(next);
     rememberChoice(all, next);
   };
+  const screen = useRef<HTMLElement>(null);
+  const [earlier, setEarlier] = useState(() => pendingStart);
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    const ready = () => setEarlier(undefined);
+    void earlier?.then(ready, ready);
+  }, [earlier]);
+  const busy = sending || earlier !== undefined;
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
     { text, files, key }: Sent,
     sendsDraft: boolean,
     started?: (id: string) => void,
   ) => {
+    if (missing) {
+      throw new Error("Choose a project or No project before starting.");
+    }
     if (choice === undefined || isFinding) {
       throw new Error(
         `The ${choice === undefined ? "models" : "projects"} are still loading. Try again in a moment.`,
       );
     }
-    const request = api.start({
+    const input = {
       task: text,
       files,
-      requestId: key,
       sendsDraft,
       ...choice,
       ...(place.kind === "project" && { project: place.id }),
       ...(place.kind === "repository" && { repo: place.repo }),
-    });
-    starting.current = request.then(({ id }) => id);
+    };
+    const request = async () => {
+      let requestId = key;
+      if (sendsDraft) {
+        const bytes = new TextEncoder().encode(JSON.stringify(input));
+        const signature = Array.from(
+          new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+        ).join(".");
+        const previous = sessionStorage.getItem("starting-agent");
+        requestId =
+          previous?.startsWith(`${signature}:`) === true
+            ? previous.slice(signature.length + 1)
+            : crypto.randomUUID();
+        sessionStorage.setItem("starting-agent", `${signature}:${requestId}`);
+      }
+      const { id } = await api.start({ ...input, requestId });
+      return id;
+    };
+    starting.current = request();
     try {
       const id = await starting.current;
       started?.(id);
@@ -168,7 +219,7 @@ export function NewAgent({
     }
   };
   return (
-    <section className="chat" aria-label="New agent">
+    <section ref={screen} className="chat" aria-label="New agent">
       <header className="bar">
         <button
           type="button"
@@ -178,7 +229,9 @@ export function NewAgent({
         >
           <BackIcon />
         </button>
-        <h1 className="shown">New agent</h1>
+        <h1 className="shown" aria-live="polite">
+          {busy ? "Starting agent…" : "New agent"}
+        </h1>
       </header>
       <div className="scroll start">
         {models?.models.length === 0 && (
@@ -189,7 +242,14 @@ export function NewAgent({
             </button>
           </p>
         )}
-        <div className="setup" role="group" aria-label="Where it works, and with what">
+        <Notice problem={problem} />
+        {problem !== undefined && !problem.signedOut && (
+          <button type="button" className="link" onClick={() => retry(attempt + 1)}>
+            Try again
+          </button>
+        )}
+        {missing && <p>Choose a project or No project before starting.</p>}
+        <div inert={busy} className="setup" role="group" aria-label="Where it works, and with what">
           <ProjectPicker
             className="setup-line"
             places={places}
@@ -217,35 +277,51 @@ export function NewAgent({
           )}
         </div>
       </div>
-      <MessageBox
-        draft="new"
-        model={choice?.model}
-        placeholder="Describe a task"
-        focused
-        actionsRef={actions}
-        send={async (message) => show(await start(message, true))}
-        onTask={async (text, hear) => {
-          const key = crypto.randomUUID();
-          if (starting.current !== undefined) {
-            const id = await starting.current;
-            const forget = hear(key);
+      {earlier === undefined && (
+        <MessageBox
+          draft="new"
+          model={choice?.model}
+          placeholder="Describe a task"
+          focused
+          actionsRef={actions}
+          send={async (message) => {
+            const from = location.href;
+            setSending(true);
+            pendingStart = start(message, true);
             try {
-              await api.send(id, { text, files: [], steer: true, id: key });
-            } catch (error) {
-              forget();
-              throw error;
+              const id = await pendingStart;
+              sessionStorage.removeItem("starting-agent");
+              if (screen.current !== null && location.href === from) {
+                show(id);
+              }
+            } finally {
+              pendingStart = undefined;
+              setSending(false);
             }
-            return;
-          }
-          const from = location.href;
-          const id = await start({ text, files: [], key }, false, (started) =>
-            hear(taskMessageId(started)),
-          );
-          if (location.href === from) {
-            show(id);
-          }
-        }}
-      />
+          }}
+          onTask={async (text, hear) => {
+            const key = crypto.randomUUID();
+            if (starting.current !== undefined) {
+              const id = await starting.current;
+              const forget = hear(key);
+              try {
+                await api.send(id, { text, files: [], steer: true, id: key });
+              } catch (error) {
+                forget();
+                throw error;
+              }
+              return;
+            }
+            const from = location.href;
+            const id = await start({ text, files: [], key }, false, (started) =>
+              hear(taskMessageId(started)),
+            );
+            if (screen.current !== null && location.href === from) {
+              show(id);
+            }
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -60,6 +60,12 @@ async function call(path: string, init: RequestInit = {}, emptyStatus?: number):
     const body: unknown = await response.json().catch(() => undefined);
     const why =
       body !== null && typeof body === "object" && "error" in body ? body.error : undefined;
+    if (why === "no such project") {
+      throw new Error("That project no longer exists. Choose another project.");
+    }
+    if (why === "Your owner hasn't stored a GitHub login yet.") {
+      throw new Error("Add a GitHub login in Settings first.");
+    }
     throw new Error(typeof why === "string" ? why : `The server answered ${response.status}`);
   }
   return response;
