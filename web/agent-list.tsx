@@ -8,7 +8,6 @@ import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { Popover } from "@earendil-works/elanor-react";
 import {
   createContext,
-  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -964,13 +963,10 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
     <span
       className="sign"
       data-mark={mark}
-      data-goes-on={goesOn ? "" : undefined}
       role="img"
       aria-label={goesOn ? `${MARK_WORDS[mark]}, ${MARK_WORDS.waiting}` : MARK_WORDS[mark]}
     >
       {mark === "done" && <DoneIcon />}
-      {mark === "needsYou" && "?"}
-      {(mark === "failed" || mark === "missed") && "!"}
     </span>
   );
 }
@@ -1023,7 +1019,7 @@ function useSections(agents: ReadonlyArray<AgentRow> | undefined, kept: Kept | u
   return { sections, now };
 }
 
-/** How many agents `node`'s agent started, and whether one of them has something: opens a row for each. */
+/** How many agents `node`'s agent started: opens a row for each. */
 function Started({
   below,
   isOpen,
@@ -1034,11 +1030,6 @@ function Started({
   onToggle: () => void;
 }) {
   const words = startedWords(below);
-  const mark = below.some((agent) => agent.needsYou !== undefined)
-    ? "needsYou"
-    : below.some((agent) => agent.unread === true)
-      ? "unread"
-      : undefined;
   return (
     <button
       type="button"
@@ -1048,7 +1039,6 @@ function Started({
       title={words}
       onClick={onToggle}
     >
-      {mark !== undefined && <span className="dot" data-mark={mark} />}
       {below.length}
       <ChevronIcon />
     </button>
@@ -1143,7 +1133,7 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
   );
 }
 
-/** One agent: what it asks, does, waits for or came to, and the project it is in. One that another started says so only when it needs its owner. */
+/** One agent and its project in a line, and below it what it needs its owner for. */
 function Row({
   node,
   now,
@@ -1183,36 +1173,30 @@ function Row({
       : agent.retry === undefined
         ? needs
         : "retry";
-  const parts = [
-    comesBack ? { name: "back", text: "Back, as you asked" } : undefined,
-    isBelow || isOneProject
-      ? undefined
-      : agent.project && { name: "project", text: agent.project.name },
-    whose === undefined ? undefined : { name: "whose", text: whose },
-    landed === undefined ? undefined : { name: "stage", text: landed.label },
-    ...said.map((text) => ({ name: undefined, text })),
-  ].filter((part) => part !== undefined);
+  const project = isBelow || isOneProject ? undefined : agent.project?.name;
+  const parts = [...(comesBack ? ["Back, as you asked"] : []), ...said];
+  const says = kind !== undefined || comesBack;
+  const title = [agent.name, project, whose, landed?.label, ...parts].filter(Boolean).join(" · ");
   return (
     <>
-      {isAway ? <span className="sign" /> : <NodeSign node={node} now={now} />}
-      <span className="name" data-unread={!isAway && (comesBack || agent.unread)}>
+      <span className="name" data-unread={!isAway && (comesBack || agent.unread)} title={title}>
         {agent.name}
       </span>
-      <span className="state">
-        {isAway ? (
+      {(whose ?? project) !== undefined && (
+        <span className="project">
+          <span>{[whose, project].filter(Boolean).join(" · ")}</span>
+        </span>
+      )}
+      {isAway ? (
+        <span className="state">
           <time>{due === undefined ? "when new" : dueWords(due, now)}</time>
-        ) : (
-          <State agent={agent} now={now} />
-        )}
-      </span>
-      {parts.length > 0 && (!isBelow || kind !== undefined) && (
-        <span className="line" data-kind={kind} title={parts.map(({ text }) => text).join(" · ")}>
-          {parts.map(({ name, text }, index) => (
-            <Fragment key={text}>
-              {index > 0 && " · "}
-              {name === undefined ? text : <span className={name}>{text}</span>}
-            </Fragment>
-          ))}
+        </span>
+      ) : (
+        <NodeSign node={node} now={now} />
+      )}
+      {says && (
+        <span className="line" data-kind={kind}>
+          {parts.join(" · ")}
         </span>
       )}
     </>
@@ -1257,20 +1241,4 @@ export function lineOf(agent: AgentRow): Array<string> {
     return [capital(about), ...(words === undefined ? said : [words])];
   }
   return state === "waiting" ? [capital(about), ...said] : [capital(about)];
-}
-
-// agent-default (not a user rule): 2026-12-27 — a working agent's row says how long its step takes from here on.
-const LONG_STEP_MS = 2 * 60_000;
-const isLongAgo = (at: number, now = Date.now()) => now - at >= LONG_STEP_MS;
-
-function State({ agent, now }: { agent: AgentRow; now: number }) {
-  const { status, updatedAt } = agent;
-  if (status !== "running") {
-    const isStanding = moveOf(agent).state === "standing";
-    const runs = isStanding ? (agent.schedules ?? []).map(({ last }) => last?.at ?? 0) : [];
-    return <time>{ago(Math.max(updatedAt, ...runs), now)}</time>;
-  }
-  return !isLongAgo(updatedAt, now) ? null : (
-    <time title="How long its current step has taken">{ago(updatedAt, now)}</time>
-  );
 }

@@ -1407,7 +1407,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await during(async () => {
       await shows("What to drink second?");
       await until(`document.querySelectorAll(".list a[data-agent]").length >= 2`);
-      await until(`document.querySelectorAll(".chat .option .only-keys").length === 2`);
+      await until(`document.querySelectorAll(".chat .option kbd").length === 3`);
       await key("j");
       await until(`location.pathname !== "/a/${second}"`);
       await key("k");

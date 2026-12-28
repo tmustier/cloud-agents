@@ -1527,6 +1527,14 @@ async function answerApi(
           ? json({ closed: await agent.closePortals(close) })
           : json({ error: "open or close is required: the port of a portal" }, 400);
       }
+      if (request.method === "POST" && action === "skip") {
+        const { ids } = await readOptionalJsonObject(request);
+        if (!Array.isArray(ids) || !ids.every((one) => typeof one === "string")) {
+          return json({ error: "ids is required: the questions to close" }, 400);
+        }
+        await agent.skipAsks(ids);
+        return json({ ok: true });
+      }
       if (request.method === "POST" && action === "compact") {
         return (await agent.compact())
           ? json({ ok: true })

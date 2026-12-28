@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { asksText, readAnswers, readAsks, settle } from "../src/asks.ts";
+import { asksText, readAnswers, readAsks, settle, skip } from "../src/asks.ts";
 import type { Ask } from "../src/asks.ts";
 
 const YES_NO = [{ label: "Yes", effect: "It goes out now." }, { label: "No" }];
@@ -73,6 +73,16 @@ describe("questions to an agent's owner", () => {
       text: "A?\n→ Yes\n\nB?\n→ Yes",
       left: [],
     });
+  });
+
+  it("closes questions without an answer, and says which", () => {
+    const open = asks({ questions: [{ question: "A?" }, { question: "B?" }, { question: "C?" }] });
+    const ids = open.slice(0, 2).map(({ id }) => id);
+    expect(skip(open, ids)).toEqual({
+      left: open.slice(2),
+      note: "Skipped without an answer: A? · B?",
+    });
+    expect(skip(open, ["gone"])).toEqual({ left: open, note: undefined });
   });
 
   it("takes only answers that name a question and say something", () => {

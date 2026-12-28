@@ -61,7 +61,7 @@ import {
   UNANSWERED,
   WAIT_MS as APPROVAL_WAIT_MS,
 } from "./approvals";
-import { readAsks, settle } from "./asks";
+import { readAsks, settle, skip } from "./asks";
 import type { Ask } from "./asks";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
@@ -3172,7 +3172,9 @@ export class Agent extends DurableObject<Env> {
       }
       throw new Error("This question is not open any more.");
     }
-    const envelope = settled === undefined ? sent : { ...sent, text: settled.text };
+    const skipped = sent.source === "user" ? kv.get<string>("skipped") : undefined;
+    const text = [settled?.text ?? sent.text, skipped].filter(Boolean).join("\n\n");
+    const envelope = { ...sent, text };
     await this.ctx.storage.delete("stopped");
     const entryData: JsonObject = {
       owner: envelope.owner,
@@ -3216,6 +3218,7 @@ export class Agent extends DurableObject<Env> {
         this.sandbox.noteInteraction();
         const left = settled?.left ?? [];
         kv.put<Array<Ask>>("asks", left);
+        kv.delete("skipped");
         kv.put("lastAnswer", operationId);
         await this.#controlFor(envelope.owner)
           .noteAsked(envelope.owner, this.#selfId(), left)
@@ -3228,6 +3231,31 @@ export class Agent extends DurableObject<Env> {
     }
     this.sync.trigger();
     return { operationId: receipt.operationId, accepted: receipt.accepted };
+  }
+
+  /**
+   * Closes questions without an answer. It doesn't wake the agent, which has gone on or waits for nothing else: their
+   * next message tells it.
+   */
+  async skipAsks(ids: ReadonlyArray<string>): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const { left, note } = skip(kv.get<Array<Ask>>("asks") ?? [], ids);
+    if (note === undefined) {
+      return;
+    }
+    kv.put<Array<Ask>>("asks", left);
+    kv.put("skipped", [kv.get<string>("skipped"), note].filter(Boolean).join("\n"));
+    const outcome = kv.get<Outcome>("outcome");
+    if (left.length === 0 && outcome !== undefined) {
+      kv.put<Outcome>("outcome", { ...outcome, needsAnswer: false, replies: [] });
+      kv.delete("question");
+    }
+    await this.#controlFor(await this.#owner()).noteAsked(
+      await this.#owner(),
+      this.#selfId(),
+      left,
+    );
+    this.sync.trigger();
   }
 
   #noteAsked(owner: string): void {

@@ -153,6 +153,18 @@ export function settle(
 
 const asked = ({ question }: Ask) => question;
 
+/** What stays open once the owner closed the questions `ids` without an answer, and what the agent is told of them. */
+export function skip(open: ReadonlyArray<Ask>, ids: ReadonlyArray<string>) {
+  const skipped = open.filter(({ id }) => ids.includes(id));
+  return {
+    left: open.filter((ask) => !skipped.includes(ask)),
+    note:
+      skipped.length === 0
+        ? undefined
+        : `Skipped without an answer: ${skipped.map(asked).join(" · ")}`,
+  };
+}
+
 /** The questions as an agent's owner reads them where there is no page. */
 export function asksText(asks: ReadonlyArray<Ask>): string {
   return asks
