@@ -78,3 +78,39 @@ export const TrackpadIcon = icon(
     <path d="M3.5 14.5h17M12 14.5v5" />
   </>,
 );
+export const ModelsIcon = icon(
+  <path d="M11 3.5l1.9 5.6 5.6 1.9-5.6 1.9L11 18.5l-1.9-5.6L3.5 11l5.6-1.9zM18.5 16v4.5M16.25 18.25h4.5" />,
+);
+export const ConnectionsIcon = icon(
+  <path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1-1" />,
+);
+export const KeyIcon = icon(
+  <>
+    <circle cx="8" cy="15.5" r="4" />
+    <path d="M11 12.5l8-8M15.5 8l3 3" />
+  </>,
+);
+export const DetailsIcon = icon(
+  <>
+    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+    <circle cx="8.75" cy="10.5" r="1.75" />
+    <path d="M6 15.5c.5-1.5 5-1.5 5.5 0M14.5 10h3M14.5 14h3" />
+  </>,
+);
+export const ProjectsIcon = icon(
+  <path d="M3.5 7.5v9a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H12l-2-2.5H5.5a2 2 0 0 0-2 2z" />,
+);
+export const MembersIcon = icon(
+  <>
+    <circle cx="9" cy="8.5" r="3.25" />
+    <path d="M3 19c.4-3.6 2.6-5 6-5s5.6 1.4 6 5M15.5 5.6a3.25 3.25 0 0 1 0 5.8M17.5 14.4c2 .5 3.2 2 3.5 4.6" />
+  </>,
+);
+export const VoiceIcon = icon(<path d="M4 10.5v3M8 7.5v9M12 4.5v15M16 8.5v7M20 10.5v3" />);
+export const PlatformIcon = icon(
+  <>
+    <rect x="4" y="4.5" width="16" height="6.5" rx="2" />
+    <rect x="4" y="13" width="16" height="6.5" rx="2" />
+    <path d="M7.5 7.75h.01M7.5 16.25h.01" strokeWidth="2.5" />
+  </>,
+);
