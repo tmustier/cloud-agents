@@ -22,8 +22,8 @@ const EMPTY = {
 const MAX_CACHED_CHANGES = 20;
 const changesCache = new Map<string, { when: string; changes: AgentChanges }>();
 
-/** Read again whenever `when` changes. */
-export function useChanges(id: string, when: string) {
+/** Read once `isWanted`, and then again whenever `when` changes. */
+export function useChanges(id: string, when: string, isWanted: boolean) {
   const [loaded, setLoaded] = useState<{ id: string; changes: AgentChanges }>();
   const { problem, run } = useAction();
   const refresh = useCallback(
@@ -44,11 +44,11 @@ export function useChanges(id: string, when: string) {
   );
   useEffect(() => {
     const entry = changesCache.get(id);
-    if (entry !== undefined && entry.when === when) {
+    if (!isWanted || (entry !== undefined && entry.when === when)) {
       return;
     }
     void refresh();
-  }, [id, when, refresh]);
+  }, [id, when, isWanted, refresh]);
   const changes = loaded?.id === id ? loaded.changes : changesCache.get(id)?.changes;
   return { changes, problem };
 }
@@ -77,32 +77,6 @@ export function changedCount(changes: AgentChanges | undefined): number {
 }
 
 /** How much the agent changed, and the way to see it. */
-export function ChangesStat({
-  changes,
-  onOpen,
-}: {
-  changes: AgentChanges | undefined;
-  onOpen: () => void;
-}) {
-  const count = changedCount(changes);
-  if (count === 0) {
-    return null;
-  }
-  const files = count === 1 ? "1 file" : `${count} files`;
-  const { additions, deletions } = changedLines(changes);
-  return (
-    <button type="button" className="stat" aria-label={`Changes: ${files}`} onClick={onOpen}>
-      {additions + deletions === 0 ? (
-        files
-      ) : (
-        <>
-          <span className="added">+{additions}</span> <span className="removed">−{deletions}</span>
-        </>
-      )}
-    </button>
-  );
-}
-
 export function Changes({
   id,
   read,

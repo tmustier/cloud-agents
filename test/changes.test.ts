@@ -82,11 +82,16 @@ describe("workspace changes", () => {
     expect(git(app, "status", "--porcelain")).toBe(before);
   });
 
-  it("still shows work after it was pushed", () => {
+  it("shows work until the default branch has it", () => {
     const { app } = clone();
+    git(app, "checkout", "-b", "fix");
     commit(app, "b.txt", "b\n");
-    git(app, "push", "origin", "HEAD:main");
+    git(app, "push", "origin", "fix");
     expect(summary()).toEqual(["added b.txt +1 -0"]);
+    git(app, "push", "origin", "HEAD:main");
+    expect(summary()).toEqual([]);
+    commit(app, "c.txt", "c\n");
+    expect(summary()).toEqual(["added c.txt +1 -0"]);
   });
 
   it("leaves out other people's commits that were pulled or rebased onto", () => {

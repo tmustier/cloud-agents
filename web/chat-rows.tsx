@@ -605,8 +605,21 @@ function AnswerRow({
     setWasWriting(true);
   }
   const arrived = row.at !== undefined && wasWriting;
+  const [showsActs, setShowsActs] = useState(false);
   return (
-    <div className="spoken" id={`m${row.key}`} data-linked={row.key === target ? "" : undefined}>
+    <div
+      className="spoken"
+      id={`m${row.key}`}
+      data-linked={row.key === target ? "" : undefined}
+      data-acts={showsActs || row.key === target ? "" : undefined}
+      onClick={({ currentTarget, nativeEvent }) => {
+        const path = nativeEvent.composedPath();
+        const own = [...currentTarget.querySelectorAll("a, button, summary")];
+        if (!own.some((one) => path.includes(one))) {
+          setShowsActs(!showsActs);
+        }
+      }}
+    >
       <HandBackAnswer text={row.text} writing={row.writing} landings={landings} onQuote={onQuote} />
       {row.at !== undefined && (
         <div className="acts" data-arrived={arrived ? "" : undefined}>

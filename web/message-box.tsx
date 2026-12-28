@@ -61,7 +61,7 @@ export function MessageBox({
   send: (message: Sent) => Promise<void>;
   /** Resolves to messages the stop dropped, to write in the box again. */
   onStop?: (() => Promise<string>) | undefined;
-  footer: ReactNode;
+  footer?: ReactNode;
   actionsRef: RefObject<ComposerActions<MessageChip> | null>;
   focused?: boolean;
   /** Empties the box when a message is sent, and writes it back if `send` fails. */

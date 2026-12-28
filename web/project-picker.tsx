@@ -37,7 +37,7 @@ export function placesOf(
   ];
 }
 
-const nameOf = (place: Place): string =>
+export const nameOf = (place: Place): string =>
   place.kind === "none"
     ? "No project"
     : place.kind === "project"
@@ -63,6 +63,7 @@ export function ProjectPicker({
   places,
   value,
   isFinding = false,
+  label,
   onChange,
   onAdded,
 }: {
@@ -70,6 +71,8 @@ export function ProjectPicker({
   value: Place;
   /** The one picked last is not known by name yet. */
   isFinding?: boolean;
+  /** Said on the button instead of what is picked. */
+  label?: string;
   onChange: (place: Place) => void;
   /** A project was made here, and is to be picked. */
   onAdded: (project: ProjectRow) => void;
@@ -98,7 +101,7 @@ export function ProjectPicker({
           density="compact"
           className="pick"
         >
-          <span className="gist">{isFinding ? "…" : nameOf(value)}</span>
+          <span className="gist">{label ?? (isFinding ? "…" : nameOf(value))}</span>
           <ChevronIcon />
         </SearchableDropdown.Trigger>
         <SearchableDropdown.Portal>

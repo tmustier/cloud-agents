@@ -1,4 +1,5 @@
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
+import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
 import { Button, Drawer, Input } from "@earendil-works/elanor-react";
 import type { ComposerActions } from "@earendil-works/elanor-react";
@@ -32,7 +33,7 @@ import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import { Questions } from "./questions.tsx";
 import type { Approvals } from "./approvals.tsx";
-import { changedCount, Changes, ChangesStat, useChanges } from "./changes.tsx";
+import { changedCount, Changes, useChanges } from "./changes.tsx";
 import { AgentsContext } from "./agent-mentions.tsx";
 import type { Answered } from "./answered.ts";
 import {
@@ -100,6 +101,9 @@ import { Awaited, WatchChips } from "./watch-chips.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
+/** What the sheet on a phone shows as buttons above its list. */
+const IN_DOORS: ReadonlySet<string> = new Set(["archive", "later"]);
+
 /** Kept while the changes stay open beside whichever chat shows. */
 const BESIDE = "beside";
 // agent-default (not a user rule): 2026-12-27 — a new answer, or questions, longer than the screen open at their start, with this much of what is above it.
@@ -175,10 +179,14 @@ export function Chat({
   const rows = useMemo(() => withTurns(said, isOpen), [said, isOpen]);
   const { sending, send } = useSending(known?.entries.at(-1)?.id ?? 0);
   const onTheirWay = sending.filter((one) => !hasArrived(one, said, live?.queued ?? []));
-  const changes = useChanges(id, `${busy}:${agent?.updatedAt ?? 0}`);
   const isRoomy = useRoomy();
   const [keepsChanges, setKeepsChanges] = useState(() => localStorage.getItem(BESIDE) !== null);
   const hasPanel = showDesktop || portal !== undefined;
+  const changes = useChanges(
+    id,
+    `${busy}:${agent?.updatedAt ?? 0}`,
+    showChanges || (isRoomy && keepsChanges && !hasPanel),
+  );
   const seesChanges =
     showChanges || (isRoomy && keepsChanges && !hasPanel && changedCount(changes.changes) > 0);
   const showWork = (shows: boolean) => {
@@ -678,6 +686,19 @@ export function Chat({
   const panelPresence = usePresence(seesPanel && isRoomy, PANEL_EXIT_MS);
   const renderedPanel = useRetained(activePanel, seesPanel || (isRoomy && panelPresence.mounted));
   const supersededViews = useMemo(() => supersededUiViews(rows), [rows]);
+  const topics = (
+    <Topics
+      topics={agent?.topics}
+      onGoOn={
+        access === "view"
+          ? undefined
+          : ({ title }) => {
+              composer.current?.insert(`Back to ${title}: `, { space: false });
+              composer.current?.focus();
+            }
+      }
+    />
+  );
   return (
     <div className="agent" data-beside={seesPanel ? "" : undefined}>
       <section className="chat" aria-label={agent?.name ?? "Agent"}>
@@ -693,25 +714,22 @@ export function Chat({
           </button>
           <div className="title">
             {parent !== undefined && <AgentLink agent={parent.id}>{parent.name}</AgentLink>}
-            <h1>{agent?.name ?? "Agent"}</h1>
-            {narrow && (
-              <button
-                type="button"
-                className="under move"
-                data-state={move?.state}
-                aria-haspopup="dialog"
-                aria-label={`About this agent: ${[move && moveLine(move), facts].filter(Boolean).join(", ")}`}
-                onClick={() => setShowMore(true)}
-              >
-                {move === undefined ? (
-                  "\u00a0"
-                ) : (
-                  <span key={move.state} className="move-text">
-                    {moveLine(move)}
-                  </span>
-                )}
-              </button>
-            )}
+            <h1>
+              {narrow ? (
+                <button
+                  type="button"
+                  className="about"
+                  aria-haspopup="dialog"
+                  aria-label={`About ${[agent?.name ?? "this agent", move && moveLine(move), facts].filter(Boolean).join(", ")}`}
+                  onClick={() => setShowMore(true)}
+                >
+                  {agent?.name ?? "Agent"}
+                </button>
+              ) : (
+                (agent?.name ?? "Agent")
+              )}
+            </h1>
+            {narrow && topics}
             {!narrow && move !== undefined && (
               <p className="under move" data-state={move.state}>
                 <span key={move.state} className="move-text">
@@ -720,7 +738,6 @@ export function Chat({
               </p>
             )}
           </div>
-          <ChangesStat changes={changes.changes} onOpen={() => showWork(!seesChanges)} />
           {hasDesktop && !narrow && (
             <button
               type="button"
@@ -732,7 +749,7 @@ export function Chat({
               <DesktopIcon />
             </button>
           )}
-          {isMine && mayArchive && (
+          {isMine && mayArchive && !narrow && (
             <button
               type="button"
               className="icon"
@@ -755,20 +772,19 @@ export function Chat({
               <MoreIcon />
             </button>
           ) : (
-            <Menu items={items} act={act} />
+            <Menu
+              items={[
+                {
+                  label: seesChanges ? "Hide changed files" : "Show changed files",
+                  run: async () => showWork(!seesChanges),
+                },
+                ...items,
+              ]}
+              act={act}
+            />
           )}
         </header>
-        <Topics
-          topics={agent?.topics}
-          onGoOn={
-            access === "view"
-              ? undefined
-              : ({ title }) => {
-                  composer.current?.insert(`Back to ${title}: `, { space: false });
-                  composer.current?.focus();
-                }
-          }
-        />
+        {!narrow && topics}
         <div
           ref={scroller}
           className="scroll"
@@ -909,11 +925,9 @@ export function Chat({
           )}
           {isMine && (
             <NextSteps
-              changes={changes.changes}
               replies={repliesAt(read, agent)}
               about={newest}
               busy={busy || live === undefined || onTheirWay.length > 0}
-              shipping={agent?.watches?.some((url) => url.includes("/pull/")) === true}
               next={narrow && agent?.needsYou === undefined ? news[0] : undefined}
               onNext={(next) => go(`/a/${next}`, true)}
               onArchive={
@@ -970,6 +984,11 @@ export function Chat({
                   <Drawer.Content>
                     <div className="grab" aria-hidden="true" />
                     <Drawer.Title className="name">{agent?.name ?? "Agent"}</Drawer.Title>
+                    {move !== undefined && (
+                      <p className="under move" data-state={move.state}>
+                        {moveLine(move)}
+                      </p>
+                    )}
                     {(agent?.project ?? agent?.repo) !== undefined && (
                       <p className="quiet">
                         {[agent?.project?.name, agent?.repo].filter(Boolean).join(" · ")}
@@ -983,13 +1002,19 @@ export function Chat({
                           : "read."}
                       </p>
                     )}
-                    {models !== undefined && live !== undefined && (
-                      <>
-                        {isMine && <div className="picks">{pickers}</div>}
-                        <FigureCard {...figures} />
-                      </>
-                    )}
                     <div className="doors">
+                      {isMine && mayArchive && (
+                        <Drawer.Close className="door" onClick={() => void archive()}>
+                          <ArchiveIcon />
+                          Archive
+                        </Drawer.Close>
+                      )}
+                      {isMine && isHideable && (
+                        <Drawer.Close className="door" onClick={() => act(laterItem.run)}>
+                          <SnoozeIcon />
+                          {isHidden ? "Show again" : "Later"}
+                        </Drawer.Close>
+                      )}
                       {hasDesktop && (
                         <Drawer.Close className="door" onClick={() => go(`/a/${id}/desktop`)}>
                           <DesktopIcon />
@@ -1001,9 +1026,16 @@ export function Chat({
                         Changes
                       </Drawer.Close>
                     </div>
+                    {models !== undefined && live !== undefined && (
+                      <>
+                        {isMine && <div className="picks">{pickers}</div>}
+                        <FigureCard {...figures} />
+                      </>
+                    )}
                     <div className="acts-list">
                       {items.map(
                         (item) =>
+                          !IN_DOORS.has(item.name) &&
                           (item.name !== "usage" || models === undefined || live === undefined) && (
                             <Drawer.Close
                               key={item.name}

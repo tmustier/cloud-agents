@@ -28,6 +28,23 @@ export function fittingLevel(model: ModelOption | undefined, level: string): str
   return below.findLast((one) => model.thinking.includes(one)) ?? model.thinking[0] ?? level;
 }
 
+/** Whose models a sign-in is for, where its provider's name doesn't say it. */
+const FAMILIES = new Map([
+  ["anthropic", "Claude"],
+  ["openai-codex", "GPT"],
+  ["antigravity", "Gemini"],
+]);
+
+/** The providers of `models`, in the order the list of models has them. */
+export function providersOf(
+  models: ReadonlyArray<ModelOption>,
+): Array<{ provider: string; label: string }> {
+  return listedProviders(rowsOf(models)).map(({ provider, providerLabel }) => ({
+    provider,
+    label: FAMILIES.get(provider) ?? providerLabel,
+  }));
+}
+
 /** Pi's pickers of a model and its thinking level. */
 export function ModelPicker({
   models,

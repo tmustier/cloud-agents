@@ -176,6 +176,7 @@ function Page() {
           <NewAgent
             key={`${route.fresh} ${route.project ?? ""}`}
             models={models}
+            agents={agents ?? []}
             project={route.project}
             onStarted={refresh}
           />

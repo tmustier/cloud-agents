@@ -1,7 +1,9 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { api } from "./api.ts";
 import type { Models, ProjectRow } from "./api.ts";
+import type { ModelOption } from "../src/protocol.ts";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { namesIn } from "./draft.ts";
@@ -9,12 +11,14 @@ import { back, go } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { storedPlaces, storePlaces } from "./kept.ts";
 import { MessageBox } from "./message-box.tsx";
-import { fittingLevel, fittingSpeed, ModelPicker } from "./model-picker.tsx";
+import { fittingLevel, fittingSpeed, ModelPicker, providersOf } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
-import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
+import { nameOf, NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
 
 const LAST = "last-choice";
+/** The same for one provider, for coming back to it. */
+const lastOf = (provider: string) => `${LAST}/${provider}`;
 /** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
 const LAST_PLACE = /^last-(?:project|repository)\//;
 const lastMark = (key: string) => `last-project/${markOf(key)}`;
@@ -41,11 +45,13 @@ function rememberPlace(place: Place): void {
   }
 }
 
-/** What was picked here last, while it is still offered. */
-function lastChoice({ default: usual, models }: Models): Choice {
-  const [model, thinking, speed] = (localStorage.getItem(LAST) ?? "").split(" ");
+/** What `words` name among `models`, or what is nearest to it, and `usual` when they name none. */
+function choiceIn(models: ReadonlyArray<ModelOption>, words: string | null, usual: Choice): Choice {
+  const [model, thinking, speed] = (words ?? "").split(" ");
   const known =
-    models.find((one) => one.id === model) ?? models.find((one) => one.id === usual.model);
+    models.find((one) => one.id === model) ??
+    models.find((one) => one.id === usual.model) ??
+    models[0];
   return {
     model: known?.id ?? usual.model,
     speed: fittingSpeed(known, speed),
@@ -53,16 +59,55 @@ function lastChoice({ default: usual, models }: Models): Choice {
   };
 }
 
-/** Which secrets an agent in `repo` gets. Give it `repo` as its key too, so that it starts over with another one. */
-function SecretNames({ repo }: { repo: string | null }) {
-  const [names, setNames] = useState<Array<string>>([]);
-  useEffect(() => {
-    api.secrets(repo).then(
-      (found) => setNames(found.map(({ name }) => name)),
-      () => setNames([]),
-    );
-  }, [repo]);
-  return names.length > 0 && <p className="quiet">Secrets: {names.join(", ")}</p>;
+/** What was picked here last, while it is still offered. */
+const lastChoice = ({ default: usual, models }: Models): Choice =>
+  choiceIn(models, localStorage.getItem(LAST), { speed: "standard", ...usual });
+
+function rememberChoice(next: Choice, thinking: string, provider: string | undefined): void {
+  const words = `${next.model} ${thinking} ${next.speed}`;
+  localStorage.setItem(LAST, words);
+  if (provider !== undefined) {
+    localStorage.setItem(lastOf(provider), words);
+  }
+}
+
+// agent-default (not a user rule): 2026-12-28 — how many projects are one press away; the rest are behind "Other…".
+const NEAR = 5;
+
+/** The projects to offer first: those with the newest agents, and `picked` wherever it ranks. */
+function nearPlaces(
+  places: ReadonlyArray<Place>,
+  picked: Place,
+  agents: ReadonlyArray<AgentRow>,
+): Array<Place> {
+  const order = [...new Set(agents.flatMap(({ project }) => project?.id ?? []))];
+  const rank = (place: Place) => {
+    const at = order.indexOf(placeKey(place));
+    return at === -1 ? order.length : at;
+  };
+  const near = places
+    .filter(({ kind }) => kind === "project")
+    .toSorted((a, b) => rank(a) - rank(b))
+    .slice(0, NEAR);
+  const isNear = [NOWHERE, ...near].some((one) => placeKey(one) === placeKey(picked));
+  return isNear ? near : [picked, ...near.slice(0, NEAR - 1)];
+}
+
+/** One of a few answers to press. */
+function Chip({
+  isPicked,
+  onPick,
+  children,
+}: {
+  isPicked: boolean;
+  onPick: () => void;
+  children: string;
+}) {
+  return (
+    <button type="button" className="step" aria-pressed={isPicked} onClick={onPick}>
+      <span className="gist">{children}</span>
+    </button>
+  );
 }
 
 /** The place `asked` names: a project's id, or `none`. Undefined while the places load, or when it names none of them. */
@@ -74,10 +119,13 @@ function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Pl
 
 export function NewAgent({
   models,
+  agents,
   project: asked,
   onStarted,
 }: {
   models: Models | undefined;
+  /** Newest first. */
+  agents: ReadonlyArray<AgentRow>;
   /** Where the address asks it to start, instead of where one was started last: a project's id, or `none`. */
   project?: string | undefined;
   onStarted: () => Promise<void>;
@@ -127,8 +175,18 @@ export function NewAgent({
     (hasLast || asked !== undefined);
   const place =
     picks ?? named ?? places?.find((one) => one.kind !== "none" && wasLast(one)) ?? NOWHERE;
-  const repo = place.kind === "none" ? null : (place.repo ?? null);
   const choice = picked ?? (models === undefined ? undefined : lastChoice(models));
+  const pickPlace = (next: Place) => {
+    setPicks(next);
+    rememberPlace(next);
+  };
+  const providers = useMemo(() => providersOf(models?.models ?? []), [models]);
+  const providerOf = (model: string) => models?.models.find((one) => one.id === model)?.provider;
+  const pickChoice = (all: Models, next: Choice) => {
+    setPicked(next);
+    const level = next.thinking === "persistent" ? lastChoice(all).thinking : next.thinking;
+    rememberChoice(next, level, providerOf(next.model));
+  };
   return (
     <section className="chat" aria-label="New agent">
       <header className="bar">
@@ -143,11 +201,6 @@ export function NewAgent({
         <h1>New agent</h1>
       </header>
       <div className="scroll start">
-        <h2>What should it do?</h2>
-        <p className="quiet">
-          It gets its own Linux machine and keeps working after you close this page.
-        </p>
-        <SecretNames key={repo} repo={repo} />
         {models?.models.length === 0 && (
           <p>
             You aren’t signed in to a model provider yet.{" "}
@@ -155,6 +208,60 @@ export function NewAgent({
               Sign in to one in Settings.
             </button>
           </p>
+        )}
+        <fieldset>
+          <legend>Project</legend>
+          {places !== undefined &&
+            nearPlaces(places, place, agents).map((one) => (
+              <Chip
+                key={placeKey(one)}
+                isPicked={placeKey(one) === placeKey(place)}
+                onPick={() => pickPlace(one)}
+              >
+                {nameOf(one)}
+              </Chip>
+            ))}
+          <Chip isPicked={!isFinding && place.kind === "none"} onPick={() => pickPlace(NOWHERE)}>
+            {nameOf(NOWHERE)}
+          </Chip>
+          <ProjectPicker
+            label="Other…"
+            places={places}
+            value={place}
+            onChange={pickPlace}
+            onAdded={(project) => {
+              setProjects([...(projects ?? []), project]);
+              pickPlace({ kind: "project", id: project.id, name: project.name });
+            }}
+          />
+        </fieldset>
+        {choice !== undefined && models !== undefined && (
+          <fieldset>
+            <legend>Model</legend>
+            {providers.length > 1 &&
+              providers.map(({ provider, label }) => (
+                <Chip
+                  key={provider}
+                  isPicked={providerOf(choice.model) === provider}
+                  onPick={() => {
+                    if (providerOf(choice.model) !== provider) {
+                      const own = models.models.filter((one) => one.provider === provider);
+                      const kept = localStorage.getItem(lastOf(provider));
+                      pickChoice(models, choiceIn(own, kept, choice));
+                    }
+                  }}
+                >
+                  {label}
+                </Chip>
+              ))}
+            <div className="exactly">
+              <ModelPicker
+                models={models.models}
+                value={choice}
+                onChange={(next) => pickChoice(models, next)}
+              />
+            </div>
+          </fieldset>
         )}
       </div>
       <MessageBox
@@ -181,37 +288,6 @@ export function NewAgent({
           await onStarted();
           go(`/a/${id}`, true);
         }}
-        footer={
-          <>
-            <ProjectPicker
-              places={places}
-              value={place}
-              isFinding={isFinding}
-              onChange={(next) => {
-                setPicks(next);
-                rememberPlace(next);
-              }}
-              onAdded={(project) => {
-                const next: Place = { kind: "project", id: project.id, name: project.name };
-                setProjects([...(projects ?? []), project]);
-                setPicks(next);
-                rememberPlace(next);
-              }}
-            />
-            {choice !== undefined && models !== undefined && (
-              <ModelPicker
-                models={models.models}
-                value={choice}
-                onChange={(next) => {
-                  setPicked(next);
-                  const level =
-                    next.thinking === "persistent" ? lastChoice(models).thinking : next.thinking;
-                  localStorage.setItem(LAST, `${next.model} ${level} ${next.speed}`);
-                }}
-              />
-            )}
-          </>
-        }
       />
     </section>
   );

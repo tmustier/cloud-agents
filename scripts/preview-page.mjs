@@ -1115,13 +1115,28 @@ const CHANGES = {
 };
 const MODELS = {
   default: { model: "anthropic/claude-opus-5-5", thinking: "medium" },
-  models: ["opus", "sonnet", "haiku"].map((name) => ({
-    id: `anthropic/claude-${name}-5-5`,
-    name: `Claude ${name[0].toUpperCase()}${name.slice(1)} 5.5`,
-    provider: "Anthropic",
-    thinking: ["off", "low", "medium", "high"],
-    contextWindow: 1_000_000,
-  })),
+  models: ["opus", "sonnet", "haiku"]
+    .map((name) => ({
+      id: `anthropic/claude-${name}-5-5`,
+      name: `Claude ${name[0].toUpperCase()}${name.slice(1)} 5.5`,
+      provider: "anthropic",
+      thinking: ["off", "low", "medium", "high"],
+      contextWindow: 1_000_000,
+    }))
+    .concat(
+      ["openai-codex/gpt-6.3-astra GPT-6.3 Astra", "antigravity/gemini-4-neon Gemini 4 Neon"].map(
+        (words) => {
+          const [id, ...name] = words.split(" ");
+          return {
+            id,
+            name: name.join(" "),
+            provider: id.split("/")[0],
+            thinking: ["low", "medium", "high"],
+            contextWindow: 400_000,
+          };
+        },
+      ),
+    ),
 };
 
 const DAY_MS = 86_400_000;
@@ -1627,6 +1642,9 @@ function answer(method, path, body, query) {
   const ofSettings = settingsAnswer(method, kind, id, body, query);
   if (ofSettings !== undefined) {
     return ofSettings;
+  }
+  if (kind === "list") {
+    return { agents: agents.map(withEnd), approvals };
   }
   if (kind === "approvals") {
     return method === "GET" ? approvals : decide(id, body);

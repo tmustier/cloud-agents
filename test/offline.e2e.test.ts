@@ -1715,7 +1715,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("offers a new agent an empty box after one started, and what was left unsent and picked", async () => {
     const { page, until, press, write, send, shows, during } = await openPage();
-    const repository = `document.querySelector('[aria-label="Project"]')?.textContent`;
+    const repository = `document.querySelector('.start fieldset [aria-pressed="true"]')?.textContent`;
     const pick = async (name: string) => {
       await press('[aria-label="Project"]');
       await until(
