@@ -29,7 +29,7 @@ import {
 } from "./connector-policy";
 import { ConnectorProxyPool } from "./connectors";
 import { readAskingCall, viewOf } from "./approvals";
-import { readAnswers } from "./asks";
+import { QUESTION_CLOSED, readAnswers } from "./asks";
 import { fileAnswer, noSuchPart, partOf } from "./downloads";
 import { routeWebhook } from "./webhook-routing";
 import { answerGitHub } from "./github-events";
@@ -1357,6 +1357,12 @@ async function answerApi(
       if (request.method === "POST" && action === "messages") {
         const body = await readJsonObject(request);
         const answers = readAnswers(body?.["answers"]);
+        if (body?.["answers"] !== undefined && answers === undefined) {
+          return json({ error: "Each answer needs a question and some text." }, 400);
+        }
+        if (answers !== undefined && !mayCall(reached.access, "POST", "answer")) {
+          return json({ error: "Only the owner can answer these questions." }, 403);
+        }
         const text = answers === undefined ? body?.["text"] : "";
         if (body === undefined || typeof text !== "string") {
           return json({ error: "text or answers is required" }, 400);
@@ -1405,7 +1411,15 @@ async function answerApi(
             id,
           );
         }
-        const receipt = await agent.deliver(envelope);
+        let receipt;
+        try {
+          receipt = await agent.deliver(envelope);
+        } catch (error) {
+          if (formatError(error) === QUESTION_CLOSED) {
+            return json({ error: QUESTION_CLOSED }, 409);
+          }
+          throw error;
+        }
         if (body["sendsDraft"] === true) {
           await control.dropDraft(id);
         }

@@ -787,6 +787,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await bob("GET", `/agents/${id}/terminal`)).status).toBe(403);
     expect((await bob("GET", "/approvals")).json).toEqual([]);
 
+    const messages = `/agents/${id}/messages`;
+    await admin("POST", messages, { text: ask({ question: "Keep the schedule?" }) });
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", asks: [{}] });
+    }, WAIT);
+    const open = (await listing(id))?.["asks"];
+    const [one] = Array.isArray(open) ? open : [];
+    expect(
+      await bob("POST", messages, {
+        answers: [{ id: isJsonObject(one) ? one["id"] : "", text: "No" }],
+      }),
+    ).toMatchObject({ status: 403 });
+    expect(await bob("POST", messages, { text: "And the report?" })).toMatchObject({ status: 200 });
+    await says(id, "assistant", "And the report?");
+    expect((await listing(id))?.["asks"]).toEqual(open);
+
     await admin("POST", `/agents/${id}/sharing`, { sharing: "private" });
     expect(await sees()).toEqual([]);
     expect((await bob("GET", `/agents/${id}/transcript`)).status).toBe(404);
@@ -1176,9 +1192,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const card = `document.querySelector(".chat .questions")`;
     const press = (scope: string, label: string) =>
       until(
-        `(() => { const button = [...(${scope}?.querySelectorAll("button") ?? [])].find((one) => one.innerText.startsWith(${JSON.stringify(label)}) && !one.disabled); button?.click(); return button !== undefined; })()`,
+        `(() => { const button = [...(${scope}?.querySelectorAll("button") ?? [])].find((one) => (one.querySelector(":scope > kbd + span")?.innerText ?? one.innerText).startsWith(${JSON.stringify(label)}) && !one.disabled); button?.click(); return button !== undefined; })()`,
       );
     await press(question("Release it?"), "Yes");
+    const release = question("Release it?");
+    await page.run(`(${release}).querySelector('.other').click()`);
+    await until(`document.activeElement === (${release}).querySelector("input")`);
+    expect((await page.run(`(${card}).querySelector('.buttons button').disabled`)).value).toBe(
+      true,
+    );
+    await page.type("Yes");
+    await page.type(", tomorrow");
+    expect((await page.run(`(${release}).querySelector("input").value`)).value).toBe(
+      "Yes, tomorrow",
+    );
+    await press(release, "Yes");
     await press(question("Tell Grace?"), "No");
     await press(card, "Send 2 of 3");
     await until(`document.querySelector(".chat .held")?.innerText.startsWith("Yes · No")`);
@@ -1236,6 +1264,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(afterText).toMatchObject({ status: "running" });
     expect(afterText).not.toHaveProperty("asks");
     expect(afterText).not.toHaveProperty("needsYou");
+  });
+
+  it("settles a question once when two answers arrive together", async () => {
+    const id = await start(ask({ question: "Choose one?" }));
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", asks: [{}] });
+    }, WAIT);
+    const open = (await listing(id))?.["asks"];
+    const [one] = Array.isArray(open) ? open : [];
+    const replies = await Promise.allSettled(
+      ["Today", "Tomorrow"].map((text) =>
+        worker.api("POST", `/agents/${id}/messages`, {
+          id: randomUUID(),
+          answers: [{ id: isJsonObject(one) ? one["id"] : "", text }],
+        }),
+      ),
+    );
+    expect(replies.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+    expect(replies.find((reply) => reply.status === "rejected")?.reason).toMatchObject({
+      message: expect.stringContaining("not open any more"),
+    });
   });
 
   it("hides an agent until later, and shows it sooner when it asks something new", async () => {
@@ -1448,6 +1497,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.activeElement !== ${BOX}`);
 
       await until(`document.querySelectorAll(".chat .option").length > 1`);
+      await key("3");
+      await until(`document.activeElement === document.querySelector(".chat .own-words input")`);
+      await page.run(`document.activeElement.blur()`);
       await key("2");
       await until(`document.querySelector(".chat .held")?.innerText.startsWith("Coffee")`);
       await key("z");

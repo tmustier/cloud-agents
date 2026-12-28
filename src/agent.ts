@@ -61,7 +61,7 @@ import {
   UNANSWERED,
   WAIT_MS as APPROVAL_WAIT_MS,
 } from "./approvals";
-import { readAsks, settle, skip } from "./asks";
+import { QUESTION_CLOSED, readAsks, settle, skip } from "./asks";
 import type { Ask } from "./asks";
 import { planText, readPlan } from "./plan";
 import type { Plan } from "./plan";
@@ -520,6 +520,7 @@ export class Agent extends DurableObject<Env> {
   readonly #retries: ModelRetries;
   readonly #afterFailedRun = new AfterFailedRun();
   #networkChange = Promise.resolve();
+  #settlingQuestions = Promise.resolve();
   #aborting = Promise.resolve();
   #voiceMode: { language?: string; until: number } | undefined;
   #isAskingAgain = false;
@@ -3193,22 +3194,41 @@ export class Agent extends DurableObject<Env> {
     return spawnInputOf(record);
   }
 
+  async #settleInOrder<T>(work: () => Promise<T>): Promise<T> {
+    const before = this.#settlingQuestions;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#settlingQuestions = promise;
+    await before;
+    try {
+      return await work();
+    } finally {
+      resolve();
+    }
+  }
+
   /**
    * Single unified message delivery path that wakes the agent (user, peer agent, child result, approval, schedule, webhook).
    */
-  async deliver(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
+  deliver(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
+    return sent.source === "user"
+      ? this.#settleInOrder(() => this.#submit(sent))
+      : this.#submit(sent);
+  }
+
+  async #submit(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
     // Pi queues an input that arrives while it aborts a run, and starts no run with it before the next input.
     await this.#aborting;
     const { kv } = this.ctx.storage;
-    const settled =
-      sent.answers === undefined ? undefined : settle(kv.get("asks") ?? [], sent.answers);
+    const byOwner = sent.source === "user" && sent.requester === sent.owner;
+    const open = byOwner ? (kv.get<Array<Ask>>("asks") ?? []) : [];
+    const settled = sent.answers === undefined ? undefined : settle(open, sent.answers);
     if (sent.answers !== undefined && settled === undefined) {
       if (sent.id !== undefined && kv.get("lastAnswer") === sent.id) {
         return { operationId: sent.id, accepted: false };
       }
-      throw new Error("This question is not open any more.");
+      throw new Error(QUESTION_CLOSED);
     }
-    const skipped = sent.source === "user" ? kv.get<string>("skipped") : undefined;
+    const skipped = byOwner ? kv.get<string>("skipped") : undefined;
     const text = [settled?.text ?? sent.text, skipped].filter(Boolean).join("\n\n");
     const envelope = { ...sent, text };
     await this.ctx.storage.delete("stopped");
@@ -3248,18 +3268,21 @@ export class Agent extends DurableObject<Env> {
       this.#runAsked(
         envelope.text,
         isUser || (envelope.source !== "agent" && record?.parentId === undefined),
-        isUser,
+        byOwner,
       );
       if (isUser) {
         this.sandbox.noteInteraction();
-        const left = settled?.left ?? [];
-        kv.put<Array<Ask>>("asks", left);
-        kv.delete("skipped");
+        const closed = new Set((sent.answers ?? open).map(({ id }) => id));
+        const left = (kv.get<Array<Ask>>("asks") ?? []).filter(({ id }) => !closed.has(id));
+        if (byOwner) {
+          kv.put<Array<Ask>>("asks", left);
+          kv.delete("skipped");
+          kv.put("lastAnswer", operationId);
+        }
         const plan = kv.get<Plan>("plan");
         if (plan !== undefined && plan.done === plan.steps.length) {
           kv.delete("plan");
         }
-        kv.put("lastAnswer", operationId);
         await this.#controlFor(envelope.owner)
           .noteAsked(envelope.owner, this.#selfId(), left)
           .catch(() => {});
@@ -3277,7 +3300,11 @@ export class Agent extends DurableObject<Env> {
    * Closes questions without an answer. It doesn't wake the agent, which has gone on or waits for nothing else: their
    * next message tells it.
    */
-  async skipAsks(ids: ReadonlyArray<string>): Promise<void> {
+  skipAsks(ids: ReadonlyArray<string>): Promise<void> {
+    return this.#settleInOrder(() => this.#skipAsks(ids));
+  }
+
+  async #skipAsks(ids: ReadonlyArray<string>): Promise<void> {
     const { kv } = this.ctx.storage;
     const { left, note } = skip(kv.get<Array<Ask>>("asks") ?? [], ids);
     if (note === undefined) {

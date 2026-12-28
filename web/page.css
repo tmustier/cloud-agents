@@ -2992,6 +2992,10 @@ a.sub:active {
   font-size: var(--text-dense);
 }
 
+.option kbd:empty {
+  visibility: hidden;
+}
+
 .option[data-pick],
 .option:active,
 .option[aria-pressed="true"] {

@@ -224,3 +224,19 @@ const sticksOut = extract(({ document }) =>
 
 /** 28 December 2026: an agent's name ran off the side of the phone. */
 export const nothingRunsOffTheSide = always(() => sticksOut.current.length === 0);
+
+const hiddenAnswer = extract(({ document }) =>
+  [...document.querySelectorAll(".questions .question")].some((question) => {
+    const input = question.querySelector<HTMLInputElement>(".own-words input");
+    if (input === null) {
+      return false;
+    }
+    const send = question.querySelector<HTMLButtonElement>(".own-words button");
+    return (
+      question.querySelector('[aria-pressed="true"]') !== null ||
+      (send !== null && send.disabled !== (input.value.trim() === ""))
+    );
+  }),
+);
+
+export const anAnswerIsWhatYouSee = always(() => !hiddenAnswer.current);

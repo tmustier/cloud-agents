@@ -58,6 +58,24 @@ describe("questions to an agent's owner", () => {
     expect(asks({ questions: [] }, before)).toEqual([]);
   });
 
+  it("rejects a press after the same question changed its meaning or any part of a batch closed", () => {
+    const first = { question: "Release?", options: YES_NO, why: "To the preview.", pick: "Yes" };
+    const before = asks({ questions: [first, { question: "Notify?" }] });
+    const answers = before.map(({ id }) => ({ id, text: "Yes" }));
+    for (const changed of [
+      { ...first, why: "To everyone." },
+      { ...first, options: [{ label: "Yes", effect: "Send it tomorrow." }, { label: "No" }] },
+      { ...first, pick: "No" },
+    ]) {
+      const after = asks({ questions: [changed, { question: "Notify?" }] }, before);
+      expect(after[0]?.id).not.toBe(before[0]?.id);
+      expect(settle(after, answers)).toBeUndefined();
+    }
+    expect(settle(before.slice(1), answers)).toBeUndefined();
+    expect(settle(before, [...answers, ...answers])).toBeUndefined();
+    expect(asks({ questions: [first] }, before)[0]?.id).toBe(before[0]?.id);
+  });
+
   it("brings an answer with its question, and leaves the others open", () => {
     const open = asks({ questions: [{ question: "A?" }, { question: "B?" }] });
     const [a, b] = open;
