@@ -413,12 +413,12 @@ function ListMenu({
 }) {
   return (
     <Popover.Root>
-      <Popover.Trigger className="icon" aria-label="More">
+      <Popover.Trigger className="icon" aria-label="Settings and more">
         <MoreIcon />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="end" sideOffset={4}>
-          <Popover.Popup className="list-menu" aria-label="More">
+          <Popover.Popup className="list-menu" aria-label="Settings and more">
             <Popover.Close
               className="menu-item"
               onPointerDown={onPrefetchSettings}
