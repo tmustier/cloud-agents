@@ -59,7 +59,7 @@ export function ApprovalDetails({
       <p className="quiet" key={index}>
         {prompts !== undefined && (
           <>
-            Task from <PromptLinks agent={agent} prompts={prompts} />
+            Asked by <PromptLinks agent={agent} prompts={prompts} />
             <br />
           </>
         )}

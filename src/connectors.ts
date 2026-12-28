@@ -190,7 +190,10 @@ export class Connectors {
     try {
       return await this.#connect(connector, bearer);
     } catch (error) {
-      return { state: "failed", error: connectionFailure(formatError(error), connector.auth) };
+      return {
+        state: "failed",
+        error: connectionFailure(formatError(error), connector.auth).error,
+      };
     }
   }
 
@@ -218,7 +221,7 @@ export class Connectors {
       result.authUrl = settled.authUrl;
     }
     if (settled.state === "failed") {
-      result.error = connectionFailure(settled.error, connector.auth);
+      result.error = connectionFailure(settled.error, connector.auth).error;
     }
     return result;
   }
@@ -269,9 +272,9 @@ export class Connectors {
         approval: gates.filter((g) => g === "approve").length,
       };
       if (statusRow.state === "failed") {
-        statusRow.error = connectionFailure(
-          this.mcp.mcpConnections[connector.id]?.connectionError,
-          connector.auth,
+        Object.assign(
+          statusRow,
+          connectionFailure(this.mcp.mcpConnections[connector.id]?.connectionError, connector.auth),
         );
       } else if (row?.auth_url) {
         statusRow.authUrl = row.auth_url;

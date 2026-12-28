@@ -132,7 +132,7 @@ import {
   slackEscape,
   slackPostMessage,
 } from "./slack";
-import type { SlackBlock, SlackPostResult } from "./slack";
+import type { SlackBlock, SlackPostResult, SlackWriter } from "./slack";
 import { SlackCards } from "./slack-cards";
 import type { SlackCall } from "./slack-card-store";
 import { objectName } from "./object-name.ts";
@@ -317,7 +317,7 @@ export class Control extends DurableObject<Env> {
           connectedPage(
             result.authSuccess
               ? `${result.serverId} is connected.`
-              : `${result.serverId} could not be connected: ${connectionFailure(result.authError, "oauth")}`,
+              : `${result.serverId} could not be connected: ${connectionFailure(result.authError, "oauth").error}`,
             env.DOMAIN,
           ),
           {
@@ -348,6 +348,7 @@ export class Control extends DurableObject<Env> {
     this.#approvalAlerts = new ApprovalAlertJobs(ctx.storage.sql, (notice) => this.#notify(notice));
     this.#slackCards = new SlackCards(
       ctx.storage.sql,
+      (call) => this.slackApprovalWriters(call),
       () => this.#resolveSlackBotToken(this.#owner()),
       (work) => ctx.waitUntil(work),
     );
@@ -1680,11 +1681,48 @@ export class Control extends DurableObject<Env> {
       : { kind: "unavailable", why: "No device took the notification", inFull: false };
   }
 
-  #notify(ask: ApprovalNotice): Promise<Delivery> {
+  async slackApprovalWriters({ agentId, taskId, key }: SlackCall): Promise<Array<SlackWriter>> {
+    const raw = this.ctx.storage.sql
+      .exec<{ prompts: string | null }>(
+        "SELECT prompts FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ?",
+        agentId,
+        taskId,
+        key,
+      )
+      .toArray()[0]?.prompts;
+    if (!raw) {
+      return [];
+    }
+    const { prompts } = storedPrompts(raw);
+    const owner = this.#owner();
+    const page = agentPage({
+      domain: this.env.DOMAIN,
+      isPrimary: owner === this.env.OWNER,
+      agentId,
+    });
+    return Promise.all(
+      (prompts ?? []).map(async ({ author, entry }) => {
+        const member =
+          author === owner
+            ? undefined
+            : await exports.Directory.getByName("directory").user(author);
+        const name =
+          author === owner
+            ? "you"
+            : member?.disabledAt === undefined
+              ? (member?.displayName ?? "a member")
+              : "a member";
+        return { name, ...(page !== undefined && { url: `${page}#m${entry}` }) };
+      }),
+    );
+  }
+
+  async #notify(ask: ApprovalNotice): Promise<Delivery> {
     const { agentId, active, sent } = ask;
     const name = this.agent(this.#owner(), agentId)?.name ?? agentId;
     const view = viewOf(ask);
     const blocks = buildApprovalBlocks({
+      writers: await this.slackApprovalWriters(ask),
       url: agentPage({
         domain: this.env.DOMAIN,
         isPrimary: this.#owner() === this.env.OWNER,

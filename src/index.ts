@@ -1974,6 +1974,7 @@ async function dispatchSlackMessage(
     for (const item of pending.slice(0, 10)) {
       const agent = await control.agent(owner, item.agentId);
       const blocks = buildApprovalBlocks({
+        writers: await control.slackApprovalWriters(item),
         agentName: agent?.name ?? item.agentId,
         agentId: item.agentId,
         taskId: item.taskId,
@@ -2161,6 +2162,7 @@ async function handleSlackInteractions(
     const agentRecord = await control.agent(owner, approval.agentId);
     if (action.responseUrl !== undefined) {
       const resolvedBlocks = buildApprovalResolvedBlocks({
+        writers: await control.slackApprovalWriters(approval),
         agentName: agentRecord?.name ?? approval.agentId,
         view: viewOf(approval),
         allow,

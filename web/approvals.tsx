@@ -160,7 +160,7 @@ function ApprovalCard({
             <dl>
               {approval.prompts !== undefined && (
                 <div>
-                  <dt>Task from</dt>
+                  <dt>Asked by</dt>
                   <dd>
                     <PromptLinks agent={approval.agentId} prompts={approval.prompts} />
                   </dd>

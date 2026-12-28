@@ -21,22 +21,29 @@ import { isJsonObject, parseCredential } from "../src/parse.ts";
 
 describe("failed connections", () => {
   it("reports the next step without repeating a provider body, URL or key", () => {
-    for (const [message, cause] of [
-      ["HTTP 429", "too many"],
-      ["Error POSTing to endpoint (HTTP 404)", "address"],
-      ["request timed out", "timed out"],
-      ["HTTP 503", "unavailable"],
-      ["invalid_grant", "Sign in again"],
-      ["fetch failed", "reach"],
-      ["unknown", "Try again"],
+    for (const [message, cause, recovery] of [
+      ["HTTP 429", "too many", "retry"],
+      ["Error POSTing to endpoint (HTTP 404)", "address", undefined],
+      ["request timed out", "timed out", "retry"],
+      ["HTTP 503", "unavailable", "retry"],
+      ["invalid_grant", "Sign in again", "sign-in"],
+      ["fetch failed", "reach", "retry"],
+      ["invalid_client", "rejected the app", undefined],
+      ["unknown", "Couldn’t connect", undefined],
     ] as const) {
       const problem = connectionFailure(`${message}: https://example.test/?token=PRIVATE`, "oauth");
-      expect(problem).toContain(cause);
-      expect(problem).not.toMatch(/PRIVATE|example.test/);
+      expect(problem.error).toContain(cause);
+      expect(problem.recovery).toBe(recovery);
+      expect(JSON.stringify(problem)).not.toMatch(/PRIVATE|example.test/);
     }
-    expect(connectionFailure("401 Unauthorized", "bearer")).toContain("API key");
-    expect(connectionFailure("HTTP 403", "oauth")).toContain("refused access");
-    expect(connectionFailure(null, "oauth")).toContain("Try again");
+    expect(connectionFailure("401 Unauthorized", "bearer")).toEqual({
+      error: expect.stringContaining("API key"),
+    });
+    expect(connectionFailure("HTTP 403", "oauth")).toEqual({
+      error: expect.stringContaining("refused access"),
+      recovery: "sign-in",
+    });
+    expect(connectionFailure(null, "oauth")).toEqual({ error: "Couldn’t connect" });
   });
 });
 

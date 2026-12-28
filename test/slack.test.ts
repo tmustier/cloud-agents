@@ -100,6 +100,33 @@ describe("slack helpers", () => {
     expect(shown).not.toMatch(/<[!@h]/);
   });
 
+  it("credits the shared request on a pending or settled card without letting names format Slack", () => {
+    const card = {
+      agentName: "Calendar",
+      agentId: "a1",
+      taskId: "5",
+      key: "abcd",
+      view: askView("send", { to: "ada" }),
+    };
+    const alex = { name: "Alex <@U1> |\n```", url: "https://example.org/a/a1#m3" };
+    const writers = [{ name: "you" }, alex];
+    expect(sectionText(buildApprovalBlocks(card)[0])).not.toContain("Asked by");
+    for (const first of [
+      buildApprovalBlocks({ ...card, writers })[0],
+      buildApprovalResolvedBlocks({ ...card, writers, allow: false })[0],
+    ]) {
+      const shown = sectionText(first);
+      expect(shown).toContain("Asked by you and <https://example.org/a/a1#m3|Alex &lt;@U1&gt;");
+      expect(shown).not.toContain("<@U1>");
+      expect(shown.split("```")).toHaveLength(3);
+    }
+    const many = sectionText(
+      buildApprovalBlocks({ ...card, writers: Array.from({ length: 200 }, () => alex) })[0],
+    );
+    expect(many.length).toBeLessThanOrEqual(3000);
+    expect(many).toContain("Asked by 200 people");
+  });
+
   it("keeps an approval within Slack's limit, however much escaping adds", () => {
     const html = { html: "<p>&nbsp;</p>".repeat(1000) };
     const input = {

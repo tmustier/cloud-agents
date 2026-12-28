@@ -128,6 +128,7 @@ describe("the people behind one approval", () => {
       message(2, "alex", "user", "cloud.withdrawn"),
       message(3, "agent", "agent"),
       message(4, "watch", "webhook"),
+      message(9, "daily", "schedule"),
     ];
     expect(approvalPrompts("ada", ignored)).toBeUndefined();
     expect(approvalPrompts("ada", [owner, ...ignored])).toBeUndefined();

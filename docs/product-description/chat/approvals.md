@@ -40,7 +40,7 @@ stateDiagram-v2
 
 The call itself is the request for permission; a preliminary Yes/No question is not needed. A gated call pauses before running. A connector can also pause by asking its own question. If it wants more than a yes the agent can supply, the call returns an explanation rather than a blank form. When an approval first opens, the owner is alerted; returning from a restart does not generate a second alert for the same call. The list has the pending count and the calls in one read. A fresh chat also requests the list when its set of parked calls changes. Ordinary polling is every five seconds while visible.
 
-When a workspace member has written to the shared agent, [Task from](../pictures/current/approval-writer.png) links to their first message in the run. If several people contributed, each name is a separate link. It shows which prompts the agent had taken up, not which person intended that particular action. A later queued message is not one of those prompts. An owner’s ordinary task adds no field.
+When a workspace member has written to the shared agent, [Asked by](../pictures/current/approval-writer.png) links to their first message in the run. If several people contributed, each name is a separate link. It shows which prompts the agent had taken up, not which person intended that particular action. A later queued message is not one of those prompts. An owner’s ordinary task adds no field.
 
 For a Gmail confirmation that means the same thing as the exact call already approved, one yes is enough. A server asking for a new decision can require a new card. An “allow once” choice is not permission to allow the tool always. A further question after the connector has been answered can mean the action did not run.
 

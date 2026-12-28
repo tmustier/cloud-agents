@@ -192,7 +192,9 @@ export function Connections({
                 />
               ) : (
                 <>
-                  {row.error !== undefined && <p className="quiet">{row.error}</p>}
+                  {row.error !== undefined && row.error !== stateOf(row) && (
+                    <p className="quiet">{row.error}</p>
+                  )}
                   <Unfinished
                     row={row}
                     connect={(key) =>
@@ -289,7 +291,16 @@ function Unfinished({
   }
   return (
     <div className="does">
-      <Act label={row.state === "failed" ? "Try again" : "Sign in"} run={() => connect()} />
+      <Act
+        label={
+          row.recovery === "sign-in"
+            ? "Sign in again"
+            : row.recovery === "retry"
+              ? "Try again"
+              : "Sign in"
+        }
+        run={() => connect()}
+      />
       {removal}
     </div>
   );

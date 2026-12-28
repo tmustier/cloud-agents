@@ -15,6 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-
 import { buildOffline } from "../offline/built.ts";
 import { startOffline } from "../offline/start.ts";
 import type { OfflineWorker } from "../offline/start.ts";
+import { connectionFailure } from "../src/connector-policy.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
@@ -70,6 +71,9 @@ const withDoneOpen = (expression: string) =>
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
+
+const connection = (label: string) => `.settings [role=group][aria-label="${label}"]`;
+const connectionAction = (label: string) => `${connection(label)} .does button`;
 
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -1984,6 +1988,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
         body: body === undefined ? null : JSON.stringify(body),
       });
     await worker.api("POST", `${path}/sharing`, { sharing: "prompt" });
+    await slackButtons();
+    await slackBot("offline-bot");
     const reply = await fromAlex("messages", {
       text: send,
       author: "offline",
@@ -2000,10 +2006,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const writer = (await entries()).find(({ author }) => author === "alex");
     expect(writer?.["id"]).toBeTypeOf("number");
     expect(first["prompts"]).toEqual([{ author: "alex", entry: writer?.["id"] }]);
+    const copies = async (taskId: unknown) =>
+      (await slackCalls()).filter(
+        (call) =>
+          call["method"] === "postMessage" &&
+          JSON.stringify(call).includes(`${id}/${String(taskId)}`),
+      );
+    await vi.waitFor(async () => expect(await copies(first["taskId"])).toHaveLength(1), WAIT);
+    await requestCards();
+    await vi.waitFor(async () => expect(await copies(first["taskId"])).toHaveLength(2), WAIT);
+    const cards = await copies(first["taskId"]);
+    for (const card of cards) {
+      expect(JSON.stringify(card)).toMatch(/Asked by [^\n]*Alex/);
+    }
     const phone = await openPage(`/a/${id}`, { width: 402, height: 780 });
     await phone.during(async () => {
       await phone.until(
-        `document.querySelector(".chat .approval dt")?.textContent === "Task from" && document.querySelector(".chat .approval dd a")?.textContent === "Alex"`,
+        `document.querySelector(".chat .approval dt")?.textContent === "Asked by" && document.querySelector(".chat .approval dd a")?.textContent === "Alex"`,
       );
       if (PICTURES !== undefined) {
         await phone.page.run(
@@ -2026,11 +2045,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
         ...(!allow && { reason: "Fix the greeting" }),
       });
     await decide(first, false);
+    await vi.waitFor(async () => {
+      const edits = (await slackCalls()).filter(
+        (one) => one["method"] === "update" && cards.some((card) => card["ts"] === one["ts"]),
+      );
+      expect(edits).toHaveLength(2);
+      for (const edit of edits) {
+        expect(JSON.stringify(edit)).toMatch(/Asked by [^\n]*Alex/);
+      }
+    }, WAIT);
     await says(id, "assistant", "Fix the greeting");
     const second = await asked(id);
     expect(second["key"]).toBe(first["key"]);
     expect(second["taskId"]).not.toBe(first["taskId"]);
     expect(second["prompts"]).toBeUndefined();
+    await vi.waitFor(async () => expect(await copies(second["taskId"])).toHaveLength(1), WAIT);
+    expect(JSON.stringify(await copies(second["taskId"]))).not.toContain("Asked by");
     await decide(second, true);
     await says(id, "assistant", "to requester@example.com");
     const results = (await entries()).filter(
@@ -2071,6 +2101,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await history.until(
         `document.querySelector('.chat .fold a[href="/a/${id}#m${String(writer?.["id"])}"]')?.textContent === "Alex"`,
       );
+      expect(
+        (await history.page.run(`document.body.innerText.match(/Asked by/g)?.length`)).value,
+      ).toBe(1);
       if (PICTURES !== undefined) {
         await history.page.run(`(async () => {
           await Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime < Infinity).map(a=>a.finished.catch(()=>{})));
@@ -2083,6 +2116,121 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     await worker.api("POST", `${path}/sharing`, { sharing: "private" });
     expect((await fromAlex(`entries/${String(results[0]?.["id"])}/approvals`)).status).toBe(404);
+    await worker.api("DELETE", "/credentials/slack-bot");
+  });
+
+  it("distinguishes rejected sign-ins from transient and unknown connection failures", async () => {
+    const { page, during, until, press } = await openPage("/", { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector('.list .bar') !== null`);
+      await page.run(`(() => {
+        const real = window.fetch;
+        const failed = {state:"failed", auth:"oauth", access:"open", tools:0, offered:0, approval:0};
+        window.fetch = async (path, init) => {
+          if (path === "/api/connectors") return Response.json([
+            {...failed,id:"notion",...${JSON.stringify(connectionFailure("access_denied", "oauth"))}},
+            {...failed,id:"linear",...${JSON.stringify(connectionFailure("timeout", "oauth"))}},
+            {...failed,id:"unknown",...${JSON.stringify(connectionFailure(null, "oauth"))}},
+          ]);
+          if (path === "/api/connectors/notion" && init.method === "POST") return Response.json({state:"authenticating",authUrl:"#fixture-sign-in"});
+          return real(path,init);
+        };
+        history.pushState({}, "", "/settings/connections");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      })()`);
+      for (const [label, text] of [
+        ["Linear", "Try again"],
+        ["unknown", "Sign in"],
+        ["Notion", "Sign in again"],
+      ] as const) {
+        await press(`${connection(label)} .item-head`);
+        await until(`document.querySelector('${connectionAction(label)}') !== null`);
+        expect(
+          (await page.run(`document.querySelector('${connectionAction(label)}').textContent`))
+            .value,
+        ).toBe(text);
+        if (label === "unknown") {
+          expect(
+            (await page.run(`document.querySelector('${connection(label)} .item-body p') === null`))
+              .value,
+          ).toBe(true);
+        }
+        if (label !== "Notion") {
+          await press(`${connection(label)} .item-head`);
+        }
+      }
+      if (PICTURES !== undefined) {
+        await page.run(
+          `document.querySelector('${connection("Notion")}').scrollIntoView({block:"center",behavior:"instant"})`,
+        );
+        writeFileSync(join(PICTURES, "failed-connection.png"), await page.picture());
+      }
+      await press(connectionAction("Notion"));
+      await until(`location.hash === "#fixture-sign-in"`);
+    });
+  });
+
+  it("lets the deployment owner restore the only other admin after a warned self-demotion", async () => {
+    const name = "deputy";
+    await worker.api("POST", "/users", { owner: name, displayName: "Deputy", role: "admin" });
+    const { json: made } = await worker.api("POST", "/tokens", { owner: name });
+    const token = isJsonObject(made) ? String(made["token"]) : "";
+    const workspace = async () => {
+      const { json } = await worker.api("GET", "/workspace");
+      return isJsonObject(json) && Array.isArray(json["members"])
+        ? json["members"]
+            .filter(isJsonObject)
+            .filter((member) => member["role"] === "admin" && !member["disabled"])
+            .map((member) => member["owner"])
+        : [];
+    };
+    expect(sorted(await workspace())).toEqual([name, "offline"]);
+    const { page, during, until, press, shows } = await openPage("/", { width: 390, height: 844 });
+    try {
+      await during(async () => {
+        await until(`document.querySelector('.list .bar') !== null`);
+        await page.run(`(() => {
+          const real = window.fetch;
+          window.fetch = (path, init) => String(path).startsWith("/api/")
+            ? real(path,{...init, headers:{...init?.headers, authorization:${JSON.stringify(`Bearer ${token}`)}}}) : real(path,init);
+          history.pushState({}, "", "/settings/members");
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        })()`);
+        const entry = '.settings [role=group][aria-label="Deputy (you)"]';
+        await press(`${entry} .item-head`);
+        await until(`document.querySelector('${entry} select')?.value === "admin"`);
+        await page.run(`(() => {
+          const role = document.querySelector('${entry} select');
+          role.value = "member";
+          role.dispatchEvent(new Event("change",{bubbles:true}));
+        })()`);
+        await shows("You’ll lose admin access. Another admin can restore it.");
+        expect(sorted(await workspace())).toEqual([name, "offline"]);
+        if (PICTURES !== undefined) {
+          await page.run(
+            `document.querySelector('${entry}').scrollIntoView({block:"center",behavior:"instant"})`,
+          );
+          writeFileSync(join(PICTURES, "self-demotion.png"), await page.picture());
+        }
+        await press(`${entry} button[type=submit]`);
+        await until(`document.querySelector('${entry} button.item-head') === null`);
+        expect(await workspace()).toEqual(["offline"]);
+        const restore = await fetch(`${worker.url}/users`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ owner: name, role: "admin" }),
+        });
+        expect(restore.status).toBe(403);
+        await worker.api("POST", "/users", { owner: name, role: "admin" });
+        expect(sorted(await workspace())).toEqual([name, "offline"]);
+        const who = await fetch(`${worker.url}/whoami`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(await who.json()).toMatchObject({ owner: name, role: "admin" });
+      });
+    } finally {
+      await worker.api("DELETE", `/users/${name}`);
+    }
   });
 
   it("shows a single retry when Settings cannot load, keeps Voice and recovers the requested part", async () => {
