@@ -86,22 +86,28 @@ export function oftenWords({ time }: Pick<ScheduleRow, "time">): string | undefi
 }
 
 /** When a job runs next, on the reader's clock. */
-export function nextWords({ nextAt, isPaused }: ScheduleRow, now: number): string {
+export function nextWords(row: ScheduleRow, now: number): string {
+  const { nextAt, isPaused } = row;
   if (isPaused === true) {
     return "Paused";
+  }
+  if (nextAt <= now) {
+    return isMissed(row, now) ? "Missed" : "Due";
   }
   const minutes = Math.max(1, Math.round((nextAt - now) / 60_000));
   return minutes < 60 ? `in ${minutes} min` : dueWords(nextAt, now);
 }
 
-const day = (time: number) => new Date(time).toDateString();
-
 function dayWords(at: number, now: number): string {
-  return day(at) === day(now)
-    ? "today"
-    : day(at) === day(now - DAY_MINUTES * 60_000)
-      ? "yesterday"
-      : `on ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(at)}`;
+  const day = new Date(at).toDateString();
+  const today = new Date(now);
+  if (day === today.toDateString()) {
+    return "today";
+  }
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  return day === yesterday.toDateString()
+    ? "yesterday"
+    : `on ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(at)}`;
 }
 
 /** What a job's last run came to; `isAmiss` when it did not happen or went wrong. */
