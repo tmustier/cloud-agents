@@ -254,7 +254,7 @@ export function rowsOf(
 				return;
 			}
 			if (part.type === "tool_call") {
-				const clipped = entry.clipped === true ? [entry.id] : [];
+				const clipped = part.clipped === true ? [entry.id] : [];
 				rows.push(callRow(key, part, part.arguments, results.get(part.callId), tools.get(part.callId), clipped));
 				return;
 			}
@@ -584,19 +584,39 @@ function callRow(
 		};
 	}
 	const { result, entry } = done;
+	const status = !result.isError ? "done" : ABORTED.test(result.text) ? "stopped" : "failed";
+	const argumentsShown = result.patch === undefined;
+	const outputShown = argumentsShown || status === "failed";
+	const clippedIn = argumentsShown ? [...clipped] : [];
+	if (result.patchClipped || (outputShown && result.clipped)) clippedIn.push(entry.id);
 	return {
 		kind: "call",
 		key,
 		callId,
 		name,
 		arguments: args,
-		status: !result.isError ? "done" : ABORTED.test(result.text) ? "stopped" : "failed",
+		status,
 		output: result.text,
 		patch: result.patch,
 		durationMs: result.durationMs,
-		clippedIn: entry.clipped === true ? [...clipped, entry.id] : clipped,
+		clippedIn,
 		pictures: result.images?.map((index) => ({ entry: entry.id, index })),
 	};
+}
+
+/** Fills only committed parts of this call. Live output and newly clipped results still come from the current row. */
+export function expandedCall(call: Call, full: readonly TimelineEntry[]): Call {
+	if (!full.length) return call;
+	let shown = call;
+	for (const entry of full) {
+		if (!call.clippedIn.includes(entry.id)) continue;
+		for (const part of entry.parts) {
+			if (part.type === "tool_call" && part.callId === call.callId) shown = { ...shown, arguments: part.arguments };
+			if (part.type === "tool_result" && part.callId === call.callId)
+				shown = { ...shown, output: part.text, patch: part.patch };
+		}
+	}
+	return { ...shown, clippedIn: call.clippedIn.filter((id) => !full.some((entry) => entry.id === id)) };
 }
 
 export function gist(args: Readonly<Record<string, string>>): string {

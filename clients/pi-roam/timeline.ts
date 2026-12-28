@@ -23,6 +23,8 @@ export type TimelinePart =
       name: string;
       /** Text arguments as they are, any other value as JSON. */
       arguments: { [key: string]: string };
+      /** One or more arguments were shortened. */
+      clipped?: boolean;
     }
   | {
       type: "tool_result";
@@ -30,6 +32,9 @@ export type TimelinePart =
       name: string;
       text: string;
       isError: boolean;
+      /** The result text and patch can be shortened independently. */
+      clipped?: boolean;
+      patchClipped?: boolean;
       /** Unified patch of a file edit. */
       patch?: string;
       durationMs?: number;

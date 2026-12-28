@@ -34,7 +34,7 @@ it("joins a call with its result, and draws no row for the result", () => {
 				id: 3,
 				role: "tool",
 				clipped: true,
-				parts: [{ type: "tool_result", callId: "c", name: "bash", text: "a.txt", isError: false }],
+				parts: [{ type: "tool_result", callId: "c", name: "bash", text: "a.txt", isError: false, clipped: true }],
 			},
 			said(4, "assistant", "done"),
 		],

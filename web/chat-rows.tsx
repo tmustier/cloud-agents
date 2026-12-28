@@ -20,7 +20,7 @@ import { treesOf } from "./sections.ts";
 import type { AgentLanding, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
-import { didOf, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
+import { didOf, expandedCall, gist, isGoing } from "../clients/pi-roam/chat-model.ts";
 import type {
   Call,
   Made,
@@ -913,7 +913,7 @@ function Silence({ call }: { call: Call }) {
 
 function StepRow({ step, whole }: { step: Step; whole: Whole }) {
   return step.kind === "call" ? (
-    <CallRow call={step} whole={whole} />
+    <CallRow key={step.callId} call={step} whole={whole} />
   ) : (
     <Fold title={step.writing ? "Thinking…" : "Thought"}>
       <p className="thought">{step.text}</p>
@@ -978,8 +978,16 @@ function callNote(call: Call): ReactNode {
 
 function CallRow({ call, whole }: { call: Call; whole: Whole }) {
   const { pending, problem, run } = useAction();
-  const [full, setFull] = useState<Array<TimelineEntry>>();
-  const shown = full === undefined ? call : unclipped(call, full);
+  const [full, setFull] = useState<Array<TimelineEntry>>([]);
+  const shown = expandedCall(call, full);
+  const toggle = async () => {
+    if (shown.clippedIn.length === 0) {
+      setFull([]);
+    } else {
+      const more = await whole(shown.clippedIn);
+      setFull([...full, ...more]);
+    }
+  };
   return (
     <Fold title={<CallWords call={call} />} note={callNote(call)}>
       {shown.patch === undefined ? (
@@ -995,29 +1003,12 @@ function CallRow({ call, whole }: { call: Call; whole: Whole }) {
       {shown.output !== "" && (shown.patch === undefined || call.status === "failed") && (
         <pre className="code output">{shown.output}</pre>
       )}
-      {call.clippedIn.length > 0 && full === undefined && (
-        <button
-          type="button"
-          className="plain"
-          disabled={pending}
-          onClick={() => void run(async () => setFull(await whole(call.clippedIn)))}
-        >
-          Show all of it
+      {call.clippedIn.length > 0 && (
+        <button type="button" className="plain" disabled={pending} onClick={() => void run(toggle)}>
+          {shown.clippedIn.length > 0 ? "Show all of it" : "Show less"}
         </button>
       )}
       <Notice problem={problem} />
     </Fold>
   );
-}
-
-function unclipped(call: Call, entries: ReadonlyArray<TimelineEntry>): Call {
-  const parts = entries.flatMap((entry) => entry.parts);
-  const asked = parts.find((part) => part.type === "tool_call" && part.callId === call.callId);
-  const result = parts.find((part) => part.type === "tool_result" && part.callId === call.callId);
-  return {
-    ...call,
-    arguments: asked?.type === "tool_call" ? asked.arguments : call.arguments,
-    output: result?.type === "tool_result" ? result.text : call.output,
-    patch: result?.type === "tool_result" ? result.patch : call.patch,
-  };
 }
