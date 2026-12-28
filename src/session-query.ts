@@ -58,4 +58,5 @@ export const SESSIONS_SCHEMA = `Tables (times are Unix milliseconds; datetime(at
 - tool_calls(agent_id, entry, call_id, name, arguments JSON, at); join messages on tool_call_id = call_id for the result.
 - papercuts(agent_id, entry, call_id, at, surface, note, context, repo, target, revision, model, thinking, speed, context_tokens, context_window): small snags agents observed. Entry is the tool result, revision the Worker build.
 - turns (a view): one row per message an agent received, until the next one: agent_id, first_entry, next_entry, source, author, started_at, ended_at, seconds, model_calls, tool_results, cost.
+- sandbox_events(agent_id, at, event, instance, details JSON): each agent's sandbox, kept for good since 28 December 2026. started: reason, from, totalMs, restoreMs. ready: projectMs and kbMs after the start. usage, at each backup: peakAnon (most bytes programs held), diskUsed, oomKills. stopped: why; missing when Cloudflare ended it.
 Texts longer than 100,000 characters are cut.`;

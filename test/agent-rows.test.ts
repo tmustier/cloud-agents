@@ -1,7 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, expect, it } from "vite-plus/test";
 import { attentionOf } from "../src/outcome.ts";
-import { writeAsked, writeLater, writeReport, writeSeen, writeStep } from "../src/agent-rows.ts";
+import {
+  writeAsked,
+  writeLater,
+  writeReport,
+  writeSeen,
+  writeSeenBelow,
+  writeStep,
+} from "../src/agent-rows.ts";
 
 let database = new DatabaseSync(":memory:");
 const sql = {
@@ -23,7 +30,7 @@ const report = (more: Partial<Parameters<typeof writeReport>[3]> = {}, now = 100
 
 beforeEach(() => {
   database = new DatabaseSync(":memory:");
-  database.exec(`CREATE TABLE agents (id TEXT, owner TEXT, status TEXT, activity TEXT, topics TEXT, sandbox INTEGER,
+  database.exec(`CREATE TABLE agents (id TEXT, parent_id TEXT, owner TEXT, status TEXT, activity TEXT, topics TEXT, plan TEXT, sandbox INTEGER,
     pending_approvals INTEGER, usage_input INTEGER, usage_output INTEGER, usage_cost REAL, updated_at INTEGER,
     archived_at INTEGER, said_through INTEGER, owed INTEGER, seen_through INTEGER, needs_answer INTEGER, replies TEXT, asks TEXT, retry TEXT, seen_at INTEGER,
     needs_at INTEGER, said_at INTEGER, asked_at INTEGER, later TEXT)`);
@@ -171,4 +178,19 @@ it("switches an agent to working at once when its owner replies or answers", () 
   report({ status: "waiting_approval", pendingApprovals: 1 });
   writeAsked(sql, "ada", "a1", [], 1500);
   expect(row()).toMatchObject({ status: "waiting_approval", activity: "Running tests" });
+});
+
+it("reads the agents below with the one that started them, save one the owner wrote to", () => {
+  database.exec(`INSERT INTO agents (id, parent_id, owner, said_through, seen_through, asked_at) VALUES
+    ('b1', 'a1', 'ada', 5, 0, NULL), ('b2', 'a1', 'ada', 6, 2, 100), ('c1', 'b1', 'ada', 7, NULL, 0),
+    ('d1', NULL, 'ada', 8, 1, NULL), ('e1', 'a1', 'eve', 9, 1, NULL)`);
+  writeSeenBelow(sql, "ada", "a1");
+  const seen = database.prepare("SELECT id, seen_through FROM agents WHERE id != 'a1'").all();
+  expect(Object.fromEntries(seen.map((one) => [one["id"], one["seen_through"]]))).toEqual({
+    b1: 5,
+    b2: 2,
+    c1: 7,
+    d1: 1,
+    e1: 1,
+  });
 });

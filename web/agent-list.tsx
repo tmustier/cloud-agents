@@ -8,7 +8,6 @@ import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { Popover } from "@earendil-works/elanor-react";
 import {
   createContext,
-  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -23,7 +22,7 @@ import { isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { ancestorsOf, canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
+import { ancestorsOf, canArchive, familyOf, isInPlay } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isBack, isPutOffIn } from "../clients/pi-roam/later.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
@@ -825,10 +824,14 @@ function Group({
         <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
           <h2>
             <button type="button" aria-expanded={!folded} onClick={onToggle}>
-              {folded && id !== "later" && <Marks nodes={nodes} now={now} />}
               {heading}
               <span className="count">{nodes.length + resting.length}</span>
               <ChevronIcon />
+              {folded && id !== "later" && (
+                <span className="marks">
+                  <Marks nodes={nodes} now={now} />
+                </span>
+              )}
             </button>
           </h2>
           {id === "done" && (
@@ -914,8 +917,8 @@ function Resting({
             onLayoutChange();
           }}
         >
-          <ChevronIcon />
           {nodes.length} quiet for days
+          <ChevronIcon />
         </button>
       </div>
       {shows && (
@@ -964,13 +967,10 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
     <span
       className="sign"
       data-mark={mark}
-      data-goes-on={goesOn ? "" : undefined}
       role="img"
       aria-label={goesOn ? `${MARK_WORDS[mark]}, ${MARK_WORDS.waiting}` : MARK_WORDS[mark]}
     >
       {mark === "done" && <DoneIcon />}
-      {mark === "needsYou" && "?"}
-      {(mark === "failed" || mark === "missed") && "!"}
     </span>
   );
 }
@@ -1023,7 +1023,7 @@ function useSections(agents: ReadonlyArray<AgentRow> | undefined, kept: Kept | u
   return { sections, now };
 }
 
-/** How many agents `node`'s agent started, and whether one of them has something: opens a row for each. */
+/** How many agents `node`'s agent started: opens a row for each. */
 function Started({
   below,
   isOpen,
@@ -1034,11 +1034,6 @@ function Started({
   onToggle: () => void;
 }) {
   const words = startedWords(below);
-  const mark = below.some((agent) => agent.needsYou !== undefined)
-    ? "needsYou"
-    : below.some((agent) => agent.unread === true)
-      ? "unread"
-      : undefined;
   return (
     <button
       type="button"
@@ -1048,7 +1043,6 @@ function Started({
       title={words}
       onClick={onToggle}
     >
-      {mark !== undefined && <span className="dot" data-mark={mark} />}
       {below.length}
       <ChevronIcon />
     </button>
@@ -1089,7 +1083,10 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
   const key = `started/${markOf(agent.id)}`;
   const [isOpen, setOpen] = useState(() => localStorage.getItem(key) === "open");
   const below = children.flatMap(familyOf);
-  const shows = isOpen || below.some((one) => one.id === selected);
+  const inPlay = below.filter(isInPlay);
+  const live = children.filter((child) => familyOf(child).some(isInPlay));
+  const finished = children.filter((child) => !live.includes(child));
+  const shows = below.some((one) => one.id === selected) || (isOpen && inPlay.length > 0);
   return (
     <li
       data-flip-id={isBelow ? undefined : `agent:${agent.id}`}
@@ -1100,7 +1097,6 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
         className="row"
         data-open={swiped?.id === agent.id && swiped.isOpen ? "" : undefined}
         data-acts={actsOf(agent).length}
-        data-starter={below.length > 0 ? "" : undefined}
       >
         {swiped?.id === agent.id && <Behind agent={agent} />}
         <a
@@ -1120,9 +1116,9 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
         >
           <Row node={node} now={now} isBelow={isBelow} isAway={isAway} />
         </a>
-        {below.length > 0 && (
+        {inPlay.length > 0 && (
           <Started
-            below={below}
+            below={inPlay}
             isOpen={shows}
             onToggle={() => {
               if (justClosed()) {
@@ -1136,14 +1132,40 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
         )}
         <Under agent={agent} />
       </div>
-      {shows && below.length > 0 && (
-        <Rows {...of} nodes={children.toSorted((a, b) => askRank(a) - askRank(b))} isBelow />
+      {shows && live.length > 0 && (
+        <Rows {...of} nodes={live.toSorted((a, b) => askRank(a) - askRank(b))} isBelow />
       )}
+      {shows && finished.length > 0 && <Finished {...of} nodes={finished} />}
     </li>
   );
 }
 
-/** One agent: what it asks, does, waits for or came to, and the project it is in. One that another started says so only when it needs its owner. */
+/** The agents of a family that are over, behind one line. */
+function Finished({ nodes, ...of }: RowsOf & { nodes: ReadonlyArray<AgentNode> }) {
+  const [isOpen, setOpen] = useState(false);
+  const all = nodes.flatMap(familyOf);
+  const shows = isOpen || all.some(({ id }) => id === of.selected);
+  return (
+    <>
+      <div className="resting below">
+        <button
+          type="button"
+          aria-expanded={shows}
+          onClick={() => {
+            setOpen(!shows);
+            of.onLayoutChange();
+          }}
+        >
+          {all.length} finished
+          <ChevronIcon />
+        </button>
+      </div>
+      {shows && <Rows {...of} nodes={nodes} isBelow />}
+    </>
+  );
+}
+
+/** One agent and its project in a line, and below it what it needs its owner for. */
 function Row({
   node,
   now,
@@ -1183,36 +1205,38 @@ function Row({
       : agent.retry === undefined
         ? needs
         : "retry";
-  const parts = [
-    comesBack ? { name: "back", text: "Back, as you asked" } : undefined,
-    isBelow || isOneProject
+  const project = isBelow || isOneProject ? undefined : agent.project?.name;
+  const news =
+    isAway || kind !== undefined || agent.unread === true
       ? undefined
-      : agent.project && { name: "project", text: agent.project.name },
-    whose === undefined ? undefined : { name: "whose", text: whose },
-    landed === undefined ? undefined : { name: "stage", text: landed.label },
-    ...said.map((text) => ({ name: undefined, text })),
-  ].filter((part) => part !== undefined);
+      : familyOf(node).find(({ unread }) => unread === true);
+  const parts = [
+    ...(news === undefined ? [] : [`New from ${news.name}`]),
+    ...(comesBack ? ["Back, as you asked"] : []),
+    ...said,
+  ];
+  const says = kind !== undefined || comesBack || news !== undefined;
+  const title = [agent.name, project, whose, landed?.label, ...parts].filter(Boolean).join(" · ");
   return (
     <>
-      {isAway ? <span className="sign" /> : <NodeSign node={node} now={now} />}
-      <span className="name" data-unread={!isAway && (comesBack || agent.unread)}>
+      <span className="name" data-unread={!isAway && (comesBack || agent.unread)} title={title}>
         {agent.name}
       </span>
-      <span className="state">
-        {isAway ? (
+      {(whose ?? project) !== undefined && (
+        <span className="project">
+          <span>{[whose, project].filter(Boolean).join(" · ")}</span>
+        </span>
+      )}
+      {isAway ? (
+        <span className="state">
           <time>{due === undefined ? "when new" : dueWords(due, now)}</time>
-        ) : (
-          <State agent={agent} now={now} />
-        )}
-      </span>
-      {parts.length > 0 && (!isBelow || kind !== undefined) && (
-        <span className="line" data-kind={kind} title={parts.map(({ text }) => text).join(" · ")}>
-          {parts.map(({ name, text }, index) => (
-            <Fragment key={text}>
-              {index > 0 && " · "}
-              {name === undefined ? text : <span className={name}>{text}</span>}
-            </Fragment>
-          ))}
+        </span>
+      ) : (
+        <NodeSign node={node} now={now} />
+      )}
+      {says && (
+        <span className="line" data-kind={kind}>
+          {(news === undefined ? parts : parts.slice(0, 1)).join(" · ")}
         </span>
       )}
     </>
@@ -1257,20 +1281,4 @@ export function lineOf(agent: AgentRow): Array<string> {
     return [capital(about), ...(words === undefined ? said : [words])];
   }
   return state === "waiting" ? [capital(about), ...said] : [capital(about)];
-}
-
-// agent-default (not a user rule): 2026-12-27 — a working agent's row says how long its step takes from here on.
-const LONG_STEP_MS = 2 * 60_000;
-const isLongAgo = (at: number, now = Date.now()) => now - at >= LONG_STEP_MS;
-
-function State({ agent, now }: { agent: AgentRow; now: number }) {
-  const { status, updatedAt } = agent;
-  if (status !== "running") {
-    const isStanding = moveOf(agent).state === "standing";
-    const runs = isStanding ? (agent.schedules ?? []).map(({ last }) => last?.at ?? 0) : [];
-    return <time>{ago(Math.max(updatedAt, ...runs), now)}</time>;
-  }
-  return !isLongAgo(updatedAt, now) ? null : (
-    <time title="How long its current step has taken">{ago(updatedAt, now)}</time>
-  );
 }

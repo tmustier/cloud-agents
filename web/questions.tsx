@@ -4,7 +4,6 @@ import type { AgentAsk, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { asksLine } from "../clients/pi-roam/whose-move.ts";
 import { api } from "./api.ts";
 import { HeldPress, useHeightMorph, useHeld, usePresence } from "./held.tsx";
-import { KeyHint } from "./keys.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
 
@@ -46,6 +45,19 @@ export function Questions({
       answers: { agentId: agent.id, ids: answers.map(({ id }) => id), at: Date.now() },
       send: async () => {
         await api.answer(agent.id, answers, once);
+        setPicked(NONE);
+        await onAnswered();
+      },
+    });
+  };
+  const skip = () => {
+    const ids = asks.map(({ id }) => id);
+    press(key, {
+      said: "Skipped",
+      ms: HOLD_MS,
+      answers: { agentId: agent.id, ids, at: Date.now() },
+      send: async () => {
+        await api.skip(agent.id, ids);
         setPicked(NONE);
         await onAnswered();
       },
@@ -103,6 +115,11 @@ export function Questions({
           ...(ready > 0
             ? [{ name: "send-answers", label: "Send the answers", run: () => answer(picked) }]
             : []),
+          {
+            name: "skip-questions",
+            label: asks.length === 1 ? "Skip the question" : "Skip the questions",
+            run: skip,
+          },
         ]
       : [],
   );
@@ -132,12 +149,11 @@ export function Questions({
           className="questions"
           aria-label={asks.length === 1 ? "Question" : "Questions"}
         >
-          {asks.map((ask, index) => (
+          {asks.map((ask) => (
             <Question
               key={ask.id}
               ask={ask}
-              number={asks.length > 1 ? index + 1 : undefined}
-              hasKeys={isAnswerable && ask.id === next?.id}
+              isOnly={asks.length === 1}
               answer={picked.get(ask.id) ?? ""}
               onPick={(text) => pick(ask.id, text)}
               onWrite={(text) => setPicked(new Map([...picked, [ask.id, text]]))}
@@ -145,8 +161,8 @@ export function Questions({
             />
           ))}
           <Notice problem={problems.get(key)} />
-          {asks.length > 1 && (
-            <div className="buttons">
+          <div className="buttons">
+            {asks.length > 1 && (
               <Button disabled={ready === 0} onClick={() => answer(picked)}>
                 {ready === 0
                   ? "Send"
@@ -154,18 +170,21 @@ export function Questions({
                     ? "Send all"
                     : `Send ${ready} of ${asks.length}`}
               </Button>
-              {picks.some(([id]) => (picked.get(id) ?? "") === "") && (
-                <Button
-                  hierarchy="secondary"
-                  onClick={() =>
-                    setPicked(new Map([...picks, ...[...picked].filter(([, text]) => text !== "")]))
-                  }
-                >
-                  Take the agent’s picks
-                </Button>
-              )}
-            </div>
-          )}
+            )}
+            {asks.length > 1 && picks.some(([id]) => (picked.get(id) ?? "") === "") && (
+              <Button
+                hierarchy="secondary"
+                onClick={() =>
+                  setPicked(new Map([...picks, ...[...picked].filter(([, text]) => text !== "")]))
+                }
+              >
+                Take the agent’s picks
+              </Button>
+            )}
+            <button type="button" className="skip" onClick={skip}>
+              {asks.length === 1 ? "Skip" : "Skip all"}
+            </button>
+          </div>
         </section>
       )}
     </div>
@@ -174,17 +193,14 @@ export function Questions({
 
 function Question({
   ask: { question, why, options, pick },
-  number,
-  hasKeys,
+  isOnly,
   answer,
   onPick,
   onWrite,
   onSend,
 }: {
   ask: AgentAsk;
-  number: number | undefined;
-  /** Whether a number alone picks one of its answers. */
-  hasKeys: boolean;
+  isOnly: boolean;
   answer: string;
   onPick: (text: string) => void;
   onWrite: (text: string) => void;
@@ -193,9 +209,7 @@ function Question({
   const [writes, setWrites] = useState(options.length === 0);
   return (
     <div className="question" role="group" aria-label={question}>
-      <h3>
-        {number !== undefined && <span className="quiet">{number}</span>} {question}
-      </h3>
+      <h3>{question}</h3>
       {why !== undefined && <p>{why}</p>}
       <div className="options">
         {options.map(({ label, effect }, index) => (
@@ -210,17 +224,18 @@ function Question({
               onPick(label);
             }}
           >
+            <kbd aria-hidden="true">{index + 1}</kbd>
             <span>
               {label}
-              {label === pick && <span className="pick">agent pick</span>}
-              {hasKeys && <KeyHint name={`answer-${index + 1}`} />}
+              {effect !== undefined && <span className="quiet">{effect}</span>}
             </span>
-            {effect !== undefined && <span className="quiet">{effect}</span>}
+            {label === pick && <span className="pick">agent pick</span>}
           </button>
         ))}
         {options.length > 0 && !writes && (
           <button type="button" className="option other" onClick={() => setWrites(true)}>
-            Other…
+            <kbd aria-hidden="true">{options.length + 1}</kbd>
+            <span>Something else…</span>
           </button>
         )}
       </div>
@@ -242,7 +257,7 @@ function Question({
             value={options.some(({ label }) => label === answer) ? "" : answer}
             onChange={(event) => onWrite(event.target.value)}
           />
-          {number === undefined && (
+          {isOnly && (
             <Button type="submit" disabled={answer.trim() === ""}>
               Send
             </Button>

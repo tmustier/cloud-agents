@@ -1,4 +1,6 @@
+import { isInPlay } from "../clients/pi-roam/agent-tree.ts";
 import type { Ask, AskAnswer } from "./asks.ts";
+import type { Plan } from "./plan.ts";
 import type { Topics } from "./topics.ts";
 import type { PortalRow } from "./portals";
 import { contentTypeOf } from "./content-type.ts";
@@ -138,6 +140,8 @@ export type AgentFleetReport = {
   asks?: Array<Ask>;
   /** What its conversation is about, and where each of it stands. */
   topics?: Topics;
+  /** The steps of what it is doing. */
+  plan?: Plan;
   retry?: ModelRetry;
 };
 
@@ -188,6 +192,8 @@ export type AgentRecord = {
   asks?: Array<Ask>;
   /** What its conversation is about, and where each of it stands. */
   topics?: Topics;
+  /** The steps of what it is doing. */
+  plan?: Plan;
   retry?: ModelRetry;
   pinned?: boolean;
   /** Its owner put it out of sight `at` this time, `until` that one or until it has something new. */
@@ -357,6 +363,37 @@ export type FleetTreeEntry = {
  * Orders agents into a parent/child forest (newest roots first; children oldest-first under each parent).
  * Cycle-safe: any agent whose parent is absent or forms a cycle is promoted to a root.
  */
+/** `tree` without the finished families that agents other than `self` started; `finished` says how many went. */
+export function withoutFinished(
+  tree: ReadonlyArray<FleetTreeEntry>,
+  self: string,
+): Array<FleetTreeEntry & { finished: number }> {
+  const agents = tree.map(({ agent }) => agent);
+  const inPlay = new Set(agents.flatMap((agent) => (isInPlay(agent) ? [agent.id] : [])));
+  const shown: Array<FleetTreeEntry & { finished: number }> = [];
+  let hidden = new Set<string>();
+  for (const { agent, depth } of tree) {
+    if (hidden.has(agent.id)) {
+      continue;
+    }
+    const family = collectDescendants(agents, agent.id);
+    if (
+      depth > 0 &&
+      agent.parentId !== self &&
+      !family.some((id) => id === self || inPlay.has(id))
+    ) {
+      hidden = new Set([...hidden, ...family]);
+      const parent = shown.find((one) => one.agent.id === agent.parentId);
+      if (parent !== undefined) {
+        parent.finished += family.length;
+      }
+    } else {
+      shown.push({ agent, depth, finished: 0 });
+    }
+  }
+  return shown;
+}
+
 export function formatFleetTree(agents: ReadonlyArray<AgentRecord>): Array<FleetTreeEntry> {
   const byId = new Map(agents.map((a) => [a.id, a]));
   const childrenByParent = new Map<string, Array<AgentRecord>>();

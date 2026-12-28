@@ -3,6 +3,7 @@ import { isJsonObject } from "./parse";
 import { withoutSender } from "./pi-session/input";
 import { isAgentBusy } from "./protocol";
 import type { AgentRecord } from "./protocol";
+import type { SandboxEvent } from "./sandbox-usage";
 import type { Sql } from "./sql";
 
 // A Durable Object's row holds 2 MB, and a character takes up to 4 bytes.
@@ -197,6 +198,9 @@ const SCHEMA = [
     FROM starts s JOIN messages m ON m.agent_id = s.agent_id AND m.entry >= s.entry
       AND (s.next_entry IS NULL OR m.entry < s.next_entry)
     GROUP BY s.agent_id, s.entry`,
+  `CREATE TABLE IF NOT EXISTS sandbox_events (
+    agent_id TEXT NOT NULL, at INTEGER NOT NULL, event TEXT NOT NULL, instance TEXT NOT NULL, details TEXT NOT NULL)`,
+  "CREATE INDEX IF NOT EXISTS sandbox_events_at ON sandbox_events (at)",
   `CREATE TABLE IF NOT EXISTS sync (
     agent_id TEXT PRIMARY KEY, through INTEGER NOT NULL, synced_at INTEGER NOT NULL)`,
 ];
@@ -210,6 +214,21 @@ export class SessionStore {
     for (const statement of SCHEMA) {
       sql.exec(statement);
     }
+  }
+
+  addSandboxEvent(
+    agentId: string,
+    at: number,
+    { event, instance, ...details }: SandboxEvent,
+  ): void {
+    this.#sql.exec(
+      "INSERT INTO sandbox_events (agent_id, at, event, instance, details) VALUES (?, ?, ?, ?, ?)",
+      agentId,
+      at,
+      event.replace(/^sandbox_/, ""),
+      instance,
+      JSON.stringify(details),
+    );
   }
 
   setAgents(records: ReadonlyArray<AgentRecord>): void {

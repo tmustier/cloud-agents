@@ -4,6 +4,7 @@ import { formatError } from "./parse";
 import { MAX_ROWS } from "./session-query";
 import { SessionStore } from "./sessions";
 import type { QueryResult } from "./session-query";
+import type { SandboxEvent } from "./sandbox-usage";
 
 // agent-default (not a user rule): 2026-12-26 — agents whose transcripts are copied at once.
 const PARALLEL = 8;
@@ -28,6 +29,10 @@ export class Sessions extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#store = new SessionStore(ctx.storage.sql);
+  }
+
+  keepSandboxEvent(agentId: string, at: number, event: SandboxEvent): void {
+    this.#store.addSandboxEvent(agentId, at, event);
   }
 
   async query(owner: string, query: string): Promise<QueryResult & { notCopied: Array<string> }> {

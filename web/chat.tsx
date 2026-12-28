@@ -96,6 +96,7 @@ import { Notice } from "./notice.tsx";
 import { PanelContext } from "./panel.tsx";
 import type { PanelTab } from "./panel.tsx";
 import { pathAfter } from "./palette.tsx";
+import { PlanCard } from "./plan.tsx";
 import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
 import { hasArrived, useSending } from "./sending.ts";
@@ -883,6 +884,7 @@ export function Chat({
                 </NodesContext>
               </AgentsContext>
             </LiveAnswersContext>
+            {agent !== undefined && <PlanCard agent={agent} />}
             <ApprovalCards approvals={asked} />
             {agent !== undefined && (
               <Questions

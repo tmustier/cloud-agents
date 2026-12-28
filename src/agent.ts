@@ -61,8 +61,10 @@ import {
   UNANSWERED,
   WAIT_MS as APPROVAL_WAIT_MS,
 } from "./approvals";
-import { readAsks, settle } from "./asks";
+import { readAsks, settle, skip } from "./asks";
 import type { Ask } from "./asks";
+import { planText, readPlan } from "./plan";
+import type { Plan } from "./plan";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
 import { draftIn, gmailDraft } from "./ask-view.ts";
@@ -153,9 +155,13 @@ import type { SelectedModel } from "./models";
 import {
   DEFAULT_MODEL,
   DEFAULT_THINKING,
+  LEVELS,
+  modelOptions,
   modelProviders,
+  parseModes,
   persistentInstructions,
   providerWithModes,
+  readSettings,
   selectModel,
 } from "./models";
 import { flushReplies } from "./replies";
@@ -184,6 +190,7 @@ import {
   hostKeptStopping,
   collectDescendants,
   formatFleetTree,
+  withoutFinished,
   isAgentBusy,
   taskMessageId,
 } from "./protocol";
@@ -218,7 +225,8 @@ import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, isOnlyPings, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
-import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
+import { SANDBOX_CWD, Sandbox, isStillBig, sandboxInstance } from "./sandbox";
+import type { SandboxEvent } from "./sandbox-usage";
 import { historyText } from "./antigravity/conversation";
 import { BridgeMachine } from "./antigravity/machine";
 import type { KeptBridge } from "./antigravity/machine";
@@ -321,7 +329,7 @@ function buildPreamble(owner: string, target: AgentTarget, folder: string, cwd?:
   const machineParagraph =
     target.kind === "runner"
       ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine—including local files, git, and interactive terminal tools like \`rex\` (use \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` for long-running interactive tasks). These are your owner's own files, and the platform keeps no backup of them.`
-      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: 60 seconds after your last command, or 5 minutes when a program you started, such as Chrome or a server, still runs. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token.
+      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: 60 seconds after your last command, or 5 minutes when a program you started, such as Chrome or a server, still runs but waits. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token.
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
 
@@ -339,6 +347,7 @@ Other agents and files:
 - agent_transcript reads any of your owner's agent transcripts, with times (omit id for your own); sessions_sql queries all of them as a database, for questions across agents and over time.
 - When you mention another agent to your owner, write its id (the whole id, or its first eight characters): their page shows it as that agent's name, which opens it.
 - agent_start starts a child agent (on a cloud sandbox or on a paired \`runner:<id>\`). By default it returns immediately and the child's reply arrives later as a message that wakes you; pass wait=true to park until it finishes and receive the result inline.
+- agent_settings changes the model, effort or speed of an agent, yourself included.
 - agent_send messages an existing agent (with optional steer=true or wait=true). When one answer settles several of your asynchronous requests, you get one message listing their operation IDs.
 - agent_stop stops an agent (pass tree=true to stop it and all of its descendants).
 - agent_archive puts finished agents away, yourself included, when your owner or your task asks for it.
@@ -359,6 +368,8 @@ Going ahead: judge for yourself when to act and when to ask first. Say in your l
 ${OUTSIDE_TEXT}
 
 Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. A link to a file on your machine opens nothing for them: send them the file with send_file, or link to it on GitHub. In this order: the result, in a sentence; what you need from them, if anything; then what applies of \`**Chose for you:**\`, \`**Checked:**\`, \`**Not checked:**\` and \`**Left open:**\`, each with a line or a short list; then the rest, kept short, as they often read it on a phone. The page draws those four as a strip below the result and folds what follows them, showing the bold labels of its parts. Put each question with ask_owner, not in prose: in one line that a "yes" can only answer one way, with your pick and what each answer sets off. Your owner sees them with buttons right under your last message, so don't repeat them there. If another agent started you, that agent is the one to ask.
+
+Plan: for work of three steps or more, call plan with its steps before you begin, and again as each is done. Your owner watches it to see how far you are.
 
 Several topics: when this conversation holds more than one thing your owner may come back to, what they put off included, keep where_it_stands up to date. They read it to pick up where they left off, instead of asking you.
 
@@ -543,16 +554,17 @@ export class Agent extends DurableObject<Env> {
     );
     this.sandbox = new Sandbox({
       awake: () => this.sandboxRest.trigger(),
+      record: (event) => void this.#keepSandboxEvent(event),
       size: {
         isBig: async () => {
           const project = ctx.storage.kv.get<Project>("project");
           return (
-            ctx.storage.kv.get<boolean>("bigSandbox") === true ||
+            isStillBig(ctx.storage.kv.get<number>("bigSandbox")) ||
             (project !== undefined && (await (await this.#control()).outgrewSandbox(project.repo)))
           );
         },
         outgrew: async () => {
-          ctx.storage.kv.put("bigSandbox", true);
+          ctx.storage.kv.put("bigSandbox", Date.now());
           const project = ctx.storage.kv.get<Project>("project");
           if (project !== undefined) {
             await (await this.#control()).noteOutgrownSandbox(project.repo);
@@ -1791,19 +1803,32 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out. Your own id is marked. The first line says how much is left of each model subscription.",
-        parameters: { type: "object", properties: {} },
+          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out, and finished ones that other agents started are only counted. Your own id is marked. The first line says how much is left of each model subscription.",
+        parameters: {
+          type: "object",
+          properties: {
+            finished: {
+              type: "boolean",
+              description: "true lists the finished ones that other agents started too.",
+            },
+          },
+        },
         replay: "safe",
-        execute: async () => {
+        execute: async (rawArgs) => {
           const owner = await this.#owner();
           const control = this.#controlFor(owner);
           const [rows, { plans }] = await Promise.all([
             control.listAgents(owner),
             control.planLimits(owner),
           ]);
-          const tree = formatFleetTree(rows);
+          const all = formatFleetTree(rows);
+          const listsAll = isJsonObject(rawArgs) && rawArgs["finished"] === true;
+          const tree = listsAll
+            ? all.map((entry) => ({ ...entry, finished: 0 }))
+            : withoutFinished(all, self);
           const agents = tree
-            .map(({ agent: a, depth }) => {
+            .map(({ agent: a, depth, finished }) => {
+              const over = finished === 0 ? "" : `\n${"  ".repeat(depth + 1)}${finished} finished`;
               const indent = "  ".repeat(depth);
               const sandboxTag = a.sandbox ? " sandbox:on" : "";
               const costTag = a.usageCost > 0 ? ` $${a.usageCost.toFixed(4)}` : "";
@@ -1812,7 +1837,7 @@ export class Agent extends DurableObject<Env> {
                 a.schedules === undefined ? "" : ` schedules:${a.schedules.length}`,
                 a.watches === undefined ? "" : ` watches:${a.watches.length}`,
               ].join("");
-              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${a.task.slice(0, 300)}`;
+              return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${a.task.slice(0, 300)}${over}`;
             })
             .join("\n");
           const left = plansLine(plans);
@@ -1925,6 +1950,7 @@ export class Agent extends DurableObject<Env> {
               type: "string",
               description: "Optional provider/model override (defaults to your own model).",
             },
+            ...MODE_PARAMETERS,
             wait: {
               type: "boolean",
               description: "If true, park until the child finishes and return its answer directly.",
@@ -2027,7 +2053,11 @@ export class Agent extends DurableObject<Env> {
           if (childAllowedDomains !== undefined) {
             spawnInput.allowedDomains = childAllowedDomains;
           }
-          const first: FirstMessage = {};
+          const modes = parseModes(model, args["thinking"], args["speed"]);
+          if ("error" in modes) {
+            return toolSays(`${modes.error}. Nothing was started.`, true);
+          }
+          const first: FirstMessage = modes;
           if (typeof args["repo"] === "string" && args["repo"].trim() !== "") {
             const refusal = repoRefusal(resolvedTarget);
             if (refusal !== undefined) {
@@ -2065,6 +2095,46 @@ export class Agent extends DurableObject<Env> {
               },
             ],
           };
+        },
+      },
+      {
+        name: "agent_settings",
+        description:
+          "Change the model, the effort or the speed of one of your owner's cloud agents, yourself included, from its next model request on. It doesn't wake the agent.",
+        parameters: {
+          type: "object",
+          required: ["id"],
+          properties: {
+            id: { type: "string", description: "Agent id from agents_list." },
+            model: { type: "string", description: "Its new provider/model." },
+            ...MODE_PARAMETERS,
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs) => {
+          const args = isJsonObject(rawArgs) ? rawArgs : {};
+          const id = typeof args["id"] === "string" ? args["id"].trim() : "";
+          const owner = await this.#owner();
+          const control = this.#controlFor(owner);
+          const target = await control.agent(owner, id);
+          if (target === undefined) {
+            return toolSays(`No agent ${id}. Use agents_list.`, true);
+          }
+          const signedIn = (await control.credentialInfo(owner)).map(({ provider }) => provider);
+          const change = readSettings(
+            args,
+            target.model,
+            modelOptions(new Set(signedIn), await control.antigravityPlan(owner)),
+          );
+          if ("error" in change) {
+            return toolSays(`${change.error}. Nothing was changed.`, true);
+          }
+          const changed = Object.entries(change).map(([name, value]) => `${name} ${value}`);
+          if (changed.length === 0) {
+            return toolSays("Give a model, thinking or speed to change.", true);
+          }
+          await (id === self ? this : exports.Agent.getByName(id)).configure(change);
+          return toolSays(`"${target.name}" now has ${changed.join(", ")}.`);
         },
       },
       {
@@ -2309,6 +2379,38 @@ export class Agent extends DurableObject<Env> {
               ? "No question is open now."
               : `Asked: ${asks.length} open now. The answers come as messages.`,
           );
+        },
+      },
+      {
+        name: "plan",
+        description:
+          "Show your owner the steps of the work in hand, and tick them off as you go. The first call gives the steps; after that `done` alone will do, together with the next step's first call. Give `steps` again when the plan changes. They see it while you work, and it goes away with the work.",
+        parameters: {
+          type: "object",
+          properties: {
+            steps: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                'In the order you do them, each a few plain words your owner understands, such as "Find a car from 1 January": at most 80 characters, and at most 12 steps. An empty list takes the plan away.',
+            },
+            done: {
+              type: "integer",
+              description:
+                "How many steps are done, from the first. The one after them is in hand.",
+            },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs) => {
+          const { kv } = this.ctx.storage;
+          const plan = readPlan(rawArgs, kv.get<Plan>("plan"));
+          if (plan instanceof Error) {
+            return toolSays(`${plan.message}. Nothing was changed.`, true);
+          }
+          kv.put<Plan>("plan", plan);
+          this.sync.trigger();
+          return toolSays(planText(plan));
         },
       },
       {
@@ -3172,7 +3274,9 @@ export class Agent extends DurableObject<Env> {
       }
       throw new Error("This question is not open any more.");
     }
-    const envelope = settled === undefined ? sent : { ...sent, text: settled.text };
+    const skipped = sent.source === "user" ? kv.get<string>("skipped") : undefined;
+    const text = [settled?.text ?? sent.text, skipped].filter(Boolean).join("\n\n");
+    const envelope = { ...sent, text };
     await this.ctx.storage.delete("stopped");
     const entryData: JsonObject = {
       owner: envelope.owner,
@@ -3216,6 +3320,11 @@ export class Agent extends DurableObject<Env> {
         this.sandbox.noteInteraction();
         const left = settled?.left ?? [];
         kv.put<Array<Ask>>("asks", left);
+        kv.delete("skipped");
+        const plan = kv.get<Plan>("plan");
+        if (plan !== undefined && plan.done === plan.steps.length) {
+          kv.delete("plan");
+        }
         kv.put("lastAnswer", operationId);
         await this.#controlFor(envelope.owner)
           .noteAsked(envelope.owner, this.#selfId(), left)
@@ -3228,6 +3337,29 @@ export class Agent extends DurableObject<Env> {
     }
     this.sync.trigger();
     return { operationId: receipt.operationId, accepted: receipt.accepted };
+  }
+
+  /**
+   * Closes questions without an answer. It doesn't wake the agent, which has gone on or waits for nothing else: their
+   * next message tells it.
+   */
+  async skipAsks(ids: ReadonlyArray<string>): Promise<void> {
+    const { kv } = this.ctx.storage;
+    const { left, note } = skip(kv.get<Array<Ask>>("asks") ?? [], ids);
+    if (note === undefined) {
+      return;
+    }
+    kv.put<Array<Ask>>("asks", left);
+    kv.put("skipped", [kv.get<string>("skipped"), note].filter(Boolean).join("\n"));
+    const outcome = kv.get<Outcome>("outcome");
+    if (left.length === 0 && outcome !== undefined) {
+      kv.put<Outcome>("outcome", { ...outcome, needsAnswer: false, replies: [] });
+      kv.delete("question");
+    }
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record !== undefined) {
+      await this.#report(record);
+    }
   }
 
   #noteAsked(owner: string): void {
@@ -3671,6 +3803,21 @@ export class Agent extends DurableObject<Env> {
       this.ctx.storage.kv.get<boolean>("piSession") === true &&
       (await this.harness.pi()).wake().active
     );
+  }
+
+  async #keepSandboxEvent(event: SandboxEvent): Promise<void> {
+    const at = Date.now();
+    const agentId = this.#selfId();
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(JSON.stringify({ agentId, ...event }));
+    try {
+      await exports.Sessions.getByName(await this.#owner()).keepSandboxEvent(agentId, at, event);
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({ event: "sandbox_event_not_kept", agentId, error: formatError(error) }),
+      );
+    }
   }
 
   /** A session starts without a task, so its first message names it. */
@@ -4662,6 +4809,10 @@ export class Agent extends DurableObject<Env> {
     if (topics !== undefined && topics.list.length > 0) {
       report.topics = topics;
     }
+    const plan = kv.get<Plan>("plan");
+    if (plan !== undefined && plan.steps.length > 0) {
+      report.plan = plan;
+    }
     if (failure !== undefined) {
       report.activity = whyFailed(failure);
     }
@@ -4816,6 +4967,20 @@ function whyFailed(failure: RunFailure): string {
   const { reason, detail } = explainRunFailure(failure);
   return failureLine(detail ?? reason);
 }
+
+const MODE_PARAMETERS = {
+  thinking: {
+    type: "string",
+    enum: [...LEVELS, "persistent"],
+    description:
+      "How hard it thinks. persistent, for GPT-6.3 Astra alone, keeps going until the goal is reached and verified. Default: medium.",
+  },
+  speed: {
+    type: "string",
+    enum: ["standard", "fast", "ultrafast"],
+    description: "Faster costs more of the subscription, and only some models have it.",
+  },
+};
 
 function startingAfter<Tool extends ToolRegistration>(
   ready: () => Promise<void>,

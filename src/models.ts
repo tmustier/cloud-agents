@@ -8,12 +8,13 @@ import { planModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { ANTIGRAVITY_SIGN_IN } from "./antigravity/sign-in";
 import { providerWithLimitReasons } from "./chatgpt-limits.ts";
+import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentSettings, CredentialSummary, ModelOption, Speed } from "./protocol";
 
 export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
 export const DEFAULT_THINKING = "medium";
 
-const LEVELS: ReadonlyArray<ModelThinkingLevel> = [
+export const LEVELS: ReadonlyArray<ModelThinkingLevel> = [
   "off",
   "minimal",
   "low",
@@ -150,6 +151,20 @@ export function parseModes(
     }
   }
   return modes;
+}
+
+/** Reads a change of settings for an agent that uses `current`, among the models it can have. */
+export function readSettings(
+  given: JsonObject,
+  current: string,
+  models: ReadonlyArray<ModelOption>,
+): AgentSettings | { error: string } {
+  const { model = current, thinking, speed } = given;
+  if (typeof model !== "string" || !(model === current || models.some(({ id }) => id === model))) {
+    return { error: "no such model" };
+  }
+  const modes = parseModes(model, thinking, speed);
+  return "error" in modes ? modes : { ...modes, ...(given["model"] !== undefined && { model }) };
 }
 
 /** Pi copies the whole model reference into the rewindable pi.agent document. */

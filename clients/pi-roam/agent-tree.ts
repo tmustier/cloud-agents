@@ -45,6 +45,29 @@ export function familyOf(node: AgentNode): AgentRow[] {
 	return [node.agent, ...node.children.flatMap(familyOf)];
 }
 
+/**
+ * Whether an agent another one started still has something to do or to say. One that is not has handed its result to
+ * the agent that started it, and is of no more interest to a person who never wrote to it.
+ */
+export function isInPlay(
+	agent: Pick<
+		AgentRow,
+		"status" | "pendingApprovals" | "needsYou" | "unread" | "pinned" | "later" | "askedAt" | "watches" | "schedules"
+	>,
+): boolean {
+	return (
+		agent.status === "running" ||
+		agent.status === "waiting_approval" ||
+		agent.pendingApprovals > 0 ||
+		agent.needsYou !== undefined ||
+		agent.unread === true ||
+		agent.pinned === true ||
+		agent.later !== undefined ||
+		(agent.askedAt ?? 0) > 0 ||
+		(agent.watches ?? []).length + (agent.schedules ?? []).length > 0
+	);
+}
+
 /** Whether `id` and every agent below it have finished, so the Worker lets them be archived. */
 export function canArchive(agents: readonly AgentRow[], id: string): boolean {
 	return agents.every((agent) => {

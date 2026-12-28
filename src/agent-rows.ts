@@ -69,7 +69,7 @@ export function writeReport(
            WHEN ? AND (said_through IS NOT ? OR COALESCE(needs_answer, 0) = 0 AND status IS NOT 'failed') THEN ?
            ELSE 0 END),
          said_at = CASE WHEN ? AND said_through IS NOT ? THEN ? ELSE said_at END,
-         said_through = ?, owed = ?, needs_answer = ?, replies = ?, asks = ?, topics = ?, retry = ?,
+         said_through = ?, owed = ?, needs_answer = ?, replies = ?, asks = ?, topics = ?, plan = ?, retry = ?,
          archived_at = CASE WHEN ? THEN NULL ELSE archived_at END
      WHERE owner = ? AND id = ?`,
     busy,
@@ -98,6 +98,7 @@ export function writeReport(
     report.replies === undefined ? null : JSON.stringify(report.replies),
     report.asks === undefined ? null : JSON.stringify(report.asks),
     report.topics === undefined ? null : JSON.stringify(report.topics),
+    report.plan === undefined ? null : JSON.stringify(report.plan),
     report.retry === undefined ? null : JSON.stringify(report.retry),
     busy,
     owner,
@@ -132,5 +133,20 @@ export function writeSeen(sql: Sql, owner: string, id: string, through: number, 
     now,
     owner,
     id,
+  );
+}
+
+/** With an agent, its owner has read those below it, whose results came to it, save those they wrote to themselves. */
+export function writeSeenBelow(sql: Sql, owner: string, id: string): void {
+  sql.exec(
+    `WITH RECURSIVE below(id) AS (
+       SELECT id FROM agents WHERE owner = ? AND parent_id = ?
+       UNION SELECT a.id FROM agents a JOIN below ON a.parent_id = below.id WHERE a.owner = ?)
+     UPDATE agents SET seen_through = said_through
+     WHERE id IN (SELECT id FROM below) AND COALESCE(asked_at, 0) = 0 AND said_through IS NOT NULL
+       AND seen_through IS NOT said_through`,
+    owner,
+    id,
+    owner,
   );
 }

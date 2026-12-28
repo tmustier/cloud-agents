@@ -634,7 +634,10 @@ describe.concurrent("ephemeral deployment e2e", () => {
       status: "idle",
       unread: true,
       needsYou: "question",
-      replies: expect.arrayContaining(["Yes", "No"]),
+      replies: expect.arrayContaining([
+        expect.stringMatching(/^Yes\b/),
+        expect.stringMatching(/^No\b/),
+      ]),
     });
     const asked = await row();
     expect(asked?.["name"]).not.toBe(task.slice(0, 60));
@@ -1127,6 +1130,17 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const resumed = await waitOp(followUp.json["operationId"]);
     expect(resumed.status).toBe("done");
     expect(resumed.text?.includes(marker)).toBe(true);
+
+    const query = `SELECT group_concat(event) FROM (SELECT DISTINCT event FROM sandbox_events
+      WHERE agent_id = '${agentId}' AND event <> 'ready' ORDER BY event)`;
+    await vi.waitUntil(
+      async () => {
+        const { json } = await api("POST", "/sessions/sql", { query });
+        return JSON.stringify(json).includes("started,stopped,usage");
+      },
+      // agent-default (not a user rule): 2026-12-28
+      { timeout: 60_000, interval: 3000 },
+    );
   });
 
   it("gives an agent its files back, and tells it, when its sandbox ends while it works", async () => {

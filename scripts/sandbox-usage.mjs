@@ -41,7 +41,11 @@ async function events(name) {
     if (!body.success) {
       throw new Error(`Workers Logs refused the query: ${JSON.stringify(body.errors)}`);
     }
-    found.push(...(body.result?.events?.events ?? []).map((event) => event.source));
+    found.push(
+      ...(body.result?.events?.events ?? [])
+        .map((event) => event.source)
+        .filter((source) => source.event === name),
+    );
   }
   return found;
 }

@@ -9,6 +9,7 @@ const OWNERS_POSTS = [
   "settings",
   "name",
   "compact",
+  "skip",
   "stop",
   "archive",
   "restore",

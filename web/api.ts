@@ -302,6 +302,9 @@ export const api = {
   /** Answers questions of the agent's; also when it works, and also when the page is closed right after. */
   answer: (agent: string, answers: ReadonlyArray<{ id: string; text: string }>, id: string) =>
     changeForSure(`/agents/${agent}/messages`, { answers, id, steer: true }),
+  /** Closes questions without an answer; also when the page is closed right after. */
+  skip: (agent: string, ids: ReadonlyArray<string>) =>
+    changeForSure(`/agents/${agent}/skip`, { ids }),
   models: () => read<Models>("/models"),
   repositories: () => read<Array<RepositoryOption>>("/repositories"),
   /** What an agent in `repo` gets, or one in none. */
