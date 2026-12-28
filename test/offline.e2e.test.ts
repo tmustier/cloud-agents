@@ -419,13 +419,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(JSON.stringify(tools)).not.toContain("add_account");
   });
 
-  it("lets a key alone, as older clients send it, decide only the one call that ever had it", async () => {
+  async function slackButtons() {
     const secret = "offline-slack";
     await worker.api("PUT", "/credentials/slack-signing-secret", { type: "api_key", key: secret });
     const { json: me } = await worker.api("GET", "/whoami");
     const owner = isJsonObject(me) ? String(me["owner"]) : "";
     await worker.api("POST", "/users", { owner, slackUserId: "U0FFL1NE" });
-    const press = async (key: unknown, action = "approval_allow") => {
+    return async (key: unknown, action = "approval_allow") => {
       const payload = JSON.stringify({
         type: "block_actions",
         user: { id: "U0FFL1NE" },
@@ -444,7 +444,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
       return status;
     };
+  }
 
+  it("rejects a Slack answer after Archive and accepts that question again after Restore", async () => {
+    const press = await slackButtons();
+    const id = await start(
+      ask({ question: "Release?", options: [{ label: "Yes" }, { label: "No" }] }),
+    );
+    await vi.waitFor(
+      async () => expect(await agent(id)).toMatchObject({ status: "idle", needsYou: "question" }),
+      WAIT,
+    );
+    const questions = (await agent(id))?.["asks"];
+    const [question] = Array.isArray(questions) ? questions : [];
+    const askId = isJsonObject(question) ? question["id"] : undefined;
+    expect(askId).toBeTypeOf("string");
+    const answer = () => press(`${id}/${String(askId)}/Yes`, "ask_answer_0");
+    await worker.api("POST", `/agents/${id}/archive`);
+    expect(await answer()).toBe(409);
+    const archived = (await rows("/agents?all=1")).find((row) => row["id"] === id);
+    expect(archived?.["archivedAt"]).toBeTypeOf("number");
+    await worker.api("POST", `/agents/${id}/restore`);
+    expect(await answer()).toBe(200);
+    await says(id, "user", "Yes");
+  });
+
+  it("lets a key alone, as older clients send it, decide only the one call that ever had it", async () => {
+    const press = await slackButtons();
     const alone = await start(mail("alone@example.com"));
     expect(await press(await approval(alone))).toBe(200);
     await says(alone, "assistant", "to alone@example.com");

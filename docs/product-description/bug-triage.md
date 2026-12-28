@@ -10,7 +10,7 @@ The original review counted headings. **425 were findings; 44 were state-machine
 | Of those, high or partly high | 56 | 39 | 6 | 6 | 5 |
 | Of those, medium | 194 | 80 | 28 | 17 | 69 |
 | Of those, low | 175 | 59 | 30 | 11 | 75 |
-| Additional findings in this pass | 23 | 22 | 0 | 0 | 1 |
+| Additional findings in this pass | 25 | 24 | 0 | 0 | 1 |
 
 **Fixed** means a change in this review addresses the stated problem. **Gone** means the premise no longer held on recheck, often because the product changed independently. **Duplicate** directs the reader to the deciding finding, which itself can be left open. **Left** includes partial repairs, feature requests and conscious trade-offs as well as defects. Counts are of reports, not code changes or distinct bugs. The severity rows take the highest original label within each heading, not a new assessment of today’s harm (S22’s individual points all say low). Some high reports cover several effects; AP-17 has a high part alongside 55 high headings. S10 still describes stale copies of Slack cards even though S11 resolves the clipped text and link.
 
@@ -69,11 +69,12 @@ The left link retains the original wording, steps and severity, including histor
 | AP-20, AP-21, NS-12, NS-13, NS-14, NS-15, NS-16 | [approvals](verdicts/approvals.md) |
 | AR-17 | [archive](verdicts/archive.md) |
 | CLI-26, CLI-27 | [cli](verdicts/cli.md) |
-| SE-19, CO-15 | [composing](verdicts/composing.md) |
+| SE-19, SE-20, CO-15 | [composing](verdicts/composing.md) |
 | G-31 | [global](verdicts/global.md) |
 | H-29 | [header](verdicts/header.md) |
 | L31, L32 | [list](verdicts/list.md) |
 | S-29, S-30 | [settings](verdicts/settings.md) |
+| S23 | [slack](verdicts/slack.md) |
 | ST24, ST25, ST26 | [start](verdicts/start.md) |
 | TR-29, TR-30 | [transcript](verdicts/transcript.md) |
 

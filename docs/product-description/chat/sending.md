@@ -75,7 +75,7 @@ The square asks the Worker to abort this run. It does not stop child agents, rem
 
 ### Stop racing a send
 
-Stop goes to the Worker immediately, even if this page still has a slow send outstanding. The page then checks the earlier sends by operation id. A late catch-up stops only if one of those is still pending. A new, unrelated run is not a reason to stop again. Already delivered work can begin before Stop reaches it. Another device or a message still in transit after a timeout can start a new run. Stop is not cancellation of an HTTP request.
+Stop goes to the Worker immediately, even if this page still has a slow send outstanding. The page then checks the earlier sends by operation id. You can write and send again meanwhile. The next send from this page waits for the stop and any check to finish, so it cannot join work about to be interrupted. A late catch-up stops only if one of those is still pending. A new, unrelated run is not a reason to stop again. Already delivered work can begin before Stop reaches it. Another device or a message still in transit after a timeout can start a new run. Stop is not cancellation of an HTTP request.
 
 ### Stop while an approval waits
 

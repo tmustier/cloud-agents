@@ -2033,6 +2033,9 @@ async function answerFromSlack(
   let text = `You answered: ${answer.text}`;
   let isTaken = true;
   try {
+    if (agent.archivedAt !== undefined) {
+      throw new Error(QUESTION_CLOSED);
+    }
     await exports.Agent.getByName(agentId).deliver({
       id: `slack:${answer.id}:${answer.text}`,
       owner,

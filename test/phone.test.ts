@@ -55,6 +55,55 @@ describe("a message on its way", () => {
     expect(events).toEqual(["stop", "before"]);
   });
 
+  it("holds the next send until the check for late work has completed", async () => {
+    const earlier = Promise.withResolvers<void>();
+    const checking = Promise.withResolvers<void>();
+    const checked = Promise.withResolvers<void>();
+    const events: Array<string> = [];
+    const before = sendInOrder("here", { key: "before", text: "Earlier" }, () => earlier.promise);
+    const stopped = stopNow(
+      "here",
+      async () => {},
+      async () => {
+        checking.resolve();
+        await checked.promise;
+        events.push("checked");
+      },
+    );
+    const after = sendInOrder("here", { key: "after", text: "Next" }, async () => {
+      events.push("next");
+    });
+    earlier.resolve();
+    await checking.promise;
+    checked.resolve();
+    await Promise.all([before, after, stopped]);
+    expect(events).toEqual(["checked", "next"]);
+  });
+
+  it("keeps the first send ahead of the next one even when Stop fails", async () => {
+    const events: Array<string> = [];
+    const earlier = Promise.withResolvers<void>();
+    const before = sendInOrder("elsewhere", { key: "before", text: "First" }, async () => {
+      await earlier.promise;
+      events.push("first");
+    });
+    await expect(
+      stopNow(
+        "elsewhere",
+        async () => {
+          throw new Error("offline");
+        },
+        async () => {},
+      ),
+    ).rejects.toThrow("offline");
+    const after = sendInOrder("elsewhere", { key: "after", text: "Next" }, async () => {
+      events.push("next");
+    });
+    earlier.resolve();
+    await Promise.all([before, after]);
+    expect(events).toEqual(["first", "next"]);
+  });
+
   it("orders sends and stopping by agent across visits, even when a send fails", async () => {
     const events: Array<string> = [];
     const first = sendInOrder("a", { key: "1", text: "yes" }, async () => {

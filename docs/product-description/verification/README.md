@@ -32,7 +32,7 @@ No physical iPhone, VoiceOver, locked-phone notification delivery, real email re
 
 ## Counting the review
 
-Count numbered level-three and level-four headings in each [original note](../raw/) before its “State machines” heading. Join their IDs to the first column of the [verdict tables](../verdicts/). The 425 source IDs each occur once in the decisions. The other 23 verdict IDs are new findings. Count the 44 later headings by **file and ID**, since P23 is reused. S1 and S-1 are different. The original 24 B cases have a separate [crosswalk](../bug-triage.md#pilot-b-01-to-b-24), not a second vote. The high subset includes AP-17’s high component.
+Count numbered level-three and level-four headings in each [original note](../raw/) before its “State machines” heading. Join their IDs to the first column of the [verdict tables](../verdicts/). The 425 source IDs each occur once in the decisions. The other 25 verdict IDs are new findings. Count the 44 later headings by **file and ID**, since P23 is reused. S1 and S-1 are different. The original 24 B cases have a separate [crosswalk](../bug-triage.md#pilot-b-01-to-b-24), not a second vote. The high subset includes AP-17’s high component.
 
 <details>
 <summary>Recount and check for missing or repeated IDs from the repository root</summary>
