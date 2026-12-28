@@ -21,7 +21,7 @@ const WATCHDOG = {
   tickMs: 500,
   minRunMs: 1000,
   checkIntervalMs: 1000,
-  longToolMs: 3000,
+  longToolMs: 6000,
   cooldownMs: 1000,
 };
 
