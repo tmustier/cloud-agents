@@ -122,7 +122,7 @@ const isFlying = (key: string) => flying.has(key);
 
 const counts = new Map<string, number>();
 const changes = new EventTarget();
-const reads = new Map<string, symbol>();
+const reads = new Map<string, { next: boolean }>();
 
 export function watchCopies(key: string, notify: () => void) {
   changes.addEventListener(key, notify);
@@ -333,26 +333,38 @@ export async function newerDraft(
     return undefined;
   }
   const revision = kept?.revision ?? "";
-  const request = Symbol();
+  if (!next && reads.get(key)?.next) {
+    return undefined;
+  }
+  const request = { next };
   reads.set(key, request);
-  const remote = await api.draft(key, revision, next);
-  const now = read(key);
-  if (
-    reads.get(key) !== request ||
-    now?.isSaved === false ||
-    (now?.revision ?? "") !== revision ||
-    isFlying(key) ||
-    now?.pending !== undefined
-  ) {
-    return undefined;
+  try {
+    const remote = await api.draft(key, revision, next);
+    const now = read(key);
+    if (
+      reads.get(key) !== request ||
+      now?.isSaved === false ||
+      (now?.revision ?? "") !== revision ||
+      isFlying(key) ||
+      now?.pending !== undefined
+    ) {
+      return undefined;
+    }
+    const take = accepts();
+    countCopies(
+      key,
+      remote.count === 1 && (take || revision === remote.revision) ? 0 : remote.count,
+    );
+    if (!take || (remote.revision === kept?.revision && !next)) {
+      return undefined;
+    }
+    write(key, { message: remote.message, revision: remote.revision, isSaved: true });
+    return remote.message;
+  } finally {
+    if (reads.get(key) === request) {
+      reads.delete(key);
+    }
   }
-  const take = accepts();
-  countCopies(key, remote.count === 1 && (take || revision === remote.revision) ? 0 : remote.count);
-  if (!take || (remote.revision === kept?.revision && !next)) {
-    return undefined;
-  }
-  write(key, { message: remote.message, revision: remote.revision, isSaved: true });
-  return remote.message;
 }
 
 /** Every name `storage` has something under. */

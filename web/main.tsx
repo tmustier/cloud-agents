@@ -19,6 +19,7 @@ import { AgentList } from "./agent-list.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { tidyDevice } from "./device.ts";
+import { useOpening } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
 import { applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
@@ -26,6 +27,7 @@ import type { LiveBusy } from "./list-motion.ts";
 import { liveCall } from "./live-call.ts";
 import { back, useAgents, useModels, useNarrow, useRoute, useSignInAgain } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
+import { followKeyboard } from "./keyboard.ts";
 import { Newer } from "./newer.tsx";
 import { useNotificationPresses, useNotificationsWhileSignedIn } from "./notifications.tsx";
 import { Palette } from "./palette.tsx";
@@ -173,6 +175,7 @@ function Page() {
   );
   const isInside =
     route.id !== undefined || route.fresh || route.scheduled || route.usage || route.settings;
+  useOpening(agents !== undefined || problem !== undefined);
   const main = useRef<HTMLElement>(null);
   useSwipeBack(
     main,
@@ -191,6 +194,7 @@ function Page() {
         approvals={approvals}
         problem={problem}
         selected={route.id}
+        isInSight={!narrow || !isInside}
         refresh={refresh}
         onPrefetchScheduled={() => void loadScheduled()}
         onPrefetchUsage={() => void loadUsage()}
@@ -240,22 +244,6 @@ function Page() {
       ) : null}
     </main>
   );
-}
-
-/** iOS lays the page out under its keyboard; only the visual viewport knows what is left. */
-function followKeyboard(viewport: VisualViewport) {
-  const fit = () => {
-    document.documentElement.style.setProperty(
-      "--page-height",
-      `${viewport.height * viewport.scale}px`,
-    );
-    if (viewport.scale === 1) {
-      window.scrollTo(0, 0);
-    }
-  };
-  viewport.addEventListener("resize", fit);
-  viewport.addEventListener("scroll", fit);
-  fit();
 }
 
 tidyDevice();

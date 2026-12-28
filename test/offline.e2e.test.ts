@@ -3380,6 +3380,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("fits a new agent above a phone's keyboard that opens and closes without a word to the page", async () => {
+    const { page, until, during } = await openPage("/new", { width: 402, height: 874 });
+    const leaves = (height: number) =>
+      page.run(
+        `Object.defineProperty(visualViewport, "height", { configurable: true, value: ${height} })`,
+      );
+    const endsBy = (from: number, to: number) =>
+      until(`(() => {
+        const card = document.querySelector(".setup").getBoundingClientRect();
+        const field = document.querySelector(".field").getBoundingClientRect();
+        return card.bottom <= field.top && field.bottom > ${from} && field.bottom <= ${to};
+      })()`);
+    await during(async () => {
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await page.run(`${BOX}.focus()`);
+      await leaves(741);
+      await endsBy(488, 741);
+      await leaves(488);
+      await endsBy(400, 488);
+      await page.run(`${BOX}.blur()`);
+      await leaves(874);
+      await endsBy(741, 874);
+    });
+  });
+
   it("fits what a new agent starts with above a phone's keyboard, and goes back to the box after a pick", async () => {
     const { page, until, press, during } = await openPage("/new", { width: 390, height: 383 });
     const choose = (name: string) =>
