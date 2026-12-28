@@ -37,9 +37,24 @@ function overEvents<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> 
   };
 }
 
+/**
+ * `provider`, whose prompt cache lasts an hour rather than 5 minutes. Writing it costs 2 times the input price rather
+ * than 1.25, but an agent often goes on later than that: once a long command ends, or something wakes it.
+ */
+function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
+  return {
+    ...provider,
+    streamSimple: (model, context, options) =>
+      provider.streamSimple(model, context, {
+        ...options,
+        cacheRetention: options?.cacheRetention ?? "long",
+      }),
+  };
+}
+
 export function modelProviders(): Array<Provider> {
   return [
-    anthropicProvider(),
+    cachedForAnHour(anthropicProvider()),
     providerWithLimitReasons(overEvents(openaiCodexProvider())),
     openrouterProvider(),
     opencodeGoProvider(),
