@@ -21,6 +21,7 @@ import {
   uploading,
 } from "./draft.ts";
 import type { Message, MessageChip, Written } from "./draft.ts";
+import { ticks } from "./haptics.ts";
 import { problemOf, useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { KeysView } from "./keys.tsx";
@@ -374,11 +375,17 @@ export function MessageBox({
           <Composer.Attach multiple />
           <Composer.Prompt aria-label={placeholder} placeholder={placeholder} maxRows={12} />
           {onStop !== undefined && (
-            <Composer.Stop className="stop" disabled={pending} onClick={() => void run(onStop)} />
+            <Composer.Stop
+              ref={ticks}
+              className="stop"
+              disabled={pending}
+              onClick={() => void run(onStop)}
+            />
           )}
           {voice.buttons}
           <Composer.Submit
             key="send"
+            ref={ticks}
             className="send"
             data-queue={canQueue ? "" : undefined}
             data-holding={holding ? "" : undefined}
