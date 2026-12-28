@@ -39,7 +39,7 @@ import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
 import { logReady, logStart, logUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
-import type { WakeReason } from "./sandbox-usage";
+import type { SandboxUsage, WakeReason } from "./sandbox-usage";
 
 export const SANDBOX_CWD = "/workspace";
 
@@ -50,9 +50,11 @@ export function parseDesktopChannel(value: string | undefined): DesktopChannel |
   return value === "stream" || value === "control" ? value : undefined;
 }
 
-// agent-default (not a user rule): 2026-12-28 — Thomas chose Amp's rule for orbs: a machine stops 5 minutes after its
-// agent last worked, or 20 minutes after he last used it, whichever is later.
-const WORK_IDLE_MS = 5 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-28 — Thomas chose these: a machine stops 60 seconds after its last command
+// when nothing the agent started still runs there, otherwise 5 minutes after it, and never sooner than 20 minutes after
+// he last used it.
+const WORK_IDLE_MS = 60 * 1000;
+const PROGRAMS_IDLE_MS = 5 * 60 * 1000;
 const SEEN_IDLE_MS = 20 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-28 — how often a busy machine is looked at, so it stops soon after the work.
 const BUSY_LOOK_MS = 60 * 1000;
@@ -60,17 +62,38 @@ const BUSY_LOOK_MS = 60 * 1000;
 const INACTIVITY_TIMEOUT_MS = SEEN_IDLE_MS;
 // agent-default (not a user rule): 2026-12-08 — close the daemon connection after this long without tool calls so the DO can hibernate.
 const CONNECTION_IDLE_MS = 2 * 60 * 1000;
-// agent-default (not a user rule): 2026-12-09 — 1 vCPU, 6 GiB, 12 GB disk; `lite` could not unpack and index the knowledge base.
-const INSTANCE = "standard-2";
+type InstanceSize = NonNullable<Parameters<Container["start"]>[0]>["instance"];
 const INSTANCES = [
   "lite",
   "basic",
+  "small",
   "standard-1",
   "standard-2",
   "standard-3",
   "standard-4",
 ] as const;
 export type SandboxInstance = (typeof INSTANCES)[number];
+// agent-default (not a user rule): 2026-12-28 — Thomas chose 1 vCPU, 3 GiB and 10 GB: most sandboxes peaked at 1.5 GiB
+// and 9 in 10 under 2.4 GiB. `lite` could not unpack and index the knowledge base.
+const INSTANCE: SandboxInstance = "small";
+const SMALL = { vcpu: 1, memoryMib: 3 * 1024, diskMb: 10_000 };
+/** What a project moves up to once its machine outgrew `small`. */
+const BIG: SandboxInstance = "standard-2";
+// agent-default (not a user rule): 2026-12-28 — Thomas chose 2.5 GiB; disk is moved up for at 8 of its 10 GB.
+const OUTGROWN_MEMORY = 2.5 * 2 ** 30;
+const OUTGROWN_DISK = 8e9;
+
+function sizeOf(instance: SandboxInstance): InstanceSize {
+  return instance === "small" ? SMALL : instance;
+}
+
+/** Whether a machine of `instance` was too small for what ran on it. */
+export function outgrew(instance: SandboxInstance, usage: SandboxUsage): boolean {
+  return (
+    instance === "small" &&
+    (usage.peakAnon > OUTGROWN_MEMORY || usage.oomKills > 0 || usage.diskUsed > OUTGROWN_DISK)
+  );
+}
 
 /** The instance type `SANDBOX_INSTANCE` names; the live Worker's when it names none. */
 export function sandboxInstance(value: string | undefined): SandboxInstance {
@@ -273,6 +296,17 @@ function replacedNotice(saved: WorkspaceSnapshotRecord | undefined, hasPrograms:
 
 type NextFolder = { get: () => string | undefined; take: (folder: string) => void };
 
+type SizeMemory = { isBig: () => Promise<boolean>; outgrew: () => Promise<void> };
+
+/**
+ * Prints `working` while a command or scheduled script runs, otherwise `programs` while something the agent started
+ * runs by itself, such as Chrome or a server.
+ */
+const READ_LEFT = [
+  `for d in /run/commands/* /run/schedules/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && kill -0 "$(cat "$d/pid")" 2>/dev/null && { echo working; exit 0; }; done`,
+  `ps -eo ppid=,stat=,args= | awk '$1 == 1 && $2 !~ /^Z/ && $0 !~ /sandbox-ready/ { found = 1 } END { if (found) print "programs" }'`,
+].join("\n");
+
 /**
  * Per-agent Linux sandbox backed by the Durable Object's container and spoken to over `pi-env` stdio.
  * Persists `/workspace` via R2 tar+zstd backups, also while the agent works, with Cloudflare `snapshotContainer` as a fast path.
@@ -331,6 +365,9 @@ export class Sandbox {
   #seenAt = 0;
   #isRestPlanned = false;
   readonly #awake: () => void;
+  readonly #size: SizeMemory;
+  /** The size of the machine that runs, or last ran. */
+  #running: SandboxInstance;
 
   constructor(options: {
     container: Container;
@@ -366,8 +403,12 @@ export class Sandbox {
     secrets: () => Promise<string>;
     /** Hears that the machine runs, so that `rest` is called later. */
     awake?: () => void;
+    /** Whether this agent's machines, or its project's, outgrew `small`. */
+    size?: SizeMemory;
   }) {
     this.#awake = options.awake ?? (() => {});
+    this.#size = options.size ?? { isBig: async () => false, outgrew: async () => {} };
+    this.#running = options.instance;
     this.#project = options.project;
     this.#keepAlive = options.keepAlive;
     this.#secrets = options.secrets;
@@ -952,7 +993,10 @@ export class Sandbox {
 
   async #logUsage(): Promise<void> {
     try {
-      logUsage(this.#agentId, this.#instance, await this.#read(READ_USAGE));
+      const usage = logUsage(this.#agentId, this.#running, await this.#read(READ_USAGE));
+      if (outgrew(this.#running, usage)) {
+        await this.#size.outgrew();
+      }
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
       console.log(
@@ -1132,6 +1176,10 @@ export class Sandbox {
           "-c",
           `${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} exec sleep infinity`,
         ];
+        this.#running =
+          this.#instance === "small" && (await this.#size.isBig().catch(() => false))
+            ? BIG
+            : this.#instance;
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
         this.#restoring.set(true);
@@ -1141,7 +1189,7 @@ export class Sandbox {
           try {
             this.#container.start({
               containerSnapshot: { id },
-              instance: this.#instance,
+              instance: sizeOf(this.#running),
               enableInternet,
               entrypoint,
             });
@@ -1197,7 +1245,7 @@ export class Sandbox {
           if (snapshot === undefined) {
             this.#container.start({
               image,
-              instance: this.#instance,
+              instance: sizeOf(this.#running),
               enableInternet,
               entrypoint,
             });
@@ -1235,7 +1283,7 @@ export class Sandbox {
         await this.#launch(isKeeping);
         logStart({
           agentId: this.#agentId,
-          instance: this.#instance,
+          instance: this.#running,
           reason,
           from: restoredFromSnapshot ? "snapshot" : snapshot !== undefined ? "setup" : "image",
           hasBackup: saved?.r2Key !== undefined,
@@ -1305,17 +1353,13 @@ export class Sandbox {
     return Math.max(this.#workedAt + WORK_IDLE_MS, this.#seenAt + SEEN_IDLE_MS);
   }
 
-  /**
-   * Stops the machine once nobody has worked on it or used it for a while, after saving it; when to call again, if
-   * ever. `isBusy` says that its agent works, which may be thinking between commands.
-   */
-  async rest(isBusy: boolean): Promise<number | undefined> {
+  /** Stops the machine once nobody has worked on it or used it for a while, after saving it; when to call again, if ever. */
+  async rest(): Promise<number | undefined> {
     if (!this.#container.running) {
       this.#isRestPlanned = false;
       return undefined;
     }
     const isInUse =
-      isBusy ||
       this.#active > 0 ||
       this.#waiting > 0 ||
       this.#starting !== undefined ||
@@ -1327,12 +1371,26 @@ export class Sandbox {
     if (Date.now() < this.restsAt) {
       return this.restsAt;
     }
+    const left = await this.#read(READ_LEFT).catch(() => "working");
+    if (left.includes("working")) {
+      this.noteActivity();
+      return Date.now() + BUSY_LOOK_MS;
+    }
+    const worked = this.#workedAt;
+    const seen = this.#seenAt;
+    const due = left.includes("programs")
+      ? Math.max(this.#workedAt + PROGRAMS_IDLE_MS, this.restsAt)
+      : this.restsAt;
+    if (Date.now() < due) {
+      return due;
+    }
     await this.#profile.saveWithWarning(true);
     if (this.dirty) {
       await this.saveWorkspace().catch(() => {});
     }
     // Someone may have come meanwhile.
-    if (Date.now() < this.restsAt || this.#active > 0 || this.#starting !== undefined) {
+    const isBack = this.#workedAt !== worked || this.#seenAt !== seen;
+    if (isBack || this.#active > 0 || this.#starting !== undefined) {
       return Math.max(this.restsAt, Date.now() + BUSY_LOOK_MS);
     }
     this.#epoch++;

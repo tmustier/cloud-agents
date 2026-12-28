@@ -321,7 +321,7 @@ function buildPreamble(owner: string, target: AgentTarget, folder: string, cwd?:
   const machineParagraph =
     target.kind === "runner"
       ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine—including local files, git, and interactive terminal tools like \`rex\` (use \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` for long-running interactive tasks). These are your owner's own files, and the platform keeps no backup of them.`
-      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token.
+      : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: 60 seconds after your last command, or 5 minutes when a program you started, such as Chrome or a server, still runs. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token.
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
 
@@ -533,9 +533,7 @@ export class Agent extends DurableObject<Env> {
     this.#retries = new ModelRetries(ctx.storage.kv);
     this.sandboxRest = new SandboxRest(
       async () => {
-        const isBusy =
-          (await this.#live()).live?.run !== undefined || (await this.#piSessionWorks());
-        const again = await this.sandbox.rest(isBusy);
+        const again = await this.sandbox.rest();
         if (!this.sandbox.running) {
           this.sync.trigger();
         }
@@ -545,6 +543,22 @@ export class Agent extends DurableObject<Env> {
     );
     this.sandbox = new Sandbox({
       awake: () => this.sandboxRest.trigger(),
+      size: {
+        isBig: async () => {
+          const project = ctx.storage.kv.get<Project>("project");
+          return (
+            ctx.storage.kv.get<boolean>("bigSandbox") === true ||
+            (project !== undefined && (await (await this.#control()).outgrewSandbox(project.repo)))
+          );
+        },
+        outgrew: async () => {
+          ctx.storage.kv.put("bigSandbox", true);
+          const project = ctx.storage.kv.get<Project>("project");
+          if (project !== undefined) {
+            await (await this.#control()).noteOutgrownSandbox(project.repo);
+          }
+        },
+      },
       container,
       profile: {
         selected: () => ctx.storage.kv.get<ChromeProfile>("chromeProfile"),
@@ -2998,6 +3012,19 @@ export class Agent extends DurableObject<Env> {
     return { operationId: receipt.operationId };
   }
 
+  /** Starts the machine while the model reads a message, as its answer usually begins with a command. */
+  #warmSandbox(): void {
+    if (this.#runnerTarget !== undefined || this.sandbox.running) {
+      return;
+    }
+    this.ctx.waitUntil(
+      this.sandbox.prepare().catch((error: unknown) => {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(JSON.stringify({ event: "warm_failed", error: formatError(error) }));
+      }),
+    );
+  }
+
   /** Has the machine get ready while the agent reads its task. */
   #takeProject(project: Project | undefined): void {
     if (project === undefined) {
@@ -3177,6 +3204,7 @@ export class Agent extends DurableObject<Env> {
       operationId,
     });
     if (receipt.accepted) {
+      this.#warmSandbox();
       const isUser = envelope.source === "user";
       const record = await this.ctx.storage.get<AgentRecord>("record");
       this.#runAsked(
