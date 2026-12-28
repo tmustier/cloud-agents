@@ -71,7 +71,7 @@ export const ChatRow = memo(function ChatRow({
   agent: string;
   /** Whose messages need no name. */
   reader: string | undefined;
-  onQuote: (text: string) => void;
+  onQuote: ((text: string) => void) | undefined;
   /** Undefined for a reader who can't write here. */
   onChange?: ((answered: Answered) => void) | undefined;
   going: boolean;
@@ -600,7 +600,7 @@ function AnswerRow({
   agent: string;
   target: string | undefined;
   landings: ReadonlyArray<AgentLanding>;
-  onQuote: (text: string) => void;
+  onQuote: ((text: string) => void) | undefined;
 }) {
   const [wasWriting, setWasWriting] = useState(row.writing);
   if (row.writing && !wasWriting) {
@@ -627,14 +627,16 @@ function AnswerRow({
         <div className="acts" data-arrived={arrived ? "" : undefined}>
           <CopyButton value={row.text} aria-label="Copy answer" hierarchy="tertiary" />
           <ReadAloud text={row.text} />
-          <IconButton
-            density="compact"
-            hierarchy="tertiary"
-            aria-label="Quote answer"
-            onClick={() => onQuote(row.text)}
-          >
-            <ReplyIcon />
-          </IconButton>
+          {onQuote !== undefined && (
+            <IconButton
+              density="compact"
+              hierarchy="tertiary"
+              aria-label="Quote answer"
+              onClick={() => onQuote(row.text)}
+            >
+              <ReplyIcon />
+            </IconButton>
+          )}
           <span className="on-press">
             <LinkButton agent={agent} id={row.key} />
             <Clock at={row.at} />
@@ -675,7 +677,7 @@ function HandBackAnswer({
   text: string;
   writing: boolean;
   landings: ReadonlyArray<AgentLanding>;
-  onQuote: (text: string) => void;
+  onQuote: ((text: string) => void) | undefined;
 }) {
   const handed = useMemo(() => handBackOf(text), [text]);
   if (handed === undefined) {
@@ -686,7 +688,7 @@ function HandBackAnswer({
     <section key={kind} data-kind={kind}>
       <h4>
         {PROOF[kind]}
-        {kind === "chose" && !writing && (
+        {kind === "chose" && !writing && onQuote !== undefined && (
           <button type="button" className="plain" onClick={() => onQuote(said)}>
             Change
           </button>

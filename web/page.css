@@ -433,7 +433,9 @@ p.under {
   margin: 0;
 }
 
+/* What scrolls keeps its layers to itself, below the buttons that float over it. */
 .scroll {
+  isolation: isolate;
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;

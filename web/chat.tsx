@@ -846,7 +846,7 @@ export function Chat({
                         row={row}
                         agent={id}
                         reader={reader}
-                        onQuote={quote}
+                        onQuote={access === "view" ? undefined : quote}
                         onChange={access === "view" ? undefined : change}
                         going={busy && index === newestRow}
                         whole={whole}
