@@ -1889,6 +1889,58 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("sets all the text of an answer and of another agent's message in one size, and code a little smaller", async () => {
+    const text = [
+      "Plain https://example.com/plain, **bold [link](https://example.com/bold)**, *italic [link](https://example.com/italic)*, ~~struck~~ and `code`, <kbd>Esc</kbd>, ![picture](https://example.com/p.png)",
+      "# Title [link](https://example.com/title) `code`",
+      "### Heading [link](https://example.com/heading) `code`",
+      "- Item [link](https://example.com/item) `code`",
+      "> Quote [link](https://example.com/quote)",
+      "| Head |\n| --- |\n| Cell [link](https://example.com/cell) `code` |",
+      "```sh\nnpm run check\n```",
+    ].join("\n\n");
+    const id = await start("Read what comes");
+    await says(id, "assistant", "You said: Read what comes");
+    await start(`/agent_send ${JSON.stringify({ id, text })}`);
+    await says(id, "assistant", "npm run check");
+    const { page, until, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      for (const [place, body, title] of [
+        [".said[data-agents] .answer", 14, 17],
+        [".spoken:has(pre) .answer", 17, 22],
+      ] as const) {
+        await until(`document.querySelector(${JSON.stringify(`${place} pre code`)}) !== null`);
+        const { value } = await page.run(`(() => {
+          const answer = document.querySelector(${JSON.stringify(place)});
+          const texts = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
+          const wrong = [];
+          let seen = 0;
+          while (texts.nextNode()) {
+            const words = texts.currentNode.data.trim();
+            const one = texts.currentNode.parentElement;
+            if (words === "" || one.closest(".agent-chip") !== null) continue;
+            seen += 1;
+            const { fontSize, fontWeight, fontStyle, fontFamily } = getComputedStyle(one);
+            const isCode = one.closest("code, kbd") !== null;
+            const size = (one.closest("h1") === null ? ${body} : ${title}) * (isCode ? 0.875 : 1);
+            const isBold = one.closest("strong, th, h1, h3") !== null;
+            const face = getComputedStyle(document.documentElement).getPropertyValue(isCode ? "--mono" : "--face");
+            if (
+              parseFloat(fontSize) !== size ||
+              (!isCode && (fontWeight === "600") !== isBold) ||
+              (fontStyle === "italic") !== (one.closest("em") !== null) ||
+              fontFamily.split(",")[0] !== face.trim().split(",")[0]
+            ) {
+              wrong.push([one.tagName, words, fontSize, fontWeight, fontStyle, fontFamily].join(" "));
+            }
+          }
+          return { wrong, sawAll: seen > 20 };
+        })()`);
+        expect(value, place).toEqual({ wrong: [], sawAll: true });
+      }
+    });
+  });
+
   it("shows the full time on touch without taking the neighbouring answer action", async () => {
     const id = await start("Show me the time");
     await says(id, "assistant", "You said: Show me the time");
