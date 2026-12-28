@@ -14,7 +14,7 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:list|models|limits|usage-report|search|repositories|projects(?:\/${NAMED}\/agents)?|profiles|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|voice\/voices|agents|${AGENT}(?:\/(?:stream|snapshot|changes|files|usage|profile|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+      String.raw`^\/(?:list|models|limits|usage-report|search|repositories|projects(?:\/${NAMED}\/agents)?|profiles|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|voice\/voices|agents|${AGENT}(?:\/(?:stream|snapshot|changes|files|usage|profile|entries(?:\/\d+(?:\/(?:images\/\d+|approvals))?)?))?)$`,
     ),
   ],
   [

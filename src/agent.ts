@@ -57,6 +57,8 @@ import { objectName } from "./object-name.ts";
 import {
   Approval,
   approvalExtension,
+  approvalPrompts,
+  resultTask,
   digest,
   refusal,
   UNANSWERED,
@@ -790,14 +792,7 @@ export class Agent extends DurableObject<Env> {
               const typing = await this.#typing(args);
               return !("problem" in typing) && typing.approve;
             },
-            async () => {
-              const latest = await this.ctx.storage.get<AgentRecord>("record");
-              const resolvedOwner = latest?.owner ?? owner;
-              return {
-                owner: resolvedOwner,
-                requester: latest?.requester ?? resolvedOwner,
-              };
-            },
+            (task) => this.#approvalIdentity(owner, task),
             async (ask, args) => {
               const ctrl = await this.#control();
               const draft = await this.#draftOf(ask.tool, args);
@@ -4450,6 +4445,15 @@ export class Agent extends DurableObject<Env> {
     return page;
   }
 
+  /** The durable task whose settled result the reader opened. */
+  async resultTaskId(id: number): Promise<string | undefined> {
+    const entry = await this.#entry(id);
+    return entry?.byTaskId !== undefined &&
+      entry.model?.some((message) => message.role === "toolResult")
+      ? String(entry.byTaskId)
+      : undefined;
+  }
+
   /** One entry with nothing left out. */
   async timelineEntry(id: number): Promise<TimelineEntry | undefined> {
     const entry = await this.#entry(id);
@@ -4649,12 +4653,10 @@ export class Agent extends DurableObject<Env> {
     }
     if (decision === undefined) {
       const until = await api.memo(`approvals.until.${key}`, api.now() + APPROVAL_WAIT_MS, context);
-      const record = await this.ctx.storage.get<AgentRecord>("record");
-      const owner = record?.owner ?? (await this.#owner());
+      const owner = await this.#owner();
       const draft = await this.#draftOf(name, args);
       decision = await this.#controlFor(owner).requestApproval(this.#selfId(), {
-        owner,
-        requester: record?.requester ?? owner,
+        ...(await this.#approvalIdentity(owner, api.taskId)),
         taskId: String(api.taskId),
         key,
         tool: name,
@@ -4673,6 +4675,27 @@ export class Agent extends DurableObject<Env> {
     return "question" in outcome
       ? notRun(`${tool.connector} asked again after your owner said yes, so it may not have run.`)
       : { output: outcome.content, isError: outcome.isError };
+  }
+
+  async #approvalIdentity(owner: string, task: TaskId) {
+    const { live } = await this.#live();
+    const entries: Array<EntryRecord> = [];
+    for (const id of live?.run?.inputs ?? []) {
+      const input = await this.#submissions?.submission(id, BACKGROUND_CONTEXT);
+      if (input?.type === "input" && input.status === "placed") {
+        const entry = await this.#entry(input.entry);
+        if (entry !== undefined) {
+          entries.push(entry);
+        }
+      }
+    }
+    const prompts = approvalPrompts(owner, entries);
+    return {
+      owner,
+      requester: prompts?.[0]?.author ?? owner,
+      resultTaskId: resultTask(task, live?.nestedTools),
+      ...(prompts !== undefined && { prompts }),
+    };
   }
 
   /** Whether the owner's yes to this call, before it ran, was to all that its server asks now. */

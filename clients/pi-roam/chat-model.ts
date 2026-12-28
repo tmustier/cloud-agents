@@ -26,6 +26,7 @@ export type Call = {
 	readonly arguments: Readonly<Record<string, string>>;
 	readonly status: LiveTool["status"] | "failed" | "stopped" | "writing";
 	readonly output: string;
+	readonly resultEntry?: number;
 	readonly patch?: string | undefined;
 	readonly durationMs?: number | undefined;
 	readonly startedAt?: number | undefined;
@@ -180,7 +181,8 @@ export function rowsOf(
 	reader?: string,
 ): Row[] {
 	const results = new Map<string, { result: Result; entry: TimelineEntry }>();
-	const called = new Set<string>();
+	const waiting = new Map<string, string>();
+	const paired = new Set<string>();
 	const interim = new Set<number>();
 	let assistant: number | undefined;
 	for (const entry of entries) {
@@ -189,9 +191,14 @@ export function rowsOf(
 			if (assistant !== undefined) interim.add(assistant);
 			assistant = entry.id;
 		}
-		for (const part of entry.parts) {
-			if (part.type === "tool_result") results.set(part.callId, { result: part, entry });
-			else if (part.type === "tool_call") called.add(part.callId);
+		for (const [index, part] of entry.parts.entries()) {
+			if (part.type === "tool_call") waiting.set(part.callId, `${entry.id}-${index}`);
+			if (part.type !== "tool_result") continue;
+			const call = waiting.get(part.callId);
+			if (call === undefined) continue;
+			results.set(call, { result: part, entry });
+			waiting.delete(part.callId);
+			paired.add(`${entry.id}-${index}`);
 		}
 	}
 	const recipients = recipientsOf(entries, names);
@@ -259,12 +266,13 @@ export function rowsOf(
 		entry.parts.forEach((part, index) => {
 			const key = `${entry.id}-${index}`;
 			if (part.type === "tool_result") {
-				if (!called.has(part.callId)) rows.push(callRow(key, part, {}, { result: part, entry }, undefined, []));
+				if (!paired.has(key)) rows.push(callRow(key, part, {}, { result: part, entry }, undefined, []));
 				return;
 			}
 			if (part.type === "tool_call") {
 				const clipped = part.clipped === true ? [entry.id] : [];
-				rows.push(callRow(key, part, part.arguments, results.get(part.callId), tools.get(part.callId), clipped));
+				const running = waiting.get(part.callId) === key ? tools.get(part.callId) : undefined;
+				rows.push(callRow(key, part, part.arguments, results.get(key), running, clipped));
 				return;
 			}
 			if (part.type === "image") {
@@ -301,7 +309,7 @@ export function rowsOf(
 	live.partial.forEach((part, index) => {
 		const key = `live-${index}`;
 		if (part.type === "tool_call") {
-			if (!called.has(part.callId)) {
+			if (!waiting.has(part.callId)) {
 				rows.push({
 					kind: "call",
 					key,
@@ -703,6 +711,7 @@ function callRow(
 		arguments: args,
 		status,
 		output: result.text,
+		resultEntry: entry.id,
 		patch: result.patch,
 		durationMs: result.durationMs,
 		clippedIn,

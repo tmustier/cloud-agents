@@ -1,3 +1,4 @@
+import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
 import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
@@ -103,6 +104,7 @@ async function write<T>(
 
 /** A tool call that runs once its owner approves these exact arguments. */
 export type Approval = {
+  prompts?: Array<ApprovalPrompt>;
   key: string;
   agentId: string;
   taskId: string;
@@ -240,6 +242,8 @@ export const api = {
   },
   earlier: (id: string, through: number) =>
     read<TimelinePage>(`/agents/${id}/entries?through=${through}`),
+  decisions: (id: string, entry: number) =>
+    read<Array<ApprovalOutcome>>(`/agents/${id}/entries/${entry}/approvals`),
   entry: (id: string, entry: number) => read<TimelineEntry>(`/agents/${id}/entries/${entry}`),
   files: async (id: string): Promise<Array<string>> => {
     // No time limit: the agent's machine may have to start.

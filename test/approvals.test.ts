@@ -1,6 +1,14 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { approvalToDecide, onlyCall, readAskingCall, viewOf, WHOLE_KEY } from "../src/approvals";
+import {
+  approvalPrompts,
+  approvalToDecide,
+  onlyCall,
+  readAskingCall,
+  resultTask,
+  viewOf,
+  WHOLE_KEY,
+} from "../src/approvals";
 import type { ApprovalRecord } from "../src/approvals";
 import { isJsonObject } from "../src/parse";
 import { buildApprovalBlocks, parseSlackInteractionPayload } from "../src/slack";
@@ -104,5 +112,49 @@ describe("which call a decision is about", () => {
     }
     expect(WHOLE_KEY.test(KEY)).toBe(true);
     expect(WHOLE_KEY.test(KEY.slice(0, 8))).toBe(false);
+  });
+});
+
+const message = (id: number, author: string, source = "user", kind = "cloud.message") => ({
+  id,
+  kind,
+  data: { author, source },
+});
+
+describe("the people behind one approval", () => {
+  it("only links the first placed message per writer, not a withdrawn message or a wake", () => {
+    const owner = message(1, "ada");
+    const ignored = [
+      message(2, "alex", "user", "cloud.withdrawn"),
+      message(3, "agent", "agent"),
+      message(4, "watch", "webhook"),
+    ];
+    expect(approvalPrompts("ada", ignored)).toBeUndefined();
+    expect(approvalPrompts("ada", [owner, ...ignored])).toBeUndefined();
+    expect(
+      approvalPrompts("ada", [
+        owner,
+        ...ignored,
+        message(5, "alex"),
+        message(6, "ada"),
+        message(7, "cy"),
+        message(8, "alex"),
+      ]),
+    ).toEqual([
+      { author: "ada", entry: 1 },
+      { author: "alex", entry: 5 },
+      { author: "cy", entry: 7 },
+    ]);
+  });
+  it("matches nested approvals to their outer result rather than another identical call", () => {
+    const calls = [
+      { taskId: 3, parentTaskId: 1 },
+      { taskId: 4, parentTaskId: 2 },
+      { taskId: 5, parentTaskId: 3 },
+    ];
+    expect(resultTask(5, calls)).toBe("1");
+    expect(resultTask(4, calls)).toBe("2");
+    expect(resultTask(3, calls)).toBe("1");
+    expect(resultTask(6)).toBe("6");
   });
 });

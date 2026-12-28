@@ -38,6 +38,7 @@ import { deriveChildRequestId } from "../src/protocol.ts";
 import type { TimelineEntry, TimelineFile } from "../src/timeline.ts";
 import { answeredIn } from "./answered.ts";
 import type { Answered } from "./answered.ts";
+import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
 import { ago, lineOf, MarkSign, Marks, NodeSign } from "./agent-list.tsx";
@@ -146,7 +147,7 @@ export const ChatRow = memo(function ChatRow({
         <AnswerRow row={row} agent={agent} target={target} landings={landings} onQuote={onQuote} />
       );
     case "steps":
-      return <StepsRow steps={row.steps} going={going} whole={whole} />;
+      return <StepsRow agent={agent} steps={row.steps} going={going} whole={whole} />;
     case "report":
       return (
         <Fold
@@ -186,7 +187,7 @@ export const ChatRow = memo(function ChatRow({
           <div className="turn">
             {row.rows.length === 1 && row.rows[0]?.kind === "steps"
               ? row.rows[0].steps.map((step) => (
-                  <StepRow key={step.key} step={step} whole={whole} />
+                  <StepRow agent={agent} key={step.key} step={step} whole={whole} />
                 ))
               : row.rows.map((inner) => (
                   <ChatRow
@@ -924,10 +925,12 @@ function didWords(steps: ReadonlyArray<Step>): string {
 const TAIL_EXIT_MS = 180;
 
 function StepsRow({
+  agent,
   steps,
   going,
   whole,
 }: {
+  agent: string;
   steps: ReadonlyArray<Step>;
   going: boolean;
   whole: Whole;
@@ -945,7 +948,7 @@ function StepsRow({
   const tailPresence = usePresence(hasTail, TAIL_EXIT_MS);
   const shownTail = useRetained(hasTail ? tailText : undefined, tailPresence.mounted);
   if (steps.length === 1 && last !== undefined && !going && !tailPresence.mounted) {
-    return <StepRow step={last} whole={whole} />;
+    return <StepRow agent={agent} step={last} whole={whole} />;
   }
   const now = running ?? (last?.kind === "thought" ? last : undefined);
   const { failed } = didOf(steps);
@@ -976,7 +979,7 @@ function StepsRow({
         }
       >
         {steps.map((step) => (
-          <StepRow key={step.key} step={step} whole={whole} />
+          <StepRow agent={agent} key={step.key} step={step} whole={whole} />
         ))}
       </Fold>
       {tailPresence.mounted && (
@@ -1025,9 +1028,9 @@ function Silence({ call }: { call: Call }) {
   );
 }
 
-function StepRow({ step, whole }: { step: Step; whole: Whole }) {
+function StepRow({ agent, step, whole }: { agent: string; step: Step; whole: Whole }) {
   return step.kind === "call" ? (
-    <CallRow key={step.callId} call={step} whole={whole} />
+    <CallRow agent={agent} key={step.callId} call={step} whole={whole} />
   ) : (
     <Fold title={step.writing ? "Thinking…" : "Thought"}>
       <p className="thought">{step.text}</p>
@@ -1090,7 +1093,7 @@ function callNote(call: Call): ReactNode {
   ) : null;
 }
 
-function CallRow({ call, whole }: { call: Call; whole: Whole }) {
+function CallRow({ agent, call, whole }: { agent: string; call: Call; whole: Whole }) {
   const { pending, problem, run } = useAction();
   const [full, setFull] = useState<Array<TimelineEntry>>([]);
   const shown = expandedCall(call, full);
@@ -1104,6 +1107,14 @@ function CallRow({ call, whole }: { call: Call; whole: Whole }) {
   };
   return (
     <Fold title={<CallWords call={call} />} note={callNote(call)}>
+      {call.resultEntry !== undefined && (
+        <ApprovalDetails
+          key={`${agent}:${call.resultEntry}`}
+          agent={agent}
+          entry={call.resultEntry}
+          tool={call.name}
+        />
+      )}
       {shown.patch === undefined ? (
         Object.entries(shown.arguments).map(([name, value]) => (
           <div key={name}>

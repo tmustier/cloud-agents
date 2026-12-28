@@ -1799,6 +1799,126 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("ties each shared approval to the writer's placed message and the matching decision to the finished tool", async () => {
+    const id = await start("Prepare an email");
+    await says(id, "assistant", "Prepare an email");
+    await worker.api("POST", "/users", {
+      owner: "alex",
+      displayName: "Alex",
+      email: "alex@example.com",
+    });
+    const { json: made } = await worker.api("POST", "/tokens", { owner: "alex" });
+    const token = isJsonObject(made) ? String(made["token"]) : "";
+    const path = `/agents/${id}`;
+    const send = mail("requester@example.com");
+    const fromAlex = (part: string, body?: unknown) =>
+      fetch(`${worker.url}${path}/${part}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: body === undefined ? null : JSON.stringify(body),
+      });
+    await worker.api("POST", `${path}/sharing`, { sharing: "prompt" });
+    const reply = await fromAlex("messages", {
+      text: send,
+      author: "offline",
+      requester: "offline",
+    });
+    expect(reply.status).toBe(200);
+    const first = await asked(id);
+    const entries = async () => {
+      const { json } = await worker.api("GET", `${path}/entries?through=9999`);
+      return isJsonObject(json) && Array.isArray(json["entries"])
+        ? json["entries"].filter(isJsonObject)
+        : [];
+    };
+    const writer = (await entries()).find(({ author }) => author === "alex");
+    expect(writer?.["id"]).toBeTypeOf("number");
+    expect(first["prompts"]).toEqual([{ author: "alex", entry: writer?.["id"] }]);
+    const phone = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    await phone.during(async () => {
+      await phone.until(
+        `document.querySelector(".chat .approval dt")?.textContent === "Task from" && document.querySelector(".chat .approval dd a")?.textContent === "Alex"`,
+      );
+      if (PICTURES !== undefined) {
+        await phone.page.run(
+          `Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().endTime < Infinity).map(a=>a.finished.catch(()=>{})))`,
+        );
+        writeFileSync(join(PICTURES, "approval-writer.png"), await phone.page.picture());
+      }
+      await phone.press(`.approval a[href="/a/${id}#m${String(writer?.["id"])}"]`);
+      await phone.until(
+        `document.querySelector('#m${String(writer?.["id"])}[data-linked]') !== null`,
+      );
+    });
+    await worker.api("POST", `${path}/messages`, { text: send });
+    expect((await asked(id))["prompts"]).toEqual(first["prompts"]);
+    const decide = (row: JsonObject, allow: boolean) =>
+      worker.api("POST", `/approvals/${String(row["key"])}`, {
+        agentId: id,
+        taskId: row["taskId"],
+        allow,
+        ...(!allow && { reason: "Fix the greeting" }),
+      });
+    await decide(first, false);
+    await says(id, "assistant", "Fix the greeting");
+    const second = await asked(id);
+    expect(second["key"]).toBe(first["key"]);
+    expect(second["taskId"]).not.toBe(first["taskId"]);
+    expect(second["prompts"]).toBeUndefined();
+    await decide(second, true);
+    await says(id, "assistant", "to requester@example.com");
+    const results = (await entries()).filter(
+      ({ parts }) =>
+        Array.isArray(parts) &&
+        parts.some(
+          (part) =>
+            isJsonObject(part) &&
+            part["type"] === "tool_result" &&
+            part["name"] === "superhuman__send_email",
+        ),
+    );
+    expect(results).toHaveLength(2);
+    for (const [index, result] of results.entries()) {
+      const part = `entries/${String(result["id"])}/approvals`;
+      const receipt = await fromAlex(part);
+      expect(receipt.status).toBe(200);
+      expect(await receipt.json()).toEqual([
+        {
+          tool: "superhuman__send_email",
+          owner: "offline",
+          outcome: index === 0 ? "refused" : "approved",
+          at: expect.any(Number),
+          ...(index === 0 && { prompts: first["prompts"] }),
+        },
+      ]);
+    }
+    const history = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    await history.during(async () => {
+      await history.until(`document.querySelectorAll(".chat details.fold").length >= 2`);
+      expect(
+        (await history.page.run(`document.body.innerText.includes("Approved by you")`)).value,
+      ).toBe(false);
+      await history.until(`(() => {
+        for (const fold of document.querySelectorAll(".chat details.fold:not([open])")) fold.open = true;
+        return document.body.innerText.includes("Approved by you") && document.body.innerText.includes("Refused by you");
+      })()`);
+      await history.until(
+        `document.querySelector('.chat .fold a[href="/a/${id}#m${String(writer?.["id"])}"]')?.textContent === "Alex"`,
+      );
+      if (PICTURES !== undefined) {
+        await history.page.run(`(async () => {
+          await Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime < Infinity).map(a=>a.finished.catch(()=>{})));
+          const call=[...document.querySelectorAll(".chat .fold > summary")].find(node=>node.textContent.includes("superhuman__send_email"));
+          call.scrollIntoView({block:"center", behavior:"instant"});
+          await new Promise(done => requestAnimationFrame(()=>requestAnimationFrame(done)));
+        })()`);
+        writeFileSync(join(PICTURES, "approval-history.png"), await history.page.picture());
+      }
+    });
+    await worker.api("POST", `${path}/sharing`, { sharing: "private" });
+    expect((await fromAlex(`entries/${String(results[0]?.["id"])}/approvals`)).status).toBe(404);
+  });
+
   it("shows a single retry when Settings cannot load, keeps Voice and recovers the requested part", async () => {
     const { page, press, until, shows, during } = await openPage("/", { width: 402, height: 780 });
     await during(async () => {

@@ -1948,6 +1948,9 @@ async function answer(method, path, body, query) {
   if (kind !== "agents") {
     return undefined;
   }
+  if (method === "GET" && action === "entries" && path.endsWith("/approvals")) {
+    return [];
+  }
   if (id === undefined && method === "GET") {
     return agents.map(withEnd);
   }

@@ -38,7 +38,7 @@ The dialog closes on submit. The Worker changes this agent and all agents below 
 
 ### While the agent works
 
-Owner and member watch one conversation. A message sent now can steer the run or wait. Stop in the message box ends that run for everyone. Unconsumed human messages, including another writer’s, are withdrawn. They remain in the transcript with author and attachments. They do not reappear in a different person’s editor or replay on the next run. A member waiting on a gated call sees who must decide; a message sent meanwhile says “Queued until the owner decides”. This is different from stopping a whole family. A member cannot decide an owner approval or use the owner’s model controls.
+Owner and member watch one conversation. On a shared [approval](approvals.md), the owner can follow each participating writer’s name to their prompt. Readers can open a finished step for its decision and time. A message sent now can steer the run or wait. Stop in the message box ends that run for everyone. Unconsumed human messages, including another writer’s, are withdrawn. They remain in the transcript with author and attachments. They do not reappear in a different person’s editor or replay on the next run. A member waiting on a gated call sees who must decide; a message sent meanwhile says “Queued until the owner decides”. This is different from stopping a whole family. A member cannot decide an owner approval or use the owner’s model controls.
 
 ### When it ends
 

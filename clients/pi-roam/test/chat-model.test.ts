@@ -52,6 +52,27 @@ it("joins a call with its result, and draws no row for the result", () => {
 	assert.equal(gist(row.arguments), "ls");
 });
 
+it("keeps a reused provider call id with its own result and its own approval receipt", () => {
+	const result = (id: number, text: string): TimelineEntry => ({
+		id,
+		role: "tool",
+		parts: [{ type: "tool_result", callId: "c", name: "bash", text, isError: text === "refused" }],
+	});
+	const shown = rowsOf(
+		[result(1, "earlier"), call, result(3, "refused"), { ...call, id: 4 }, result(5, "sent"), { ...call, id: 6 }],
+		{ ...IDLE, busy: true, tools: [{ callId: "c", name: "bash", status: "parked", output: "" }] },
+	);
+	assert.deepEqual(
+		shown.flatMap((row) => (row.kind === "call" ? [[row.key, row.resultEntry, row.output, row.status]] : [])),
+		[
+			["1-0", 1, "earlier", "done"],
+			["2-0", 3, "refused", "failed"],
+			["4-0", 5, "sent", "done"],
+			["6-0", undefined, "", "parked"],
+		],
+	);
+});
+
 it("shows a running call's output, and the answer being written", () => {
 	const rows = rowsOf([call], {
 		...IDLE,

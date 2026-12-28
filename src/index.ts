@@ -1392,6 +1392,10 @@ async function answerApi(
         if (parts[4] === "images" && /^\d+$/.test(parts[5] ?? "")) {
           return await agent.entryImage(Number(raw), Number(parts[5]));
         }
+        if (parts[4] === "approvals" && parts.length === 5) {
+          const task = await agent.resultTaskId(Number(raw));
+          return json(task === undefined ? [] : await reached.control.approvalOutcomes(id, task));
+        }
         const entry = await agent.timelineEntry(Number(raw));
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
       }

@@ -15,7 +15,13 @@ import type { AgentProject, ProjectChange } from "./agent-projects";
 import { ApprovalAlertJobs } from "./approval-alert-jobs";
 import type { ApprovalNotice } from "./approval-alert";
 import { approvalToDecide, onlyCall, viewOf, WHOLE_KEY } from "./approvals";
-import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
+import type {
+  ApprovalAsk,
+  ApprovalDecision,
+  ApprovalOutcome,
+  ApprovalRecord,
+  AskingCall,
+} from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
 import { APPS } from "./connector-directory";
@@ -426,6 +432,8 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "draft", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "approvals", "prompts", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "approvals", "result_task_id", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "alert_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "approvals", "alert_tries", "INTEGER NOT NULL DEFAULT 0");
       this.ctx.storage.sql
@@ -1087,8 +1095,8 @@ export class Control extends DurableObject<Env> {
   async requestApproval(agentId: string, ask: ApprovalAsk): Promise<ApprovalDecision | undefined> {
     const now = Date.now();
     const inserted = this.ctx.storage.sql.exec(
-      `INSERT OR IGNORE INTO approvals (key, agent_id, task_id, tool, arguments, draft, until, created_at, owner, requester, alert_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO approvals (key, agent_id, task_id, tool, arguments, draft, until, created_at, owner, requester, alert_at, prompts, result_task_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ask.key,
       agentId,
       ask.taskId,
@@ -1100,6 +1108,8 @@ export class Control extends DurableObject<Env> {
       ask.owner,
       ask.requester,
       now,
+      ask.prompts === undefined ? null : JSON.stringify(ask.prompts),
+      ask.resultTaskId ?? null,
     ).rowsWritten;
     this.#syncAgentApprovalCount(agentId);
     await this.#approvalAlerts.arm(inserted > 0);
@@ -1170,6 +1180,7 @@ export class Control extends DurableObject<Env> {
         withdrawn_at: number | null;
         owner: string | null;
         requester: string | null;
+        prompts: string | null;
       }>(`SELECT * FROM approvals ${query[kind]}`, Date.now())
       .toArray()
       .map((row) => {
@@ -1177,6 +1188,7 @@ export class Control extends DurableObject<Env> {
         const record: ApprovalRecord = {
           owner: row.owner ?? owner,
           requester: row.requester ?? row.owner ?? owner,
+          ...storedPrompts(row.prompts),
           key: row.key,
           agentId: row.agent_id,
           taskId: row.task_id,
@@ -1201,6 +1213,43 @@ export class Control extends DurableObject<Env> {
           record.deliveredAt = row.delivered_at;
         }
         return record;
+      });
+  }
+
+  /** What every reader of this tool result can see, without the private request, service login or decision text. */
+  approvalOutcomes(agent: string, task: string): Array<ApprovalOutcome> {
+    const now = Date.now();
+    return this.ctx.storage.sql
+      .exec<{
+        tool: string;
+        owner: string | null;
+        decision: string | null;
+        withdrawn_at: number | null;
+        until: number;
+        prompts: string | null;
+      }>(
+        `SELECT tool, owner, decision, withdrawn_at, until, prompts FROM approvals
+      WHERE agent_id = ? AND COALESCE(result_task_id, task_id) = ? ORDER BY created_at, rowid`,
+        agent,
+        task,
+      )
+      .toArray()
+      .flatMap((row): Array<ApprovalOutcome> => {
+        const who = {
+          tool: row.tool,
+          owner: row.owner ?? this.#owner(),
+          ...storedPrompts(row.prompts),
+        };
+        if (row.withdrawn_at !== null) {
+          return [{ ...who, outcome: "withdrawn", at: row.withdrawn_at }];
+        }
+        if (row.decision !== null) {
+          const decision = parseDecision(row.decision);
+          return decision === undefined
+            ? []
+            : [{ ...who, outcome: decision.allow ? "approved" : "refused", at: decision.at }];
+        }
+        return row.until > now ? [] : [{ ...who, outcome: "expired", at: row.until }];
       });
   }
 
@@ -3482,6 +3531,22 @@ function ensureColumn(sql: SqlStorage, table: string, column: string, definition
   if (!columns.includes(column)) {
     sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
+}
+
+function storedPrompts(raw: string | null): Pick<ApprovalAsk, "prompts"> {
+  if (raw === null) {
+    return {};
+  }
+  const stored: unknown = JSON.parse(raw);
+  if (!Array.isArray(stored)) {
+    return {};
+  }
+  const prompts = stored
+    .filter(isJsonObject)
+    .flatMap(({ author, entry }) =>
+      typeof author === "string" && typeof entry === "number" ? [{ author, entry }] : [],
+    );
+  return prompts.length === 0 ? {} : { prompts };
 }
 
 function parseDecision(raw: string): ApprovalDecision | undefined {

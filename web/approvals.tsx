@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { moment } from "../clients/pi-roam/schedule-label.ts";
 import { askView } from "../src/ask-view.ts";
+import { PromptLinks } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { api } from "./api.ts";
 import type { Approval } from "./api.ts";
@@ -155,8 +156,16 @@ function ApprovalCard({
             </p>
           )}
           <h3>{title}</h3>
-          {fields.length > 0 && (
+          {(fields.length > 0 || approval.prompts !== undefined) && (
             <dl>
+              {approval.prompts !== undefined && (
+                <div>
+                  <dt>Task from</dt>
+                  <dd>
+                    <PromptLinks agent={approval.agentId} prompts={approval.prompts} />
+                  </dd>
+                </div>
+              )}
               {fields.map(({ name, value }) => (
                 <div key={name}>
                   <dt>{name}</dt>
