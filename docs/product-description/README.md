@@ -1,10 +1,10 @@
 # How cloud-agents behaves
 
-**28 December 2026 · [reviewed app `71e0f83`](https://github.com/tmustier/cloud-agents/commit/71e0f83)**
+**28 December 2026 · [reviewed app `71e0f83`](https://github.com/tmustier/cloud-agents/commit/71e0f83), updated for [Scheduled](chat/watches-schedules-portals.md), [scrolling Settings](global/settings.md), [phone +](start/new-agent.md) and the [follow-up fixes](verification/README.md#after-the-main-review)**
 
 An agent is a conversation that can keep working when nobody has it open. Its run can end before its answer is assessed. A watch can outlive the run. A child can ask a question after its parent has finished. Those distinctions explain much of what appears in the list.
 
-- **What was wrong?** [Triage](bug-triage.md) · [All 149 recommendations](remaining.md). The 469 headings in the earlier notes comprise 425 findings and 44 state-machine entries. Of the findings, 178 were fixed in this pass, 64 no longer applied, 34 duplicated others and 149 were left, including partial fixes and product trade-offs. There were 25 additional findings, 24 fixed. These are counts of reports, not of separate code changes.
+- **What was wrong?** [Triage](bug-triage.md) · [All 149 recommendations](remaining.md). The 469 headings in the earlier notes comprise 425 findings and 44 state-machine entries. Of the findings, 179 were fixed in this pass, 63 no longer applied, 34 duplicated others and 149 were left, including partial fixes and product trade-offs. There were 25 additional findings, 24 fixed. These are counts of reports, not of separate code changes.
 - **Where is the behaviour defined?** [Glossary](glossary.md) · [State machines](state-machines.md) · [What survives an interruption](cross-cutting/interrupts.md).
 - **How do we know?** [Checks, reproductions and limits](verification/README.md) distinguish the preview, offline Worker, real test deployment and code reading.
 

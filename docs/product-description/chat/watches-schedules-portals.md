@@ -1,4 +1,4 @@
-# Waiting, Standing and open portals
+# Waiting, Scheduled and open portals
 
 ## Summary
 
@@ -7,12 +7,12 @@ An agent can be at rest **because it is waiting**, not because the job is over. 
 | What was set up | Where to find it again | What can happen without a person |
 | --- | --- | --- |
 | GitHub issue, pull request, commit or branch watch | Waiting or Later in the list; the linked subject at the end of the chat | The agreed event wakes the agent. Some news ends the watch. |
-| One-off schedule | Waiting or Later; “Waiting until” with a time | Once due, it can send a message to the agent and be over. |
-| Repeating schedule | Standing and its chat | At the scheduled time the agent gets a message, or a script runs first. |
-| Worker watch | Standing and a link to the Worker’s issues | The first failure, or its return after a pause, can wake the agent. |
+| One-off schedule | Scheduled → Once; Waiting or Later; “Waiting until” with a time | Once due, it can send a message to the agent and be over. |
+| Repeating schedule | Scheduled and its chat | At the scheduled time the agent gets a message, or a script runs first. |
+| Worker watch | Scheduled and a link to the Worker’s issues | The first failure, or its return after a pause, can wake the agent. |
 | Portal | A named chip under the conversation, and a panel tab on a roomy screen | Opening the app can restart the server, without a model request. |
 
-These are not exclusive sections. A running or unread job can appear in the ordinary list as well as Standing. A question or failure can take precedence over a wait. The family’s place can be the result of a child’s work. A paused repeating schedule is still listed in Standing.
+These are not exclusive sections. A running or unread job can appear in the ordinary list as well as Scheduled. A question or failure can take precedence over a wait. The family’s place can be the result of a child’s work. A paused repeating schedule is still listed in Scheduled.
 
 ## The simple case
 
@@ -31,7 +31,7 @@ A task or a reply can lead the agent to set up a watch, schedule or portal. The 
 
 ### Ending at once
 
-Dismissing a schedule detail does not change the schedule. The cross for a watch or schedule, and the corresponding Stop in Standing, start one five-second Undo on this page. A second visit to the same control sees the held change too. Leaving the page in the background can shorten Undo. A portal’s Close is a separate, immediate action. Closing the **panel** only leaves the view.
+Dismissing a schedule detail does not change the schedule. The cross for a watch or schedule, and the corresponding Stop in Scheduled, start one five-second Undo on this page. A second visit to the same control sees the held change too. Leaving the page in the background can shorten Undo. A portal’s Close is a separate, immediate action. Closing the **panel** only leaves the view.
 
 ### Becoming a run
 
@@ -53,9 +53,11 @@ A normal answer, failure or explicit question follows the [turn model](../founda
 | “skipped, the agent was still busy” | The previous occurrence was still pending. |
 | missed run | No result long after it was due. The page allows 30 minutes plus any script allowance before calling it missed. This is not the same as a skip. |
 
-Standing shows the last receipt or “paused”. Open the job for its message and timing, script if any, counts where recorded, “Run now”, “Pause” or “Resume”, and ending it. “Running…” after a manual request waits for a newer result. There is no per-occurrence history in the page. Failure or a missed run can mark the job; a missed run can move a family into Needs you.
+Scheduled lists the owner’s unarchived jobs, not one row per family. Repeating and Once put the next run first. Watching lists Worker watches, not GitHub watches. Short checks starts folded. It groups unnamed intervals shorter than an hour when the run count multiplied by the interval is still less than a day. This is a classification, not a promise that a check will finish at a given time.
 
-Source: `clients/pi-roam/awaited.ts`, `clients/pi-roam/whose-move.ts`, `clients/pi-roam/schedule-label.ts`, `clients/pi-roam/chat-model.ts` (`newsOf`), `web/sections.ts`, `web/standing-view.tsx`, `web/standing.tsx`, `web/endings.ts`, `web/watch-chips.tsx`, `web/chat.tsx`.
+A named job shows its name and the agent; an unnamed one uses the agent’s name. The time is on the reader’s clock, or “Paused”. A result can include “nothing new”, a skipped run because the agent was busy, or a failure the agent was told about. Open the job for its message and timing, script if any, counts where recorded, “Run now”, “Pause” or “Resume”, and ending it. “Running…” after a manual request waits for a newer result. There is no per-occurrence history in the page. Failure or a missed run can mark the job; a missed run can move a family into Needs you.
+
+Source: `clients/pi-roam/awaited.ts`, `clients/pi-roam/whose-move.ts`, `clients/pi-roam/schedule-label.ts`, `clients/pi-roam/chat-model.ts` (`newsOf`), `web/sections.ts`, `web/scheduled-view.tsx`, `web/scheduled.ts`, `web/standing.tsx`, `web/endings.ts`, `web/watch-chips.tsx`, `web/chat.tsx`.
 
 ## Landings and watches
 
@@ -65,7 +67,7 @@ A branch the agent committed to can be local, pushed without a pull request, in 
 
 | | Before | During |
 | --- | --- | --- |
-| Device | The same job can be found in the chat or Standing. | Desktop and portal widths differ; a schedule detail is a popover. |
+| Device | The same job can be found in the chat or Scheduled. | The chat uses a popover. In Scheduled the row itself opens, with a link to the agent. |
 | State | Waiting is compatible with being idle. | A run, unread answer or outstanding decision can win the family mark. |
 | Access | The owner controls waits. A member does not get all the same watch and landing data. | Prompt access is not permission to edit a schedule. |
 | Kind | A child owns its own registrations. A portal needs a cloud sandbox. | Another member of the family can have a separate wait for the same event. |

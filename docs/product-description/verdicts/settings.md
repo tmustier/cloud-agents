@@ -14,13 +14,13 @@
 | S-10 | fixed | Control.putCredential invalidates the analytics read time. A stale in-flight key cannot make the ledger fresh again. Next read retries; historical usage stays. |
 | S-11 | fixed | Usage identifies Account Analytics Read and cloudflare-analytics rather than Control and README. In the redesigned Settings the entry is Platform keys → Add key → Cloudflare costs. |
 | S-12 | left | Each range starts with all days and projects. An old span can be outside the new range. Cost/Tokens keeps the same days. |
-| S-13 | left | Independent Item rows can stay open together. Folding one or changing the selected part still discards its unsaved fields. Persisting credentials or blocking navigation remains a product choice. |
-| S-14 | left | A different provider row no longer closes this one. Folding the signing-in row, switching methods or leaving Models still cancels the attempt without closing the provider tab. settings-models.tsx SignIn. |
+| S-13 | left | Independent Item rows can stay open together. Folding one or leaving Settings still discards its unsaved fields. Changing sections now keeps the edit. Persisting credentials or blocking navigation remains a product choice. |
+| S-14 | left | A different provider row no longer closes this one. Folding the signing-in row, switching methods or leaving Settings still cancels the attempt without closing the provider tab. settings-models.tsx SignIn. |
 | S-15 | gone | Normal web OAuth returns in the same tab to /settings/connections with connected. Home-screen and additional-account flows can differ. |
 | S-16 | left | SaveForm closes the row and refreshes on success. Same-day replacement still has no distinct receipt. A returned app sign-in can show a status message. |
 | S-17 | left | SaveForm standardizes submit controls, but stored switches and Enable apply immediately, ordinary edits submit, and risky actions ask again. These are distinct operations. |
 | S-18 | fixed | Act disarms on Escape, Keep or an outside pointer press. Fold the row to abandon an ordinary inline form; Escape is not a global form shortcut. |
-| S-19 | gone | Settings mounts only the selected part, not six sections of notices. Projects waits for data before showing New project. Reads still retry on foreground or reconnect rather than a universal retry button. |
+| S-19 | fixed | Gone on `71e0f83`, back when Settings became one scrolling page. Blocking the reads produced eight alerts. Now there is one common retry, local Voice remains and the requested section returns. New project waits for data. Offline regression and checked cached edits in Chrome (`1111d7b`). |
 | S-20 | left | stateOf no longer adds a period to Connecting… and offers Try again. Failed rows still lack a provider reason in ConnectorStatusRow. |
 | S-21 | fixed | Members shows No email on file, without inferring whether the signed-in reader can sign in. |
 | S-22 | left | /workspace returns the member directory including email and disabled state. Redefining visibility is an access-policy change. |
