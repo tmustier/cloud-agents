@@ -1,6 +1,7 @@
 import {
 	IDLE,
 	type LiveTool,
+	type QueuedMessage,
 	type Timeline,
 	type TimelineEntry,
 	type TimelineFile,
@@ -292,6 +293,25 @@ export function rowsOf(
 	return rows.map((row, index) => (row.kind === "error" && goesOn(rows[index + 1]) ? { ...row, passed: true } : row));
 }
 
+/** A message that waits, as the row it will be once the agent takes it. */
+export function queuedRow(
+	message: QueuedMessage,
+	names?: ReadonlyMap<string, string>,
+	reader?: string,
+): Row | undefined {
+	const { id, text, source, author, files } = message;
+	const entry: TimelineEntry = {
+		id,
+		role: "user",
+		parts: [{ type: "text", text }],
+		...(source === undefined ? {} : { source }),
+		...(author === undefined ? {} : { author }),
+		...(files === undefined ? {} : { files }),
+	};
+	const [row] = rowsOf([entry], IDLE, names, reader);
+	return row === undefined ? undefined : { ...row, key: `queued-${id}` };
+}
+
 /** A failure's text without the time left, which each try finds shorter. */
 const lasting = (text: string): string => text.replace(/ in about \d+ \w+\.$/, "");
 
@@ -509,6 +529,16 @@ function reportOf(text: string) {
 
 const isReport = (text: string): boolean => reportOf(text) !== undefined;
 
+/** The Worker's `watchMessage` speaks to the agent. This is the same news for a person who reads along. */
+function toReader(news: string): string {
+	return news
+		.replace(/ You are no longer watching it\.$/, "")
+		.replace(
+			/^No check has started on [0-9a-f]+ in (\d+) minutes, so there seem to be none to wait for\.$/,
+			"No checks started within $1 minutes, so the agent stopped waiting for them.",
+		);
+}
+
 /** News as its first line and the rest. Only the Worker's `watchMessage` starts with the address it is about. */
 export function newsOf(text: string, source: string) {
 	if (source === "schedule") {
@@ -520,7 +550,7 @@ export function newsOf(text: string, source: string) {
 	const [, address = "", rest = text] = /^(https:\/\/github\.com\/\S+): ([\s\S]*)$/.exec(text) ?? [];
 	const isAbout = source === "webhook" && URL.canParse(address);
 	const url = isAbout ? address : undefined;
-	const about = isAbout ? rest : text;
+	const about = isAbout ? toReader(rest) : text;
 	const end = about.indexOf("\n");
 	return end === -1
 		? { url, title: about, more: "" }

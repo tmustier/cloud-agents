@@ -5,6 +5,8 @@ import {
 	gist,
 	joinKnown,
 	type Known,
+	newsOf,
+	queuedRow,
 	rowsOf,
 	sentRow,
 	trimmed,
@@ -162,6 +164,42 @@ it("tells a child's report from a message, and names a person only among several
 	});
 	const [first] = rowsOf([entry(1, "me", "go"), entry(3, "you", "wait")], IDLE);
 	assert.ok(first?.kind === "message" && first.from === "me");
+});
+
+it("a message that waits is the row it will be once it is read", () => {
+	const names = new Map([["k-1", "Kid"]]);
+	const row = (source: string, author: string, text: string) =>
+		queuedRow(
+			{ id: 7, source, author, steer: false, text: `[source=${source} author=${author} requester=k-1]\n\n${text}` },
+			names,
+			"me",
+		);
+	const report = row(
+		"child_result",
+		"k-1",
+		'Child agent "Kid" (k-1) finished operation msg:me:call_1|fc_2:\n\nall good',
+	);
+	assert.ok(report?.kind === "report" && report.key === "queued-7");
+	assert.deepEqual([report.agent, report.name, report.text], ["k-1", "Kid", "all good"]);
+	const message = row("agent", "Kid", "Your turn");
+	assert.ok(message?.kind === "message");
+	assert.deepEqual([message.agent, message.from, message.text], ["k-1", "Kid", "Your turn"]);
+	const mine = queuedRow({ id: 8, source: "user", author: "me", steer: true, text: "Go" }, names, "me");
+	assert.ok(mine?.kind === "message" && mine.from === undefined && mine.text === "Go");
+});
+
+it("tells a person who reads along what the end of a watch means, not that they watched", () => {
+	const title = (news: string) => newsOf(`https://github.com/a/b/commit/abc1234: ${news}`, "webhook").title;
+	assert.equal(
+		title(
+			"No check has started on abc1234 in 10 minutes, so there seem to be none to wait for. You are no longer watching it.",
+		),
+		"No checks started within 10 minutes, so the agent stopped waiting for them.",
+	);
+	assert.equal(
+		title("All checks passed on abc1234 (3). You are no longer watching it."),
+		"All checks passed on abc1234 (3).",
+	);
 });
 
 it("a tool its agent's stop interrupted did not fail", () => {

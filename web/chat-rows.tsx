@@ -12,7 +12,9 @@ import {
   memo,
   Suspense,
   useContext,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
@@ -74,6 +76,7 @@ export const ChatRow = memo(function ChatRow({
   going,
   whole,
   target,
+  waits,
   landings = NONE,
 }: {
   row: Shown | Turn;
@@ -87,6 +90,8 @@ export const ChatRow = memo(function ChatRow({
   whole: Whole;
   /** The row a link to this chat names. */
   target: string | undefined;
+  /** What a message the agent has not taken yet waits for. */
+  waits?: string;
   /** The branches that the chat's last answer shows the way of. */
   landings?: ReadonlyArray<AgentLanding>;
 }) {
@@ -99,15 +104,17 @@ export const ChatRow = memo(function ChatRow({
           agent={agent}
           linked={row.key === target}
           text={row.images > 0 ? withoutPictureMarks(rest) : rest}
-          note={
+          isAgents={row.agent !== undefined}
+          note={noteOf(
             row.agent === undefined ? (
               row.from === reader ? undefined : (
                 row.from
               )
             ) : (
               <AgentLink agent={row.agent}>{row.from}</AgentLink>
-            )
-          }
+            ),
+            waits,
+          )}
           at={row.at}
         >
           <Brought agent={agent} row={row} />
@@ -145,6 +152,7 @@ export const ChatRow = memo(function ChatRow({
             <>
               <AgentLink agent={row.agent}>{row.name}</AgentLink>{" "}
               {row.failed ? "ended without an answer" : "finished"}
+              <Waits>{waits}</Waits>
             </>
           }
         >
@@ -165,7 +173,7 @@ export const ChatRow = memo(function ChatRow({
         </Fold>
       );
     case "event":
-      return <Event row={row} />;
+      return <Event row={row} waits={waits} />;
     case "image":
       return <Pictures shots={[shotOf(agent, row)]} />;
     case "made":
@@ -198,6 +206,18 @@ export const ChatRow = memo(function ChatRow({
       return <ErrorRow row={row} going={going} />;
   }
 });
+
+const Waits = ({ children }: { children: string | undefined }) =>
+  children === undefined ? null : <span className="waits"> · {children}</span>;
+
+const noteOf = (from: ReactNode, waits: string | undefined): ReactNode =>
+  from === undefined || waits === undefined ? (
+    (from ?? waits)
+  ) : (
+    <>
+      {from} · {waits}
+    </>
+  );
 
 /** Red once the run ended with it; the agent goes on by itself otherwise. */
 function ErrorRow({ row, going }: { row: Extract<Row, { kind: "error" }>; going: boolean }) {
@@ -275,7 +295,13 @@ export function spanWords(ms: number): string {
   return `${hours === 1 ? "1 hour" : `${hours} hours`}${rest === 0 ? "" : ` ${rest} min`}`;
 }
 
-export function Event({ row, note }: { row: Extract<Row, { kind: "event" }>; note?: string }) {
+function Event({
+  row,
+  waits,
+}: {
+  row: Extract<Row, { kind: "event" }>;
+  waits: string | undefined;
+}) {
   const line = (
     <>
       {row.url === undefined ? (
@@ -285,8 +311,8 @@ export function Event({ row, note }: { row: Extract<Row, { kind: "event" }>; not
           {watchLabel(row.url)}
         </a>
       )}
-      : {row.title}
-      {note !== undefined && <span className="quiet"> · {note}</span>}
+      : {waits === undefined ? row.title : row.title.replace(/\.$/, "")}
+      <Waits>{waits}</Waits>
     </>
   );
   const time = row.at !== undefined && <Clock at={row.at} />;
@@ -453,6 +479,7 @@ export function Said({
   agent,
   linked = false,
   isLeaving = false,
+  isAgents = false,
   text,
   note,
   at,
@@ -463,6 +490,8 @@ export function Said({
   linked?: boolean;
   /** On its way to the agent. */
   isLeaving?: boolean;
+  /** Another agent wrote it, not a person. */
+  isAgents?: boolean;
   text: string;
   note?: ReactNode;
   at?: number | undefined;
@@ -475,6 +504,7 @@ export function Said({
       id={id === undefined ? undefined : `m${id}`}
       data-linked={linked ? "" : undefined}
       data-leaving={isLeaving ? "" : undefined}
+      data-agents={isAgents ? "" : undefined}
       data-acts={showsActs || linked ? "" : undefined}
       onClick={({ currentTarget, nativeEvent }) => {
         const path = nativeEvent.composedPath();
@@ -486,8 +516,14 @@ export function Said({
     >
       {note !== undefined && !isLeaving && <span className="quiet">{note}</span>}
       {children}
-      {quotesOf(withSpokenQuote(text)).map(({ quoted, words }, index) =>
-        quoted ? <blockquote key={index}>{words}</blockquote> : <p key={index}>{words}</p>,
+      {isAgents ? (
+        <Clipped>
+          <Answer text={text} writing={false} />
+        </Clipped>
+      ) : (
+        quotesOf(withSpokenQuote(text)).map(({ quoted, words }, index) =>
+          quoted ? <blockquote key={index}>{words}</blockquote> : <p key={index}>{words}</p>,
+        )
       )}
       {(at !== undefined || (isLeaving && note !== undefined)) && (
         <div className="acts">
@@ -502,6 +538,36 @@ export function Said({
         </div>
       )}
     </div>
+  );
+}
+
+/** Its first lines, and all of it on a press. */
+function Clipped({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [isLong, setLong] = useState(false);
+  const [isWhole, setWhole] = useState(false);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null || isWhole) {
+      return;
+    }
+    const measure = () => setLong(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(element);
+    return () => resized.disconnect();
+  }, [isWhole]);
+  return (
+    <>
+      <div ref={box} className="clipped" data-state={isWhole ? "whole" : isLong ? "cut" : "fits"}>
+        {children}
+      </div>
+      {isLong && (
+        <button type="button" className="plain" onClick={() => setWhole(!isWhole)}>
+          {isWhole ? "Show less" : "Show all"}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -583,7 +649,7 @@ function FileNote({ file, named = false }: { file: TimelineFile; named?: boolean
   );
 }
 
-export function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {
+function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {
   const urlOf = useFileUrl(agent);
   const pictures = files.filter((file) => file.contentType.startsWith("image/"));
   const recordings = files.filter((file) => file.contentType.startsWith("video/"));
