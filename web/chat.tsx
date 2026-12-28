@@ -651,10 +651,11 @@ export function Chat({
       throw error;
     }
   };
+  const chosen = models?.models.find((one) => one.id === choice.model);
   const figures = {
     context: measured?.context,
     cached: measured?.cached,
-    size: models?.models.find((one) => one.id === choice.model)?.contextWindow,
+    size: chosen?.compactsAt ?? chosen?.contextWindow,
     spent: agent?.usageCost ?? 0,
     onUsage: () => {
       setShowMore(false);
@@ -664,12 +665,7 @@ export function Chat({
   const facts =
     models === undefined || live === undefined
       ? undefined
-      : figureLine(
-          models.models.find((one) => one.id === choice.model)?.name ?? modelName(choice.model),
-          choice.thinking,
-          figures,
-          choice.speed,
-        );
+      : figureLine(chosen?.name ?? modelName(choice.model), choice.thinking, figures, choice.speed);
   const pickers = models !== undefined && (
     <>
       {isMine && (
