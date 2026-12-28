@@ -60,7 +60,6 @@ export function ServiceDirectory({
   connected,
   connect,
   form,
-  onClose,
 }: {
   directory: Directory;
   /** The ids of those connected already, which take another account under Manage. */
@@ -68,7 +67,6 @@ export function ServiceDirectory({
   connect: (id: string) => Promise<void>;
   /** What one of them asks for before it is connected. */
   form: (id: string) => ReactNode;
-  onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [isWhole, setWhole] = useState(false);
@@ -122,18 +120,15 @@ export function ServiceDirectory({
         ))}
       </ul>
       {found.length === 0 && closed.length === 0 && (
-        <p className="quiet">Nothing by that name. You can still add it by its address.</p>
+        <p className="quiet">Nothing by that name. Add it as an MCP server instead.</p>
       )}
-      <div className="does">
-        {shown.length < found.length && (
+      {shown.length < found.length && (
+        <div className="does">
           <button type="button" className="plain" onClick={() => setWhole(true)}>
             Show all {all.length}
           </button>
-        )}
-        <button type="button" className="plain" onClick={onClose}>
-          Close
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

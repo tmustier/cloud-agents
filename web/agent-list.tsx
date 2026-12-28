@@ -73,6 +73,12 @@ const MOST_AHEAD = 6;
 
 // agent-default (not a user rule): 2026-12-26 — how wide each button behind a swiped row is, and how far a row goes to mark it.
 const ACT_WIDTH = 84;
+// agent-default (not a user rule): 2026-12-26 — pixels per millisecond from which a short swipe opens a row.
+const FLICK = 0.5;
+// agent-default (not a user rule): 2026-12-26 — the screen's edges belong to the browser's own way back and forward.
+const EDGE = 24;
+// agent-default (not a user rule): 2026-12-26 — how much more sideways than up or down a row's swipe has to start.
+const SIDEWAYS = 1.5;
 // agent-default (not a user rule): 2026-12-26 — how soon after a swiped row closes a press on it opens the agent again.
 const CLOSED_MS = 400;
 
@@ -593,6 +599,8 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
         : 0;
     };
     return followSwipes<HTMLElement>(element, {
+      edge: EDGE,
+      sideways: SIDEWAYS,
       start: (target) =>
         target.closest(".behind") === null
           ? (target.closest(".row")?.querySelector<HTMLElement>("a[data-agent]") ?? undefined)
@@ -618,7 +626,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
         link.style.transition = "none";
         link.style.translate = `${Math.min(Math.max(from + by, most * 1.2), least)}px 0`;
       },
-      end: (link, by, isFlick) => {
+      end: (link, by, speed) => {
         const agent = agentOf(link);
         const at = startOf(link) + by;
         link.style.transition = "";
@@ -631,7 +639,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
         const mark = markOf(agent);
         if (at >= ACT_WIDTH && mark !== undefined) {
           act(mark);
-        } else if (at < (-ACT_WIDTH * actsOf(agent).length) / 2 || (isFlick && by < 0)) {
+        } else if (at < (-ACT_WIDTH * actsOf(agent).length) / 2 || (speed < -FLICK && by < 0)) {
           setSwiped({ id: agent.id, isOpen: true });
         } else {
           setSwiped(undefined);

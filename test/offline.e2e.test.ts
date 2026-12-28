@@ -43,6 +43,13 @@ const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ ques
 const question = (name: string) =>
   `[...document.querySelectorAll(".chat .question")].find((one) => one.ariaLabel === ${JSON.stringify(name)})`;
 
+/**
+ * `expression` once Done, which starts folded, is open: an agent whose answer was read goes there, sooner or later
+ * depending on when the Worker hears that it was read.
+ */
+const withDoneOpen = (expression: string) =>
+  `(document.querySelector('[data-section="done"] [aria-expanded="false"]')?.click(), new Promise((resolve) => setTimeout(() => resolve(${expression}), 50)))`;
+
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
@@ -244,7 +251,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     const back = await signIn(await setUp("gmail", {}, { app, returns: true }));
     expect(back.status).toBe(303);
-    expect(back.headers.get("location")).toBe(`${worker.url}/settings?connected=gmail`);
+    expect(back.headers.get("location")).toBe(`${worker.url}/settings/connections?connected=gmail`);
 
     const work = { account: "Work" };
     expect(await setUp("gmail-work", work, {})).toMatchObject({ needsApp: { hasOther: true } });
@@ -958,11 +965,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.type(text);
     };
     try {
-      await shows("Uses an API key, paid by use,");
+      const part = async (label: string) => {
+        await until(
+          `(() => { const back = document.querySelector('button[aria-label="All settings"]'); back?.click(); return back === null; })()`,
+        );
+        await until(
+          `(() => { const link = [...document.querySelectorAll('.settings-index a')].find((one) => one.querySelector('.what')?.textContent === ${JSON.stringify(label)}); link?.click(); return link !== undefined; })()`,
+        );
+      };
+      const open = (item: string) =>
+        until(
+          `(() => { const row = ${item}?.querySelector('.item-head'); if (row?.getAttribute('aria-expanded') === 'false') row.click(); return row?.getAttribute('aria-expanded') === 'true'; })()`,
+        );
+      await part("Models");
+      await shows("API key");
       await page.run(
         `(() => { window.signInsStarted = 0; const send = window.fetch; window.fetch = (...of) => { if (String(of[0]).endsWith("/api/logins") && of[1]?.method === "POST") window.signInsStarted++; return send(...of); }; })()`,
       );
-      const claude = within("Models", "Anthropic (Claude Pro/Max)");
+      const claude = within("Models", "Anthropic");
+      await open(claude);
       await press(claude, "Sign in");
       await shows("Open claude.ai");
       expect((await page.run("window.signInsStarted")).value).toBe(1);
@@ -973,22 +994,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await fill("Paste the code", "code#another-sign-in");
       await press(claude, "Continue");
       await shows("OAuth state mismatch");
-      await press(claude, "Close");
 
-      await press(within("GitHub and other keys", "GitHub"), "Set a token");
+      await part("Connections");
+      await open(within("Connections", "GitHub"));
       await fill("GitHub token", "ghp_offline");
       await press("document", "Save");
-      await shows("Token set on");
+      await shows("Connected");
       expect(await rows("/credentials")).toContainEqual(
         expect.objectContaining({ provider: "github", type: "api_key" }),
       );
 
-      await press(`document.querySelector('section[aria-label="Secrets"]')`, "Add a secret");
+      await part("Secrets");
+      await open(within("New secret", "Add secret"));
       await fill("Name", "STRIPE_KEY");
       await fill("Value", "sk_offline");
       await fill("Hosts", "api.stripe.com/v1");
       await press("document", "Save");
-      await shows("Added to HTTPS requests to api.stripe.com/v1/");
+      await shows("api.stripe.com/v1/");
       expect(await rows("/secrets")).toEqual([
         expect.objectContaining({
           name: "STRIPE_KEY",
@@ -999,10 +1021,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
           },
         }),
       ]);
-      const stripe = within("Secrets", "STRIPE_KEY");
+      const stripe = within("All repositories", "STRIPE_KEY");
+      await open(stripe);
       await press(stripe, "Remove");
       await press(stripe, "Remove?");
-      await shows("No secrets yet.");
+      await until(`${stripe} === undefined || ${stripe} === null`);
       expect(await rows("/secrets")).toEqual([]);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "settings-phone.png"), await page.picture());
@@ -1271,9 +1294,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const isShown = `[...document.querySelectorAll('[data-agent="${id}"]')].length > 0`;
     await press(".chat", '[aria-label="Archive"]');
     await until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);
-    await until(`location.pathname !== "/a/${id}" && !(${isShown})`);
+    await until(withDoneOpen(`location.pathname !== "/a/${id}" && !(${isShown})`));
     await press(".toast", "button");
-    await until(isShown);
+    await until(withDoneOpen(isShown));
     expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".list", `[data-agent="${id}"]`);
     await until(`location.pathname === "/a/${id}"`);
@@ -1856,12 +1879,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await send("Start from the page");
       await shows("You said: Start from the page");
+      const firstChat = `a[href="${String((await page.run("location.pathname")).value)}"]`;
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
 
       await pick("ada/engine");
       await write("Half written");
-      await press('a[href^="/a/"]');
+      await until(withDoneOpen(`document.querySelector('${firstChat}') !== null`));
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
@@ -1873,17 +1898,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
             ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
             : ask(input, init);
       })()`);
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "No project");
 
       await worker.api("POST", "/projects", { name: "Garden" });
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await pick("Garden");
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "Garden");
@@ -1904,7 +1929,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${garden}.click()`);
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');
@@ -2069,6 +2094,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await until(`${BOX}?.textContent === "Refused"`);
     });
+    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
   });
 
   it("tries again after a failure with the model picked beside it, which the next new agent starts with", async () => {
@@ -2467,6 +2493,71 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await second.press('.tools [aria-label="Archive"]');
       await second.until(`location.pathname === "/"`);
+    });
+  });
+
+  it("goes back from a chat with a swipe from anywhere on it, and takes presses on the list at once", async () => {
+    const id = await start(`Hello\n\n\`\`\`\n${"wide ".repeat(60)}\n\`\`\``);
+    await says(id, "assistant", "wide");
+    const phone = await openPage("/", { width: 390, height: 844 });
+    /** Slides a finger from `x` on what `selector` finds along `path`, 16 ms a step, and lets go. */
+    const swipe = (selector: string, x: number, path: Array<[number, number]>) =>
+      phone.page.run(`(async () => {
+        const target = document.querySelector(${JSON.stringify(selector)});
+        const touch = (type, by, down) => {
+          const at = new Touch({ identifier: 1, target, clientX: ${x} + by, clientY: 400 + down });
+          target.dispatchEvent(new TouchEvent(type, {
+            bubbles: true, cancelable: true, changedTouches: [at],
+            touches: type === "touchend" ? [] : [at],
+          }));
+        };
+        touch("touchstart", 0, 0);
+        const path = ${JSON.stringify(path)};
+        for (const [by, down] of path) {
+          await new Promise((resolve) => setTimeout(resolve, 16));
+          touch("touchmove", by, down);
+        }
+        const plus = document.querySelector(".new").getBoundingClientRect();
+        const over = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2);
+        touch("touchend", ...path.at(-1));
+        const { pointerEvents, visibility } = getComputedStyle(document.querySelector(".list"));
+        return pointerEvents + " " + visibility + (over.closest(".chat") === null ? ", + over the chat" : "");
+      })()`);
+    const open = async () => {
+      await phone.page.run("history.forward()");
+      await phone.until(`document.querySelector(".chat pre") !== null`);
+    };
+    const across: Array<[number, number]> = [30, 80, 130, 180].map((by) => [by, 0]);
+    await phone.during(async () => {
+      await phone.press(`a[data-agent="${id}"]`);
+      for (const [selector, x, path] of [
+        [".chat .rows", 4, across],
+        [".chat pre code", 150, across],
+        [".chat .field", 150, across],
+        [".chat .rows", 150, across.map(([by]) => [by, -by * 0.8])],
+        [
+          ".chat .rows",
+          150,
+          [
+            [20, 0],
+            [45, 0],
+          ],
+        ],
+      ] satisfies Array<[string, number, Array<[number, number]>]>) {
+        await open();
+        expect(await swipe(selector, x, path)).toEqual({ value: "auto visible" });
+        await phone.until(`location.pathname === "/" && document.querySelector(".chat") === null`);
+      }
+      await open();
+      for (const path of [
+        across.map(([by]) => [by * 0.5, -by]),
+        [...across, [120, 0], [50, 0]],
+      ] satisfies Array<Array<[number, number]>>) {
+        await swipe(".chat .rows", 150, path);
+        await phone.until(
+          `document.querySelector("main").dataset.peek === undefined && location.pathname === "/a/${id}"`,
+        );
+      }
     });
   });
 
