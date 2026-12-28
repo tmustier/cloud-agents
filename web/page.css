@@ -171,6 +171,11 @@ button {
   border-block-end: var(--line);
 }
 
+.chat > .bar {
+  position: relative;
+  z-index: 3;
+}
+
 .bar h1 {
   overflow: hidden;
   font-size: var(--text-body);
@@ -2748,6 +2753,7 @@ a.sub:active {
 }
 
 .title > .topics .topics-line {
+  position: relative;
   min-block-size: 0;
   padding: 0;
   font-size: var(--text-label);
@@ -2760,7 +2766,7 @@ a.sub:active {
 
 .title > .topics .topics-line::after {
   position: absolute;
-  inset: 26px 52px 0;
+  inset: 0 0 -8px;
   content: "";
 }
 

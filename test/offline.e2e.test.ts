@@ -1432,6 +1432,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('[aria-label="Change the answer to: What to drink?"]');
       await until(`${BOX}.innerText.includes("Not “Tea” to “What to drink?”, but:")`);
     });
+    const mobile = await openPage(`/a/${id}`, { width: 375, height: 812 });
+    await mobile.during(async () => {
+      await mobile.shows("1 for you · 1 for later");
+      expect(
+        (
+          await mobile.page.run(`(() => {
+            const scroller = document.querySelector(".chat > .scroll");
+            if (scroller === null) return false;
+            const rect = scroller.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            return hit !== null && scroller.contains(hit);
+          })()`)
+        ).value,
+      ).toBe(true);
+      await mobile.press(".topics-line");
+      await mobile.until(`(() => {
+        const bar = document.querySelector(".chat > .bar");
+        const list = document.querySelector(".topics-list");
+        if (bar === null || list === null) return false;
+        const barRect = bar.getBoundingClientRect();
+        const rect = list.getBoundingClientRect();
+        return (
+          Math.abs(rect.top - barRect.bottom) <= 2 &&
+          rect.height > 0 &&
+          rect.bottom <= window.innerHeight &&
+          list.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + 24))
+        );
+      })()`);
+    });
     const { json } = await worker.api("POST", `/agents/${id}/messages`, {
       text: '/where_it_stands {"topics":[]}',
     });
