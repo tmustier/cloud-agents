@@ -2,6 +2,9 @@ import "./workspace.css";
 import { Input } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { useSections } from "./agent-list.tsx";
+import { projectsIn } from "./sections.ts";
 import type { Sharing } from "../src/sharing.ts";
 import { api } from "./api.ts";
 import type { ProjectRow } from "./api.ts";
@@ -25,7 +28,15 @@ const labelOf = (sharing: Sharing | undefined): string | undefined =>
   SHARING_CHOICES.find((choice) => choice.sharing === sharing)?.label;
 
 /** The reader's projects: what each is called, where its agents start and who else sees them. */
-export function Projects({ projects: read }: { projects: Read<Array<ProjectRow>> }) {
+export function Projects({
+  projects: read,
+  agents,
+}: {
+  projects: Read<Array<ProjectRow>>;
+  agents: ReadonlyArray<AgentRow> | undefined;
+}) {
+  const { sections } = useSections(agents, undefined);
+  const counts = new Map(projectsIn(sections).map(({ id, count }) => [id, count]));
   const { value: projects, refresh } = read;
   const shares = hasOthers(useWorkspace());
   return (
@@ -41,6 +52,7 @@ export function Projects({ projects: read }: { projects: Read<Array<ProjectRow>>
           }
         >
           {projects.map((project) => {
+            const count = counts.get(project.id) ?? 0;
             const detail = [project.repo, shares ? labelOf(project.sharing) : undefined]
               .filter(Boolean)
               .join(" · ");
@@ -49,7 +61,9 @@ export function Projects({ projects: read }: { projects: Read<Array<ProjectRow>>
                 key={project.id}
                 name={project.name}
                 detail={detail === "" ? undefined : detail}
-                value={`${project.agents} ${project.agents === 1 ? "family" : "families"}`}
+                value={
+                  agents === undefined ? undefined : `${count} ${count === 1 ? "agent" : "agents"}`
+                }
               >
                 {(close) => (
                   <ProjectForm
@@ -60,6 +74,7 @@ export function Projects({ projects: read }: { projects: Read<Array<ProjectRow>>
                     beside={
                       <Act
                         label="Remove"
+                        confirmLabel="Remove project"
                         isRisky
                         warning={<Affected project={project} removing />}
                         run={async () => {
@@ -86,42 +101,39 @@ function Affected({ project, removing = false }: { project: ProjectRow; removing
   const { value, problem, refresh } = useRead(
     useCallback(() => api.affectedAgents(project.id), [project.id]),
   );
-  const families = value?.filter(({ child, archived }) => !child && !archived).length;
-  const empty = value?.length === 0;
+  const names = value?.slice(0, 10) ?? [];
   return (
     <div className="quiet">
-      {removing ? (
-        <>
-          Remove {project.name}?{" "}
-          {empty
-            ? "It has no agents."
-            : "Its agents move to No project. Everyone keeps the access they have now."}
-        </>
-      ) : empty ? (
-        "This applies to new agents only."
-      ) : (
-        "This also changes access to the agents already in the project."
-      )}
+      {removing && `Remove ${project.name}? `}
       {problem !== undefined ? (
         <Notice problem={problem} retry={() => void refresh()} />
       ) : value === undefined ? (
-        <p>Loading agents…</p>
-      ) : (
-        value.length > 0 && (
-          <details className="affected-agents">
-            <summary>
-              {value.length} {value.length === 1 ? "agent" : "agents"} · {families} active{" "}
-              {families === 1 ? "family" : "families"}
-            </summary>
-            {value.map(({ name, archived, child }, index) => (
-              <div key={index}>
-                {name}
-                {child && " (child)"}
-                {archived && " (archived)"}
-              </div>
-            ))}
-          </details>
+        "Loading agents…"
+      ) : value.length === 0 ? (
+        removing ? (
+          "It has no agents."
+        ) : (
+          "This applies to new agents only."
         )
+      ) : (
+        <>
+          {removing
+            ? `${value.length === 1 ? "1 agent" : `All ${value.length} agents`} will move to No project. Everyone keeps the access they have now.`
+            : `This changes access to ${value.length === 1 ? "1 agent" : `all ${value.length} agents`} in the project.`}
+          <details className="affected-agents">
+            <summary>Show them</summary>
+            <ul>
+              {names.map(({ name, archived, child }, index) => (
+                <li key={index}>
+                  {name}
+                  {child && " (child)"}
+                  {archived && " (archived)"}
+                </li>
+              ))}
+            </ul>
+            {value.length > names.length && `and ${value.length - names.length} more`}
+          </details>
+        </>
       )}
     </div>
   );

@@ -187,6 +187,19 @@ describe("the list's sections", () => {
     expect(keepsSection(keptAsking, "c", "working")).toBe(false);
   });
 
+  it("counts the same rows for the list and Settings, even when a parent is archived", () => {
+    const project = { id: "1", name: "app" };
+    const agents = [
+      agent("pinned", { project, pinned: true }),
+      agent("child", { project, parentId: "pinned" }),
+      agent("old", { project, archivedAt: 1 }),
+      agent("live", { project, parentId: "old" }),
+      agent("quiet", { project, watches: [WORKER] }),
+      agent("shared", { project, access: "view" }),
+    ];
+    expect(projectsIn(sectionsOf(agents, NOW))).toEqual([{ ...project, count: 2 }]);
+  });
+
   it("names the projects its agents are in, the last one written to first", () => {
     const app = { id: "1", name: "app" };
     const site = { id: "2", name: "site" };

@@ -114,12 +114,14 @@ export function Act({
   label,
   run,
   isRisky = false,
+  confirmLabel,
   warning,
 }: {
   label: string;
   run: () => Promise<void>;
   /** Asks once more before it runs. */
   isRisky?: boolean;
+  confirmLabel?: string;
   /** What to know before saying yes to a risky one. */
   warning?: ReactNode;
 }) {
@@ -156,7 +158,7 @@ export function Act({
           disabled={action.pending}
           onClick={() => void action.run(run).then(() => setAsking(false))}
         >
-          {label}?
+          {confirmLabel ?? `${label}?`}
         </Button>
         <button type="button" className="plain" onClick={() => setAsking(false)}>
           Keep

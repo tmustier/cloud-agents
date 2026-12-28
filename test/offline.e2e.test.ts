@@ -1480,16 +1480,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       { name: expect.any(String), child: false, archived: false },
       { name: expect.any(String), child: true, archived: false },
     ]);
-    const { press, shows, during, until } = await openPage("/settings/projects", {
+    const {
+      page: projectPage,
+      press,
+      shows,
+      during,
+      until,
+    } = await openPage("/settings/projects", {
       width: 390,
       height: 800,
     });
     await during(async () => {
       const tripRow = '.settings .item[aria-label="Trip"]';
+      await until(`document.querySelector('${tripRow} .value')?.innerText === '1 agent'`);
       await press(`${tripRow} .item-head`);
       await press(`${tripRow} [data-risky]`);
       await shows("Everyone keeps the access they have now.");
-      await shows("2 agents · 1 active family");
+      await shows("All 2 agents will move to No project.");
+      await shows("Remove project");
+      await shows("Show them");
       await press(`${tripRow} summary`);
       await until(
         `document.querySelector('${tripRow} details[open]')?.innerText.includes('(child)')`,
@@ -1497,7 +1506,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(`${tripRow} .does .does .plain`);
       await until(`document.querySelector('${tripRow} details') === null`);
       await press(`${tripRow} input[value="private"]`);
-      await shows("2 agents · 1 active family");
+      await shows("This changes access to all 2 agents in the project.");
+      await press(`${tripRow} input[value="view"]`);
+      await projectPage.run(`{
+        const original = window.fetch;
+        window.fetch = (url, init) => String(url).endsWith('${affected}')
+          ? Promise.resolve(Response.json(Array.from({length: 24}, (_, i) => ({name: 'Name ' + (i + 1)}))))
+          : original(url, init);
+      }`);
+      await press(`${tripRow} [data-risky]`);
+      await shows("All 24 agents will move to No project.");
+      await press(`${tripRow} summary`);
+      await shows("and 14 more");
+      await until(`document.querySelectorAll('${tripRow} details[open] li').length === 10`);
+      await shows("Name 10");
     });
     const checkShared = async () => {
       expect((await bob("GET", affected)).status).toBe(404);

@@ -15,6 +15,7 @@ import {
   VoiceIcon,
 } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Read } from "./settings-part.tsx";
 import { Connections } from "./settings-connections.tsx";
 import { YourDetails } from "./settings-details.tsx";
@@ -130,7 +131,13 @@ function useReading(asked: SettingsPart | undefined) {
  * Your sign-ins, keys, connections and secrets, whose values go in here and are never shown again. All parts are on
  * one page, with an index that follows along: across the top of a phone, and beside them on a wider screen.
  */
-export function Settings({ part: asked }: { part: string | undefined }) {
+export function Settings({
+  part: asked,
+  agents,
+}: {
+  part: string | undefined;
+  agents: ReadonlyArray<AgentRow> | undefined;
+}) {
   const narrow = useNarrow();
   const person = useRead(api.whoami);
   const signIns = useRead(api.signIns);
@@ -209,7 +216,7 @@ export function Settings({ part: asked }: { part: string | undefined }) {
       case "details":
         return <YourDetails details={inPart(details)} />;
       case "projects":
-        return <Projects projects={inPart(projects)} />;
+        return <Projects projects={inPart(projects)} agents={agents} />;
       case "profiles":
         return <ChromeProfiles profiles={inPart(profiles)} />;
       case "members":
