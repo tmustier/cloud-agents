@@ -30,7 +30,8 @@ import {
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { archivePlan, lossOf, stopLabel } from "./archive.ts";
-import { needsDragStrip, ticksDrags } from "./haptics.ts";
+import { DragStrip } from "./drag-strip.tsx";
+import { needsDragStrip } from "./haptics.ts";
 import type { ReplyHandle } from "./hooks.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
@@ -107,6 +108,7 @@ import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
 import { stopNow, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
+import { ProfileDialog } from "./profile-dialog.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
 import { Awaited, WatchChips } from "./watch-chips.tsx";
@@ -276,6 +278,7 @@ export function Chat({
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [choosingProfile, setChoosingProfile] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [showMore, setShowMore] = useState(false);
   if (showMore && !narrow) {
@@ -593,6 +596,9 @@ export function Chat({
       label: agent?.project === undefined ? "Put in a project" : "Move to another project",
       run: async () => setMoving(true),
     },
+    ...(archived || agent?.target?.startsWith("runner:") === true
+      ? []
+      : [{ name: "profile", label: "Chrome profile", run: async () => setChoosingProfile(true) }]),
     ...(archived
       ? []
       : [
@@ -953,6 +959,7 @@ export function Chat({
             setAway(!atEnd.current);
           }}
         >
+          {needsDragStrip && <DragStrip />}
           <div ref={content} className="rows">
             {known?.earlier !== undefined && (
               <button
@@ -1062,6 +1069,11 @@ export function Chat({
                 </div>
               </div>
             )}
+            {!isCompacting && live?.compactionFailure !== undefined && (
+              <p className="failed" role="alert">
+                Couldn’t compact the conversation: {errorText(live.compactionFailure)}
+              </p>
+            )}
             {hasFailed && lastKind !== "error" && (
               <p className="failed">
                 The run ended:{" "}
@@ -1128,11 +1140,6 @@ export function Chat({
               : problem
           }
         />
-        {needsDragStrip && (
-          <div className="drag-strip" aria-hidden="true">
-            <div ref={ticksDrags} />
-          </div>
-        )}
         <div className="dock">
           {toEndPresence.mounted && (
             <button
@@ -1337,6 +1344,17 @@ export function Chat({
             workspace={workspace}
             onMoved={refresh}
             onClose={() => setMoving(false)}
+          />
+        )}
+        {choosingProfile && (
+          <ProfileDialog
+            agent={id}
+            onChanged={(warning) => {
+              if (warning !== undefined) {
+                report({ text: warning, signedOut: false });
+              }
+            }}
+            onClose={() => setChoosingProfile(false)}
           />
         )}
         {renaming && agent !== undefined && (

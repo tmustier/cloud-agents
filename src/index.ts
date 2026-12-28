@@ -1,6 +1,7 @@
 import { dictate, liveCall } from "./voice";
 import { parseVoiceLanguage, roomName } from "./speech";
 import { profileName } from "./chrome-profile";
+import { PROFILES_DISABLED } from "./profile-archive";
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
 import { repoRefusal } from "./project";
@@ -64,6 +65,7 @@ import {
   verifySlackSignature,
 } from "./slack";
 import { agentPage } from "./owner-message";
+import type { SlackCall } from "./slack-card-store";
 import type { SlackAnswer, SlackCommand } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
@@ -1706,6 +1708,9 @@ async function answerApi(
     }
     return json({ error: "not found" }, 404);
   } catch (error) {
+    if (formatError(error) === PROFILES_DISABLED) {
+      return json({ error: PROFILES_DISABLED }, 412);
+    }
     // Cloudflare records an answer of 500 without what was thrown, and counts every one as the same failure. Logged
     // as an error, each cause is a failure of its own there, with its stack.
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability raises a failure for each logged error.
@@ -1895,8 +1900,10 @@ async function dispatchSlackMessage(
 ): Promise<void> {
   const defaultOwner = env.OWNER;
   const control = controlForOwner(owner, defaultOwner);
-  const reply = (text: string, blocksJson?: string) =>
-    control.postSlackReply(owner, event.channel, event.threadTs, text, blocksJson).catch(() => {});
+  const reply = (text: string, blocksJson?: string, call?: SlackCall) =>
+    control
+      .postSlackReply(owner, event.channel, event.threadTs, text, blocksJson, call)
+      .catch(() => {});
 
   if (event.hasFiles) {
     await reply(
@@ -1947,7 +1954,11 @@ async function dispatchSlackMessage(
           agentId: item.agentId,
         }),
       });
-      await reply(slackEscape(viewOf(item).title), JSON.stringify(blocks));
+      await reply(slackEscape(viewOf(item).title), JSON.stringify(blocks), {
+        agentId: item.agentId,
+        taskId: item.taskId,
+        key: item.key,
+      });
     }
     return;
   }
@@ -2100,6 +2111,7 @@ async function handleSlackInteractions(
       allow,
       allow ? undefined : "Refused from Slack",
       action.of,
+      action.userId,
     );
     if ("conflict" in approval) {
       throw new Error(approval.conflict);

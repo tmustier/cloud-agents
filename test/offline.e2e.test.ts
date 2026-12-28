@@ -43,6 +43,10 @@ function mail(to: string): string {
 
 const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ questions })}`;
 
+const tell = (message: string) => `/alert_owner ${JSON.stringify({ message })}`;
+const count = (calls: Array<JsonObject>, question: string) =>
+  calls.filter((call) => String(call["text"]).includes(question)).length;
+
 const question = (name: string) =>
   `[...document.querySelectorAll(".chat .question")].find((one) => one.ariaLabel === ${JSON.stringify(name)})`;
 
@@ -509,6 +513,142 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
   }
 
+  const slackBot = (key: string) =>
+    worker.api("PUT", "/credentials/slack-bot", { type: "api_key", key });
+  const slackCalls = () => rows("/offline/slack");
+
+  async function requestCards() {
+    const body = JSON.stringify({
+      type: "event_callback",
+      event_id: randomUUID(),
+      event: {
+        type: "message",
+        channel_type: "im",
+        channel: "D0OWNER",
+        ts: "1.2",
+        user: "U0FFL1NE",
+        text: "!approvals",
+      },
+    });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const response = await fetch(`${worker.url}/slack/events`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-slack-request-timestamp": timestamp,
+        "x-slack-signature": await signSlackRequest("offline-slack", timestamp, body),
+      },
+      body,
+    });
+    expect(response.status).toBe(200);
+  }
+
+  it(
+    "retries an approval alert after a Worker restart, but not a withdrawn call",
+    { timeout: 150_000 },
+    async () => {
+      await slackButtons();
+      await slackBot("offline-busy");
+      try {
+        const id = await start(mail("alert-retry@example.com"));
+        const stopped = await start(mail("alert-stopped@example.com"));
+        const { key, taskId } = await asked(id);
+        const withdrawn = await approval(stopped);
+        const attempts = async (key: unknown) =>
+          (await slackCalls()).filter(
+            (call) =>
+              call["method"] === "postMessage" && JSON.stringify(call).includes(String(key)),
+          );
+        await vi.waitFor(async () => {
+          expect(await attempts(key)).toMatchObject([{ ok: false }]);
+          expect(await attempts(withdrawn)).toMatchObject([{ ok: false }]);
+        }, WAIT);
+        await worker.api("POST", `/agents/${stopped}/abort`);
+        await slackBot("offline-bot");
+        await worker.stop();
+        worker = await startOffline({ port: await freePort(), state, build });
+        // agent-default (not a user rule): 2026-12-28 — allow the one-minute retry to fire on the restarted Worker.
+        await vi.waitFor(async () => expect(await attempts(key)).toMatchObject([{ ok: true }]), {
+          timeout: 90_000,
+          interval: 1000,
+        });
+        expect(await attempts(withdrawn)).toHaveLength(0);
+        await worker.api("POST", `/approvals/${String(key)}`, {
+          agentId: id,
+          taskId,
+          allow: false,
+        });
+      } finally {
+        await worker.api("DELETE", "/credentials/slack-bot");
+      }
+    },
+  );
+
+  it("retires both Slack copies when an approval is decided on the page", async () => {
+    await slackButtons();
+    await slackBot("offline-bot");
+    try {
+      const id = await start(mail("both-copies@example.com"));
+      const { key, taskId } = await asked(id);
+      const copies = async () =>
+        (await slackCalls()).filter(
+          (call) => call["method"] === "postMessage" && JSON.stringify(call).includes(String(key)),
+        );
+      await vi.waitFor(async () => expect(await copies()).toHaveLength(1), WAIT);
+      await requestCards();
+      await vi.waitFor(async () => expect(await copies()).toHaveLength(2), WAIT);
+      const times = (await copies()).map(({ ts }) => ts);
+      await worker.api("POST", `/approvals/${String(key)}`, { agentId: id, taskId, allow: false });
+      await vi.waitFor(async () => {
+        const replaced = (await slackCalls()).filter(
+          (call) => call["method"] === "update" && times.includes(call["ts"]),
+        );
+        expect(sorted(replaced.map(({ ts }) => ts))).toEqual(sorted(times));
+        for (const card of replaced) {
+          expect(card["text"]).toContain("Refused");
+          expect(JSON.stringify(card)).not.toContain("approval_allow");
+        }
+      }, WAIT);
+    } finally {
+      await worker.api("DELETE", "/credentials/slack-bot");
+    }
+  });
+
+  it("alerts for a new question after a different direct alert and for a child the owner asked", async () => {
+    await slackButtons();
+    await slackBot("offline-bot");
+    try {
+      const same = "Shall I order tea?";
+      const next = "Shall I order coffee?";
+      const direct = "Buy the train ticket?";
+      const repeated = await start(`${ask({ question: same })}\n${tell(same)}`, { name: "Tea" });
+      const changed = await start(`${tell("The table is ready.")}\n${ask({ question: next })}`, {
+        name: "Coffee",
+      });
+      const parent = await start('/agent_start {"task":"Say cheese","wait":true}');
+      const child = await vi.waitUntil(
+        async () => (await rows("/agents")).find((row) => row["parentId"] === parent)?.["id"],
+        WAIT,
+      );
+      await says(String(child), "assistant", "Say cheese");
+      await worker.api("POST", `/agents/${String(child)}/messages`, {
+        text: ask({ question: direct }),
+      });
+      await vi.waitFor(async () => {
+        const calls = await slackCalls();
+        expect(count(calls, next)).toBe(1);
+        expect(count(calls, direct)).toBe(1);
+        expect(count(calls, same)).toBe(1);
+        expect(count(calls, "The table is ready.")).toBe(1);
+      }, WAIT);
+      await Promise.all(
+        [parent, repeated, changed].map((id) => worker.api("POST", `/agents/${id}/archive`)),
+      );
+    } finally {
+      await worker.api("DELETE", "/credentials/slack-bot");
+    }
+  });
+
   it("rejects a Slack answer after Archive and accepts that question again after Restore", async () => {
     const press = await slackButtons();
     const id = await start(
@@ -614,6 +754,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
     },
   );
+
+  it("shows an answer of one emoji on the message it answers, and is no news to its owner", async () => {
+    const id = await start("Shall I bring a coat?");
+    await vi.waitFor(async () => expect((await agent(id))?.["unread"]).toBe(true), WAIT);
+    const { page, until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await worker.api("POST", `/agents/${id}/messages`, { text: "On the ferry\n/react 👍" });
+      await until(`document.querySelector(".said .reactions")?.innerText === "👍"`);
+      const { value } = await page.run("document.querySelectorAll('.spoken').length");
+      expect(value).toBe(1);
+    });
+    await vi.waitFor(
+      async () => expect((await agent(id))?.["activity"]).toBe("Reacted with 👍"),
+      WAIT,
+    );
+    const after = await agent(id);
+    expect(after?.["unread"]).toBeUndefined();
+    expect(after?.["needsYou"]).toBeUndefined();
+  });
 
   it("returns one answer for a task and a steer admitted while a tool waits", async () => {
     const parent = await start(`/agent_start {"task":${JSON.stringify(mail("join@example.com"))}}`);
@@ -1392,6 +1551,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run("window.recover()");
       await press(".chat .notice button");
       await shows("New project");
+      await shows("New profile");
       await until(
         `document.querySelector('.settings-strip [aria-current]')?.innerText === 'Projects' && document.querySelector('.chat .notice') === null`,
       );
@@ -3152,6 +3312,58 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("refuses to compact a short conversation without leaving a late failure", async () => {
+    const id = await start("Hello");
+    await says(id, "assistant", "You said: Hello");
+    await expect(worker.api("POST", `/agents/${id}/compact`)).rejects.toThrow(
+      /409: .*This conversation is still too short to compact/,
+    );
+    expect((await worker.api("GET", `/agents/${id}/snapshot`)).json).not.toHaveProperty(
+      "live.compactionFailure",
+    );
+  });
+
+  it("reports a late manual compaction failure across a restart and clears it on success", async () => {
+    const id = await start(
+      `Weather\n/refuse {"summary":true,"times":1,"status":400,"delay":3000}\n${"rain".repeat(30_000)}`,
+    );
+    const compact = () => worker.api("POST", `/agents/${id}/compact`);
+    const snapshot = async () => (await worker.api("GET", `/agents/${id}/snapshot`)).json;
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+    await worker.api("POST", `/agents/${id}/messages`, { text: "And tomorrow?" });
+    await says(id, "assistant", "You said: And tomorrow?");
+    expect((await compact()).json).toEqual({ ok: true });
+    expect(await snapshot()).toMatchObject({ live: { compacting: true } });
+    await vi.waitFor(
+      async () => expect(await snapshot()).toMatchObject({ live: { compacting: false } }),
+      WAIT,
+    );
+    const port = Number(new URL(worker.url).port);
+    await worker.stop();
+    worker = await startOffline({ port, state, build });
+    const { page, during, shows, until } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await shows("You said: And tomorrow?");
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "compaction.png"), await page.picture());
+      }
+      await until(
+        `document.querySelector(".chat .failed")?.innerText.includes("Couldn’t compact the conversation: This request is not allowed.")`,
+      );
+      expect(await listing(id)).toMatchObject({ status: "idle" });
+      await worker.api(
+        "PUT",
+        "/credentials/openai-codex",
+        await chatGptSignIn().read("openai-codex"),
+      );
+      await worker.api("POST", `/agents/${id}/settings`, { model: "openai-codex/gpt-6.3-astra" });
+      expect((await compact()).json).toEqual({ ok: true });
+      await shows("Compacted");
+      expect(await snapshot()).not.toHaveProperty("live.compactionFailure");
+      await until(`document.querySelector(".chat .failed") === null`);
+    });
+  });
+
   it("shows that a conversation is being compacted, and that it was", async () => {
     // One word, as the stand-in answers word by word.
     const long = "rain".repeat(30_000);
@@ -3227,11 +3439,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await shows("is still working");
         await press("dialog.later button");
         await until(`location.pathname === "/"`);
-        await press('.toast [aria-label="Dismiss"]');
+        await vi.waitFor(async () => {
+          expect(await listing(id)).toBeUndefined();
+        }, WAIT);
       });
-      await vi.waitFor(async () => {
-        expect(await listing(id)).toBeUndefined();
-      }, WAIT);
     });
   });
 
@@ -3300,5 +3511,58 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
       await worker.api("POST", `/agents/${id}/stop`);
     });
+  });
+
+  it("manages Chrome profiles in Settings, picks one on New agent, and passes profile through agent_start", async () => {
+    const profile = `claude-${Date.now().toString(36)}`;
+    try {
+      const settings = await openPage("/settings/profiles", { width: 375, height: 812 });
+      await settings.during(async () => {
+        await settings.until(`document.querySelector('[data-part="profiles"]') !== null`);
+        await settings.press('[data-part="profiles"] [data-add] button');
+        await settings.until(`document.querySelector('[data-part="profiles"] input') !== null`);
+        await settings.page.run(`(() => {
+          const input = document.querySelector('[data-part="profiles"] input');
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setter.call(input, ${JSON.stringify(profile)});
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`);
+        await settings.press('[data-part="profiles"] button[type="submit"]');
+        await settings.shows(profile);
+      });
+
+      const parent = await start(
+        `/agent_start ${JSON.stringify({ task: "Check artifact", profile })}`,
+      );
+      const child = await vi.waitUntil(
+        async () => (await rows("/agents")).find((row) => row["parentId"] === parent)?.["id"],
+        WAIT,
+      );
+      if (typeof child !== "string") {
+        throw new Error("The child agent has no id");
+      }
+      expect((await worker.api("GET", `/agents/${child}/profile`)).json).toEqual({ profile });
+
+      const missing = await start(
+        `/agent_start ${JSON.stringify({ task: "Bad profile", profile: "missing-profile" })}`,
+      );
+      await says(missing, "assistant", `Available profiles: ${profile}`);
+
+      const fresh = await openPage("/new", { width: 375, height: 812 });
+      await fresh.during(async () => {
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Chrome profile"]') !== null`,
+        );
+        await fresh.press('.start [aria-label="Chrome profile"]');
+        await fresh.until(
+          `[...document.querySelectorAll("[role=option]")].some((one) => one.querySelector(".gist")?.textContent === ${JSON.stringify(profile)} && (one.click(), true))`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Chrome profile"] .gist')?.textContent === ${JSON.stringify(profile)}`,
+        );
+      });
+    } finally {
+      await worker.api("DELETE", `/profiles/${encodeURIComponent(profile)}`).catch(() => {});
+    }
   });
 });

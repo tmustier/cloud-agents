@@ -1,3 +1,4 @@
+import { profileName } from "./chrome-profile";
 import type { ChromeProfile } from "./chrome-profile";
 import { DurableObject, exports } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -81,6 +82,8 @@ import {
   uiViewType,
 } from "./ui-views";
 import {
+  alertReceipt,
+  alreadyAlerted,
   automaticName,
   failureLine,
   isInputOf,
@@ -91,6 +94,7 @@ import {
   judgeModelFor,
   LUNA,
   Judging,
+  isQuiet,
   MAX_JUDGED,
   MAX_TOLD,
   NO_REPLY,
@@ -210,6 +214,7 @@ import type {
   FirstMessage,
   RunFailure,
 } from "./protocol";
+import { lastSaid } from "./last-said";
 import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-view";
 import type {
   LiveTool,
@@ -229,7 +234,8 @@ import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, isOnlyPings, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
-import { SANDBOX_CWD, Sandbox, isStillBig, sandboxInstance } from "./sandbox";
+import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
+import { larger, rememberedSize, rememberSize } from "./sandbox-size";
 import { SandboxRest } from "./sandbox-rest";
 import type { SandboxEvent } from "./sandbox-usage";
 import { historyText } from "./antigravity/conversation";
@@ -388,7 +394,7 @@ Going ahead: judge for yourself when to act and when to ask first. Say in your l
 
 ${OUTSIDE_TEXT}
 
-What the list shows: a smaller model reads the last ${MAX_JUDGED} characters of your answer to describe the result and whether you need your owner. An automatic alert includes up to the last ${MAX_TOLD} characters; a phone notification may be shorter. A successful alert_owner already counts as telling them for this turn.
+What the list shows: a smaller model reads the last ${MAX_JUDGED} characters of your answer to describe the result and whether you need your owner. An automatic alert includes up to the last ${MAX_TOLD} characters; a phone notification may be shorter. A successful alert_owner can cover the same question. A different question or a later failure can still notify them.
 
 Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. A link to a file on your machine opens nothing for them: send them the file with send_file, or link to it on GitHub. In this order: the result, in a sentence; what you need from them, if anything; then what applies of \`**Chose for you:**\`, \`**Checked:**\`, \`**Not checked:**\` and \`**Left open:**\`, each with a line or a short list; then the rest, kept short, as they often read it on a phone. The page draws those four as a strip below the result and folds what follows them, showing the bold labels of its parts. Put each question with ask_owner, not in prose: in one line that a "yes" can only answer one way, with your pick and what each answer sets off. Your owner sees them with buttons right under your last message, so don't repeat them there. If another agent started you, that agent is the one to ask.
 
@@ -397,6 +403,8 @@ Plan: for work of three steps or more, call plan with its steps before you begin
 Several topics: when this conversation holds more than one thing your owner may come back to, what they put off included, keep where_it_stands up to date. They read it to pick up where they left off, instead of asking you.
 
 Nothing to say: ending a turn just to wait with ${NO_REPLY} leaves the last answer in place, without a new unread mark. When GitHub, a schedule, a Worker or another agent wakes you and there is nothing your owner needs to know or do, end your turn with ${NO_REPLY} and not a word more. They see that you were woken, and are not called back to a conversation without news. A question you asked before stays open for them.
+
+Reactions: when all you say is one emoji, such as 👍, this conversation shows it on the message it answers, like a reaction in a chat app, instead of an answer below it. That works between steps, where it tells whoever wrote that you took in their message, and as the end of a turn, where it leaves no unread mark and alerts nobody. It fits a message that needs no words back, such as an update; from the emoji alone nobody can tell whether work is done.
 
 Reaching your owner: they see what you write here only when they open this conversation. For a reminder, something urgent, or a decision you cannot go on without, use alert_owner too.
 
@@ -555,18 +563,27 @@ export class Agent extends DurableObject<Env> {
       },
       record: (event) => void this.#keepSandboxEvent(event),
       size: {
-        isBig: async () => {
+        preferred: async () => {
+          const own = rememberedSize(ctx.storage.kv);
           const project = ctx.storage.kv.get<Project>("project");
-          return (
-            isStillBig(ctx.storage.kv.get<number>("bigSandbox")) ||
-            (project !== undefined && (await (await this.#control()).outgrewSandbox(project.repo)))
-          );
+          if (own === "big" || !project) {
+            return own;
+          }
+          try {
+            return larger(own, await (await this.#control()).sandboxSize(project.repo));
+          } catch (error) {
+            // oxlint-disable-next-line no-console -- Workers Logs ingests structured JSON.
+            console.log(
+              JSON.stringify({ event: "sandbox_size_failed", error: formatError(error) }),
+            );
+            return own;
+          }
         },
-        outgrew: async () => {
-          ctx.storage.kv.put("bigSandbox", Date.now());
+        remember: async (size) => {
+          rememberSize(ctx.storage.kv, size);
           const project = ctx.storage.kv.get<Project>("project");
           if (project !== undefined) {
-            await (await this.#control()).noteOutgrownSandbox(project.repo);
+            await (await this.#control()).noteOutgrownSandbox(project.repo, size);
           }
         },
       },
@@ -693,7 +710,9 @@ export class Agent extends DurableObject<Env> {
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
-        const codingTools = withDoing(readImagesSafely(createCodingTools()));
+        const codingTools = withDoing(
+          readImagesSafely(createCodingTools(), this.#runnerTarget?.read),
+        );
         const steps: StepSource = {
           bridge: (epoch) => this.#antigravity.known(epoch),
           stopTurn: () => this.#antigravity.stopTurn(),
@@ -2008,6 +2027,11 @@ export class Agent extends DurableObject<Env> {
               description:
                 "A GitHub repository to start in, owner/name or owner/name@branch: cloned and set up before the child begins, which also gets that repository's secrets. Without it a child has an empty folder and only the secrets every agent gets. Sandbox only.",
             },
+            profile: {
+              type: "string",
+              description:
+                "Optional saved Chrome profile name to attach to the child's sandbox, restoring its cookies and site data. Sandbox only.",
+            },
             cwd: {
               type: "string",
               description: "Optional working directory (primarily for runner:<id> targets).",
@@ -2107,7 +2131,56 @@ export class Agent extends DurableObject<Env> {
             first.project = opened.project;
             spawnInput.repo = opened.project.repo;
           }
-          const { record } = await ctrl.spawnAgent(spawnInput);
+          if (typeof args["profile"] === "string" && args["profile"].trim() !== "") {
+            if (resolvedTarget?.startsWith("runner:")) {
+              return {
+                output: [
+                  {
+                    type: "text",
+                    text: "Chrome profiles only apply to sandbox agents, not runners.",
+                  },
+                ],
+                isError: true,
+              };
+            }
+            const rawProfile = args["profile"].trim();
+            const validName = profileName(rawProfile);
+            if (validName === undefined) {
+              return {
+                output: [
+                  {
+                    type: "text",
+                    text: "Profile name must be 3 to 32 letters, digits or hyphens.",
+                  },
+                ],
+                isError: true,
+              };
+            }
+            let selected: ChromeProfile | undefined;
+            try {
+              selected = await ctrl.profile(validName);
+              if (selected === undefined) {
+                const available = (await ctrl.profiles()).map((p) => p.name);
+                const hint =
+                  available.length > 0
+                    ? ` Available profiles: ${available.join(", ")}.`
+                    : " No saved Chrome profiles exist yet.";
+                return {
+                  output: [
+                    { type: "text", text: `No Chrome profile named "${rawProfile}".${hint}` },
+                  ],
+                  isError: true,
+                };
+              }
+            } catch (error: unknown) {
+              return { output: [{ type: "text", text: formatError(error) }], isError: true };
+            }
+            spawnInput.profile = selected;
+          }
+          const { record, usesSandboxSettings } = await ctrl.spawnAgent(spawnInput);
+          if (usesSandboxSettings) {
+            first.usesSandboxSettings = true;
+          }
           const replyTo: ReplyTarget = wait
             ? { agentId: self, taskId: String(api.taskId), signalKey: requestId }
             : { agentId: self };
@@ -2124,11 +2197,13 @@ export class Agent extends DurableObject<Env> {
             );
             return { kind: "sleep", signals: [ChildResult.key(requestId)], until };
           }
+          const profileNote =
+            spawnInput.profile === undefined ? "" : `, profile ${spawnInput.profile.name}`;
           return {
             output: [
               {
                 type: "text",
-                text: `Started child agent ${record.id} ("${record.name}", model ${record.model}). Its result will arrive as a message when it finishes.`,
+                text: `Started child agent ${record.id} ("${record.name}", model ${record.model}${profileNote}). Its result will arrive as a message when it finishes.`,
               },
             ],
           };
@@ -2522,10 +2597,16 @@ export class Agent extends DurableObject<Env> {
             return { output: [{ type: "text", text }], isError: true };
           }
           const control = this.#controlFor(await this.#owner());
+          const { kv } = this.ctx.storage;
+          const start = kv.get<Asked>("asked")?.at;
+          const open = kv.get<Array<Ask>>("asks") ?? [];
           const failed = await control.alertOwner(this.#selfId(), message);
-          if (failed === undefined) {
-            const { live } = await this.#live();
-            this.#noteTold(live?.run?.inputs ?? []);
+          const current = kv.get<Asked>("asked");
+          if (failed === undefined && current !== undefined && current.at === start) {
+            kv.put<Asked>("asked", {
+              ...current,
+              alert: alertReceipt(message, open, current.alert),
+            });
           }
           const text =
             failed === undefined
@@ -3414,9 +3495,14 @@ export class Agent extends DurableObject<Env> {
     kv.put<Array<Ask>>("asks", left);
     kv.put("skipped", [kv.get<string>("skipped"), note].filter(Boolean).join("\n"));
     const outcome = kv.get<Outcome>("outcome");
-    if (left.length === 0 && outcome !== undefined) {
-      kv.put<Outcome>("outcome", { ...outcome, needsAnswer: false, replies: [] });
-      kv.delete("question");
+    if (outcome !== undefined && outcome.needsAnswer) {
+      if (left.length === 0) {
+        const { tellAt: _, tellTries: __, ...rest } = outcome;
+        kv.put<Outcome>("outcome", { ...rest, needsAnswer: false, replies: [] });
+        kv.delete("question");
+      } else {
+        kv.put<Outcome>("outcome", { ...outcome, ...questionOf(left) });
+      }
     }
     const record = await this.ctx.storage.get<AgentRecord>("record");
     if (record !== undefined) {
@@ -4418,17 +4504,18 @@ export class Agent extends DurableObject<Env> {
    * Notes that a run has work to do, and for whom. What the last one came to is over once a person wrote; until then its
    * question stays open.
    */
-  #runAsked(text: string, owed: boolean, byPerson: boolean): void {
+  #runAsked(text: string, owed: boolean, byOwner: boolean): void {
     const { kv } = this.ctx.storage;
     const asked = kv.get<Asked>("asked");
-    const before = byPerson ? undefined : (kv.get<Outcome>("outcome") ?? asked?.before);
+    const before = byOwner ? undefined : (kv.get<Outcome>("outcome") ?? asked?.before);
     kv.put<Asked>("asked", {
       text: text.slice(0, MAX_JUDGED),
       at: Date.now(),
       owed: owed || asked?.owed === true,
+      byOwner: byOwner || (asked?.ended === undefined && asked?.byOwner === true),
       ...(before !== undefined && { before }),
     });
-    if (byPerson) {
+    if (byOwner) {
       kv.delete("question");
     }
     kv.delete("outcome");
@@ -4475,27 +4562,11 @@ export class Agent extends DurableObject<Env> {
   /** The answer to the last message, and when the conversation last grew. */
   async #lastSaid() {
     const { items } = await this.harness.session().entries({}, LAST_ENTRIES);
-    const asked = items.findIndex((entry) => entry.model?.some(({ role }) => role === "user"));
-    const answers = (asked === -1 ? items : items.slice(0, asked)).flatMap((entry) =>
-      (entry.model ?? []).flatMap((message) =>
-        message.role === "assistant"
-          ? [{ entry: Number(entry.id), message, text: answerText(message) }]
-          : [],
-      ),
-    );
-    return {
-      answer: answers.find(({ text }) => text !== ""),
-      /** The entry that settled the inputs of the run, if it answered. */
-      settledBy: answers[0]?.entry,
-      at: items.flatMap((entry) => entry.model ?? []).find((message) => "timestamp" in message)
-        ?.timestamp,
-      /** The newest entry a client gets to see. */
-      through: Number(items.find((entry) => toTimelineEntry(entry) !== undefined)?.id ?? 0),
-    };
+    return lastSaid(items);
   }
 
-  /** Keeps which inputs' answers reached the owner in Slack, by whichever way. */
-  #noteTold(inputs: ReadonlyArray<SubmissionId>): void {
+  /** Keeps which inputs' answers reached the Slack thread that asked. */
+  #noteThreadReply(inputs: ReadonlyArray<SubmissionId>): void {
     const { kv } = this.ctx.storage;
     const known = kv.get<Array<SubmissionId>>("toldInputs") ?? [];
     kv.put("toldInputs", [...known, ...inputs].slice(-MAX_TOLD_INPUTS));
@@ -4737,8 +4808,8 @@ export class Agent extends DurableObject<Env> {
     const { answer } = await this.#lastSaid();
     const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
     const isNewlyAsked = initialAsks.some(({ at }) => at >= asked.at);
-    if (answer?.text === NO_REPLY && !isNewlyAsked) {
-      const quiet = quietOutcome(ended, asked.before);
+    if (answer !== undefined && isQuiet(answer.text) && !isNewlyAsked) {
+      const quiet = quietOutcome(ended, asked.before, answer.text);
       kv.put<Outcome>("outcome", { ...quiet, owed: asked.before?.owed === true });
       kv.delete("asked");
       await this.#report(record);
@@ -4791,7 +4862,8 @@ export class Agent extends DurableObject<Env> {
     } else if (isStillOpen === false) {
       kv.delete("question");
     }
-    this.#keepOutcome({ ...verdict, ...ended }, asked, record, false);
+    const told = alreadyAlerted(now.alert, answer?.text ?? "", asks);
+    this.#keepOutcome({ ...verdict, ...ended }, now, record, told ? "told" : "answered");
     const kept = kv.get<Outcome>("outcome");
     if (kept !== undefined) {
       // Only now: the owner was told of this question when it was asked.
@@ -4809,11 +4881,22 @@ export class Agent extends DurableObject<Env> {
     outcome: Omit<Outcome, "owed">,
     asked: Asked,
     record: AgentRecord,
-    failed: boolean,
+    end: "told" | "answered" | "failed",
   ): void {
     const { kv } = this.ctx.storage;
     const run = { ...outcome, owed: asked.owed };
-    const at = tellAt({ ...run, failed, isChild: record.parentId !== undefined }, Date.now());
+    const at =
+      end === "told"
+        ? undefined
+        : tellAt(
+            {
+              ...run,
+              failed: end === "failed",
+              isChild: record.parentId !== undefined,
+              byOwner: asked.byOwner === true,
+            },
+            Date.now(),
+          );
     kv.put<Outcome>("outcome", at === undefined ? run : { ...run, tellAt: at });
     kv.delete("asked");
   }
@@ -4845,7 +4928,7 @@ export class Agent extends DurableObject<Env> {
     }
     if (end === "failed") {
       const outcome = { ...ended, needsAnswer: false, replies: [] };
-      this.#keepOutcome(outcome, asked, record, true);
+      this.#keepOutcome(outcome, asked, record, "failed");
       kv.put<Asked>("failedAsked", asked);
     }
     kv.delete("asked");
@@ -4866,32 +4949,38 @@ export class Agent extends DurableObject<Env> {
       return outcome.tellAt - Date.now();
     }
     const { answer, settledBy } = await this.#lastSaid();
+    const inThread = await this.#repliedInSlack({
+      failed: failure?.inputs ?? [],
+      ...(failure === undefined && settledBy !== undefined && { answer: settledBy }),
+    });
+    const current = kv.get<Outcome>("outcome");
+    if (current?.through !== outcome.through || current.tellAt !== outcome.tellAt) {
+      return undefined;
+    }
     const text =
       failure === undefined
         ? outcomeAlert(
-            outcome.line,
+            current.line,
             answer?.text.replace(NO_REPLY, "") ?? "",
             kv.get<Array<Ask>>("asks") ?? [],
           )
         : outcomeAlert("It stopped before it was done", whyFailed(failure));
     const isDone =
-      (await this.#toldElsewhere({
-        failed: failure?.inputs ?? [],
-        ...(failure === undefined && settledBy !== undefined && { answer: settledBy }),
-      })) ||
+      inThread ||
       (await this.#controlFor(record.owner)
         .alertUnlessSeen(record.owner, record.id, outcome.through, text)
         .catch(() => false));
-    if (kv.get<Outcome>("outcome")?.through !== outcome.through) {
+    const latest = kv.get<Outcome>("outcome");
+    if (latest?.through !== outcome.through || latest.tellAt !== outcome.tellAt) {
       return undefined;
     }
-    const next = afterTelling(outcome, isDone, Date.now());
+    const next = afterTelling(latest, isDone, Date.now());
     kv.put<Outcome>("outcome", next);
     return next.tellAt === undefined ? undefined : next.tellAt - Date.now();
   }
 
-  /** Whether a Slack thread got this run's answer, or the agent alerted its owner during it. */
-  async #toldElsewhere(run: RunEnd): Promise<boolean> {
+  /** Whether a Slack thread got this run's answer. */
+  async #repliedInSlack(run: RunEnd): Promise<boolean> {
     for (const id of this.ctx.storage.kv.get<Array<SubmissionId>>("toldInputs") ?? []) {
       const input = await this.#submissions?.submission(id, BACKGROUND_CONTEXT);
       if (input !== undefined && isInputOf(run, input)) {
@@ -5119,7 +5208,7 @@ export class Agent extends DurableObject<Env> {
           );
           if (posted) {
             const inputs = await Promise.all(ids.map(submission));
-            this.#noteTold(inputs.flatMap((input) => (input ? [input.id] : [])));
+            this.#noteThreadReply(inputs.flatMap((input) => (input ? [input.id] : [])));
           }
         },
         delivered: (ids) =>

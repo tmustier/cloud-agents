@@ -1,0 +1,90 @@
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { Connection, localDaemon } from "@earendil-works/pi-env";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { LastingEnv } from "../src/lasting-commands.ts";
+
+describe.runIf(process.platform === "linux")("lasting shell commands", () => {
+  let root: string;
+  let connection: Connection;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "lasting-"));
+    connection = new Connection({ command: [localDaemon()] });
+  });
+  afterAll(async () => {
+    await connection.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function run(
+    id: string,
+    command: string,
+    isRestarted = false,
+    onOutput?: () => void,
+    timeout?: number,
+  ) {
+    const env = new LastingEnv(
+      { connection, cwd: root, id: "test" },
+      { id, isRestarted },
+      async () => {},
+      root,
+    );
+    let output = "";
+    const result = await env.exec(
+      command,
+      {
+        timeout,
+        onOutput: (text) => {
+          output += text;
+          onOutput?.();
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
+    return { output, exit: result.ok ? result.value.exitCode : result.error.code };
+  }
+
+  it("returns each command's merged output and status, including on replay", async () => {
+    const [short, large] = await Promise.all([
+      run("short", "printf foo; printf bar >&2; exit 42"),
+      run("large", String.raw`head -c 200000 /dev/zero | tr "\0" x`),
+    ]);
+    expect(short).toEqual({ output: "foobar", exit: 42 });
+    expect(large).toEqual({ output: "x".repeat(200_000), exit: 0 });
+    expect(await run("short", "echo unexpected", true)).toEqual(short);
+  });
+
+  it("releases the lock on death without passing it to user processes", async () => {
+    const killed = await run(
+      "kill",
+      'test ! -e /proc/$$/fd/9 || exit 1; printf ready; kill -KILL "$PPID"',
+    );
+    expect(killed).toEqual({ output: "ready", exit: 137 });
+    expect(await run("kill", "echo unexpected", true)).toEqual(killed);
+    expect((await run("timeout", "sleep 2", false, undefined, 0.1)).exit).toBe("timeout");
+  });
+
+  it("streams to both followers and cleans up only expired, unlocked runs", async () => {
+    const command =
+      "echo start >> starts; echo before; until [ -f done ]; do sleep .02; done; echo after; exit 17";
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const live = run("live", command, false, first.resolve, 3);
+    await first.promise;
+    const replay = run("live", command, true, second.resolve);
+    await second.promise;
+    await run("expired", "true");
+    for (const path of ["live/pid", "expired/pid", "expired/exit"]) {
+      await utimes(join(root, path), 0, 0);
+    }
+    await run("cleanup", "true");
+    await writeFile(join(root, "done"), "");
+    const expected = { output: "before\nafter\n", exit: 17 };
+    expect(await live).toEqual(expected);
+    expect(await replay).toEqual(expected);
+    expect(await readFile(join(root, "starts"), "utf8")).toBe("start\n");
+    expect((await run("expired", "echo unexpected", true)).exit).toBe("unknown");
+  });
+});

@@ -22,7 +22,7 @@ Refusing permission does not switch on. A failed first notification removes the 
 
 Turning on does not start an agent. Later events take different routes:
 
-- A judged question or failure on a run owed to the owner, outside child agents, can schedule a notification 15 seconds later. An uncertain judgement alone does not. Seeing that answer or already being told about it can prevent the send.
+- A judged question or failure on an owed top-level run, or on a child the owner asked directly, can schedule a notification 15 seconds later. An uncertain judgement alone does not. Seeing that answer, receiving it in its Slack thread or getting the same question in a direct alert can prevent the send. An alert about another matter does not suppress it.
 - A request for approval and a direct agent alert do not wait for that reading window. A failure to restore files can also use an alert.
 - Slack-native replies can continue in their thread independently of the device switch.
 
@@ -48,7 +48,7 @@ stateDiagram-v2
     On --> Off: turn off
 ```
 
-Source: `web/notifications.tsx`, `web/public/notifications.js`, `src/agent.ts`, `src/control.ts`, `src/outcome.ts`, `src/owner-message.ts`, `src/web-push.ts`, `test/owner-message.test.ts`, `test/web-push.test.ts`, `test/offline.e2e.test.ts`.
+Source: `web/notifications.tsx`, `web/public/notifications.js`, `src/agent.ts`, `src/control.ts`, `src/approval-alert.ts`, `src/approval-alert-jobs.ts`, `src/outcome.ts`, `src/owner-message.ts`, `src/web-push.ts`, `test/owner-message.test.ts`, `test/web-push.test.ts`, `test/offline.e2e.test.ts`.
 
 ## Variants
 
@@ -57,7 +57,7 @@ Source: `web/notifications.tsx`, `web/public/notifications.js`, `src/agent.ts`, 
 | Device | Supported device or install needed | The switch applies only here. |
 | The agent’s state | Approval, direct alert or ended run | Delayed tells and immediate sends differ. |
 | Whose agent | Owner registration | Workspace readers do not inherit it. |
-| Kind of agent | Child outcomes excluded from delayed tells | Child approval can still alert. |
+| Kind of agent | A child reports to its parent | A question or failure after the owner addressed that child directly can alert them. Approval requests have their own route. |
 | Keys held | Enter activates a focused button | The OS controls notification presses. |
 
 ## Cancel and interrupt
@@ -72,7 +72,7 @@ Source: `web/notifications.tsx`, `web/public/notifications.js`, `src/agent.ts`, 
 | Another wake | A wake can supersede the pending outcome | A new run can qualify separately. |
 | Reload | Quiet renewal checks registration | Outstanding Worker work is independent. |
 | Hide and return | Hidden pages cannot establish a new read | The push service can accept while hidden. |
-| Network loss | Turn-on failure can leave this device off | Transient outcome failures can be retried; permanent ones need not be. |
+| Network loss | Turn-on failure can leave this device off | Transient outcome and approval alert failures retry. A permanently unavailable route does not. |
 | Sign-in ends | Full delivery becomes a generic hint | Slack is tried unless another signed-in device took the message. |
 | Another device or member | Any qualifying read can suppress the delayed tell | The switch on one phone does not switch off another. |
 | Target changes | A later alert can use a new name | Previously shown text need not change. |
@@ -102,10 +102,10 @@ Source: `web/notifications.tsx`, `web/public/notifications.js`, `src/agent.ts`, 
 
 ## Edge cases
 
-A delivered hint alone is not a full message. A direct alert’s failed delivery can describe both Slack and push. Retry for an ended run starts at a minute and backs off up to an hour; this is not a promise to retry every approval. A selected agent behind another dialog can still be awkward to reach.
+A delivered hint alone is not a full message. A direct alert’s failed delivery can describe both Slack and push. For an ended run or a first approval alert, transient failure starts a retry after a minute and backs off up to an hour. There are no reminders after acceptance. An approval retry stops on decision, withdrawal or expiry, even after a Worker restart. Direct alerts report failure to the agent instead. A selected agent behind another dialog can still be awkward to reach.
 
 ## Open questions and verification
 
-Checked route selection, content formatting and subscription handling in source and tests. No real push service, Slack recipient, expired iPhone session or multiple OS windows were exercised.
+The local Worker and a stand-in Slack API reproduced an outage, restart, one live and one stopped call, a direct child question, a repeated alert and a different question after an alert. Unit tests cover subscription status and retry timings. No real push service, Slack recipient, expired iPhone session or multiple OS windows were exercised.
 
-Verified against tmustier/cloud-agents commit `5985339`.
+Follow-up checked on `7ce1cba`.

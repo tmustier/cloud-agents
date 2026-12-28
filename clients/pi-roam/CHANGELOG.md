@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- An agent that answers with one emoji and nothing else reacts to your message: the emoji is on it, not below it.
+
 ## [0.21.0]
 
 ### Added

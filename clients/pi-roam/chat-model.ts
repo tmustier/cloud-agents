@@ -1,3 +1,4 @@
+import { reactionOf } from "./reaction.ts";
 import {
 	IDLE,
 	type LiveTool,
@@ -48,9 +49,12 @@ export type Row =
 			readonly entry: number;
 			readonly files: readonly TimelineFile[];
 			readonly images: number;
+			/** The emojis the agent answered it with, in place of words. */
+			readonly reactions?: readonly string[] | undefined;
 	  }
 	| {
 			readonly kind: "answer";
+			readonly interim?: boolean;
 			readonly key: string;
 			readonly text: string;
 			readonly writing: boolean;
@@ -172,7 +176,14 @@ export function rowsOf(
 ): Row[] {
 	const results = new Map<string, { result: Result; entry: TimelineEntry }>();
 	const called = new Set<string>();
+	const interim = new Set<number>();
+	let assistant: number | undefined;
 	for (const entry of entries) {
+		if (entry.role === "user") assistant = undefined;
+		if (entry.role === "assistant") {
+			if (assistant !== undefined) interim.add(assistant);
+			assistant = entry.id;
+		}
 		for (const part of entry.parts) {
 			if (part.type === "tool_result") results.set(part.callId, { result: part, entry });
 			else if (part.type === "tool_call") called.add(part.callId);
@@ -256,7 +267,10 @@ export function rowsOf(
 				return;
 			}
 			const row = spokenRow(key, part, false);
-			if (row !== undefined) rows.push(row.kind === "answer" ? { ...row, at: entry.at } : row);
+			if (row !== undefined && !reacts(rows, row))
+				rows.push(
+					row.kind === "answer" ? { ...row, at: entry.at, ...(interim.has(entry.id) && { interim: true }) } : row,
+				);
 		});
 		if (entry.error !== undefined) {
 			const text = errorText(entry.error);
@@ -287,9 +301,22 @@ export function rowsOf(
 			return;
 		}
 		const row = spokenRow(key, part, index === live.partial.length - 1);
-		if (row !== undefined) rows.push(row);
+		if (row !== undefined && !reacts(rows, row)) rows.push(row);
 	});
 	return rows.map((row, index) => (row.kind === "error" && goesOn(rows[index + 1]) ? { ...row, passed: true } : row));
+}
+
+/** Puts `said` on the message it answers when it is only an emoji. News and reports take none, so there it stays an answer. */
+function reacts(rows: Row[], said: Row): boolean {
+	const reaction = said.kind === "answer" ? reactionOf(said.text) : undefined;
+	const index = rows.findLastIndex(wakes);
+	const message = rows[index];
+	if (reaction === undefined || message?.kind !== "message") return false;
+	const { reactions = [] } = message;
+	const before = rows.at(-1);
+	if (before?.kind === "error") rows[rows.length - 1] = { ...before, passed: true };
+	rows[index] = { ...message, reactions: [...reactions.filter((one) => one !== reaction), reaction] };
+	return true;
 }
 
 /** A failure's text without the time left, which each try finds shorter. */
@@ -353,19 +380,23 @@ function wakes(row: Row): boolean {
 function folded(rows: readonly Row[]): (Shown | Turn)[] {
 	const [first] = rows;
 	const from = first !== undefined && wakes(first) ? 1 : 0;
-	const answer = rows.findLastIndex((row) => row.kind === "answer");
-	const end = rows.at(-1);
-	const isQuiet = from === 1 && (end?.kind === "call" || end?.kind === "thought");
-	if (answer === -1 && !isQuiet) return withSteps(rows);
-	const last = isQuiet ? rows.length : answer;
-	const said = rows[last];
-	let to = last;
-	while (!isQuiet && to > from && rows[to - 1]?.kind === "answer") to--;
+	let to = rows.length;
+	while (to > from && (rows[to - 1]?.kind === "error" || rows[to - 1]?.kind === "marker")) to--;
+	const end = rows[to - 1];
+	const failed = rows[to]?.kind === "error";
+	const said = !failed && end?.kind === "answer" && !end.interim ? end : undefined;
+	if (said !== undefined) {
+		while (to > from) {
+			const part = rows[to - 1];
+			if (part?.kind !== "answer" || part.interim) break;
+			to--;
+		}
+	} else if (from === 0 && !failed && end?.kind !== "answer") return withSteps(rows);
 	const work = withSteps(rows.slice(from, to));
 	if (work.length === 0) return withSteps(rows);
 	const key = `turn-${first?.key}`;
 	const began = first !== undefined && "at" in first ? first.at : undefined;
-	const ended = said?.kind === "answer" ? said.at : undefined;
+	const ended = said?.at;
 	const ms = began === undefined || ended === undefined ? undefined : ended - began;
 	return [
 		...withSteps(rows.slice(0, from)),
@@ -535,7 +566,8 @@ function senderOf(text: string): string | undefined {
 function spokenRow(key: string, part: TimelinePart, writing: boolean): Row | undefined {
 	if (part.type === "text") {
 		const text = part.text.trim();
-		const isNothing = text === "" || text === NO_REPLY || (writing && NO_REPLY.startsWith(text));
+		const mayBecomeNothing = writing && (NO_REPLY.startsWith(text) || reactionOf(text) !== undefined);
+		const isNothing = text === "" || text === NO_REPLY || mayBecomeNothing;
 		return isNothing ? undefined : { kind: "answer", key, text: part.text, writing };
 	}
 	if (part.type === "thinking") {

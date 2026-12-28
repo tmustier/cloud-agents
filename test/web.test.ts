@@ -250,8 +250,25 @@ describe("what the page may ask for", () => {
     expect(ask("GET", `/api/approvals/${key}`)).toBe("not available here");
   });
 
+  it("manages Chrome profiles and attaches them to sandboxes", () => {
+    expect(ask("GET", "/api/profiles")).toBeUndefined();
+    expect(ask("POST", "/api/profiles", own)).toBeUndefined();
+    expect(ask("DELETE", "/api/profiles/claude", own)).toBeUndefined();
+    expect(ask("GET", "/api/agents/a1/profile")).toBeUndefined();
+    expect(ask("PUT", "/api/agents/a1/profile", own)).toBeUndefined();
+    expect(ask("POST", "/api/agents/a1/stop-sandbox", own)).toBeUndefined();
+    for (const [method, path] of [
+      ["POST", "/api/profiles"],
+      ["DELETE", "/api/profiles/claude"],
+      ["PUT", "/api/agents/a1/profile"],
+      ["POST", "/api/agents/a1/stop-sandbox"],
+    ] as const) {
+      expect(ask(method, path)).toBe("sent from another site");
+    }
+  });
+
   it("reaches nothing else", () => {
-    const paths = ["tokens", "runners", "egress", "jobs", "profiles", "instructions"];
+    const paths = ["tokens", "runners", "egress", "jobs", "instructions"];
     for (const path of [...paths, "agents/a1/terminal", "agents/a1/machine", "agents/a1/../../x"]) {
       expect(ask("GET", `/api/${path}`)).toBe("not available here");
       expect(ask("POST", `/api/${path}`, own)).toBe("not available here");
