@@ -1642,10 +1642,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/messages`, { text: "A reply that is no draft" });
     expect(await draft()).toEqual({ message: ["Look at ", chip], at: 10 });
     await worker.api("POST", `/agents/${id}/messages`, { text: "Look at a.ts", sendsDraft: true });
-    expect(await draft()).toEqual({ message: [], at: 0 });
+    expect(await draft()).toEqual({ message: [], at: 11 });
     await worker.api("POST", `/drafts/${id}`, { message: ["again"], at: 20 });
     await worker.api("POST", `/drafts/${id}`, { message: [], at: 30 });
-    expect(await draft()).toEqual({ message: [], at: 0 });
+    expect(await draft()).toEqual({ message: [], at: 30 });
     const answer = await fetch(`${worker.url}/agents`, {
       headers: { authorization: `Bearer ${worker.token}` },
     });
@@ -2505,6 +2505,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
           return true;
         })()`);
         await chat.shows("Queue with alt enter");
+        await chat.until(`document.querySelectorAll('.said > .quiet').length >= 3`);
+        await chat.write("Leave my draft alone");
+        await chat.press(".field .stop");
+        await chat.shows("Run: Stopped");
+        await chat.until(`document.body.innerText.split("Withdrawn").length === 4`);
+        await chat.shows("Leave my draft alone");
+        const { json } = await worker.api("GET", `/agents/${id}/entries?through=9999`);
+        expect(json).toMatchObject({
+          entries: expect.arrayContaining([
+            expect.objectContaining({
+              source: "withdrawn",
+              parts: [{ type: "text", text: "Steer right now" }],
+            }),
+          ]),
+        });
       });
       await worker.api("POST", `/agents/${id}/stop`);
     });

@@ -229,11 +229,24 @@ it("folds a finished turn between the message and the last answer, and leaves a 
 	assert.deepEqual(kinds(running), ["message", "turn", "answer", "message", "answer", "steps", "answer"]);
 });
 
-it("shows what a turn did after its last answer, and folds nothing when there is nothing before it", () => {
+it("keeps a lone member's name when the reader is someone else", () => {
+	const [row] = rowsOf(
+		[{ ...said(1, "user", "Go"), source: "user", author: "ada" }],
+		IDLE,
+		new Map([["ada", "Ada"]]),
+		"bob",
+	);
+	assert.equal(row?.kind === "message" && row.from, "Ada");
+});
+
+it("folds all the work of a silent turn without presenting an interim update as the answer", () => {
 	const stopped = [said(1, "user", "go"), said(2, "assistant", "On it."), ...used(3, "bash", "a.txt")];
-	assert.deepEqual(kinds(withTurns(rowsOf(stopped, IDLE), false)), ["message", "answer", "steps"]);
+	const shown = withTurns(rowsOf(stopped, IDLE), false);
+	assert.deepEqual(kinds(shown), ["message", "turn"]);
+	const work = shown[1];
+	assert.deepEqual(work?.kind === "turn" && kinds(work.rows), ["answer", "steps"]);
 	const silent = [said(1, "user", "go"), ...used(3, "bash", "a.txt")];
-	assert.deepEqual(kinds(withTurns(rowsOf(silent, IDLE), false)), ["message", "steps"]);
+	assert.deepEqual(kinds(withTurns(rowsOf(silent, IDLE), false)), ["message", "turn"]);
 });
 
 it("keeps files, pictures and started agents out of the fold", () => {

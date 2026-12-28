@@ -67,6 +67,8 @@ export type LiveTool = {
 };
 
 export type QueuedMessage = {
+  author?: string;
+  messageId?: string;
   id: number;
   text: string;
   steer: boolean;

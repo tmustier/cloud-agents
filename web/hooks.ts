@@ -238,8 +238,14 @@ export function problemOf(error: unknown): Problem {
   if (error instanceof Error && error.name === "SignedOut") {
     return { text: error.message, signedOut: true };
   }
+  if (error instanceof Error && error.name === "TimeoutError") {
+    return { text: "The server didn’t answer in time.", signedOut: false };
+  }
   if (error instanceof TypeError) {
-    return { text: "Can't reach the server.", signedOut: false };
+    return {
+      text: navigator.onLine === false ? "You’re offline." : "Can't reach the server.",
+      signedOut: false,
+    };
   }
   return { text: error instanceof Error ? error.message : String(error), signedOut: false };
 }
@@ -292,6 +298,7 @@ export function useAgents() {
   }));
   const [problem, setProblem] = useState<Problem>();
   const latest = useRef(0);
+  const lastRead = useRef<number>(0);
   const agentsJson = useRef<string | undefined>(
     agents === undefined ? undefined : JSON.stringify(agents),
   );
@@ -314,6 +321,7 @@ export function useAgents() {
       if (request !== latest.current) {
         return;
       }
+      lastRead.current = Date.now();
       const nextAgentsJson = JSON.stringify(found);
       if (nextAgentsJson !== agentsJson.current) {
         agentsJson.current = nextAgentsJson;
@@ -344,7 +352,15 @@ export function useAgents() {
         approvalsJson.current = "[]";
         forgetAll();
       }
-      setProblem(problem);
+      if (!problem.signedOut && agentsJson.current !== undefined) {
+        const when =
+          lastRead.current === 0
+            ? "Showing the saved list."
+            : `List last updated ${new Date(lastRead.current).toLocaleString()}.`;
+        setProblem({ ...problem, text: `${problem.text} ${when}` });
+      } else {
+        setProblem(problem);
+      }
     }
   }, []);
   const beginReply = useCallback(

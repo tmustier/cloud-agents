@@ -1288,18 +1288,9 @@ export class Control extends DurableObject<Env> {
       .toArray()[0];
   }
 
-  /** Keeps `draft` unless a newer one is kept already; an empty one is forgotten. */
+  /** Keeps `draft` unless a newer one is kept already; an empty one dates the clearing. */
   keepDraft(key: string, draft: { message: string; at: number }): void {
     const { sql } = this.ctx.storage;
-    if (draft.message === "[]") {
-      sql.exec(
-        "DELETE FROM drafts WHERE owner = ? AND key = ? AND at <= ?",
-        this.#owner(),
-        key,
-        draft.at,
-      );
-      return;
-    }
     sql.exec(
       `INSERT INTO drafts (owner, key, message, at) VALUES (?, ?, ?, ?)
        ON CONFLICT (owner, key) DO UPDATE SET message = excluded.message, at = excluded.at
@@ -1313,7 +1304,11 @@ export class Control extends DurableObject<Env> {
 
   /** Forgets the draft for `key`, which was sent. */
   dropDraft(key: string): void {
-    this.ctx.storage.sql.exec("DELETE FROM drafts WHERE owner = ? AND key = ?", this.#owner(), key);
+    this.ctx.storage.sql.exec(
+      "UPDATE drafts SET message = '[]', at = at + 1 WHERE owner = ? AND key = ?",
+      this.#owner(),
+      key,
+    );
   }
 
   /** The key browsers subscribe with, made the first time one asks. */

@@ -3575,7 +3575,39 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #abortRun(): Promise<void> {
-    const aborting = this.harness.abort();
+    const aborting = this.#live().then(async ({ pi, live }) => {
+      const { withdrawn } = await this.harness.abort();
+      if (live?.run === undefined && withdrawn.length === 0) {
+        return;
+      }
+      const conversation = await pi.root(BACKGROUND_CONTEXT);
+      if (live?.run !== undefined) {
+        await conversation.submit(
+          { type: "write", entry: { kind: "cloud.stopped", data: { at: Date.now() } } },
+          BACKGROUND_CONTEXT,
+        );
+      }
+      for (const { entry, input } of withdrawn) {
+        if (
+          entry?.kind !== "cloud.message" ||
+          !isJsonObject(entry.data) ||
+          entry.data["source"] !== "user"
+        ) {
+          continue;
+        }
+        const text =
+          typeof input === "string"
+            ? input
+            : input.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
+        await conversation.submit(
+          {
+            type: "write",
+            entry: { kind: "cloud.withdrawn", data: { ...entry.data, text, at: Date.now() } },
+          },
+          BACKGROUND_CONTEXT,
+        );
+      }
+    });
     this.#aborting = aborting.then(
       () => {},
       () => {},

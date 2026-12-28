@@ -2,9 +2,9 @@
 
 ## Summary
 
-When a finished *turn* is folded to "Worked for 2 hours 6 min ›", four kinds of thing the agent produced stay in view between that line and the last answer: **before-and-after pairs**, **pictures its tools returned**, **files it sent**, and **agents it started**. The page calls this one row ("made"). Nothing else the agent did stays out of the fold.
+When a finished *turn* is folded to "Worked for 2 hours 6 min ›", several kinds of thing the agent produced stay in view between that line and the last answer: **before-and-after pairs**, **pictures its tools returned**, **files it sent**, **live pages and maps**, and **agents it started**. The page calls this one row ("made"). These remain separate from any checks, choices or other parts of the final answer.
 
-The row is not something the agent composes. The page finds these things by reading the turn's tool calls: a finished `send_file` call, a finished `send_file` with `before`, any tool result that carried pictures, and any `agent_start` call. The agent's own answer cannot place a picture: a picture written in Markdown shows as a link ([transcript.md](transcript.md#markdown)).
+The row is not something the agent composes. The page finds these things by reading the turn's tool calls: a finished `send_file` or `ui` call, a finished `send_file` with `before`, any tool result that carried pictures, and any `agent_start` call. The agent's own answer cannot place a picture: a picture written in Markdown shows as a link ([transcript.md](transcript.md#markdown)).
 
 This document also covers what a file attached by a person looks like in their message, the picture viewer that every picture in a chat opens in, and how anything is downloaded. Attaching a file is in [composing.md](composing.md). The line "*N* agents · 1 working" at the very end of a conversation and the list's side of child agents are in [child-agents.md](../list/child-agents.md).
 
@@ -20,7 +20,7 @@ The owner asked for a change to a page. The agent's finished turn reads, top to 
 
 The owner presses the "After" picture. The page goes dark and shows the picture alone, fitted to the window, with "After" at the top left and a download arrow and a cross at the top right. The right arrow key shows "Before"; Escape closes. Pressing "report.csv" downloads it under that name.
 
-Seen in the fixture at 1440×900 and 390×844 (see [transcript.md](transcript.md#open-questions-and-verification) for what the fixture is).
+Example from the December 26 fixture at 1440×900 and 390×844.
 
 ## The interaction, event by event
 
@@ -33,8 +33,6 @@ stateDiagram-v2
     linked_line --> shown_where_made
     shown_where_made --> gathered : the turn folds: everything the turn made becomes one row after "Worked for…"
     gathered --> shown_where_made : the agent is woken with no new row and the turn unfolds again
-    shown_where_made --> missing : the chat is shown from before (agents whose start has no result yet vanish until the link answers)
-    missing --> shown_where_made
     gathered --> viewer : a picture is pressed
     shown_where_made --> viewer
     viewer --> gathered : Close, Escape
@@ -48,10 +46,12 @@ stateDiagram-v2
 | **Tool pictures** | any tool result that carried pictures: a `read` of an image file, a screenshot a tool returned | A single low strip: each picture scaled to 96 px high (a 1280×800 screenshot is 152×96), in one row that scrolls sideways however many there are. A picture more than 1.875 times as wide as high is cut at its sides to 180 px; a tall one is not cut and becomes a sliver (a 1280×5000 full-page capture would be 25 px wide; from the style sheet, not seen). No caption, no tool name, no time. |
 | **Sent pictures** | a finished `send_file` without `before` whose type is `image/…` | A grid of pictures at reading size (one picture: about 290 px wide on a wide page, the column's width on a phone). |
 | **Sent recordings** | the same, type `video/…` | A player with the browser's controls, muted, showing its first frame; at most 640 px wide and 480 px high. |
-| **Other sent files** | the same, any other type | A card one line high: a document icon, the file's name as a download link (long names cut with "…"), and the size: "1 KB" at least, whole kilobytes under a megabyte ("5 KB"), then one decimal ("2.4 MB"). |
+| **Live page** | HTML sent by the agent | The page itself, sized to its contents. A selection can put a chip in the message box. |
+| **Map** | a native map view from `ui` or an older map call | Places, pins and optional photos, filters and routes. A newer version can replace the expanded view with an “Updated below” line. |
+| **Other sent files** | a sent file of another type, including audio | A card one line high: a document icon, the file's name as a download link (long names cut with "…"), and the size: "1 KB" at least, whole kilobytes under a megabyte ("5 KB"), then one decimal ("2.4 MB"). |
 | **Started agents** | an `agent_start` call exists and is not still being written; not when it failed, unless its failure is a child's report | One agent: one line. Two or more: a fold "Started *N* agents ›" that opens to a line each. A line is the list's row in small: the *mark*, the name (bold if unread), the *status line* in grey, and the time since it last did something (no time while it works); the whole line is a link to the child. Until the child is in the list the line is only the name the agent gave it (or the first 60 characters of its task), with no mark and no link. |
 
-Inside one made row the order is fixed by kind, not by when things were made: every before-and-after pair, then the strip of tool pictures, then sent pictures, sent recordings, other files, then started agents ([picture](../pictures/transcript/wide-made-row-order-strip-pictures-recording-file-agents.png)).
+Inside one made row the order is fixed by kind, not by when things were made: every before-and-after pair, then the strip of tool pictures, then sent pictures, sent recordings, other files, maps, live pages, then started agents ([picture](../pictures/transcript/wide-made-row-order-strip-pictures-recording-file-agents.png)).
 
 **The shape of a pair.** A pair is laid out by the shape of its pictures: a *strip* (at least three times as wide as high) is always one above the other; *wide* (wider than high) is side by side on a wide page and one above the other on a narrow one; *tall* is always side by side. The shape is unknown until a picture has loaded, and starts as tall; each picture that loads sets it, so the last to load decides. Seen: an 800×600 pair side by side at 1440 px and stacked at 390 px; a 1500×300 pair stacked at both; a 390×844 pair side by side at both.
 
@@ -67,7 +67,7 @@ Nothing the owner does starts this. A made row exists because of calls in the co
 
 ### Ending at once
 
-A turn whose calls made none of the four kinds has no made row. A `send_file` that failed (a missing path, "Say in `note` what the two show.", "Show two pictures or two recordings, not one of each.") makes nothing and shows only as a failed call inside the steps.
+A turn whose calls produced none of these has no made row. A `send_file` that failed (a missing path, "Say in `note` what the two show.", "Show two pictures or two recordings, not one of each.") makes nothing and shows only as a failed call inside the steps.
 
 ### Becoming a run
 
@@ -83,9 +83,21 @@ A picture an agent posts as an image in its own entry (rare) shows at reading si
 
 When the turn folds, every made row inside it is taken out and joined into **one** row placed after "Worked for…" and before the last answer. Pictures the agent posted in its own entries join the front of the strip (shrinking from reading size to 96 px). Opening the fold afterwards shows the steps and interim answers **without** the made things: the place in the work where each was made is no longer shown, only the call ("**send_file** `/workspace/report.csv`").
 
-Things made by calls after the turn's last answer get their own made row after those steps.
+If the section ends in a call rather than an answer, the interim prose folds too. The results still stay out.
 
 The row has no heading, no time and no address: it cannot be linked to, and no control copies or quotes it.
+
+## Live pages and maps
+
+**An HTML file sent by the agent** runs in a frame inside the chat. It is not an ordinary download card. It can run its own scripts, not reach the network or storage. The frame reports its height to the chat, up to 8,000 px. An HTML file attached by the reader is still an attachment, not a live page.
+
+A page can offer a sentence and a saved selection. Its sentence appears as an answer chip; the owner can add words, change the selection, remove it or press Send. A new choice replaces only this page’s earlier chip. An empty answer removes it. A saved draft can restore the selection when the page loads again. On Send the page is told its answer was sent, before network confirmation; a returned draft can restore it again after failure. The state is for the page; the agent gets the words. Read-only chats have no answer channel.
+
+> Technical note: the frame uses `pi.answer(text, state)`, `pi.onRestore` and `pi.onSent`. The host checks the frame that sent the message and ignores answers longer than 20,000 characters including serialised state. A page that does not implement restoration cannot redraw its own controls from a restored draft.
+
+**A map** can show places or a day-by-day itinerary. Tap a pin or place, open details or a photo, filter by day and tags where supplied, expand the map, or open the place in Google Maps. When picking is enabled, “Picked” and a count with names follow the selection. Clearing removes the selection. Sending shows “Sent your selection to the agent.” in the map. The map’s picks use the same draft mechanism as a live page. On an updated map the previous version says “Updated below”: “Latest” jumps to the new one, “Show” reveals the old one. Escape returns from a detail to an expanded map or closes the sheet.
+
+Source: `web/chat-rows.tsx` (`MadeRow`), `web/map-view.tsx`, `web/live-page.tsx`, `web/live-answers.ts`, `src/ui-views.ts`, `src/live-page.ts`, `web/draft.ts`.
 
 ## The picture viewer
 
@@ -106,9 +118,9 @@ Source: `web/pictures.tsx` (`PictureViewer`, `open`, `Place`), `web/chat.tsx` (`
 
 In the person's bubble, above the quoted lines and the text, in this order whatever order they were attached in: pictures as a grid, recordings as players, other files as cards (name as a download link, size). A message that is only files is a bubble of only those. Seen: a picture, a recording and "spec with a very long file name that goes on and on and on.pdf" (cut with "…", "2.4 MB") above a quote and a sentence ([picture](../pictures/transcript/narrow-made-things-four-screens-between-fold-and-answer.png), first screen).
 
-While the message waits to be taken by a working agent ("Queued", "Sending to the running agent") its files are **not shown**; the bubble has only the text. They appear when the message becomes a row.
+A temporary “Sending…” bubble is text only. Once the Worker shows the message waiting, its files appear too. If Stop withdraws it, a “Withdrawn” record keeps the files with the original text and author. It is not a new prompt.
 
-On touch, tapping a picture in a person's bubble opens the viewer and also toggles the bubble's link-and-time line, because the whole bubble is the tap target for that.
+On touch, tapping a picture in a person's bubble opens the viewer without toggling the bubble’s link-and-time line.
 
 > Technical note: a picture a person attaches is also given to the model as an image when it is a PNG, JPEG, GIF or WebP of at most 3.7 MB and 2,000 px a side; otherwise the agent has to read the file with its tools. The bubble looks the same either way.
 
@@ -157,7 +169,7 @@ Source: `web/api.ts` (`fileUrl`, `imageUrl`), `web/chat-rows.tsx` (`useFileUrl`)
 
 ## Interactions with other systems
 
-**Access and sharing.** Members see the same made things. Only the route of the file request differs.
+**Access and sharing.** Members see the same made things through the agent. A read-only member cannot put selections in a draft.
 
 **What is kept, and where.** Files: the Worker's file store, for good. Tool pictures: inside the entry that returned them. Which things a turn made: nowhere; it is read from the calls' results each time, using the exact wording of `send_file`'s result ("Uploaded file "…" (… bytes, …). fileId=…"). The viewer, players and open folds: this page's memory.
 
@@ -167,11 +179,11 @@ Source: `web/api.ts` (`fileUrl`, `imageUrl`), `web/chat-rows.tsx` (`useFileUrl`)
 
 **Offline and reconnection.** No retry of a picture that failed to load.
 
-**Other devices and members.** Nothing shared.
+**Other devices and members.** Viewer state is local. Saved answer chips can restore picks for the same person, not another member.
 
 **Notifications and unread.** A sent file does not notify. The agent is told that `send_file` makes its owner "see it in this conversation" and that a before-and-after pair should be sent "before your last message" ([agent-instructions.md](../interfaces/agent-instructions.md)).
 
-**Slack, the command line and Pi.** Slack gets the last answer's text, not the made things. The CLI prints the calls. Pi draws the same row from the same model.
+**Slack, the command line and Pi.** Slack gets the last answer's text, not the made things. The CLI prints the calls. Pi shares the row model, not necessarily the page’s interactive renderers.
 
 **Phone and desktop.** One design; pairs stack by shape and width.
 
@@ -190,24 +202,6 @@ Source: `web/api.ts` (`fileUrl`, `imageUrl`), `web/chat-rows.tsx` (`useFileUrl`)
 
 ## Open questions and verification
 
-Seen in the fixture at 1440×900 and at 390×844 with touch emulated: every kind in the table; the order inside a row; the three pair shapes; recordings playing and pausing together (after generating two short clips); the viewer's count, "Before"/"After", wrap-around, Escape; a person's attached picture, recording and file; the tap that also toggles the bubble's controls; a bare name for a started agent not in the list.
+The December 26 fixture illustrated pairs, strips, recordings, files and child agents. In the current offline Worker, checked a queued text file at 390 px, stopped while drafting and saw the same file in the withdrawn bubble on both narrow and wide screens. Map update and live-answer rules are from code and tests, not a physical-phone pass. Plain-file descriptions and the order and size of the gathered row remain open; see [finding decisions](../verdicts/transcript.md).
 
-Seen in the offline Worker at 1440×900: a real `send_file` of text ("numbers.csv", "1 KB" for 8 bytes); a real `agent_start`, bare name then linked line; the child still working after Stop.
-
-Read only: `show_change`; a file sent to another agent; what a failed picture looks like; zoom and swipe in the viewer; the downloaded file names; a member's file requests.
-
-Looks wrong (entries in [raw/transcript.md](../raw/transcript.md)):
-
-1. Made things are unfoldable and ordered by kind: a productive turn is several screens of pictures between the fold and the answer, and the order in which things were made is lost.
-2. Every picture any tool returned is shown to the owner at 96 px high, uncaptioned, and downloads as "Picture".
-3. A plain sent file shows no note: the agent's one line about what the file is exists only inside the opened call.
-4. Opening the fold does not show where in the work a thing was made.
-5. A started agent is on screen up to three times while its parent works, and its made-row line is a bare unlinked name until the list catches up.
-6. In a chat from before, agents whose start has no result yet vanish from the row.
-7. The viewer cannot step beyond one grid, strip or pair, and Back leaves the chat.
-8. Waiting messages do not show their files.
-9. There is no list of an agent's files.
-
-On `main` after `503c472`, a started agent's line can also carry a "waiting" mark (commit `1beb197`); nothing else here changed when last fetched.
-
-Verified against tmustier/cloud-agents commit `503c472`
+Verified against tmustier/cloud-agents commit `899fe9d`.

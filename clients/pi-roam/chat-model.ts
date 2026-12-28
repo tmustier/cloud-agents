@@ -168,6 +168,7 @@ export function rowsOf(
 	entries: readonly TimelineEntry[],
 	live: Timeline["live"],
 	names: ReadonlyMap<string, string> = new Map(),
+	reader?: string,
 ): Row[] {
 	const results = new Map<string, { result: Result; entry: TimelineEntry }>();
 	const called = new Set<string>();
@@ -194,6 +195,18 @@ export function rowsOf(
 			continue;
 		}
 		if (entry.role === "user") {
+			if (entry.source === "stopped") {
+				rows.push({
+					kind: "event",
+					key: `${entry.id}`,
+					from: "Run",
+					url: undefined,
+					title: "Stopped",
+					more: "",
+					at: entry.at,
+				});
+				continue;
+			}
 			const own = isOwn(entry);
 			const text = own ? writtenBy(entry.author, textOf(entry.parts)) : withoutEnvelope(textOf(entry.parts));
 			const report = entry.source === "child_result" ? reportOf(text) : undefined;
@@ -212,7 +225,12 @@ export function rowsOf(
 				kind: "message",
 				key: `${entry.id}`,
 				text,
-				from: own && people.size === 1 ? undefined : from,
+				from:
+					entry.source === "withdrawn"
+						? `Withdrawn · ${from ?? ""}`
+						: own && (reader === undefined ? people.size === 1 : reader === entry.author)
+							? undefined
+							: from,
 				...(agent === undefined ? {} : { agent }),
 				at: entry.at,
 				entry: entry.id,
@@ -337,13 +355,12 @@ function folded(rows: readonly Row[]): (Shown | Turn)[] {
 	const from = first !== undefined && wakes(first) ? 1 : 0;
 	const answer = rows.findLastIndex((row) => row.kind === "answer");
 	const end = rows.at(-1);
-	// It did its work and said nothing.
-	const isQuiet =
-		from === 1 && first?.kind !== "message" && answer === -1 && (end?.kind === "call" || end?.kind === "thought");
+	const isQuiet = from === 1 && (end?.kind === "call" || end?.kind === "thought");
+	if (answer === -1 && !isQuiet) return withSteps(rows);
 	const last = isQuiet ? rows.length : answer;
 	const said = rows[last];
 	let to = last;
-	while (to > from && rows[to - 1]?.kind === "answer") to--;
+	while (!isQuiet && to > from && rows[to - 1]?.kind === "answer") to--;
 	const work = withSteps(rows.slice(from, to));
 	if (work.length === 0) return withSteps(rows);
 	const key = `turn-${first?.key}`;
