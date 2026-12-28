@@ -268,6 +268,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const send =
       '/tool_search {"query":"gmail sends an email"}\n/gmail__send_message {"draftId":"r-1"}';
     const [sent, kept] = [await start(send), await start(send)];
+    const once = await start(send.replaceAll(/gmail(?= |__)/g, "gmail-work"));
     const decide = async (agentId: string, decision: JsonObject) => {
       const { key, taskId = "" } = await asked(agentId);
       await worker.api("POST", `/approvals/${String(key)}`, { agentId, taskId, ...decision });
@@ -292,6 +293,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(sent, "assistant", "Gmail did send_message");
     await decide(kept, { allow: false, reason: "not yet" });
     await says(kept, "assistant", "not yet");
+    expect((await asked(once))["draft"]).not.toHaveProperty("question");
+    await decide(once, { allow: true });
+    await says(once, "assistant", "Gmail did send_message");
 
     await worker.api("PUT", "/connectors/gmail", { access: "read" });
     const { json: tools } = await worker.api("GET", "/connectors/tools");
@@ -1917,6 +1921,96 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `(document.querySelector('button[aria-label="New agent"]').click(), location.search === "")`,
       );
       await newAgentHas("", "No project");
+    });
+  });
+
+  it("stays in the list when a new agent was swiped away before it started, and says there if it didn't", async () => {
+    const { page, until, press, write, send, shows, during } = await openPage("/", {
+      width: 390,
+      height: 844,
+    });
+    /** Has the finger at `x` do `type`; the swipe back starts in the space over the box. */
+    const finger = (type: string, x: number) =>
+      page.run(`(() => {
+        window.held ??= document.querySelector(".chat .scroll");
+        const touch = new Touch({ identifier: 1, target: window.held, clientX: ${x}, clientY: 400 });
+        const touches = ${type === "touchend"} ? [] : [touch];
+        window.held.dispatchEvent(new TouchEvent(${JSON.stringify(type)}, { touches, changedTouches: [touch], bubbles: true, cancelable: true }));
+        if (${type === "touchend"}) window.held = undefined;
+      })()`);
+    const drag = async () => {
+      await finger("touchstart", 60);
+      await finger("touchmove", 120);
+      await finger("touchmove", 300);
+    };
+    const isList = `location.pathname === "/" && document.querySelector(".chat") === null`;
+    /** Lets the start that waits go on, or fail, and waits until the page is done with it. */
+    const goOn = async (how: "answer" | "refuse") => {
+      await until("window.starts.length === 1");
+      await page.run(`window.starts.shift()(${JSON.stringify(how)})`);
+      await setTimeout(1500);
+    };
+    await during(async () => {
+      await until(`document.querySelector('button[aria-label="New agent"]') !== null`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.starts = [];
+        window.fetch = async (input, init) => {
+          if (String(input) !== "/api/agents" || init?.method !== "POST") return ask(input, init);
+          const how = await new Promise((resolve) => window.starts.push(resolve));
+          return how === "answer" ? ask(input, init) : Response.json({ error: "No room." }, { status: 503 });
+        };
+      })()`);
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Left behind");
+      await drag();
+      await finger("touchend", 300);
+      await until(isList);
+
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === ""`);
+      await write("Next one");
+      await goOn("answer");
+      expect((await page.run("location.pathname")).value).toBe("/new");
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("Next one");
+      await press('button[aria-label="Back"]');
+      await until(isList);
+      await shows("Left behind");
+
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === "Next one"`);
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await press('button[aria-label="Send"]');
+      await drag();
+      await goOn("answer");
+      expect((await page.run("location.pathname")).value).toBe("/new");
+      await finger("touchend", 300);
+      await until(isList);
+      await setTimeout(500);
+      expect((await page.run(isList)).value).toBe(true);
+
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Shown after all");
+      await drag();
+      await goOn("answer");
+      await finger("touchmove", 65);
+      await finger("touchend", 65);
+      await until(`location.pathname.startsWith("/a/")`);
+      await shows("You said: Shown after all");
+      await press(".chat .bar .only-narrow");
+      await until(isList);
+
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Refused");
+      await press('button[aria-label="Back"]');
+      await until(isList);
+      await goOn("refuse");
+      await shows("The new agent didn’t start: No room.");
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === "Refused"`);
     });
   });
 

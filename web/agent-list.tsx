@@ -33,6 +33,7 @@ import { useArchive } from "./away.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
 import { useDragNew } from "./drag-new.ts";
+import { ticks } from "./haptics.ts";
 import { go, newIn, useAction, useNarrow, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, MoreIcon, NewIcon, SearchIcon } from "./icons.tsx";
@@ -703,7 +704,13 @@ function Behind({ agent }: { agent: AgentRow }) {
     <div className="behind">
       <span className="mark">{mark?.label}</span>
       {actsOf(agent).map((one) => (
-        <button key={one.label} type="button" data-kind={one.name} onClick={() => act(one)}>
+        <button
+          key={one.label}
+          ref={ticks}
+          type="button"
+          data-kind={one.name}
+          onClick={() => act(one)}
+        >
           {one.label}
         </button>
       ))}

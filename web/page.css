@@ -2833,6 +2833,18 @@ a.sub:active {
   text-underline-offset: 3px;
 }
 
+.approval .to-change {
+  field-sizing: content;
+  min-block-size: 44px;
+  max-block-size: 8lh;
+  padding: 10px 12px;
+  border: var(--line);
+  border-radius: var(--round-card);
+  background: transparent;
+  font-size: var(--text-body);
+  resize: none;
+}
+
 .approval dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -4281,6 +4293,32 @@ a.sub:active {
 .field > button::before {
   inline-size: 100%;
   block-size: 100%;
+}
+
+:where(button:has(> .tick)) {
+  position: relative;
+}
+
+.tick {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.field > button > .tick {
+  inset: -4px;
+}
+
+:disabled > .tick {
+  display: none;
+}
+
+.tick > input {
+  position: absolute;
+  visibility: hidden;
 }
 
 .field > button::after,

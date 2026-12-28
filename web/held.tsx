@@ -45,12 +45,16 @@ type Held = {
   /** Sends once `ms` are over in which it can be taken back. With `about`, a line on the page says so meanwhile. */
   press: (key: string, of: ToPress) => void;
   undo: (key: string) => void;
+  /** Says on a line what went wrong with something whose view may be gone. */
+  report: (problem: Problem) => void;
 };
 
 /** What the keys of presses that archive begin with, before the ids of the agents. */
 export const ARCHIVE = "archive ";
 /** The same for one that puts an agent off, before its id and until when. */
 export const LATER = "later ";
+
+const REPORT = "report ";
 
 const isAboutList = (key: string) => key.startsWith(ARCHIVE) || key.startsWith(LATER);
 
@@ -224,6 +228,9 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     setPresses(new Map(timed.current));
     setProblems((before) => without(before, key));
   }, []);
+  const report = useCallback((problem: Problem) => {
+    setProblems((before) => new Map([...before, [`${REPORT}${crypto.randomUUID()}`, problem]]));
+  }, []);
   const send = useCallback(
     async (key: string) => {
       const one = timed.current.get(key);
@@ -290,8 +297,8 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     [presses, sentAnswers],
   );
   const held = useMemo(
-    () => ({ presses, sent, answers, problems, press, undo }),
-    [presses, sent, answers, problems, press, undo],
+    () => ({ presses, sent, answers, problems, press, undo, report }),
+    [presses, sent, answers, problems, press, undo, report],
   );
   const [newest] = [...presses].slice(-1);
   useOffered(
@@ -302,7 +309,7 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
   const shown = [...presses].flatMap(([key, { said, about, ms, until }]) =>
     about === undefined ? [] : [{ key, said, about, ms, until }],
   );
-  const failed = [...problems].filter(([key]) => isAboutList(key));
+  const failed = [...problems].filter(([key]) => isAboutList(key) || key.startsWith(REPORT));
   return (
     <HeldContext value={held}>
       {children}

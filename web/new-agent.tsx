@@ -8,7 +8,8 @@ import type { Models, ProjectRow } from "./api.ts";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { namesIn } from "./draft.ts";
-import { back, go } from "./hooks.ts";
+import { useHeld } from "./held.tsx";
+import { back, go, problemOf } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { storedPlaces, storePlaces } from "./kept.ts";
 import { liveCall } from "./live-call.ts";
@@ -19,6 +20,7 @@ import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
+import { afterSwipe } from "./swipe-back.ts";
 
 /** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
 const LAST_PLACE = /^last-(?:project|repository)\//;
@@ -61,12 +63,6 @@ function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Pl
   return asked === "none"
     ? NOWHERE
     : places?.find((one) => one.kind === "project" && one.id === asked);
-}
-
-/** Shows the agent `id`, with the voice call if there is one. */
-function show(id: string): void {
-  liveCall.follow(id);
-  go(`/a/${id}`, true);
 }
 
 export function NewAgent({
@@ -136,6 +132,22 @@ export function NewAgent({
     setPicked(next);
     rememberChoice(all, next);
   };
+  const { report } = useHeld();
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
+  /** Shows the agent `id`, with the voice call if there is one, unless its owner has gone elsewhere meanwhile. */
+  const show = (id: string) =>
+    afterSwipe(() => {
+      if (isOpen.current) {
+        liveCall.follow(id);
+        go(`/a/${id}`, true);
+      }
+    });
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
     { text, files, key }: Sent,
@@ -223,7 +235,20 @@ export function NewAgent({
         placeholder="Describe a task"
         focused
         actionsRef={actions}
-        send={async (message) => show(await start(message, true))}
+        send={async (message) => {
+          try {
+            show(await start(message, true));
+          } catch (error) {
+            if (!isOpen.current) {
+              const { text, signedOut } = problemOf(error);
+              report({
+                text: `The new agent didn’t start: ${text} What you wrote is back in New agent.`,
+                signedOut,
+              });
+            }
+            throw error;
+          }
+        }}
         onTask={async (text, hear) => {
           const key = crypto.randomUUID();
           if (starting.current !== undefined) {
@@ -237,13 +262,9 @@ export function NewAgent({
             }
             return;
           }
-          const from = location.href;
-          const id = await start({ text, files: [], key }, false, (started) =>
-            hear(taskMessageId(started)),
+          show(
+            await start({ text, files: [], key }, false, (started) => hear(taskMessageId(started))),
           );
-          if (location.href === from) {
-            show(id);
-          }
         }}
       />
     </section>
