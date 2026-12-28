@@ -65,6 +65,8 @@ export type AntigravityHost = {
   notice: () => string | undefined;
   /** An image's base64 data, which the conversation may only refer to. */
   dataOf: (image: ImageContent) => string;
+  /** The CLI has finished a turn, and its machine is still awake. */
+  turnEnded?: () => void;
   /** Hears the real context window size reported by `usage_update` for `model`. */
   contextWindow?: (model: string, size: number) => void;
 };
@@ -491,6 +493,7 @@ async function answer(
       continue;
     }
     host.machine.ended();
+    host.turnEnded?.();
     if (event.stop === "end" || event.stop === "length") {
       const health = await bridge.health().catch(() => undefined);
       host.offered(health?.options ?? []);

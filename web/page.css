@@ -322,6 +322,97 @@ p.under {
   scale: 0.92;
 }
 
+.tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-radius: var(--round-full);
+}
+
+@media (width < 860px) {
+  .chat > .bar > .tools {
+    padding-inline: 2px;
+  }
+}
+
+.ring {
+  position: relative;
+  font-size: var(--text-label);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ring > * {
+  grid-area: 1 / 1;
+}
+
+.ring svg {
+  inline-size: 30px;
+  block-size: 30px;
+  rotate: -90deg;
+}
+
+.ring circle {
+  fill: none;
+  stroke: var(--glass-edge);
+  stroke-width: 2.5;
+}
+
+.ring circle + circle {
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+
+.ring[data-low="soon"] circle + circle {
+  stroke: var(--semantic-color-text-warning);
+}
+
+.ring[data-low="out"] circle + circle {
+  stroke: var(--semantic-color-text-negative);
+}
+
+.plan {
+  inline-size: 300px;
+  max-inline-size: calc(100vw - 24px);
+  padding: 16px;
+  border: 0.5px solid var(--glass-edge);
+  border-radius: var(--round-card);
+  background: color-mix(in srgb, var(--fill) 80%, var(--semantic-color-background-canvas));
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.28);
+}
+
+.plan dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plan dl {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: var(--text-dense);
+}
+
+.plan button {
+  inline-size: 100%;
+  min-block-size: 40px;
+  margin-block-start: 14px;
+  border: 0;
+  border-radius: var(--round-full);
+  background: var(--fill);
+  box-shadow: none;
+  color: inherit;
+  font-size: var(--text-dense);
+}
+
+.plan h3,
+.limit h3 {
+  margin: 0 0 8px;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
 .notify {
   display: flex;
   flex-direction: column;
@@ -4715,7 +4806,7 @@ button.number {
     clip-path: inset(50%);
   }
 
-  .chat > .bar > .icon {
+  .chat > .bar > :is(.icon, .tools) {
     position: relative;
     border: 0.5px solid var(--glass-edge);
     background: var(--glass);
@@ -4956,7 +5047,7 @@ button.number {
 
 .doors {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
   gap: 8px;
   margin-block-start: 8px;
 }

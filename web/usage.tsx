@@ -7,7 +7,7 @@ import { NO_USAGE, sumOf } from "../src/usage.ts";
 import type { ModelUsage, UsageReport } from "../src/usage.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
-import { ClaudeLimit } from "./claude-limit.tsx";
+import { PlansLeft } from "./plan-limits.tsx";
 import { costText, countText, dayText, percentText } from "./figure-text.ts";
 import { back, go, useRead } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
@@ -247,7 +247,7 @@ function Report({
           )}
         </>
       )}
-      <ClaudeLimit />
+      <PlansLeft />
       <p className="quiet">
         Recorded since {date.format(report.since)}. An agent’s figures include those of the agents
         it started. Costs are at list price, which a subscription doesn’t charge.

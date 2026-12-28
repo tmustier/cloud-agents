@@ -146,8 +146,8 @@ import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
 import { audioBlock, readAudio } from "./audio";
 import { imageBlock } from "./message-images";
-import { claudeLimits, providerWithHeaders } from "./claude-limits";
-import type { ClaudeLimits } from "./claude-limits";
+import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
+import type { PlanLimits } from "./plan-limits";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
@@ -244,6 +244,8 @@ const toolSays = (text: string, isError = false) => ({
   isError,
 });
 
+// agent-default (not a user rule): 2026-12-28 — how old what the Antigravity CLI said of its plan may get in a conversation.
+const AGY_LIMITS_MS = 5 * 60_000;
 // agent-default (not a user rule): 2026-12-26 — how long judging a run may take before the next look starts it again.
 const JUDGE_MS = 60_000;
 // agent-default (not a user rule): 2026-12-26 — how long the watchdog's model may take before the next look asks again.
@@ -479,7 +481,8 @@ export class Agent extends DurableObject<Env> {
   /** What the run does now, for a report that reaches the list after the step itself did. */
   #step: string | undefined;
   #runnerTarget: RunnerTarget | undefined;
-  #limits: ClaudeLimits | undefined;
+  readonly #plans: { [provider: string]: PlanLimits } = {};
+  #askedAgyAt = 0;
   readonly #retries: ModelRetries;
   readonly #afterFailedRun = new AfterFailedRun();
   #networkChange = Promise.resolve();
@@ -813,7 +816,10 @@ export class Agent extends DurableObject<Env> {
               (response) => {
                 const now = Date.now();
                 this.#retries.heard(response, now);
-                this.#limits = claudeLimits(response.headers, now) ?? this.#limits;
+                const heard = limitsIn(provider.id, response.headers, now);
+                if (heard !== undefined) {
+                  this.#plans[provider.id] = heard;
+                }
               },
             ),
           );
@@ -996,8 +1002,28 @@ export class Agent extends DurableObject<Env> {
         return plan === undefined ? "signed-out" : undefined;
       },
       notice: () => this.#takeSandboxNotice(),
+      turnEnded: () => this.ctx.waitUntil(this.#askAgyLimits()),
       dataOf: (image) => imageData(image, images),
     });
+  }
+
+  /** Has the CLI say how much of its plan is left, which takes it seconds and no model. */
+  async #askAgyLimits(): Promise<void> {
+    const now = Date.now();
+    if (now - this.#askedAgyAt < AGY_LIMITS_MS) {
+      return;
+    }
+    this.#askedAgyAt = now;
+    try {
+      const heard = agyLimits(await this.#antigravity.limits(), Date.now());
+      if (heard !== undefined) {
+        this.#plans[ANTIGRAVITY] = heard;
+        await (await this.#control()).keepPlanLimits(await this.#owner(), { [ANTIGRAVITY]: heard });
+      }
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "agy_limits_unread", error: formatError(error) }));
+    }
   }
 
   #selfId(): string {
@@ -4543,9 +4569,7 @@ export class Agent extends DurableObject<Env> {
     if (retry !== undefined) {
       report.retry = { at: retry.at, why: whyRetrying(retry.error) };
     }
-    if (this.#limits !== undefined) {
-      report.limits = this.#limits;
-    }
+    report.plans = this.#plans;
     await this.#controlFor(record.owner)
       .reportAgentState(record.owner, record.id, report)
       .catch(() => {});

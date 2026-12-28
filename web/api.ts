@@ -21,7 +21,7 @@ import type { Details, ShownDetails } from "../src/details.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
 import type { Sharing } from "../src/sharing.ts";
 import type { AgentProject, ProjectChange } from "../src/agent-projects.ts";
-import type { ClaudeLimits } from "../src/claude-limits.ts";
+import type { Limits } from "../src/plan-limits.ts";
 import type { Found } from "../src/said.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
 import type { TimelineEntry, TimelineEvent, TimelineFile, TimelinePage } from "../src/timeline.ts";
@@ -271,8 +271,7 @@ export const api = {
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
-  /** Null until a model has answered on a Claude subscription. */
-  limits: () => read<ClaudeLimits | null>("/limits"),
+  limits: () => read<Limits>("/limits"),
   search: (text: string) => read<Array<Found>>(`/search?q=${encodeURIComponent(text)}`),
   /** `requestId` makes a retry after a lost answer start the same agent. */
   start: (of: {

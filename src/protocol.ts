@@ -5,7 +5,7 @@ import { contentTypeOf } from "./content-type.ts";
 import type { Landing } from "./landing";
 import type { Project } from "./project";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import type { ClaudeLimits } from "./claude-limits";
+import type { PlanLimits } from "./plan-limits";
 import type { Schedule } from "./schedule";
 import type { UsageByModel } from "./usage";
 import type { SharedAccess, Sharing } from "./sharing";
@@ -113,7 +113,10 @@ export type FirstMessage = Omit<AgentSettings, "model"> & {
 export type AgentFleetReport = {
   /** All it has used so far; missing from an agent that still runs the release before this field. */
   models?: UsageByModel;
-  limits?: ClaudeLimits;
+  /** The Claude subscription's, from an agent that still runs the release before `plans`. */
+  limits?: PlanLimits;
+  /** What it heard of each subscription, by provider. */
+  plans?: { [provider: string]: PlanLimits };
   status: AgentRunState;
   activity?: string;
   sandbox: boolean;

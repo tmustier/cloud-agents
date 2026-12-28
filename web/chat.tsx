@@ -68,7 +68,8 @@ import {
 } from "./hooks.ts";
 import { BackIcon, ChangesIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
-import { figureLine } from "./figure-text.ts";
+import { figureLine, percentText, shareOf } from "./figure-text.ts";
+import { PlanRing } from "./plan-limits.tsx";
 import { FigureCard, Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
 import { MessageBox } from "./message-box.tsx";
@@ -104,7 +105,7 @@ import { Awaited, WatchChips } from "./watch-chips.tsx";
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
 /** What the sheet on a phone shows as buttons above its list. */
-const IN_DOORS: ReadonlySet<string> = new Set(["archive", "later"]);
+const IN_DOORS: ReadonlySet<string> = new Set(["later"]);
 
 /** Kept while the changes stay open beside whichever chat shows. */
 const BESIDE = "beside";
@@ -757,54 +758,64 @@ export function Chat({
               </p>
             )}
           </div>
-          {hasDesktop && !narrow && (
-            <button
-              type="button"
-              className="icon"
-              aria-label="Desktop"
-              title="Desktop"
-              onClick={() => go(`/a/${id}/desktop`)}
-            >
-              <DesktopIcon />
-            </button>
-          )}
-          {isMine && mayArchive && !narrow && (
-            <button
-              type="button"
-              className="icon"
-              aria-label="Archive"
-              title="Archive"
-              onClick={() => void archive()}
-            >
-              <ArchiveIcon />
-            </button>
-          )}
-          {narrow ? (
-            <button
-              type="button"
-              className="icon"
-              aria-label="More"
-              aria-description={[agent?.name, move && moveLine(move), facts]
-                .filter(Boolean)
-                .join(", ")}
-              aria-haspopup="dialog"
-              aria-expanded={showMore}
-              onClick={() => setShowMore(true)}
-            >
-              <MoreIcon />
-            </button>
-          ) : (
-            <Menu
-              items={[
-                {
-                  label: seesChanges ? "Hide changed files" : "Show changed files",
-                  run: async () => showWork(!seesChanges),
-                },
-                ...items,
-              ]}
-              act={act}
-            />
-          )}
+          <div className="tools">
+            {isMine && live !== undefined && (
+              <PlanRing
+                provider={choice.model.split("/")[0] ?? ""}
+                readAgain={busy}
+                context={`${percentText(shareOf(figures))} full`}
+                onUsage={figures.onUsage}
+              />
+            )}
+            {hasDesktop && !narrow && (
+              <button
+                type="button"
+                className="icon"
+                aria-label="Desktop"
+                title="Desktop"
+                onClick={() => go(`/a/${id}/desktop`)}
+              >
+                <DesktopIcon />
+              </button>
+            )}
+            {isMine && mayArchive && (
+              <button
+                type="button"
+                className="icon"
+                aria-label="Archive"
+                title="Archive"
+                onClick={() => void archive()}
+              >
+                <ArchiveIcon />
+              </button>
+            )}
+            {narrow ? (
+              <button
+                type="button"
+                className="icon"
+                aria-label="More"
+                aria-description={[agent?.name, move && moveLine(move), facts]
+                  .filter(Boolean)
+                  .join(", ")}
+                aria-haspopup="dialog"
+                aria-expanded={showMore}
+                onClick={() => setShowMore(true)}
+              >
+                <MoreIcon />
+              </button>
+            ) : (
+              <Menu
+                items={[
+                  {
+                    label: seesChanges ? "Hide changed files" : "Show changed files",
+                    run: async () => showWork(!seesChanges),
+                  },
+                  ...items,
+                ]}
+                act={act}
+              />
+            )}
+          </div>
         </header>
         {!narrow && <Topics topics={agent?.topics} onGoOn={goOn} />}
         <div
@@ -1057,12 +1068,6 @@ export function Chat({
                       </p>
                     )}
                     <div className="doors">
-                      {isMine && mayArchive && (
-                        <Drawer.Close className="door" onClick={() => void archive()}>
-                          <ArchiveIcon />
-                          Archive
-                        </Drawer.Close>
-                      )}
                       {isMine && isHideable && (
                         <Drawer.Close className="door" onClick={() => act(laterItem.run)}>
                           <SnoozeIcon />

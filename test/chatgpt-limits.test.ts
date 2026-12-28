@@ -1,7 +1,7 @@
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { createModels } from "@earendil-works/pi-ai";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { providerWithHeaders } from "../src/claude-limits.ts";
+import { providerWithHeaders } from "../src/plan-limits.ts";
 import { modelProviders } from "../src/models.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 

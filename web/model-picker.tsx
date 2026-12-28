@@ -3,7 +3,8 @@ import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-l
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useRef, useState } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { ClaudeLimit } from "./claude-limit.tsx";
+import { FAMILIES } from "./model-families.ts";
+import { PlansLeft } from "./plan-limits.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import type { ModelOption, Speed } from "../src/protocol.ts";
 
@@ -27,13 +28,6 @@ export function fittingLevel(model: ModelOption | undefined, level: string): str
   const below = LEVELS.slice(0, LEVELS.indexOf(level === "persistent" ? "medium" : level) + 1);
   return below.findLast((one) => model.thinking.includes(one)) ?? model.thinking[0] ?? level;
 }
-
-/** Whose models a sign-in is for, where its provider's name doesn't say it. */
-const FAMILIES = new Map([
-  ["anthropic", "Claude"],
-  ["openai-codex", "GPT"],
-  ["antigravity", "Gemini"],
-]);
 
 /** The providers of `models`, in the order the list of models has them. */
 export function providersOf(
@@ -107,7 +101,7 @@ export function ModelPicker({
               <SearchableDropdown.InputGroup>
                 <SearchableDropdown.Input aria-label="Search models" placeholder="Search models" />
               </SearchableDropdown.InputGroup>
-              <ClaudeLimit />
+              <PlansLeft />
               <SearchableDropdown.Empty>No model matches.</SearchableDropdown.Empty>
               <SearchableDropdown.List aria-label="Models">
                 {ranked === undefined

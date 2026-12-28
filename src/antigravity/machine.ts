@@ -39,6 +39,11 @@ for _ in $(seq 100); do
 done
 echo "FAILED The bridge to the Antigravity CLI did not start: $(tail -n 1 out.log | cut -c1-200)"`;
 
+// Over SSH the CLI reads its sign-in from its file, as in bridge.mjs. It speaks to its server without a model here.
+const LIMITS = `${WITH_AGY}
+export SSH_CONNECTION="127.0.0.1 0 127.0.0.1 22"
+cd /tmp && timeout 30 ${AGY} --no-server usage --json 2>/dev/null`;
+
 export type KeptBridge = {
   token: string;
   epoch: string;
@@ -160,6 +165,11 @@ export class BridgeMachine {
     }
     this.#host.kept.put(next);
     return this.#bridgeOf(next);
+  }
+
+  /** What the CLI prints of its plan's limits. */
+  limits(): Promise<string> {
+    return this.#host.run(LIMITS, {});
   }
 
   /** Has the next turn start the CLI again with the sign-in its owner has by then. */

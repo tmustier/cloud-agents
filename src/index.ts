@@ -809,7 +809,7 @@ async function answerApi(
       });
     }
     if (parts[0] === "limits" && request.method === "GET" && parts.length === 1) {
-      return json((await control.claudeLimits(owner)) ?? null);
+      return json(await control.planLimits(owner));
     }
     if (parts[0] === "usage-report" && request.method === "GET" && parts.length === 1) {
       const days = url.searchParams.get("days") ?? "";

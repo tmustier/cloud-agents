@@ -1,0 +1,150 @@
+import { Popover } from "@earendil-works/elanor-react";
+import { useEffect, useState } from "react";
+import { limitsLeft } from "../src/plan-limits.ts";
+import type { LimitWindow, PlanLimits } from "../src/plan-limits.ts";
+import { ago } from "./agent-list.tsx";
+import { api } from "./api.ts";
+import { percentText } from "./figure-text.ts";
+import { useRead } from "./hooks.ts";
+import { FAMILIES } from "./model-families.ts";
+
+const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+const dayAndTime = new Intl.DateTimeFormat("en-GB", {
+  weekday: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const shareLeft = ({ used }: LimitWindow): number => Math.max(0, Math.min(1, 1 - used));
+
+const DAY = 24;
+const WEEK = 7 * DAY;
+
+const windowName = (hours: number): string =>
+  hours === WEEK
+    ? "This week"
+    : hours < DAY
+      ? `${Math.round(hours)} hours`
+      : `${Math.round(hours / DAY)} days`;
+
+const resetText = ({ hours, resetsAt }: LimitWindow): string =>
+  `resets ${(hours < DAY ? time : dayAndTime).format(resetsAt)}`;
+
+// agent-default (not a user rule): 2026-12-26 — how often an open screen checks what has ended.
+const TICK_MS = 60_000;
+
+function useMinute(): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+function Windows({ limits, now }: { limits: PlanLimits; now: number }) {
+  const asOf = ago(limits.at, now);
+  return (
+    <>
+      {limits.windows.map((window) => (
+        <div key={window.hours}>
+          <dt>{windowName(window.hours)}</dt>
+          <dd>
+            {percentText(shareLeft(window))} left
+            {window.used > 0 && <span className="quiet">, {resetText(window)}</span>}
+          </dd>
+        </div>
+      ))}
+      {asOf !== "now" && (
+        <div>
+          <dt>As of</dt>
+          <dd className="quiet">{asOf} ago</dd>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** What is left of each subscription; nothing until a model has answered on one, or once its windows have ended. */
+export function PlansLeft() {
+  const { value } = useRead(api.limits);
+  const now = useMinute();
+  const plans = Object.entries(value?.plans ?? {}).flatMap(([provider, kept]) => {
+    const limits = limitsLeft(kept, now);
+    return limits === undefined ? [] : [{ provider, limits }];
+  });
+  return plans.map(({ provider, limits }) => (
+    <section key={provider} className="limit">
+      <h3>{FAMILIES.get(provider) ?? provider}</h3>
+      <dl className="detail">
+        <Windows limits={limits} now={now} />
+      </dl>
+    </section>
+  ));
+}
+
+// agent-default (not a user rule): 2026-12-28 — from how little on the ring warns.
+const LOW = 0.25;
+const NEARLY_OUT = 0.05;
+
+/** How much is left of the subscription a chat's model runs on, by its scarcest window, which a press spells out. */
+export function PlanRing({
+  provider,
+  readAgain,
+  context,
+  onUsage,
+}: {
+  provider: string;
+  /** Has it read again whenever this changes. */
+  readAgain: unknown;
+  /** How full the conversation is, in words. */
+  context: string;
+  onUsage: () => void;
+}) {
+  const { value, refresh } = useRead(api.limits);
+  const now = useMinute();
+  useEffect(() => void refresh(), [readAgain, now, refresh]);
+  const limits = limitsLeft(value?.plans[provider], now);
+  if (limits === undefined) {
+    return null;
+  }
+  const left = Math.min(...limits.windows.map(shareLeft));
+  const name = FAMILIES.get(provider) ?? provider;
+  return (
+    <Popover.Root>
+      <Popover.Trigger
+        className="icon ring"
+        aria-label={`${percentText(left)} of ${name} left`}
+        title={`${percentText(left)} of ${name} left`}
+        data-low={left < NEARLY_OUT ? "out" : left < LOW ? "soon" : undefined}
+      >
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="16" cy="16" r="14" />
+          <circle
+            cx="16"
+            cy="16"
+            r="14"
+            pathLength="100"
+            strokeDasharray={`${Math.max(left * 100, 0.01)} 100`}
+          />
+        </svg>
+        <span>{Math.round(left * 100)}</span>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="end" sideOffset={8}>
+          <Popover.Popup className="plan">
+            <h3>{name}</h3>
+            <dl className="detail">
+              <Windows limits={limits} now={now} />
+              <div>
+                <dt>This chat</dt>
+                <dd>{context}</dd>
+              </div>
+            </dl>
+            <Popover.Close onClick={onUsage}>Tokens and cost</Popover.Close>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}

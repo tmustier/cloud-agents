@@ -1179,8 +1179,24 @@ const MODELS = {
 
 const DAY_MS = 86_400_000;
 const LIMITS = {
-  at: Date.now() - 4 * 60_000,
-  windows: [{ hours: 168, used: 0.31, resetsAt: Date.now() + 3 * DAY_MS }],
+  at: 0,
+  windows: [],
+  plans: {
+    anthropic: {
+      at: Date.now() - 4 * 60_000,
+      windows: [
+        { hours: 5, used: 0.24, resetsAt: Date.now() + 2 * 3_600_000 },
+        { hours: 168, used: 0.18, resetsAt: Date.now() + 3 * DAY_MS },
+      ],
+    },
+    antigravity: {
+      at: Date.now(),
+      windows: [
+        { hours: 5, used: 0.01, resetsAt: Date.now() + 3_600_000 },
+        { hours: 168, used: 0.77, resetsAt: Date.now() + 2 * DAY_MS },
+      ],
+    },
+  },
 };
 const used = (cost) => ({
   input: Math.round(cost * 9e3),

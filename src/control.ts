@@ -52,8 +52,8 @@ import { makePushKeys, pushedBy, pushedWords, pushRequest } from "./web-push";
 import type { PushDevice, Pushed, PushKeys } from "./web-push";
 import { VISITS_SQL, visitsParameters, visitsText } from "./site-visits";
 import type { VisitRow, VisitsQuery } from "./site-visits";
-import { limitsLeft } from "./claude-limits";
-import type { ClaudeLimits } from "./claude-limits";
+import { limitsLeft } from "./plan-limits";
+import type { Limits, PlanLimits } from "./plan-limits";
 import { UsageLedger } from "./usage";
 import type { UsageReport } from "./usage";
 import { CloudflareLedger, investigationTask } from "./cloudflare-costs";
@@ -1739,9 +1739,10 @@ export class Control extends DurableObject<Env> {
         );
       }),
     );
-    if (report.limits !== undefined) {
-      this.#keepLimits(owner, report.limits);
-    }
+    this.keepPlanLimits(owner, {
+      ...(report.limits !== undefined && { anthropic: report.limits }),
+      ...report.plans,
+    });
   }
 
   /** What `owner`'s agents used, and what the Cloudflare account cost once the owner has given a key to read it. */
@@ -1874,22 +1875,34 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  claudeLimits(owner: string): ClaudeLimits | undefined {
-    return limitsLeft(this.ctx.storage.kv.get<ClaudeLimits>(`claudeLimits:${owner}`), Date.now());
+  /** What is known to be left of each of `owner`'s subscriptions. */
+  planLimits(owner: string): Limits {
+    const now = Date.now();
+    const kept = Object.entries(this.#keptPlans(owner)).flatMap(([provider, limits]) => {
+      const left = limitsLeft(limits, now);
+      return left === undefined ? [] : [[provider, left] as const];
+    });
+    const plans = Object.fromEntries(kept);
+    return { ...(plans["anthropic"] ?? { at: 0, windows: [] }), plans };
   }
 
-  #keepLimits(owner: string, limits: ClaudeLimits): void {
+  #keptPlans(owner: string): { [provider: string]: PlanLimits } {
     const { kv } = this.ctx.storage;
-    if (limits.at > (kv.get<ClaudeLimits>(`claudeLimits:${owner}`)?.at ?? 0)) {
-      kv.put(`claudeLimits:${owner}`, limits);
+    const claude = kv.get<PlanLimits>(`claudeLimits:${owner}`);
+    return kv.get(`planLimits:${owner}`) ?? (claude === undefined ? {} : { anthropic: claude });
+  }
+
+  keepPlanLimits(owner: string, heard: { [provider: string]: PlanLimits }): void {
+    const kept = this.#keptPlans(owner);
+    const newer = Object.entries(heard).filter(([id, { at }]) => at > (kept[id]?.at ?? 0));
+    if (newer.length > 0) {
+      this.ctx.storage.kv.put(`planLimits:${owner}`, { ...kept, ...Object.fromEntries(newer) });
     }
   }
 
   /** What an agent heard before now was about another sign-in. */
   #forgetLimits(owner: string, provider: string): void {
-    if (provider === "anthropic") {
-      this.#keepLimits(owner, { at: Date.now(), windows: [] });
-    }
+    this.keepPlanLimits(owner, { [provider]: { at: Date.now(), windows: [] } });
   }
 
   setAgentStep(owner: string, id: string, step: string): void {

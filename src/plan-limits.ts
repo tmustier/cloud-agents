@@ -1,0 +1,126 @@
+import type { Api, Provider, ProviderResponse } from "@earendil-works/pi-ai";
+import { isJsonObject } from "./parse.ts";
+
+export type LimitWindow = {
+  hours: number;
+  /** How much of it is used, 0 to 1. */
+  used: number;
+  resetsAt: number;
+};
+
+/** How much of a subscription was used when its provider last said. */
+export type PlanLimits = { at: number; windows: Array<LimitWindow> };
+
+/** `GET /limits`: every subscription's by its provider. Beside them the Claude subscription's, as pages from before `plans` read it. */
+export type Limits = PlanLimits & { plans: { [provider: string]: PlanLimits } };
+
+const CLAUDE_WINDOWS = [
+  { name: "5h", hours: 5 },
+  { name: "7d", hours: 7 * 24 },
+];
+
+type Headers = { [name: string]: string };
+
+const numberIn = (headers: Headers, name: string): number | undefined => {
+  const value = Number.parseFloat(headers[name] ?? "");
+  return Number.isFinite(value) ? value : undefined;
+};
+
+/**
+ * Anthropic's answers to a subscription's sign-in carry these headers, which it does not document: one set for each
+ * window the subscription has. An API key's have none. Utilization is a share from 0 to 1, and a reset is in seconds since 1970.
+ */
+function claudeWindows(headers: Headers): Array<LimitWindow> {
+  return CLAUDE_WINDOWS.flatMap(({ name, hours }) => {
+    const used = numberIn(headers, `anthropic-ratelimit-unified-${name}-utilization`);
+    const reset = numberIn(headers, `anthropic-ratelimit-unified-${name}-reset`);
+    return used === undefined || reset === undefined
+      ? []
+      : [{ hours, used, resetsAt: reset * 1000 }];
+  });
+}
+
+/** ChatGPT's answers to Codex say the same of up to two windows, in percent and minutes; a plan may have only one. */
+function chatGptWindows(headers: Headers, now: number): Array<LimitWindow> {
+  return ["primary", "secondary"].flatMap((name) => {
+    const percent = numberIn(headers, `x-codex-${name}-used-percent`);
+    const minutes = numberIn(headers, `x-codex-${name}-window-minutes`);
+    const reset = numberIn(headers, `x-codex-${name}-reset-at`);
+    const after = numberIn(headers, `x-codex-${name}-reset-after-seconds`);
+    const resetsAt =
+      reset === undefined ? (after === undefined ? undefined : now + after * 1000) : reset * 1000;
+    return percent === undefined || !minutes || resetsAt === undefined
+      ? []
+      : [{ hours: minutes / 60, used: percent / 100, resetsAt }];
+  });
+}
+
+/** What the headers of an answer say of the subscription that `provider` signs in to. */
+export function limitsIn(provider: string, headers: Headers, now: number): PlanLimits | undefined {
+  const windows =
+    provider === "anthropic"
+      ? claudeWindows(headers)
+      : provider === "openai-codex"
+        ? chatGptWindows(headers, now)
+        : [];
+  return windows.length === 0 ? undefined : { at: now, windows };
+}
+
+const AGY_WINDOWS = new Map([
+  ["gemini-5h", 5],
+  ["gemini-weekly", 7 * 24],
+]);
+
+/** What `agy usage --json` printed of the Gemini models. It names no reset for a window nothing was used of. */
+export function agyLimits(printed: string, now: number): PlanLimits | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(printed);
+  } catch {
+    return undefined;
+  }
+  const command = isJsonObject(value) ? value["command"] : undefined;
+  const data = isJsonObject(command) ? command["data"] : undefined;
+  const groups = isJsonObject(data) && Array.isArray(data["groups"]) ? data["groups"] : [];
+  const windows = groups
+    .flatMap((group) =>
+      isJsonObject(group) && Array.isArray(group["buckets"]) ? group["buckets"] : [],
+    )
+    .flatMap((bucket) => {
+      const hours = isJsonObject(bucket) ? AGY_WINDOWS.get(String(bucket["id"])) : undefined;
+      const left = isJsonObject(bucket) ? bucket["remaining_fraction"] : undefined;
+      if (hours === undefined || typeof left !== "number" || !isJsonObject(bucket)) {
+        return [];
+      }
+      const reset = Date.parse(String(bucket["reset_time"]));
+      return [
+        { hours, used: 1 - left, resetsAt: Number.isNaN(reset) ? now + hours * 3_600_000 : reset },
+      ];
+    })
+    .toSorted((a, b) => a.hours - b.hours);
+  return windows.length === 0 ? undefined : { at: now, windows };
+}
+
+/** `limits` without the windows that have ended since, of which only the next answer can tell. */
+export function limitsLeft(limits: PlanLimits | undefined, now: number): PlanLimits | undefined {
+  const windows = limits?.windows.filter(({ resetsAt }) => resetsAt > now) ?? [];
+  return limits === undefined || windows.length === 0 ? undefined : { at: limits.at, windows };
+}
+
+/** `provider`, telling what the headers of its answers say, refusals among them. */
+export function providerWithHeaders<TApi extends Api>(
+  provider: Provider<TApi>,
+  tell: (response: ProviderResponse) => void,
+): Provider<TApi> {
+  return {
+    ...provider,
+    streamSimple: (model, context, options) =>
+      provider.streamSimple(model, context, {
+        ...options,
+        onResponse: async (response, of) => {
+          tell(response);
+          await options?.onResponse?.(response, of);
+        },
+      }),
+  };
+}
