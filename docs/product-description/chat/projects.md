@@ -74,7 +74,7 @@ Source: `web/project-move.tsx`, `web/chat.tsx`, `web/settings-projects.tsx`, `we
 
 ## Interactions with other systems
 
-**Access and sharing.** Project settings and agent settings are separate. Changing destination can override a previously private child.
+**Access and sharing.** A project belongs to its owner. Sharing its agents gives other members, including admins, access to those agents but not to the project, its ID or its name. The agent’s repository is separate and can still appear. See [Sharing](sharing.md). Changing destination can override a previously private child.
 
 **What is kept, and where.** The Worker keeps project IDs, names, repository defaults and optional sharing. Names are trimmed, internal spaces collapsed, unique ignoring case and 1–60 characters long.
 

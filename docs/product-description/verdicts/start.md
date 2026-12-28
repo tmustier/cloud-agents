@@ -21,7 +21,7 @@
 | ST19 | left | The page still lacks explicit runner, branch, initial name and network controls; adding CLI-level setup is a new flow. |
 | ST20 | gone | The project-heading + buttons are gone. A list + and a separately labelled attachment button remain (web/agent-list.tsx, web/message-box.tsx). |
 | ST21 | left | Contextual labels remain. The Settings number counts live heads; the family operation can affect more agents (src/agent-projects.ts). |
-| ST22 | left | Shared rows still include project metadata. Removing it across sheet, search and clients is an access policy change (src/sharing.ts forMember). |
+| ST22 | fixed | forMember omits the project ID and name for read and prompt shares. A project grant shares its agents, not the project. Offline checks cover the owner, a member and a second admin across /projects, /list, /agents?shared=1 and page bootstrap. |
 | ST23 | gone | The list and its approval data use a single refresh with one failure notice (useAgents). |
 | ST24 | fixed | New: a stale explicit project address could fall back to a different remembered project. It now requires an explicit place choice (NewAgent). |
 | ST25 | fixed | New: moving a child also moves ancestors and siblings, not just its descendants. MoveDialog now describes Control.moveAgent’s full family scope. |
