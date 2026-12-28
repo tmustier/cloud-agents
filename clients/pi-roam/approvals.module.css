@@ -6,6 +6,8 @@
 }
 
 .approval {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
@@ -26,4 +28,9 @@
 .buttons {
 	display: flex;
 	gap: 8px;
+}
+
+.deadline {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
 }

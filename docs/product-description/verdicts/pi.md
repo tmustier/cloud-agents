@@ -15,7 +15,7 @@
 | PI-13 | kept | `look` syncs archive state, not names or pins. Pi pins and Worker pins have different lifetimes and effects. |
 | PI-14 | fixed | `messages.ts` now says “Configured for” rather than claiming a live connection. Settings has `ErrorLine` for failed refreshes; no global outage banner. |
 | PI-15 | kept | `choiceFor` maps to Pi’s available provider models. Pi cannot select a model absent from its own catalogue. |
-| PI-16 | left | `approvals.tsx` still shares an action across the cards and has no reason or deadline control. Per-call identity is already passed; richer controls need a design. |
+| PI-16 | fixed | `approvals.tsx` gives each call its own `useAction`, reason, named controls and local deadline. `test/waits.test.tsx` holds one decision while refusing a second with the same key, checks error placement, and checks German, expired and read-only cards. |
 | PI-17 | kept | A session needs a Worker host before its first message for its socket and workspace. Deferring creation changes that contract. |
 | PI-18 | kept | The plugin renders `cloud.message`, not all durable tool results. Native files, comparisons, maps and portals would need new Pi renderers. |
 | PI-19 | fixed | `SessionList.look` reports a match error with its agent id and continues to later rows unless cancelled. |
@@ -28,4 +28,4 @@
 | PI-26 | kept | “Choose a repository…” opens Pi’s location browser. `cloudFiles` exposes repositories under owner folders rather than a new searchable list. |
 | PI-27 | kept | `InCloud` resolves `agentOf` through the use capability. A viewer-only lookup would change the plugin’s permission contract. |
 | PI-28 | kept | `pageAt` reads Pi’s change-location command. No equivalent supported start-location setter was found. |
-| PI-29 | left | `watch-chips.tsx` ends a watch or schedule immediately; the page’s Undo mechanism is not available inside Pi. |
+| PI-29 | fixed | `watch-chips.tsx` offers Undo in the chip for five seconds. Pi’s Chrome test undoes one while another ends and checks that changing agent cancels the old timer. |

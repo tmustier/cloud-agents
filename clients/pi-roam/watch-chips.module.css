@@ -11,6 +11,12 @@
 	cursor: pointer;
 }
 
+.undo {
+	font: var(--semantic-typography-ui-secondary);
+	text-decoration: underline;
+	flex-shrink: 0;
+}
+
 .when:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
 }
