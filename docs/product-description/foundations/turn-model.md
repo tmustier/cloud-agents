@@ -1,115 +1,70 @@
-# The turn model
-
-How a message becomes work, what can happen in the middle, and what is decided at the end. This is the unit every feature document's five phases are built on. States of the agent are in [agent-states.md](agent-states.md); the page's side of sending is in [chat/sending.md](../chat/sending.md).
+# How a message becomes work
 
 ## Summary
 
-A *run* starts when an agent at rest accepts a message or is *woken*, and ends when it has nothing left to do. Runs last from seconds to hours and continue with nobody watching. While one is in progress, further messages either *steer* it or *queue* behind it. The owner can *stop* it. When it ends, the product decides once what it came to and whom to tell.
-
-```mermaid
-stateDiagram-v2
-    [*] --> at_rest
-    at_rest --> working : a message is accepted / a wake
-    working --> working : a steer is taken at the next step
-    working --> parked : a tool waits (an approval, a child with wait=true, a timer)
-    parked --> working : the approval is decided, the child reports, the time passes
-    working --> working : a queued message starts the next turn of the same run
-    working --> ended_answered : nothing left to do
-    working --> ended_failed : the model or host fails for good
-    working --> ended_stopped : Stop
-    parked --> ended_stopped : Stop
-    ended_answered --> judged : the judge returns (seconds, at most about 1 min)
-    judged --> told : owed, asks, not a child, not seen within 15 s
-    ended_failed --> told : owed, not a child, not seen within 15 s
-    ended_answered --> working : a message or wake arrives first (the verdict is dropped)
-    judged --> working : a message or wake
-    told --> working : a message or wake
-    ended_failed --> working : a message or wake
-    ended_stopped --> working : a message or wake
-```
+A **turn** is what a reader groups under one input. A **run** is work the agent is doing. A steer can begin a visible turn without waiting for a second run. One answer can settle several inputs. A tool can wait on a person, another agent or time without the run ending.
 
 ## What can start a run
 
-| Cause | Shown in the conversation as | Owed to the owner | Who is told the answer |
-| --- | --- | --- | --- |
-| The owner writes (page, CLI, Pi, Slack thread, list buttons) | the owner's bubble | yes | the page; the Slack thread if it came from one |
-| Another member prompts a shared agent | a bubble with their name | yes (to the agent's owner, not the member) | the owner's list; the member gets no signal |
-| Another agent writes (`agent_send`, or `agent_start` for the first message) | a message with that agent's name, linked | no | the sending agent, as a tool result or a *report* |
-| A child reports back | a report row with the child's name | yes (seen: the parent goes unread after each report) | — |
-| A schedule comes due, or its script prints or fails | an event row from the schedule | yes | — |
-| News from a watch (GitHub, Cloudflare) | an event row with the address and first line | yes | — |
-| The watchdog (a small model that checks a long run for being stuck: after 15 min, then every 3 min, at most 2 nudges) | an event row; only ever arrives mid-run | does not start runs | — |
-| An approval is decided | nothing new; the parked tool call completes or is refused | the run it belongs to | — |
+| Source | What enters the conversation | Where an answer can go |
+| --- | --- | --- |
+| Page, CLI or Pi | A typed or spoken request, sometimes files, quotes, comments, map selections or an explicit answer. | The agent’s own conversation. The sender can ask for a particular operation’s result. |
+| Slack | A message tied to its channel and thread. | That input’s thread. Not every later turn of the same agent. |
+| Shared writer | The writer’s message in the owner’s conversation, at the owner’s cost. | The conversation. The writer does not become the approver. |
+| Agent request | A child’s starting task or a message to an existing agent. | To the requester of that operation, inline if waiting or as later news. |
+| Child report | News that can wake the parent. | A parent’s new answer. No automatic subscription to the child’s future scheduled turns. |
+| Schedule, GitHub or Worker | A labelled event, possibly with script output or an error. | A later answer if there is news. A quiet result can keep the previous answer. |
+| Retry | Another attempt at unfinished work rather than another copy of the owner’s question. | A result, a new retry or a failure. |
 
-Every one of these goes through the same door, so each also: clears the `stopped` flag, clears the previous run's outcome (line, question, replies) once accepted, restores the agent if archived, and, if a person wrote, updates "when the owner last wrote", which moves the row up its group.
+An approval is a decision about a call **inside** a run. A portal visitor can start a machine without starting a model run. An empty successful script can finish an occurrence without waking the agent.
 
 ## What a message does on arrival
 
-| The agent is | The message is sent to steer | The message is sent to queue |
-| --- | --- | --- |
-| at rest | starts a run | starts a run |
-| working | read by the agent at the next gap between model requests (two steers waited about 7 s behind one answer; a steer sent during an approval waits as long as the approval), inside the current turn; until then it shows under the conversation as "Sending to the running agent" | waits until the run would end, then starts the next turn; until then shows as "Queued" |
+```mermaid
+stateDiagram-v2
+    [*] --> Draft
+    Draft --> Sending: Send or Queue
+    Sending --> Draft: refused, original not already observed
+    Sending --> Pending: accepted while busy
+    Sending --> Working: accepted at rest
+    Pending --> Working: steer taken or next run starts
+    Pending --> Withdrawn: human input not taken before Stop
+    Working --> Parked: gated call
+    Parked --> Working: decision or deadline
+    Parked --> Interrupted: Stop
+    Working --> Interrupted: Stop
+    Working --> Resolved: answer, quiet or failure
+    Resolved --> Assessed: judge or fallback
+    Assessed --> Seen: owner reads through end
+    Assessed --> Told: eligible alert delivered
+```
 
-Which senders steer: the page's message box steers when the page believes the agent is working at the press (so a second message sent within the moment before the page learns the first started a run is *queued* instead; seen); suggested replies, "Ship", "Review" and the list's "Yes"/"No" always queue, but are only offered at rest; the CLI and `agent_send` choose (`--steer`, `steer=true`); Slack thread replies queue; schedules, watches and child reports queue.
-
-A message carries a key from its sender. The same key delivered twice counts once, which is what makes the page's retries safe.
+The page orders sends to one agent within that page. A repeated submission id identifies a retry; words alone do not. A successful network request is evidence of acceptance, not of reading or acting. The next opportunity to steer is not necessarily now. A follow-up explicitly waits for the run to finish. The ordinary box queues corrections behind an approval; the approval itself has a change field for refusing the proposed action with a reason. [Sending](../chat/sending.md) and [approvals](../chat/approvals.md).
 
 ## Stop
 
-Two different actions carry the name.
-
-**Stopping the run** (the Stop button in the message box, `cloud-agents abort`): the model request or tool in progress is cut; what the agent had written so far in the turn is kept in the conversation (seen with the CLI's `log` after `abort`); tool calls in flight show as "stopped"; messages that were waiting (steers not yet taken, queued ones) are *withdrawn* from the conversation, except child reports, schedule and watch news, which are kept and will start a run. The page whose Stop button was pressed puts the withdrawn messages this person wrote back into its message box, as plain text without attachments, joined by blank lines. Stopped any other way (the menu, another tab, the CLI) they are returned to nobody, or to the wrong tab. See [chat/sending.md](../chat/sending.md). The agent is at rest as `idle` with no status line. Nothing is unread, nothing needs you, nobody is told. Schedules, watches, portals and the sandbox are untouched.
-
-**Stopping the agent** ("Stop it and its agents" in the ⋯ menu, `cloud-agents stop [--tree]`, `!stop [--tree]`, `agent_stop`): as above, and also every schedule is removed, every portal closed, every watch ended, and the sandbox shut down (its files saved first; a warning comes back if that failed, which the page does not show). Run state becomes `stopped` until the next message. From the page this always includes every agent below.
-
-> Technical note: a run stopped while kept messages (a child's report, news) were waiting starts again at once on those messages, so "Stop" can appear not to have worked.
+The square sends Stop at once. If earlier local sends arrive late, a catch-up request names their ids and has no effect when they are no longer pending. An interrupted model run can leave partial text and an event identifying who stopped it. Unconsumed human inputs appear as withdrawals with their files; retained system events can wait for the next message. A stale decision cannot execute a stopped call. The family operation also ends watches, schedules, portals and machines. A family member that had already finished keeps its result and explicit question even during assessment. [All the interruption cases](../cross-cutting/interrupts.md).
 
 ## The end of a run
 
-1. The agent notices it has nothing in progress and nothing pending.
-2. **Answered:** the run's last entry is recorded; the *judge* is started (one at a time per agent; a newer run cancels an older verdict). **Failed:** the outcome is recorded at once with the reason. **Stopped:** the record of what was asked is dropped.
-3. The row is reported to the list (status, line, cost, said-through, owed).
-4. The sandbox's files are saved if they changed.
-5. Replies owed to others are delivered: a parent gets the child's last answer (as the result of a waiting tool call, or as a new message that wakes it); a Slack thread gets it as a post. Failures here retry every 5 seconds.
-6. If the agent asked to be archived and the run ended answered with nothing asked, it is archived.
-7. If the owner is to be told ([agent-states](agent-states.md#what-the-last-run-came-to)), that is scheduled for 15 seconds later and skipped if the owner has seen the entry by then or the answer already reached Slack.
-
-What the owner is left with, by ending:
-
-| Ending | Row | Chat | Told |
-| --- | --- | --- | --- |
-| Answered, reports only | blue dot until seen; the judge's line | turn folded to "Worked for …"; last answer; next steps | no |
-| Answered, asks | "?"; "Asks …"; replies | the same, with suggested replies | push, or Slack if no device took it, after 15 s unless seen |
-| Answered with no text | blue dot; "Finished without an answer" | turn folded; nothing new to read | no |
-| Judge unavailable | "?"; first line of the answer; no replies | last answer | no |
-| Failed | "!"; "Failed: *reason*" | "The run ended: *detail*" | push, else Slack: "It stopped before it was done" |
-| Stopped | no mark, no line | tool calls marked stopped; withdrawn messages back in the box | no |
+1. The last entries, any error and the agent’s live state settle. The Worker records which answer is owed and through which entry. The list can have the answer before the judge’s words are ready.
+2. A plain `NO_REPLY` without a newly opened question preserves the prior outcome. A failed run has an explanation. For an ordinary answer a smaller model can supply a title, status and replies. An explicit question has stronger identity than the interpretation of prose.
+3. At rest a result newer than the owner’s read cursor can become unread. A person’s message counts as owed. Non-agent wakes of a top-level agent can count too; the ordinary reply of a child to its parent is not the owner’s personal task. Reading clears an inferred need, not an explicit unanswered request.
+4. A definite question or failure on an owed top-level run can schedule an alert. Seen work or work already delivered through Slack or an explicit alert need not be sent again. An uncertain verdict does not by itself notify. A failed ordinary alert can be retried; the initial approval alert has a different path.
+5. A response due to an agent or Slack is routed by input, not by the last person to visit the conversation. A local page becoming hidden does not suspend this process.
 
 ## What the owner can do during a run
 
-Everything. Nothing in the page is locked by a run except: archiving that family; "Compact the conversation" (replaced in the menu by "Stop it and its agents"); and the next steps (replies, Ship, Review), which are hidden. The owner can write (steers), change the model or thinking level (applies "from the next model request on"), open Changes (read live from the running sandbox), watch or use the Desktop, open portals, rename, pin, move, share, and leave.
+Compose, send a steer, queue a follow-up, stop the run, decide a real card, change setup where available, inspect steps, open Changes or the Desktop, or leave. A retry or a stop can race with the last model answer. The agent can finish before the owner decides whether to interrupt. Changes to its model do not modify an already dispatched request.
 
 ## Timings
 
-| What | Value |
+| Interval | Meaning |
 | --- | --- |
-| Judge request timeout | 60 s, 2 retries on transport failure |
-| Delay before telling the owner | 15 s |
-| Tell retries | 1 min doubling to 1 h |
-| Approval wait | 24 h |
-| Parent waiting on a child with `wait=true` | 24 h |
-| Reply delivery retry | 5 s |
-| Watchdog | first check after 15 min of a run, then every 3 min, at most 2 nudges, 10 min cooldown |
-| Stream ping | every 15 s |
+| 380 ms | Hold Send for the queue menu when offered. |
+| Five seconds | Local Undo for explicit answers, skips, refusal, archive, Later and ending a watch or schedule. Hiding the page can shorten it. |
+| Ten seconds | The page’s local approval Undo. Other clients need not hold their decisions. |
+| About 15 seconds | Time a qualifying result gives the page to report reading before an automatic alert is due. A failed tell retries from a minute, increasing to an hour. |
+| 24 hours | A parked approval’s lifetime, not a promise that the tool will execute. |
 
-Source: `src/agent.ts` (`deliver`, `abort`, `stop`, `#reconcile`, `#settleRun`, `#tellOwner`, `#noteFromWatchdog`, constants at the top), `src/outcome.ts`, `src/watchdog.ts`, `src/index.ts` (`messages`, `abort`, `stop` routes), `web/chat.tsx` (`stop`, `post`), `web/next-steps.tsx`.
-
-## Open questions and verification
-
-- Read from code. What exactly "at its next step" means for a steer (between tool calls, or between model requests) is decided inside `pi-durable` and was not read.
-- "Stop" restarting at once on a kept message is inferred from `keepOnAbort`; not seen.
-- The page shows no difference between a steer the agent has taken and one still waiting beyond the note under the conversation disappearing.
-- The warning from a failed save when stopping an agent is returned by the Worker and dropped by the page.
-- Slack thread replies and schedules queue rather than steer: confirm in [interfaces/slack.md](../interfaces/slack.md).
-
-Verified against tmustier/cloud-agents commit `503c472`
+These are product settings, not measured latency guarantees. Source: `src/agent.ts` (`#submit`, `#abortRun`, `#settleRun`, `#judgeRun`, `#tellOwner`, `#reconcile`), `src/outcome.ts`, `src/agent-rows.ts`, `web/held.tsx`, `web/message-box.tsx`, `web/sending.ts`. See [agent states](agent-states.md), [instructions](../interfaces/agent-instructions.md) and [verification](../verification/README.md).
