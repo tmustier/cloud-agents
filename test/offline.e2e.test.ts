@@ -457,35 +457,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(JSON.stringify(tools)).not.toContain("add_account");
   });
 
-  it("runs a Slack post once even when Slack retries after the answer", async () => {
-    await slackButtons();
-    const root = "177.0001";
-    const post = async (ts: string, text: string) => {
-      const request = await slackMention(worker.url, {
-        user: "U0FFL1NE",
-        ts,
-        text,
-        thread_ts: ts === root ? undefined : root,
-      });
-      expect((await fetch(request)).status).toBe(200);
-    };
-    const thread = async () =>
-      (await rows("/agents")).filter(({ requestId }) => requestId === `slack:C1:${root}`);
-    await post(root, "First");
-    const agent = await vi.waitUntil(async () => (await thread())[0], WAIT);
-    const id = String(agent["id"]);
-    await says(id, "assistant", "First");
-    await post(root, "First");
-    await post("177.0002", "!queue Next");
-    await says(id, "assistant", "Next");
-    expect(await thread()).toHaveLength(1);
-    const transcript = await rows(`/agents/${id}/transcript`);
-    expect(transcript.filter(({ role }) => role === "user").map(({ text }) => text)).toEqual([
-      "First",
-      "Next",
-    ]);
-  });
-
   async function slackButtons() {
     const secret = SLACK_SECRET;
     await worker.api("PUT", "/credentials/slack-signing-secret", { type: "api_key", key: secret });
@@ -516,6 +487,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
   const slackBot = (key: string) =>
     worker.api("PUT", "/credentials/slack-bot", { type: "api_key", key });
   const slackCalls = () => rows("/offline/slack");
+
+  it("runs and answers a Slack post once even when Slack retries after the answer", async () => {
+    await slackButtons();
+    await slackBot("offline-bot");
+    const root = "177.0001";
+    const post = async (ts: string, text: string) => {
+      const request = await slackMention(worker.url, {
+        user: "U0FFL1NE",
+        ts,
+        text,
+        thread_ts: ts === root ? undefined : root,
+      });
+      expect((await fetch(request)).status).toBe(200);
+    };
+    const replies = async () =>
+      (await slackCalls())
+        .filter(({ channel, thread_ts }) => channel === "C1" && thread_ts === root)
+        .map(({ text }) => String(text));
+    try {
+      await post(root, "First");
+      await vi.waitFor(async () => expect(await replies()).toContain("You said: First"), WAIT);
+      await post(root, "First");
+      await post("177.0002", "!queue Next");
+      await vi.waitFor(async () => expect(await replies()).toContain("You said: Next"), WAIT);
+      expect((await replies()).toSorted()).toEqual([
+        expect.stringContaining("Started agent"),
+        "You said: First",
+        "You said: Next",
+      ]);
+      const thread = (await rows("/agents")).filter(
+        ({ requestId }) => requestId === `slack:C1:${root}`,
+      );
+      expect(thread).toHaveLength(1);
+      const transcript = await rows(`/agents/${String(thread[0]?.["id"])}/transcript`);
+      expect(transcript.filter(({ role }) => role === "user").map(({ text }) => text)).toEqual([
+        "First",
+        "Next",
+      ]);
+    } finally {
+      await worker.api("DELETE", "/credentials/slack-bot");
+    }
+  });
 
   async function requestCards() {
     const body = JSON.stringify({
