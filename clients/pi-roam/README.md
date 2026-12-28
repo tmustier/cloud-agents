@@ -17,8 +17,11 @@ approve cloud agents.
   the session does the same to its agent and children. A busy family stays in the list. Deleting a session only removes
   the Pi copy; its agent can appear again on the next refresh. Agents that run on one of your own machines through
   a runner are not listed.
-- **Under a cloud session's message box:** gated tool calls to approve or refuse, what the agent waits for on GitHub or
-  Cloudflare, and its schedules. Press a schedule for its script, its next run and how the last went; a cross ends it.
+- **Under a cloud session's message box:** tool calls with a deadline to approve or refuse, an optional reason for
+  refusing, what the agent waits for on GitHub or Cloudflare, and its schedules. Email cards show the recipients,
+  subject, message and attachments. If the recipient list or text is missing, open the linked chat instead of
+  approving in Pi. Press a schedule for its script,
+  its next run and how the last went. Press the cross on a watch or schedule and you have five seconds to undo.
 - **Desktop:** the agent's own browser and screen, beside the chat.
 - **For agents** (`tmustier__cloud__connection`, behind code mode): a session's agents on this device or another of
   Pi's machines list the cloud agents with what each needs, start one on a task, message it, wait for its answer and
@@ -52,6 +55,7 @@ and stop agents; none decides an approval.
 ```sh
 npm run check   # tsc, Biome, pi-roam plugin check
 npm test        # the connection against a stand-in Worker and vault; the agents' tools on a real Pi server
+npm run test:page # approval and Undo controls in Chrome
 pi-roam apply   # load a change into the running Pi
 ```
 

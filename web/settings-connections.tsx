@@ -191,19 +191,24 @@ export function Connections({
                   onClose={close}
                 />
               ) : (
-                <Unfinished
-                  row={row}
-                  connect={(key) =>
-                    connect(
-                      { id: row.id, service: serviceOf(row) },
-                      key === undefined ? {} : { key },
-                    )
-                  }
-                  remove={async () => {
-                    await api.disconnect(row.id);
-                    await refresh();
-                  }}
-                />
+                <>
+                  {row.error !== undefined && row.error !== stateOf(row) && (
+                    <p className="quiet">{row.error}</p>
+                  )}
+                  <Unfinished
+                    row={row}
+                    connect={(key) =>
+                      connect(
+                        { id: row.id, service: serviceOf(row) },
+                        key === undefined ? {} : { key },
+                      )
+                    }
+                    remove={async () => {
+                      await api.disconnect(row.id);
+                      await refresh();
+                    }}
+                  />
+                </>
               )
             }
           </Item>
@@ -286,7 +291,16 @@ function Unfinished({
   }
   return (
     <div className="does">
-      <Act label={row.state === "failed" ? "Try again" : "Sign in"} run={() => connect()} />
+      <Act
+        label={
+          row.recovery === "sign-in"
+            ? "Sign in again"
+            : row.recovery === "retry"
+              ? "Try again"
+              : "Sign in"
+        }
+        run={() => connect()}
+      />
       {removal}
     </div>
   );

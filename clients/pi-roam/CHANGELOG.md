@@ -1,7 +1,11 @@
 ## [Unreleased]
 
+- Email approvals show the letter and use the page’s wording. An incomplete draft links to the chat instead of offering Approve.
+
 ### Added
 
+- Each approval shows its deadline, accepts an optional reason for refusing and stays usable while another is being decided.
+- Press the cross on a watch or schedule to stop it. The chip offers Undo for five seconds.
 - An agent that answers with one emoji and nothing else reacts to your message: the emoji is on it, not below it.
 
 ### Changed

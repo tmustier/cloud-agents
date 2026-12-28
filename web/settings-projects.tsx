@@ -1,10 +1,15 @@
 import "./workspace.css";
 import { Input } from "@earendil-works/elanor-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { useSections } from "./agent-list.tsx";
+import { projectsIn } from "./sections.ts";
 import type { Sharing } from "../src/sharing.ts";
 import { api } from "./api.ts";
 import type { ProjectRow } from "./api.ts";
+import { useRead } from "./hooks.ts";
+import { Notice } from "./notice.tsx";
 import { RepositoryPicker } from "./repository-picker.tsx";
 import { Act, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
 import type { Read } from "./settings-part.tsx";
@@ -23,7 +28,15 @@ const labelOf = (sharing: Sharing | undefined): string | undefined =>
   SHARING_CHOICES.find((choice) => choice.sharing === sharing)?.label;
 
 /** The reader's projects: what each is called, where its agents start and who else sees them. */
-export function Projects({ projects: read }: { projects: Read<Array<ProjectRow>> }) {
+export function Projects({
+  projects: read,
+  agents,
+}: {
+  projects: Read<Array<ProjectRow>>;
+  agents: ReadonlyArray<AgentRow> | undefined;
+}) {
+  const { sections } = useSections(agents, undefined);
+  const counts = new Map(projectsIn(sections).map(({ id, count }) => [id, count]));
   const { value: projects, refresh } = read;
   const shares = hasOthers(useWorkspace());
   return (
@@ -39,6 +52,7 @@ export function Projects({ projects: read }: { projects: Read<Array<ProjectRow>>
           }
         >
           {projects.map((project) => {
+            const count = counts.get(project.id) ?? 0;
             const detail = [project.repo, shares ? labelOf(project.sharing) : undefined]
               .filter(Boolean)
               .join(" · ");
@@ -47,7 +61,9 @@ export function Projects({ projects: read }: { projects: Read<Array<ProjectRow>>
                 key={project.id}
                 name={project.name}
                 detail={detail === "" ? undefined : detail}
-                value={`${project.agents} ${project.agents === 1 ? "agent" : "agents"}`}
+                value={
+                  agents === undefined ? undefined : `${count} ${count === 1 ? "agent" : "agents"}`
+                }
               >
                 {(close) => (
                   <ProjectForm
@@ -58,8 +74,9 @@ export function Projects({ projects: read }: { projects: Read<Array<ProjectRow>>
                     beside={
                       <Act
                         label="Remove"
+                        confirmLabel="Remove project"
                         isRisky
-                        warning="Its agents stay, in no project."
+                        warning={<Affected project={project} removing />}
                         run={async () => {
                           await api.removeProject(project.id);
                           await refresh();
@@ -77,6 +94,48 @@ export function Projects({ projects: read }: { projects: Read<Array<ProjectRow>>
         </Group>
       )}
     </>
+  );
+}
+
+function Affected({ project, removing = false }: { project: ProjectRow; removing?: boolean }) {
+  const { value, problem, refresh } = useRead(
+    useCallback(() => api.affectedAgents(project.id), [project.id]),
+  );
+  const names = value?.slice(0, 10) ?? [];
+  return (
+    <div className="quiet">
+      {removing && `Remove ${project.name}? `}
+      {problem !== undefined ? (
+        <Notice problem={problem} retry={() => void refresh()} />
+      ) : value === undefined ? (
+        "Loading agents…"
+      ) : value.length === 0 ? (
+        removing ? (
+          "It has no agents."
+        ) : (
+          "This applies to new agents only."
+        )
+      ) : (
+        <>
+          {removing
+            ? `${value.length === 1 ? "1 agent" : `All ${value.length} agents`} will move to No project. Everyone keeps the access they have now.`
+            : `This changes access to ${value.length === 1 ? "1 agent" : `all ${value.length} agents`} in the project.`}
+          <details className="affected-agents">
+            <summary>Show them</summary>
+            <ul>
+              {names.map(({ name, archived, child }, index) => (
+                <li key={index}>
+                  {name}
+                  {child && " (child)"}
+                  {archived && " (archived)"}
+                </li>
+              ))}
+            </ul>
+            {value.length > names.length && `and ${value.length - names.length} more`}
+          </details>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -154,12 +213,7 @@ function ProjectForm({
           />
           {sharing !== USUAL &&
             sharing !== (project?.sharing ?? USUAL) &&
-            project !== undefined && (
-              <p className="quiet">
-                Also changes the {project.agents === 1 ? "agent" : `${project.agents} agents`} in it
-                now.
-              </p>
-            )}
+            project !== undefined && <Affected project={project} />}
           {sharing === "prompt" && project?.sharing !== "prompt" && (
             <p className="warning" role="alert">
               {PROMPT_WARNING}

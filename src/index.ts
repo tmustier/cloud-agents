@@ -18,6 +18,7 @@ import {
 } from "./auth";
 import type { AuthPrincipal } from "./auth";
 import { isMonth, parsePrice } from "./bills";
+import { visibleMembers } from "./members";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
@@ -322,13 +323,7 @@ async function bootFor(
       workspace: {
         me: { owner, role },
         sharing: info.sharing,
-        members: info.members.map((member) => ({
-          owner: member.owner,
-          displayName: member.displayName,
-          role: member.role,
-          email: member.email ?? null,
-          disabled: member.disabledAt !== undefined,
-        })),
+        members: visibleMembers(info.members, role, env.OWNER),
       },
       ...(chatId !== undefined && snapshot !== undefined && { chat: { id: chatId, snapshot } }),
     });
@@ -414,6 +409,16 @@ async function answerApi(
         slackUserId: user?.slackUserId ?? null,
       });
     }
+    if (
+      request.method === "GET" &&
+      parts[0] === "projects" &&
+      parts.length === 3 &&
+      parts[1] !== undefined &&
+      parts[2] === "agents"
+    ) {
+      const affected = await control.affectedAgents(parts[1]);
+      return affected === undefined ? json({ error: "no such project" }, 404) : json(affected);
+    }
     if (parts[0] === "projects" && parts.length <= 2) {
       const id = parts[1];
       if (request.method === "GET" && id === undefined) {
@@ -489,13 +494,7 @@ async function answerApi(
         return json({
           me: { owner, role: principal.role },
           sharing: await directory.defaultSharing(),
-          members: members.map((member) => ({
-            owner: member.owner,
-            displayName: member.displayName,
-            role: member.role,
-            email: member.email ?? null,
-            disabled: member.disabledAt !== undefined,
-          })),
+          members: visibleMembers(members, principal.role, env.OWNER),
         });
       }
     }
@@ -537,6 +536,9 @@ async function answerApi(
       }
       const targetOwner = parts[1];
       if (request.method === "DELETE" && parts.length === 2 && targetOwner !== undefined) {
+        if (targetOwner === env.OWNER) {
+          return json({ error: "Cannot disable the primary deployment owner" }, 400);
+        }
         return json(await directory.disableUser(targetOwner));
       }
     }
@@ -1405,6 +1407,10 @@ async function answerApi(
         if (parts[4] === "images" && /^\d+$/.test(parts[5] ?? "")) {
           return await agent.entryImage(Number(raw), Number(parts[5]));
         }
+        if (parts[4] === "approvals" && parts.length === 5) {
+          const task = await agent.resultTaskId(Number(raw));
+          return json(task === undefined ? [] : await reached.control.approvalOutcomes(id, task));
+        }
         const entry = await agent.timelineEntry(Number(raw));
         return entry === undefined ? json({ error: "no such entry" }, 404) : json(entry);
       }
@@ -1983,6 +1989,7 @@ async function dispatchSlackMessage(
     for (const item of pending.slice(0, 10)) {
       const agent = await control.agent(owner, item.agentId);
       const blocks = buildApprovalBlocks({
+        writers: await control.slackApprovalWriters(item),
         agentName: agent?.name ?? item.agentId,
         agentId: item.agentId,
         taskId: item.taskId,
@@ -2170,6 +2177,7 @@ async function handleSlackInteractions(
     const agentRecord = await control.agent(owner, approval.agentId);
     if (action.responseUrl !== undefined) {
       const resolvedBlocks = buildApprovalResolvedBlocks({
+        writers: await control.slackApprovalWriters(approval),
         agentName: agentRecord?.name ?? approval.agentId,
         view: viewOf(approval),
         allow,

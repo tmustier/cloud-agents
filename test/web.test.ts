@@ -217,6 +217,8 @@ describe("what the page may ask for", () => {
     expect(ask("GET", "/api/files/f1?agent=a1")).toBeUndefined();
     expect(ask("PUT", "/api/workspace", own)).toBeUndefined();
     expect(ask("GET", "/api/projects")).toBeUndefined();
+    expect(ask("GET", "/api/projects/3f0c/agents")).toBeUndefined();
+    expect(ask("DELETE", "/api/projects/3f0c/agents", own)).toBe("not available here");
     expect(ask("POST", "/api/projects", own)).toBeUndefined();
     expect(ask("POST", "/api/projects")).toBe("sent from another site");
     expect(ask("PUT", "/api/projects/3f0c", own)).toBeUndefined();

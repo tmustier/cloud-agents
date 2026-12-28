@@ -44,6 +44,10 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
       return answerGmail(request);
     case "mcp.mail.superhuman.com":
       return answerSuperhuman(request);
+    case "refused.example.test":
+      return new Response(`raw-provider-body: ${request.headers.get("authorization")}`, {
+        status: 403,
+      });
     case "photos.example.test":
       if (pathname === "/not-an-image") {
         return new Response("<html>not an image</html>", {

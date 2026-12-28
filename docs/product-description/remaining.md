@@ -2,9 +2,9 @@
 
 At [the first follow-up](https://github.com/tmustier/cloud-agents/commit/147320d), 149 of the 425 original reports had not been fixed, superseded or identified as duplicates. They are not 149 separate bugs. The [original steps](raw/) and [verdict by ID](verdicts/) explain each one. `S4` is Slack; `S-4` is Settings.
 
-**Now:** 10 fixed, 14 still to do and 125 kept on purpose for now. The six initial questions about policy are settled: one successful alert route (G-3 and S12), no separate unread mark or notification route for other writers yet (SH-1 and SH-2), and less disclosure to members (S-22 and ST22). None now needs a decision.
+**Now:** 23 fixed, one partly fixed and 125 kept on purpose for now. The six initial questions about policy are settled: one successful alert route (G-3 and S12), no separate unread mark or notification route for other writers yet (SH-1 and SH-2), and less disclosure to members (S-22 and ST22). None now needs a decision.
 
-## Fixed after the first follow-up · 10
+## Fixed after the first follow-up · 23
 
 | IDs | What to check |
 | --- | --- |
@@ -15,21 +15,22 @@ At [the first follow-up](https://github.com/tmustier/cloud-agents/commit/147320d
 | S18 | A reply to a job alert explains how to start a separate task. A cost-alert reply is for the agent investigating the cost, not a new agent. |
 | CO-11 | Type in the same draft on two devices a day apart by their clocks. Both versions remain available; sending one does not consume the other. |
 | L28, W-12 | A failed refresh stays visible on a long list. A fresh merge or close invalidates earlier repository status; a late old read cannot put it back. |
+| AP-14, AP-18 | The owner can follow the [writer links](pictures/current/approval-writer.png) from an approval. Open the [finished step](pictures/current/approval-history.png) to read the exact decision and time. A queued message does not take credit for a call already waiting. |
+| PD-25 | Tap a timestamp or watch label for the full detail. Slide over the Usage chart to inspect a day without selecting it. Long status text wraps in More, not the list. |
+| TR-22 | In a turn with two calls, only the one whose visible text was cut offers “Show all of it”. Tapping “Show less” returns to the shorter view. |
+| ST13, ST21 | Settings counts the same agent rows as the list. Changing access or removing a project shows the total affected, including children and archived agents. “Show them” lists the first ten and counts the rest. Removal leaves their current grants alone. |
+| S-20, S-23 | A refused sign-in offers “Sign in again”. Only temporary failures offer “Try again”. The deployment owner’s row offers neither Disable nor a role change. Other administrators see a warning before demoting themselves. |
+| INS-13 | A runner has local files, not a cloud sandbox. The tool list and file receipts say which machine is involved. The sandbox’s route and scheduled scripts aren’t offered on runners. |
+| PI-16, PI-29 | Pi shows the letter or, for an ID alone, links to the chat instead of offering Approve. Cards have separate deadlines and pending states, even for identical requests. Ending a watch or schedule offers five seconds to undo it. |
+| S-22, ST22 | Members see active names. Only admins get directory emails and disabled accounts. A shared conversation alone does not expose its owner’s project ID or name. |
 
 The separate additional finding **H-29** is fixed too: a late manual compaction failure leaves a receipt that survives restart. It is outside the 149.
 
-## Still to do · 14
+## Partly fixed · 1
 
-| IDs | What to change, and how to tell it worked |
+| ID | Remaining limit |
 | --- | --- |
-| AP-14, AP-18 | In the existing approval record distinguish who requested work from who decided, with time and a link to the call. Preserve mixed or unknown authors rather than blaming the most recent writer. |
-| PD-16, PD-25 | Measure actual hit areas and test the critical secondary text on touch. Expand missed targets without spreading out the list; make necessary hover-only information reachable. |
-| TR-22 | Offer “Show all” only for the call with omitted content. Test a turn with two calls, only one clipped. |
-| ST13, ST21 | Name the agents affected by project removal, distinguish active families from total agents and explain that existing grants survive. Avoid promising Undo. |
-| S-20, S-23 | Give an actionable, safe connection failure reason when known. Stop offering Disable on the protected deployment owner, rather than waiting for the server to refuse it. |
-| INS-13 | Use the actual execution location in the remaining runner descriptions and receipts. A runner is not the cloud sandbox. |
-| PI-16, PI-29 | Give concurrent Pi approval cards independent busy states and show deadlines. Give watch and schedule removal the same chance to undo as the page. |
-| S-22, ST22 | Keep names available for collaboration. Only administrators need directory details, and a shared chat does not by itself grant access to project metadata. |
+| PD-16 | Thinking and Usage switches and portal Copy address have larger touch areas. The list does not move. A diff line responds across its width and the chart can be scrubbed, but each 19.5 px line or roughly 4 px day at 90 days still cannot offer its own 44 px target at this density. Counted as **left**, not fixed. |
 
 ## Kept on purpose for now · 125
 

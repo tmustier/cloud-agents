@@ -15,6 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-
 import { buildOffline } from "../offline/built.ts";
 import { startOffline } from "../offline/start.ts";
 import type { OfflineWorker } from "../offline/start.ts";
+import { connectionFailure } from "../src/connector-policy.ts";
 import { isJsonObject } from "../src/parse.ts";
 import { signSlackRequest } from "../src/slack.ts";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
@@ -70,6 +71,9 @@ const withDoneOpen = (expression: string) =>
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
+
+const connection = (label: string) => `.settings [role=group][aria-label="${label}"]`;
+const connectionAction = (label: string) => `${connection(label)} .does button`;
 
 function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -391,6 +395,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await expect(worker.api("GET", "/bills?month=2026-13")).rejects.toThrow("YYYY-MM");
   });
 
+  it("explains a failed connection on the next read without forwarding the provider response", async () => {
+    await worker.api("PUT", "/connectors/refused", {
+      url: "https://refused.example.test/mcp",
+      auth: "bearer",
+    });
+    try {
+      const { json } = await worker.api("POST", "/connectors/refused", { key: "private-key" });
+      const failed = { state: "failed", error: expect.stringContaining("API key") };
+      expect(json).toMatchObject(failed);
+      const row = (await rows("/connectors")).find((one) => one["id"] === "refused");
+      expect(row).toMatchObject(failed);
+      expect(JSON.stringify([json, row])).not.toMatch(/private-key|raw-provider-body/);
+    } finally {
+      await worker.api("DELETE", "/connectors/refused");
+    }
+  });
+
   it("gives agents an MCP server their owner added, which asks before it changes anything", async () => {
     const url = "https://mcp.mail.superhuman.com/mcp";
     await expect(worker.api("PUT", "/connectors/superhuman", { url })).rejects.toThrow("built in");
@@ -619,46 +640,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(response.status).toBe(200);
   }
 
-  it(
-    "retries an approval alert after a Worker restart, but not a withdrawn call",
-    { timeout: 150_000 },
-    async () => {
-      await slackButtons();
-      await slackBot("offline-busy");
-      try {
-        const id = await start(mail("alert-retry@example.com"));
-        const stopped = await start(mail("alert-stopped@example.com"));
-        const { key, taskId } = await asked(id);
-        const withdrawn = await approval(stopped);
-        const attempts = async (key: unknown) =>
-          (await slackCalls()).filter(
-            (call) =>
-              call["method"] === "postMessage" && JSON.stringify(call).includes(String(key)),
-          );
-        await vi.waitFor(async () => {
-          expect(await attempts(key)).toMatchObject([{ ok: false }]);
-          expect(await attempts(withdrawn)).toMatchObject([{ ok: false }]);
-        }, WAIT);
-        await worker.api("POST", `/agents/${stopped}/abort`);
-        await slackBot("offline-bot");
-        await worker.stop();
-        worker = await startOffline({ port: await freePort(), state, build });
-        // agent-default (not a user rule): 2026-12-28 — allow the one-minute retry to fire on the restarted Worker.
-        await vi.waitFor(async () => expect(await attempts(key)).toMatchObject([{ ok: true }]), {
-          timeout: 90_000,
-          interval: 1000,
-        });
-        expect(await attempts(withdrawn)).toHaveLength(0);
-        await worker.api("POST", `/approvals/${String(key)}`, {
-          agentId: id,
-          taskId,
-          allow: false,
-        });
-      } finally {
-        await worker.api("DELETE", "/credentials/slack-bot");
-      }
-    },
-  );
+  it("retries an approval alert after a Worker restart, but not a withdrawn call", async () => {
+    await slackButtons();
+    await slackBot("offline-busy");
+    try {
+      const id = await start(mail("alert-retry@example.com"));
+      const stopped = await start(mail("alert-stopped@example.com"));
+      const { key, taskId } = await asked(id);
+      const withdrawn = await approval(stopped);
+      const attempts = async (key: unknown) =>
+        (await slackCalls()).filter(
+          (call) => call["method"] === "postMessage" && JSON.stringify(call).includes(String(key)),
+        );
+      await vi.waitFor(async () => {
+        expect((await attempts(key))[0]).toMatchObject({ ok: false });
+        expect((await attempts(withdrawn))[0]).toMatchObject({ ok: false });
+      }, WAIT);
+      await worker.api("POST", `/agents/${stopped}/abort`);
+      await slackBot("offline-bot");
+      await worker.stop();
+      worker = await startOffline({ port: await freePort(), state, build });
+      await vi.waitFor(async () => expect(await attempts(key)).toMatchObject([{ ok: true }]), WAIT);
+      expect(await attempts(withdrawn)).toHaveLength(0);
+      await worker.api("POST", `/approvals/${String(key)}`, {
+        agentId: id,
+        taskId,
+        allow: false,
+      });
+    } finally {
+      await worker.api("DELETE", "/credentials/slack-bot");
+    }
+  });
 
   it("retires both Slack copies when an approval is decided on the page", async () => {
     await slackButtons();
@@ -1281,14 +1293,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
       body: JSON.stringify({ owner: "cy", email: "bob@example.com" }),
     });
     expect(taken.status).toBe(400);
-    expect((await bob("GET", "/workspace")).json).toMatchObject({
+    await admin("POST", "/users", { owner: "former", email: "former@example.com" });
+    await admin("DELETE", "/users/former");
+    const directory = {
       me: { owner: "bob", role: "member" },
       sharing: "private",
       members: [
-        { owner: "offline", role: "admin" },
-        { owner: "bob", displayName: "Bob", email: "bob@example.com", disabled: false },
+        { owner: "offline", displayName: "offline" },
+        { owner: "bob", displayName: "Bob" },
       ],
+    };
+    expect((await bob("GET", "/workspace")).json).toEqual(directory);
+    expect((await bob("GET", "/users")).status).toBe(403);
+    const admins = [
+      { owner: "offline", primary: true, role: "admin" },
+      { owner: "bob", primary: false, email: "bob@example.com" },
+      { owner: "former", disabled: true, email: "former@example.com" },
+    ];
+    expect((await admin("GET", "/workspace")).json).toMatchObject({ members: admins });
+    await admin("POST", "/users", { owner: "bob", role: "admin" });
+    expect((await bob("PUT", "/workspace", { sharing: "private" })).json).toMatchObject({
+      members: admins,
     });
+    expect((await bob("DELETE", "/users/offline")).status).toBe(400);
+    expect((await bob("POST", "/users", { owner: "offline", role: "member" })).json).toMatchObject({
+      role: "admin",
+    });
+    await bob("POST", "/users", { owner: "bob", role: "member" });
+    expect((await bob("GET", "/workspace")).json).toEqual(directory);
     expect((await bob("PUT", "/workspace", { sharing: "prompt" })).status).toBe(403);
     expect((await bob("POST", "/users", { owner: "cy" })).status).toBe(403);
 
@@ -1454,6 +1486,80 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(isJsonObject(shared) && shared["changedAgents"]).toHaveLength(2);
     expect(await seen()).toEqual(sorted([first, below]));
     expect((await bob("POST", `/agents/${first}/project`, { project: null })).status).toBe(403);
+    const affected = `/projects/${tripId}/agents`;
+    expect((await admin("GET", affected)).json).toMatchObject([
+      { name: expect.any(String), child: false, archived: false },
+      { name: expect.any(String), child: true, archived: false },
+    ]);
+    const {
+      page: projectPage,
+      press,
+      shows,
+      during,
+      until,
+    } = await openPage("/settings/projects", {
+      width: 390,
+      height: 800,
+    });
+    await during(async () => {
+      const tripRow = '.settings .item[aria-label="Trip"]';
+      await until(`document.querySelector('${tripRow} .value')?.innerText === '1 agent'`);
+      await press(`${tripRow} .item-head`);
+      await press(`${tripRow} [data-risky]`);
+      await shows("Everyone keeps the access they have now.");
+      await shows("All 2 agents will move to No project.");
+      await shows("Remove project");
+      await shows("Show them");
+      await press(`${tripRow} summary`);
+      await until(
+        `document.querySelector('${tripRow} details[open]')?.innerText.includes('(child)')`,
+      );
+      await press(`${tripRow} .does .does .plain`);
+      await until(`document.querySelector('${tripRow} details') === null`);
+      await press(`${tripRow} input[value="private"]`);
+      await shows("This changes access to all 2 agents in the project.");
+      await press(`${tripRow} input[value="view"]`);
+      await projectPage.run(`{
+        const original = window.fetch;
+        window.fetch = (url, init) => String(url).endsWith('${affected}')
+          ? Promise.resolve(Response.json(Array.from({length: 24}, (_, i) => ({name: 'Name ' + (i + 1)}))))
+          : original(url, init);
+      }`);
+      await press(`${tripRow} [data-risky]`);
+      await shows("All 24 agents will move to No project.");
+      await press(`${tripRow} summary`);
+      await shows("and 14 more");
+      await until(`document.querySelectorAll('${tripRow} details[open] li').length === 10`);
+      await shows("Name 10");
+    });
+    const checkShared = async () => {
+      expect((await bob("GET", affected)).status).toBe(404);
+      const sharedRows = await sees();
+      expect(sharedRows).toHaveLength(2);
+      for (const row of sharedRows) {
+        expect(row).not.toHaveProperty("project");
+      }
+      const { json: list } = await bob("GET", "/list");
+      expect(isJsonObject(list) && list["agents"]).toEqual(sharedRows);
+      expect((await bob("GET", "/projects")).json).toEqual({ projects: [] });
+      expect((await bob("GET", `/agents/${first}`)).json).not.toHaveProperty("project");
+      const opened = await new Promise<IncomingMessage>((resolve, reject) => {
+        const headers = { authorization: `Bearer ${token}`, "sec-fetch-mode": "navigate" };
+        request(worker.url, { headers }, resolve).on("error", reject).end();
+      });
+      const boot =
+        /<script type="application\/json" id="boot">(.*?)<\/script>/s.exec(
+          await text(opened),
+        )?.[1] ?? "";
+      const page: unknown = JSON.parse(boot);
+      expect(isJsonObject(page) && page["agents"]).toEqual(sharedRows);
+      expect(boot).not.toContain(tripId);
+      return isJsonObject(page) ? page["workspace"] : undefined;
+    };
+    expect(await checkShared()).toEqual(directory);
+    await admin("POST", "/users", { owner: "bob", role: "admin" });
+    expect(await checkShared()).toMatchObject({ members: admins });
+    await admin("POST", "/users", { owner: "bob", role: "member" });
     const second = await start("Book the car", { project: tripId });
     expect(await seen()).toEqual(sorted([first, below, second]));
 
@@ -1518,6 +1624,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
       runner.kill();
     }
   };
+
+  const offered = async (where: JsonObject) => {
+    const id = await start("/offered schedule network_route", where);
+    await says(id, "assistant", "Offered: ");
+    const entries = await rows(`/agents/${id}/transcript`);
+    return String(entries.find(({ role }) => role === "assistant")?.["text"]);
+  };
+
+  it("offers only the scheduling and routing tools of the actual machine", async () => {
+    const sandbox = await offered({});
+    expect(sandbox).toContain('"name":"schedule"');
+    expect(sandbox).toContain('"name":"network_route"');
+    expect(sandbox).toContain('"script_minutes"');
+    await onRunner("tools", async (cwd) => {
+      const runner = await offered({ target: "runner:tools", cwd });
+      expect(runner).toContain('"name":"schedule"');
+      expect(runner).not.toContain('"name":"network_route"');
+      expect(runner).not.toMatch(/"script(_minutes)?"|your sandbox/);
+    });
+  });
 
   it("works on this machine through a runner", async () => {
     await onRunner("here", async (cwd) => {
@@ -1763,6 +1889,69 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("shows the full time on touch without taking the neighbouring answer action", async () => {
+    const id = await start("Show me the time");
+    await says(id, "assistant", "You said: Show me the time");
+    const { page, until, during, press } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await page.enableTouch();
+      await press(".spoken");
+      await until(`document.querySelector('.spoken .acts .stamp')?.offsetWidth > 0`);
+      const { value } = await page.run(`(() => {
+        const stamp = document.querySelector('.spoken .acts .stamp');
+        const {left,top,width,height} = stamp.getBoundingClientRect();
+        const x = left + width / 2;
+        const y = top + height / 2 - 20;
+        const link = stamp.parentElement.querySelector('button[aria-label^="Copy a link"]');
+        const rect = link.getBoundingClientRect();
+        return {x, y, separate: link.contains(document.elementFromPoint(rect.right - 1, y))};
+      })()`);
+      if (
+        !isJsonObject(value) ||
+        typeof value["x"] !== "number" ||
+        typeof value["y"] !== "number"
+      ) {
+        throw new Error("Missing timestamp");
+      }
+      expect(value["separate"]).toBe(true);
+      await page.touch("touchStart", value["x"], value["y"]);
+      await page.touch("touchEnd");
+      await until(
+        `document.querySelector('.touch-detail')?.textContent === document.querySelector('.spoken .acts time').title`,
+      );
+    });
+  });
+
+  it("previews daily amounts while a finger crosses the chart without selecting a range", async () => {
+    const { page, until, during } = await openPage("/usage", { width: 390, height: 844 });
+    await during(async () => {
+      await page.enableTouch();
+      await until(`document.querySelector('.days button') !== null`);
+      const { value: y } = await page.run(
+        `document.querySelector('.days').getBoundingClientRect().top + 40`,
+      );
+      if (typeof y !== "number") {
+        throw new Error("Missing chart");
+      }
+      await page.touch("touchStart", 295, y);
+      await page.touch("touchEnd");
+      await until(`document.querySelector('.days [aria-pressed=true]') !== null`);
+      await page.touch("touchStart", 100, y);
+      await until(
+        `document.querySelector('.day-detail')?.textContent === document.elementFromPoint(100, ${y}).closest('button').title`,
+      );
+      await page.touch("touchMove", 200, y);
+      await until(
+        `document.querySelector('.day-detail')?.textContent === document.elementFromPoint(200, ${y}).closest('button').title`,
+      );
+      await page.touch("touchEnd");
+      await until(`document.querySelector('.day-detail') === null`);
+      expect(
+        (await page.run(`document.querySelectorAll('.days [aria-pressed=true]').length`)).value,
+      ).toBe(1);
+    });
+  });
+
   it("keeps a failed refresh visible while scrolled and clears it on recovery", async () => {
     const id = await start("List refresh");
     await says(id, "assistant", "You said: List refresh");
@@ -1807,6 +1996,270 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `(refreshList(), document.querySelector(".list .notice") === null && listScroll.scrollTop >= 480)`,
       );
     });
+  });
+
+  it("ties each shared approval to the writer's placed message and the matching decision to the finished tool", async () => {
+    const id = await start("Prepare an email");
+    await says(id, "assistant", "Prepare an email");
+    await worker.api("POST", "/users", {
+      owner: "alex",
+      displayName: "Alex",
+      email: "alex@example.com",
+    });
+    const { json: made } = await worker.api("POST", "/tokens", { owner: "alex" });
+    const token = isJsonObject(made) ? String(made["token"]) : "";
+    const path = `/agents/${id}`;
+    const send = mail("requester@example.com");
+    const fromAlex = (part: string, body?: unknown) =>
+      fetch(`${worker.url}${path}/${part}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: body === undefined ? null : JSON.stringify(body),
+      });
+    await worker.api("POST", `${path}/sharing`, { sharing: "prompt" });
+    await slackButtons();
+    await slackBot("offline-bot");
+    const reply = await fromAlex("messages", {
+      text: send,
+      author: "offline",
+      requester: "offline",
+    });
+    expect(reply.status).toBe(200);
+    const first = await asked(id);
+    const entries = async () => {
+      const { json } = await worker.api("GET", `${path}/entries?through=9999`);
+      return isJsonObject(json) && Array.isArray(json["entries"])
+        ? json["entries"].filter(isJsonObject)
+        : [];
+    };
+    const writer = (await entries()).find(({ author }) => author === "alex");
+    expect(writer?.["id"]).toBeTypeOf("number");
+    expect(first["prompts"]).toEqual([{ author: "alex", entry: writer?.["id"] }]);
+    const copies = async (taskId: unknown) =>
+      (await slackCalls()).filter(
+        (call) =>
+          call["method"] === "postMessage" &&
+          JSON.stringify(call).includes(`${id}/${String(taskId)}`),
+      );
+    await vi.waitFor(async () => expect(await copies(first["taskId"])).toHaveLength(1), WAIT);
+    await requestCards();
+    await vi.waitFor(async () => expect(await copies(first["taskId"])).toHaveLength(2), WAIT);
+    const cards = await copies(first["taskId"]);
+    for (const card of cards) {
+      expect(JSON.stringify(card)).toMatch(/Asked by [^\n]*Alex/);
+    }
+    const phone = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    await phone.during(async () => {
+      await phone.until(
+        `document.querySelector(".chat .approval dt")?.textContent === "Asked by" && document.querySelector(".chat .approval dd a")?.textContent === "Alex"`,
+      );
+      if (PICTURES !== undefined) {
+        await phone.page.run(
+          `Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().endTime < Infinity).map(a=>a.finished.catch(()=>{})))`,
+        );
+        writeFileSync(join(PICTURES, "approval-writer.png"), await phone.page.picture());
+      }
+      await phone.press(`.approval a[href="/a/${id}#m${String(writer?.["id"])}"]`);
+      await phone.until(
+        `document.querySelector('#m${String(writer?.["id"])}[data-linked]') !== null`,
+      );
+    });
+    await worker.api("POST", `${path}/messages`, { text: send });
+    expect((await asked(id))["prompts"]).toEqual(first["prompts"]);
+    const decide = (row: JsonObject, allow: boolean) =>
+      worker.api("POST", `/approvals/${String(row["key"])}`, {
+        agentId: id,
+        taskId: row["taskId"],
+        allow,
+        ...(!allow && { reason: "Fix the greeting" }),
+      });
+    await decide(first, false);
+    await vi.waitFor(async () => {
+      const edits = (await slackCalls()).filter(
+        (one) => one["method"] === "update" && cards.some((card) => card["ts"] === one["ts"]),
+      );
+      expect(edits).toHaveLength(2);
+      for (const edit of edits) {
+        expect(JSON.stringify(edit)).toMatch(/Asked by [^\n]*Alex/);
+      }
+    }, WAIT);
+    await says(id, "assistant", "Fix the greeting");
+    const second = await asked(id);
+    expect(second["key"]).toBe(first["key"]);
+    expect(second["taskId"]).not.toBe(first["taskId"]);
+    expect(second["prompts"]).toBeUndefined();
+    await vi.waitFor(async () => expect(await copies(second["taskId"])).toHaveLength(1), WAIT);
+    expect(JSON.stringify(await copies(second["taskId"]))).not.toContain("Asked by");
+    await decide(second, true);
+    await says(id, "assistant", "to requester@example.com");
+    const results = (await entries()).filter(
+      ({ parts }) =>
+        Array.isArray(parts) &&
+        parts.some(
+          (part) =>
+            isJsonObject(part) &&
+            part["type"] === "tool_result" &&
+            part["name"] === "superhuman__send_email",
+        ),
+    );
+    expect(results).toHaveLength(2);
+    for (const [index, result] of results.entries()) {
+      const part = `entries/${String(result["id"])}/approvals`;
+      const receipt = await fromAlex(part);
+      expect(receipt.status).toBe(200);
+      expect(await receipt.json()).toEqual([
+        {
+          tool: "superhuman__send_email",
+          owner: "offline",
+          outcome: index === 0 ? "refused" : "approved",
+          at: expect.any(Number),
+          ...(index === 0 && { prompts: first["prompts"] }),
+        },
+      ]);
+    }
+    const history = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    await history.during(async () => {
+      await history.until(`document.querySelectorAll(".chat details.fold").length >= 2`);
+      expect(
+        (await history.page.run(`document.body.innerText.includes("Approved by you")`)).value,
+      ).toBe(false);
+      await history.until(`(() => {
+        for (const fold of document.querySelectorAll(".chat details.fold:not([open])")) fold.open = true;
+        return document.body.innerText.includes("Approved by you") && document.body.innerText.includes("Refused by you");
+      })()`);
+      await history.until(
+        `document.querySelector('.chat .fold a[href="/a/${id}#m${String(writer?.["id"])}"]')?.textContent === "Alex"`,
+      );
+      expect(
+        (await history.page.run(`document.body.innerText.match(/Asked by/g)?.length`)).value,
+      ).toBe(1);
+      if (PICTURES !== undefined) {
+        await history.page.run(`(async () => {
+          await Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime < Infinity).map(a=>a.finished.catch(()=>{})));
+          const call=[...document.querySelectorAll(".chat .fold > summary")].find(node=>node.textContent.includes("superhuman__send_email"));
+          call.scrollIntoView({block:"center", behavior:"instant"});
+          await new Promise(done => requestAnimationFrame(()=>requestAnimationFrame(done)));
+        })()`);
+        writeFileSync(join(PICTURES, "approval-history.png"), await history.page.picture());
+      }
+    });
+    await worker.api("POST", `${path}/sharing`, { sharing: "private" });
+    expect((await fromAlex(`entries/${String(results[0]?.["id"])}/approvals`)).status).toBe(404);
+    await worker.api("DELETE", "/credentials/slack-bot");
+  });
+
+  it("distinguishes rejected sign-ins from transient and unknown connection failures", async () => {
+    const { page, during, until, press } = await openPage("/", { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector('.list .bar') !== null`);
+      await page.run(`(() => {
+        const real = window.fetch;
+        const failed = {state:"failed", auth:"oauth", access:"open", tools:0, offered:0, approval:0};
+        window.fetch = async (path, init) => {
+          if (path === "/api/connectors") return Response.json([
+            {...failed,id:"notion",...${JSON.stringify(connectionFailure("access_denied", "oauth"))}},
+            {...failed,id:"linear",...${JSON.stringify(connectionFailure("timeout", "oauth"))}},
+            {...failed,id:"unknown",...${JSON.stringify(connectionFailure(null, "oauth"))}},
+          ]);
+          if (path === "/api/connectors/notion" && init.method === "POST") return Response.json({state:"authenticating",authUrl:"#fixture-sign-in"});
+          return real(path,init);
+        };
+        history.pushState({}, "", "/settings/connections");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      })()`);
+      for (const [label, text] of [
+        ["Linear", "Try again"],
+        ["unknown", "Sign in"],
+        ["Notion", "Sign in again"],
+      ] as const) {
+        await press(`${connection(label)} .item-head`);
+        await until(`document.querySelector('${connectionAction(label)}') !== null`);
+        expect(
+          (await page.run(`document.querySelector('${connectionAction(label)}').textContent`))
+            .value,
+        ).toBe(text);
+        if (label === "unknown") {
+          expect(
+            (await page.run(`document.querySelector('${connection(label)} .item-body p') === null`))
+              .value,
+          ).toBe(true);
+        }
+        if (label !== "Notion") {
+          await press(`${connection(label)} .item-head`);
+        }
+      }
+      if (PICTURES !== undefined) {
+        await page.run(
+          `document.querySelector('${connection("Notion")}').scrollIntoView({block:"center",behavior:"instant"})`,
+        );
+        writeFileSync(join(PICTURES, "failed-connection.png"), await page.picture());
+      }
+      await press(connectionAction("Notion"));
+      await until(`location.hash === "#fixture-sign-in"`);
+    });
+  });
+
+  it("lets the deployment owner restore the only other admin after a warned self-demotion", async () => {
+    const name = "deputy";
+    await worker.api("POST", "/users", { owner: name, displayName: "Deputy", role: "admin" });
+    const { json: made } = await worker.api("POST", "/tokens", { owner: name });
+    const token = isJsonObject(made) ? String(made["token"]) : "";
+    const workspace = async () => {
+      const { json } = await worker.api("GET", "/workspace");
+      return isJsonObject(json) && Array.isArray(json["members"])
+        ? json["members"]
+            .filter(isJsonObject)
+            .filter((member) => member["role"] === "admin" && !member["disabled"])
+            .map((member) => member["owner"])
+        : [];
+    };
+    expect(sorted(await workspace())).toEqual([name, "offline"]);
+    const { page, during, until, press, shows } = await openPage("/", { width: 390, height: 844 });
+    try {
+      await during(async () => {
+        await until(`document.querySelector('.list .bar') !== null`);
+        await page.run(`(() => {
+          const real = window.fetch;
+          window.fetch = (path, init) => String(path).startsWith("/api/")
+            ? real(path,{...init, headers:{...init?.headers, authorization:${JSON.stringify(`Bearer ${token}`)}}}) : real(path,init);
+          history.pushState({}, "", "/settings/members");
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        })()`);
+        const entry = '.settings [role=group][aria-label="Deputy (you)"]';
+        await press(`${entry} .item-head`);
+        await until(`document.querySelector('${entry} select')?.value === "admin"`);
+        await page.run(`(() => {
+          const role = document.querySelector('${entry} select');
+          role.value = "member";
+          role.dispatchEvent(new Event("change",{bubbles:true}));
+        })()`);
+        await shows("You’ll lose admin access. Another admin can restore it.");
+        expect(sorted(await workspace())).toEqual([name, "offline"]);
+        if (PICTURES !== undefined) {
+          await page.run(
+            `document.querySelector('${entry}').scrollIntoView({block:"center",behavior:"instant"})`,
+          );
+          writeFileSync(join(PICTURES, "self-demotion.png"), await page.picture());
+        }
+        await press(`${entry} button[type=submit]`);
+        await until(`document.querySelector('${entry} button.item-head') === null`);
+        expect(await workspace()).toEqual(["offline"]);
+        const restore = await fetch(`${worker.url}/users`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ owner: name, role: "admin" }),
+        });
+        expect(restore.status).toBe(403);
+        await worker.api("POST", "/users", { owner: name, role: "admin" });
+        expect(sorted(await workspace())).toEqual([name, "offline"]);
+        const who = await fetch(`${worker.url}/whoami`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(await who.json()).toMatchObject({ owner: name, role: "admin" });
+      });
+    } finally {
+      await worker.api("DELETE", `/users/${name}`);
+    }
   });
 
   it("shows a single retry when Settings cannot load, keeps Voice and recovers the requested part", async () => {
@@ -2770,6 +3223,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector(".map-sheet") !== null && document.querySelector(".place-detail") === null`,
         );
+        const tileZoom = `Number(document.querySelector('.map-sheet .slippy-tiles img')?.src.split('/').at(-3))`;
+        const { value: zoom } = await page.run(`(() => {
+          const before = ${tileZoom};
+          document.querySelector('.map-sheet [aria-label="Zoom out"]').click();
+          return before;
+        })()`);
+        await until(`${tileZoom} === ${zoom} - 1`);
         // Mock geolocation on the loaded page, turn on live user location, and verify the blue dot and live distance.
         await page.run(`(() => {
           Object.defineProperty(navigator, "geolocation", {
@@ -3666,23 +4126,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const id = await start(`Hello\n\n\`\`\`\n${"wide ".repeat(60)}\n\`\`\``);
     await says(id, "assistant", "wide");
     const phone = await openPage("/", { width: 390, height: 844 });
-    /** Slides a finger from `x` on what `selector` finds along `path`, 16 ms a step, and lets go. */
-    const swipe = (selector: string, x: number, path: Array<[number, number]>) =>
-      phone.page.run(`(async () => {
+    /** Slides a finger from `x` on what `selector` finds along `path` at the given pace. */
+    const swipe = (selector: string, x: number, path: Array<[number, number]>, stepMs: number) =>
+      phone.page.run(`(() => {
         const target = document.querySelector(${JSON.stringify(selector)});
+        let timeStamp = performance.now();
         const touch = (type, by, down) => {
           const at = new Touch({ identifier: 1, target, clientX: ${x} + by, clientY: 400 + down });
-          target.dispatchEvent(new TouchEvent(type, {
+          const event = new TouchEvent(type, {
             bubbles: true, cancelable: true, changedTouches: [at],
             touches: type === "touchend" ? [] : [at],
-          }));
+          });
+          Object.defineProperty(event, "timeStamp", { value: timeStamp });
+          target.dispatchEvent(event);
         };
         let ticks = 0;
         navigator.vibrate = () => (ticks += 1) > 0;
         touch("touchstart", 0, 0);
         const path = ${JSON.stringify(path)};
         for (const [by, down] of path) {
-          await new Promise((resolve) => setTimeout(resolve, 16));
+          timeStamp += ${stepMs};
           touch("touchmove", by, down);
         }
         const plus = document.querySelector(".new").getBoundingClientRect();
@@ -3696,6 +4159,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await phone.until(`document.querySelector(".chat pre") !== null`);
     };
     const across: Array<[number, number]> = [30, 80, 130, 180].map((by) => [by, 0]);
+    const short: Array<[number, number]> = [
+      [20, 0],
+      [45, 0],
+    ];
     await phone.during(async () => {
       await phone.press(`a[data-agent="${id}"]`);
       for (const [selector, x, path] of [
@@ -3703,25 +4170,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
         [".chat pre code", 150, across],
         [".chat .field", 150, across],
         [".chat .rows", 150, across.map(([by]) => [by, -by * 0.8])],
-        [
-          ".chat .rows",
-          150,
-          [
-            [20, 0],
-            [45, 0],
-          ],
-        ],
+        [".chat .rows", 150, short],
       ] satisfies Array<[string, number, Array<[number, number]>]>) {
         await open();
-        expect(await swipe(selector, x, path)).toEqual({ value: "auto visible, 1 ticks" });
+        expect(await swipe(selector, x, path, 16)).toEqual({ value: "auto visible, 1 ticks" });
         await phone.until(`location.pathname === "/" && document.querySelector(".chat") === null`);
       }
       await open();
-      for (const path of [
-        across.map(([by]) => [by * 0.5, -by]),
-        [...across, [120, 0], [50, 0]],
-      ] satisfies Array<Array<[number, number]>>) {
-        await swipe(".chat .rows", 150, path);
+      for (const [path, ms] of [
+        [short, 90],
+        [across.map(([by]) => [by * 0.5, -by]), 16],
+        [[...across, [120, 0], [50, 0]], 16],
+      ] satisfies Array<[Array<[number, number]>, number]>) {
+        await swipe(".chat .rows", 150, path, ms);
         await phone.until(
           `document.querySelector("main").dataset.peek === undefined && location.pathname === "/a/${id}"`,
         );

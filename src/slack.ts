@@ -357,14 +357,22 @@ export function parseSlackAnswer(rawBody: string): SlackAnswer | undefined {
   };
 }
 
-export function buildApprovalBlocks(input: {
+export type SlackWriter = { name: string; url?: string };
+
+type SlackApproval = {
   agentName: string;
-  agentId: string;
-  taskId: string;
   view: AskView;
-  key: string;
-  url?: string | undefined;
-}): Array<SlackBlock> {
+  writers?: ReadonlyArray<SlackWriter>;
+};
+
+export function buildApprovalBlocks(
+  input: SlackApproval & {
+    agentId: string;
+    taskId: string;
+    key: string;
+    url?: string | undefined;
+  },
+): Array<SlackBlock> {
   const value = `${input.key}/${input.agentId}/${input.taskId}`;
   const short = input.key.slice(0, 8);
   return [
@@ -416,10 +424,7 @@ export function slackVerdict(input: SlackResolution): string {
 }
 
 export function buildApprovalResolvedBlocks(
-  input: {
-    agentName: string;
-    view: AskView;
-  } & SlackResolution,
+  input: SlackApproval & SlackResolution,
 ): Array<SlackBlock> {
   const verdict = slackVerdict(input);
   const by = "actor" in input && input.actor ? ` by <@${input.actor}>` : "";
@@ -568,9 +573,21 @@ function escapedWithin(text: string, most: number): string {
   return escaped.length <= most ? escaped : escaped.slice(0, most).replace(/&[a-z]*$/, "");
 }
 
-function approvalText({ agentName, view }: { agentName: string; view: AskView }): string {
-  const head = `*${escapedWithin(view.title, MAX_NAME)}*\nfrom ${escapedWithin(agentName, MAX_NAME)}\n\`\`\`\n`;
+function approvalText({ agentName, view, writers }: SlackApproval): string {
+  const title = `*${escapedWithin(view.title, MAX_NAME)}*\nfrom ${escapedWithin(agentName, MAX_NAME)}\n`;
   const foot = "\n```";
+  let by = "";
+  if (writers?.length) {
+    const names = writers.map(({ name, url }) => {
+      const shown = escapedWithin(name.replaceAll(/[\r\n|`]+/g, " "), MAX_NAME);
+      return url ? `<${url}|${shown}>` : shown;
+    });
+    by = `Asked by ${new Intl.ListFormat("en-GB").format(names)}\n`;
+    if (title.length + by.length + "```\n".length + foot.length + CUT.length > MAX_SECTION) {
+      by = `Asked by ${names.length} people\n`;
+    }
+  }
+  const head = `${title}${by}\`\`\`\n`;
   // Three backticks in the text would end the block it is quoted in, and let it pass for ours.
   const lines = askLines(view).replaceAll("```", "'''");
   const room = MAX_SECTION - head.length - foot.length;

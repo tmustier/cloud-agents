@@ -75,13 +75,13 @@ The synopsis below groups related flags. `cloud-agents help` gives the full spel
 
 | Usage line | Help text | What it prints |
 | --- | --- | --- |
-| `projects` | "List your projects: named groups of agents, with or without a repository" | `<name>⇥<repo or ->⇥<sharing or "as the workspace">⇥<n> agents`; nothing when none (seen `Alpha⇥-⇥as the workspace⇥1 agents`). |
+| `projects` | "List your projects: named groups of agents, with or without a repository" | `<name>⇥<repo or ->⇥<sharing or "as the workspace">⇥<n> agents`; `1 agent` for one. This counts unarchived top-level agents. Nothing when none. |
 | `projects add <name> [--repo owner/name] [--sharing private\|view\|prompt]` | "Make a project. Agents started in it start in its repository" | The same line without the count (seen). A duplicate: `… 400 There is a project Alpha already.` (seen). |
 | `projects set <name> [--name N] [--repo owner/name\|none] [--sharing private\|view\|prompt\|default]` | "Change one. A sharing also shares the agents in it now; default lets new ones follow the workspace again" | The line, plus `⇥2 agents shared so now` when agents changed (seen). |
 | `projects rm <name>` | "Remove one. Its agents stay as they are, in no project" | "removed *name*" (seen). |
 | `mv <agent> <project\|none>` | Move this agent and descendants. | Number moved, saved project name and sharing. Project listings and family moves count different sets. |
 | `share <id> private\|view\|prompt` | "Share an agent and those it started with the workspace: to read it, or to send it messages too, which it then works on as you and at your cost" | "view: 1 agent" (seen). Missing or wrong word: "Say how to share: private, view or prompt" (seen). |
-| `workspace`, `workspace sharing private\|view\|prompt` | "Show the members and how new agents are shared" / "Choose how new agents are shared (admin only)" | "New agents: private", then `<owner>⇥[active\|disabled <role>]⇥<name>⇥email=<…>` (seen). |
+| `workspace`, `workspace sharing private\|view\|prompt` | "Show the members and how new agents are shared" / "Choose how new agents are shared (admin only)" | "New agents: private", then active names. Admins see `<owner>⇥[active\|disabled <role>]⇥<name>⇥email=<…>` instead. |
 | `whoami` | "Show the authenticated owner, role, email and linked Slack ID" | `owner⇥role=admin⇥name=owner⇥email=-⇥slack=-` (seen). |
 | `users`, `users add <owner> [--name N] [--email E\|""] [--slack U...\|""] [--admin]`, `users disable <owner>` | "List users (admin only)" … | `<owner>⇥[active admin]⇥<name>⇥email=…⇥slack=…`; add prints `<owner>⇥<role>⇥<name>⇥…`; "Disabled bob" (seen). |
 | `tokens [--owner O]`, `tokens create [--owner O] [--label L]`, `tokens revoke <id>` | "List API tokens (hashes only, never raw secrets)" … | `<id>⇥[active\|revoked]⇥owner=…⇥label=…⇥lastUsed=<time\|never>`; create prints `id=…`, `token=…`, "(save this token now; it will not be shown again)" (seen). |

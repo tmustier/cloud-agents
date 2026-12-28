@@ -57,6 +57,8 @@ import { objectName } from "./object-name.ts";
 import {
   Approval,
   approvalExtension,
+  approvalPrompts,
+  resultTask,
   approvalReceipts,
   digest,
   refusal,
@@ -352,7 +354,7 @@ function buildPreamble(
       : `\n\nYour parent is agent ${parentId}. The answer to your starting task goes back to it when that turn ends, even if you are waiting. Later turns from a watch, schedule or child result stay in your own chat. To get the result of that wait to your parent, use agent_send with id ${parentId}.`;
   const machineParagraph =
     target.kind === "runner"
-      ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine—including local files, git, and interactive terminal tools like \`rex\` (use \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` for long-running interactive tasks). These are your owner's own files, and the platform keeps no backup of them.`
+      ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine. Its files, installed programs and git sign-ins are local. If it has \`rex\`, \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` runs a long interactive task there. These are your owner's own files, and the platform keeps no backup of them.`
       : `You have your own Linux sandbox (Debian, with git, gh, node, python3 and ripgrep). The read, write, edit and bash tools act there; your working directory is ${folder}. Files there are backed up about every 10 minutes while you work, and when you finish. The sandbox can be replaced at any time: you then get the last backup, and a tool result says so. It also stops while nothing happens there: 60 seconds after your last command, or 5 minutes when a program you started, such as Chrome or a server, still runs but waits. A program that keeps the CPU busy, such as a test run in the background, keeps it up. Your next command starts it again with your files, but programs that ran have ended. Push anything that must be shared to GitHub. git and gh are signed in to your owner's GitHub through the platform; you never see the token.
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
@@ -389,7 +391,7 @@ GitHub: after opening a pull request, or pushing work whose checks matter, call 
 
 Failing Workers: to be woken when one of your owner's Cloudflare Workers fails, use worker_watch and end your turn. When one does, read its details with worker_failures, find the cause in its code and do what your owner asked for. After a fix is deployed, use worker_failures again, at once and later with schedule: it fails still if the new version is among the latest occurrences. No new ones prove little when nobody has used that part since. site_visits tells you that for your owner's knowledge base sites; for others, say that you can't see it.
 
-Later and repeated work: use the schedule tool and end your turn, instead of sleeping or looping in bash. For anything code can check, such as a site, a feed or a number, give the schedule a script: it runs without waking you, and only what it prints does.
+Later and repeated work: use the schedule tool and end your turn, instead of sleeping or looping in bash. ${target.kind === "sandbox" ? "For anything code can check, such as a site, a feed or a number, a scheduled script can run without waking you. Its output or a failure wakes you." : "A schedule sends a message to this agent. It does not run a script on the paired machine."}
 
 Going ahead: judge for yourself when to act and when to ask first. Say in your last message what you chose for your owner, so that they can overturn it.
 
@@ -792,14 +794,7 @@ export class Agent extends DurableObject<Env> {
               const typing = await this.#typing(args);
               return !("problem" in typing) && typing.approve;
             },
-            async () => {
-              const latest = await this.ctx.storage.get<AgentRecord>("record");
-              const resolvedOwner = latest?.owner ?? owner;
-              return {
-                owner: resolvedOwner,
-                requester: latest?.requester ?? resolvedOwner,
-              };
-            },
+            (task) => this.#approvalIdentity(owner, task),
             async (ask, args) => {
               const ctrl = await this.#control();
               const draft = await this.#draftOf(ask.tool, args);
@@ -893,10 +888,12 @@ export class Agent extends DurableObject<Env> {
             ],
             tools: [
               stepTool(steps),
-              ...this.#agentTools(agentId),
+              ...this.#agentTools(agentId, target.kind === "sandbox"),
               papercutTool(target.kind),
               readAudio((path, ctx) => this.#fileAt(path, ctx)),
-              ...(target.kind === "sandbox" ? [this.#typeSecretTool(agentId)] : []),
+              ...(target.kind === "sandbox"
+                ? [this.#typeSecretTool(agentId), this.#networkTool(agentId)]
+                : []),
               ...(env.PORTAL_DOMAIN !== "" && target.kind === "sandbox"
                 ? [portalTool(this.portals)]
                 : []),
@@ -1828,7 +1825,32 @@ export class Agent extends DurableObject<Env> {
     };
   }
 
-  #agentTools(self: string): Array<ToolRegistration> {
+  #networkTool(self: string): ToolRegistration {
+    return {
+      name: "network_route",
+      description:
+        "Show or change this sandbox's HTTP(S) route: on uses a sharing runner when available, off uses the cloud, a runner id requires that runner. Only public addresses.",
+      parameters: { type: "object", properties: { route: { type: "string" } } },
+      replay: "safe",
+      execute: async (args) => {
+        const raw = isJsonObject(args) ? args["route"] : undefined;
+        const route = networkRoute(raw);
+        if (raw !== undefined && !route) {
+          return {
+            isError: true,
+            output: [{ type: "text", text: "Use on, off or a runner id." }],
+          };
+        }
+        const result =
+          route === undefined
+            ? await this.#controlFor(await this.#owner()).network(self)
+            : await this.setNetwork(route);
+        return { output: [{ type: "text", text: JSON.stringify(result) }] };
+      },
+    };
+  }
+
+  #agentTools(self: string, inSandbox: boolean): Array<ToolRegistration> {
     return [
       {
         name: "owner_details",
@@ -1839,28 +1861,6 @@ export class Agent extends DurableObject<Env> {
         execute: async () => ({
           output: [{ type: "text", text: await (await this.#control()).agentDetails(self) }],
         }),
-      },
-      {
-        name: "network_route",
-        description:
-          "Show or change this sandbox's HTTP(S) route: on uses a sharing runner when available, off uses the cloud, a runner id requires that runner. Only public addresses.",
-        parameters: { type: "object", properties: { route: { type: "string" } } },
-        replay: "safe",
-        execute: async (args) => {
-          const raw = isJsonObject(args) ? args["route"] : undefined;
-          const route = networkRoute(raw);
-          if (this.#runnerTarget || (raw !== undefined && !route)) {
-            return {
-              isError: true,
-              output: [{ type: "text", text: "Use on, off or a runner id in a sandbox." }],
-            };
-          }
-          const result =
-            route === undefined
-              ? await this.#controlFor(await this.#owner()).network(self)
-              : await this.setNetwork(route);
-          return { output: [{ type: "text", text: JSON.stringify(result) }] };
-        },
       },
       {
         name: "agents_list",
@@ -2716,8 +2716,9 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "schedule",
-        description:
-          "Do something later or again and again, sleeping in between. When it is due you get `message`. With `script`, bash runs that in your sandbox first, without waking you: you are woken only if it prints something, with what it printed, or when it starts failing. A script that prints nothing never wakes you, so it can also do a whole routine job alone. Prefer a script whenever code can tell whether there is something to do. One that looks for news has to remember what it has reported, for example in a file in your workspace. Schedules last until you, or your owner, stop them, or until you are stopped or archived.",
+        description: inSandbox
+          ? "Schedule a message once or repeatedly. With `script`, bash runs in the sandbox first. Its output or a failure wakes you. A job that prints nothing can finish without a model turn. A script can remember which news it reported in a workspace file. Schedules end when cancelled, or when this agent is stopped or archived."
+          : "Schedule a message once or repeatedly. It wakes you on this runner, without running a script. Schedules end when cancelled, or when this agent is stopped or archived.",
         parameters: {
           type: "object",
           required: ["action"],
@@ -2733,15 +2734,17 @@ export class Agent extends DurableObject<Env> {
               description:
                 "What you are to do when woken, complete enough to follow later, and when to stop the schedule.",
             },
-            script: {
-              type: "string",
-              description:
-                "Bash, run in your workspace with git and gh signed in. Try it with the bash tool first. Keep the files it needs in your workspace. A non-zero exit code is a failure.",
-            },
-            script_minutes: {
-              type: "integer",
-              description: "The script is ended after this long. Default 10.",
-            },
+            ...(inSandbox && {
+              script: {
+                type: "string",
+                description:
+                  "Bash, run in your workspace with git and gh signed in. Try it with the bash tool first. Keep the files it needs in your workspace. A non-zero exit code is a failure.",
+              },
+              script_minutes: {
+                type: "integer",
+                description: "The script is ended after this long. Default 10.",
+              },
+            }),
             every_minutes: { type: "integer", description: "Repeat this often." },
             in_minutes: { type: "integer", description: "Once, this long from now." },
             at: { type: "string", description: "A time of day, HH:MM: every day, or as below." },
@@ -2790,7 +2793,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agent_stop",
         description:
-          "Stop another cloud agent (aborts its run and stops its sandbox). Pass tree=true to stop it and every descendant it started.",
+          "Stop another cloud agent (aborts its run and stops its sandbox if it has one). Pass tree=true to stop it and every descendant it started.",
         parameters: {
           type: "object",
           required: ["id"],
@@ -2838,7 +2841,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "agent_archive",
-        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. A message brings one back; the files in its sandbox are deleted after a week in the archive, its conversation never. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something, leaves it unclear whether they need to answer, or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
+        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. A message brings one back; its sandbox files are eligible for deletion after a week in the archive. This keeps its conversation and does not delete files on a paired runner. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something, leaves it unclear whether they need to answer, or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
         parameters: {
           type: "object",
           properties: {
@@ -3168,7 +3171,7 @@ export class Agent extends DurableObject<Env> {
           const decoded = new TextDecoder().decode(bytes);
           const preview =
             decoded.length > MAX_INLINE_FILE_CHARS
-              ? `${decoded.slice(0, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${decoded.length} chars total; pass saveTo to read full file in sandbox)`
+              ? `${decoded.slice(0, MAX_INLINE_FILE_CHARS)}\n… (truncated; ${decoded.length} chars total; pass saveTo to read the full file on this machine)`
               : decoded;
           return {
             output: [
@@ -4434,6 +4437,15 @@ export class Agent extends DurableObject<Env> {
     return toTimelinePage(items, TIMELINE_PAGE);
   }
 
+  /** The durable task whose settled result the reader opened. */
+  async resultTaskId(id: number): Promise<string | undefined> {
+    const entry = await this.#entry(id);
+    return entry?.byTaskId !== undefined &&
+      entry.model?.some((message) => message.role === "toolResult")
+      ? String(entry.byTaskId)
+      : undefined;
+  }
+
   /** One entry with nothing left out. */
   async timelineEntry(id: number): Promise<TimelineEntry | undefined> {
     const entry = await this.#entry(id);
@@ -4636,12 +4648,10 @@ export class Agent extends DurableObject<Env> {
     }
     if (decision === undefined) {
       const until = await api.memo(`approvals.until.${key}`, api.now() + APPROVAL_WAIT_MS, context);
-      const record = await this.ctx.storage.get<AgentRecord>("record");
-      const owner = record?.owner ?? (await this.#owner());
+      const owner = await this.#owner();
       const draft = await this.#draftOf(name, args);
       decision = await this.#controlFor(owner).requestApproval(this.#selfId(), {
-        owner,
-        requester: record?.requester ?? owner,
+        ...(await this.#approvalIdentity(owner, api.taskId)),
         taskId: String(api.taskId),
         key,
         tool: name,
@@ -4660,6 +4670,27 @@ export class Agent extends DurableObject<Env> {
     return "question" in outcome
       ? notRun(`${tool.connector} asked again after your owner said yes, so it may not have run.`)
       : { output: outcome.content, isError: outcome.isError };
+  }
+
+  async #approvalIdentity(owner: string, task: TaskId) {
+    const { live } = await this.#live();
+    const entries: Array<EntryRecord> = [];
+    for (const id of live?.run?.inputs ?? []) {
+      const input = await this.#submissions?.submission(id, BACKGROUND_CONTEXT);
+      if (input?.type === "input" && input.status === "placed") {
+        const entry = await this.#entry(input.entry);
+        if (entry !== undefined) {
+          entries.push(entry);
+        }
+      }
+    }
+    const prompts = approvalPrompts(owner, entries);
+    return {
+      owner,
+      requester: prompts?.[0]?.author ?? owner,
+      resultTaskId: resultTask(task, live?.nestedTools),
+      ...(prompts !== undefined && { prompts }),
+    };
   }
 
   /** Whether the owner's yes to this call, before it ran, was to all that its server asks now. */

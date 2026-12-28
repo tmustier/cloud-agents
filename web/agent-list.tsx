@@ -1109,7 +1109,7 @@ function useKept(
   return kept?.of === selected ? kept?.at : undefined;
 }
 
-function useSections(agents: ReadonlyArray<AgentRow> | undefined, kept: Kept | undefined) {
+export function useSections(agents: ReadonlyArray<AgentRow> | undefined, kept: Kept | undefined) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);

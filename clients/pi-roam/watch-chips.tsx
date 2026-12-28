@@ -1,4 +1,5 @@
 import { Chip, Popover } from "@earendil-works/elanor-react";
+import type { Context } from "@earendil-works/pi-roam/v1";
 import {
 	CalendarMonthIcon,
 	ErrorLine,
@@ -8,6 +9,7 @@ import {
 	VisibilityIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import { useEffect, useState } from "react";
 import { Approvals } from "./approvals.tsx";
 import { ConnectionKind } from "./contract.ts";
 import { useFreshList } from "./fresh-list.ts";
@@ -17,13 +19,13 @@ import type { ScheduleRow } from "./schedule-label.ts";
 import styles from "./watch-chips.module.css";
 import { watchLabel } from "./watch-label.ts";
 
-const READ = ["agents", "approvals"] as const;
+const READ = ["agents", "approvals", "url"] as const;
 
 /** What a cloud session's agent waits for, under its message box: approvals, news and schedules. */
 export function WaitsBelow({ where }: ComposerButtonProps) {
 	if (where.session === undefined) return null;
 	return (
-		<InCloud session={where.session} otherwise={() => null}>
+		<InCloud key={where.session} session={where.session} otherwise={() => null}>
 			{(cloud) => <OfAgent {...cloud} />}
 		</InCloud>
 	);
@@ -37,13 +39,13 @@ function OfAgent({ agent, pi, thing, use }: Cloud) {
 	const approvals = held?.data.approvals.filter((one) => one.agentId === agent) ?? [];
 	return (
 		<>
-			{approvals.length > 0 && <Approvals use={use} approvals={approvals} />}
+			{approvals.length > 0 && <Approvals use={use} approvals={approvals} url={held?.data.url} />}
 			<WatchChips agent={agent} watches={row?.watches} schedules={row?.schedules} use={use} />
 		</>
 	);
 }
 
-function WatchChips({
+export function WatchChips({
 	agent,
 	watches = [],
 	schedules = [],
@@ -52,60 +54,117 @@ function WatchChips({
 	readonly agent: string;
 	readonly watches: readonly string[] | undefined;
 	readonly schedules: readonly ScheduleRow[] | undefined;
-	readonly use: Cloud["use"] | undefined;
+	readonly use: Pick<Cloud["use"], "unwatch" | "unschedule"> | undefined;
 }) {
 	const { t } = useMessages(messages);
-	const action = useAction();
+
 	return (
 		<>
 			{watches.map((url) => (
-				<Chip.Root key={url} data-cloud-watch={url}>
-					<Chip.Icon>
-						<VisibilityIcon />
-					</Chip.Icon>
-					<Chip.Label>
-						<a href={url} target="_blank" rel="noreferrer" title={url} className={styles.link}>
-							{t("watches", watchLabel(url))}
-						</a>
-					</Chip.Label>
-					{use !== undefined && (
-						<Chip.Remove
-							aria-label={t("unwatch", watchLabel(url))}
-							title={t("unwatch", watchLabel(url))}
-							disabled={action.pending}
-							onClick={() => void action.run((ctx) => use.unwatch({ agent, url }, ctx))}
-						/>
+				<Ending
+					key={`${agent}/watch/${url}`}
+					name={watchLabel(url)}
+					stop={t("unwatch", watchLabel(url))}
+					end={use && ((ctx) => use.unwatch({ agent, url }, ctx))}
+				>
+					{(remove) => (
+						<Chip.Root data-cloud-watch={url}>
+							<Chip.Icon>
+								<VisibilityIcon />
+							</Chip.Icon>
+							<Chip.Label>
+								<a href={url} target="_blank" rel="noreferrer" title={url} className={styles.link}>
+									{t("watches", watchLabel(url))}
+								</a>
+							</Chip.Label>
+							{remove}
+						</Chip.Root>
 					)}
-				</Chip.Root>
+				</Ending>
 			))}
 			{schedules.map((row) => (
-				<Chip.Root key={row.id} data-cloud-schedule={row.id}>
-					<Chip.Icon>
-						<CalendarMonthIcon />
-					</Chip.Icon>
-					<Popover.Root>
-						<Chip.Label>
-							<Popover.Trigger className={styles.when}>{t("schedule", row)}</Popover.Trigger>
-						</Chip.Label>
-						<Popover.Portal>
-							<Popover.Positioner side="top" sideOffset={8}>
-								<Popover.Popup>
-									<ScheduleDetail row={row} />
-								</Popover.Popup>
-							</Popover.Positioner>
-						</Popover.Portal>
-					</Popover.Root>
-					{use !== undefined && (
-						<Chip.Remove
-							aria-label={t("unschedule", t("schedule", row))}
-							title={t("unschedule", t("schedule", row))}
-							disabled={action.pending}
-							onClick={() => void action.run((ctx) => use.unschedule({ agent, id: row.id }, ctx))}
-						/>
+				<Ending
+					key={`${agent}/schedule/${row.id}`}
+					name={t("schedule", row)}
+					stop={t("unschedule", t("schedule", row))}
+					end={use && ((ctx) => use.unschedule({ agent, id: row.id }, ctx))}
+				>
+					{(remove) => (
+						<Chip.Root data-cloud-schedule={row.id}>
+							<Chip.Icon>
+								<CalendarMonthIcon />
+							</Chip.Icon>
+							<Popover.Root>
+								<Chip.Label>
+									<Popover.Trigger className={styles.when}>{t("schedule", row)}</Popover.Trigger>
+								</Chip.Label>
+								<Popover.Portal>
+									<Popover.Positioner side="top" sideOffset={8}>
+										<Popover.Popup>
+											<ScheduleDetail row={row} />
+										</Popover.Popup>
+									</Popover.Positioner>
+								</Popover.Portal>
+							</Popover.Root>
+							{remove}
+						</Chip.Root>
 					)}
-				</Chip.Root>
+				</Ending>
 			))}
-			{action.error !== undefined && <ErrorLine text={action.error} />}
+		</>
+	);
+}
+
+// agent-default (not a user rule): 2026-12-28 — match the page’s time to undo.
+const HOLD_MS = 5000;
+
+function Ending({
+	name,
+	stop,
+	end,
+	children,
+}: {
+	readonly name: string;
+	readonly stop: string;
+	readonly end: ((ctx: Context) => Promise<unknown>) | undefined;
+	readonly children: (remove: React.ReactNode) => React.ReactNode;
+}) {
+	const { t } = useMessages(messages);
+	const { run, pending, error } = useAction();
+	const [until, setUntil] = useState<number>();
+	useEffect(() => {
+		if (until === undefined) return;
+		if (!end) {
+			setUntil(undefined);
+			return;
+		}
+		const timer = setTimeout(() => {
+			setUntil(undefined);
+			void run(end);
+		}, until - Date.now());
+		return () => clearTimeout(timer);
+	}, [until, run, end]);
+	return (
+		<>
+			{until !== undefined || pending ? (
+				<Chip.Root
+					render={
+						pending ? (
+							<span />
+						) : (
+							<button type="button" aria-label={`${t("undo")}: ${stop}`} onClick={() => setUntil(undefined)} />
+						)
+					}
+				>
+					<Chip.Label>{t("stopping", name)}</Chip.Label>
+					{!pending && <span className={styles.undo}>{t("undo")}</span>}
+				</Chip.Root>
+			) : (
+				children(
+					end && <Chip.Remove aria-label={stop} title={stop} onClick={() => setUntil(Date.now() + HOLD_MS)} />,
+				)
+			)}
+			{error !== undefined && <ErrorLine text={error} />}
 		</>
 	);
 }

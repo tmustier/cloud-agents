@@ -53,6 +53,8 @@ A normal answer, failure or explicit question follows the [turn model](../founda
 | “skipped, the agent was still busy” | The previous occurrence was still pending. |
 | missed run | No result long after it was due. The page allows 30 minutes plus any script allowance before calling it missed. This is not the same as a skip. |
 
+In a chat, tap the short GitHub watch name to read the full address. Tap the address to open it in another tab. With a mouse, hovering shows the address and clicking the name opens it directly. The × beside the name stops the watch.
+
 Scheduled lists the owner’s unarchived jobs, not one row per family. Repeating and Once put the next run first. Watching lists Worker watches, not GitHub watches. Short checks starts folded. It groups unnamed intervals shorter than an hour when the run count multiplied by the interval is still less than a day. This is a classification, not a promise that a check will finish at a given time.
 
 A named job shows its name and the agent; an unnamed one uses the agent’s name. The time is on the reader’s clock, or “Paused”. The Next field shows “Due” when the time comes, then “Missed” if no result arrives within its allowance. A result can include “nothing new”, a skipped run because the agent was busy, or a failure the agent was told about. Open the job for its message and timing, script if any, counts where recorded, “Run now” and “End”. A repeating schedule can also be paused and resumed. “Running…” after a manual request waits for a newer result. There is no per-occurrence history in the page. Failure or a missed run can mark the job; a missed run can move a family into Needs you.

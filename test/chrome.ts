@@ -17,6 +17,8 @@ export type ChromePage = {
   type: (text: string) => Promise<void>;
   /** Presses where `selector` is, `below` pixels under its top left corner: also inside a frame, which `run` can't reach. */
   pressAt: (selector: string, below: number) => Promise<void>;
+  enableTouch: () => Promise<void>;
+  touch: (type: "touchStart" | "touchMove" | "touchEnd", x?: number, y?: number) => Promise<void>;
   resize: (size: Size) => Promise<void>;
   picture: () => Promise<Buffer>;
   close: () => Promise<void>;
@@ -175,6 +177,15 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
     },
     type: async (text) => {
       await send("Input.insertText", { text });
+    },
+    enableTouch: async () => {
+      await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    },
+    touch: async (type, x, y) => {
+      await send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: x === undefined || y === undefined ? [] : [{ x, y }],
+      });
     },
     resize,
     picture: async () => {

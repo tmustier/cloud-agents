@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { costText, dayText } from "./figure-text.ts";
 import { isIn } from "./usage-model.ts";
 import type { Span } from "./usage-model.ts";
@@ -24,13 +25,41 @@ export function Days({
   span: Span | undefined;
   onPress: (day: string) => void;
 }) {
+  const [inspecting, inspect] = useState<string>();
+  const dragged = useRef(false);
   const byDay = Map.groupBy(rows, ({ day }) => day);
   const sum = (of: ReadonlyArray<Spent>) => of.reduce((all, { cost }) => all + cost, 0);
   const totals = new Map(Array.from(byDay, ([day, own]) => [day, Math.max(0, sum(own))]));
   const most = Math.max(...totals.values(), 0);
   return (
-    <div>
-      <div className="days" role="group" aria-label="By day">
+    <div className="daily">
+      {inspecting !== undefined && <div className="day-detail">{inspecting}</div>}
+      <div
+        className="days"
+        role="group"
+        aria-label="By day"
+        data-base-ui-swipe-ignore=""
+        onPointerDown={(event) => {
+          dragged.current = false;
+          if (event.pointerType === "touch") {
+            inspect(
+              document.elementFromPoint(event.clientX, event.clientY)?.closest("button")?.title,
+            );
+          }
+        }}
+        onPointerMove={(event) => {
+          if (inspecting === undefined || event.pointerType !== "touch") {
+            return;
+          }
+          const button = document.elementFromPoint(event.clientX, event.clientY)?.closest("button");
+          if (button && event.currentTarget.contains(button) && button.title !== inspecting) {
+            dragged.current = true;
+            inspect(button.title);
+          }
+        }}
+        onPointerCancel={() => inspect(undefined)}
+        onPointerUp={() => inspect(undefined)}
+      >
         {days.map((day) => {
           const own = byDay.get(day) ?? [];
           const total = totals.get(day) ?? 0;
@@ -52,7 +81,12 @@ export function Days({
               title={label}
               aria-label={label}
               aria-pressed={span !== undefined && isIn(span, day)}
-              onClick={() => onPress(day)}
+              data-inspecting={inspecting === label ? "" : undefined}
+              onClick={(event) => {
+                if (event.detail === 0 || !dragged.current) {
+                  onPress(day);
+                }
+              }}
             >
               <span
                 className="column"

@@ -4,6 +4,8 @@ import { nodeSql } from "./node-sql.ts";
 
 const call = { agentId: "a", taskId: "1", key: "same" };
 const token = async () => "bot";
+const writers = async ({ agentId, taskId, key }: typeof call) =>
+  agentId === call.agentId && taskId === call.taskId && key === call.key ? [{ name: "Alex" }] : [];
 const sent = (ts: string) => ({ ok: true, channel: "D1", ts });
 function fixture() {
   const sql = nodeSql();
@@ -17,7 +19,7 @@ function fixture() {
   );
   const post = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ ok: true }));
   vi.stubGlobal("fetch", post);
-  return { sql, post, store: new SlackCardStore(sql) };
+  return { sql, post, store: new SlackCardStore(sql, writers) };
 }
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -33,7 +35,7 @@ it("retires the automatic and requested copies of one exact call, even a post fi
   sql.exec(
     `UPDATE approvals SET decision='{"allow":true}', delivered_at=10 WHERE agent_id='a' AND task_id='1' AND key='same'`,
   );
-  const restored = new SlackCardStore(sql);
+  const restored = new SlackCardStore(sql, writers);
   expect(restored.next()).toBe(0);
   await restored.retireOne(token, 12);
   await restored.retireOne(token, 13);
@@ -50,6 +52,7 @@ it("retires the automatic and requested copies of one exact call, even a post fi
   }
   for (const [, init] of post.mock.calls) {
     expect(init.body).toContain("*Approved*");
+    expect(init.body).toContain("Asked by Alex");
     expect(init.body).toContain("example@example.org");
     expect(init.body).not.toContain("actions");
     expect(init.body).not.toContain("<@");
@@ -79,7 +82,7 @@ it("expires without an intervening owner action and retries only the failed copy
   post.mockResolvedValueOnce(new Response(null, { status: 429 }));
   await store.retireOne(token, 500);
   await store.retireOne(token, 501);
-  const retry = new SlackCardStore(sql).next();
+  const retry = new SlackCardStore(sql, writers).next();
   expect(retry).toBeGreaterThan(501);
   await store.retireOne(token, retry ?? 0);
   expect(post).toHaveBeenCalledTimes(3);

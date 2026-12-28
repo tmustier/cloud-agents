@@ -53,6 +53,7 @@ export type Route = {
 
 const moved = new EventTarget();
 
+const COARSE = window.matchMedia("(pointer: coarse)");
 const NARROW = window.matchMedia("(width < 860px)");
 const ROOMY = window.matchMedia("(width >= 1200px)");
 const STILL = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -69,6 +70,7 @@ function useMedia(media: MediaQueryList): boolean {
 
 /** Whether one screen shows at a time, as on a phone. */
 export const useNarrow = (): boolean => useMedia(NARROW);
+export const useCoarsePointer = (): boolean => useMedia(COARSE);
 
 /** Whether an agent's work fits beside its chat. */
 export const useRoomy = (): boolean => useMedia(ROOMY);

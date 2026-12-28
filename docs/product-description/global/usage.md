@@ -32,7 +32,7 @@ In Bills each month is its own report: up to four, the latest last. In Models �
 
 ### Ending at once
 
-Press a day to isolate it, a different day to include the period between them, and again to clear. Pressing a selected single day also clears it. Project selection changes the chart as well as the tables. “Show every project” removes that filter.
+Rest a finger on the chart to see that day’s amount. Slide across the columns to compare days and lift without changing the selection. With a mouse, hover for the same figures. Press a day to isolate it, a different day to include the period between them, and again to clear. Pressing a selected single day also clears it. Project selection changes the chart as well as the tables. “Show every project” removes that filter.
 
 ### Becoming a run
 
@@ -78,7 +78,7 @@ Source: `web/figures.tsx`, `web/agent-usage.tsx`, `web/usage-model.ts`.
 
 | Variant | Set before | Changed during |
 | --- | --- | --- |
-| Device | Narrow: the screen replaces the list, has a back arrow ("All agents") and swipe-back; the two rows of buttons stack; under 480 px the "Cached" column is hidden in every table; a column's amount has no visible form. Wide: beside the list, 760 px wide at most, no back or close control, "Cached" shown, hover shows each column's amount. | Narrowing a wide window below 860 px keeps the screen and adds the back arrow; below 480 px "Cached" goes. Selections are kept. |
+| Device | Narrow: the screen replaces the list, has a back arrow ("All agents") and swipe-back; the two rows of buttons stack; under 480 px the "Cached" column is hidden in every table; touch a column to see its amount. Wide: beside the list, 760 px wide at most, no back or close control, "Cached" shown, hover shows each column's amount. | Narrowing a wide window below 860 px keeps the screen and adds the back arrow; below 480 px "Cached" goes. Selections are kept. |
 | The agent's state | No effect on what is shown. A working agent's figures grow on the Worker but the screen does not re-read. Archived agents are counted and named like any other. | No effect until the page is hidden and shown. |
 | Whose agent | Own agents only. An agent shared with the reader (to read or to prompt) is never counted, even though the cost of a run a member prompts goes to the agent's owner. | No effect. |
 | Kind of agent | A child is counted under the agent at the top of its family and cannot be seen alone. An agent on a runner has model cost but no sandbox cost. An agent in no project is under "No project". The agent the Worker starts by itself when Cloudflare costs jump ("Cloudflare costs on *day*") is an ordinary agent here. | Moving an agent to another project re-files all its spend within 5 s. |

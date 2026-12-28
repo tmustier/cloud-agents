@@ -12,7 +12,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { memo, useLayoutEffect, useRef, useState } from "react";
-import { type Call, didOf, gist, isGoing, type Made, type Shown, type Step } from "./chat-model.ts";
+import { type Call, didOf, expandedCall, gist, isGoing, type Made, type Shown, type Step } from "./chat-model.ts";
 import styles from "./chat-rows.module.css";
 import { messages } from "./messages.ts";
 import type { TimelineEntry } from "./timeline.ts";
@@ -148,7 +148,7 @@ function StepsRow({
 
 function StepRow({ step, whole }: { readonly step: Step; readonly whole: Whole }) {
 	const { t } = useMessages(messages);
-	if (step.kind === "call") return <CallRow call={step} whole={whole} />;
+	if (step.kind === "call") return <CallRow key={step.callId} call={step} whole={whole} />;
 	return (
 		<details className={styles.fold}>
 			<summary>
@@ -205,8 +205,8 @@ const Answer = memo(function Answer({ text, writing }: { readonly text: string; 
 function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }) {
 	const { t } = useMessages(messages);
 	const action = useAction();
-	const [full, setFull] = useState<TimelineEntry[] | undefined>(undefined);
-	const shown = full === undefined ? call : unclipped(call, full);
+	const [full, setFull] = useState<TimelineEntry[]>([]);
+	const shown = expandedCall(call, full);
 	const going = isGoing(call);
 	const note =
 		call.status === "failed"
@@ -220,8 +220,12 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 						: "";
 	const path = shown.arguments.path ?? shown.arguments.file_path;
 	const showAll = async () => {
-		const result = await action.run((ctx) => whole(call.clippedIn, ctx));
-		if (result.kind === "done") setFull(result.value);
+		if (!shown.clippedIn.length) {
+			setFull([]);
+			return;
+		}
+		const result = await action.run((ctx) => whole(shown.clippedIn, ctx));
+		if (result.kind === "done") setFull([...full, ...result.value]);
 	};
 	const [open, setOpen] = useState(false);
 	return (
@@ -271,14 +275,14 @@ function CallRow({ call, whole }: { readonly call: Call; readonly whole: Whole }
 					) : (
 						!going && <span className={styles.muted}>{t("noOutput")}</span>
 					)}
-					{call.clippedIn.length > 0 && full === undefined && (
+					{call.clippedIn.length > 0 && (
 						<Button
 							density="compact"
 							hierarchy="tertiary"
 							pending={action.pending}
 							onClick={() => void showAll()}
 						>
-							{t("showAll")}
+							{shown.clippedIn.length ? t("showAll") : t("showLess")}
 						</Button>
 					)}
 					<ErrorLine text={action.error} />
@@ -296,15 +300,4 @@ function Patch({ text }: { readonly text: string }) {
 			{line}
 		</span>
 	));
-}
-
-function unclipped(call: Call, entries: readonly TimelineEntry[]): Call {
-	let shown = call;
-	for (const part of entries.flatMap((entry) => entry.parts)) {
-		if (part.type === "tool_call" && part.callId === call.callId) shown = { ...shown, arguments: part.arguments };
-		if (part.type === "tool_result" && part.callId === call.callId) {
-			shown = { ...shown, output: part.text, patch: part.patch };
-		}
-	}
-	return shown;
 }

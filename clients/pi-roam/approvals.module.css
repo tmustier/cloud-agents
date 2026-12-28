@@ -6,6 +6,8 @@
 }
 
 .approval {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
@@ -24,6 +26,24 @@
 }
 
 .buttons {
+	flex-wrap: wrap;
+	align-items: center;
 	display: flex;
 	gap: 8px;
+}
+
+.quiet {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.letter {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-block-size: 16rem;
+	overflow: auto;
+	font: var(--semantic-typography-ui-secondary);
+}
+.body {
+	margin-block-start: 8px;
 }

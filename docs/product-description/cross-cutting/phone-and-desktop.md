@@ -6,7 +6,7 @@ Width determines which screens fit. The primary pointer determines what Enter do
 
 ## The simple case
 
-At 390 px, tap a row to open chat. More opens a sheet with the full name, the agent’s current state and, where applicable, its parent, project, repository or sharing. Use Back to see the list again. At 1440 px the list stays on the left. More now opens a menu; Changes can share the rest of the screen with the conversation.
+At 390 px, tap a row to open chat. More opens a sheet with the full name, the agent’s current state (long text wraps here even when the list cuts it short) and, where applicable, its parent, project, repository or sharing. Use Back to see the list again. At 1440 px the list stays on the left. More now opens a menu; Changes can share the rest of the screen with the conversation.
 
 ## The interaction, event by event
 
@@ -101,9 +101,9 @@ Source: `web/main.tsx`, `web/page.css`, `web/chat.tsx`, `web/drag-new.ts`, `web/
 
 **Slack, the command line and Pi.** These breakpoints describe the browser, not a terminal or Slack client.
 
-**Phone and desktop.** Bottom insets protect the composer, list, sheet, changed files, portal, Settings and Usage. A device with no inset adds none.
+**Phone and desktop.** Bottom insets protect the composer, list, sheet, changed files, portal, Settings and Usage. A device with no inset adds none. On touch screens, space around a small control can be part of its target. For example, the 24 px Copy address icon in a portal takes a 44 px tap between Reload and Open. Adjacent lines in a diff and columns in a 90-day chart stay close together. Tap anywhere across a line to comment or slide along the chart to read individual days.
 
-**Keyboard and assistive technology.** Fine hover exposes row icons. Some titles such as full timestamps remain easier to discover with a mouse. Reduced motion stops the small cloud that marks work and loading.
+**Keyboard and assistive technology.** Fine hover exposes row icons. Tap a timestamp for its full date and time; with a mouse, hover instead. Reduced motion stops the small cloud that marks work and loading.
 
 ## Edge cases
 
