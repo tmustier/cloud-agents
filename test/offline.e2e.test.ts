@@ -1259,6 +1259,45 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during, showReadRow };
   };
 
+  it("ties a one-press suggested reply to the answer that offered it", async () => {
+    const id = await start("Shall I merge it?");
+    const path = `/agents/${id}/messages`;
+    const ready = (question: string) =>
+      vi.waitFor(async () => {
+        const row = await listing(id);
+        expect(row).toMatchObject({ activity: `You said: ${question}`, replies: ["Yes", "No"] });
+        return Number(row?.["saidThrough"]);
+      }, WAIT);
+    const first = await ready("Shall I merge it?");
+    const { page, press, until, during } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    await during(async () => {
+      await until(`document.querySelector(".chat .next .step") !== null`);
+      await page.run(`(() => {
+        const request = window.fetch;
+        window.fetch = async (url, init) => {
+          if (!String(url).endsWith('/messages')) return request(url, init);
+          await new Promise(resolve => { window.releaseReply = resolve; });
+          const result = await request(url, init);
+          window.replyStatus = result.status;
+          return result;
+        };
+      })()`);
+      await press(".chat .next .step");
+      await until("typeof window.releaseReply === 'function'");
+      await worker.api("POST", path, { text: "Shall I publish it?" });
+      const second = await ready("Shall I publish it?");
+      expect(second).toBeGreaterThan(first);
+      await page.run("window.releaseReply()");
+      await until("window.replyStatus !== undefined");
+      expect((await page.run("window.replyStatus")).value).toBe(409);
+      expect((await listing(id))?.["saidThrough"]).toBe(second);
+      const reply = { id: crypto.randomUUID(), text: "No", suggestedFor: second };
+      expect((await worker.api("POST", path, reply)).json).toMatchObject({ accepted: true });
+      expect((await worker.api("POST", path, reply)).json).toMatchObject({ accepted: false });
+      await says(id, "assistant", "You said: No");
+    });
+  });
+
   it("keeps a question for Restore without offering a one-press reply from the archive", async () => {
     const id = await start(
       ask({ question: "Release?", options: [{ label: "Yes" }, { label: "No" }] }),
@@ -1962,7 +2001,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector(".place-detail h2")?.textContent === "O'denbar UMAMI" && document.querySelector(".place-detail-photo img")?.naturalWidth > 0`,
         );
-        // Step to the next option inside the detail screen, then return to the full-screen map.
+        await press(".place-detail-photo");
+        const viewer = '[role="dialog"]:not(.map-sheet)';
+        await until(`document.querySelector('${viewer} [aria-label="Close"]') !== null`);
+        expect(
+          (
+            await page.run(
+              `document.querySelector('${viewer}').contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))`,
+            )
+          ).value,
+        ).toBe(true);
+        await press(`${viewer} [aria-label="Close"]`);
+        await until(`document.querySelector('${viewer}') === null`);
         await press(`.place-detail [aria-label="Next place"]`);
         await until(`document.querySelector(".place-detail h2")?.textContent === "Kiln"`);
         await press(`.place-detail .map-expand-btn`);

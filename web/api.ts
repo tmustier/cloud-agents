@@ -305,6 +305,7 @@ export const api = {
       files: Array<string>;
       steer: boolean;
       id: string;
+      suggestedFor?: number;
       /** The Worker forgets the draft for this agent when it takes the message. */
       sendsDraft?: boolean;
     },

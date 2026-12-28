@@ -3313,9 +3313,7 @@ export class Agent extends DurableObject<Env> {
    * Single unified message delivery path that wakes the agent (user, peer agent, child result, approval, schedule, webhook).
    */
   deliver(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
-    return sent.source === "user"
-      ? this.#settleInOrder(() => this.#submit(sent))
-      : this.#submit(sent);
+    return this.#settleInOrder(() => this.#submit(sent));
   }
 
   async #submit(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
@@ -3325,7 +3323,14 @@ export class Agent extends DurableObject<Env> {
     const byOwner = sent.source === "user" && sent.requester === sent.owner;
     const open = byOwner ? (kv.get<Array<Ask>>("asks") ?? []) : [];
     const settled = sent.answers === undefined ? undefined : settle(open, sent.answers);
-    if (sent.answers !== undefined && settled === undefined) {
+    const outcome = sent.suggestedFor === undefined ? undefined : kv.get<Outcome>("outcome");
+    const stale =
+      sent.suggestedFor !== undefined &&
+      (!byOwner ||
+        open.length > 0 ||
+        outcome?.through !== sent.suggestedFor ||
+        !outcome.replies.includes(sent.text));
+    if (stale || (sent.answers !== undefined && settled === undefined)) {
       if (sent.id !== undefined && kv.get("lastAnswer") === sent.id) {
         return { operationId: sent.id, accepted: false };
       }

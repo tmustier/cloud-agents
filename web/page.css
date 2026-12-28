@@ -2184,7 +2184,6 @@ a.sub:active {
 .map-sheet {
   position: fixed;
   inset: 0;
-  z-index: 60;
   display: flex;
   background: var(--semantic-color-background-canvas);
 }
