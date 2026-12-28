@@ -12,6 +12,8 @@ import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";
 import type { AgentProject, ProjectChange } from "./agent-projects";
+import { ApprovalAlertJobs } from "./approval-alert-jobs";
+import type { ApprovalNotice } from "./approval-alert";
 import { approvalToDecide, onlyCall, viewOf, WHOLE_KEY } from "./approvals";
 import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "./approvals";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
@@ -241,6 +243,7 @@ export class Control extends DurableObject<Env> {
   readonly #landings: Landings;
   readonly #workerWatches: WorkerWatches;
   readonly #jobWatches: JobWatches;
+  readonly #approvalAlerts: ApprovalAlertJobs;
   readonly #secrets: SecretStore;
   readonly #details: DetailsStore;
   readonly #projectSnapshots: ProjectSnapshots;
@@ -338,7 +341,9 @@ export class Control extends DurableObject<Env> {
         console.log(JSON.stringify({ event, owner: this.#owner(), job }));
       },
     });
+    this.#approvalAlerts = new ApprovalAlertJobs(ctx.storage.sql, (notice) => this.#notify(notice));
     this.lifecycle = Lifecycle.install(this)
+      .use(this.#approvalAlerts)
       .use(this.connectors.mcp)
       .use(this.#watches)
       .use(this.#landings)
@@ -417,6 +422,11 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "draft", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "approvals", "alert_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "approvals", "alert_tries", "INTEGER NOT NULL DEFAULT 0");
+      this.ctx.storage.sql
+        .exec(`CREATE INDEX IF NOT EXISTS idx_approval_alert ON approvals (alert_at)
+        WHERE alert_at IS NOT NULL AND decision IS NULL AND withdrawn_at IS NULL`);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
 				owner TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
 				PRIMARY KEY (owner, key))`);
@@ -1065,8 +1075,10 @@ export class Control extends DurableObject<Env> {
   }
 
   async requestApproval(agentId: string, ask: ApprovalAsk): Promise<ApprovalDecision | undefined> {
+    const now = Date.now();
     const inserted = this.ctx.storage.sql.exec(
-      `INSERT OR IGNORE INTO approvals (key, agent_id, task_id, tool, arguments, draft, until, created_at, owner, requester) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO approvals (key, agent_id, task_id, tool, arguments, draft, until, created_at, owner, requester, alert_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ask.key,
       agentId,
       ask.taskId,
@@ -1074,13 +1086,14 @@ export class Control extends DurableObject<Env> {
       ask.argumentsJson,
       ask.draftJson ?? null,
       ask.until,
-      Date.now(),
+      now,
       ask.owner,
       ask.requester,
+      now,
     ).rowsWritten;
     this.#syncAgentApprovalCount(agentId);
+    await this.#approvalAlerts.arm();
     if (inserted > 0) {
-      await this.#notify(agentId, ask).catch(() => {});
       return undefined;
     }
     const existing = this.ctx.storage.sql
@@ -1267,12 +1280,17 @@ export class Control extends DurableObject<Env> {
    */
   async #messageOwner(
     agentId: string,
-    { text, blocks, words }: { text: string; blocks: Array<SlackBlock>; words: string },
+    {
+      text,
+      blocks,
+      words,
+      active,
+    }: { text: string; blocks: Array<SlackBlock>; words: string; active?: () => boolean },
     onSent = () => {},
   ): Promise<Delivery> {
     const { delivery, inSlack } = await tellOwner({
-      notify: () => this.#push(agentId, words),
-      slack: () => this.#messageInSlack(agentId, text, blocks, onSent),
+      notify: () => this.#push(agentId, words, active),
+      slack: () => this.#messageInSlack(agentId, text, blocks, onSent, active),
     });
     if (delivery.kind === "delivered" && !inSlack) {
       onSent();
@@ -1285,13 +1303,14 @@ export class Control extends DurableObject<Env> {
     text: string,
     blocks: Array<SlackBlock>,
     onSent: () => void,
+    active?: () => boolean,
   ): Promise<Delivery> {
     const owner = this.#owner();
     const delivery = await deliverToOwner({
       post: async () => {
         const botToken = await this.#resolveSlackBotToken(owner);
         const user = slackPerson(await exports.Directory.getByName("directory").user(owner));
-        return botToken === undefined || user === undefined
+        return botToken === undefined || user === undefined || active?.() === false
           ? undefined
           : slackPostMessage({ botToken, user, text: slackEscape(text), blocks });
       },
@@ -1425,7 +1444,7 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Notifies every device of the owner's about `agentId`, under its name; none of someone who may no longer sign in. */
-  async #push(agentId: string, words: string): Promise<Notified> {
+  async #push(agentId: string, words: string, active?: () => boolean): Promise<Notified> {
     const owner = this.#owner();
     const user = await exports.Directory.getByName("directory").user(owner);
     if (user?.disabledAt !== undefined) {
@@ -1437,18 +1456,23 @@ export class Control extends DurableObject<Env> {
         owner,
       )
       .toArray();
-    return this.#pushTo(devices, {
-      title: this.agent(owner, agentId)?.name ?? agentId,
-      body: words,
-      url: `/a/${agentId}`,
-      tag: agentId,
-    });
+    return this.#pushTo(
+      devices,
+      {
+        title: this.agent(owner, agentId)?.name ?? agentId,
+        body: words,
+        url: `/a/${agentId}`,
+        tag: agentId,
+      },
+      active,
+    );
   }
 
   /** A device whose sign-in has ended is told only that something waits, not what or from whom. */
   async #pushTo(
     devices: ReadonlyArray<PushDevice & { until: number | null }>,
     message: { title: string; body: string; url: string; tag?: string },
+    active?: () => boolean,
   ): Promise<Notified> {
     if (devices.length === 0) {
       return { kind: "unavailable", why: "No device asked for notifications", inFull: false };
@@ -1463,6 +1487,9 @@ export class Control extends DurableObject<Env> {
         try {
           const text = isSignedIn ? said : hinted;
           const request = await pushRequest(device, text, keys, sender, Date.now());
+          if (active?.() === false) {
+            return { pushed: "refused", isSignedIn };
+          }
           const response = await fetch(request, { signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) });
           const pushed = pushedBy(response.status);
           if (pushed !== "delivered") {
@@ -1496,7 +1523,8 @@ export class Control extends DurableObject<Env> {
       : { kind: "unavailable", why: "No device took the notification", inFull: false };
   }
 
-  async #notify(agentId: string, ask: ApprovalAsk): Promise<void> {
+  #notify(ask: ApprovalNotice): Promise<Delivery> {
+    const { agentId, active, sent } = ask;
     const name = this.agent(this.#owner(), agentId)?.name ?? agentId;
     const view = viewOf(ask);
     const blocks = buildApprovalBlocks({
@@ -1511,13 +1539,18 @@ export class Control extends DurableObject<Env> {
       view,
       key: ask.key,
     });
-    await this.#messageOwner(agentId, {
-      text: `${name}: ${view.title}`,
-      blocks,
-      words: pushedWords(
-        [view.title, ...view.fields.map(({ name, value }) => `${name}: ${value}`)].join("\n"),
-      ),
-    });
+    return this.#messageOwner(
+      agentId,
+      {
+        text: `${name}: ${view.title}`,
+        blocks,
+        active,
+        words: pushedWords(
+          [view.title, ...view.fields.map(({ name, value }) => `${name}: ${value}`)].join("\n"),
+        ),
+      },
+      sent,
+    );
   }
 
   /** Answers what went wrong, if anything did. */
