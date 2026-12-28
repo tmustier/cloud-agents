@@ -1,17 +1,21 @@
-// Runs the offline tests in slices side by side, each with a Worker, a Chrome and data of its own:
-// npm run test:offline:fast -- [slices]
+// Runs the offline tests side by side, each run with a Worker, a Chrome and data of its own, and taking the next test
+// that none has: npm run test:offline:fast -- [runs]
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { availableParallelism } from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { buildOffline } from "../offline/built.ts";
 
-const slices = Number(process.argv[2] ?? availableParallelism());
+const runs = Number(process.argv[2] ?? availableParallelism());
 const from = performance.now();
+const seconds = () => Math.round((performance.now() - from) / 1000);
+const taken = mkdtempSync(join(tmpdir(), "offline-taken-"));
+process.once("exit", () => rmSync(taken, { recursive: true, force: true }));
 const build = await buildOffline();
 const ends = await Promise.all(
-  Array.from({ length: slices }, async (_, slice) => {
+  Array.from({ length: runs }, async () => {
     const run = spawn(
       join(import.meta.dirname, "../node_modules/.bin/vp"),
       ["test", "run", "--test-timeout=60000", "--hook-timeout=240000"],
@@ -21,7 +25,8 @@ const ends = await Promise.all(
           ...process.env,
           SUITE: "offline",
           OFFLINE_BUILD: build,
-          OFFLINE_SLICE: `${slice}/${slices}`,
+          OFFLINE_TAKEN: taken,
+          NO_COLOR: "1",
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -33,12 +38,14 @@ const ends = await Promise.all(
       });
     }
     const [code] = await once(run, "close");
-    const tests = /Tests .*/.exec(said)?.[0] ?? "no tests";
-    console.log(`Slice ${slice}: ${tests}, ${Math.round((performance.now() - from) / 1000)} s`);
+    const [, passed = "0"] = /Tests .*?(\d+) passed/.exec(said) ?? [];
+    console.log(`${passed} passed${code === 0 ? "" : ", not all"}: ${seconds()} s`);
     if (code !== 0) {
       console.log(said);
     }
-    return code;
+    return { code, passed: Number(passed) };
   }),
 );
-process.exit(ends.every((code) => code === 0) ? 0 : 1);
+const passed = ends.reduce((sum, end) => sum + end.passed, 0);
+console.log(`${passed} offline tests passed in ${seconds()} s`);
+process.exit(ends.every(({ code }) => code === 0) ? 0 : 1);
