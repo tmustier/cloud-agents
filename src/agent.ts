@@ -154,6 +154,7 @@ import type { PlanLimits } from "./plan-limits";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
+  compactionSettings,
   DEFAULT_MODEL,
   DEFAULT_THINKING,
   LEVELS,
@@ -910,7 +911,11 @@ export class Agent extends DurableObject<Env> {
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
         this.#models.setProvider(this.#antigravityProvider(images));
-        for (const provider of modelProviders()) {
+        const providers = modelProviders();
+        const compaction = compactionSettings(
+          providers.flatMap((provider) => provider.getModels()),
+        );
+        for (const provider of providers) {
           this.#models.setProvider(
             providerWithHeaders(
               providerWithImages(
@@ -933,6 +938,7 @@ export class Agent extends DurableObject<Env> {
           registry: this.registry,
           env: () => this.#executionEnv(),
           settings: () => ({
+            compaction,
             retry: this.#retries.policy(Date.now()),
             afterFailedRun: this.#afterFailedRun.policy(),
           }),
