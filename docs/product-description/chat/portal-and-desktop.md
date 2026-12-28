@@ -32,7 +32,6 @@ The portal requests an entrance address and opens it in a frame. The app gets it
 
 ### While the agent works
 
-
 **Desktop, watching.** The picture updates live. A slow connection skips frames rather than falling behind. On a page of 1200 px or more the chat beside it goes on updating, so the owner can watch the agent's steps on the left and its Chrome on the right. Below 1200 px the chat is hidden; to see what the agent says the owner goes back.
 
 **Desktop, using it.**

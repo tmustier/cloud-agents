@@ -1,9 +1,9 @@
 | ID | Verdict | Reason and evidence |
 | --- | --- | --- |
-| PI-01 | fixed | `ArchiveSync` reverses Pi’s local Archive on a Worker 409. `test/server.test.ts` confirms no stop request and a still-busy agent. |
+| PI-01 | fixed | `ArchiveSync` reverses Pi’s local Archive on a Worker 409. `clients/pi-roam/test/server.test.ts` confirms no stop request and a still-busy agent. |
 | PI-02 | fixed | `cloud-sessions.ts` remove forgets the placement, not the Worker family. A still-listed agent can be rediscovered. |
 | PI-03 | fixed | `start-where.tsx` disables Cloud until URL and token exist. Checked both states in Chrome and sent a successful turn after configuring. Revocation after setup is separate (PI-14). |
-| PI-04 | fixed | `settled` gives a new session its own scratch folder; recent agent paths no longer assign an agent id. Explicit matches remain in `PlacementStore`. See `test/cloud-sessions.test.ts`. |
+| PI-04 | fixed | `settled` gives a new session its own scratch folder; recent agent paths no longer assign an agent id. Explicit matches remain in `PlacementStore`. See `clients/pi-roam/test/cloud-sessions.test.ts`. |
 | PI-05 | left | Pi owns the transcript. `web.tsx` gets no end-in-view receipt; opening a session is insufficient evidence its answer was visible. |
 | PI-06 | left | `CloudMarks` marks placement, not Worker attention. Pi owns the row and Inbox. Adding a second inbox would be a new interface. |
 | PI-07 | left | `session-list.ts` skips unknown agents under two minutes to avoid duplicate adoption during repository startup; checks every minute. |

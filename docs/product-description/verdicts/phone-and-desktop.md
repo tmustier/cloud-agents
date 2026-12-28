@@ -23,7 +23,7 @@
 | PD-21 | fixed | Named CSS anchor follows More instead of the window edge; confirmed matching right edges at 860 in a 1440 px preview with Changes open. Unsupported browsers use the edge fallback. |
 | PD-22 | fixed | Added bottom safe-area padding for files, portal, Settings and Usage (web/page.css). Real home-indicator insets were not measured. |
 | PD-23 | gone | No list question pills or project-group drop zones remain. The drag targets project filters instead (Projects). |
-| PD-24 | left | A touch drag is still not advertised by a separate hint. Tapping a project and then + gives the same destination without dragging. |
+| PD-24 | left | Holding or sliding from the phone + now shows recent projects; the gesture still has no hint on the closed button. Tapping a project and then + gives the same destination without dragging. |
 | PD-25 | left | Some secondary details still use title attributes. Full conversations and the phone sheet cover primary content; complete touch equivalents would need another interaction design. |
 | PD-26 | left | The owner bubble still toggles actions on press (web/chat-rows.tsx). Permanently exposing actions changes transcript density. |
 | PD-27 | duplicate | G-1. Current row links are selected correctly. Narrow Search still omits the stepping actions. |

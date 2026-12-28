@@ -6,7 +6,7 @@
 | W-2 | gone | A finite wait is represented in Waiting or Later, recurring work in Standing. A stronger need can take precedence (`moveOf`, `sectionOf`). |
 | W-3 | gone | The old three-day quiet rule does not hide watched families. `quietFamilies` excludes watches and schedules from the seven-day sweep. |
 | W-4 | left | The current result appears in schedule details and Standing; trouble has a mark and a missed run can put a family in Needs you. No durable, per-occurrence history is shown in the chat. |
-| W-5 | fixed | A pending wake carries its source through the timeline. The chat uses `Wake` rather than the owner’s speech bubble. `test/timeline-view.test.ts`. |
+| W-5 | fixed | A pending wake carries its source through the timeline. The chat uses `Wake` rather than the owner’s speech bubble. `test/timeline.test.ts`. |
 | W-6 | fixed | `newsOf` summarises a script failure or timeout without the internal schedule id. The full report can still be opened. Other free-form wake text can still start with the author’s words. |
 | W-7 | gone | One-off waits can say “Waiting until …” (`Awaited`). A schedule’s detail opens with the message; the compact date is not the only description. |
 | W-8 | duplicate | AR-1. The sheet warns before ending work. Undo avoids the request; Restore is not Undo. |

@@ -31,3 +31,4 @@
 | S-27 | fixed | CloudflareNote now discloses that a jump can start an investigation and fixes, including before setup. Control.#tellCloudflareJump unchanged. |
 | S-28 | left | The index includes Your details, Voice, Members and Platform keys. Connections offers access changes for added services. API token creation and standing instructions remain CLI tasks; adding administration screens is a product choice. |
 | S-29 | fixed | New finding: a failed address-based OAuth startup could unmount the form before its notice arrived. The form closes after startup, not before it. |
+| S-30 | fixed | New: the missing-costs note on Usage still named a Settings page that no longer exists. `CloudflareNote` now names Platform keys → Add key → Cloudflare costs. Verified in a phone preview without the report’s Cloudflare data. |

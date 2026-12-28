@@ -32,7 +32,7 @@ A confirmed stop-and-archive first stops the family. A stopped tool no longer ha
 
 ### When it ends
 
-The conversation and earlier attachments remain readable. There are no active question controls, suggested replies, Pin or Compact in the archived chat. A surviving explicit question reappears on Restore. Restore takes the target and its descendants. A new message reactivates just its recipient. A live child can therefore be a head in the active list while its parent is under Archived. Neither path reopens an old approval, schedule, watch or portal.
+The conversation and earlier attachments remain readable. There are no active question controls, suggested replies, Pin or Compact in the archived chat. A surviving explicit question reappears on Restore. A structured answer or Skip still travelling from another tab is refused if the agent is already archived when the Worker receives it. Restore takes the target and its descendants. A new message reactivates just its recipient. A live child can therefore be a head in the active list while its parent is under Archived. Neither path reopens an old approval, schedule, watch or portal.
 
 Source: `web/archive.ts`, `web/later-dialog.tsx`, `web/away.ts`, `web/held.tsx`, `web/chat.tsx`, `src/archive.ts`, `src/index.ts`, `src/control.ts` (`archivePlan`, `archiveAgentTree`, `archive`, `restoreAgents`).
 

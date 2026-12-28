@@ -101,7 +101,7 @@ Source: `web/chat-rows.tsx` (`MadeRow`), `web/map-view.tsx`, `web/live-page.tsx`
 
 ## The picture viewer
 
-One viewer per chat. Any picture (in a person's bubble, a sent picture, a strip picture, either half of a pair) opens it.
+One viewer per chat. From an expanded map, a tap on a [place photo](../pictures/current/place-photo.png) opens the viewer above the map. Closing it returns to the same place and keeps the selection. Any picture (in a person's bubble, a sent picture, a strip picture, either half of a pair) opens it.
 
 - The window goes dark; the picture is fitted to it. Top right: "Download" and "Close". Top left, when there is more than one: "2 of 6", or for a pair the word "Before" or "After".
 - It holds only the pictures **that sat together**: the same grid, the same strip, or the two halves of one pair. It does not step from a pair to the next pair or from the strip to a sent picture.

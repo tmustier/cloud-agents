@@ -18,7 +18,7 @@
 | S16 | fixed | Dispatch checks the actual DM event type before looking up fleet or approval data. A channel gets instructions to DM instead. |
 | S17 | left | `handleSlackEvents` silently ignores unlinked people and other owners’ threads. Replying there could reveal a binding or account membership. |
 | S18 | left | Job and cost alerts have no agent to bind. Their replies follow the same unbound-thread path as an ordinary task. |
-| S19 | left | `tellOwner` deliberately treats acceptance by a signed-in push service as delivery, not proof of reading. No device read receipt is available. |
+| S19 | duplicate | G-3. `tellOwner` deliberately treats acceptance by a signed-in push service as delivery, not proof of reading. No device read receipt is available. |
 | S20 | left | A follow-up still has no reaction or intermediate post. Adding acknowledgement traffic to every turn would change the notification experience. |
 | S21 | left | `slack_threads` maps many threads to an agent. Showing those private destinations on a potentially shared page needs a separate access design. |
 | S22 | left | `!status` now reports whose move and archive state. Generic stop counts, unbound-thread wording and CLI-only linking remain. The local reserved `owner` id refused linking; a test member worked. |

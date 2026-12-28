@@ -18,4 +18,4 @@
 | AR-14 | left | An archived family is grouped separately and has Restore. Historical status, especially a failed run or a pin, is not erased. Kept history distinct from a new request for attention. |
 | AR-15 | duplicate | PI-01. The plugin no longer stops a family just to put a session away; refusal is reflected in Pi. |
 | AR-16 | duplicate | L9. Archive all takes both visible and quiet Done families, without a special exemption for the current selection. |
-| AR-17 | fixed | New: explicit unanswered cards still allowed one-press reactivation of an archived chat after the suggested replies had been removed. Red→green offline test and matching 402 px screenshots. Restore retains the question. |
+| AR-17 | fixed | A delayed structured answer or Skip reaching an already archived agent is also refused with 409. New: explicit unanswered cards still allowed one-press reactivation of an archived chat after the suggested replies had been removed. Red→green offline test and matching 402 px screenshots. Restore retains the question. |
