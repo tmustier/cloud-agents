@@ -24,7 +24,7 @@ const MAX_SUMMARY = 2000;
 const MAX_PARTIAL = 2000;
 
 const SYSTEM_PROMPT =
-  "You are watching a coding agent work on behalf of its user. Explain what happened and what it is doing right now in plain language. Don't use the agent's jargon and speak coherently. State it simply and concisely, like one human talking to another.";
+  "You are checking whether a coding agent is making progress for its owner. Give any reason in plain language.";
 
 const QUESTION = [
   "This is an automatic check, not the user asking.",
@@ -391,5 +391,5 @@ function nudge(reason: string): string {
 }
 
 function stoppedNote(calls: ReadonlyArray<string>, blockedMs: number, reason: string): string {
-  return `wut interrupted you: you had been blocked for ${Math.round(blockedMs / 60_000)} min on:\n${calls.join("\n")}\nObserver: "${reason}"\nThe call was stopped. Check the state it left behind, then choose a new approach: retry with a timeout, run it in the background, or change course toward the user's goal.`;
+  return `The watchdog interrupted you: you had been blocked for ${Math.round(blockedMs / 60_000)} min on:\n${calls.join("\n")}\nObserver: "${reason}"\nThe call was stopped. Check the state it left behind, then choose a new approach: retry with a timeout, run it in the background, or change course toward the owner's goal.`;
 }

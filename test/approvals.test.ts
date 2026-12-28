@@ -66,6 +66,8 @@ describe("which call a decision is about", () => {
     for (const gone of [
       asked("a", { decision: { allow: true, at: 5 }, deliveredAt: 6 }),
       asked("a", { until: 5 }),
+      asked("a", { withdrawnAt: 5 }),
+      asked("a", { decision: { allow: true, at: 4 }, withdrawnAt: 5 }),
     ]) {
       expect(() => decide([gone, asked("b")], { agentId: "a", taskId: "1" })).toThrow(
         "No pending approval",

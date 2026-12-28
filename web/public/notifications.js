@@ -14,7 +14,7 @@ self.addEventListener("push", (event) => {
 
 async function open(url) {
   const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-  const page = pages[0];
+  const page = pages.find((client) => new URL(client.url).pathname === url) ?? pages[0];
   if (page === undefined) {
     await self.clients.openWindow(url);
     return;

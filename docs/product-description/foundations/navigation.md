@@ -1,0 +1,45 @@
+# Navigation, layout and what is kept
+
+## Addresses
+
+| Address | Visible destination |
+| --- | --- |
+| `/` | Phone: list. Wide: list and New agent. |
+| `/new`, `/new?project=<id or none>` | New agent with the requested project or no project. An unavailable explicit choice is not silently replaced by another. |
+| `/a/<id>` | The conversation. Adding `#m<entry>` or `#m<entry>-<part>` can load earlier history to find a message. |
+| `/a/<id>/changes`, `/a/<id>/desktop`, `/a/<id>/portal/<port>` | A work panel. The panel can explain that an old link is unavailable. |
+| `/standing`, `/usage`, `/settings` | Standing, Usage and the Settings index. |
+| `/settings/<part>` | Models, Connections, Secrets, Your details, Projects, Members, Voice or Platform keys. On a phone, “All settings” returns to the index. |
+
+A route identifies an agent, not a name or a project. A rename does not break a message link. A portal address on its own host requires a separate session. The list filter, a fold, an open sheet, a picture viewer and a draft are not part of a shared chat address.
+
+## Two layouts
+
+Narrow means below 860 px. One screen is visible at a time. The phone’s list + stays at the bottom right, clear of the last row and out of the way of swipe actions. Hold it or slide away to choose a project. Wide means 860 px or more: the list stays beside the current screen, with + in the bar. Between 860 and 1199 px a work panel still replaces the chat. At 1200 px or more the list, conversation and one panel can coexist. Changing width can dismiss an open sheet, tray or drag. It does not start or stop the agent. [Phone and desktop](../cross-cutting/phone-and-desktop.md).
+
+## Back
+
+A narrow chat’s arrow and a completed swipe can reveal the list. A panel’s Back targets its own chat, even when another panel was the preceding screen. Browser Back follows history. A link opened in a fresh tab need not have a previous in-app entry. A selection in the roomy workspace can replace an existing panel without adding each tab to history. A drawer, picker or editor can take the gesture or key before the page does. A remote desktop and an embedded app can own their input.
+
+New agent illustrates why navigation and submission are independent: a start can succeed after the owner swiped away. A return during a swipe waits to see whether it completed. A cancelled swipe can still enter the new chat. If the owner left, the list catches up without taking over a new screen. A failed background start returns its words to New agent and reports the failure.
+
+## What is kept, and where
+
+| Lifetime | Examples | What it is not |
+| --- | --- | --- |
+| Current control | Unsubmitted question edit, change requested on an approval, open menu or picker. | A saved message draft. |
+| Current page | Undo timers, sending order, open panels, cached chats and live streams. | A lock on another tab. |
+| Current tab, across reloads | Pending send ids and editable drafts; a recent list and eligible chat copies. Up to 30 chats in memory, six in session storage, with large copies omitted. | Proof that the agent is still working or that a queued item is still pending. |
+| Device | Preferences, remembered choices and folds. Some selections are kept as identifiers rather than names. | The same choice on every other device. |
+| Worker | Conversation, open asks, model choice, approval records, latest drafts, schedules, watches and read position. | A local Undo timer or the contents of an unsubmitted form. |
+| Sandbox or runner | Working files and processes. Sandbox backups have separate retention; a paired runner has its own files. | A substitute for an uploaded attachment or pushed commit. |
+
+## Staying up to date
+
+The initial document can include a list, workspace, models and an agent snapshot. The visible page normally refreshes list and approvals together every five seconds. The chat has a stream of its own and can open from a recent copy. “Reconnecting…” means the visible chat may be behind. A failed list read can leave the saved list and a notice with its age. The two views can disagree briefly. A fresh stream can report a parked tool or a stopped run before the next list read. Suggested replies require a matching, settled conversation. The end must have come into view on a visible page. [Read and unread](agent-states.md#unread-and-needs-you).
+
+## Sign-in
+
+“Sign in” after a lost session is not Retry of an unsent operation. A rejected action can leave a local error while earlier accepted work goes on remotely. A linked portal can need its own fresh sign-in. Notification permission belongs to a browser or installed copy, not to the conversation.
+
+Source: `web/main.tsx`, `web/hooks.ts`, `web/swipe-back.ts`, `web/panel.tsx`, `web/kept.ts`, `web/draft.ts`, `web/held.tsx`, `web/settled.ts`, `web/page.css`, `src/web.ts`. Narrow Chrome, wide preview, offline browser and property tests; not physical phone, actual app suspension or browser storage eviction. [Verification](../verification/README.md).

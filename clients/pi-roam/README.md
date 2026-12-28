@@ -14,7 +14,8 @@ approve cloud agents.
   settled when it first starts; choosing another machine later does not move it. Files, Changes and Terminals beside
   the chat show its sandbox, waking it if it sleeps. Models need a provider the Worker has a sign-in for.
 - **Every agent in Pi's session list**, wherever it was started, with a cloud before its name. Archiving or restoring
-  the session does the same to its agent, and the other way round. Agents that run on one of your own machines through
+  the session does the same to its agent and children. A busy family stays in the list. Deleting a session only removes
+  the Pi copy; its agent can appear again on the next refresh. Agents that run on one of your own machines through
   a runner are not listed.
 - **Under a cloud session's message box:** gated tool calls to approve or refuse, what the agent waits for on GitHub or
   Cloudflare, and its schedules. Press a schedule for its script, its next run and how the last went; a cross ends it.

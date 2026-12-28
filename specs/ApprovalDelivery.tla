@@ -2,9 +2,9 @@
 EXTENDS Naturals
 
 VARIABLES
-  controlState,     \* "none" | "pending" | "decided_allow" | "decided_refuse"
+  controlState,     \* "none" | "pending" | "decided_allow" | "decided_refuse" | "withdrawn"
   deliveredAt,      \* FALSE | TRUE
-  agentState,       \* "idle" | "parked" | "approved" | "refused"
+  agentState,       \* "idle" | "parked" | "approved" | "refused" | "stopped"
   httpInFlight      \* "none" | "allow" | "refuse"
 
 vars == <<controlState, deliveredAt, agentState, httpInFlight>>
@@ -42,15 +42,25 @@ ControlDecide(allow) ==
         /\ httpInFlight' = IF allow THEN "allow" ELSE "refuse"
   /\ UNCHANGED <<deliveredAt, agentState>>
 
-\* HTTP handler delivers signal to Agent and marks deliveredAt in Control
+Stop ==
+  /\ agentState = "parked"
+  /\ agentState' = "stopped"
+  /\ UNCHANGED <<controlState, deliveredAt, httpInFlight>>
+
+Withdraw ==
+  /\ agentState = "stopped"
+  /\ controlState = "pending"
+  /\ controlState' = "withdrawn"
+  /\ UNCHANGED <<agentState, deliveredAt, httpInFlight>>
+
 DeliverToAgent ==
   /\ httpInFlight # "none"
   /\ IF agentState = "parked"
      THEN agentState' = IF httpInFlight = "allow" THEN "approved" ELSE "refused"
      ELSE agentState' = agentState
-  /\ deliveredAt' = TRUE
+  /\ deliveredAt' = (agentState # "stopped")
+  /\ controlState' = IF agentState = "stopped" THEN "withdrawn" ELSE controlState
   /\ httpInFlight' = "none"
-  /\ UNCHANGED <<controlState>>
 
 \* Worker/RPC drops between Control.decide and Agent.decide
 CrashBeforeDeliver ==
@@ -64,13 +74,16 @@ Next ==
   \/ ControlDecide(FALSE)
   \/ DeliverToAgent
   \/ CrashBeforeDeliver
+  \/ Stop
+  \/ Withdraw
 
-\* Fairness: if a decision was recorded and not yet delivered, either retry or wake eventually delivers it
+\* Fairness: if a decision was recorded and not yet delivered, retry or wake eventually delivers it unless the task ends
 Fairness ==
   /\ WF_vars(DeliverToAgent)
   /\ WF_vars(ControlDecide(TRUE))
   /\ WF_vars(ControlDecide(FALSE))
   /\ WF_vars(ParkOrRecover)
+  /\ WF_vars(Withdraw)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -81,6 +94,9 @@ ConsistentDecision ==
 DeliveredMatchesAgent ==
   deliveredAt => agentState \in {"approved", "refused"}
 
-EventuallyDelivered ==
-  (controlState \in {"decided_allow", "decided_refuse"}) ~> (agentState \in {"approved", "refused"})
+EventuallyWithdrawn ==
+  (agentState = "stopped" /\ controlState = "pending") ~> (controlState # "pending")
+
+EventuallyDeliveredOrStopped ==
+  (controlState \in {"decided_allow", "decided_refuse"}) ~> (agentState \in {"approved", "refused", "stopped"})
 ====

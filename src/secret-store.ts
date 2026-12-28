@@ -129,6 +129,9 @@ export class SecretStore {
     const [row] = this.#sql
       .exec<SecretRow>("SELECT * FROM secrets WHERE repo = ? AND name = ?", repo, name)
       .toArray();
+    if (change.createOnly && row !== undefined) {
+      throw new Error(`${name} already exists here. Use “Replace the value” to change it.`);
+    }
     const { use, value } = changedSecret(
       change,
       row === undefined ? undefined : { use: summaryOf(row).use, value: row.value },

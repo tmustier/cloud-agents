@@ -1,0 +1,222 @@
+# The transcript: what a conversation shows
+
+## Summary
+
+A chat is a history plus the current state of work. The history contains things said, steps, attachments, events and interruptions. An unfinished answer, a tool’s running output and unread inputs waiting to be taken are live data. The page can show the last known conversation before it reconnects.
+
+## The simple case
+
+The owner sends a message. The bubble sits on the right. While the agent works, the owner can see interim prose, open the line of steps and read a running command’s last output. When the run ends at the bottom of the chat, earlier work folds away. The final answer and [things made](made-things.md) remain. The answer can have its own folds, distinct from the work fold.
+
+## The interaction, event by event
+
+### What the rows are
+
+Twelve kinds of row exist. The first nine come from entries; the last three are made by joining.
+
+| Row | Comes from | Looks like | Offers |
+| --- | --- | --- | --- |
+| **Message** | an entry sent to the agent by a person, or by another agent | A grey rounded bubble on the **right**, at most 88 % of the column. Top to bottom inside it: a small grey name (only when needed, see below); attached pictures, recordings and files; quoted lines (those starting with "> ") as a grey block with a rule at its left; the text as plain text with line breaks kept (no Markdown); at the bottom right a link sign and the time. | "Copy a link to this message"; the time. On a device without hover the link and time are hidden until the bubble is tapped, and hidden again on the next tap. No copy, no quote. |
+| **Answer** | each non-empty text part of an entry by the agent | Markdown prose on the left, full width, no bubble. Under it: "Copy answer", "Read answer aloud", "Quote answer", "Copy a link to this message", the time. | Copy puts the Markdown source on the clipboard. Quote inserts a chip into the message box (label: the first 80 characters with `# * \` > \|` and line breaks removed) and moves the cursor there. The link is `<origin>/a/<agent>#m<entry>-<part>`. |
+| **Thought** | each non-empty thinking part | Only ever inside a line of steps: "Thought ›" (or "Thinking…" while being written), opening to grey plain text with line breaks. | Nothing. No time. |
+| **Call** | a tool call, joined with its result and with what is live about it | Only ever inside a line of steps, or alone as one line: a bold verb, the call's *gist* in monospace, a note, a chevron. See "A call's seven statuses". | Opens to arguments and output, or a diff; "Show all of it" when shortened. No copy, no link, no clock time. |
+| **Picture** | an image part in an entry by the agent | A picture in the grid, as in [made-things.md](made-things.md). Rare: models return text. | Opens the viewer. |
+| **Error** | an entry by the agent that failed | An error line: muted after recovery, retry colour while retrying, red at failure. Repeated failures can show the attempt count and interval. If the provider's text contains `"message": "…"`, only that message shows ("Overloaded"); otherwise the raw text. | Nothing. No time. |
+| **Marker** | a summary or a reset entry | A grey line "Compacted from *N* tokens ›" (or "Compacted ›") or "New context ›", opening to the summary's text as Markdown. | Time if supplied. |
+| **Report** | a child agent's result | A grey line "*Kid one* finished ›" or "*Kid two* ended without an answer ›", the name underlined and linked to the child. Opens to the child's last answer as Markdown, or for the second form to the reason in plain words ("failed: The model's provider is overloaded"). | The link to the child. No time, no copy, no quote, no link to itself. |
+| **Event** | news from GitHub or Cloudflare, a schedule coming due, a watchdog note or “Run: Stopped” | A grey line "*source*: *first line*" and the time at its right. The source is a link "weather-app#41" (or "repo@abc1234" for a commit) when the news is about a GitHub address, otherwise the word "Cloudflare", "Schedule" or "Watchdog". With one line it is plain text that wraps. With more, the line is a fold ending in "›" that opens to the rest as Markdown; its first line wraps when open. | The link to GitHub (new tab). The time. No copy, no link to itself. |
+| **Steps** | every run of thoughts and calls between two other rows | One grey line that opens. See "The line of steps". | |
+| **Made** | the calls in one line of steps, or in a whole folded turn | Pairs, pictures, files, maps, live pages and started agents; see [made-things.md](made-things.md). | |
+| **Turn** | everything between a waking row and the last answer after it, once folded | One grey line "Worked for *span* ›" that opens. See "Folding". | |
+
+The reader’s own messages need no name. The other person’s name appears even when they are the only author, once the page knows who the reader is. Agent messages link to their sender when identified. A recorded answer can show the question and the answer with “Change” to start a correction in the box. A withdrawn message names its original sender, retains files and does not reach the model. Pressing an attachment or link in a bubble no longer toggles its controls.
+
+**Answers that hand work back.** An ordinary answer is Markdown. When the answer includes recognised headings or bold labels, the page separates the result and questions, “Chose for you” and “Left open”, followed by any work tracks. “Change” beside a choice quotes that part for editing. “Checked” and “Not checked” sit behind a line; later detail folds under its section names or “More”. Answers with reference-style links are left intact. Copy and Quote work on the source answer, including folded content. “Read answer aloud” uses the browser’s speech controls; “Stop reading” stops playback, not the agent.
+
+Source: `web/chat-rows.tsx` (`ChatRow`, `Said`, `AnswerRow`, `HandBackAnswer`), `web/hand-back.ts`, `web/read-aloud.tsx`, `clients/pi-roam/chat-model.ts`, `web/chat.tsx`.
+
+### A call's seven statuses
+
+A call row is built from up to three sources: the call in the agent's entry, its result in a later entry, and a "live tool" in the live object. The status is whichever of these exists.
+
+```mermaid
+stateDiagram-v2
+    [*] --> writing : the model is writing the call (it is in the answer being written, not in an entry yet)
+    writing --> pending : the entry with the call is committed, a live tool exists and has not begun
+    pending --> running : the tool begins
+    running --> parked : the tool sleeps until an approval, a child agent or a timer
+    parked --> running : what it waited for arrives
+    running --> done : a result entry arrives, not an error
+    running --> failed : a result entry arrives, marked as an error
+    running --> stopped : a result entry arrives whose text ends "[error] Tool <name> was aborted"
+    parked --> stopped : the same
+    pending --> failed_by_default : there is neither a result nor a live tool
+    running --> failed_by_default : the same
+    parked --> failed_by_default : the same
+    failed_by_default --> running : a live tool appears (the live link answers)
+```
+
+| Status | The line | Note at the right of the gist |
+| --- | --- | --- |
+| writing | present-tense verb: "**Running** `npm run test:e2e`" | none |
+| pending | present-tense verb, identical to running | none |
+| running | present-tense verb | none; when it is the line of steps' current call, the last six lines of its output show in a grey box under the line |
+| parked | **past**-tense verb or the tool's name: "**agent_start** `Echo this slowly…`" | "waiting" in grey, also on the summary when it is the current call |
+| done | past-tense verb: "**Ran** `npm test`" | the duration when it took a second or more: "8.1 s", "27.0 s" |
+| failed | past-tense verb | "failed" in red |
+| stopped | past-tense verb | "stopped" in grey |
+
+Shell calls can show a short description of what the agent is doing; otherwise the page uses Running/Ran, Reading/Read, Editing/Edited or Writing/Wrote. Asking the owner, making a plan, showing a view and Antigravity also have special labels. Other tools generally show the tool name.
+
+The *gist* is the first line only of the first of these arguments that exists: `command`, `path`, `file_path`, `url`, `query`, `task`; otherwise of the call's first argument. A two-line command "npm test⏎npm run check" reads "**Ran** `npm test`". Long gists are cut with "…" on one line.
+
+Opened, a call shows each argument under its name in a grey monospace box (at most half the window high, scrolling inside), then the output in another. A call that returned a patch (an edit) shows only the diff, not its arguments, and its output only if it failed. Tool output is shown exactly as the model got it, including lines such as `<harness>` / `[error] Command exited with code 1` / `</harness>`.
+
+**Shortened text.** The Worker sends at most 8,000 characters of any one tool argument or result: the first 4,000, a line "… *N* characters left out …", and the last 4,000 (agent default, marked in `src/timeline-view.ts`). A call whose entry had anything shortened gets a centred grey button "Show all of it" at the bottom of its opened row. Pressing it fetches the whole entry (and the result's entry), replaces arguments, output and diff with the full text, and removes the button; there is no way back to the short form short of leaving the chat. A failure shows as a red notice in the row. Running tools' live output is shortened the same way with no button. Answers and messages are never shortened.
+
+The tab keeps last known tool statuses, failure and queue, but not the unfinished text or output. A call with neither a result nor a known status still defaults to failed; this is not proof the tool returned an error.
+
+Source: `clients/pi-roam/chat-model.ts` (`callRow`, `ABORTED`, `gist`, `isGoing`), `web/chat-rows.tsx` (`CallRow`, `CallWords`, `callNote`, `VERBS`, `unclipped`), `src/timeline-view.ts` (`MAX_TEXT`, `shorten`, `toLiveTool`), `web/kept.ts` (`keep`), `web/diff.tsx`.
+
+### The line of steps
+
+Consecutive calls and thoughts share a line. A single finished step can appear alone. During work a running tool takes precedence over one waiting, then over a pending one. A parked call says “waiting”. A running call can show the last six lines of output, an elapsed clock after five seconds and a silence message after a minute. An opened call shows the captured output, not an interactive terminal. When nothing is being executed the page can say “Working…” or “Compacting the conversation…” instead of naming the last completed step.
+
+### Folding
+
+Each message, report or event begins a visible section. The first loaded entry may be only part of one. These boundaries are not run IDs: a watchdog or steer can break up one run. The last consecutive block of answers usually stays visible; earlier prose and steps lie under a fold. A section ending in calls or thoughts folds all its work rather than treating an interim sentence as its final answer. The things it made are gathered just below the fold. “Run: Stopped” remains as its own timestamped event; a partial answer may still be present.
+
+“Worked for” measures from the waking entry to the last answer timestamp when a second or more separates them. It includes waiting time. A shorter or untimed section summarises actions instead, e.g. “Ran 2 commands”. A failure count is appended for failed calls. The outside line opens the work; each nested call or thought can open separately.
+
+Source: `clients/pi-roam/chat-model.ts` (`withSteps`, `withTurns`, `folded`, `didOf`), `web/chat-rows.tsx` (`workedFor`, `StepsRow`, `Elapsed`, `Silence`).
+
+### When the newest turn is open
+
+```mermaid
+stateDiagram-v2
+    [*] --> Saved: last view available
+    Saved --> Following: snapshot
+    [*] --> Following: first snapshot
+    Following --> Reading: scroll away
+    Reading --> Following: return to end
+    Following --> Folded: work ends
+    Reading --> StillOpen: work ends away from end
+    StillOpen --> Folded: return to end
+    Folded --> Following: new run
+    Following --> Saved: stream lost
+```
+
+### Starting
+
+Opening an agent can paint a saved chat or an initial page snapshot. A saved chat awaiting a current feed says “Reconnecting…”. The initial view usually goes to the end. On an unread long answer the page tries to show its beginning, with some preceding context. A question or approval can take priority. A specific message link takes precedence over both. An unknown agent address shows “no such agent” instead of a usable composer once the refusal arrives.
+
+### Ending at once
+
+Opening an answer, fold, picture or child link does not prompt the agent. A loaded, current, settled end in view can mark a chat read. Pending messages, work in progress, a link jump or an out-of-date view can delay this.
+
+### Becoming a run
+
+See [sending](sending.md). A local “Sending…” bubble is not yet confirmed. A queued bubble includes files and, where applicable, the other author. Once the agent takes the message it is a history entry. Text being written does not yet have the completed answer’s buttons.
+
+### While the agent works
+
+The newest turn opens. New rows and size changes follow the end while the reader stays within 60 px of it. Scrolling farther away stops following and offers “Scroll to the end”. A retry replaces ordinary work status with “Trying again…” or a countdown and can offer “Try now”. A provider error containing a JSON message can be reduced to its message. An agent can wait on an approval or a child without writing.
+
+### When it ends
+
+Near the end, the work folds and the page tries to keep the answer at the same height. Away from the end, the newest turn stays open until the reader returns. A failed run can show “The run ended:” and “Try again”. A stopped one can have a partial answer and withdrawn bubbles. An agent that replies only `NO_REPLY` contributes no visible answer. The history is not erased by archiving.
+
+Source: `web/chat.tsx`, `web/hooks.ts` (`useTimeline`, `useSeen`), `web/kept.ts`, `web/settled.ts`, `src/timeline-view.ts`, `src/agent.ts`.
+
+### Earlier messages
+
+"Show earlier messages" loads the 50 entries before the oldest loaded one and keeps the view where it was (the distance from the end is restored after the rows are added). The button is disabled while any action of this chat is in flight, and stays for as long as older entries exist. There is no count of how many remain and no way to jump to the start.
+
+A page boundary falls wherever the 50th entry is, usually inside a turn. The top of the loaded part then starts with a half turn: a fold with a counting title and no message above it. After loading the page before it, the same turn is re-drawn whole, under a new title ("Worked for…"), closed.
+
+Loaded history is kept while the chat is in the tab's memory. If the live link drops and reconnects after more than a window of new entries, the page keeps only the new snapshot and the earlier loaded pages are dropped (read from `joinKnown` and `applyTimelineEvent`; not seen).
+
+### Links to a message
+
+“Copy a link to this message” copies `/a/<agent>#m<entry>` or `#m<entry>-<part>` appended to the agent’s address for an answer part. Following it loads older pages if needed, opens an enclosing turn, centres and outlines the row. The outline follows the address. If the target cannot be shown the page goes to the end and says “That message isn’t available.” Steps and most non-speaking rows have no such link.
+
+### Time stamps
+
+Messages, answers, events and dated context markers show local time. A prior date includes the day; hovering exposes the full date. Steps show durations, not clock times. Reports have no time control.
+
+Source: `web/chat.tsx`, `web/chat-rows.tsx` (`Clock`, `LinkButton`, `Fold`), `web/hooks.ts` (`useTarget`), `src/agent.ts` (`timelinePage`).
+
+### Markdown
+
+Answers, opened reports, opened events and markers are drawn as Markdown with single line breaks kept. Messages from people and agents are not: their text is shown as typed.
+
+Seen in the fixture at both sizes ([picture](../pictures/transcript/narrow-markdown-table-events-reports-markers.png)):
+
+- Headings are large: a `#` heading in an answer is far bigger than the chat's title.
+- Bold, italic, strikethrough, inline code (grey box), ordered and bulleted lists, task lists (drawn as checkboxes), block quotes (a large quotation mark at the left).
+- Code blocks: grey box, monospace, **not coloured**, long lines scroll sideways inside the block. A copy button sits in the block's top right corner (seen on touch).
+- Tables: header in bold, rules between rows. A table wider than the column scrolls sideways; at 390 px a four-column table is cut at the right edge with a thin scroll bar under it.
+- Links and bare web addresses are links. **Pictures written in Markdown are not shown**: `![a picture](https://…)` becomes a link with the picture's description as its words.
+- Raw HTML is shown as text (`<details><summary>…`). Formulas are shown as inline code (`a^2+b^2`); no diagrams are drawn.
+
+Source: `web/chat-rows.tsx` (`Answer`, `Clock`), `@earendil-works/elanor-markdown` (README: no engines are given, `imageLinks`), `web/main.tsx`.
+
+## Variants
+
+| Variant | Set before | Changed during |
+| --- | --- | --- |
+| Device | One chat on narrow screens; list beside chat on wide ones. | Columns and wrapping follow width; touch can hide the action strip until tapped. |
+| Agent’s state | Working opens the newest turn. Waiting, failure, Stop and archive retain history. | Ending away from the end defers folding. |
+| Whose agent | Read access omits quote and correction actions. | Access and author names depend on the current workspace and list. |
+| Kind | Same history for parent, child, runner and sandbox. | Child links and reports can arrive later. |
+| Keys held | Tab reaches controls; Enter opens a focused fold. | A command typed into the box is distinct from a transcript action. |
+
+## Cancel and interrupt
+
+| Event | Before it becomes a run | While the agent works |
+| --- | --- | --- |
+| Stop | Old history is unchanged. | Partial text can remain, followed by a stop event and withdrawals. |
+| Another message | A bubble may be local. | A steer can begin another visible section. |
+| Leave the chat | Returning can show a saved view first. | Work goes on. The page need not keep open folds. |
+| Agent finishes, asks or fails | History can change while being read. | Work folds near the end; a card, answer or failure can appear. |
+| Approval or another question | A card is separate from the history. | A parked tool can wait indefinitely for an answer or until its own timeout. |
+| External wake | A new event or report appears. | A visible section may end mid-run. |
+| Reload | The tab can restore recent entries. | The new snapshot fills in live data. |
+| Hidden or closed | Returning can reopen the feed. | A tab cannot show events received after it closed until it reconnects. |
+| Network loss | Saved state is not marked seen as current. | The page says “Reconnecting…” when it detects the loss. It checks a silent link every five seconds against 45 seconds of silence. |
+| Sign-in expires | The notice offers sign-in. | A late answer can be visible only after signing in again. |
+| Other device or member | Local folds and scroll position are independent. | New messages and queue state are shared. |
+| Target changes | Rename or archive preserves the address. | Stopping or machine replacement does not erase earlier entries. |
+| Window changes | Wrapping can change the height. | Near the end, resizing follows the new bottom. |
+
+## Interactions with other systems
+
+**Access and sharing.** Names come from the workspace and agent list; otherwise the stored author can appear.
+
+**What is kept, and where.** The Worker keeps entries. The page keeps up to 30 chats in memory and can save six recent chats in tab storage, skipping oversized ones. Open folds are local.
+
+**Parents and children.** A report opens the child’s result. Its name opens the child’s chat.
+
+**Archived agents.** Earlier entries stay visible. Sending can restore an agent.
+
+**Offline and reconnection.** A saved view has no unfinished text or running output. A new snapshot replaces stale live data. If the list cannot refresh, its notice distinguishes an offline browser and can say when it last refreshed.
+
+**Other devices and members.** Stops and withdrawals recorded on the Worker are not tied to the pressing device.
+
+**Notifications and unread.** A visible settled end, not merely loading a stale conversation, can mark it seen.
+
+**Slack, the command line and Pi.** The page’s folds are not part of the agent’s answer. Pi shares the row model; other surfaces have their own renderings.
+
+**Phone and desktop.** A narrow viewport and a coarse pointer are different conditions. A narrow browser with a mouse can still show the hover controls.
+
+**Keyboard and assistive technology.** Folds have summaries; action buttons have labels. Browser find is not a search of unloaded history. Palette search can return message links.
+
+## Edge cases
+
+The 50-entry boundary can split a turn. A missing live tool and missing result can look like failure. A time-based heading measures wall time, not CPU use. A long user message is not folded by length.
+
+## Open questions and verification
+
+Offline Worker in Chrome at 390 and 1440 px: queued messages and attachment, Stop event, withdrawn sender and file, readable provider refusal, retry countdown, read-aloud and quote controls, missing-agent address. December 26 fixtures linked above illustrate formatting only. Read from code: live speech, long silence, deep history and reconnection. [Finding decisions](../verdicts/transcript.md).
+
+Verified against tmustier/cloud-agents commit `899fe9d`.

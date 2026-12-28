@@ -229,11 +229,24 @@ it("folds a finished turn between the message and the last answer, and leaves a 
 	assert.deepEqual(kinds(running), ["message", "turn", "answer", "message", "answer", "steps", "answer"]);
 });
 
-it("shows what a turn did after its last answer, and folds nothing when there is nothing before it", () => {
+it("keeps a lone member's name when the reader is someone else", () => {
+	const [row] = rowsOf(
+		[{ ...said(1, "user", "Go"), source: "user", author: "ada" }],
+		IDLE,
+		new Map([["ada", "Ada"]]),
+		"bob",
+	);
+	assert.equal(row?.kind === "message" && row.from, "Ada");
+});
+
+it("folds all the work of a silent turn without presenting an interim update as the answer", () => {
 	const stopped = [said(1, "user", "go"), said(2, "assistant", "On it."), ...used(3, "bash", "a.txt")];
-	assert.deepEqual(kinds(withTurns(rowsOf(stopped, IDLE), false)), ["message", "answer", "steps"]);
+	const shown = withTurns(rowsOf(stopped, IDLE), false);
+	assert.deepEqual(kinds(shown), ["message", "turn"]);
+	const work = shown[1];
+	assert.deepEqual(work?.kind === "turn" && kinds(work.rows), ["answer", "steps"]);
 	const silent = [said(1, "user", "go"), ...used(3, "bash", "a.txt")];
-	assert.deepEqual(kinds(withTurns(rowsOf(silent, IDLE), false)), ["message", "steps"]);
+	assert.deepEqual(kinds(withTurns(rowsOf(silent, IDLE), false)), ["message", "turn"]);
 });
 
 it("keeps files, pictures and started agents out of the fold", () => {
@@ -243,7 +256,9 @@ it("keeps files, pictures and started agents out of the fold", () => {
 	}));
 	const entries = [
 		said(1, "user", "go"),
-		...used(2, "send_file", 'Uploaded file "a (1).png" (12 bytes, image/png). fileId=f-1 (notified agent x)'),
+		...used(2, "send_file", 'Uploaded file "a (1).png" (12 bytes, image/png). fileId=f-1 (notified agent x)', {
+			note: "The north entrance",
+		}),
 		...used(
 			3,
 			"ui",
@@ -259,7 +274,7 @@ it("keeps files, pictures and started agents out of the fold", () => {
 	const made = rows[2];
 	assert.ok(made?.kind === "made");
 	assert.deepEqual(made.files, [
-		{ id: "f-1", name: "a (1).png", contentType: "image/png", size: 12 },
+		{ id: "f-1", name: "a (1).png", contentType: "image/png", size: 12, note: "The north entrance" },
 		{ id: "m-1", name: "sydney.map.json", contentType: "application/vnd.cloud-agents.map+json", size: 99 },
 	]);
 	assert.deepEqual(made.agents, [{ callId: "c5", name: "Kid" }]);
@@ -299,6 +314,13 @@ it("shows news as one line with its address, which starts a turn of its own", ()
 		[schedule?.url, schedule?.title, schedule?.more],
 		[undefined, "Look again", "Your schedule s1 (every day)."],
 	);
+});
+
+it("leads with the schedule problem and keeps the details inside", () => {
+	const body = "Your schedule a1b2c3 (every minute): its script failed (exit code 1). Fix it.\n\nDisk full";
+	const [row] = rowsOf([{ ...said(1, "user", body), source: "schedule", author: "Schedule" }], IDLE);
+	assert.ok(row?.kind === "event");
+	assert.deepEqual([row.title, row.more], ["The script failed", body]);
 });
 
 it("shows a note from the watchdog as an event, not as a message", () => {

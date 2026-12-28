@@ -17,6 +17,30 @@ function user(id: number, text: string): Source {
   };
 }
 
+it("keeps a withdrawn file and its sender without putting the message into model input", () => {
+  const file = { id: "f", name: "menu.txt", contentType: "text/plain", size: 5 };
+  expect(
+    toTimelineEntry({
+      id: 2,
+      kind: "cloud.withdrawn",
+      data: {
+        author: "Ada",
+        messageId: "m",
+        source: "user",
+        text: "Please review",
+        at: 123,
+        files: [file],
+      },
+    }),
+  ).toMatchObject({
+    source: "withdrawn",
+    author: "Ada",
+    messageId: "m",
+    files: [file],
+    parts: [{ type: "text", text: "Please review" }],
+  });
+});
+
 function piInput(data: JsonObject, texts: Array<string>): Source {
   const content = texts.map((text) => ({ type: "text" as const, text }));
   return {
@@ -254,4 +278,17 @@ it("tells which model and thinking level come next", () => {
   const agent = { model: { provider: "anthropic", modelId: "claude" }, thinkingLevel: "high" };
   const event = new TimelineFeed().snapshot(view([], { "pi.agent": agent }));
   expect(event.live).toMatchObject({ model: "anthropic/claude", thinking: "high" });
+});
+
+it("keeps a queued schedule wake distinct from something its owner wrote", () => {
+  const wake = {
+    id: 9,
+    mode: "followUp",
+    content: "Check tomorrow",
+    entry: { kind: "cloud.message", data: { source: "schedule", author: "Schedule" } },
+  };
+  const { live } = new TimelineFeed().snapshot(view([], { "pi.inbox": { items: [wake] } }));
+  expect(live.queued).toMatchObject([
+    { source: "schedule", author: "Schedule", text: "Check tomorrow" },
+  ]);
 });

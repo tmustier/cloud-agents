@@ -1,0 +1,111 @@
+# Notifications
+
+## Summary
+
+“Notifications” in the list’s “Settings and more” menu is a switch for this device, not an inbox. Web push and Slack are not two guaranteed copies. If one signed-in device’s service accepts the full message, the Worker normally omits Slack.
+
+## The simple case
+
+Open Notifications and press “Turn on”. Give the browser permission. A first push says “Notifications are on”. Later, pressing a question notification opens that agent, not a particular message or an approval decision.
+
+## The interaction, event by event
+
+### Starting
+
+The menu looks up the browser subscription and whether it is registered for this owner. The expanded text distinguishes a browser that cannot notify, an iPhone or iPad needing Home Screen installation, permission blocked, available but off and on. The compact value is blank while checking, then On or Off. “Turn off for this device” removes that registration and unsubscribes here.
+
+### Ending at once
+
+Refusing permission does not switch on. A failed first notification removes the new registration. A quiet sign-in refresh only renews an already registered endpoint; it cannot silently enable one. A browser subscription alone is not proof of registration.
+
+### Becoming a run
+
+Turning on does not start an agent. Later events take different routes:
+
+- A judged question or failure on a run owed to the owner, outside child agents, can schedule a notification 15 seconds later. An uncertain judgement alone does not. Seeing that answer or already being told about it can prevent the send.
+- A request for approval and a direct agent alert do not wait for that reading window. A failure to restore files can also use an alert.
+- Slack-native replies can continue in their thread independently of the device switch.
+
+### While the agent works
+
+The Worker tries registered devices. An expired sign-in gets “An agent has something for you. Sign in to see it.” instead of the name and body. When no device accepts a full message, Slack is also attempted. A push service can accept for an offline device and keep the message for up to a day. Acceptance does not establish that the owner saw it.
+
+The full title names the agent. A question’s body generally uses its bold headline or last paragraph. A direct alert starts at the beginning; failure text includes the reason where available. An approval uses its title and available fields. Bodies are shortened to 900 characters. Push has no inline decision buttons. A Slack message can include buttons and a reply thread.
+
+### When it ends
+
+A later notification for the same agent uses the same tag. Signed-out hints share one tag. Pressing closes the notification, prefers a window already showing that path, otherwise focuses another page or opens one. It closes Search and avoids adding a duplicate entry for the current path. An ordinary read in chat does not recall a delivered notification. A detected sign-out clears displayed notifications here.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Off
+    Off --> Permission: Turn on
+    Permission --> Off: blocked or failed
+    Permission --> On: first push accepted
+    On --> On: renew while signed in
+    On --> Hint: sign-in expires
+    Hint --> On: renew
+    On --> Off: turn off
+```
+
+Source: `web/notifications.tsx`, `web/public/notifications.js`, `src/agent.ts`, `src/control.ts`, `src/outcome.ts`, `src/owner-message.ts`, `src/web-push.ts`, `test/owner-message.test.ts`, `test/web-push.test.ts`, `test/offline.e2e.test.ts`.
+
+## Variants
+
+| | Set before | Changed during |
+| --- | --- | --- |
+| Device | Supported device or install needed | The switch applies only here. |
+| The agent’s state | Approval, direct alert or ended run | Delayed tells and immediate sends differ. |
+| Whose agent | Owner registration | Workspace readers do not inherit it. |
+| Kind of agent | Child outcomes excluded from delayed tells | Child approval can still alert. |
+| Keys held | Enter activates a focused button | The OS controls notification presses. |
+
+## Cancel and interrupt
+
+| | Before it becomes a run | While the agent works |
+| --- | --- | --- |
+| Stop | A stopped run need not produce an outcome | Stop does not recall a sent alert. |
+| Another message | A newer run can supersede a pending tell | Already delivered messages remain. |
+| Go elsewhere | Viewing the answer in time can suppress the tell | Leaving does not disable registration. |
+| Agent finishes, asks or fails | The newer outcome can replace the earlier | A failure can qualify even without a question. |
+| Another approval or question | A different agent gets another tag | Same-agent alerts can replace each other. |
+| Another wake | A wake can supersede the pending outcome | A new run can qualify separately. |
+| Reload | Quiet renewal checks registration | Outstanding Worker work is independent. |
+| Hide and return | Hidden pages cannot establish a new read | The push service can accept while hidden. |
+| Network loss | Turn-on failure can leave this device off | Transient outcome failures can be retried; permanent ones need not be. |
+| Sign-in ends | Full delivery becomes a generic hint | Slack is tried unless another signed-in device took the message. |
+| Another device or member | Any qualifying read can suppress the delayed tell | The switch on one phone does not switch off another. |
+| Target changes | A later alert can use a new name | Previously shown text need not change. |
+| Window or touch changes | No effect on registration | The opened page uses its own width. |
+
+## Interactions with other systems
+
+**Access and sharing.** The Worker addresses the agent’s owner. Disabled owners are not sent ordinary full pushes.
+
+**What is kept, and where.** Browser subscription locally; endpoint, keys and sign-in expiry per owner on the Worker. The tab remembers a successful quiet refresh.
+
+**Parents and children.** The child can be the named subject of an immediate request.
+
+**Archived agents.** Archiving marks read but cannot recall a push.
+
+**Offline and reconnection.** A gone subscription is removed. A transient delivery failure differs from no available route.
+
+**Other devices and members.** There is no device inventory here. A laptop’s acceptance can silence Slack even while the laptop is shut.
+
+**Notifications and unread.** Push delivery is separate from unread and Needs you. Ambiguous inferred questions need not generate a tell.
+
+**Slack, the command line and Pi.** Slack is a fallback for the shared delivery path, not a mirror of every device message. CLI and Pi are not push destinations.
+
+**Phone and desktop.** Installed iOS and a desktop browser use the same menu when supported.
+
+**Keyboard and assistive technology.** The menu button exposes expanded state. Availability details require opening it.
+
+## Edge cases
+
+A delivered hint alone is not a full message. A direct alert’s failed delivery can describe both Slack and push. Retry for an ended run starts at a minute and backs off up to an hour; this is not a promise to retry every approval. A selected agent behind another dialog can still be awkward to reach.
+
+## Open questions and verification
+
+Checked route selection, content formatting and subscription handling in source and tests. No real push service, Slack recipient, expired iPhone session or multiple OS windows were exercised.
+
+Verified against tmustier/cloud-agents commit `5985339`.

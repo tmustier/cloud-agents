@@ -61,15 +61,15 @@ function Used({ usage, family }: { usage: AgentUsage; family: number }) {
   const below = family + (usage.cloudflare?.below ?? 0);
   const facts = [
     ...(usage.cloudflare === undefined
-      ? [["Cost", costText(total.cost)]]
+      ? [["Model cost", costText(total.cost)]]
       : [
-          ["Cost", costText(total.cost + usage.cloudflare.own)],
+          ["Models + Cloudflare", costText(total.cost + usage.cloudflare.own)],
           ["Models", costText(total.cost)],
           ["Cloudflare", costText(usage.cloudflare.own)],
         ]),
     ...(below > 0 ? [["Agents it started", costText(below)]] : []),
     ["Tokens", countText(tokensOf(total))],
-    ["Read from cache", percentText(cachedShare(total))],
+    ["Cached over all requests", percentText(cachedShare(total))],
     ["Written", countText(total.output)],
   ];
   return (

@@ -54,8 +54,8 @@ A row of `agents`:
 | `pinned`, `target`, `requestId` | pinned on the web page; `runner:<id>` when it works on a paired machine; the call that started it |
 | `owner`, `sharing`, `access` | whose it is; who besides its owner reaches it (`private`, `view`, `prompt`); on another member's agent, what the reader may do (`view`, `prompt`) |
 
-An archived agent has `archivedAt` and usually no session. An agent on a runner has none either. The list holds the
-agents other members of the workspace shared too: they have `access`, and one with `view` takes no message.
+An archived agent has `archivedAt` and usually no session. An agent on a runner has none either. The list is the connected
+owner’s agents. The plugin does not request agents shared with that owner by other members.
 
 ## A plugin of your own
 

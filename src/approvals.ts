@@ -57,6 +57,7 @@ export type ApprovalRecord = ApprovalAsk & {
   createdAt: number;
   decision?: ApprovalDecision;
   deliveredAt?: number;
+  withdrawnAt?: number;
 };
 
 /**
@@ -129,6 +130,10 @@ export function readAskingCall(
     : new Error("agentId and taskId must both say which call this is about");
 }
 
+class ApprovalConflict extends Error {
+  override name = "ApprovalConflict";
+}
+
 /** A whole key, as Slack messages and Pi plugins from before `AskingCall` send it alone. The CLI sends a prefix. */
 export const WHOLE_KEY = /^[0-9a-f]{64}$/;
 
@@ -139,10 +144,10 @@ export const WHOLE_KEY = /^[0-9a-f]{64}$/;
 export function onlyCall(asked: ReadonlyArray<AskingCall>, key: string): AskingCall {
   const [only, another] = asked;
   if (only === undefined) {
-    throw new Error(`No pending approval ${key}`);
+    throw new ApprovalConflict(`No pending approval ${key}`);
   }
   if (another !== undefined) {
-    throw new Error(
+    throw new ApprovalConflict(
       "The same call was asked for more than once. Decide on the page, or send !approvals in Slack for new buttons",
     );
   }
@@ -158,24 +163,29 @@ export function approvalToDecide(
   const isMeant = (one: ApprovalRecord) =>
     one.key.startsWith(prefix) &&
     (of === undefined || (one.agentId === of.agentId && one.taskId === of.taskId));
-  const waiting = pending.filter(isMeant);
+  const waiting = pending.filter((one) => isMeant(one) && one.withdrawnAt === undefined);
   if (waiting.length > 1) {
-    throw new Error(`${prefix} matches ${waiting.length} approvals`);
+    throw new ApprovalConflict(`${prefix} matches ${waiting.length} approvals`);
   }
   const untold = recent.filter(
     (one) =>
       isMeant(one) &&
       one.decision !== undefined &&
       one.deliveredAt === undefined &&
+      one.withdrawnAt === undefined &&
       one.until > now,
   );
   const found = waiting[0] ?? (untold.length === 1 ? untold[0] : undefined);
   if (found === undefined) {
-    throw new Error(`No pending approval ${prefix}`);
+    throw new ApprovalConflict(
+      of === undefined
+        ? `No pending approval ${prefix}`
+        : "No pending approval for this call. It was already decided, stopped or expired.",
+    );
   }
   if (found.decision !== undefined && found.decision.allow !== allow) {
-    throw new Error(
-      `Approval ${prefix} was already ${found.decision.allow ? "approved" : "refused"}`,
+    throw new ApprovalConflict(
+      `This call was already ${found.decision.allow ? "approved" : "refused"}`,
     );
   }
   return found;

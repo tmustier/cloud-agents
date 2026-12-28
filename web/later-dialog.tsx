@@ -1,17 +1,18 @@
 import { Button } from "@earendil-works/elanor-react";
-import { useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { useArchive, usePutOff } from "./away.ts";
+import type { ArchivePlan } from "./archive.ts";
+import { lossOf } from "./archive.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { dueWords, fieldTime, untilChoices } from "./later.ts";
 
 type Asked = {
   agent: Pick<AgentRow, "id" | "name">;
   onDone: (() => void) | undefined;
-  /** Asked for by a press on Archive while it is at work. */
-  isAtWork: boolean;
+  archive?: ReadonlyArray<ArchivePlan>;
 };
 
 let asked: Asked | undefined;
@@ -26,12 +27,27 @@ function show(next: Asked | undefined): void {
 
 /** Asks until when to hide `agent`; `onDone` runs once that is said. */
 export function askLater(agent: Asked["agent"], onDone?: () => void): void {
-  show({ agent, onDone, isAtWork: false });
+  show({ agent, onDone });
 }
 
-/** Asks what to do with `agent`, which can't be archived while it or one it started is at work. */
-export function askArchive(agent: Asked["agent"], onDone?: () => void): void {
-  show({ agent, onDone, isAtWork: true });
+/** Only irreversible side effects need a choice; a plain archive already has Undo. */
+export function useAskArchive(refresh: () => Promise<void>) {
+  const archive = useArchive(refresh);
+  return useCallback(
+    (plans: ReadonlyArray<ArchivePlan>, onDone?: () => void) => {
+      const [agent] = plans;
+      if (agent === undefined) {
+        return;
+      }
+      if (plans.some(({ busy, ends }) => busy || ends.length > 0)) {
+        show({ agent, onDone, archive: plans });
+      } else {
+        archive(plans);
+        onDone?.();
+      }
+    },
+    [archive],
+  );
 }
 
 export function LaterDialog({ refresh }: { refresh: () => Promise<void> }) {
@@ -45,8 +61,8 @@ export function LaterDialog({ refresh }: { refresh: () => Promise<void> }) {
   return open === undefined
     ? null
     : createPortal(
-        open.isAtWork ? (
-          <AtWork key={open.agent.id} asked={open} refresh={refresh} />
+        open.archive !== undefined ? (
+          <Ending key={open.agent.id} plans={open.archive} onDone={open.onDone} refresh={refresh} />
         ) : (
           <Choices key={open.agent.id} asked={open} refresh={refresh} />
         ),
@@ -79,28 +95,59 @@ function Sheet({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function AtWork({
-  asked: { agent, onDone },
+function Ending({
+  plans,
+  onDone,
   refresh,
 }: {
-  asked: Asked;
+  plans: ReadonlyArray<ArchivePlan>;
+  onDone: Asked["onDone"];
   refresh: () => Promise<void>;
 }) {
   const archive = useArchive(refresh);
   const putOff = usePutOff(refresh);
-  const choose = (what: () => void) => {
-    what();
+  const [first] = plans;
+  if (first === undefined) {
+    return null;
+  }
+  const alone = plans.length === 1 && first.below === 0;
+  const name =
+    plans.length > 1
+      ? `${plans.length} families`
+      : alone
+        ? `“${first.name}”`
+        : `“${first.name}” and ${first.below} more`;
+  const ends = plans.flatMap((plan) => plan.ends);
+  const loss = lossOf(ends);
+  const busy = plans.some((plan) => plan.busy);
+  const title = busy
+    ? alone
+      ? `${name} is still working`
+      : `Work is still going on in “${first.name}”`
+    : `${name} ${alone ? "has" : "have"} ${loss}`;
+  const stop = alone
+    ? "Stop it"
+    : `Stop all ${plans.reduce((total, plan) => total + plan.below + 1, 0)}`;
+  const what = ends.length === 1 ? loss.replace(/^a /, "the ") : loss;
+  const choose = (work: () => void) => {
+    work();
     show(undefined);
     onDone?.();
   };
   return (
-    <Sheet title={`“${agent.name}” is still working`}>
-      <button type="button" onClick={() => choose(() => archive([agent], true))}>
-        Stop it and archive
+    <Sheet title={title}>
+      <button type="button" onClick={() => choose(() => archive(plans))}>
+        {busy ? `${stop}${loss ? `, end ${what}` : ""} and archive` : `End ${what} and archive`}
       </button>
-      <button type="button" onClick={() => choose(() => putOff(agent, undefined))}>
-        Let it work, hide it until it has news
-      </button>
+      {plans.length === 1 && first.canHide ? (
+        <button type="button" onClick={() => choose(() => putOff(first, undefined))}>
+          {busy ? "Let it work, hide it until it has news" : "Keep it, hide until it has news"}
+        </button>
+      ) : (
+        <button type="button" onClick={() => show(undefined)}>
+          Cancel
+        </button>
+      )}
     </Sheet>
   );
 }

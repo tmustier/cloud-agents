@@ -40,7 +40,7 @@ describe("whose move it is", () => {
     );
     expect(line({ watches: [PULL] })).toBe("Waiting for news of app#41");
     expect(line({ schedules: schedule({ once: 1 }) })).toBe("Waiting until Mon 28 Dec, 09:00");
-    expect(line({ schedules: schedule({ everyMinutes: 120 }) })).toBe("Standing · Every 2 h");
+    expect(line({ schedules: schedule({ everyMinutes: 120 }) })).toBe("Scheduled · Every 2 h");
     expect(line({ status: "failed", activity: "Overloaded" })).toBe("Failed · Overloaded");
     expect(line({ status: "stopped" })).toBe("Stopped");
     expect(line({ activity: "Found 3 hotels" })).toBe("Done · Found 3 hotels");
@@ -81,4 +81,16 @@ it("shows an agent that was woken and had nothing to say as woken, without an an
   ];
   const shown = withTurns(rowsOf(entries, IDLE), false);
   expect(shown.map(({ kind }) => kind)).toEqual(["event", "turn"]);
+  const asked = withTurns(
+    rowsOf(
+      [
+        { id: 1, role: "user", source: "user", parts: [{ type: "text", text: "Do it" }] },
+        ...entries.slice(1),
+      ],
+      IDLE,
+    ),
+    false,
+  );
+  expect(asked.map(({ kind }) => kind)).toEqual(["message", "turn"]);
+  expect(asked[1]).toMatchObject({ rows: [{ kind: "steps", steps: [{ kind: "call" }] }] });
 });

@@ -1,0 +1,118 @@
+# Search, actions and keys
+
+## Summary
+
+Search combines navigation, actions and things said in conversations. It is not a filter on the current project. The message box’s slash list offers a narrower set of commands. The Keys dialog lists single-key shortcuts.
+
+## The simple case
+
+Press Ctrl+K (⌘K on Mac), type “next agent” and choose “Next agent in the list” on a wide screen. The palette closes and the next rendered row opens. A collapsed child is not a stop along the way. On a phone, use Search at the top of the list to look up a name instead.
+
+## The interaction, event by event
+
+### Starting
+
+With nothing typed, “Recent agents” shows up to five non-archived agents other than the current one, most recently updated first. This can include children and shared agents not recently visited. “Actions” includes New agent, Show all keys, Standing, Usage and Settings; next and previous are omitted from the narrow palette. The current chat can add actions such as changing the name, the sharing or the project, showing changed files and opening the desktop. An offered answer, approval or undo can be time-sensitive.
+
+Typing adds projects with active owned agents. “Agents” matches all words as case-insensitive fragments of name, task, activity, project or repository. “Actions” matches label and internal command name. One agent can also occur in “Said in”, with a different time and a highlighted excerpt.
+
+### Ending at once
+
+Escape closes Search. A command without an available target may be absent. In chat a slash at the start opens prefix matches for commands on that chat. Enter accepts a selected command. When keyboard submission would instead send a lone slash word such as `/desktop`, the box says “No command selected. Press Send to send this as text.” It retains the draft. A path with additional slashes or a message with more words is ordinary text. This guard is not on the initial task form.
+
+### Becoming a run
+
+Opening a result navigates; an action runs the same underlying operation as its control. A conversation hit points to a particular row. Picking a slash command removes the matched text, not necessarily the rest of the draft. Merely searching does not start a run.
+
+### While the agent works
+
+After 150 ms without typing the Worker searches indexed messages. Old excerpts can remain while the next request is pending. Text matching here uses word starts rather than arbitrary internal fragments. It returns the newest matching message per agent, up to 30 agents, newest first. Tool calls, results, private thoughts and parent copies of child reports do not count. Active runs can have text on screen that is not yet in the index.
+
+### When it ends
+
+A result closes Search. “Searching…”, “Nothing found.” or a server problem can occupy the results area. The transcript is not a next/previous match viewer. Next and Previous follow the list’s current ordering and stop at its ends. With no selected rendered row, they start at the first and last respectively.
+
+| Keys | What they do when offered |
+| --- | --- |
+| ? | Show Keys: Move, Answer, Tidy. |
+| J / K, Ctrl+Alt+↓ / ↑ | Next / previous rendered agent. |
+| N, Alt+Enter | New agent. With an available queue, Alt+Enter in a written message queues it instead. |
+| Alt+Shift+Enter | Start in this owned chat’s project, including explicitly no project. |
+| C / R | Show or hide changed files / focus the message box. |
+| 1–9 / Enter | Pick an answer / send selected answers. Enter on a focused button belongs to it. |
+| Y / D | Approve / refuse an offered decision. |
+| E, Ctrl or ⌘+Shift+E | Archive. |
+| H / U / Z | Hide until later / mark unread / undo the latest available held action. |
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Searching: search or shortcut
+    Searching --> Searching: type
+    Searching --> Closed: dismiss
+    Searching --> Chat: agent or excerpt
+    Searching --> Action: choose
+    Action --> Closed: finish
+```
+
+Source: `web/palette.tsx`, `web/shortcuts.ts`, `web/keys.tsx`, `web/message-box.tsx`, `web/suggestions.tsx`, `web/chat.tsx`, `clients/pi-roam/agent-groups.ts`, `src/said.ts`, `src/agent.ts`, `test/shortcuts.test.ts`, `test/said.test.ts`.
+
+## Variants
+
+| | Set before | Changed during |
+| --- | --- | --- |
+| Device | Wide field or narrow magnifier | The same shortcut opens Search at either width. |
+| The agent’s state | Working affects available commands | Stop and compact can trade places. |
+| Whose agent | Shared agent | Fewer actions; an inaccessible hit is omitted. |
+| Kind of agent | Projects, children and repositories can match | Project actions follow the list. |
+| Keys held | Letters need page focus | Held-key actions can work in an empty box; dialogs and remote desktop take precedence. |
+
+## Cancel and interrupt
+
+| | Before it becomes a run | While the agent works |
+| --- | --- | --- |
+| Stop | Searching is not a run | Stop is an offered command when applicable. |
+| Another message | A draft survives opening Search | New text can take time to index. |
+| Go elsewhere | Escape closes without navigation | Choosing a hit changes the open conversation. |
+| Agent finishes, asks or fails | Offers can change | A new answer need not appear in an existing query. |
+| Another approval or question | A decision may be offered | Availability follows the active cards. |
+| Another wake | Other work can change Recents | The running agent’s name can already match. |
+| Reload | The query is not an address | A chosen message can be linked by its fragment. |
+| Hide and return | The query lives in the page | On return local agent data can refresh. |
+| Network loss | Cached names can still match | The server search can report failure. |
+| Sign-in ends | Available data can disappear | Sign in before retrying. |
+| Another device or member | Someone else can change names | Old excerpts can refer to earlier text. |
+| Target changes | Archived matches are labelled | A stale command can be refused. |
+| Window or touch changes | Width affects actions shown | Keyboard use is not limited to wide screens. |
+
+## Interactions with other systems
+
+**Access and sharing.** The known agent list gates which text hits can be displayed.
+
+**What is kept, and where.** The current query is local. Indexed text is stored per owner. A result can point to a particular message.
+
+**Parents and children.** A child can have its own match even when collapsed.
+
+**Archived agents.** Excluded from empty-query Recents, included in named matches.
+
+**Offline and reconnection.** Local actions and remote text results are separate. Late responses to old queries are ignored.
+
+**Other devices and members.** Recent means updated, including activity from another device.
+
+**Notifications and unread.** Choosing a hit is not a blanket read of every answer. A notification press closes Search.
+
+**Slack, the command line and Pi.** These are page shortcuts, not CLI or Slack command syntax.
+
+**Phone and desktop.** A wide list row can replace history; a normal palette link opens a new entry.
+
+**Keyboard and assistive technology.** Escape leaves the message box unless first used to close suggestions. Search works while composing, not when a dialog or the agent desktop has the keyboard.
+
+## Edge cases
+
+A matching agent and a matching message are separate destinations even under the same name. Some popovers have a dialog role, so Ctrl+K can be unavailable until dismissed. The Keys panel does not enumerate every modified shortcut.
+
+## Open questions and verification
+
+Seen in Chrome: Ctrl+Alt+Down opened the first row, and Enter on `/desktop` left a notice and unsent text. Matching and indexing limits checked against source and tests. No physical Mac keyboard tested.
+
+Verified against tmustier/cloud-agents commit `5985339`.
