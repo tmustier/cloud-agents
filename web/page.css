@@ -147,6 +147,10 @@ main[data-inside] > .chat {
   background: var(--semantic-color-background-canvas);
 }
 
+.drag-strip {
+  display: none;
+}
+
 main[data-inside] > .agent {
   display: grid;
   position: relative;
@@ -5356,6 +5360,20 @@ button.number {
   main {
     position: relative;
     overflow: hidden;
+  }
+
+  .drag-strip {
+    position: absolute;
+    display: block;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: 20px;
+    overflow: clip;
+  }
+
+  .drag-strip > div {
+    block-size: 100%;
+    inline-size: 100vw;
   }
 
   main[data-peek="list"] > .list,
