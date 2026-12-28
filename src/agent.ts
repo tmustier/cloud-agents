@@ -210,7 +210,7 @@ import type {
   FirstMessage,
   RunFailure,
 } from "./protocol";
-import { TimelineFeed, toTimelineEntries, toTimelineEntry } from "./timeline-view";
+import { TimelineFeed, toTimelineEntries, toTimelineEntry, toTimelinePage } from "./timeline-view";
 import type {
   LiveTool,
   TimelineEntry,
@@ -4346,14 +4346,7 @@ export class Agent extends DurableObject<Env> {
       { maxEntryId: through as EntryId },
       TIMELINE_PAGE + 1,
     );
-    const page: TimelinePage = {
-      entries: toTimelineEntries(items.slice(0, TIMELINE_PAGE).reverse()),
-    };
-    const next = items[TIMELINE_PAGE];
-    if (next !== undefined) {
-      page.earlier = Number(next.id);
-    }
-    return page;
+    return toTimelinePage(items, TIMELINE_PAGE);
   }
 
   /** One entry with nothing left out. */

@@ -18,6 +18,7 @@ import type {
   TimelineEvent,
   TimelineFile,
   TimelineLive,
+  TimelinePage,
   TimelinePart,
 } from "./timeline";
 
@@ -163,6 +164,16 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
 
 export function toTimelineEntries(entries: ReadonlyArray<SourceEntry>): Array<TimelineEntry> {
   return entries.flatMap((entry) => toTimelineEntry(entry) ?? []);
+}
+
+/** The newest `size` raw records, supplied newest first, and the cursor for the next older page. */
+export function toTimelinePage(entries: ReadonlyArray<SourceEntry>, size: number): TimelinePage {
+  const page: TimelinePage = { entries: toTimelineEntries(entries.slice(0, size).reverse()) };
+  const next = entries[size];
+  if (next !== undefined) {
+    page.earlier = next.id;
+  }
+  return page;
 }
 
 export function toTimelineLive(
@@ -361,7 +372,10 @@ export function liveAppends(
     const old = before.tools[index];
     if (
       old?.callId !== tool.callId ||
+      old.name !== tool.name ||
       old.status !== tool.status ||
+      old.startedAt !== tool.startedAt ||
+      old.printedAt !== tool.printedAt ||
       !tool.output.startsWith(old.output)
     ) {
       return undefined;
