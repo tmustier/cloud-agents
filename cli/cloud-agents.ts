@@ -127,7 +127,7 @@ const USAGE = `cloud-agents <command>
                                 Add an MCP server of your own. By default it signs in with OAuth, and agents
                                 read it freely and ask before they change anything (write)
   approvals [--all]             Tool calls waiting for your approval
-  approve <key>                 Let a waiting call run (key prefix is enough)
+  approve <key>                 Let a waiting call run (copy key/agent/task, or a unique prefix)
   refuse <key> [reason...]      Refuse it; the agent sees the reason
   connector-tools               Tools agents are offered (after the read-only filter)
   connect <id> [--key-cmd "<command>"] [--app-id <id> --app-secret-cmd "<command>"]
@@ -170,11 +170,13 @@ const USAGE = `cloud-agents <command>
   diff <id>                     What the agent changed in its workspace; never wakes its sandbox
   sql "<query>"                 Query every transcript of your agents with SQLite SQL; without a query, the tables
   shell <id>                    Open a terminal in the agent's sandbox, waking it
-  send [--queue] [--wait] <id> <text...>
-                                Message an agent (--queue waits until the run ends)
+  send [--queue] [--wait] [--request-id ID] <id> <text...>
+                                Steer by default; --queue waits until the run ends. Use - for stdin.
+                                Repeat --request-id for a retry of the same message.
+                                For send and start put options first; -- ends options.
   wait <id> <operationId>       Wait for one operation to settle
-  abort <id>                    Stop the agent's current work
-  stop [--tree] <id>            Abort an agent and stop its sandbox (--tree includes children)
+  abort <id>                    Interrupt this run; keep schedules, watches and sandbox
+  stop [--tree] <id>            Abort, end schedules and watches, close portals and stop the sandbox (--tree includes children)
   watches <id> [--stop <url>]   What wakes the agent on GitHub, or end one of these
   schedules <id> [--stop|--run|--pause|--resume <schedule>]
                                 What the agent does later or repeatedly; end one, have it run now, or let it rest and go on
@@ -235,7 +237,7 @@ async function main(argv: Array<string>): Promise<void> {
       if (verb === undefined) {
         for (const project of await projects()) {
           console.log(
-            `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}\t${String(project["agents"])} agents`,
+            `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}\t${String(project["agents"])} agent${project["agents"] === 1 ? "" : "s"}`,
           );
         }
         return;
@@ -268,11 +270,14 @@ async function main(argv: Array<string>): Promise<void> {
     }
     case "mv": {
       const to = need(rest[1]);
+      const destination = to === "none" ? undefined : await findProject(to);
       const moved = await apiObject("POST", `/agents/${need(rest[0])}/project`, {
-        project: to === "none" ? null : await projectId(to),
+        project: destination?.["id"] ?? null,
       });
       const count = Array.isArray(moved["agents"]) ? moved["agents"].length : 1;
-      console.log(`${count} agent${count === 1 ? "" : "s"} in ${to}, ${String(moved["sharing"])}`);
+      console.log(
+        `${count} agent${count === 1 ? "" : "s"} in ${String(destination?.["name"] ?? "none")}, ${String(moved["sharing"])}`,
+      );
       return;
     }
     case "share": {
@@ -494,21 +499,30 @@ async function main(argv: Array<string>): Promise<void> {
           isJsonObject(a["arguments"]) ? a["arguments"] : {},
           isJsonObject(a["draft"]) ? a["draft"] : undefined,
         );
-        const state = decision
-          ? decision["allow"] === true
-            ? "approved"
-            : "refused"
-          : `waiting until ${until}`;
-        console.log(
-          `${String(a["key"]).slice(0, 8)}\t${view.title}\tagent ${String(a["agentId"])}\t${state}\n${askLines(view)}\n`,
-        );
+        const state =
+          typeof a["withdrawnAt"] === "number"
+            ? "withdrawn"
+            : decision
+              ? (decision["allow"] === true ? "approved" : "refused") +
+                (typeof a["deliveredAt"] === "number" ? "" : ", not yet delivered")
+              : typeof a["until"] === "number" && a["until"] <= Date.now()
+                ? "expired"
+                : `waiting until ${until}`;
+        const call = `${String(a["key"]).slice(0, 8)}/${String(a["agentId"])}/${String(a["taskId"])}`;
+        console.log(`${call}\t${view.title}\t${state}\n${askLines(view)}\n`);
       }
       return;
     }
     case "approve":
     case "refuse": {
-      const [key, ...reason] = rest;
-      const result = await apiObject("POST", `/approvals/${need(key)}`, {
+      const [call, ...reason] = rest;
+      const [key, agentId, taskId, ...extra] = need(call).split("/");
+      if (extra.length || (agentId !== undefined && (!agentId || !taskId))) {
+        throw new Error("Copy key/agent/task from cloud-agents approvals");
+      }
+      const result = await apiObject("POST", `/approvals/${encodeURIComponent(need(key))}`, {
+        agentId,
+        taskId,
         allow: command === "approve",
         reason: reason.join(" "),
       });
@@ -570,21 +584,23 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "start": {
-      const name = option(rest, "--name");
-      const model = option(rest, "--model");
-      const speed = option(rest, "--speed");
-      const thinking = option(rest, "--thinking");
-      const target = option(rest, "--target");
-      const cwd = option(rest, "--cwd");
-      const repo = option(rest, "--repo");
-      const project = option(rest, "--project");
-      const allowDomains = repeatedOption(rest, "--allow-domain");
-      const profile = option(rest, "--profile");
-      const network = option(rest, "--network");
-      const noInternet = flag(rest, "--no-internet");
-      const wait = flag(rest, "--wait");
-      const task = positional(rest).join(" ");
-      if (task === "") {
+      const { options, words } = messageArgs(rest, ["--no-internet", "--wait"]);
+      const name = option(options, "--name");
+      const model = option(options, "--model");
+      const speed = option(options, "--speed");
+      const thinking = option(options, "--thinking");
+      const target = option(options, "--target");
+      const cwd = option(options, "--cwd");
+      const repo = option(options, "--repo");
+      const project = option(options, "--project");
+      const allowDomains = repeatedOption(options, "--allow-domain");
+      const profile = option(options, "--profile");
+      const network = option(options, "--network");
+      const noInternet = flag(options, "--no-internet");
+      const wait = flag(options, "--wait");
+      checkOptions(options);
+      const task = words.join(" ");
+      if (task.trim() === "") {
         throw new Error(
           "usage: cloud-agents start [--name N] [--model M] [--speed standard|fast|ultrafast] [--thinking level|persistent] [--project name] [--repo owner/name[@branch]] [--target sandbox|runner:<id>] [--cwd dir] [--allow-domain host]... [--no-internet] [--network on|off|runner-id] [--profile name] [--wait] <task...>",
         );
@@ -594,6 +610,10 @@ async function main(argv: Array<string>): Promise<void> {
         payload.name = name;
       }
       if (model) {
+        const { models } = await apiObject("GET", "/models");
+        if (!Array.isArray(models) || !models.some((m) => isJsonObject(m) && m["id"] === model)) {
+          throw new Error(`No such model available: ${model}`);
+        }
         payload.model = model;
       }
       if (target) {
@@ -858,15 +878,32 @@ async function main(argv: Array<string>): Promise<void> {
       return;
     }
     case "send": {
-      const queue = flag(rest, "--queue");
-      flag(rest, "--steer");
+      const {
+        options,
+        words: [id, ...words],
+      } = messageArgs(rest, ["--queue", "--wait", "--steer"]);
+      const requestId = option(options, "--request-id") ?? randomUUID();
+      const queue = flag(options, "--queue");
+      if (flag(options, "--steer") && queue) {
+        throw new Error("Choose --queue or --steer");
+      }
       const steer = !queue;
-      const wait = flag(rest, "--wait");
-      const [id, ...words] = positional(rest);
+      const wait = flag(options, "--wait");
+      checkOptions(options);
       const agentId = need(id);
+      const text =
+        words.length === 1 && words[0] === "-" ? readFileSync(0, "utf8") : words.join(" ");
+      if (!text.trim()) {
+        throw new Error("Give a message or use - to read it from stdin");
+      }
       const result = await apiObject("POST", `/agents/${agentId}/messages`, {
-        text: words.join(" "),
+        text,
         steer,
+        id: `cli:${requestId}`,
+      }).catch((error: unknown) => {
+        throw new Error(
+          `${formatError(error)}. To retry this message, use send --request-id ${requestId} with the same options, agent and text.`,
+        );
       });
       const operationId = String(result["operationId"]);
       console.log(operationId);
@@ -1290,18 +1327,40 @@ function describeJob(job: JsonObject): string {
 }
 
 async function waitFor(id: string, operationId: string): Promise<void> {
+  let last = "";
   for (;;) {
-    const result = await apiObject(
-      "GET",
-      `/agents/${id}/wait/${encodeURIComponent(operationId)}?timeout=25000`,
-    );
+    const poll = () =>
+      apiObject("GET", `/agents/${id}/wait/${encodeURIComponent(operationId)}?timeout=25000`);
+    // agent-default (not a user rule): 2026-12-28 — a second long poll after a broken connection.
+    const result = await poll().catch((error: unknown) => {
+      if (!(
+        error instanceof TypeError ||
+        (error instanceof DOMException && error.name === "TimeoutError")
+      )) {
+        throw error;
+      }
+      console.error(`Lost the connection. Retrying wait ${id} ${operationId}.`);
+      return poll();
+    });
     if (result["status"] === "running") {
+      const progress = await apiObject("GET", `/agents/${id}`)
+        .then((status) =>
+          status["pendingApprovals"]
+            ? "Waiting for approval. See cloud-agents approvals."
+            : `Still waiting: ${String(status["status"] ?? "running")}`,
+        )
+        .catch((error: unknown) => `Still waiting. Status unavailable: ${formatError(error)}`);
+      if (last !== progress) {
+        console.error(progress);
+        last = progress;
+      }
       continue;
     }
     if (result["status"] === "done") {
       console.log(`\n${typeof result["text"] === "string" ? result["text"] : ""}`);
     } else {
-      console.log(
+      process.exitCode = 1;
+      console.error(
         `\nunanswered: ${String(result["reason"] ?? "unknown")} (see \`cloud-agents status ${id}\`)`,
       );
     }
@@ -1319,7 +1378,14 @@ async function api(method: string, path: string, body?: unknown): Promise<JsonVa
   }
   const response = await fetch(`${config.url}${path}`, init);
   const text = await response.text();
-  const parsed: unknown = text === "" ? undefined : JSON.parse(text);
+  let parsed: unknown;
+  try {
+    parsed = text === "" ? undefined : JSON.parse(text);
+  } catch {
+    throw new Error(
+      `${method} ${path}: HTTP ${response.status}, expected JSON from the Worker. Check the configured URL and sign-in.`,
+    );
+  }
   if (!response.ok && response.status !== 202) {
     const errorText =
       isJsonObject(parsed) && typeof parsed["error"] === "string" ? parsed["error"] : text;
@@ -1356,6 +1422,11 @@ function loadConfig(): Config {
   if (url && token) {
     return { url: url.replace(/\/$/, ""), token };
   }
+  if (url !== undefined || token !== undefined) {
+    throw new Error(
+      "Set both CLOUD_AGENTS_URL and CLOUD_AGENTS_TOKEN, or unset both to use the saved config",
+    );
+  }
   if (!existsSync(CONFIG)) {
     throw new Error("Not configured: run `cloud-agents config <url> <token>`");
   }
@@ -1368,6 +1439,31 @@ function loadConfig(): Config {
     throw new Error(`Invalid config in ${CONFIG}`);
   }
   return { url: parsed["url"], token: parsed["token"] };
+}
+
+function messageArgs(args: Array<string>, flags: Array<string>) {
+  let at = 0;
+  while (args[at]?.startsWith("--")) {
+    const name = need(args[at]);
+    if (name === "--") {
+      return { options: args.slice(0, at), words: args.slice(at + 1) };
+    }
+    if (flags.includes(name)) {
+      at++;
+    } else {
+      if (!args[at + 1] || args[at + 1]?.startsWith("--")) {
+        throw new Error(`${name} needs a value`);
+      }
+      at += 2;
+    }
+  }
+  return { options: args.slice(0, at), words: args.slice(at) };
+}
+
+function checkOptions(options: Array<string>) {
+  if (options.length) {
+    throw new Error(`Unknown or repeated option ${options[0]}`);
+  }
 }
 
 function option(args: Array<string>, name: string): string | undefined {
@@ -1436,6 +1532,10 @@ function toCliAgentRecord(row: JsonObject): AgentRecord {
   if (typeof row["parentId"] === "string") {
     record.parentId = row["parentId"];
   }
+  const need = row["needsYou"];
+  if (need === "approval" || need === "question" || need === "failure") {
+    record.needsYou = need;
+  }
   if (typeof row["activity"] === "string") {
     record.activity = row["activity"];
   }
@@ -1464,6 +1564,10 @@ async function projects(): Promise<Array<JsonObject>> {
 
 /** The id of the project with this name, however it is written, or with this id. */
 async function projectId(name: string): Promise<string> {
+  return String((await findProject(name))["id"]);
+}
+
+async function findProject(name: string): Promise<JsonObject> {
   const found = (await projects()).find(
     (project) =>
       project["id"] === name || String(project["name"]).toLowerCase() === name.toLowerCase(),
@@ -1471,7 +1575,7 @@ async function projectId(name: string): Promise<string> {
   if (found === undefined) {
     throw new Error(`You have no project ${name}. See them with: cloud-agents projects`);
   }
-  return String(found["id"]);
+  return found;
 }
 
 function sharingOf(value: string | undefined): Sharing {
