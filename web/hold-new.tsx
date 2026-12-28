@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
+import { ticks, ticksWhileHeld } from "./haptics.ts";
+import type { HeldTicks } from "./haptics.ts";
 import { go, newIn } from "./hooks.ts";
 import { NewIcon } from "./icons.tsx";
 import { storedPlaces } from "./kept.ts";
@@ -64,17 +66,26 @@ export function HoldNew({
   const settledAt = useRef(-Infinity);
   const isOpen = places !== undefined;
 
-  useEffect(() => () => pressing.current?.abort(), []);
+  const haptics = useRef<HeldTicks>(undefined);
 
-  const open = (): boolean => {
+  useEffect(() => () => pressing.current?.abort(), []);
+  useEffect(() => {
+    if (plus.current === null) {
+      return undefined;
+    }
+    haptics.current = ticksWhileHeld(plus.current);
+    return haptics.current.stop;
+  }, []);
+
+  const open = (): ReadonlyArray<Project> | undefined => {
     const next = placesFrom(recent);
     if (next.length === 0) {
-      return false;
+      return undefined;
     }
-    navigator.vibrate?.(10);
+    haptics.current?.tick();
     // The finger may lift before React would show them by itself.
     flushSync(() => setPlaces(next));
-    return true;
+    return next;
   };
   const close = useCallback(() => {
     pressing.current?.abort();
@@ -117,14 +128,14 @@ export function HoldNew({
     const { pointerId, pointerType, clientX: fromX, clientY: fromY } = event;
     const box = event.currentTarget.getBoundingClientRect();
     const slidesFrom = pointerType === "mouse" ? SLIDE_PX : SLIDE_TOUCH_PX;
-    const wasOpen = isOpen;
-    let isShown = isOpen;
+    let shown = places;
+    let reached: number | undefined;
     pressing.current?.abort();
     const ended = new AbortController();
     pressing.current = ended;
     const { signal } = ended;
     const timer = setTimeout(() => {
-      isShown ||= open();
+      shown ??= open();
     }, HOLD_MS);
     signal.addEventListener("abort", () => clearTimeout(timer));
 
@@ -139,31 +150,29 @@ export function HoldNew({
         { signal },
       );
     const move = ({ clientX, clientY }: PointerEvent) => {
-      if (!isShown && Math.hypot(clientX - fromX, clientY - fromY) >= slidesFrom) {
-        isShown = open();
+      if (Math.hypot(clientX - fromX, clientY - fromY) >= slidesFrom) {
+        shown ??= open();
       }
-      if (isShown) {
-        setOver(indexAt(menu.current, clientY));
+      const next = indexAt(menu.current, clientY);
+      if (next !== undefined && next !== reached) {
+        haptics.current?.tick();
       }
+      reached = next;
+      setOver(next);
     };
     const up = ({ clientX, clientY }: PointerEvent) => {
       ended.abort();
       settledAt.current = performance.now();
       const isOnPlus = isNear(box, clientX, clientY);
-      if (!isShown) {
-        // A browser makes no click of a touch that slid, so a press is told by where it lifts.
-        if (isOnPlus) {
-          onPress();
-        }
-        return;
-      }
-      const index = indexAt(menu.current, clientY);
-      const button =
-        index === undefined ? undefined : menu.current?.querySelectorAll("button")[index];
-      if (button !== undefined) {
-        button.click();
-      } else if (wasOpen || !isOnPlus) {
+      const place = shown?.[indexAt(menu.current, clientY) ?? -1];
+      if (place !== undefined) {
+        start(place);
+      } else if (!isOnPlus) {
         close();
+      } else if (shown === undefined || places !== undefined) {
+        haptics.current?.tick();
+        // A browser makes no click of a touch that slid, so a press is told by where it lifts.
+        (shown === undefined ? onPress : close)();
       }
     };
     hear("pointermove", move);
@@ -189,6 +198,7 @@ export function HoldNew({
           {places.map((place, index) => (
             <li key={place.id ?? "none"} role="none">
               <button
+                ref={ticks}
                 type="button"
                 role="menuitem"
                 data-over={over === index ? "" : undefined}
@@ -212,7 +222,7 @@ export function HoldNew({
         onContextMenu={(event) => {
           event.preventDefault();
           // A keyboard's menu key, or a right click; a long touch makes one too, while it is held.
-          if (pressing.current?.signal.aborted !== false && !isOpen && open()) {
+          if (pressing.current?.signal.aborted !== false && !isOpen && open() !== undefined) {
             menu.current?.querySelector("button")?.focus();
           }
         }}
