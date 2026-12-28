@@ -448,6 +448,18 @@ p.under {
   scrollbar-gutter: stable;
 }
 
+.list-problem {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--semantic-color-background-canvas);
+}
+
+.list-problem > .notice {
+  margin: 0;
+  padding-inline: 16px;
+}
+
 .scroll {
   isolation: isolate;
   flex: 1;

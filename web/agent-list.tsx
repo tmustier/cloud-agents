@@ -181,6 +181,21 @@ function useDeferredListData(
   return useSyncExternalStore(gate.subscribe, gate.getSnapshot);
 }
 
+function keepRowsInView(notice: HTMLDivElement | null) {
+  const scroll = notice?.parentElement;
+  if (!notice || !scroll) {
+    return;
+  }
+  const resize = new ResizeObserver(() => {
+    scroll.style.scrollPaddingBlockStart = `${notice.offsetHeight}px`;
+  });
+  resize.observe(notice);
+  return () => {
+    resize.disconnect();
+    scroll.style.scrollPaddingBlockStart = "";
+  };
+}
+
 export function AgentList({
   agents: incomingAgents,
   approvals: incomingApprovals,
@@ -353,7 +368,11 @@ export function AgentList({
       </header>
       <div className="scroll" ref={swipes.scroller}>
         {!swipes.narrow && hasFilters && filters}
-        <Notice problem={problem} />
+        {problem !== undefined && (
+          <div className="list-problem" ref={keepRowsInView}>
+            <Notice problem={problem} />
+          </div>
+        )}
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
         <FlipScope

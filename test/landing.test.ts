@@ -23,7 +23,7 @@ const branch = (more: Partial<BranchHead> = {}): BranchHead => ({
   ...more,
 });
 
-type Pull = { number: number; state: string; head: string; mergedAs?: string };
+type Pull = { updated?: string; number: number; state: string; head: string; mergedAs?: string };
 
 const day = (n: number) => `2026-12-${n}T10:00:00Z`;
 
@@ -63,6 +63,7 @@ function github(has: {
         (has.pulls ?? []).map((pull) => ({
           number: pull.number,
           state: pull.state,
+          updated_at: pull.updated,
           head: { sha: pull.head },
           merged_at: pull.mergedAs === undefined ? null : "2026-12-26T05:33:35Z",
           merge_commit_sha: pull.mergedAs ?? sha("0"),
@@ -321,6 +322,86 @@ describe("the book of branches", () => {
       { repo: REPO, branch: "fix", stage: "merged", pull: 7, over: true },
     ]);
     expect(kept.nextLookAt()).toBeUndefined();
+  });
+
+  it("drops a contradictory open label and asks again without waiting for the next poll", async () => {
+    const open = { number: 7, state: "open", head: HEAD };
+    const { kept, state } = book({ pulls: [open] });
+    kept.report("a1", [branch()], 1000);
+    await kept.look(1000);
+    const closure = { at: Date.parse(day(25)), merged: true };
+    kept.closed("elsewhere/app", 7, closure);
+    kept.closed(REPO, 8, closure);
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("open");
+    kept.closed("Ada/App", 7, closure);
+    expect(kept.all().has("a1")).toBe(false);
+    expect(kept.nextLookAt()).toBeLessThanOrEqual(1001);
+    await kept.look(1001);
+    expect(kept.all().has("a1")).toBe(false);
+    state.has = {
+      pulls: [{ ...open, state: "closed", mergedAs: SQUASHED }],
+      holds: { main: [SQUASHED] },
+      release: true,
+    };
+    await kept.look(5 * MINUTE);
+    expect(kept.all().get("a1")?.[0]).toMatchObject({ stage: "merged", over: false });
+    kept.closed(REPO, 7, { at: Date.parse(day(24)), merged: false });
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("merged");
+  });
+
+  it("doesn't let an old open lookup overwrite a newer result or an old close erase a reopening", async () => {
+    const open = { number: 7, state: "open", head: HEAD, updated: day(23) };
+    const slow = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    let pause = false;
+    const kept = new LandingBook(
+      nodeSql(),
+      () => async (path) => {
+        const response = github({ pulls: [{ ...open }] }).ask(path);
+        if (pause && path.includes("/pulls?")) {
+          reading.resolve();
+          await slow.promise;
+        }
+        return response;
+      },
+      () => false,
+    );
+    kept.report("a1", [branch()], 1000);
+    await kept.look(1000);
+    pause = true;
+    const older = kept.look(4 * MINUTE);
+    await reading.promise;
+    kept.closed(REPO, 7, { at: Date.parse(day(25)), merged: false });
+    pause = false;
+    open.updated = day(26);
+    await kept.look(4 * MINUTE + 1);
+    slow.resolve();
+    await older;
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("open");
+    kept.closed(REPO, 7, { at: Date.parse(day(25)), merged: false });
+    expect(kept.all().get("a1")?.[0]?.stage).toBe("open");
+    expect(kept.nextLookAt()).toBe(8 * MINUTE);
+  });
+
+  it("keeps the close across a restart, including when an old lookup arrives first", async () => {
+    const sql = nodeSql();
+    const open = { number: 7, state: "open", head: HEAD, updated: day(23) };
+    const make = () =>
+      new LandingBook(
+        sql,
+        () => github({ pulls: [open] }).ask,
+        () => false,
+      );
+    const kept = make();
+    kept.report("a1", [branch()], 0);
+    const pending = kept.look(0);
+    kept.closed(REPO, 7, { at: Date.parse(day(25)), merged: true });
+    await pending;
+    expect(kept.all().has("a1")).toBe(false);
+    const restarted = make();
+    await restarted.look(4 * MINUTE);
+    expect(restarted.all().has("a1")).toBe(false);
+    expect(restarted.nextLookAt()).toBeDefined();
   });
 
   it("keeps what it knew when GitHub can't say, and asks again", async () => {
