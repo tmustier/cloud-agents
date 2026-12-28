@@ -240,12 +240,18 @@ export function Connections() {
           taken={taken}
           add={async ({ id, ...of }) => {
             await api.addConnector(id, of);
-            setAdding(undefined);
             if (of.auth === "oauth") {
-              await connect({ id, service: id });
+              try {
+                await connect({ id, service: id });
+              } catch (error) {
+                await api.disconnect(id);
+                await refresh();
+                throw error;
+              }
             } else {
               await refresh();
             }
+            setAdding(undefined);
           }}
           onClose={() => setAdding(undefined)}
         />

@@ -452,6 +452,9 @@ export class Control extends DurableObject<Env> {
 
   putCredential(owner: string, provider: string, credential: Credential): void {
     this.#write(owner, provider, credential);
+    if (provider === CLOUDFLARE_KEY) {
+      this.#cloudflare.invalidate();
+    }
     this.#forgetLimits(owner, provider);
   }
 
@@ -1809,7 +1812,13 @@ export class Control extends DurableObject<Env> {
         ),
         Date.now(),
       )
-      .then(() => this.#tellCloudflareJump(Date.now()))
+      .then(async () => {
+        if (this.secret(this.#owner(), CLOUDFLARE_KEY) !== key) {
+          this.#cloudflare.invalidate();
+          return;
+        }
+        await this.#tellCloudflareJump(Date.now());
+      })
       .finally(() => {
         this.#readingCloudflare = undefined;
       });

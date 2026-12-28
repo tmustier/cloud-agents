@@ -485,6 +485,9 @@ async function answerApi(
         const role =
           body["role"] === "admin" ? "admin" : body["role"] === "member" ? "member" : undefined;
         const input: Parameters<typeof directory.upsertUser>[0] = { owner: body["owner"] };
+        if (body["keepDisabled"] === true) {
+          input.keepDisabled = true;
+        }
         if (typeof body["displayName"] === "string") {
           input.displayName = body["displayName"];
         }

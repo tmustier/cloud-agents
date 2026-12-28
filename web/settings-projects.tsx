@@ -81,13 +81,14 @@ export function Projects() {
       {projects?.length === 0 && (
         <p className="quiet">None yet. Starting an agent in a repository makes one for it.</p>
       )}
-      {open === NEW ? (
-        <ProjectForm shares={shares} onSaved={refresh} onClose={() => setOpen(undefined)} />
-      ) : (
-        <button type="button" className="plain add" onClick={() => setOpen(NEW)}>
-          New project
-        </button>
-      )}
+      {projects !== undefined &&
+        (open === NEW ? (
+          <ProjectForm shares={shares} onSaved={refresh} onClose={() => setOpen(undefined)} />
+        ) : (
+          <button type="button" className="plain add" onClick={() => setOpen(NEW)}>
+            New project
+          </button>
+        ))}
       <p className="quiet">Removing a project leaves its agents as they are, in no project.</p>
     </Part>
   );

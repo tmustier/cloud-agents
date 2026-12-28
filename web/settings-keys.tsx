@@ -16,11 +16,15 @@ export function Keys() {
   const read = useCallback(async () => {
     const [stored, signIns] = await Promise.all([api.credentials(), api.signIns()]);
     const models = new Set(signIns.map(({ provider }) => provider));
-    return stored.filter(
-      ({ provider }) => !models.has(provider) && !provider.startsWith("connector:"),
-    );
+    return {
+      models,
+      keys: stored.filter(
+        ({ provider }) => !models.has(provider) && !provider.startsWith("connector:"),
+      ),
+    };
   }, []);
-  const { value: keys, problem, refresh } = useRead(read);
+  const { value, problem, refresh } = useRead(read);
+  const keys = value?.keys;
   const [open, setOpen] = useState<string>();
   const github = keys?.find(({ provider }) => provider === GITHUB);
   const others = keys?.filter(({ provider }) => provider !== GITHUB) ?? [];
@@ -113,7 +117,9 @@ export function Keys() {
       {keys !== undefined &&
         (open === "" ? (
           <NewKey
-            taken={new Set(keys.map(({ provider }) => provider))}
+            taken={
+              new Set([...(value?.models ?? []), GITHUB, ...keys.map(({ provider }) => provider)])
+            }
             onSaved={refresh}
             onClose={() => setOpen(undefined)}
           />
@@ -141,7 +147,7 @@ function NewKey({
   const why = !NAME.test(name.trim())
     ? "Name it with letters, digits, dots and hyphens."
     : taken.has(name.trim())
-      ? "There is a key of that name; replace it instead."
+      ? "That name is already in use. Check Model sign-ins or the keys above."
       : undefined;
   return (
     <form

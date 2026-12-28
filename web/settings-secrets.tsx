@@ -307,6 +307,7 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
         void action
           .run(async () => {
             await api.setSecret(name, repo.trim() === "" ? undefined : repo.trim(), {
+              createOnly: true,
               value: isCard ? JSON.stringify(card) : value,
               use,
             });

@@ -7,7 +7,8 @@ import { useAction, useRead } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { Act, Item, Part } from "./settings-part.tsx";
 import { SharingChoice } from "./sharing.tsx";
-import { keepWorkspace, PROMPT_WARNING, SHARING_CHOICES } from "./workspace.ts";
+import type { Sharing } from "../src/sharing.ts";
+import { keepWorkspace, SHARING_CHOICES } from "./workspace.ts";
 
 const ID = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const ONLY_OWNER = "Only the member who started it.";
@@ -18,6 +19,7 @@ export function WorkspacePart() {
   const { value: workspace, problem, refresh } = useRead(api.workspace);
   const [open, setOpen] = useState<string>();
   const sharing = useAction();
+  const [picked, pick] = useState<Sharing>();
   useEffect(() => {
     if (workspace !== undefined) {
       keepWorkspace(workspace);
@@ -100,17 +102,42 @@ export function WorkspacePart() {
             <>
               <SharingChoice
                 name="How new agents are shared"
-                value={workspace.sharing}
+                value={picked ?? workspace.sharing}
                 disabled={sharing.pending}
                 aboutPrivate={ONLY_OWNER}
-                onChange={(next) =>
-                  void sharing.run(async () => {
-                    keepWorkspace(await api.setDefaultSharing(next));
-                    await refresh();
-                  })
-                }
+                onChange={(next) => pick(next === workspace.sharing ? undefined : next)}
               />
-              {workspace.sharing === "prompt" && <p className="warning">{PROMPT_WARNING}</p>}
+              {(picked ?? workspace.sharing) === "prompt" && (
+                <p className="warning">
+                  Everyone in the workspace can ask new agents to read their owner’s other agents
+                  and run commands with the owner’s sign-ins, connections and secrets, at the
+                  owner’s cost.
+                </p>
+              )}
+              {picked !== undefined && picked !== workspace.sharing && (
+                <div className="does">
+                  <Button
+                    disabled={sharing.pending}
+                    onClick={() =>
+                      void sharing.run(async () => {
+                        keepWorkspace(await api.setDefaultSharing(picked));
+                        await refresh();
+                        pick(undefined);
+                      })
+                    }
+                  >
+                    Save
+                  </Button>
+                  <button
+                    type="button"
+                    className="plain"
+                    disabled={sharing.pending}
+                    onClick={() => pick(undefined)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
               <p className="quiet">
                 Each member can share an agent differently from its menu, and a project’s agents
                 under Projects. Agents that already exist stay as they are.
@@ -133,7 +160,7 @@ function stateOf(member: Member): string {
   return [
     member.owner,
     member.role === "admin" ? "Admin" : "Member",
-    member.disabled ? "Disabled" : (member.email ?? "No email, so no sign-in to this page"),
+    member.disabled ? "Disabled" : (member.email ?? "No email on file"),
   ].join(" · ");
 }
 
@@ -169,7 +196,13 @@ function MemberForm({
         event.preventDefault();
         void action
           .run(async () => {
-            await api.setMember({ owner: id, displayName, email: email.trim(), role });
+            await api.setMember({
+              owner: id,
+              displayName,
+              email: email.trim(),
+              role,
+              keepDisabled: true,
+            });
             await onSaved();
           })
           .then((saved) => saved && onClose());

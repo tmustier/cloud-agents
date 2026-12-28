@@ -416,6 +416,10 @@ export class CloudflareLedger {
       dataset TEXT PRIMARY KEY, read_at INTEGER, good_at INTEGER, problem TEXT)`);
   }
 
+  invalidate(): void {
+    this.#sql.exec("UPDATE cloudflare_reads SET read_at = NULL");
+  }
+
   /** When everything was last read, whether or not it worked; undefined while something never was. */
   readAt(): number | undefined {
     const reads = this.#reads();
@@ -524,7 +528,12 @@ export class CloudflareLedger {
       costs.readAt = readAt;
     }
     if (problems.length > 0) {
-      costs.problem = problems.join("; ");
+      const grouped = Map.groupBy(problems, (one) => one.slice(one.indexOf(": ") + 2));
+      costs.problem = Array.from(
+        grouped,
+        ([reason, failures]) =>
+          `${failures.map((one) => one.slice(0, one.indexOf(": "))).join(", ")}: ${reason}`,
+      ).join("; ");
     }
     return costs;
   }

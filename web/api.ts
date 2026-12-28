@@ -363,9 +363,14 @@ export const api = {
   move: (id: string, project: string | null) => change(`/agents/${id}/project`, { project }),
   /** Shares an agent, and those it started, with the workspace. */
   share: (id: string, sharing: Sharing) => change(`/agents/${id}/sharing`, { sharing }),
-  /** Adds a member, or changes the one with this id and lets them in again. What is left out stays. */
-  setMember: (of: { owner: string; displayName?: string; email?: string; role?: Member["role"] }) =>
-    change("/users", of),
+  /** Adds a member, or changes the one with this id and lets them in again unless keepDisabled. What is left out stays. */
+  setMember: (of: {
+    owner: string;
+    displayName?: string;
+    email?: string;
+    role?: Member["role"];
+    keepDisabled?: true;
+  }) => change("/users", of),
   disableMember: (owner: string) => remove(`/users/${encodeURIComponent(owner)}`),
   signIns: () => read<Array<SignInRow>>("/logins"),
   /** Starts a sign-in; `method` picks one of the provider's ways when the usual one doesn't work. */
@@ -401,8 +406,11 @@ export const api = {
   setDetails: (of: Partial<Details>) => change("/details", of, "PUT"),
   allSecrets: () => read<Array<SecretRow>>("/secrets"),
   /** Left out, `value` and `use` stay as they are. */
-  setSecret: (name: string, repo: string | undefined, of: { value?: string; use?: SecretUse }) =>
-    change(`/secrets/${name}${ofRepo(repo)}`, of, "PUT"),
+  setSecret: (
+    name: string,
+    repo: string | undefined,
+    of: { value?: string; use?: SecretUse; createOnly?: true },
+  ) => change(`/secrets/${name}${ofRepo(repo)}`, of, "PUT"),
   removeSecret: (name: string, repo: string | undefined) =>
     remove(`/secrets/${name}${ofRepo(repo)}`),
 };
