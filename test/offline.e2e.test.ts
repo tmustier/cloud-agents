@@ -192,6 +192,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await rows("/approvals")).toEqual([]);
   });
 
+  it("withdraws only the stopped call, even when another task asks for the same approval", async () => {
+    const task = mail("stopped@example.com");
+    const id = await start(task);
+    const { taskId, key } = await asked(id);
+    await worker.api("POST", `/agents/${id}/abort`);
+    expect(await rows("/approvals")).not.toContainEqual(expect.objectContaining({ agentId: id }));
+    const previous = (await rows("/approvals?all=1")).find((one) => one["agentId"] === id);
+    expect(previous).toMatchObject({ taskId, key, withdrawnAt: expect.any(Number) });
+    expect(previous?.["decision"]).toBeUndefined();
+    await worker.api("POST", `/agents/${id}/messages`, { text: task });
+    const again = await asked(id);
+    expect(again["key"]).toBe(key);
+    expect(again["taskId"]).not.toBe(taskId);
+    await expect(
+      worker.api("POST", `/approvals/${String(key)}`, { allow: true, agentId: id, taskId }),
+    ).rejects.toThrow("No pending approval");
+    expect(await agent(id)).toMatchObject({ status: "waiting_approval", pendingApprovals: 1 });
+    await worker.api("POST", `/agents/${id}/stop`);
+    expect(await rows("/approvals")).not.toContainEqual(expect.objectContaining({ agentId: id }));
+    await vi.waitFor(
+      async () => expect(await agent(id)).toMatchObject({ status: "stopped", pendingApprovals: 0 }),
+      WAIT,
+    );
+    await worker.api("POST", `/agents/${id}/archive`);
+  });
+
   it("gives agents an MCP server their owner added, which asks before it changes anything", async () => {
     const url = "https://mcp.mail.superhuman.com/mcp";
     await expect(worker.api("PUT", "/connectors/superhuman", { url })).rejects.toThrow("built in");
@@ -2068,7 +2094,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until("window.speak !== undefined");
       await page.run('speak("first"); speak("second")');
       await shows("Waiting for agent");
-      await until(`document.body.innerText.split("Sending to the running agent").length === 3`);
+      await until(
+        `document.body.innerText.split("Queued until you approve or decline").length === 3`,
+      );
       await worker.api("POST", `/approvals/${String(key)}`, { allow: false });
       await until("window.answers.length >= 2");
       expect((await page.run("window.answers")).value).toEqual([

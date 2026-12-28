@@ -3507,6 +3507,10 @@ export class Agent extends DurableObject<Env> {
   async abort(): Promise<void> {
     await this.#abortRun();
     this.sync.trigger();
+    const record = this.ctx.storage.kv.get<AgentRecord>("record");
+    if (record !== undefined) {
+      await this.#report(record);
+    }
   }
 
   /**
@@ -4744,9 +4748,30 @@ export class Agent extends DurableObject<Env> {
       report.retry = { at: retry.at, why: whyRetrying(retry.error) };
     }
     report.plans = this.#plans;
-    await this.#controlFor(record.owner)
+    const control = this.#controlFor(record.owner);
+    const waiting = await control
       .reportAgentState(record.owner, record.id, report)
-      .catch(() => {});
+      .catch(() => undefined);
+    if (waiting === undefined || waiting.length === 0) {
+      return;
+    }
+    const pi = await this.harness.pi();
+    const closed: Array<string> = [];
+    for (const id of waiting) {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no TaskId parser; Control stores the numeric id emitted by ToolTask.
+      const task = await pi.getTask(Number(id) as TaskId, BACKGROUND_CONTEXT);
+      if (
+        task === undefined ||
+        task.abortRequested ||
+        task.state.status === "terminal" ||
+        task.state.status === "completing"
+      ) {
+        closed.push(id);
+      }
+    }
+    if (closed.length > 0) {
+      await control.withdrawApprovals(record.id, closed, report.status);
+    }
   }
 
   /** Answers in how many milliseconds to run again, if at all. */

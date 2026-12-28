@@ -401,6 +401,7 @@ export class Control extends DurableObject<Env> {
 				owner TEXT, requester TEXT,
 				PRIMARY KEY (agent_id, task_id, key))`);
       ensureColumn(this.ctx.storage.sql, "approvals", "delivered_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "approvals", "withdrawn_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "draft", "TEXT");
@@ -1072,7 +1073,7 @@ export class Control extends DurableObject<Env> {
     }
     const existing = this.ctx.storage.sql
       .exec<{ decision: string | null }>(
-        "SELECT decision FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ?",
+        "SELECT decision FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ? AND withdrawn_at IS NULL",
         agentId,
         ask.taskId,
         ask.key,
@@ -1101,10 +1102,11 @@ export class Control extends DurableObject<Env> {
         created_at: number;
         decision: string | null;
         delivered_at: number | null;
+        withdrawn_at: number | null;
         owner: string | null;
         requester: string | null;
       }>(
-        `SELECT * FROM approvals ${pendingOnly ? "WHERE decision IS NULL AND until > ?" : "WHERE ? IS NOT NULL"} ORDER BY created_at DESC LIMIT 100`,
+        `SELECT * FROM approvals ${pendingOnly ? "WHERE decision IS NULL AND withdrawn_at IS NULL AND until > ?" : "WHERE ? IS NOT NULL"} ORDER BY created_at DESC LIMIT 100`,
         Date.now(),
       )
       .toArray()
@@ -1130,6 +1132,9 @@ export class Control extends DurableObject<Env> {
             record.decision = decision;
           }
         }
+        if (row.withdrawn_at !== null) {
+          record.withdrawnAt = row.withdrawn_at;
+        }
         if (row.delivered_at !== null) {
           record.deliveredAt = row.delivered_at;
         }
@@ -1150,7 +1155,23 @@ export class Control extends DurableObject<Env> {
     return onlyCall(asked, key);
   }
 
-  decide(prefix: string, allow: boolean, reason?: string, of?: AskingCall): DecidedApproval {
+  decide(
+    prefix: string,
+    allow: boolean,
+    reason?: string,
+    of?: AskingCall,
+  ): DecidedApproval | { conflict: string } {
+    try {
+      return this.#decide(prefix, allow, reason, of);
+    } catch (error) {
+      if (error instanceof Error && error.name === "ApprovalConflict") {
+        return { conflict: error.message };
+      }
+      throw error;
+    }
+  }
+
+  #decide(prefix: string, allow: boolean, reason?: string, of?: AskingCall): DecidedApproval {
     const now = Date.now();
     const { agentId, taskId, key, tool, argumentsJson, draftJson, decision } = approvalToDecide(
       { pending: this.approvals(true), recent: this.approvals(false) },
@@ -1578,21 +1599,56 @@ export class Control extends DurableObject<Env> {
     return true;
   }
 
-  #syncAgentApprovalCount(agentId: string): void {
+  /** A stopped tool cannot act on a later decision, even if a new run asks for the same arguments. */
+  withdrawApprovals(agentId: string, tasks: ReadonlyArray<string>, status: AgentRunState): void {
+    let changed = false;
+    for (const taskId of tasks) {
+      const result = this.ctx.storage.sql.exec(
+        `UPDATE approvals SET withdrawn_at = ? WHERE agent_id = ? AND task_id = ?
+         AND decision IS NULL AND withdrawn_at IS NULL AND until > ?`,
+        Date.now(),
+        agentId,
+        taskId,
+        Date.now(),
+      );
+      if (result.rowsWritten > 0) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.#syncAgentApprovalCount(agentId, status);
+    }
+  }
+
+  /** True when the call already picked up a decision on wake, before the signal reached it. */
+  closeUndelivered(agentId: string, taskId: string, key: string): boolean {
+    return (
+      this.ctx.storage.sql.exec(
+        `UPDATE approvals SET withdrawn_at = ? WHERE agent_id = ? AND task_id = ? AND key = ? AND delivered_at IS NULL`,
+        Date.now(),
+        agentId,
+        taskId,
+        key,
+      ).rowsWritten === 0
+    );
+  }
+
+  #syncAgentApprovalCount(agentId: string, status: AgentRunState = "running"): void {
     const row = this.ctx.storage.sql
       .exec<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND until > ?",
+        "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL AND until > ?",
         agentId,
         Date.now(),
       )
       .toArray()[0];
     const count = row?.count ?? 0;
     this.ctx.storage.sql.exec(
-      "UPDATE agents SET needs_at = CASE WHEN ? > COALESCE(pending_approvals, 0) THEN ? ELSE needs_at END, pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN 'running' ELSE status END, updated_at = ? WHERE id = ?",
+      "UPDATE agents SET needs_at = CASE WHEN ? > COALESCE(pending_approvals, 0) THEN ? ELSE needs_at END, pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN ? ELSE status END, updated_at = ? WHERE id = ?",
       count,
       Date.now(),
       count,
       count,
+      status,
       Date.now(),
       agentId,
     );
@@ -1717,15 +1773,16 @@ export class Control extends DurableObject<Env> {
     return { record, created, usesSandboxSettings };
   }
 
-  reportAgentState(owner: string, id: string, report: AgentFleetReport): void {
-    const pendingRow = this.ctx.storage.sql
-      .exec<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND until > ?",
+  /** Returns the tasks still asking, for the agent to check against Pi's task records. */
+  reportAgentState(owner: string, id: string, report: AgentFleetReport): Array<string> {
+    const waiting = this.ctx.storage.sql
+      .exec<{ task_id: string }>(
+        "SELECT task_id FROM approvals WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL AND until > ?",
         id,
         Date.now(),
       )
-      .toArray()[0];
-    const pendingApprovals = Math.max(report.pendingApprovals, pendingRow?.count ?? 0);
+      .toArray();
+    const pendingApprovals = Math.max(report.pendingApprovals, waiting.length);
     const status: AgentRunState =
       pendingApprovals > 0 && report.status !== "stopped" ? "waiting_approval" : report.status;
     writeReport(
@@ -1757,6 +1814,7 @@ export class Control extends DurableObject<Env> {
       ...(report.limits !== undefined && { anthropic: report.limits }),
       ...report.plans,
     });
+    return waiting.map((row) => row.task_id);
   }
 
   /** What `owner`'s agents used, and what the Cloudflare account cost once the owner has given a key to read it. */

@@ -241,7 +241,6 @@ export const api = {
     // No time limit: the agent's machine may have to start.
     return answerOf<Array<string>>(await call(`/agents/${id}/files`));
   },
-  approvals: () => read<Array<Approval>>("/approvals"),
   /** The key to subscribe a browser with, and whether the one at `endpoint` is notified. */
   push: (endpoint?: string) =>
     read<{ key: string; on: boolean }>(

@@ -159,14 +159,28 @@ export function Chat({
   const { live, known, problem, earlier, fresh, isFromBefore } = useTimeline(id);
   const action = useAction();
   const narrow = useNarrow();
+  const waitingForApproval = agent?.status === "waiting_approval";
   const busy =
     live === undefined || (isFromBefore && agent !== undefined)
-      ? agent?.status === "running"
+      ? agent?.status === "running" || waitingForApproval
       : live.busy;
   const reportedBusy = live !== undefined && fresh ? live.busy : undefined;
   useEffect(() => {
     onLiveBusy?.(reportedBusy);
   }, [reportedBusy, onLiveBusy]);
+  const parked = fresh
+    ? live?.tools
+        .filter((tool) => tool.status === "parked")
+        .map((tool) => tool.callId)
+        .join(",")
+    : undefined;
+  const lastParked = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (parked !== undefined && (parked || lastParked.current) && parked !== lastParked.current) {
+      void refresh();
+    }
+    lastParked.current = parked;
+  }, [parked, refresh]);
   const workspace = useWorkspace();
   const access = agent?.access ?? "owner";
   const isMine = access === "owner";
@@ -433,6 +447,7 @@ export function Chat({
   const stop = async () => {
     const waiting = live?.queued.map((message) => message.text) ?? [];
     await api.abort(id);
+    void refresh();
     const own = isMine
       ? waiting.filter((text) => withoutEnvelope(text) === text)
       : waiting.flatMap((text) => {
@@ -721,10 +736,18 @@ export function Chat({
     onTheirWay.length === 0 &&
     (waitsToRetry || (hasFailed && live.failure?.reason !== "nothing_to_answer"));
   const isCompacting = compacting || live?.compacting === true;
-  const showsWorking = isCompacting || (busy && !isRetrying && lastKind !== "steps");
+  const waitsForOwner = waitingForApproval && !isMine;
+  const showsWorking =
+    isCompacting || waitsForOwner || (busy && !isRetrying && lastKind !== "steps");
   const workingPresence = usePresence(showsWorking, WORKING_EXIT_MS);
   const workingLabel = useRetained(
-    showsWorking ? (isCompacting ? "Compacting the conversation…" : "Working…") : undefined,
+    showsWorking
+      ? isCompacting
+        ? "Compacting the conversation…"
+        : waitsForOwner
+          ? `Waiting for ${ownerName} to decide`
+          : "Working…"
+      : undefined,
     workingPresence.mounted,
   );
   const toEndPresence = usePresence(away, TO_END_EXIT_MS);
@@ -896,7 +919,15 @@ export function Chat({
               <Said
                 key={`queued-${message.id}`}
                 text={withoutEnvelope(message.text)}
-                note={message.steer ? "Sending to the running agent" : "Queued"}
+                note={
+                  waitingForApproval
+                    ? isMine
+                      ? "Queued until you approve or decline"
+                      : "Queued until the owner decides"
+                    : message.steer
+                      ? "Sending to the running agent"
+                      : "Queued"
+                }
               />
             ))}
             {onTheirWay.map((one) => (
@@ -1042,7 +1073,15 @@ export function Chat({
                   await stop();
                 },
               }}
-              placeholder={isMine ? "Message this agent" : `Message ${ownerName}’s agent`}
+              placeholder={
+                waitingForApproval
+                  ? isMine
+                    ? "After you decide…"
+                    : "After approval…"
+                  : isMine
+                    ? "Message this agent"
+                    : `Message ${ownerName}’s agent`
+              }
               uploadTo={isMine ? undefined : id}
               files={files}
               answers={answers}

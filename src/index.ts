@@ -65,7 +65,7 @@ import type { SlackAnswer } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { isDraftKey, parseDraft } from "./drafts";
-import type { SpawnAgentInput, SpawnAgentResult } from "./control";
+import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
@@ -237,6 +237,26 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
 
 // agent-default (not a user rule): 2026-12-27 — a page never waits longer than this for the initial state it brings.
 const LIST_MS = 1000;
+
+async function deliverDecision(
+  control: ReturnType<typeof controlForOwner>,
+  { agentId, taskId, key }: DecidedApproval,
+  allow: boolean,
+  reason?: string,
+) {
+  const result = await exports.Agent.getByName(agentId).decide(taskId, key, allow, reason);
+  if (result === "closed" || result === "not_found") {
+    if (await control.closeUndelivered(agentId, taskId, key)) {
+      return "duplicate";
+    }
+    return { conflict: "This call ended before the decision reached it." };
+  }
+  if (result !== "delivered" && result !== "duplicate") {
+    throw new Error("The agent could not take this decision.");
+  }
+  await control.markApprovalDelivered(agentId, taskId, key);
+  return result;
+}
 
 function formatApprovals(rows: ReadonlyArray<ApprovalRecord>) {
   return rows.map(({ argumentsJson, draftJson, ...rest }) => ({
@@ -791,14 +811,13 @@ async function answerApi(
           return json({ error: of.message }, 400);
         }
         const approval = await control.decide(keyPrefix, body["allow"], reason, of);
-        const delivered = await exports.Agent.getByName(approval.agentId).decide(
-          approval.taskId,
-          approval.key,
-          body["allow"],
-          reason,
-        );
-        await control.markApprovalDelivered(approval.agentId, approval.taskId, approval.key);
-        return json({ ...approval, delivered });
+        if ("conflict" in approval) {
+          return json({ error: approval.conflict }, 409);
+        }
+        const delivered = await deliverDecision(control, approval, body["allow"], reason);
+        return typeof delivered === "string"
+          ? json({ ...approval, delivered })
+          : json({ error: delivered.conflict }, 409);
       }
     }
     if (parts[0] === "models" && request.method === "GET" && parts.length === 1) {
@@ -1967,13 +1986,18 @@ async function handleSlackInteractions(
       allow ? undefined : "Refused from Slack",
       action.of,
     );
-    const delivered = await exports.Agent.getByName(approval.agentId).decide(
-      approval.taskId,
-      approval.key,
+    if ("conflict" in approval) {
+      throw new Error(approval.conflict);
+    }
+    const delivered = await deliverDecision(
+      control,
+      approval,
       allow,
       allow ? undefined : "Refused from Slack",
     );
-    await control.markApprovalDelivered(approval.agentId, approval.taskId, approval.key);
+    if (typeof delivered !== "string") {
+      throw new Error(delivered.conflict);
+    }
     const agentRecord = await control.agent(owner, approval.agentId);
     if (action.responseUrl !== undefined) {
       const resolvedBlocks = buildApprovalResolvedBlocks({
