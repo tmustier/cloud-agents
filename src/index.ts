@@ -1554,6 +1554,10 @@ async function answerApi(
         return json({ stopped: ids, warnings: warnings.length ? warnings : undefined });
       }
       if (request.method === "POST" && action === "archive") {
+        const { stops } = await readOptionalJsonObject(request);
+        for (const busy of stops === true ? await control.busyIn(owner, id) : []) {
+          await exports.Agent.getByName(busy.id).stop(`archived by ${owner}`);
+        }
         const result = await control.archive(owner, id);
         return result.busy.length > 0
           ? json({ error: `still running: ${result.busy.join(", ")}` }, 409)

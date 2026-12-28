@@ -335,7 +335,8 @@ export const api = {
   /** Out of sight until a time, or `news` for when it has some; null takes it back. It was asked `heldFor` ms ago. */
   later: (id: string, until: number | "news" | null, heldFor = 0) =>
     change(`/agents/${id}/later`, { until, heldFor }),
-  archive: (id: string) => changeForSure(`/agents/${id}/archive`),
+  /** `stops` ends the work of it and those it started first, without which a busy one is not archived. */
+  archive: (id: string, stops = false) => changeForSure(`/agents/${id}/archive`, { stops }),
   unwatch: (id: string, url: string) => change(`/agents/${id}/watches`, { stop: url }),
   schedule: (id: string, what: "run" | "pause" | "resume" | "stop", schedule: string) =>
     changeForSure(`/agents/${id}/schedules`, { [what]: schedule }),

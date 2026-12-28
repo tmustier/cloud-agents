@@ -39,7 +39,7 @@ import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, MoreIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { fetchAhead, warmStream } from "./kept.ts";
 import { dueWords } from "./later.ts";
-import { askLater } from "./later-dialog.tsx";
+import { askArchive, askLater } from "./later-dialog.tsx";
 import "./list-motion.css";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
 import type { AgentMeta } from "./list-motion.ts";
@@ -597,7 +597,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
               ? [{ name: "archive", label: "Restore", run: () => api.restore(agent.id) }]
               : canArchive(agents, agent.id)
                 ? [{ name: "archive", label: "Archive", run: async () => archive([agent]) }]
-                : []),
+                : [{ name: "archive", label: "Archive", ask: () => askArchive(agent) }]),
           ];
     const markOf = (agent: AgentRow): RowAct | undefined => {
       if (agent.access !== undefined) {

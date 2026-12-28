@@ -1884,7 +1884,12 @@ export class Control extends DurableObject<Env> {
   /** What is known to be left of each of `owner`'s subscriptions, asking ChatGPT when what it said is old. */
   async planLimits(owner: string): Promise<Limits> {
     const now = Date.now();
-    await this.#askChatGptLimits(owner, now);
+    const asked = this.#askChatGptLimits(owner, now);
+    if ((this.#keptPlans(owner)[CHATGPT]?.windows.length ?? 0) > 0) {
+      this.ctx.waitUntil(asked);
+    } else {
+      await asked;
+    }
     const kept = Object.entries(this.#keptPlans(owner)).flatMap(([provider, limits]) => {
       const left = limitsLeft(limits, now);
       return left === undefined ? [] : [[provider, left] as const];
@@ -2143,11 +2148,17 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Archives `rootId` and every agent below it, or none of them while one is busy. */
-  archiveAgentTree(owner: string, rootId: string): ArchiveResult {
+  /** `rootId` and the agents below it that are at work. */
+  busyIn(owner: string, rootId: string): Array<AgentRecord> {
     const tree = new Set(this.agentTree(owner, rootId));
-    const busy = this.listAgents(owner, true).filter(
+    return this.listAgents(owner, true).filter(
       (agent) => tree.has(agent.id) && isAgentBusy(agent.status),
     );
+  }
+
+  archiveAgentTree(owner: string, rootId: string): ArchiveResult {
+    const tree = new Set(this.agentTree(owner, rootId));
+    const busy = this.busyIn(owner, rootId);
     if (busy.length > 0) {
       return { archived: [], busy: busy.map((agent) => agent.name) };
     }

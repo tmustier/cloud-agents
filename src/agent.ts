@@ -4420,7 +4420,12 @@ export class Agent extends DurableObject<Env> {
             await this.#bookUsage(model, message.usage);
             return message;
           },
-      { task: record.task, asked: asked.text, answer: answer?.text ?? "", open },
+      {
+        first: record.name === automaticName(record.task) ? record.task : undefined,
+        asked: asked.text,
+        answer: answer?.text ?? "",
+        open,
+      },
     );
     const { busy } = await this.#state();
     const now = kv.get<Asked>("asked");

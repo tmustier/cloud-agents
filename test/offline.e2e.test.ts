@@ -2258,6 +2258,30 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("offers Archive in a chat that is at work too, and asks whether to stop it", async () => {
+    await onRunner("archive-busy", async (cwd) => {
+      const id = await start('/bash {"command":"touch begun.txt; sleep 600"}', {
+        target: "runner:archive-busy",
+        cwd,
+      });
+      await vi.waitFor(() => expect(existsSync(join(cwd, "begun.txt"))).toBe(true), WAIT);
+      const { during, press, until, shows } = await openPage(`/a/${id}`, {
+        width: 375,
+        height: 812,
+      });
+      await during(async () => {
+        await press('.tools [aria-label="Archive"]');
+        await shows("is still working");
+        await press("dialog.later button");
+        await until(`location.pathname === "/"`);
+        await press('.toast [aria-label="Dismiss"]');
+      });
+      await vi.waitFor(async () => {
+        expect(await listing(id)).toBeUndefined();
+      }, WAIT);
+    });
+  });
+
   it("steers by default while busy, and queues on press-and-hold of Send or Alt+Enter", async () => {
     await onRunner("hold-queue", async (cwd) => {
       const id = await start('/bash {"command":"touch begun.txt; sleep 600"}', {

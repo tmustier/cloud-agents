@@ -55,17 +55,17 @@ export function useWithoutAway(
 export function useArchive(refresh: () => Promise<void>) {
   const { press } = useHeld();
   return useCallback(
-    (agents: ReadonlyArray<Pick<AgentRow, "id" | "name">>) => {
+    (agents: ReadonlyArray<Pick<AgentRow, "id" | "name">>, stops = false) => {
       const [first] = agents;
       if (first === undefined) {
         return;
       }
       press(`${ARCHIVE}${agents.map(({ id }) => id).join(" ")}`, {
-        said: "Archived",
+        said: stops ? "Stopped and archived" : "Archived",
         about: agents.length === 1 ? first.name : `${agents.length} agents`,
         ms: HOLD_MS,
         send: async () => {
-          await Promise.all(agents.map(({ id }) => api.archive(id)));
+          await Promise.all(agents.map(({ id }) => api.archive(id, stops)));
           await refresh();
         },
       });

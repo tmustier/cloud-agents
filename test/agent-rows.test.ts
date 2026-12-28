@@ -82,14 +82,14 @@ const attention = () => {
   });
 };
 
-it("stays seen when the run read in the chat is judged afterwards, and waits if that finds a question", () => {
+it("stays seen when the run read in the chat is judged afterwards, whatever that finds", () => {
   report();
   writeSeen(sql, "ada", "a1", 7, 1);
   const ended = { status: "idle", updatedAt: 900, saidThrough: 7, owed: true } as const;
   report(ended);
   expect(attention()).toEqual({});
   report({ ...ended, needsAnswer: true, activity: "Asks" });
-  expect(attention()).toEqual({ needsYou: "question" });
+  expect(attention()).toEqual({});
   report({ ...ended, needsAnswer: true, saidThrough: 11 });
   expect(attention()).toEqual({ unread: true, needsYou: "question" });
 });

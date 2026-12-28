@@ -108,6 +108,14 @@ export function PlansLeft() {
 const LOW = 0.25;
 const NEARLY_OUT = 0.05;
 
+/** What was read last, so that the next chat has its ring at once. */
+let latest: Limits | undefined;
+
+const readLimits = async (): Promise<Limits> => {
+  latest = await api.limits();
+  return latest;
+};
+
 /** How much is left of the subscription a chat's model runs on, by its scarcest window, which a press spells out. */
 export function PlanRing({
   provider,
@@ -122,7 +130,7 @@ export function PlanRing({
   context: string;
   onUsage: () => void;
 }) {
-  const { value, refresh } = useRead(api.limits);
+  const { value = latest, refresh } = useRead(readLimits);
   const now = useMinute();
   useEffect(() => void refresh(), [readAgain, now, refresh]);
   const limits = limitsLeft(value?.plans[provider], now);

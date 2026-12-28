@@ -1,4 +1,5 @@
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
+import { UnarchiveIcon } from "@earendil-works/elanor-icons-react/unarchive";
 import { SnoozeIcon } from "@earendil-works/elanor-icons-react/snooze";
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react/arrow-downward";
 import { Button, Drawer, Input } from "@earendil-works/elanor-react";
@@ -89,7 +90,7 @@ import { TopicList, Topics } from "./topics.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { isPutOffIn } from "../clients/pi-roam/later.ts";
-import { askLater } from "./later-dialog.tsx";
+import { askArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
 import { PanelContext } from "./panel.tsx";
@@ -500,9 +501,15 @@ export function Chat({
   };
   const archive = async () => {
     const next = pathAfter();
-    putAway([{ id, name: agent?.name ?? "this agent" }]);
-    leaveTo(next);
+    const row = { id, name: agent?.name ?? "this agent" };
+    if (mayArchive) {
+      putAway([row]);
+      leaveTo(next);
+    } else {
+      askArchive(row, () => leaveTo(next));
+    }
   };
+  const archiveLabel = archived ? "Restore" : "Archive";
   const isHideable = agent !== undefined && !archived && ancestorsOf(agents, id).length === 0;
   const isHidden = agent !== undefined && isPutOffIn(agents, agent);
   const laterItem = isHidden
@@ -553,7 +560,7 @@ export function Chat({
       : [{ name: "compact", label: "Compact the conversation", run: () => api.compact(id) }]),
     ...(isHideable ? [laterItem] : []),
     ...(archived ? [{ name: "restore", label: "Restore", run: () => api.restore(id) }] : []),
-    ...(mayArchive ? [{ name: "archive", label: "Archive", run: archive }] : []),
+    ...(archived ? [] : [{ name: "archive", label: "Archive", run: archive }]),
   ];
   const items = isMine ? ownItems : [usageItem];
   const commands = items.map((item) => ({ ...item, run: () => act(item.run) }));
@@ -774,15 +781,15 @@ export function Chat({
                 <DesktopIcon />
               </button>
             )}
-            {isMine && mayArchive && (
+            {isMine && agent !== undefined && (
               <button
                 type="button"
                 className="icon"
-                aria-label="Archive"
-                title="Archive"
-                onClick={() => void archive()}
+                aria-label={archiveLabel}
+                title={archiveLabel}
+                onClick={() => (archived ? act(() => api.restore(id)) : void archive())}
               >
-                <ArchiveIcon />
+                {archived ? <UnarchiveIcon /> : <ArchiveIcon />}
               </button>
             )}
             {narrow ? (
