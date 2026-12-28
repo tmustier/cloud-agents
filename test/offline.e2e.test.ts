@@ -1609,6 +1609,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run("window.recover()");
       await press(".chat .notice button");
       await shows("New project");
+      await shows("New profile");
       await until(
         `document.querySelector('.settings-strip [aria-current]')?.innerText === 'Projects' && document.querySelector('.chat .notice') === null`,
       );
