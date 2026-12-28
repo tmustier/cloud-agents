@@ -33,7 +33,7 @@ import { useArchive } from "./away.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
 import { useDragNew } from "./drag-new.ts";
-import { go, newIn, useAction, useReducedMotion } from "./hooks.ts";
+import { go, newIn, useAction, useNarrow, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, MoreIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { fetchAhead, warmStream } from "./kept.ts";
@@ -42,6 +42,7 @@ import { askArchive, askLater } from "./later-dialog.tsx";
 import "./list-motion.css";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
 import type { AgentMeta } from "./list-motion.ts";
+import { LogoMark } from "./logo.tsx";
 import { Notice } from "./notice.tsx";
 import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
@@ -188,6 +189,7 @@ export function AgentList({
   onPrefetchSettings?: () => void;
 }) {
   const reducedMotion = useReducedMotion();
+  const narrow = useNarrow();
   const swipes = useRowSwipes(incomingAgents ?? [], refresh);
   const isSwiping = swipes.context.swiped !== undefined && !swipes.context.swiped.isOpen;
   const { agents, approvals } = useDeferredListData(
@@ -237,31 +239,6 @@ export function AgentList({
     }
     return { meta: nextMeta, sectionCounts: counts };
   }, [shown, folds]);
-  const countAsking = (
-    list: ReadonlyArray<{ name: SectionName; nodes: ReadonlyArray<AgentNode> }>,
-  ) =>
-    list
-      .filter(({ name }) => name === "pinned" || name === "needsYou")
-      .flatMap(({ nodes }) => nodes)
-      .filter((node) => needsOwner(node, now)).length;
-  const asking = countAsking(sections);
-  const askingHere = countAsking(shown);
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const prevAsking = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    if (agents === undefined) {
-      return;
-    }
-    if (prevAsking.current !== undefined && asking > prevAsking.current) {
-      const heading = headingRef.current;
-      if (heading !== null) {
-        delete heading.dataset["urgentBump"];
-        void heading.offsetWidth;
-        heading.dataset["urgentBump"] = "";
-      }
-    }
-    prevAsking.current = asking;
-  }, [agents, asking]);
   const knownIds = useRef<ReadonlySet<string> | undefined>(undefined);
   useEffect(() => {
     if (agents === undefined) {
@@ -313,29 +290,14 @@ export function AgentList({
   const dragNew = useDragNew(swipes.scroller, () => go(start));
   const filterKey = project === undefined ? "all" : (project.id ?? "none");
   const approvalsKey = `${cards.waiting.map(({ agentId, taskId, key }) => `${agentId}/${taskId}/${key}`).join(",")}#${cards.problem?.text ?? ""}`;
-  const scrollToTop = () => {
-    swipes.scroller.current?.scrollTo({
-      top: 0,
-      behavior: reducedMotion ? "auto" : "smooth",
-    });
-  };
+  const hasFilters = projects.length > 1;
+  const filters = <Projects projects={projects} picked={project} onPick={setPicked} />;
   return (
     <section className="list" aria-label="Agents">
       <header className="bar">
-        <h1
-          ref={headingRef}
-          onAnimationEnd={(event) => {
-            delete event.currentTarget.dataset["urgentBump"];
-          }}
-        >
-          {askingHere === 0 ? (
-            "Agents"
-          ) : (
-            <button type="button" className="heading-jump" onClick={scrollToTop}>
-              {`${askingHere} need${askingHere === 1 ? "s" : ""} you`}
-            </button>
-          )}
-        </h1>
+        <h1 className="sr-only">Agents</h1>
+        <SearchTrigger />
+        {narrow && (hasFilters ? filters : <LogoMark />)}
         <div className="buttons">
           <button
             type="button"
@@ -364,8 +326,7 @@ export function AgentList({
         </div>
       </header>
       <div className="scroll" ref={swipes.scroller}>
-        <SearchTrigger />
-        <Projects projects={projects} picked={project} onPick={setPicked} />
+        {!narrow && hasFilters && filters}
         <Notice problem={problem ?? swipes.problem} />
         {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
@@ -398,7 +359,6 @@ export function AgentList({
                   selected={selected}
                   now={now}
                   folded={folds.has(name)}
-                  hideHeading={name === "needsYou" && !shown.some((one) => one.name === "pinned")}
                   onToggle={() => toggleFold(name)}
                   onLayoutChange={bumpLayout}
                   refresh={refresh}
@@ -519,7 +479,7 @@ function Projects({
     return [...kept, ...byKey.values()];
   }, [projects, stabilized, order]);
   const freezeOrder = () => setOrder(displayed.map(({ id }) => projectKey(id)));
-  return projects.length < 2 ? null : (
+  return (
     <div
       className="filters"
       role="group"
@@ -791,7 +751,6 @@ function Group({
   selected,
   now,
   folded,
-  hideHeading,
   onToggle,
   onLayoutChange,
   refresh,
@@ -810,35 +769,29 @@ function Group({
   selected: string | undefined;
   now: number;
   folded: boolean;
-  hideHeading: boolean;
   onToggle: () => void;
   onLayoutChange: () => void;
   refresh: () => Promise<void>;
 }) {
   return (
     <div className="group" data-section={id}>
-      {hideHeading ? (
-        // The page's title says it, and how many.
-        <h2 className="sr-only">{heading}</h2>
-      ) : (
-        <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
-          <h2>
-            <button type="button" aria-expanded={!folded} onClick={onToggle}>
-              {heading}
-              <span className="count">{nodes.length + resting.length}</span>
-              <ChevronIcon />
-              {folded && id !== "later" && (
-                <span className="marks">
-                  <Marks nodes={nodes} now={now} />
-                </span>
-              )}
-            </button>
-          </h2>
-          {id === "done" && (
-            <Sweep agents={agents} nodes={[...nodes, ...resting]} refresh={refresh} />
-          )}
-        </div>
-      )}
+      <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
+        <h2>
+          <button type="button" aria-expanded={!folded} onClick={onToggle}>
+            {heading}
+            <span className="count">{nodes.length + resting.length}</span>
+            <ChevronIcon />
+            {folded && id !== "later" && (
+              <span className="marks">
+                <Marks nodes={nodes} now={now} />
+              </span>
+            )}
+          </button>
+        </h2>
+        {id === "done" && (
+          <Sweep agents={agents} nodes={[...nodes, ...resting]} refresh={refresh} />
+        )}
+      </div>
       {!folded && cards}
       {!folded && (
         <Rows
