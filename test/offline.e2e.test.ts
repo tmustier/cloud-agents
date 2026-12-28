@@ -1318,6 +1318,52 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("keeps a failed refresh visible while scrolled and clears it on recovery", async () => {
+    const id = await start("List refresh");
+    await says(id, "assistant", "You said: List refresh");
+    const { page, during, until, shows } = await openPage("/", { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector(".list .scroll") !== null`);
+      await page.run(`(async () => {
+        const real = window.fetch;
+        const list = await (await real("/api/list")).json();
+        const row = list.agents.find(one => one.id === "${id}");
+        const agents = Array.from({length: 36}, (_, i) => ({...row, id: "row-"+i, name: "Chat "+i, pinned: true}));
+        window.fetch = async (input, init) => {
+          if (String(input) !== "/api/list") return real(input, init);
+          if (window.fail) throw new TypeError("offline");
+          if (window.hold) await new Promise(resolve => { window.releaseOld = resolve; });
+          return Response.json({ agents, approvals: [] });
+        };
+        window.refreshList = () => window.dispatchEvent(new Event("online"));
+        window.refreshList();
+      })()`);
+      await shows("Chat 35");
+      await page.run(`(() => {
+        window.listScroll = document.querySelector(".list .scroll");
+        listScroll.scrollTop = 480;
+        window.hold = true;
+      })()`);
+      await until(`(refreshList(), typeof window.releaseOld === "function")`);
+      await page.run(`window.hold = false; window.fail = true`);
+      await until(
+        `(refreshList(), document.querySelector(".list .notice")?.innerText.includes("List last updated"))`,
+      );
+      await page.run(`releaseOld()`);
+      const visible = `(() => {
+        const notice = document.querySelector(".list .notice")?.getBoundingClientRect();
+        return notice !== undefined && notice.top >= document.querySelector(".list .bar").getBoundingClientRect().bottom && notice.bottom <= innerHeight && listScroll.scrollTop >= 480;
+      })()`;
+      expect((await page.run(visible)).value).toBe(true);
+      await page.run(`listScroll.scrollTop = listScroll.scrollHeight`);
+      expect((await page.run(visible)).value).toBe(true);
+      await page.run(`window.fail = false`);
+      await until(
+        `(refreshList(), document.querySelector(".list .notice") === null && listScroll.scrollTop >= 480)`,
+      );
+    });
+  });
+
   it("shows a single retry when Settings cannot load, keeps Voice and recovers the requested part", async () => {
     const { page, press, until, shows, during } = await openPage("/", { width: 402, height: 780 });
     await during(async () => {
