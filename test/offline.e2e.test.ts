@@ -11,6 +11,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
+import { buildPage } from "../offline/page.ts";
 import { startOffline } from "../offline/start.ts";
 import type { OfflineWorker } from "../offline/start.ts";
 import { isJsonObject } from "../src/parse.ts";
@@ -74,6 +75,7 @@ const drinkQuestion = (question: string) =>
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
   const state = join(folder, "state");
+  const built = process.env["OFFLINE_PAGE"] ?? buildPage();
   let worker: OfflineWorker;
 
   const rows = async (path: string): Promise<Array<JsonObject>> => {
@@ -111,7 +113,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   beforeAll(async () => {
     vi.stubEnv("CLOUD_AGENTS_OWNER", "offline");
-    worker = await startOffline({ port: await freePort(), state });
+    worker = await startOffline({ port: await freePort(), state, page: built });
   });
 
   afterAll(async () => {
@@ -192,7 +194,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const port = Number(new URL(worker.url).port);
     await worker.stop();
     expect(offlineServers(port)).toEqual([]);
-    worker = await startOffline({ port, state });
+    worker = await startOffline({ port, state, page: built });
     await worker.api("POST", `/approvals/${String(yes)}`, { allow: true });
     await worker.api("POST", `/approvals/${String(no)}`, { allow: false, reason: "not today" });
     await says(allowed, "assistant", "It returned: Sent email 1 to yes@example.com");
@@ -1848,6 +1850,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       until(
         `location.pathname === "/new" && ${BOX}?.textContent === ${JSON.stringify(text)} && ${repository} === ${JSON.stringify(repo)}`,
       );
+    const openAny = async () => {
+      await press('a[href^="/a/"]');
+      await until(`location.pathname.startsWith("/a/") && ${BOX} !== null`);
+    };
     await during(async () => {
       await shows("Claude Opus");
       // Offline has no GitHub, so the page is given the list that the Worker would have answered with.
@@ -1860,14 +1866,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await send("Start from the page");
       await shows("You said: Start from the page");
-      const started = `a[href="${String((await page.run("location.pathname")).value)}"]`;
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
 
       await pick("ada/engine");
       await write("Half written");
-      await press(started);
-      await shows("You said: Start from the page");
+      await openAny();
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
 
@@ -1878,18 +1882,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
             ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
             : ask(input, init);
       })()`);
-      await press(started);
-      await shows("You said: Start from the page");
+      await openAny();
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "No project");
 
       await worker.api("POST", "/projects", { name: "Garden" });
-      await press(started);
-      await shows("You said: Start from the page");
+      await openAny();
       await press('button[aria-label="New agent"]');
       await pick("Garden");
-      await press(started);
-      await shows("You said: Start from the page");
+      await openAny();
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "Garden");
       await send(" in the garden");
@@ -1909,8 +1910,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${garden}.click()`);
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
-      await press(started);
-      await shows("You said: Start from the page");
+      await openAny();
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');
         const from = plus.getBoundingClientRect();

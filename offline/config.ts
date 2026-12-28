@@ -1,6 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join, normalize } from "node:path";
 import type { CloudflareConfig, PluginConfig } from "@cloudflare/vite-plugin";
 import type { Plugin } from "vite-plus";
@@ -17,6 +15,8 @@ export function pluginOptions({ command, mode }: { command: string; mode: string
   }
   return {
     config: withoutContainers,
+    // Servers that start side by side all find the same port free.
+    inspectorPort: false,
     persistState: { path: process.env["OFFLINE_STATE"] || ".cloudflare/offline" },
   };
 }
@@ -69,21 +69,13 @@ export function shortMinutes(): Plugin {
   };
 }
 
-/** Serves the page as it is released, in one load of a few files rather than of every module. */
+/** Serves the page from the folder `OFFLINE_PAGE` names, as built, in one load of a few files rather than of every module. */
 export function builtPage(): Plugin {
-  let folder = "";
+  const folder = process.env["OFFLINE_PAGE"] ?? "";
   return {
     name: "built-page",
-    apply: (_config, { mode }) => mode === "offline" && process.env["OFFLINE_PAGE"] === "built",
+    apply: (_config, { mode }) => mode === "offline" && folder !== "",
     configureServer(server) {
-      folder = mkdtempSync(join(tmpdir(), "offline-page-"));
-      const env = { ...process.env, VITEST: "1", OFFLINE_PAGE: "" };
-      execFileSync("npx", ["vp", "build", "--outDir", folder, "--emptyOutDir"], {
-        cwd: join(import.meta.dirname, ".."),
-        env,
-        stdio: "ignore",
-      });
-      server.httpServer?.once("close", () => rmSync(folder, { recursive: true, force: true }));
       server.middlewares.use((request, response, next) => {
         const path = normalize((request.url ?? "").split("?")[0] ?? "");
         if (!path.startsWith("/assets/")) {

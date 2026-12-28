@@ -20,7 +20,12 @@ export type OfflineWorker = {
 };
 
 /** Runs the Worker and its page here without containers, signed in to the stand-ins in this folder. */
-export async function startOffline(of: { port: number; state: string }): Promise<OfflineWorker> {
+export async function startOffline(of: {
+  port: number;
+  state: string;
+  /** The folder of a built page, to serve instead of its modules. */
+  page?: string;
+}): Promise<OfflineWorker> {
   const url = `http://localhost:${of.port}`;
   const token = "offline";
   if (await isTaken(of.port)) {
@@ -38,7 +43,7 @@ export async function startOffline(of: { port: number; state: string }): Promise
     ]),
     {
       cwd: ROOT,
-      env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state, OFFLINE_PAGE: "built" },
+      env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state, OFFLINE_PAGE: of.page ?? "" },
       stdio: "inherit",
       detached: true,
     },
