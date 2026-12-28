@@ -3,26 +3,6 @@
   overflow-x: hidden;
 }
 
-.list .bar h1 .heading-jump {
-  display: inline;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  transition: color var(--semantic-transition-feedback);
-}
-
-/* A phone keeps :hover on what was pressed last. */
-@media (hover: hover) {
-  .list .bar h1 .heading-jump:hover {
-    color: var(--semantic-color-text-warning);
-  }
-}
-
-.list .bar h1[data-urgent-bump] {
-  animation: list-urgent-heading 900ms var(--primitive-cubic-bezier-ease-out);
-}
-
 .list a {
   transition:
     translate var(--semantic-transition-movement-press),
@@ -118,18 +98,6 @@
   }
   100% {
     box-shadow: inset 0 0 0 200px transparent;
-  }
-}
-
-@keyframes list-urgent-heading {
-  0% {
-    color: var(--semantic-color-text-warning);
-  }
-  30% {
-    color: var(--semantic-color-text-warning);
-  }
-  100% {
-    color: inherit;
   }
 }
 

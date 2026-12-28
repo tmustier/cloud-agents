@@ -215,7 +215,11 @@ button {
 
 .list .bar {
   justify-content: space-between;
-  padding-inline-start: 16px;
+  padding-inline-start: 12px;
+}
+
+.list .bar .buttons {
+  margin-inline-start: auto;
 }
 
 .changes .bar h1,
@@ -504,9 +508,9 @@ p.under {
 }
 
 .search {
-  inline-size: calc(100% - 32px);
-  min-block-size: 44px;
-  margin: 12px 16px 4px;
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 36px;
 }
 
 .found > .quiet {
@@ -5415,8 +5419,15 @@ button.number {
   }
 
   .list > .bar .buttons {
-    display: flex;
     gap: 8px;
+  }
+
+  .list > .bar .filters {
+    flex: 1;
+    min-inline-size: 0;
+    margin-inline-start: -20px;
+    padding: 6px 16px 6px 20px;
+    mask-image: linear-gradient(to right, transparent, #000 20px calc(100% - 20px), transparent);
   }
 
   .list > .bar .icon {
@@ -5494,11 +5505,6 @@ button.number {
 
   .list .bar {
     border-block-end: 0;
-  }
-
-  .list .bar h1 {
-    font-size: var(--text-title);
-    line-height: 28px;
   }
 
   .list > .scroll {
@@ -6666,7 +6672,7 @@ img.logo {
   display: flex;
   gap: 5px;
   overflow-x: auto;
-  padding: 4px 20px 8px;
+  padding: 10px 20px 8px;
   scrollbar-width: none;
 }
 
