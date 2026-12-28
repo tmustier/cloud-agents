@@ -1522,7 +1522,11 @@ const settings = {
   secrets: [
     {
       name: "NPM_TOKEN",
-      use: { kind: "proxy", hosts: ["registry.npmjs.org"] },
+      use: {
+        kind: "proxy",
+        hosts: ["registry.npmjs.org"],
+        header: "Authorization: Bearer {secret}",
+      },
       how: BEARER,
       updatedAt: now - 3 * DAY,
     },

@@ -56,7 +56,7 @@ Press and hold the phone button in a chat (or tap it on **New agent**) to start 
 
 ### Credentials
 
-Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Settings, or with `cloud-agents login anthropic` / `login openai-codex`. Store API keys and the GitHub token there too, or with `cloud-agents creds key <name>` and `creds github`.
+Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Settings → Models, or with `cloud-agents login anthropic` / `login openai-codex`. Store API keys there too and the GitHub token under Settings → Connections, or with `cloud-agents creds key <name>` and `creds github`.
 
 A Google AI plan works through Antigravity: sign in under Settings → Models, then pick an `antigravity/…` model. Such an agent is Google's own `agy` CLI in the sandbox, with our tools, as Google's terms ask; `docs/antigravity/README.md` says how. Its sign-in file is in the sandbox while it runs, so the agent can read it. Agents on a runner can't use it.
 
@@ -77,7 +77,7 @@ cloud-agents secrets
 
 - **`--host`**: `Egress` adds it to HTTPS requests to those hosts, outside the sandbox. The agent sees only a placeholder. Prefer this. A host that echoes request headers would show it to the agent.
 - **`--env`**: the value itself is in the sandbox, so the agent and everything it runs can read and send it. Only for tools that must hold the value.
-- **`--card`, `--typed`**: for web forms: a payment card, or one line of text such as a passport number. The agent calls `type_secret` with the site and what it is for; pass `--approve` (or toggle "Ask first" in Settings) to require your approval before each call (off by default). The value then goes from `Control` through `Egress` to the page in the sandbox's Chrome: a card through Chrome's own autofill, text into the field with the cursor. The fields show as dots, and the value is struck out of what the agent's tools print from then on (except on Antigravity, whose own sandbox tools reach Google's model directly without passing through Worker-side output redaction). This keeps the value out of transcripts, screenshots and the model. It does not stop an agent that a web page has talked into misbehaving: Chrome runs in its sandbox, where it could read the form. A card with a low limit bounds what that could cost.
+- **`--card`, `--typed`**: for web forms: a payment card, or one line of text such as a passport number. The agent calls `type_secret` with the site and what it is for; pass `--approve` (or switch on "Ask me each time" in Settings → Secrets) to require your approval before each call (off by default). The value then goes from `Control` through `Egress` to the page in the sandbox's Chrome: a card through Chrome's own autofill, text into the field with the cursor. The fields show as dots, and the value is struck out of what the agent's tools print from then on (except on Antigravity, whose own sandbox tools reach Google's model directly without passing through Worker-side output redaction). This keeps the value out of transcripts, screenshots and the model. It does not stop an agent that a web page has talked into misbehaving: Chrome runs in its sandbox, where it could read the form. A card with a low limit bounds what that could cost.
 
 ### Querying transcripts
 
@@ -154,7 +154,7 @@ Copy `.env.example` to `.env` and fill it in; it says what each setting is for. 
 - **Standing instructions.** `SHARED_INSTRUCTIONS_URL` for everyone, then your own with `cloud-agents instructions push <file>` or `scripts/install-instructions-publisher.sh <file>`. New agents get them; running ones keep what they had.
 - **Email alerts** on out-of-memory sandboxes and Worker errors: `scripts/alerts.sh <email>...`.
 
-Store keys on the page under Settings, or with `cloud-agents creds key <name>`.
+Store keys on the page under Settings → Platform keys, or with `cloud-agents creds key <name>`.
 
 ## Checks and tests
 

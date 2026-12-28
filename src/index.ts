@@ -671,7 +671,7 @@ async function answerApi(
           key,
           app,
           ...(body["returns"] === true && {
-            returnsTo: `${settings}/settings?connected=${connectorId}`,
+            returnsTo: `${settings}/settings/connections?connected=${connectorId}`,
           }),
         });
         if (result.authUrl !== undefined) {
