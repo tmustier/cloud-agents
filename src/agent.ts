@@ -57,6 +57,7 @@ import { objectName } from "./object-name.ts";
 import {
   Approval,
   approvalExtension,
+  approvalReceipts,
   digest,
   refusal,
   UNANSWERED,
@@ -514,6 +515,7 @@ export class Agent extends DurableObject<Env> {
   #tellPiChoice: (() => void) | undefined;
   #ownerCache: string | undefined;
   #submissions: Pick<Storage, "submission" | "submissionByRequest"> | undefined;
+  readonly #approvalReceipts: ReturnType<typeof approvalReceipts>;
   readonly #judging = new Judging();
   /** Google's Antigravity CLI on this agent's machine, for as long as it is the agent's model. */
   readonly #antigravity: BridgeMachine;
@@ -541,6 +543,7 @@ export class Agent extends DurableObject<Env> {
     if (container === undefined) {
       throw new Error("Agent Durable Object requires a bound container");
     }
+    this.#approvalReceipts = approvalReceipts(ctx.storage.kv);
     this.#retries = new ModelRetries(ctx.storage.kv);
     this.sandboxRest = new SandboxRest(
       async () => {
@@ -801,6 +804,7 @@ export class Agent extends DurableObject<Env> {
                 draft === undefined ? ask : { ...ask, draftJson: JSON.stringify(draft) },
               );
             },
+            this.#approvalReceipts.remember,
           ),
         );
         this.registry.install(
@@ -3688,11 +3692,19 @@ export class Agent extends DurableObject<Env> {
       const result = await this.harness.signal(Number(taskId) as TaskId, Approval, key, payload);
       this.sync.trigger();
       if (result === "delivered" || result === "duplicate") {
-        const control = await this.#control();
-        await control.markApprovalDelivered(this.#selfId(), taskId, key);
+        this.#approvalReceipts.remember(taskId, key);
+      } else if (!this.#approvalReceipts.has(taskId, key)) {
+        return result;
       }
-      return result;
+      await this.#confirmApproval(taskId, key);
+      return result === "delivered" ? result : "duplicate";
     });
+  }
+
+  async #confirmApproval(taskId: string, key: string) {
+    const control = await this.#control();
+    await control.markApprovalDelivered(this.#selfId(), taskId, key);
+    this.#approvalReceipts.forget(taskId, key);
   }
 
   async signalChildResult(taskId: string, key: string, payload: ChildResultPayload) {
@@ -4634,6 +4646,9 @@ export class Agent extends DurableObject<Env> {
     if (state?.kind === "expired") {
       return notRun(UNANSWERED);
     }
+    if (state !== undefined) {
+      this.#approvalReceipts.remember(String(api.taskId), key);
+    }
     let decision: { allow: boolean; reason?: string | undefined } | undefined = state?.value;
     if (decision === undefined && (await this.#isApproved(tool, args, question, api.taskId))) {
       decision = { allow: true };
@@ -5204,6 +5219,11 @@ export class Agent extends DurableObject<Env> {
       },
       { has: (id) => pendingOps.has(answeredBy(id)) },
     );
+    for (const { taskId, key } of this.#approvalReceipts.pending()) {
+      await this.#confirmApproval(taskId, key).catch(() => {
+        needsRetry = true;
+      });
+    }
     if (ended && !needsRetry) {
       await this.#archiveIfAsked(record, stopped ? "aborted" : how).catch(() => {
         needsRetry = true;
