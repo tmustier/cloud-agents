@@ -4341,7 +4341,7 @@ dialog.later {
     display: none;
   }
 
-  .field > button:not(.send, .stop, [aria-label="Start voice call"])::before {
+  .field > button:not(.send, .stop, .call)::before {
     --icon-button-fill: var(--fill);
   }
 
@@ -4350,19 +4350,19 @@ dialog.later {
     display: none;
   }
 
-  .field:not([data-empty]) > [aria-label="Start voice call"] {
+  .field:not([data-empty]) > .call {
     display: none;
   }
 
-  .field:has(.stop) > [aria-label="Start voice call"] {
+  .field:has(.stop) > .call {
     display: none;
   }
 
-  .field > [aria-label="Start voice call"] {
+  .field > .call {
     color: var(--semantic-color-text-on-inverse-fill);
   }
 
-  .field > [aria-label="Start voice call"]::before {
+  .field > .call::before {
     --icon-button-fill: var(--semantic-color-background-fill-inverse);
     --icon-button-fill-hover: var(--semantic-color-background-fill-inverse-hover);
     --icon-button-fill-active: var(--semantic-color-background-fill-inverse-active);

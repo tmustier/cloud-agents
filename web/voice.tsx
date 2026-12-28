@@ -178,7 +178,7 @@ export function CallButton({
   return (
     <IconButton
       hierarchy="tertiary"
-      className="call-hold"
+      className="call call-hold"
       data-holding={pressing ? "" : undefined}
       aria-label="Start voice mode (hold for Codex Live)"
       title="Tap for live voice · hold for Codex Live"
@@ -390,6 +390,7 @@ export function useVoice(options: Voice) {
         ) : (
           <IconButton
             hierarchy="tertiary"
+            className="call"
             aria-label="Start voice call"
             title="Talk to Codex Live, which hands tasks to the agent"
             onClick={() => void liveCall.start()}
