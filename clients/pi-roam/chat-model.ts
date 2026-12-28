@@ -36,6 +36,8 @@ export type Call = {
 /** A picture in the transcript, by its entry and its place among that entry's pictures. */
 export type Picture = { readonly entry: number; readonly index: number };
 
+export type Recipient = { readonly agent: string; readonly name: string };
+
 export type Row =
 	| {
 			readonly kind: "message";
@@ -57,6 +59,8 @@ export type Row =
 			readonly text: string;
 			readonly writing: boolean;
 			readonly at?: number | undefined;
+			/** The agents it went to, when it answers them and no person. */
+			readonly to?: readonly Recipient[];
 	  }
 	| { readonly kind: "thought"; readonly key: string; readonly text: string; readonly writing: boolean }
 	| { readonly kind: "image"; readonly key: string; readonly entry: number; readonly index: number }
@@ -187,6 +191,7 @@ export function rowsOf(
 			else if (part.type === "tool_call") called.add(part.callId);
 		}
 	}
+	const recipients = recipientsOf(entries, names);
 	const people = new Set(entries.flatMap((entry) => (entry.role === "user" && isOwn(entry) ? [entry.author] : [])));
 	const tools = new Map(live.tools.map((tool) => [tool.callId, tool]));
 	const rows: Row[] = [];
@@ -265,10 +270,19 @@ export function rowsOf(
 				return;
 			}
 			const row = spokenRow(key, part, false);
-			if (row !== undefined)
-				rows.push(
-					row.kind === "answer" ? { ...row, at: entry.at, ...(interim.has(entry.id) && { interim: true }) } : row,
-				);
+			if (row === undefined) return;
+			if (row.kind !== "answer") {
+				rows.push(row);
+				return;
+			}
+			const isFirst = entry.parts.findIndex((one) => one.type === "text" && one.text.trim() !== "") === index;
+			const to = isFirst ? recipients.get(entry.id) : undefined;
+			rows.push({
+				...row,
+				at: entry.at,
+				...(interim.has(entry.id) && { interim: true }),
+				...(to !== undefined && { to }),
+			});
 		});
 		if (entry.error !== undefined) {
 			const text = errorText(entry.error);
@@ -303,6 +317,51 @@ export function rowsOf(
 	});
 	return rows.map((row, index) => (row.kind === "error" && goesOn(rows[index + 1]) ? { ...row, passed: true } : row));
 }
+
+/**
+ * By entry, whom each run's last answer went to when only agents asked for it. The Worker sends that answer to each of
+ * them. A run whose beginning is not among `entries` is left out: a person may have asked too.
+ */
+function recipientsOf(
+	entries: readonly TimelineEntry[],
+	names: ReadonlyMap<string, string>,
+): ReadonlyMap<number, readonly Recipient[]> {
+	const found = new Map<number, readonly Recipient[]>();
+	let isOver = entries[0]?.role === "user";
+	let isForPerson = true;
+	let agents = new Map<string, string>();
+	for (const entry of entries) {
+		if (entry.source === "stopped") {
+			isOver = true;
+		} else if (entry.role === "user" && entry.source !== "withdrawn") {
+			if (isOver) {
+				isOver = false;
+				isForPerson = false;
+				agents = new Map();
+			}
+			const text = textOf(entry.parts);
+			const sender = entry.source === "agent" ? senderOf(text) : undefined;
+			if (isOwn(entry)) {
+				isForPerson = true;
+			} else if (sender !== undefined && !isFileNotice(entry, withoutEnvelope(text))) {
+				agents.set(sender, names.get(sender) ?? entry.author ?? sender);
+			}
+		} else if (entry.role === "assistant") {
+			isOver = entry.error === undefined && !entry.parts.some((part) => part.type === "tool_call");
+			if (isOver && !isForPerson && agents.size > 0) {
+				found.set(
+					entry.id,
+					[...agents].map(([agent, name]) => ({ agent, name })),
+				);
+			}
+		}
+	}
+	return found;
+}
+
+/** What the Worker's `send_file` tells the agent it sends a file to, which waits for no answer. */
+const isFileNotice = (entry: TimelineEntry, text: string): boolean =>
+	(entry.files ?? []).length > 0 && text.startsWith('Sent file "');
 
 /** A message that waits, as the row it will be once the agent takes it. */
 export function queuedRow(

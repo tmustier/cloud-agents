@@ -723,6 +723,17 @@ function AnswerRow({
         }
       }}
     >
+      {row.to !== undefined && (
+        <p className="reply-to">
+          Reply to{" "}
+          {row.to.map(({ agent: other, name }, index) => (
+            <Fragment key={other}>
+              {index > 0 && ", "}
+              <AgentLink agent={other}>{name}</AgentLink>
+            </Fragment>
+          ))}
+        </p>
+      )}
       <HandBackAnswer text={row.text} writing={row.writing} landings={landings} onQuote={onQuote} />
       {row.at !== undefined && (
         <div className="acts" data-arrived={arrived ? "" : undefined}>

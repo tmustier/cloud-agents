@@ -1135,6 +1135,12 @@ p.under {
   justify-content: flex-start;
 }
 
+.reply-to {
+  margin-block-end: 4px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+}
+
 .said .plain {
   margin-block-end: -8px;
   margin-inline-start: -10px;
@@ -1185,7 +1191,7 @@ p.under {
 
 .event a:not(:hover),
 .fold > summary a:not(:hover),
-.said .agent-link:not(:hover) {
+:is(.said, .reply-to) .agent-link:not(:hover) {
   text-decoration-color: var(--semantic-color-border-primary);
 }
 

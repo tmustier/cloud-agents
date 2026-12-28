@@ -166,6 +166,38 @@ it("tells a child's report from a message, and names a person only among several
 	assert.ok(first?.kind === "message" && first.from === "me");
 });
 
+it("names the agents an answer went to, unless a person asked for it too", () => {
+	const ask = (id: number, agent: string, text = "Ready?"): TimelineEntry => ({
+		...said(id, "user", `[source=agent author=${agent} requester=${agent}]\n\n${text}`),
+		source: "agent",
+		author: agent,
+	});
+	const person = (id: number): TimelineEntry => ({ ...said(id, "user", "Go"), source: "user", author: "me" });
+	const names = new Map([["kid", "Kid"]]);
+	const to = (...entries: TimelineEntry[]) =>
+		rowsOf(entries, IDLE, names, "me").flatMap((row) =>
+			row.kind === "answer" ? [(row.to ?? []).map(({ name }) => name).join()] : [],
+		);
+	assert.deepEqual(to(ask(1, "kid"), said(2, "assistant", "Yes")), ["Kid"]);
+	assert.deepEqual(to(ask(1, "kid"), ask(2, "b"), said(3, "assistant", "Yes")), ["Kid,b"]);
+	assert.deepEqual(
+		to(
+			person(1),
+			said(2, "assistant", "Done"),
+			ask(3, "kid"),
+			said(4, "assistant", "Yes"),
+			person(5),
+			said(6, "assistant", "Ok"),
+		),
+		["", "Kid", ""],
+	);
+	const step = used(2, "bash", "a.txt");
+	assert.deepEqual(to(person(1), ...step, ask(4, "kid"), said(5, "assistant", "Both")), [""]);
+	assert.deepEqual(to(...step, ask(4, "kid"), said(5, "assistant", "Who began?")), [""]);
+	const file = { id: "f", name: "a.txt", contentType: "text/plain", size: 1 };
+	assert.deepEqual(to({ ...ask(1, "kid", 'Sent file "a.txt".'), files: [file] }, said(2, "assistant", "Seen")), [""]);
+});
+
 it("a message that waits is the row it will be once it is read", () => {
 	const names = new Map([["k-1", "Kid"]]);
 	const row = (source: string, author: string, text: string) =>
