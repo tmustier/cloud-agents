@@ -131,8 +131,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const isMine = mkdirSync(join(TAKEN, name), { recursive: true }) !== undefined;
       skip(!isMine, "Another run has it");
     }
-    // What a test leaves unsent is there on every device of the owner, so also in the next test's page.
-    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
+    for (;;) {
+      const { json } = await worker.api("GET", "/drafts/new?revision=");
+      if (
+        !isJsonObject(json) ||
+        typeof json["count"] !== "number" ||
+        typeof json["revision"] !== "string"
+      ) {
+        throw new Error(`Unexpected new draft: ${JSON.stringify(json)}`);
+      }
+      if (json["count"] === 0) {
+        return;
+      }
+      const cleared = await worker.api("POST", "/drafts/new", {
+        message: [],
+        base: json["revision"],
+        revision: randomUUID(),
+      });
+      expect(cleared.json).toEqual({ count: json["count"] - 1 });
+    }
   });
 
   beforeAll(async () => {
@@ -2998,14 +3015,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await until(`${BOX}?.textContent === "Refused"`);
     });
-    const draft = (await worker.api("GET", "/drafts/new?revision=")).json;
-    if (isJsonObject(draft) && draft["revision"]) {
-      await worker.api("POST", "/drafts/new", {
-        message: [],
-        base: draft["revision"],
-        revision: crypto.randomUUID(),
-      });
-    }
   });
 
   it("tries again after a failure with the model picked beside it, which the next new agent starts with", async () => {
