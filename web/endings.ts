@@ -5,7 +5,7 @@ import { END, useHeld } from "./held.tsx";
 // agent-default (not a user rule): 2026-12-27 — how long ending a schedule or watch can be taken back.
 const HOLD_MS = 5000;
 
-/** A press on the same watch or schedule in the chat and Standing is one press, with one Undo. */
+/** A press on the same watch or schedule in the chat and on Scheduled is one press, with one Undo. */
 export function useEndings(agent: string, refresh: () => Promise<void>) {
   const { press, presses, sent } = useHeld();
   const key = (item: string) => `${END}${agent} ${item}`;
