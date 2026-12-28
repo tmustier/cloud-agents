@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import type { Row } from "../clients/pi-roam/chat-model.ts";
 import { figureLine } from "../web/figure-text.ts";
 import { claimWarmStream, forgetAll, keep, kept, warmStream } from "../web/kept.ts";
 import { withNews } from "../web/news.ts";
 import { startedWords } from "../web/started.ts";
-import { hasArrived } from "../web/sending.ts";
+import { afterSends, sendInOrder } from "../web/sending.ts";
 import { IDLE } from "../src/timeline.ts";
 
 const agent = (id: string, more: Partial<AgentRow> = {}): AgentRow => ({
@@ -19,17 +18,6 @@ const agent = (id: string, more: Partial<AgentRow> = {}): AgentRow => ({
   createdAt: 0,
   updatedAt: 0,
   ...more,
-});
-
-const message = (entry: number, text: string): Row => ({
-  kind: "message",
-  key: String(entry),
-  text,
-  from: undefined,
-  at: 0,
-  entry,
-  files: [],
-  images: 0,
 });
 
 describe("the agent to turn to next", () => {
@@ -47,19 +35,20 @@ describe("the agent to turn to next", () => {
 });
 
 describe("a message on its way", () => {
-  const one = { key: "k", text: "Yes", since: 4 };
-
-  it("shows until the chat has it, as a newer message or among those queued", () => {
-    expect(hasArrived(one, [message(4, "Yes")], [])).toBe(false);
-    expect(hasArrived(one, [message(4, "Yes"), message(5, "No")], [])).toBe(false);
-    expect(hasArrived(one, [message(5, "Yes")], [])).toBe(true);
-    expect(hasArrived(one, [message(5, "Yes\n\n\u{1F5BC}")], [])).toBe(true);
-    expect(hasArrived(one, [], [{ id: 1, text: "Yes", steer: false }])).toBe(true);
-  });
-
-  it("is the queued message under its routing line", () => {
-    const text = "[source=user author=ada requester=ada]\n\nYes";
-    expect(hasArrived(one, [], [{ id: 1, text, steer: true }])).toBe(true);
+  it("orders sends and stopping by agent across visits, even when a send fails", async () => {
+    const events: Array<string> = [];
+    const first = sendInOrder("a", { key: "1", text: "yes" }, async () => {
+      events.push("first");
+      throw new Error("offline");
+    });
+    const second = sendInOrder("a", { key: "2", text: "yes" }, async () => {
+      events.push("second");
+    });
+    await afterSends("a");
+    events.push("stop");
+    await expect(first).rejects.toThrow("offline");
+    await second;
+    expect(events).toEqual(["first", "second", "stop"]);
   });
 });
 
@@ -89,7 +78,7 @@ describe("chats kept for another visit", () => {
     expect(kept("a2")).toBeUndefined();
   });
 
-  it("are without what was being written and run then", () => {
+  it("keep the last known queue but not half-written answers", () => {
     const live = {
       ...IDLE,
       busy: true,
@@ -102,6 +91,7 @@ describe("chats kept for another visit", () => {
       ...IDLE,
       busy: true,
       model: "anthropic/claude-opus-5-5",
+      queued: live.queued,
     });
   });
 

@@ -1,6 +1,6 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { Known } from "../clients/pi-roam/chat-model.ts";
-import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline.ts";
+import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Approval, Models, ProjectRow, Workspace } from "./api.ts";
@@ -195,13 +195,10 @@ export function isBootedChat(id: string): boolean {
 }
 
 function stripLive(chat: KeptChat): KeptChat {
-  const { model, thinking, speed, busy } = chat.timeline.live;
   const live = {
-    ...IDLE,
-    busy,
-    ...(model !== undefined && { model }),
-    ...(thinking !== undefined && { thinking }),
-    ...(speed !== undefined && { speed }),
+    ...chat.timeline.live,
+    partial: [],
+    tools: chat.timeline.live.tools.map((tool) => ({ ...tool, output: "" })),
   };
   return { timeline: { ...chat.timeline, live }, known: chat.known };
 }
@@ -226,7 +223,7 @@ export function kept(id: string): KeptChat | undefined {
   return undefined;
 }
 
-/** Without what was happening at that moment, which is over when the chat shows again. */
+/** Last known state, without partial text or tool output. */
 export function keep(
   id: string,
   chat: KeptChat,

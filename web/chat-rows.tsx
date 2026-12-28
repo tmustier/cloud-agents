@@ -235,9 +235,11 @@ export function Retrying({
 }
 
 function workedFor(turn: Turn): string {
-  return turn.ms === undefined || turn.ms < 1000
-    ? didWords(turn.rows.flatMap((row) => (row.kind === "steps" ? row.steps : [])))
-    : `Worked for ${spanWords(turn.ms)}`;
+  const steps = turn.rows.flatMap((row) => (row.kind === "steps" ? row.steps : []));
+  const { failed } = didOf(steps);
+  const title =
+    turn.ms === undefined || turn.ms < 1000 ? didWords(steps) : `Worked for ${spanWords(turn.ms)}`;
+  return failed > 0 ? `${title} · ${failed} failed` : title;
 }
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -473,7 +475,13 @@ export function Said({
       data-linked={linked ? "" : undefined}
       data-leaving={isLeaving ? "" : undefined}
       data-acts={showsActs || linked ? "" : undefined}
-      onClick={() => setShowsActs(!showsActs)}
+      onClick={({ currentTarget, nativeEvent }) => {
+        const path = nativeEvent.composedPath();
+        const own = [...currentTarget.querySelectorAll("a,button,img,video,audio")];
+        if (!own.some((one) => path.includes(one))) {
+          setShowsActs(!showsActs);
+        }
+      }}
     >
       {note !== undefined && !isLeaving && <span className="quiet">{note}</span>}
       {children}
@@ -565,7 +573,7 @@ function useSharedAgent(agent: string): string | undefined {
   return isShared ? agent : undefined;
 }
 
-function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {
+export function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {
   const urlOf = useFileUrl(agent);
   const pictures = files.filter((file) => file.contentType.startsWith("image/"));
   const recordings = files.filter((file) => file.contentType.startsWith("video/"));
@@ -792,7 +800,10 @@ function StepsRow({
   whole: Whole;
 }) {
   const last = steps.at(-1);
-  const running = steps.findLast((step) => step.kind === "call" && isGoing(step));
+  const running =
+    steps.find((step) => step.kind === "call" && step.status === "running") ??
+    steps.find((step) => step.kind === "call" && step.status === "parked") ??
+    steps.find((step) => step.kind === "call" && isGoing(step));
   const tailText =
     running?.kind === "call" && running.output !== ""
       ? running.output.trimEnd().split("\n").slice(-6).join("\n")
@@ -803,7 +814,7 @@ function StepsRow({
   if (steps.length === 1 && last !== undefined && !going && !tailPresence.mounted) {
     return <StepRow step={last} whole={whole} />;
   }
-  const now = running ?? last;
+  const now = running ?? (last?.kind === "thought" ? last : undefined);
   const { failed } = didOf(steps);
   return (
     <>
@@ -811,7 +822,9 @@ function StepsRow({
         title={
           going && now !== undefined ? (
             <>
-              <span className="working" aria-hidden="true" />{" "}
+              {running?.kind !== "call" || running.status !== "parked" ? (
+                <span className="working" aria-hidden="true" />
+              ) : null}{" "}
               {now.kind === "call" ? <CallWords call={now} /> : "Thinking…"}
             </>
           ) : (
@@ -820,7 +833,12 @@ function StepsRow({
         }
         note={
           going
-            ? running?.kind === "call" && <Elapsed key={running.key} call={running} />
+            ? running?.kind === "call" &&
+              (running.status === "parked" ? (
+                callNote(running)
+              ) : (
+                <Elapsed key={running.key} call={running} />
+              ))
             : failed > 0 && <span className="failed">{failed} failed</span>
         }
       >
