@@ -1,6 +1,7 @@
 import { dictate, liveCall } from "./voice";
 import { parseVoiceLanguage, roomName } from "./speech";
 import { profileName } from "./chrome-profile";
+import { PROFILES_DISABLED } from "./profile-archive";
 import { exports } from "cloudflare:workers";
 import { PI_SESSION_NAME } from "./agent";
 import { repoRefusal } from "./project";
@@ -1707,6 +1708,9 @@ async function answerApi(
     }
     return json({ error: "not found" }, 404);
   } catch (error) {
+    if (formatError(error) === PROFILES_DISABLED) {
+      return json({ error: PROFILES_DISABLED }, 412);
+    }
     // Cloudflare records an answer of 500 without what was thrown, and counts every one as the same failure. Logged
     // as an error, each cause is a failure of its own there, with its stack.
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability raises a failure for each logged error.

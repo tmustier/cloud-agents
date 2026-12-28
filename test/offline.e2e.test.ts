@@ -3463,4 +3463,57 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await worker.api("POST", `/agents/${id}/stop`);
     });
   });
+
+  it("manages Chrome profiles in Settings, picks one on New agent, and passes profile through agent_start", async () => {
+    const profile = `claude-${Date.now().toString(36)}`;
+    try {
+      const settings = await openPage("/settings/profiles", { width: 375, height: 812 });
+      await settings.during(async () => {
+        await settings.until(`document.querySelector('[data-part="profiles"]') !== null`);
+        await settings.press('[data-part="profiles"] [data-add] button');
+        await settings.until(`document.querySelector('[data-part="profiles"] input') !== null`);
+        await settings.page.run(`(() => {
+          const input = document.querySelector('[data-part="profiles"] input');
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setter.call(input, ${JSON.stringify(profile)});
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`);
+        await settings.press('[data-part="profiles"] button[type="submit"]');
+        await settings.shows(profile);
+      });
+
+      const parent = await start(
+        `/agent_start ${JSON.stringify({ task: "Check artifact", profile })}`,
+      );
+      const child = await vi.waitUntil(
+        async () => (await rows("/agents")).find((row) => row["parentId"] === parent)?.["id"],
+        WAIT,
+      );
+      if (typeof child !== "string") {
+        throw new Error("The child agent has no id");
+      }
+      expect((await worker.api("GET", `/agents/${child}/profile`)).json).toEqual({ profile });
+
+      const missing = await start(
+        `/agent_start ${JSON.stringify({ task: "Bad profile", profile: "missing-profile" })}`,
+      );
+      await says(missing, "assistant", `Available profiles: ${profile}`);
+
+      const fresh = await openPage("/new", { width: 375, height: 812 });
+      await fresh.during(async () => {
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Chrome profile"]') !== null`,
+        );
+        await fresh.press('.start [aria-label="Chrome profile"]');
+        await fresh.until(
+          `[...document.querySelectorAll("[role=option]")].some((one) => one.querySelector(".gist")?.textContent === ${JSON.stringify(profile)} && (one.click(), true))`,
+        );
+        await fresh.until(
+          `document.querySelector('.start [aria-label="Chrome profile"] .gist')?.textContent === ${JSON.stringify(profile)}`,
+        );
+      });
+    } finally {
+      await worker.api("DELETE", `/profiles/${encodeURIComponent(profile)}`).catch(() => {});
+    }
+  });
 });
