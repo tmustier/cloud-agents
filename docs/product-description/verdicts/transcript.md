@@ -25,7 +25,7 @@ Compared [December 26](../raw/transcript.md) with `8fc68b4` and the changes in `
 | TR-19 | kept | `madeBy` includes tool images in the strip without inferred captions. Selecting which evidence to hide or rename is a product choice. |
 | TR-20 | fixed | `sentFile` retains the original call’s note beside its file. `FileNote` shows it on the page even when the tool folds. Tested the shared client model and a narrow offline chat. INS-12 is the same omission. |
 | TR-21 | kept | A call, the child it started and the family summary have different scopes. `StartedAgents` substitutes the linked child once the list supplies it. |
-| TR-22 | left | Clipping is per entry. `CallRow` fetches the full entry once; reliable per-call controls need finer clipping metadata and an expansion policy. |
+| TR-22 | fixed | `toTimelineEntry` marks shortened arguments, output and patch independently. Web and Pi use `expandedCall`. `test/timeline.test.ts` covers sibling calls, hidden text, live updates and a result arriving after expansion. At 390 px in the preview only the shortened sibling had “Show all of it”; “Show less” restored its short text. |
 | TR-23 | kept | A human message stays visible in full. Folding it by length would hide requested context and introduce a cutoff. |
 | TR-24 | kept | `timelinePage` serves 50 entries, not a turn. A page can start in the middle; expanding to turn boundaries could require retrieving arbitrarily long histories. |
 | TR-25 | fixed | On the Worker’s “no such agent” response `Chat` omits the composer. Opened a nonexistent UUID on the offline Worker: refusal and no textbox. |

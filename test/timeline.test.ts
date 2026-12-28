@@ -1,10 +1,11 @@
+import { rowsOf, expandedCall } from "../clients/pi-roam/chat-model.ts";
 import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import { imagesOf } from "../src/images";
 import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline";
 import type { Timeline, TimelineEntry, TimelineEvent } from "../src/timeline";
 import { formatDeliveredMessage, withoutFileList } from "../src/protocol";
-import { TimelineFeed, toTimelineEntry } from "../src/timeline-view";
+import { TimelineFeed, toTimelineEntry, toTimelineEntries } from "../src/timeline-view";
 
 type Source = Pick<EntryRecord, "kind" | "model" | "data"> & { id: number };
 
@@ -153,6 +154,88 @@ describe("timeline entries", () => {
       author: "ada",
       at: 3,
     });
+  });
+
+  it("expands just the clipped sibling and leaves new live output and results current", () => {
+    const long = "x".repeat(8001);
+    const calls: Source = {
+      id: 1,
+      kind: "pi.assistant",
+      model: [
+        {
+          role: "assistant",
+          api: "anthropic-messages",
+          provider: "anthropic",
+          model: "small",
+          stopReason: "toolUse",
+          timestamp: 1,
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          content: [
+            { type: "toolCall", id: "c1", name: "edit", arguments: { content: long } },
+            { type: "toolCall", id: "c2", name: "edit", arguments: { content: "short" } },
+          ],
+        },
+      ],
+    };
+    const results: Source = {
+      ...toolResult(2, long),
+      model: [
+        ...(toolResult(2, long).model ?? []),
+        {
+          role: "toolResult",
+          toolCallId: "c2",
+          toolName: "edit",
+          content: [{ type: "text", text: "ok" }],
+          isError: false,
+          timestamp: 2,
+        },
+      ],
+    };
+    const short = toTimelineEntries([calls, results]);
+    const [finished, sibling] = rowsOf(short, IDLE);
+    expect(sibling).toMatchObject({ clippedIn: [] });
+    expect(finished).toMatchObject({ clippedIn: [1, 2] });
+    const args = toTimelineEntry(calls, true);
+    const output = toTimelineEntry(results, true);
+    if (!args || !output || finished?.kind !== "call") {
+      throw new Error("Missing call");
+    }
+    for (const text of ["running", "more output"]) {
+      const [live] = rowsOf(short.slice(0, 1), {
+        ...IDLE,
+        busy: true,
+        tools: [{ name: "edit", callId: "c1", status: "running", output: text }],
+      });
+      if (live?.kind !== "call") {
+        throw new Error("Missing live call");
+      }
+      expect(expandedCall(live, [args])).toMatchObject({
+        arguments: { content: long },
+        output: text,
+        clippedIn: [],
+      });
+    }
+    expect(expandedCall(finished, [args])).toMatchObject({ clippedIn: [2] });
+    expect(expandedCall(finished, [args, output])).toMatchObject({
+      arguments: { content: long },
+      output: long,
+      clippedIn: [],
+    });
+    expect(expandedCall(finished, [])).toEqual(finished);
+    const [hidden] = rowsOf(
+      toTimelineEntries([calls, toolResult(2, long, { patch: "small diff" })]),
+      IDLE,
+    );
+    expect(hidden).toMatchObject({ clippedIn: [] });
+    const [patch] = rowsOf(toTimelineEntries([calls, toolResult(2, "ok", { patch: long })]), IDLE);
+    expect(patch).toMatchObject({ clippedIn: [2] });
   });
 
   it("carries an edit's patch and shortens long output unless asked for all of it", () => {
