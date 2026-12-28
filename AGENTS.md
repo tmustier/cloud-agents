@@ -36,6 +36,7 @@ npm run check       # regenerates cf types, runs oxfmt check + type-aware oxlint
 npm run check:specs # model-checks TLA+ specs under specs/ with everystate
 npm test            # fast unit tests (Vitest via Vite+)
 npm run test:offline # the Worker and its page here, with a stand-in model; no Docker or sign-in
+npm run test:ui     # explores the page like a finger for two minutes and says which rules of test/ui broke
 npm run dev:pi      # a Pi with the plugin in clients/pi-roam, signed in to that Worker, to look at in a browser
 npm run test:e2e    # deploys a disposable test Worker, runs real agents, and deletes the Worker
 npm run test:e2e:smoke # page and docs only; still deploys and runs real agents

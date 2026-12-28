@@ -1,0 +1,226 @@
+import { always } from "@antithesishq/bombadil";
+import type { ActionGenerator } from "@antithesishq/bombadil/actions";
+import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
+import type { ActionTemplate } from "@antithesishq/bombadil/browser";
+import { back, scroll } from "@antithesishq/bombadil/browser/defaults/actions";
+
+export * from "@antithesishq/bombadil/browser/defaults/properties";
+
+/** What came of the last press. */
+type Press = {
+  label: string;
+  /** The page showed within a second that it was heard. */
+  isHeard: boolean;
+  /** Nothing needs to come of it, such as of a press on what is picked already. */
+  isMoot: boolean;
+  /** Where the page was a moment later, after a press on the + of the list. */
+  plusLedTo: string | null;
+};
+
+declare global {
+  interface Window {
+    lastPress?: Press;
+  }
+}
+
+/**
+ * Presses as a finger does: beside the middle, and sliding a little. The browser's own clicks land in the middle and
+ * keep still, so they never found that the + took a slide for a drag.
+ */
+const fingerPress = registerCustomAction(
+  "FingerPress",
+  async (document, window, x: number, y: number, dx: number, dy: number, label: string) => {
+    const PRESSABLE = "button, a[href], summary, [role=option], [role=menuitem]";
+    // A device's files, microphone and voice, which a test browser has none of, and what may be where it leads already.
+    const MOOT =
+      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .heading-jump, .call, [aria-label='Attach files'], [aria-label='Dictate message'], [aria-label^='Read a']";
+    // agent-default (not a user rule): 2026-12-28 — how far a finger slides before a browser makes no click of it.
+    const TAP_PX = 10;
+    const target = document.elementFromPoint(x, y);
+    const button = target?.closest(PRESSABLE);
+    if (target === null || button === null || button === undefined) {
+      return;
+    }
+    const shown = () =>
+      [
+        location.href,
+        document.body.innerText,
+        document.activeElement?.outerHTML.slice(0, 80),
+        ...[...document.querySelectorAll("*")].map(
+          (one) =>
+            `${one.getAttribute("aria-expanded")} ${one.getAttribute("aria-pressed")} ${one.hasAttribute("open")} ${Math.round(one.scrollTop)} ${Math.round(one.scrollLeft)}`,
+        ),
+        ...[...document.querySelectorAll("svg path")].map((one) => one.getAttribute("d")),
+        ...[...document.querySelectorAll<HTMLInputElement>("input, textarea")].map(
+          (one) => one.value,
+        ),
+      ].join("|");
+    const touch = (kind: string, atX: number, atY: number) =>
+      target.dispatchEvent(
+        new PointerEvent(kind, {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          pointerId: 7,
+          pointerType: "touch",
+          isPrimary: true,
+          button: 0,
+          clientX: atX,
+          clientY: atY,
+        }),
+      );
+    const isPlus = button.matches(".new");
+    const isMoot = button.matches(MOOT);
+    const before = shown();
+    touch("pointerdown", x, y);
+    for (const part of [0.25, 0.5, 0.75, 1]) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 12);
+      });
+      touch("pointermove", x + dx * part, y + dy * part);
+    }
+    touch("pointerup", x + dx, y + dy);
+    if (Math.hypot(dx, dy) < TAP_PX) {
+      // What browsers make of a tap.
+      for (const kind of ["mousedown", "mouseup", "click"]) {
+        target.dispatchEvent(
+          new MouseEvent(kind, { bubbles: true, cancelable: true, composed: true, detail: 1 }),
+        );
+      }
+    }
+    const from = performance.now();
+    while (shown() === before && performance.now() - from < 1000) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 30);
+      });
+    }
+    window.lastPress = {
+      label,
+      isHeard: shown() !== before,
+      isMoot,
+      plusLedTo: isPlus ? location.pathname : null,
+    };
+  },
+);
+
+/** What a finger can press now: what is in view and lies under nothing. */
+const pressable = extract(({ document, window }) => {
+  const LEAVES = "[target='_blank'], [download]";
+  return [
+    ...document.querySelectorAll<HTMLElement>(
+      "button, a[href], summary, [role=option], [role=menuitem]",
+    ),
+  ].flatMap((one) => {
+    const { left, top, width, height } = one.getBoundingClientRect();
+    const x = left + width / 2;
+    const y = top + height / 2;
+    const isInView = x > 0 && y > 0 && x < window.innerWidth && y < window.innerHeight;
+    const hit = isInView ? document.elementFromPoint(x, y) : null;
+    return hit !== null && one.contains(hit) && !one.matches(LEAVES)
+      ? [
+          {
+            x,
+            y,
+            width,
+            height,
+            label: (one.getAttribute("aria-label") ?? one.innerText).slice(0, 40),
+            isPlus: one.matches(".new"),
+          },
+        ]
+      : [];
+  });
+});
+
+const PLACES = [
+  { x: 0, y: 0 },
+  { x: -0.3, y: 0.25 },
+  { x: 0.35, y: 0.35 },
+];
+const SLIDES = [
+  { x: 0, y: 0 },
+  { x: 4, y: -5 },
+  { x: 9, y: 12 },
+  { x: -14, y: 6 },
+];
+/** The + can be dragged, so it has to tell a slide from a drag. A slide anywhere else is a scroll. */
+const STILL = SLIDES.slice(0, 1);
+
+const presses: ActionGenerator<ActionTemplate> = actions(() =>
+  pressable.current.flatMap(({ x, y, width, height, label, isPlus }) =>
+    PLACES.flatMap((place) =>
+      (isPlus ? SLIDES : STILL).map((slide) =>
+        fingerPress(x + place.x * width, y + place.y * height, slide.x, slide.y, label),
+      ),
+    ),
+  ),
+);
+
+export const useThePage = weighted([
+  [8, presses],
+  [2, scroll],
+  [1, back],
+]);
+
+const press = extract(({ window }) => window.lastPress ?? null);
+
+/** Thomas, 28 December 2026: "the + to create chat button is not working (hit box)?" */
+export const plusStartsAnAgent = always(() => (press.current?.plusLedTo ?? "/new") === "/new");
+
+/** An ordinary expectation: whatever is pressed shows that it was. */
+export const aPressIsHeard = always(
+  () => press.current === null || press.current.isMoot || press.current.isHeard,
+);
+
+/** The buttons that float over what scrolls, and what scrolls itself, where something else would take their presses. */
+const covered = extract(({ document, window }) => {
+  const FLOATING = ".bar button, .dock button, button.new, .chat > .scroll";
+  const OVER = "dialog[open], [role=dialog], [role=listbox], [role=menu], .sheet, :popover-open";
+  if (document.querySelector(OVER) !== null) {
+    return [];
+  }
+  const hasChatOver = document.querySelector("main[data-inside]") !== null;
+  return [...document.querySelectorAll<HTMLElement>(FLOATING)].flatMap((one) => {
+    const { left, top, width, height } = one.getBoundingClientRect();
+    const x = left + width / 2;
+    const y = top + height / 2;
+    const isShown =
+      width > 0 &&
+      x > 0 &&
+      y > 0 &&
+      x < window.innerWidth &&
+      y < window.innerHeight &&
+      one.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+      one.closest("[inert]") === null;
+    const isBehind = hasChatOver && one.closest(".list") !== null;
+    let isMoving = false;
+    for (let up: Element | null = one; up !== null; up = up.parentElement) {
+      isMoving ||= up.getAnimations().length > 0;
+    }
+    const hit = document.elementFromPoint(x, y);
+    return !isShown || isBehind || isMoving || hit === null || one.contains(hit)
+      ? []
+      : [`${one.getAttribute("aria-label") ?? one.className} under ${hit.outerHTML.slice(0, 90)}`];
+  });
+});
+
+/** 28 December 2026: headings lay over the +, a map's buttons over the ring, and an invisible one over a whole chat. */
+export const nothingCoversTheControls = always(() => covered.current.length === 0);
+
+/** What sticks out of what scrolls, except in rows made to be pushed sideways. */
+const sticksOut = extract(({ document }) =>
+  [...document.querySelectorAll(".chat > .scroll, .list > .scroll, .sheet, .plan")].flatMap(
+    (scroller) => {
+      if (scroller.clientWidth === 0 || scroller.scrollWidth <= scroller.clientWidth + 1) {
+        return [];
+      }
+      const edge = scroller.getBoundingClientRect().right + 1;
+      const widest = [...scroller.querySelectorAll("*")].findLast(
+        (one) => one.getBoundingClientRect().right > edge,
+      );
+      return [`${scroller.className}: ${widest?.outerHTML.slice(0, 120)}`];
+    },
+  ),
+);
+
+/** 28 December 2026: an agent's name ran off the side of the phone. */
+export const nothingRunsOffTheSide = always(() => sticksOut.current.length === 0);

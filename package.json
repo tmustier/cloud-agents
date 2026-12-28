@@ -19,6 +19,7 @@
     "check:clients": "cmp src/timeline.ts clients/pi-roam/timeline.ts && cd clients/pi-roam && npm run check && npm test",
     "test": "vp test run",
     "test:offline": "SUITE=offline vp test run --test-timeout=60000 --hook-timeout=240000",
+    "test:ui": "node scripts/test-ui.mjs",
     "test:e2e": "SUITE=agent vp test run --test-timeout=900000 --hook-timeout=900000 --reporter=verbose",
     "test:e2e:smoke": "npm run test:e2e -- --tagsFilter smoke"
   },
@@ -45,6 +46,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@antithesishq/bombadil": "0.9.0",
     "@cloudflare/oxlint-config": "0.2.0",
     "@cloudflare/vite-plugin": "^2.0.1",
     "@cloudflare/workers-types": "^5.20261207.1",

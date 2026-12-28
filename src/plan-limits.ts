@@ -107,6 +107,18 @@ export function limitsLeft(limits: PlanLimits | undefined, now: number): PlanLim
   return limits === undefined || windows.length === 0 ? undefined : { at: limits.at, windows };
 }
 
+/** What is left of each subscription, in a line for an agent. */
+export function plansLine(plans: Limits["plans"]): string {
+  const said = Object.entries(plans).map(([provider, { at, windows }]) => {
+    const parts = windows.map(
+      ({ hours, used, resetsAt }) =>
+        `${Math.round((1 - used) * 100)}% of ${hours} h until ${new Date(resetsAt).toISOString().slice(0, 16)}Z`,
+    );
+    return `${provider} ${parts.join(", ")} (as of ${new Date(at).toISOString().slice(0, 16)}Z)`;
+  });
+  return said.length === 0 ? "" : `Left of your owner's subscriptions: ${said.join("; ")}`;
+}
+
 /** `provider`, telling what the headers of its answers say, refusals among them. */
 export function providerWithHeaders<TApi extends Api>(
   provider: Provider<TApi>,

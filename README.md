@@ -170,6 +170,7 @@ The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.
 
 - `npm run dev:offline` runs the Worker and page at `http://localhost:8788` with no Docker, sign-in or network. The model repeats your message and calls tools named on lines such as `/schedule {"action":"list"}`. Agents get no sandbox. It prints the rest.
 - `npm run dev:pi` adds a Pi with the plugin in `clients/pi-roam`, signed in to that Worker. It prints what to open and press.
+- `npm run test:ui -- [seconds] [width] [height]` explores that page by itself with [Bombadil](https://github.com/antithesishq/bombadil), pressing as a finger does, and says which rule of `test/ui/page.rules.ts` broke and after which presses. The rules say what always holds, such as that nothing lies over the buttons. A bug on screen is worth a rule there.
 - `node scripts/preview-page.mjs` serves the page with invented agents, which are at the top of the script.
 
 ## Deploy

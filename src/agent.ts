@@ -146,7 +146,7 @@ import { skillsText } from "./skills";
 import { parseTestCopy } from "./test-copy";
 import { audioBlock, readAudio } from "./audio";
 import { imageBlock } from "./message-images";
-import { agyLimits, limitsIn, providerWithHeaders } from "./plan-limits";
+import { agyLimits, limitsIn, plansLine, providerWithHeaders } from "./plan-limits";
 import type { PlanLimits } from "./plan-limits";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
@@ -1720,14 +1720,18 @@ export class Agent extends DurableObject<Env> {
       {
         name: "agents_list",
         description:
-          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out. Your own id is marked.",
+          "List your owner's cloud agents as a parent/child fleet tree (id, status, model, sandbox, spend, what wakes it, whose move it is, task) without waking other agents. Archived agents are left out. Your own id is marked. The last line says how much is left of each model subscription.",
         parameters: { type: "object", properties: {} },
         replay: "safe",
         execute: async () => {
           const owner = await this.#owner();
-          const rows = await this.#controlFor(owner).listAgents(owner);
+          const control = this.#controlFor(owner);
+          const [rows, { plans }] = await Promise.all([
+            control.listAgents(owner),
+            control.planLimits(owner),
+          ]);
           const tree = formatFleetTree(rows);
-          const text = tree
+          const agents = tree
             .map(({ agent: a, depth }) => {
               const indent = "  ".repeat(depth);
               const sandboxTag = a.sandbox ? " sandbox:on" : "";
@@ -1740,7 +1744,9 @@ export class Agent extends DurableObject<Env> {
               return `${indent}${a.id}${selfTag}\t[${a.status}${sandboxTag}${costTag}${wakeTag}]\t${a.name}\t${a.model}\t${new Date(a.createdAt).toISOString()}\n${indent}  ${moveLine(moveOf(a))}\n${indent}  task: ${a.task.slice(0, 300)}`;
             })
             .join("\n");
-          return { output: [{ type: "text", text: text || "No agents." }] };
+          const left = plansLine(plans);
+          const text = [agents || "No agents.", left].filter(Boolean).join("\n\n");
+          return { output: [{ type: "text", text }] };
         },
       },
       {

@@ -1,7 +1,13 @@
 import { createModels } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it, vi } from "vite-plus/test";
-import { agyLimits, limitsIn, limitsLeft, providerWithHeaders } from "../src/plan-limits.ts";
+import {
+  agyLimits,
+  limitsIn,
+  limitsLeft,
+  plansLine,
+  providerWithHeaders,
+} from "../src/plan-limits.ts";
 
 it("reads the limits a subscription's answers carry, and nothing from others", () => {
   const headers = {
@@ -108,4 +114,13 @@ it("reads what the Antigravity CLI prints of its Gemini models", () => {
   });
   expect(agyLimits("Quota info unavailable", 0)).toBeUndefined();
   expect(agyLimits("{}", 0)).toBeUndefined();
+});
+
+it("tells an agent what is left of each subscription, or nothing", () => {
+  const windows = [{ hours: 168, used: 0.77, resetsAt: Date.parse("2026-12-30T12:12:50Z") }];
+  const at = Date.parse("2026-12-28T13:24:31Z");
+  expect(plansLine({ antigravity: { at, windows } })).toBe(
+    "Left of your owner's subscriptions: antigravity 23% of 168 h until 2026-12-30T12:12Z (as of 2026-12-28T13:24Z)",
+  );
+  expect(plansLine({})).toBe("");
 });

@@ -1108,8 +1108,9 @@ const live = (id) => ({
   tools: id === "works" ? [LONG_TEST] : [],
   queued: queuedByAgent.get(id) ?? [],
   compacting: false,
-  model: "anthropic/claude-opus-5-5",
-  thinking: "medium",
+  model: agents.find((one) => one.id === id)?.model ?? "anthropic/claude-opus-5-5",
+  thinking: agents.find((one) => one.id === id)?.thinking ?? "medium",
+  speed: agents.find((one) => one.id === id)?.speed,
 });
 const entriesOf = (one) => {
   if (!chats.has(one.id)) {
@@ -1384,7 +1385,10 @@ const WRITES = {
     Object.assign(one, { portals: one.portals?.filter(({ port }) => port !== close) });
     return undefined;
   },
-  settings: () => {},
+  settings: (one, { model, thinking, speed }) => {
+    Object.assign(one, { model, thinking, speed });
+    tell(one.id, { type: "update", entries: [], live: live(one.id) });
+  },
   compact: () => {},
   sharing: (one, { sharing }) =>
     Object.assign(one, { sharing: sharing === "private" ? undefined : sharing }),
