@@ -61,7 +61,7 @@ Source: `clients/pi-roam/awaited.ts`, `clients/pi-roam/whose-move.ts`, `clients/
 
 ## Landings and watches
 
-A branch the agent committed to can be local, pushed without a pull request, in an open pull request, merged but awaiting release, or over. “Over” can include a closed pull request; it does not always mean shipped. A reported landing and news of checks have separate clocks. A webhook can arrive before GitHub status has been read again. A watch is a request to report events; a landing is progress of the branch. No Ship button is created by ending a watch. A branch not over and an active watch each prevent a quiet family being swept into the archive.
+A branch the agent committed to can be local, pushed without a pull request, in an open pull request, merged but awaiting release, or over. “Over” can include a closed pull request; it does not always mean shipped. A reported landing and news of checks have separate clocks. When GitHub reports a pull request closed or merged, an older “PR open” label disappears and a branch check is due immediately. An older response cannot bring it back. A later reopening can. Silence while the check runs does not mean the work reached the main branch or was released. A watch is a request to report events; a landing is progress of the branch. No Ship button is created by ending a watch. A branch not over and an active watch each prevent a quiet family being swept into the archive.
 
 ## Variants
 

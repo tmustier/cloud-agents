@@ -12,7 +12,14 @@ import {
   targetUrl,
   watchMessage,
 } from "./github-watch";
-import type { Check, ChecksNews, GitHubNews, Suite, WatchTarget } from "./github-watch";
+import type {
+  Check,
+  ChecksNews,
+  GitHubNews,
+  PullClosure,
+  Suite,
+  WatchTarget,
+} from "./github-watch";
 import { formatError, isJsonObject } from "./parse";
 
 // agent-default (not a user rule): 2026-12-23 — GitGuardian took 6 s longer than Actions; a delivery has 30 s in all.
@@ -52,6 +59,7 @@ export class GitHubWatches extends LifecycleCapability {
   readonly #token: () => string | undefined;
   /** Where GitHub sends deliveries. */
   readonly #address: () => string;
+  readonly #closed: (repo: string, number: number, closure: PullClosure) => Promise<void>;
   readonly #hear: (agentId: string, id: string, text: string) => Promise<void>;
   /** One change of a repository's webhook at a time. */
   readonly #turns = new Map<string, Promise<void>>();
@@ -60,12 +68,14 @@ export class GitHubWatches extends LifecycleCapability {
     sql: SqlStorage,
     token: () => string | undefined,
     address: () => string,
+    closed: (repo: string, number: number, closure: PullClosure) => Promise<void>,
     hear: (agentId: string, id: string, text: string) => Promise<void>,
   ) {
     super("github-watches");
     this.#sql = sql;
     this.#token = token;
     this.#address = address;
+    this.#closed = closed;
     this.#hear = hear;
     sql.exec(`CREATE TABLE IF NOT EXISTS github_hooks (
       repo TEXT PRIMARY KEY, hook_id INTEGER NOT NULL, secret TEXT NOT NULL)`);
@@ -178,6 +188,9 @@ export class GitHubWatches extends LifecycleCapability {
       await this.#tellChecks(repo, news.sha, await this.#watchingCommit(watches, news.sha));
       return;
     }
+    if (news.closure !== undefined) {
+      await this.#closed(repo, news.number, news.closure);
+    }
     for (const watch of watches.filter(({ number }) => number === news.number)) {
       await this.#tell(watch, news);
     }
@@ -252,6 +265,9 @@ export class GitHubWatches extends LifecycleCapability {
     }
     for (const news of found) {
       if (news?.kind === "message") {
+        if (news.closure !== undefined) {
+          await this.#closed(repo, news.number, news.closure);
+        }
         await this.#tell(watch, news);
       }
     }

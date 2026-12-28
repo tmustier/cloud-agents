@@ -1,4 +1,5 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
+import type { JsonValue } from "./parse";
 import { isJsonObject } from "./parse";
 
 /**
@@ -15,12 +16,38 @@ export const isDraftKey = (key: string): boolean => /^[\w-]{1,100}$/.test(key);
 
 /** What the page sent to keep; undefined when it is not a draft or too long to be one. */
 export function parseDraft(body: JsonObject): Draft | undefined {
-  const { message, at } = body;
-  if (!Array.isArray(message) || typeof at !== "number" || !Number.isFinite(at)) {
+  const { at } = body;
+  const message = partsOf(body);
+  return message !== undefined && typeof at === "number" && Number.isFinite(at)
+    ? { message, at }
+    : undefined;
+}
+
+function partsOf({ message }: JsonObject) {
+  if (!Array.isArray(message)) {
     return undefined;
   }
   const parts = message.filter((part) => typeof part === "string" || isJsonObject(part));
   return parts.length === message.length && JSON.stringify(parts).length <= MOST_BYTES
-    ? { message: parts, at }
+    ? parts
     : undefined;
+}
+
+export const isRevision = (value: JsonValue | undefined): value is string =>
+  typeof value === "string" && (value === "" || /^[\da-f-]{36}$/.test(value));
+
+/** A replacement names the exact revision it was edited from. An empty base starts a separate draft. */
+export function draftEdit(body: JsonObject) {
+  const { base, revision } = body;
+  const message = partsOf(body);
+  if (
+    message === undefined ||
+    !isRevision(base) ||
+    !isRevision(revision) ||
+    !revision ||
+    base === revision
+  ) {
+    return undefined;
+  }
+  return { base, revision, message: JSON.stringify(message) };
 }

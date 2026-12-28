@@ -1855,6 +1855,7 @@ const PUSH_KEY =
   "BEKmMBt8nvarhTdd3F0K3OaGebK7Bpa5KhKvks79DALfeZdQsRofrrU_vO5LS_uo4Zl_XZ8jc6WiQBXJx0tU_t0";
 let notified = false;
 const drafts = new Map();
+const savedEdits = new Set();
 
 async function answer(method, path, body, query) {
   const [kind, id, action] = path.split("/").filter(Boolean);
@@ -1898,10 +1899,24 @@ async function answer(method, path, body, query) {
     return method === "GET" ? approvals : decide(id, body);
   }
   if (kind === "drafts") {
+    const versions = drafts.get(id) ?? new Map();
     if (method === "POST") {
-      drafts.set(id, body);
+      const edit = `${id}/${body.revision}`;
+      if (!savedEdits.has(edit)) {
+        savedEdits.add(edit);
+        versions.delete(body.base);
+        if (body.message.length) {
+          versions.set(body.revision, body.message);
+        }
+        drafts.set(id, versions);
+      }
+      return { count: versions.size };
     }
-    return method === "GET" ? (drafts.get(id) ?? { message: [], at: 0 }) : { ok: true };
+    const current = query.get("revision") ?? "";
+    const keys = [...versions.keys()].sort((a, b) => a.localeCompare(b));
+    const revision =
+      keys.find((key) => (query.has("next") ? key > current : key >= current)) ?? keys[0] ?? "";
+    return { revision, message: versions.get(revision) ?? [], count: versions.size };
   }
   if (kind === "push") {
     notified = method === "GET" ? notified : id !== "remove";
@@ -1927,14 +1942,14 @@ async function answer(method, path, body, query) {
         (into ?? repo) && { project: inProject(into?.id) ?? projectOfRepo(repo) },
       ),
     );
+    if (body.sendsDraft) {
+      drafts.get("new")?.delete(body.draftRevision);
+    }
     chats.set(made.id, []);
     hear(made, body.task);
     return made;
   }
   const one = agents.find((known) => known.id === id);
-  if (action === "messages" && body.sendsDraft === true) {
-    drafts.delete(id);
-  }
   const does = (method === "GET" ? READS : WRITES)[action];
   if (
     one === undefined ||
@@ -1943,7 +1958,11 @@ async function answer(method, path, body, query) {
   ) {
     return undefined;
   }
-  return (await does(one, body)) ?? { ok: true };
+  const answer = await does(one, body);
+  if (action === "messages" && body.sendsDraft === true) {
+    drafts.get(id)?.delete(body.draftRevision);
+  }
+  return answer ?? { ok: true };
 }
 
 const TYPES = {

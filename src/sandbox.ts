@@ -410,16 +410,18 @@ export class Sandbox {
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
   #epoch = 0;
-  #starting: Promise<void> | undefined;
-  #saving: { isRoutine: boolean; work: Promise<WorkspaceSnapshotRecord | undefined> } | undefined;
+  #transition: Promise<void> | undefined;
+  #saving:
+    | { isRoutine: boolean; marks: number; work: Promise<WorkspaceSnapshotRecord | undefined> }
+    | undefined;
   #routine: ReturnType<typeof setTimeout> | undefined;
   /** Counts what may have changed files, to notice changes made during a backup. */
   #marks = 0;
   #current: { gen: number; connection: Connection; env: ExecutionEnv } | undefined;
   #active = 0;
   #idle: ReturnType<typeof setTimeout> | undefined;
-  /** Whether the container was started for a script and nothing else has used it since. */
-  #onlyScripts = false;
+  /** The latest script to start, while nothing else has used this machine. */
+  #lastScript: symbol | undefined;
   #workedAt = 0;
   #seenAt = 0;
   /** The machine's CPU time, in microseconds, when `rest` last looked. */
@@ -553,7 +555,7 @@ export class Sandbox {
   }
 
   get canChooseProfile(): boolean {
-    return !this.#container.running && this.#starting === undefined;
+    return !this.#container.running && this.#transition === undefined;
   }
 
   async checkpoint() {
@@ -699,8 +701,8 @@ export class Sandbox {
 
   /** Install route-aware interception before Control can publish a required route. */
   async enableRouting(): Promise<void> {
-    if (this.#starting) {
-      await this.#starting;
+    if (this.#transition) {
+      await this.#transition;
     }
     if (this.running && !this.#routingEnabled) {
       await this.#intercept(await this.#loadOwner(), await this.#loadAllowedDomains(), true);
@@ -709,8 +711,8 @@ export class Sandbox {
   }
 
   async resetBrowserConnections(route: NetworkRoute): Promise<void> {
-    if (this.#starting) {
-      await this.#starting;
+    if (this.#transition) {
+      await this.#transition;
     }
     if (route === "off") {
       if (this.running) {
@@ -748,7 +750,7 @@ export class Sandbox {
     if (!this.#container.running || this.#restoring.get()) {
       return undefined;
     }
-    this.#onlyScripts = false;
+    this.#lastScript = undefined;
     try {
       return await this.#container.getTcpPort(port).fetch(request);
     } catch {
@@ -865,35 +867,22 @@ export class Sandbox {
 
   /** Puts a sandbox that only scripts have used back to sleep, as they may run often. */
   async restAfterScripts(): Promise<void> {
-    if (!this.#onlyScripts || !this.#container.running) {
+    const last = this.#lastScript;
+    if (last === undefined || !this.#container.running) {
       return;
     }
     if (this.dirty) {
       await this.saveWorkspace();
     }
     // Someone may have come meanwhile.
-    if (!this.#onlyScripts || this.#starting !== undefined) {
+    if (this.#lastScript !== last || this.#transition !== undefined) {
       return;
     }
     await this.#profile.saveWithWarning(true);
-    if (!this.#onlyScripts || this.#starting !== undefined) {
+    if (this.#lastScript !== last || this.#transition !== undefined) {
       return;
     }
-    const going = this.#container.destroy("its scripts have finished");
-    this.#starting = going;
-    try {
-      await going;
-      this.#record({
-        event: "sandbox_stopped",
-        instance: this.#running,
-        ...this.#allocation(),
-        why: "scripts",
-      });
-    } finally {
-      if (this.#starting === going) {
-        this.#starting = undefined;
-      }
-    }
+    await this.#destroy("its scripts have finished", "scripts");
   }
 
   async #read(command: string): Promise<string> {
@@ -942,6 +931,9 @@ export class Sandbox {
             return;
           }
           this.#active = Math.max(0, this.#active - 1);
+          if (this.#saving !== undefined) {
+            this.#markUnsaved();
+          }
           this.#touch();
         },
       );
@@ -959,8 +951,8 @@ export class Sandbox {
    */
   async saveWorkspace(isRoutine = false): Promise<WorkspaceSnapshotRecord | undefined> {
     while (this.#saving !== undefined) {
-      const { isRoutine: isPartial, work } = this.#saving;
-      if (isRoutine || !isPartial) {
+      const { isRoutine: isPartial, marks, work } = this.#saving;
+      if (isRoutine || (!isPartial && marks === this.#marks)) {
         return work;
       }
       await work.catch(() => {});
@@ -968,7 +960,7 @@ export class Sandbox {
     if (!this.#container.running) {
       return undefined;
     }
-    const saving = { isRoutine, work: this.#doSaveWorkspace(isRoutine) };
+    const saving = { isRoutine, marks: this.#marks, work: this.#doSaveWorkspace(isRoutine) };
     this.#saving = saving;
     try {
       return await saving.work;
@@ -1038,26 +1030,8 @@ export class Sandbox {
 
   async stop(): Promise<string | undefined> {
     const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
-    const saved = await this.saveWorkspace().catch(() => {});
-    this.#epoch++;
-    this.terminal.end();
-    this.#disconnect();
-    // Wait for any in-flight start to observe the bumped epoch before destroying so a container cannot leak after stop.
-    if (this.#starting !== undefined) {
-      await this.#starting.catch(() => {});
-    }
-    if (this.#container.running) {
-      await this.#container.destroy("stopped by owner");
-      this.#record({
-        event: "sandbox_stopped",
-        instance: this.#running,
-        ...this.#allocation(),
-        why: "asked",
-      });
-    }
-    if (saved !== undefined) {
-      this.#unsaved.set(false);
-    }
+    await this.saveWorkspace().catch(() => {});
+    await this.#destroy("stopped by owner", "asked");
     return warning;
   }
 
@@ -1232,7 +1206,7 @@ export class Sandbox {
 
   /** Deletes the workspace's backups, and has the next container start without them; false while one runs. */
   async deleteBackups(): Promise<boolean> {
-    if (this.#container.running || this.#starting !== undefined) {
+    if (this.#container.running || this.#transition !== undefined) {
       return false;
     }
     const saved = await this.#loadWorkspace();
@@ -1250,7 +1224,7 @@ export class Sandbox {
 
   /** Has the next container start with the backup before the latest, which then takes that one's place. */
   async usePreviousBackup(): Promise<WorkspaceSnapshotRecord> {
-    if (this.#container.running || this.#starting !== undefined) {
+    if (this.#container.running || this.#transition !== undefined) {
       throw new Error("The sandbox is running. Stop it first.");
     }
     const saved = await this.#loadWorkspace();
@@ -1297,12 +1271,15 @@ export class Sandbox {
   async #start(epoch: number, reason: WakeReason): Promise<void> {
     const isForScript = reason === "script";
     if (!isForScript) {
-      this.#onlyScripts = false;
-    } else if (!this.#container.running && this.#starting === undefined) {
-      this.#onlyScripts = true;
+      this.#lastScript = undefined;
+    } else if (
+      this.#lastScript !== undefined ||
+      (!this.#container.running && this.#transition === undefined)
+    ) {
+      this.#lastScript = Symbol("script");
     }
-    if (this.#starting !== undefined) {
-      await this.#starting;
+    while (this.#transition !== undefined) {
+      await this.#transition;
     }
     if (epoch !== this.#epoch) {
       throw new Error("Sandbox was stopped while starting");
@@ -1495,12 +1472,12 @@ export class Sandbox {
           this.#markUnsaved();
         }
       })();
-      this.#starting = run;
+      this.#transition = run;
       try {
         await run;
       } finally {
-        if (this.#starting === run) {
-          this.#starting = undefined;
+        if (this.#transition === run) {
+          this.#transition = undefined;
         }
       }
     }
@@ -1545,14 +1522,14 @@ export class Sandbox {
 
   /** Stops the machine once nobody has worked on it or used it for a while, after saving it; when to call again, if ever. */
   async rest(): Promise<number | undefined> {
-    if (this.#starting !== undefined) {
+    if (this.#transition !== undefined) {
       return Date.now() + BUSY_LOOK_MS;
     }
     if (!this.#container.running) {
       return undefined;
     }
     if (this.#restoring.get()) {
-      return this.#stopIdle("its files were not restored");
+      return this.#destroy("its files were not restored", "idle");
     }
     if (this.#active > 0 || this.#waiting > 0) {
       this.noteActivity();
@@ -1592,6 +1569,7 @@ export class Sandbox {
     }
     const worked = this.#workedAt;
     const seen = this.#seenAt;
+    const marks = this.#marks;
     const due = left?.includes("programs")
       ? Math.max(this.#workedAt + PROGRAMS_IDLE_MS, this.restsAt)
       : this.restsAt;
@@ -1607,32 +1585,47 @@ export class Sandbox {
     }
     // Someone may have come meanwhile.
     const isBack = this.#workedAt !== worked || this.#seenAt !== seen;
-    if (isBack || this.#active > 0 || this.#starting !== undefined) {
+    if (
+      isBack ||
+      this.#marks !== marks ||
+      this.#active > 0 ||
+      this.#waiting > 0 ||
+      this.#transition !== undefined
+    ) {
       return Math.max(this.restsAt, Date.now() + BUSY_LOOK_MS);
     }
-    return this.#stopIdle("nobody worked on it for a while");
+    return this.#destroy("nobody worked on it for a while", "idle");
   }
 
-  async #stopIdle(reason: string): Promise<undefined> {
-    this.#epoch++;
-    this.terminal.end();
-    this.#disconnect();
-    const going = this.#container.destroy(reason);
-    this.#starting = going;
+  async #destroy(reason: string, why: "idle" | "scripts" | "asked"): Promise<undefined> {
+    if (why !== "scripts") {
+      this.#epoch++;
+      this.terminal.end();
+      this.#disconnect();
+    }
+    const going = (async () => {
+      if (this.#transition !== undefined) {
+        await this.#transition.catch(() => {});
+      }
+      if (this.#container.running) {
+        await this.#container.destroy(reason);
+        this.#record({
+          event: "sandbox_stopped",
+          instance: this.#running,
+          ...this.#allocation(),
+          why,
+        });
+        this.#cpu = undefined;
+      }
+    })();
+    this.#transition = going;
     try {
       await going;
-      this.#record({
-        event: "sandbox_stopped",
-        instance: this.#running,
-        ...this.#allocation(),
-        why: "idle",
-      });
     } finally {
-      if (this.#starting === going) {
-        this.#starting = undefined;
+      if (this.#transition === going) {
+        this.#transition = undefined;
       }
     }
-    this.#cpu = undefined;
     return undefined;
   }
 
@@ -1692,13 +1685,18 @@ export class Sandbox {
 
   /** Resolves once the machine is up with its files, and its project set up or that failed. */
   async ready(): Promise<void> {
-    if (this.#isPrepared && this.#container.running && !this.#restoring.get()) {
-      await this.#refreshSecrets();
-      this.noteActivity();
-      return;
-    }
     this.#waiting++;
     try {
+      if (
+        this.#transition === undefined &&
+        this.#isPrepared &&
+        this.#container.running &&
+        !this.#restoring.get()
+      ) {
+        await this.#refreshSecrets();
+        this.noteActivity();
+        return;
+      }
       await this.#enter("tools");
       if (this.#project.get() !== undefined) {
         this.#project.prepared(await this.#read(AWAIT_PROJECT));

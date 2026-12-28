@@ -10,7 +10,7 @@ The message box is a rounded field at the bottom of the chat: a "+" button ("Att
 
 The box holds plain text and *chips*. A chip is a small token that stands in the text where the caret was: an attached file, a file of the agent's picked with `@`, a whole answer quoted with "Quote answer", a comment on a changed line from Changes, or an answer picked on a live page or map. The chip’s words become plain text. Uploaded files travel separately by ID.
 
-Whatever is in the box is a *draft*. It is kept per agent, in the tab at once and on the Worker 0.7 s after the last change, so it survives a reload and follows the owner to another device. There is one draft per agent and one for the new-agent screen.
+Whatever is in the box is a *draft*. It is kept per agent, in the tab at once and on the Worker 0.7 s after the last change, so it survives a reload and follows the owner to another device. Each agent and the new-agent screen have their own drafts. Competing edits can leave more than one saved copy.
 
 Once the words no longer fit on one line beside the buttons, the text takes the full width and the controls move underneath. The box grows to 12 lines (or 40 % of the window's height if that is less), then scrolls inside itself. Shorten the text to fit beside the controls and they return to one line (`web/roomy.ts`).
 
@@ -50,7 +50,7 @@ stateDiagram-v2
 
 ### Starting
 
-Opening a chat does not put the caret in the box (the new-agent screen does). The box shows what this tab last had for this agent; then the page asks the Worker for its copy, and if that is newer and the owner has not touched the box since it opened, the box is replaced with the Worker's copy. This is how a draft written elsewhere arrives. It happens once, when the box opens; a box that stays open never looks again.
+Opening a chat does not put the caret in the box (the new-agent screen does). The box starts with this tab’s copy. On opening, focus and a change of the latest message receipt, an untouched box can take a saved revision from the Worker. An unsaved edit stays in place.
 
 Things that put content in the box without typing:
 
@@ -225,16 +225,16 @@ Source: `web/draft.ts` (`toSend`), `web/line-comment.ts` (`lineWords`), `src/pro
 
 ### Drafts
 
-One draft per agent, plus one named `new` for the new-agent screen (one for all projects). A draft is the box's content exactly: strings and chips, including uploaded files' ids and quotes' full text, at most 200,000 characters as stored.
+A separate set of drafts per agent, plus one set named `new` for the new-agent screen (one for all projects). A draft is the box's content exactly: strings and chips, including uploaded files' ids and quotes' full text, at most 200,000 characters as stored.
 
 | Moment | What happens |
 | --- | --- |
-| Any change | Written to the tab's storage at once, with the time. |
-| 0.7 s without a change | Given to the Worker. An empty box is sent too, and makes the Worker forget the draft. |
+| Any change | Written to the tab's storage at once, with an edit ID and the ID of the saved version it started from. |
+| 0.7 s without a change | Given to the Worker. An empty box removes only the version it was edited from. |
 | The page is hidden, closed, or comes back online | Every draft the Worker lacks is sent at once. A draft over 60,000 characters cannot ride on a closing page and is only sent while the page lives. |
 | Saving fails | Silent. Tried again at the next change, hide, or return of the network. |
-| Opening a box | The tab's copy shows; the Worker's replaces it if it is newer and the box is untouched. |
-| Send | Saving pauses; the Worker records the clearing when it takes the message. |
+| Opening a box | The tab’s saved revision is preferred if still available; an untouched box can adopt another. |
+| Send | Saving pauses; accepting the message removes just the submitted revision. |
 | Signed out | Drafts the Worker has are removed from the tab; drafts it could not be given stay in the tab. The open box keeps what it shows. |
 | The tab is closed | The tab's copy is gone. The Worker's stays. |
 
@@ -242,11 +242,11 @@ What the owner experiences:
 
 - **Reload:** the draft is back, chips and uploaded files included (seen). A file still uploading is not.
 - **Another device, or a new tab:** the draft is there on opening the agent, if 0.7 s had passed or the first page had been hidden (seen in the preview with two tabs: "from first tab" appeared in the new tab).
-- **Two boxes open:** on focus, on opening and when the latest message receipt changes, an untouched box can adopt a newer draft, including an empty one. An edited box is not overwritten. The Worker keeps the time of a clearing; sending advances the saved draft’s version. The two devices still compare local clocks, with no merge of competing edits.
+- **Two boxes open:** on focus, on opening and when the latest message receipt changes, an untouched box can adopt a newer draft, including an empty one. An edited box is not overwritten. If two devices change the same revision, the Worker keeps both new versions. Neither device’s clock decides which one wins. “2 drafts saved” and “Switch drafts” appear above the box. Switching saves the current draft first and cycles through the copies. Sending or clearing one leaves the other available with “1 draft saved” and “Open draft”. No automatic merge.
 - **Signed out while typing:** the list shows "You're signed out." with "Sign in"; the page does not reload itself while the caret is in a field; the box keeps its text. Sending fails and writes the text back with the same notice inside the box ([picture](../pictures/composing/wide-signed-out-send-text-back-with-sign-in-notice.png)). "Sign in" reloads; the text is back afterwards (seen with a stand-in for the sign-out).
-- **Nothing on screen says** a draft is saved, unsaved, adopted from elsewhere, or older than the one on another device.
+- **A single draft** normally has no save indicator. If a switch cannot save the current draft, the box keeps its text and reports the failure.
 
-Source: `web/draft.ts`, `web/message-box.tsx`, `web/kept.ts`, `src/drafts.ts`, `src/control.ts` (`keepDraft`, `dropDraft`), `test/drafts.test.ts`.
+Source: `web/draft.ts`, `web/message-box.tsx`, `web/kept.ts`, `src/drafts.ts`, `src/control.ts` (`draftVersion`, `editDraft`, `dropDraft`), `test/drafts.test.ts`.
 
 ### The on-screen keyboard on a phone
 
@@ -296,7 +296,7 @@ After any of these the owner is left in the same chat with the box as it was, ex
 
 **Access and sharing.** A member with prompt access composes with the same box. Their attachments are stored with the agent's owner. Their drafts are their own. With read access there is no box.
 
-**What is kept, and where.** The draft: this tab (session storage, key `draft/<agent id>`) and the Worker (one row per person and agent). Uploaded files: the Worker, from the moment the chip loses its line, whether or not the message is ever sent. The undo history and the "Added to your message" notes: the page's memory. Nothing on the device for good; on start the page moves any draft an earlier release left in the device's lasting storage into the tab and deletes it there.
+**What is kept, and where.** The draft: this tab (session storage, key `draft/<agent id>`) and the Worker (one row per active revision for this person and agent). Uploaded files: the Worker, from the moment the chip loses its line, whether or not the message is ever sent. The undo history and the "Added to your message" notes: the page's memory. Nothing on the device for good; on start the page moves any draft an earlier release left in the device's lasting storage into the tab and deletes it there.
 
 **Parents and children.** No difference. A child's box composes for the child.
 
@@ -320,6 +320,6 @@ The save limit counts the stored representation, not just visible text. Quotes, 
 
 ## Open questions and verification
 
-Seen on the offline Worker at 390 and 1440 px: Stop while typing, microphone and phone controls, a draft adopted on first opening a second tab, then cleared in both tabs after sending. Earlier preview pictures show December 26, not the present controls. Voice provider behaviour and hardware keyboards were read from code, not exercised on a physical phone. [Finding decisions](../verdicts/composing.md).
+Seen on the offline Worker at 390 and 1440 px: Stop while typing, microphone and phone controls, a draft adopted on first opening a second tab, then cleared in both tabs after sending. On the offline Worker, two Chrome clients at 390 and 1280 px with clocks one day behind and ahead switched between conflicting drafts, sent one and opened the other. Earlier preview pictures show December 26, not the present controls. Voice provider behaviour and hardware keyboards were read from code, not exercised on a physical phone. [Finding decisions](../verdicts/composing.md).
 
 Verified against tmustier/cloud-agents commit `899fe9d`.

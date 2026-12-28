@@ -87,7 +87,7 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/hooks.ts`, `web/main.tsx`,
 | Another wake | A deferred family may return | A new request for the owner cuts short Later. |
 | Reload | Folds survive; project filter resets | A cached list can precede the fresh one. |
 | Hide and return | No read just for being hidden | Returning requests the current list. |
-| Network loss | A failure notice can sit above old rows | The chat link and list can recover separately. |
+| Network loss | A failed refresh stays visible while the saved rows scroll | The chat link and list can recover separately. |
 | Sign-in ends | Sign in again | The page clears cached work on detecting sign-out. |
 | Another device or member | No shared filter | Reads on another device affect the next refresh. |
 | Target changes | Rename changes row text | Archiving splits the active and archived trees. |
@@ -103,7 +103,7 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/hooks.ts`, `web/main.tsx`,
 
 **Archived agents.** A restored family is placed by its current state.
 
-**Offline and reconnection.** The visible page normally reads every five seconds and on return. The open agent’s working state can come from the live conversation first.
+**Offline and reconnection.** The visible page normally reads every five seconds and on return. After a failed read, the notice stays in view even at the bottom of the list. It gives the last successful refresh time or says “Showing the saved list.” A fresh list clears it. The open agent’s working state can come from the live conversation first.
 
 **Other devices and members.** Shared rows identify their owner when known. A view-only member cannot decide an approval.
 
@@ -123,4 +123,4 @@ An entire project can consist of folded sections. A project filter goes away if 
 
 Seen in Chrome preview at 390 and 1440 px: sections, questions versus approval, project strip and opening another row by keyboard. Timing, ordering and missed-run cutoffs checked in source and section tests. The preview’s invented states are not a test of delivery.
 
-Verified against tmustier/cloud-agents commit `5985339`.
+Verified against tmustier/cloud-agents commit `5985339`, with failed list refreshes checked at `3551dbc`.

@@ -133,6 +133,8 @@ import { objectName } from "./object-name.ts";
 
 registerLazyOAuthFlows();
 
+const jobThread = (channel: string, ts: string) => `slack-job:${JSON.stringify([channel, ts])}`;
+
 export type { ApprovalDecision };
 
 export type DecidedApproval = {
@@ -280,6 +282,7 @@ export class Control extends DurableObject<Env> {
       ctx.storage.sql,
       () => this.secret(this.#owner(), "github"),
       () => `${env.WORKER_ORIGIN}/github/events/${encodeURIComponent(this.#owner())}`,
+      (repo, number, closure) => this.#landings.closed(repo, number, closure),
       (agentId, id, text) => exports.Agent.getByName(agentId).hear("GitHub", id, text),
     );
     this.#landings = new Landings(
@@ -325,19 +328,9 @@ export class Control extends DurableObject<Env> {
           ? exports.Job.getByName(`${this.#owner()}:${name}`).review(cursor)
           : undefined,
       send: async (text, signal, active) => {
-        const owner = this.#owner();
-        const user = slackPerson(await exports.Directory.getByName("directory").user(owner));
-        const botToken = await this.#resolveSlackBotToken(owner);
-        if (user === undefined || !botToken) {
-          throw new Error("Slack is not set up");
-        }
-        signal.throwIfAborted();
-        if (!active()) {
-          return;
-        }
-        const sent = await slackPostMessage({ botToken, user, text, signal });
-        if (!sent.ok) {
-          throw new Error("Slack did not accept the job alert");
+        const delivery = await this.#messageInSlack({ signal, active }, text);
+        if (delivery.kind !== "delivered" && active()) {
+          throw new Error(delivery.why);
         }
       },
       report: (job, complete) => {
@@ -442,6 +435,11 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS drafts (
 				owner TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
 				PRIMARY KEY (owner, key))`);
+      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS draft_versions (
+        owner TEXT NOT NULL, key TEXT NOT NULL, revision TEXT NOT NULL, message TEXT NOT NULL,
+        PRIMARY KEY (owner, key, revision))`);
+      this.ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS active_draft_versions
+        ON draft_versions (owner, key, revision) WHERE message <> '[]'`);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS push_devices (
 				owner TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
 				created_at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (owner, endpoint))`);
@@ -1321,10 +1319,10 @@ export class Control extends DurableObject<Env> {
   }
 
   async #messageInSlack(
-    agentId: string,
+    target: string | { signal: AbortSignal; active: () => boolean },
     text: string,
-    blocks: Array<SlackBlock>,
-    onSent: (sent: SlackPostResult) => void,
+    blocks?: Array<SlackBlock>,
+    onSent?: (sent: SlackPostResult) => void,
     active?: () => boolean,
   ): Promise<Delivery> {
     const owner = this.#owner();
@@ -1332,15 +1330,26 @@ export class Control extends DurableObject<Env> {
       post: async () => {
         const botToken = await this.#resolveSlackBotToken(owner);
         const user = slackPerson(await exports.Directory.getByName("directory").user(owner));
-        return botToken === undefined || user === undefined || active?.() === false
-          ? undefined
-          : slackPostMessage({ botToken, user, text: slackEscape(text), blocks });
+        if (botToken === undefined || user === undefined || active?.() === false) {
+          return undefined;
+        }
+        if (typeof target !== "string") {
+          target.signal.throwIfAborted();
+          return target.active()
+            ? slackPostMessage({ botToken, user, text, signal: target.signal })
+            : undefined;
+        }
+        return slackPostMessage({ botToken, user, text: slackEscape(text), blocks });
       },
       keep: (sent) => {
-        onSent(sent);
+        onSent?.(sent);
         const { channel, ts } = sent;
         if (channel !== undefined && ts !== undefined) {
-          this.bindSlackThread(channel, ts, owner, agentId);
+          if (typeof target === "string") {
+            this.bindSlackThread(channel, ts, owner, target);
+          } else {
+            this.ctx.storage.kv.put(jobThread(channel, ts), true);
+          }
         }
       },
       register: async ({ channel, ts }) => {
@@ -1351,7 +1360,13 @@ export class Control extends DurableObject<Env> {
     });
     if (delivery.kind !== "delivered") {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-      console.log(JSON.stringify({ event: "slack_message_failed", agentId, ...delivery }));
+      console.log(
+        JSON.stringify({
+          event: "slack_message_failed",
+          agentId: typeof target === "string" ? target : undefined,
+          ...delivery,
+        }),
+      );
     }
     return delivery;
   }
@@ -1381,13 +1396,83 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Forgets the draft for `key`, which was sent. */
-  dropDraft(key: string): void {
+  /** Forgets the text but remembers the revision so a retried save cannot restore it. */
+  dropDraft(key: string, revision?: string): void {
+    if (revision !== undefined) {
+      this.ctx.storage.sql.exec(
+        `UPDATE draft_versions SET message = '[]'
+         WHERE owner = ? AND key = ? AND revision = ? AND message <> '[]'`,
+        this.#owner(),
+        key,
+        revision,
+      );
+      return;
+    }
     this.ctx.storage.sql.exec(
       "UPDATE drafts SET message = '[]', at = at + 1 WHERE owner = ? AND key = ?",
       this.#owner(),
       key,
     );
+  }
+
+  #adoptDraft(key: string) {
+    const draft = this.draft(key);
+    if (draft === undefined || draft.message === "[]") {
+      return;
+    }
+    this.ctx.storage.sql.exec(
+      "INSERT INTO draft_versions VALUES (?, ?, ?, ?)",
+      this.#owner(),
+      key,
+      crypto.randomUUID(),
+      draft.message,
+    );
+    this.dropDraft(key);
+  }
+
+  #draftCount(key: string) {
+    return this.ctx.storage.sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM draft_versions WHERE owner = ? AND key = ? AND message <> '[]'",
+        this.#owner(),
+        key,
+      )
+      .one().n;
+  }
+
+  /** Prefers the revision in this editor, or cycles to the next saved copy. */
+  draftVersion(key: string, revision: string, next: boolean) {
+    this.#adoptDraft(key);
+    const row = this.ctx.storage.sql
+      .exec<{ message: string; revision: string }>(
+        `SELECT message, revision FROM draft_versions WHERE owner = ? AND key = ? AND message <> '[]'
+       ORDER BY revision ${next ? ">" : ">="} ? DESC, revision LIMIT 1`,
+        this.#owner(),
+        key,
+        revision,
+      )
+      .toArray()[0];
+    return {
+      message: row?.message ?? "[]",
+      revision: row?.revision ?? "",
+      count: this.#draftCount(key),
+    };
+  }
+
+  /** Consumes only the edited revision. Two edits of the same base leave both drafts recoverable. */
+  editDraft(key: string, edit: { message: string; base: string; revision: string }) {
+    this.#adoptDraft(key);
+    if (edit.message !== "[]") {
+      this.ctx.storage.sql.exec(
+        "INSERT OR IGNORE INTO draft_versions VALUES (?, ?, ?, ?)",
+        this.#owner(),
+        key,
+        edit.revision,
+        edit.message,
+      );
+    }
+    this.dropDraft(key, edit.base);
+    return { count: this.#draftCount(key) };
   }
 
   /** The key browsers subscribe with, made the first time one asks. */
@@ -1665,7 +1750,10 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  slackThreadAgent(channel: string, threadTs: string): string | undefined {
+  slackThread(channel: string, threadTs: string): { agentId: string } | { job: true } | undefined {
+    if (this.ctx.storage.kv.get(jobThread(channel, threadTs)) === true) {
+      return { job: true };
+    }
     const row = this.ctx.storage.sql
       .exec<{ agent_id: string }>(
         "SELECT agent_id FROM slack_threads WHERE channel = ? AND thread_ts = ?",
@@ -1673,7 +1761,7 @@ export class Control extends DurableObject<Env> {
         threadTs,
       )
       .toArray()[0];
-    return row?.agent_id;
+    return row && { agentId: row.agent_id };
   }
 
   async postSlackReply(
@@ -2049,13 +2137,8 @@ export class Control extends DurableObject<Env> {
     if (created) {
       await exports.Agent.getByName(record.id).start(record);
     }
-    const user = slackPerson(await exports.Directory.getByName("directory").user(owner));
-    const botToken = await this.#resolveSlackBotToken(owner);
     const text = `${jump.text} An agent is finding out why: ${origin}/a/${record.id}`;
-    const sent =
-      user === undefined || botToken === undefined
-        ? undefined
-        : await slackPostMessage({ botToken, user, text: slackEscape(text) });
+    const delivery = await this.#messageInSlack(record.id, text);
     // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
     console.log(
       JSON.stringify({
@@ -2063,7 +2146,7 @@ export class Control extends DurableObject<Env> {
         owner,
         day,
         agentId: record.id,
-        told: sent?.ok === true,
+        told: delivery.kind === "delivered",
         text,
       }),
     );

@@ -36,6 +36,16 @@ The next group changed the treatment of six original reports and H-29. The [new 
 
 **Release checks.** The combined build at `84a0e62` includes the concurrent phone text layout and Restore changes. Production-mode builds before and after merging the new offline runner (`ba9816c`) matched across all 346 output files. `9950d0c` changes the two new tests to restart that same prebuilt Worker. After testing the busy Archive by its commitment rather than racing Dismiss, the prebuilt Worker passed 89 of 89 offline cases (`aa1b74f`). Separating four independent portal startup outcomes kept each within the standard test deadline (`1e1185f`); `npm run check`, 910 unit tests, 69 Pi tests and nine model configurations passed. `test:ui` tried 724 actions at 402×780 and 570 at 1424×850 without a broken rule. The combined live suite passed 28 tests, with the same five missing GitHub cases.
 
+The first follow-up reached production in [154e554](https://github.com/tmustier/cloud-agents/commit/154e5546d91bf6ca1c6eeddc6d01085459e7487a), with the profile-loading repair, updated runtime and reactions. [Workers Builds](https://github.com/tmustier/cloud-agents/runs/162100449729) finished on 28 December at 23:02 UTC.
+
+### Second group: a second writer, a failed refresh and the right Slack thread
+
+- **CO-11:** two devices edit one draft with clocks two days apart. Both survive, sending one keeps the other, and repeating an acknowledged edit does not revive it. A first integrated run reached 95/96: a receipt or window focus during Open draft could silently cancel the switch. The regression interleaves the two reads; the explicit choice now wins. See [draft tests](../../../test/drafts.test.ts) and the two-device Worker test.
+- **L28/W-12:** lose a refresh deep in the list, see the same stale-data warning until a successful read, and replay an older repository result after a close or merge. See [the Worker tests](../../../test/offline.e2e.test.ts) and [repository transitions](../../../test/landing.test.ts).
+- **S18:** a reply to a job alert has no agent to prompt. A reply to a cost alert belongs to the investigator already named in the thread. A fresh Slack message still starts an agent.
+
+`5c97d66` passed checks, 947 unit tests, 74 client tests, 96 offline tests and eight model configurations. This integration also includes the separate workspace persistence fix: [the sandbox tests](../../../test/sandbox.test.ts) exercise the storage implementation itself; [SandboxLifecycle](../../../specs/SandboxLifecycle.tla) checks the remaining model.
+
 ## Paths worth repeating
 
 | Situation | Reproduction and expected observation | Evidence |

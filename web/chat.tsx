@@ -66,6 +66,7 @@ import {
   useTimeline,
 } from "./hooks.ts";
 import { BackIcon, ChangesIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
+import { draftRevision } from "./draft.ts";
 import type { MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { providerIn } from "./model-families.ts";
@@ -716,6 +717,7 @@ export function Chat({
           steer,
           id: key,
           sendsDraft,
+          ...(sendsDraft && { draftRevision: draftRevision(id) }),
           ...(suggestedFor !== undefined && { suggestedFor }),
         });
       } catch (error) {

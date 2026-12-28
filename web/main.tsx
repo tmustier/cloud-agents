@@ -27,6 +27,7 @@ import type { LiveBusy } from "./list-motion.ts";
 import { liveCall } from "./live-call.ts";
 import { back, useAgents, useModels, useNarrow, useRoute, useSignInAgain } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
+import { followKeyboard } from "./keyboard.ts";
 import { Newer } from "./newer.tsx";
 import { useNotificationPresses, useNotificationsWhileSignedIn } from "./notifications.tsx";
 import { Palette } from "./palette.tsx";
@@ -243,22 +244,6 @@ function Page() {
       ) : null}
     </main>
   );
-}
-
-/** iOS lays the page out under its keyboard; only the visual viewport knows what is left. */
-function followKeyboard(viewport: VisualViewport) {
-  const fit = () => {
-    document.documentElement.style.setProperty(
-      "--page-height",
-      `${viewport.height * viewport.scale}px`,
-    );
-    if (viewport.scale === 1) {
-      window.scrollTo(0, 0);
-    }
-  };
-  viewport.addEventListener("resize", fit);
-  viewport.addEventListener("scroll", fit);
-  fit();
 }
 
 tidyDevice();

@@ -470,6 +470,18 @@ p.under {
   scrollbar-gutter: stable;
 }
 
+.list-problem {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--semantic-color-background-canvas);
+}
+
+.list-problem > .notice {
+  margin: 0;
+  padding-inline: 16px;
+}
+
 .scroll {
   isolation: isolate;
   flex: 1;
@@ -4238,6 +4250,15 @@ a.sub:active {
 .watching svg {
   inline-size: 18px;
   block-size: 18px;
+}
+
+.draft-copies {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px 2px;
+  font-size: var(--text-dense);
 }
 
 .box {

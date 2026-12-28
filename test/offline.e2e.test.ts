@@ -131,8 +131,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const isMine = mkdirSync(join(TAKEN, name), { recursive: true }) !== undefined;
       skip(!isMine, "Another run has it");
     }
-    // What a test leaves unsent is there on every device of the owner, so also in the next test's page.
-    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
+    for (;;) {
+      const { json } = await worker.api("GET", "/drafts/new?revision=");
+      if (
+        !isJsonObject(json) ||
+        typeof json["count"] !== "number" ||
+        typeof json["revision"] !== "string"
+      ) {
+        throw new Error(`Unexpected new draft: ${JSON.stringify(json)}`);
+      }
+      if (json["count"] === 0) {
+        return;
+      }
+      const cleared = await worker.api("POST", "/drafts/new", {
+        message: [],
+        base: json["revision"],
+        revision: randomUUID(),
+      });
+      expect(cleared.json).toEqual({ count: json["count"] - 1 });
+    }
   });
 
   beforeAll(async () => {
@@ -615,6 +632,67 @@ describe("the Worker and its page, without containers and with a stand-in model"
         [parent, repeated, changed].map((id) => worker.api("POST", `/agents/${id}/archive`)),
       );
     } finally {
+      await worker.api("DELETE", "/credentials/slack-bot");
+    }
+  });
+
+  it("keeps a job alert reply out of the fleet but starts a task on a fresh Slack DM", async () => {
+    await slackButtons();
+    await slackBot("offline-bot");
+    const watch = "/job-watches/missing-slack-job";
+    const seen = (await rows("/offline/slack")).length;
+    const post = (part: string) =>
+      vi.waitUntil(
+        async () =>
+          (await rows("/offline/slack"))
+            .slice(seen)
+            .find((row) => String(row["text"]).includes(part)),
+        WAIT,
+      );
+    try {
+      await worker.api("PUT", watch);
+      const notice = await post("missing-slack-job is missing");
+      const before = await listed();
+      async function send(ts: string, root?: JsonObject) {
+        const body = JSON.stringify({
+          type: "event_callback",
+          event_id: `Evt${ts}`,
+          event: {
+            type: "message",
+            channel_type: "im",
+            channel: (root ?? notice)?.["channel"],
+            user: "U0FFL1NE",
+            ts,
+            thread_ts: root?.["ts"],
+            text: "Check why the job is missing",
+          },
+        });
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const response = await fetch(`${worker.url}/slack/events`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-slack-request-timestamp": timestamp,
+            "x-slack-signature": await signSlackRequest("offline-slack", timestamp, body),
+          },
+          body,
+        });
+        expect(response.status).toBe(200);
+      }
+      expect(notice?.["ts"]).toBeTruthy();
+      await send("8888.000001", notice);
+      await post("outside this thread");
+      expect(sorted(await listed())).toEqual(sorted(before));
+      await send("8888.000002");
+      await post("Started agent");
+      expect(await listed()).toHaveLength(before.length + 1);
+      const investigator = await start('/alert_owner {"message":"Investigation in progress"}');
+      const alert = await post("Investigation in progress");
+      await send("8888.000003", alert);
+      await says(investigator, "user", "Check why the job is missing");
+      expect(await listed()).toHaveLength(before.length + 2);
+    } finally {
+      await worker.api("DELETE", watch);
       await worker.api("DELETE", "/credentials/slack-bot");
     }
   });
@@ -1503,6 +1581,52 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("keeps a failed refresh visible while scrolled and clears it on recovery", async () => {
+    const id = await start("List refresh");
+    await says(id, "assistant", "You said: List refresh");
+    const { page, during, until, shows } = await openPage("/", { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector(".list .scroll") !== null`);
+      await page.run(`(async () => {
+        const real = window.fetch;
+        const list = await (await real("/api/list")).json();
+        const row = list.agents.find(one => one.id === "${id}");
+        const agents = Array.from({length: 36}, (_, i) => ({...row, id: "row-"+i, name: "Chat "+i, pinned: true}));
+        window.fetch = async (input, init) => {
+          if (String(input) !== "/api/list") return real(input, init);
+          if (window.fail) throw new TypeError("offline");
+          if (window.hold) await new Promise(resolve => { window.releaseOld = resolve; });
+          return Response.json({ agents, approvals: [] });
+        };
+        window.refreshList = () => window.dispatchEvent(new Event("online"));
+        window.refreshList();
+      })()`);
+      await shows("Chat 35");
+      await page.run(`(() => {
+        window.listScroll = document.querySelector(".list .scroll");
+        listScroll.scrollTop = 480;
+        window.hold = true;
+      })()`);
+      await until(`(refreshList(), typeof window.releaseOld === "function")`);
+      await page.run(`window.hold = false; window.fail = true`);
+      await until(
+        `(refreshList(), document.querySelector(".list .notice")?.innerText.includes("List last updated"))`,
+      );
+      await page.run(`releaseOld()`);
+      const visible = `(() => {
+        const notice = document.querySelector(".list .notice")?.getBoundingClientRect();
+        return notice !== undefined && notice.top >= document.querySelector(".list .bar").getBoundingClientRect().bottom && notice.bottom <= innerHeight && listScroll.scrollTop >= 480;
+      })()`;
+      await until(visible);
+      await page.run(`listScroll.scrollTop = listScroll.scrollHeight`);
+      expect((await page.run(visible)).value).toBe(true);
+      await page.run(`window.fail = false`);
+      await until(
+        `(refreshList(), document.querySelector(".list .notice") === null && listScroll.scrollTop >= 480)`,
+      );
+    });
+  });
+
   it("shows a single retry when Settings cannot load, keeps Voice and recovers the requested part", async () => {
     const { page, press, until, shows, during } = await openPage("/", { width: 402, height: 780 });
     await during(async () => {
@@ -2181,6 +2305,116 @@ describe("the Worker and its page, without containers and with a stand-in model"
     ).toBe("no-store");
   });
 
+  it("keeps both draft revisions across stale sends, clears and retries", async () => {
+    const id = await start("Draft revisions");
+    const path = `/drafts/${id}`;
+    const read = async (revision = "") =>
+      (await worker.api("GET", `${path}?revision=${revision}`)).json;
+    const edit = async (base: string, revision: string, text: string) =>
+      (await worker.api("POST", path, { message: text ? [text] : [], base, revision })).json;
+    await worker.api("POST", path, { message: ["old page"], at: 9_999_999_999_999 });
+    const adopted = await read();
+    if (!isJsonObject(adopted) || typeof adopted["revision"] !== "string") {
+      throw new Error("No migrated draft");
+    }
+    const base = adopted["revision"];
+    expect(adopted).toMatchObject({ message: ["old page"], count: 1 });
+    const left = crypto.randomUUID();
+    const right = crypto.randomUUID();
+    await Promise.all([edit(base, left, "left"), edit(base, right, "right")]);
+    expect(await edit(base, left, "left")).toMatchObject({ count: 2 });
+    expect(await edit(base, crypto.randomUUID(), "")).toMatchObject({ count: 2 });
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: "older",
+      sendsDraft: true,
+      draftRevision: base,
+    });
+    expect(await read(left)).toMatchObject({ message: ["left"], count: 2 });
+    expect(await read(right)).toMatchObject({ message: ["right"], count: 2 });
+    await worker.api("POST", `/agents/${id}/messages`, {
+      text: "left",
+      sendsDraft: true,
+      draftRevision: left,
+    });
+    expect(await edit(base, left, "left")).toMatchObject({ count: 1 });
+    expect(await read()).toMatchObject({ message: ["right"], count: 1 });
+    expect(await edit(right, crypto.randomUUID(), "")).toMatchObject({ count: 0 });
+  });
+
+  it("keeps only the last unsent draft under every ordering of two edits per device and late retries", async () => {
+    let serial = 0;
+    const edit = (base: string, text: string) => ({
+      base,
+      revision: `00000000-0000-4000-8000-${String(++serial).padStart(12, "0")}`,
+      message: text ? [text] : [],
+    });
+    const shared = edit("", "Plan");
+    const phone = edit(shared.revision, "On the train");
+    const cleared = edit(phone.revision, "");
+    const desk = edit(shared.revision, "In the office");
+    const latest = edit(desk.revision, "In the office tomorrow");
+    const orders = [
+      [phone, cleared, desk, latest],
+      [phone, desk, cleared, latest],
+      [phone, desk, latest, cleared],
+      [desk, latest, phone, cleared],
+      [desk, phone, latest, cleared],
+      [desk, phone, cleared, latest],
+    ];
+    for (const [index, order] of orders.entries()) {
+      const path = `/drafts/retry-${index}`;
+      const writes = [shared, ...order];
+      for (const write of writes) {
+        await worker.api("POST", path, write);
+      }
+      for (const retry of writes) {
+        expect((await worker.api("POST", path, retry)).json).toEqual({ count: 1 });
+      }
+      expect((await worker.api("GET", `${path}?revision=`)).json).toEqual({
+        count: 1,
+        revision: latest.revision,
+        message: latest.message,
+      });
+    }
+  });
+
+  it("switches between competing drafts on two devices with opposite clock skew", async () => {
+    const id = await start("Shared draft");
+    await worker.api("POST", `/drafts/${id}`, {
+      message: ["Plan"],
+      base: "",
+      revision: crypto.randomUUID(),
+    });
+    const phone = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await phone.during(async () => {
+      const desk = await openPage(`/a/${id}`);
+      await desk.during(async () => {
+        for (const side of [phone, desk]) {
+          await side.until(`${BOX}?.textContent === "Plan"`);
+          await side.page.run(
+            `(() => {const now=Date.now; Date.now=()=>now()+${side === phone ? -86_400_000 : 86_400_000}; ${BOX}.focus(); document.execCommand('selectAll');})()`,
+          );
+        }
+        await desk.write("From desk");
+        await desk.until(
+          `JSON.parse(sessionStorage.getItem("draft/${id}"))?.isSaved && ${BOX}.textContent === "From desk"`,
+        );
+        await phone.write("From phone");
+        await phone.shows("2 drafts saved");
+        await phone.press(".draft-copies button");
+        await phone.until(`${BOX}.textContent === "From desk"`);
+        await phone.press(".draft-copies button");
+        await phone.until(`${BOX}.textContent === "From phone"`);
+        await phone.press('button[aria-label="Send"]');
+        await phone.shows("1 draft saved");
+        await phone.until(`${BOX}.textContent === ""`);
+        await phone.press(".draft-copies button");
+        await phone.until(`${BOX}.textContent === "From desk"`);
+        await desk.until(`${BOX}.textContent === "From desk"`);
+      });
+    });
+  });
+
   it("makes a key for browsers to subscribe with, and takes no subscription from elsewhere", async () => {
     const { json } = await worker.api("GET", "/push");
     expect(json).toMatchObject({ key: expect.stringMatching(/^B[\w-]{86}$/), on: false });
@@ -2781,7 +3015,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await until(`${BOX}?.textContent === "Refused"`);
     });
-    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
   });
 
   it("tries again after a failure with the model picked beside it, which the next new agent starts with", async () => {
@@ -2852,6 +3085,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.type("Short again");
       await until(isBeside);
       await until(isWhole);
+    });
+  });
+
+  it("fits a new agent above a phone's keyboard that opens and closes without a word to the page", async () => {
+    const { page, until, during } = await openPage("/new", { width: 402, height: 874 });
+    const leaves = (height: number) =>
+      page.run(
+        `Object.defineProperty(visualViewport, "height", { configurable: true, value: ${height} })`,
+      );
+    const endsBy = (from: number, to: number) =>
+      until(`(() => {
+        const card = document.querySelector(".setup").getBoundingClientRect();
+        const field = document.querySelector(".field").getBoundingClientRect();
+        return card.bottom <= field.top && field.bottom > ${from} && field.bottom <= ${to};
+      })()`);
+    await during(async () => {
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await page.run(`${BOX}.focus()`);
+      await leaves(741);
+      await endsBy(488, 741);
+      await leaves(488);
+      await endsBy(400, 488);
+      await page.run(`${BOX}.blur()`);
+      await leaves(874);
+      await endsBy(741, 874);
     });
   });
 

@@ -33,7 +33,7 @@ Source: `src/slack.ts` (`parseSlackEventPayload`, `parseSlackCommand`), `src/ind
 
 ### Becoming a run
 
-An unbound thread gets a top-level agent on the default model. A bound thread gets a message, not another start notice. During work a plain reply steers, as do `!steer text` and `steer: text`. `!queue text` or `queue: text` waits for the run to end. There is no reaction, queue position or typing indicator. `!status` is a snapshot.
+An ordinary unbound thread gets a top-level agent on the default model. A reply to a tracked job alert gets instructions to send a new direct message outside that thread; it does not start a task. A reply to a Cloudflare cost alert goes to the investigator linked in it. A bound thread gets a message, not another start notice. During work a plain reply steers, as do `!steer text` and `steer: text`. `!queue text` or `queue: text` waits for the run to end. There is no reaction, queue position or typing indicator. `!status` is a snapshot.
 
 ### While the agent works
 
@@ -106,7 +106,7 @@ A later schedule, watch, child report or page message does not by itself owe the
 ## Edge cases
 
 - A channel mention in an existing human thread can start an agent. Later mentions in that thread address the same agent.
-- One agent can have several bound threads; nobody is given a list of them. Job and cost alerts without an agent binding behave differently: replying can start an agent.
+- One agent can have several bound threads; nobody is given a list of them. Older job and cost alerts sent before the bot recorded their thread references can still start a new agent on reply.
 - A stale button does not silently approve a newer call with identical arguments. Older key-only buttons can be ambiguous. Use `!approvals` for a fresh card.
 - The lists do not announce items beyond the display limit. A short id is not enough for a CLI command that needs the full agent id.
 

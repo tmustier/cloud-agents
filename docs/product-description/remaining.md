@@ -2,9 +2,9 @@
 
 At [the first follow-up](https://github.com/tmustier/cloud-agents/commit/147320d), 149 of the 425 original reports had not been fixed, superseded or identified as duplicates. They are not 149 separate bugs. The [original steps](raw/) and [verdict by ID](verdicts/) explain each one. `S4` is Slack; `S-4` is Settings.
 
-**Now:** 6 fixed, 18 still to do and 125 kept on purpose for now. The six initial questions about policy are settled: one successful alert route (G-3 and S12), no separate unread mark or notification route for other writers yet (SH-1 and SH-2), and less disclosure to members (S-22 and ST22). None now needs a decision.
+**Now:** 10 fixed, 14 still to do and 125 kept on purpose for now. The six initial questions about policy are settled: one successful alert route (G-3 and S12), no separate unread mark or notification route for other writers yet (SH-1 and SH-2), and less disclosure to members (S-22 and ST22). None now needs a decision.
 
-## Fixed after the first follow-up · 6
+## Fixed after the first follow-up · 10
 
 | IDs | What to check |
 | --- | --- |
@@ -12,17 +12,17 @@ At [the first follow-up](https://github.com/tmustier/cloud-agents/commit/147320d
 | G-24, INS-11 | Ask a child directly. Its new question can reach the owner even after an unrelated alert. A matching question need not arrive twice. |
 | INS-22 | An empty or failed last step cannot turn the previous progress sentence into the answer. |
 | S10 | Decide elsewhere. The private approval notification and the card returned by `!approvals` both lose their buttons. |
+| S18 | A reply to a job alert explains how to start a separate task. A cost-alert reply is for the agent investigating the cost, not a new agent. |
+| CO-11 | Type in the same draft on two devices a day apart by their clocks. Both versions remain available; sending one does not consume the other. |
+| L28, W-12 | A failed refresh stays visible on a long list. A fresh merge or close invalidates earlier repository status; a late old read cannot put it back. |
 
 The separate additional finding **H-29** is fixed too: a late manual compaction failure leaves a receipt that survives restart. It is outside the 149.
 
-## Still to do · 18
+## Still to do · 14
 
 | IDs | What to change, and how to tell it worked |
 | --- | --- |
 | AP-14, AP-18 | In the existing approval record distinguish who requested work from who decided, with time and a link to the call. Preserve mixed or unknown authors rather than blaming the most recent writer. |
-| S18 | A reply to a cost or job alert can accidentally start a paid, unrelated agent. Identify those alert threads and explain how to start a task explicitly. |
-| CO-11 | Test simultaneous edits on devices with skewed clocks. Detect competing revisions and keep a recoverable copy rather than silently losing the newer draft. |
-| L28, W-12 | A failed refresh must still be apparent after scrolling. Invalidate stale repository status when newer webhook news contradicts it. Test disconnection and out-of-order arrivals. |
 | PD-16, PD-25 | Measure actual hit areas and test the critical secondary text on touch. Expand missed targets without spreading out the list; make necessary hover-only information reachable. |
 | TR-22 | Offer “Show all” only for the call with omitted content. Test a turn with two calls, only one clipped. |
 | ST13, ST21 | Name the agents affected by project removal, distinguish active families from total agents and explain that existing grants survive. Avoid promising Undo. |
