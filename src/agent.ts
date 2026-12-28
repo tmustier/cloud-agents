@@ -3088,22 +3088,25 @@ export class Agent extends DurableObject<Env> {
         isUser,
       );
       if (isUser) {
-        kv.put<Array<Ask>>("asks", settled?.left ?? []);
+        const left = settled?.left ?? [];
+        kv.put<Array<Ask>>("asks", left);
         kv.put("lastAnswer", operationId);
+        await this.#controlFor(envelope.owner)
+          .noteAsked(envelope.owner, this.#selfId(), left)
+          .catch(() => {});
+      } else {
+        this.ctx.waitUntil(
+          this.#controlFor(envelope.owner).restoreAgents(envelope.owner, [this.#selfId()]),
+        );
       }
-      if (envelope.source === "user") {
-        this.#noteAsked(envelope.owner);
-      }
-      this.ctx.waitUntil(
-        this.#controlFor(envelope.owner).restoreAgents(envelope.owner, [this.#selfId()]),
-      );
     }
     this.sync.trigger();
     return { operationId: receipt.operationId, accepted: receipt.accepted };
   }
 
   #noteAsked(owner: string): void {
-    this.ctx.waitUntil(this.#controlFor(owner).noteAsked(owner, this.#selfId()));
+    const asks = this.ctx.storage.kv.get<Array<Ask>>("asks") ?? [];
+    this.ctx.waitUntil(this.#controlFor(owner).noteAsked(owner, this.#selfId(), asks));
   }
 
   async #inputOf(envelope: MessageEnvelope): Promise<UserMessage["content"]> {

@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, expect, it } from "vite-plus/test";
 import { attentionOf } from "../src/outcome.ts";
-import { writeLater, writeReport, writeSeen, writeStep } from "../src/agent-rows.ts";
+import { writeAsked, writeLater, writeReport, writeSeen, writeStep } from "../src/agent-rows.ts";
 
 let database = new DatabaseSync(":memory:");
 const sql = {
@@ -26,7 +26,7 @@ beforeEach(() => {
   database.exec(`CREATE TABLE agents (id TEXT, owner TEXT, status TEXT, activity TEXT, topics TEXT, sandbox INTEGER,
     pending_approvals INTEGER, usage_input INTEGER, usage_output INTEGER, usage_cost REAL, updated_at INTEGER,
     archived_at INTEGER, said_through INTEGER, owed INTEGER, seen_through INTEGER, needs_answer INTEGER, replies TEXT, asks TEXT, retry TEXT, seen_at INTEGER,
-    needs_at INTEGER, said_at INTEGER, later TEXT)`);
+    needs_at INTEGER, said_at INTEGER, asked_at INTEGER, later TEXT)`);
   database.exec("INSERT INTO agents (id, owner, status) VALUES ('a1', 'ada', 'idle')");
 });
 
@@ -119,4 +119,56 @@ it("keeps until when its owner put it off", () => {
   expect(row()).toMatchObject({ later: '{"at":1,"until":5}' });
   writeLater(sql, "ada", "a1", undefined);
   expect(row()).toMatchObject({ later: null });
+});
+
+it("switches an agent to working at once when its owner replies or answers", () => {
+  const q1 = { id: "q1", question: "Build voice?", options: [], at: 100 };
+  const q2 = { id: "q2", question: "Ship now?", options: [], at: 100 };
+  report({
+    status: "idle",
+    activity: "2 questions: Build voice?",
+    needsAnswer: true,
+    replies: ["Yes"],
+    asks: [q1, q2],
+    updatedAt: 500,
+  });
+  writeLater(sql, "ada", "a1", { at: 600 });
+  database.exec("UPDATE agents SET archived_at = 700 WHERE id = 'a1'");
+
+  writeAsked(sql, "ada", "a1", [q2], 1200);
+  expect(row()).toMatchObject({
+    status: "running",
+    activity: null,
+    needs_answer: 0,
+    replies: null,
+    asks: JSON.stringify([q2]),
+    asked_at: 1200,
+    updated_at: 1200,
+    archived_at: null,
+    later: null,
+  });
+
+  writeStep(sql, "ada", "a1", "Running tests", 1300);
+  writeAsked(sql, "ada", "a1", [], 1400);
+  expect(row()).toMatchObject({
+    status: "running",
+    activity: "Running tests",
+    asks: null,
+    asked_at: 1400,
+    updated_at: 1400,
+  });
+  expect(
+    attentionOf({
+      status: "running",
+      pendingApprovals: 0,
+      owed: true,
+      archived: false,
+      needsAnswer: false,
+      asks: false,
+    }),
+  ).toEqual({});
+
+  report({ status: "waiting_approval", pendingApprovals: 1 });
+  writeAsked(sql, "ada", "a1", [], 1500);
+  expect(row()).toMatchObject({ status: "waiting_approval", activity: "Running tests" });
 });

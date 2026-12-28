@@ -13,7 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentAsk, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import { ancestorsOf, canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
@@ -28,6 +28,7 @@ import {
 } from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { useArchive } from "./away.ts";
+import type { ReplyHandle } from "./hooks.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
@@ -121,6 +122,7 @@ type ActivePanel =
 export function Chat({
   id,
   agents,
+  rawAsks,
   approvals,
   models,
   showChanges,
@@ -128,10 +130,12 @@ export function Chat({
   portal,
   refresh,
   markRead,
+  onReply,
   onLiveBusy,
 }: {
   id: string;
   agents: ReadonlyArray<AgentRow>;
+  rawAsks?: ReadonlyArray<AgentAsk> | undefined;
   approvals: Approvals;
   models: Models | undefined;
   showChanges: boolean;
@@ -139,6 +143,7 @@ export function Chat({
   portal: number | undefined;
   refresh: () => Promise<void>;
   markRead?: (id: string) => void;
+  onReply?: ((id: string) => ReplyHandle) | undefined;
   onLiveBusy?: ((busy: boolean | undefined) => void) | undefined;
 }) {
   const agent = agents.find((one) => one.id === id);
@@ -582,14 +587,20 @@ export function Chat({
   const post = ({ text, files, key }: Sent, steer: boolean, sendsDraft: boolean) => {
     atEnd.current = true;
     onLiveBusy?.(true);
+    const reply = onReply?.(id);
     return send(key, text, async () => {
       try {
         await api.send(id, { text, files, steer, id: key, sendsDraft });
       } catch (error) {
+        reply?.failed();
         onLiveBusy?.(reportedBusy);
         throw error;
       }
-      void refresh();
+      if (reply === undefined) {
+        void refresh();
+      } else {
+        reply.delivered();
+      }
     });
   };
   const figures = {
@@ -829,7 +840,12 @@ export function Chat({
               </AgentsContext>
             </LiveAnswersContext>
             <ApprovalCards approvals={asked} />
-            {agent !== undefined && <Questions agent={agent} onAnswered={refresh} />}
+            {agent !== undefined && (
+              <Questions
+                agent={rawAsks === undefined ? agent : { ...agent, asks: rawAsks }}
+                onAnswered={refresh}
+              />
+            )}
             {live?.queued.map((message) => (
               <Said
                 key={`queued-${message.id}`}

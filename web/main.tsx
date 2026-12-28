@@ -21,7 +21,7 @@ import { useWithoutAway } from "./away.ts";
 import { tidyDevice } from "./device.ts";
 import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
-import { applyLiveBusy } from "./list-motion.ts";
+import { applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
 import type { LiveBusy } from "./list-motion.ts";
 import { liveCall } from "./live-call.ts";
 import { back, useAgents, useModels, useNarrow, useRoute, useSignInAgain } from "./hooks.ts";
@@ -78,15 +78,45 @@ function LoadingView({ title }: { title: string }) {
 function Page() {
   const route = useRoute();
   const narrow = useNarrow();
-  const { agents: listed, approvals: rawApprovals, problem, refresh, markRead } = useAgents();
+  const {
+    agents: listed,
+    approvals: rawApprovals,
+    problem,
+    refresh,
+    markRead,
+    beginReply,
+    listVersion,
+  } = useAgents();
   const withoutAway = useWithoutAway(listed);
-  const { sent } = useHeld();
-  const [liveBusy, setLiveBusy] = useState<LiveBusy>();
-  const currentLive = liveBusy?.id === route.id ? liveBusy : undefined;
-  const agents = useMemo(
-    () => (withoutAway === undefined ? undefined : applyLiveBusy(withoutAway, currentLive)),
-    [withoutAway, currentLive],
+  const { sent, answers: pendingAnswers } = useHeld();
+  const withAnswered = useMemo(
+    () =>
+      withoutAway === undefined ? undefined : applyPendingAnswers(withoutAway, pendingAnswers),
+    [withoutAway, pendingAnswers],
   );
+  const [liveBusy, setLiveBusy] = useState<LiveBusy & { leftAt?: number }>();
+  if (liveBusy !== undefined && liveBusy.id !== route.id && liveBusy.leftAt === undefined) {
+    setLiveBusy({ ...liveBusy, leftAt: listVersion });
+  }
+  const currentLive =
+    liveBusy !== undefined &&
+    (liveBusy.id === route.id || liveBusy.leftAt === undefined || liveBusy.leftAt === listVersion)
+      ? liveBusy
+      : undefined;
+  const agents = useMemo(
+    () => (withAnswered === undefined ? undefined : applyLiveBusy(withAnswered, currentLive)),
+    [withAnswered, currentLive],
+  );
+  useEffect(() => {
+    if (
+      liveBusy !== undefined &&
+      liveBusy.id !== route.id &&
+      liveBusy.leftAt === listVersion &&
+      agents !== withAnswered
+    ) {
+      void refresh();
+    }
+  }, [liveBusy, route.id, listVersion, agents, withAnswered, refresh]);
   const approvals = useMemo<Approvals>(() => {
     const asking = new Set(agents?.flatMap((one) => (one.pendingApprovals > 0 ? [one.id] : [])));
     return {
@@ -101,12 +131,14 @@ function Page() {
   const onLiveBusy = useCallback(
     (busy: boolean | undefined) => {
       if (busy === undefined || route.id === undefined) {
-        setLiveBusy(undefined);
+        setLiveBusy((previous) => (previous?.id === route.id ? undefined : previous));
         return;
       }
       const id = route.id;
       setLiveBusy((previous) =>
-        previous?.id === id && previous.busy === busy ? previous : { id, busy },
+        previous?.id === id && previous.busy === busy && previous.leftAt === undefined
+          ? previous
+          : { id, busy },
       );
     },
     [route.id],
@@ -169,7 +201,8 @@ function Page() {
           <Chat
             key={route.id}
             id={route.id}
-            agents={withoutAway ?? []}
+            agents={agents ?? []}
+            rawAsks={withoutAway?.find((one) => one.id === route.id)?.asks}
             approvals={approvals}
             models={models}
             showChanges={route.changes}
@@ -177,6 +210,7 @@ function Page() {
             portal={route.portal}
             refresh={refresh}
             markRead={markRead}
+            onReply={beginReply}
             onLiveBusy={onLiveBusy}
           />
         </Suspense>

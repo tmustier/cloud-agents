@@ -30,6 +30,12 @@ export type LiveBusy = {
   readonly busy: boolean;
 };
 
+export type PendingAnswer = {
+  readonly agentId: string;
+  readonly ids: ReadonlyArray<string>;
+  readonly at: number;
+};
+
 /**
  * Holds incoming list snapshots while the user has a pointer pressed or a row swipe active,
  * flushing on release only if an update actually arrived during the gesture.
@@ -123,6 +129,73 @@ const EASE_OUT_CUBIC = "cubic-bezier(0.33, 1, 0.68, 1)";
 const EASE_OUT_BACK = "cubic-bezier(0.2, 1.37, 0.4, 1)";
 const ARRIVAL_CLEAR_MS = 1150;
 
+/** Marks an agent as working right when its owner replies or answers, preserving pending approvals. */
+export function asWorking(agent: AgentRow, at?: number): AgentRow {
+  const isAlreadyBusy = agent.status === "running" || agent.status === "waiting_approval";
+  const hasApproval = agent.pendingApprovals > 0 || agent.needsYou === "approval";
+  const {
+    asks: _asks,
+    replies: _replies,
+    needsYou: _needsYou,
+    unread: _unread,
+    archivedAt: _archivedAt,
+    later: _later,
+    retry: _retry,
+    activity,
+    ...rest
+  } = agent;
+  const askedAt = at === undefined ? agent.askedAt : Math.max(agent.askedAt ?? 0, at);
+  return {
+    ...rest,
+    status: hasApproval ? "waiting_approval" : "running",
+    ...(isAlreadyBusy && activity !== undefined && { activity }),
+    ...(isAlreadyBusy && agent.retry !== undefined && { retry: agent.retry }),
+    ...(hasApproval && { needsYou: "approval" as const }),
+    ...(askedAt !== undefined && { askedAt }),
+  };
+}
+
+/**
+ * Applies answered questions that are in their undo window or in flight so the list switches to
+ * working immediately, and stops applying once the server drops those questions.
+ */
+export function applyPendingAnswers(
+  agents: ReadonlyArray<AgentRow>,
+  answers: ReadonlyArray<PendingAnswer>,
+): ReadonlyArray<AgentRow> {
+  if (answers.length === 0) {
+    return agents;
+  }
+  const byAgent = new Map<string, { ids: Set<string>; at: number }>();
+  for (const one of answers) {
+    const entry = byAgent.get(one.agentId);
+    if (entry === undefined) {
+      byAgent.set(one.agentId, { ids: new Set(one.ids), at: one.at });
+    } else {
+      for (const id of one.ids) {
+        entry.ids.add(id);
+      }
+      entry.at = Math.max(entry.at, one.at);
+    }
+  }
+  let changed = false;
+  const next = agents.map((agent) => {
+    const pending = byAgent.get(agent.id);
+    if (pending === undefined || agent.asks === undefined || agent.asks.length === 0) {
+      return agent;
+    }
+    const remaining = agent.asks.filter((ask) => !pending.ids.has(ask.id));
+    if (remaining.length === agent.asks.length) {
+      return agent;
+    }
+    changed = true;
+    return remaining.length === 0
+      ? asWorking(agent, pending.at)
+      : { ...agent, asks: remaining, askedAt: Math.max(agent.askedAt ?? 0, pending.at) };
+  });
+  return changed ? next : agents;
+}
+
 /** Applies an open chat's live busy state ahead of the list's next poll without dropping pending approvals. */
 export function applyLiveBusy(
   agents: ReadonlyArray<AgentRow>,
@@ -145,15 +218,19 @@ export function applyLiveBusy(
       if (!canRun) {
         return agent;
       }
+      const hasOpenAsks = (agent.asks?.length ?? 0) > 0;
       const clearsAsk =
         agent.pendingApprovals === 0 &&
+        !(agent.status === "running" && hasOpenAsks) &&
         (agent.needsYou === "question" || agent.needsYou === "failure");
       if (agent.status === "running" && !clearsAsk) {
         return agent;
       }
       changed = true;
+      const { activity, ...rest } = agent;
       return {
-        ...agent,
+        ...rest,
+        ...(agent.status === "running" && activity !== undefined && { activity }),
         status: "running",
         ...(clearsAsk && { needsYou: undefined }),
       };

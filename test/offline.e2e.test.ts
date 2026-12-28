@@ -1148,6 +1148,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         answers: [{ id: isJsonObject(left) ? left["id"] : "", text }],
       });
     await answers("Tide");
+    const immediate = await listing(id);
+    expect(immediate).toMatchObject({ status: "running" });
+    expect(immediate).not.toHaveProperty("asks");
+    expect(immediate).not.toHaveProperty("needsYou");
     await says(id, "user", "Which name?\n→ Tide");
     await expect(answers("Moon")).rejects.toThrow("not open any more");
     await vi.waitFor(async () => {
@@ -1159,10 +1163,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       expect(await listing(other)).toMatchObject({ needsYou: "question", activity: "Go on?" });
     }, WAIT);
-    await worker.api("POST", `/agents/${other}/messages`, { text: "Never mind" });
+    const mobile = await openPage(`/a/${other}`, { width: 390, height: 844 });
+    await mobile.during(async () => {
+      await mobile.until(`document.querySelectorAll(".chat .option").length > 0`);
+      await mobile.press(".chat .option");
+      await mobile.until(`document.querySelector(".chat .held") !== null`);
+      await mobile.press('.chat button[aria-label^="All agents"]');
+      await mobile.until(`location.pathname === "/"`);
+      await mobile.until(
+        `document.querySelector('[data-section="working"] a[data-agent="${other}"]') !== null && document.querySelector('[data-section="needsYou"] a[data-agent="${other}"]') === null`,
+      );
+      await says(other, "user", "Go on?\n→ Yes");
+    });
+
+    const third = await start(ask({ question: "Keep going?", options }));
     await vi.waitFor(async () => {
-      expect(await listing(other)).not.toHaveProperty("asks");
+      expect(await listing(third)).toMatchObject({ needsYou: "question", activity: "Keep going?" });
     }, WAIT);
+    await worker.api("POST", `/agents/${third}/messages`, { text: "Never mind" });
+    const afterText = await listing(third);
+    expect(afterText).toMatchObject({ status: "running" });
+    expect(afterText).not.toHaveProperty("asks");
+    expect(afterText).not.toHaveProperty("needsYou");
   });
 
   it("hides an agent until later, and shows it sooner when it asks something new", async () => {

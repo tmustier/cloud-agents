@@ -40,7 +40,8 @@ import { LandingBook } from "./landing";
 import type { BranchHead } from "./landing";
 import { Landings } from "./landings";
 import { quietFamilies } from "./quiet";
-import { writeLater, writeReport, writeSeen, writeStep } from "./agent-rows";
+import type { Ask } from "./asks";
+import { writeAsked, writeLater, writeReport, writeSeen, writeStep } from "./agent-rows";
 import { writeEgress } from "./egress-rows";
 import { agentPage, deliverToOwner, slackPerson, tellOwner } from "./owner-message";
 import type { Notified } from "./owner-message";
@@ -1892,14 +1893,9 @@ export class Control extends DurableObject<Env> {
     writeStep(this.ctx.storage.sql, owner, id, step, Date.now());
   }
 
-  /** Keeps when a person last wrote to an agent. */
-  noteAsked(owner: string, id: string): void {
-    this.ctx.storage.sql.exec(
-      "UPDATE agents SET asked_at = ? WHERE owner = ? AND id = ?",
-      Date.now(),
-      owner,
-      id,
-    );
+  /** Keeps when a person last wrote to or answered an agent, and what questions remain open. */
+  noteAsked(owner: string, id: string, asks: ReadonlyArray<Ask> = []): void {
+    writeAsked(this.ctx.storage.sql, owner, id, asks, Date.now());
   }
 
   markSeen(owner: string, id: string, through: number): void {

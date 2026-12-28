@@ -1,3 +1,4 @@
+import type { Ask } from "./asks.ts";
 import { isAgentBusy } from "./protocol.ts";
 import type { AgentFleetReport, AgentRecord, AgentRunState } from "./protocol.ts";
 
@@ -10,6 +11,35 @@ export function writeStep(sql: Sql, owner: string, id: string, step: string, now
      WHERE owner = ? AND id = ? AND status IN ('running', 'waiting_approval')`,
     step,
     now,
+    owner,
+    id,
+  );
+}
+
+/** Keeps that its owner just wrote to or answered an agent, so the list shows it working at once. */
+export function writeAsked(
+  sql: Sql,
+  owner: string,
+  id: string,
+  asks: ReadonlyArray<Ask>,
+  now: number,
+): void {
+  sql.exec(
+    `UPDATE agents
+     SET activity = CASE WHEN status IN ('running', 'waiting_approval') THEN activity ELSE NULL END,
+         retry = CASE WHEN status IN ('running', 'waiting_approval') THEN retry ELSE NULL END,
+         status = CASE WHEN COALESCE(pending_approvals, 0) > 0 THEN 'waiting_approval' ELSE 'running' END,
+         asked_at = ?,
+         updated_at = MAX(COALESCE(updated_at, 0), ?),
+         needs_answer = 0,
+         replies = NULL,
+         asks = ?,
+         archived_at = NULL,
+         later = NULL
+     WHERE owner = ? AND id = ?`,
+    now,
+    now,
+    asks.length === 0 ? null : JSON.stringify(asks),
     owner,
     id,
   );
