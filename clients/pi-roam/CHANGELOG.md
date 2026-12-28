@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- Each approval shows its deadline, accepts an optional reason for refusing and stays usable while another is being decided.
+- Press the cross on a watch or schedule to stop it. The chip offers Undo for five seconds.
+
 ## [0.21.0]
 
 ### Added
