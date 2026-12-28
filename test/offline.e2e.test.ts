@@ -2404,6 +2404,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await touch("pointermove", plus, -14);
       await touch("pointerup", plus, -14);
       await until(`location.pathname === "/new" && location.search === ""`);
+
+      await back();
+      const way = (name: string) => `${item}.parentElement.querySelector('[data-way="${name}"]')`;
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointermove", way("screenshot"));
+      await until(`${way("screenshot")}.dataset.over === ""`);
+      await touch("pointerup", way("screenshot"));
+      await until(`document.querySelector(".hold-new [data-stays]") !== null`);
+      await page.run(`(() => {
+        const input = document.querySelector('.hold-new input[type="file"]');
+        const picked = new DataTransfer();
+        picked.items.add(new File(["a picture"], "IMG_7.svg", { type: "image/svg+xml" }));
+        input.files = picked.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await until(`location.search.startsWith("?project=")`);
+      await until(`${BOX}?.textContent.includes("IMG_7.svg") === true`);
+
+      await page.run(
+        "navigator.mediaDevices.getUserMedia = () => new Promise(() => {}); history.back()",
+      );
+      await until(`location.pathname === "/" && ${isShut}`);
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointermove", way("call"));
+      await touch("pointerup", way("call"));
+      await until(`location.search.startsWith("?project=")`);
+      await until(`document.querySelector(".chat")?.innerText.includes("Hang up") === true`);
     });
   });
 
