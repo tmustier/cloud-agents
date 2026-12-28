@@ -1,4 +1,5 @@
 import type { Ask, AskAnswer } from "./asks.ts";
+import type { Plan } from "./plan.ts";
 import type { Topics } from "./topics.ts";
 import type { PortalRow } from "./portals";
 import { contentTypeOf } from "./content-type.ts";
@@ -138,6 +139,8 @@ export type AgentFleetReport = {
   asks?: Array<Ask>;
   /** What its conversation is about, and where each of it stands. */
   topics?: Topics;
+  /** The steps of what it is doing. */
+  plan?: Plan;
   retry?: ModelRetry;
 };
 
@@ -188,6 +191,8 @@ export type AgentRecord = {
   asks?: Array<Ask>;
   /** What its conversation is about, and where each of it stands. */
   topics?: Topics;
+  /** The steps of what it is doing. */
+  plan?: Plan;
   retry?: ModelRetry;
   pinned?: boolean;
   /** Its owner put it out of sight `at` this time, `until` that one or until it has something new. */

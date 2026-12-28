@@ -1174,8 +1174,16 @@ function Row({
         ? needs
         : "retry";
   const project = isBelow || isOneProject ? undefined : agent.project?.name;
-  const parts = [...(comesBack ? ["Back, as you asked"] : []), ...said];
-  const says = kind !== undefined || comesBack;
+  const news =
+    isAway || kind !== undefined || agent.unread === true
+      ? undefined
+      : familyOf(node).find(({ unread }) => unread === true);
+  const parts = [
+    ...(news === undefined ? [] : [`New from ${news.name}`]),
+    ...(comesBack ? ["Back, as you asked"] : []),
+    ...said,
+  ];
+  const says = kind !== undefined || comesBack || news !== undefined;
   const title = [agent.name, project, whose, landed?.label, ...parts].filter(Boolean).join(" · ");
   return (
     <>
@@ -1196,7 +1204,7 @@ function Row({
       )}
       {says && (
         <span className="line" data-kind={kind}>
-          {parts.join(" · ")}
+          {(news === undefined ? parts : parts.slice(0, 1)).join(" · ")}
         </span>
       )}
     </>

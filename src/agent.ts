@@ -63,6 +63,8 @@ import {
 } from "./approvals";
 import { readAsks, settle, skip } from "./asks";
 import type { Ask } from "./asks";
+import { planText, readPlan } from "./plan";
+import type { Plan } from "./plan";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
 import { draftIn, gmailDraft } from "./ask-view.ts";
@@ -359,6 +361,8 @@ Going ahead: judge for yourself when to act and when to ask first. Say in your l
 ${OUTSIDE_TEXT}
 
 Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. A link to a file on your machine opens nothing for them: send them the file with send_file, or link to it on GitHub. In this order: the result, in a sentence; what you need from them, if anything; then what applies of \`**Chose for you:**\`, \`**Checked:**\`, \`**Not checked:**\` and \`**Left open:**\`, each with a line or a short list; then the rest, kept short, as they often read it on a phone. The page draws those four as a strip below the result and folds what follows them, showing the bold labels of its parts. Put each question with ask_owner, not in prose: in one line that a "yes" can only answer one way, with your pick and what each answer sets off. Your owner sees them with buttons right under your last message, so don't repeat them there. If another agent started you, that agent is the one to ask.
+
+Plan: for work of three steps or more, call plan with its steps before you begin, and again as each is done. Your owner watches it to see how far you are.
 
 Several topics: when this conversation holds more than one thing your owner may come back to, what they put off included, keep where_it_stands up to date. They read it to pick up where they left off, instead of asking you.
 
@@ -2312,6 +2316,38 @@ export class Agent extends DurableObject<Env> {
         },
       },
       {
+        name: "plan",
+        description:
+          "Show your owner the steps of the work in hand, and tick them off as you go. The first call gives the steps; after that `done` alone will do, together with the next step's first call. Give `steps` again when the plan changes. They see it while you work, and it goes away with the work.",
+        parameters: {
+          type: "object",
+          properties: {
+            steps: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                'In the order you do them, each a few plain words your owner understands, such as "Find a car from 1 January": at most 80 characters, and at most 12 steps. An empty list takes the plan away.',
+            },
+            done: {
+              type: "integer",
+              description:
+                "How many steps are done, from the first. The one after them is in hand.",
+            },
+          },
+        },
+        replay: "safe",
+        execute: async (rawArgs) => {
+          const { kv } = this.ctx.storage;
+          const plan = readPlan(rawArgs, kv.get<Plan>("plan"));
+          if (plan instanceof Error) {
+            return toolSays(`${plan.message}. Nothing was changed.`, true);
+          }
+          kv.put<Plan>("plan", plan);
+          this.sync.trigger();
+          return toolSays(planText(plan));
+        },
+      },
+      {
         name: "where_it_stands",
         description:
           "Keep the line at the top of this conversation up to date, which opens to a list of its topics and where each stands. For a conversation that holds several things your owner may come back to, such as restaurants, a hotel and a hairdresser for one trip; it shows from two topics on. Each call replaces the whole list, so repeat what still holds. Without topics it tells you what your owner sees now.",
@@ -3219,6 +3255,10 @@ export class Agent extends DurableObject<Env> {
         const left = settled?.left ?? [];
         kv.put<Array<Ask>>("asks", left);
         kv.delete("skipped");
+        const plan = kv.get<Plan>("plan");
+        if (plan !== undefined && plan.done === plan.steps.length) {
+          kv.delete("plan");
+        }
         kv.put("lastAnswer", operationId);
         await this.#controlFor(envelope.owner)
           .noteAsked(envelope.owner, this.#selfId(), left)
@@ -3250,12 +3290,10 @@ export class Agent extends DurableObject<Env> {
       kv.put<Outcome>("outcome", { ...outcome, needsAnswer: false, replies: [] });
       kv.delete("question");
     }
-    await this.#controlFor(await this.#owner()).noteAsked(
-      await this.#owner(),
-      this.#selfId(),
-      left,
-    );
-    this.sync.trigger();
+    const record = await this.ctx.storage.get<AgentRecord>("record");
+    if (record !== undefined) {
+      await this.#report(record);
+    }
   }
 
   #noteAsked(owner: string): void {
@@ -4689,6 +4727,10 @@ export class Agent extends DurableObject<Env> {
     const topics = kv.get<Topics>("topics");
     if (topics !== undefined && topics.list.length > 0) {
       report.topics = topics;
+    }
+    const plan = kv.get<Plan>("plan");
+    if (plan !== undefined && plan.steps.length > 0) {
+      report.plan = plan;
     }
     if (failure !== undefined) {
       report.activity = whyFailed(failure);

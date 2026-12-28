@@ -163,6 +163,16 @@ const agents = [
     activity: "Added the two dates you gave",
   }),
   agent("works", "Offline mode", 7 * MINUTE, {
+    plan: {
+      steps: [
+        "Read how the page is cached",
+        "Keep the last list on the device",
+        "Run the offline tests",
+        "Try it in five old browsers",
+        "Release it",
+      ],
+      done: 2,
+    },
     repo: APP,
     status: "running",
     sandbox: true,

@@ -1454,6 +1454,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("shows how far a plan is, and closes a question without an answer", async () => {
+    const plan = JSON.stringify({ steps: ["Boil the water", "Pour it", "Drink"], done: 1 });
+    const id = await start(`/plan ${plan}\n${drinkQuestion("What to drink?")}`);
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", asks: [{}], plan: { done: 1 } });
+    }, WAIT);
+    const { page, press, shows, during, until } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await shows("1 of 3");
+      await shows("Boil the water");
+      await press(".questions .skip");
+      await press(".chat .held button");
+      await press(".questions .skip");
+      await vi.waitFor(async () => {
+        expect(await listing(id)).not.toHaveProperty("asks");
+      }, WAIT);
+      expect(await listing(id)).toMatchObject({ status: "idle" });
+      expect(await listing(id)).not.toHaveProperty("needsYou");
+      await until(`document.querySelector(".questions, .agent-plan") === null`);
+    });
+    await page.close();
+    await worker.api("POST", `/agents/${id}/messages`, { text: "Go on" });
+    await says(id, "user", "Skipped without an answer: What to drink?");
+  });
+
   it("says at the top where each topic of a chat stands, and lets an answer be changed later", async () => {
     const topics = [
       { title: "Dinner tonight", state: "yours", note: "Pick one of three." },

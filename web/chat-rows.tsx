@@ -895,6 +895,9 @@ function CallWords({ call }: { call: Call }) {
   if (call.name === "ask_owner") {
     return <b>{isGoing(call) ? "Asking you" : "Asked you"}</b>;
   }
+  if (call.name === "plan") {
+    return <b>{call.arguments["steps"] === undefined ? "Ticked off a step" : "Made a plan"}</b>;
+  }
   if (call.name === "ui") {
     const kind = call.arguments["kind"] ?? "view";
     const isGuide = call.arguments["data"] === undefined;

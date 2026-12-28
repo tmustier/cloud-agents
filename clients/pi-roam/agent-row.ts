@@ -73,6 +73,8 @@ export type AgentRow = {
 	readonly asks?: readonly AgentAsk[] | undefined;
 	/** What its conversation is about and where each of it stood `at` that time. */
 	readonly topics?: { readonly list: readonly AgentTopic[]; readonly at: number } | undefined;
+	/** The steps of what it is doing, and how many of them are done. */
+	readonly plan?: { readonly steps: readonly string[]; readonly done: number } | undefined;
 	/** Its model turned it away, and it asks again at `at` by itself. */
 	readonly retry?: { readonly at: number; readonly why: string } | undefined;
 	readonly pinned?: boolean | undefined;

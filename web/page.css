@@ -2867,6 +2867,70 @@ a.sub:active {
   font-size: var(--text-label);
 }
 
+.agent-plan {
+  padding: 14px 18px 12px;
+  border-radius: var(--round-card);
+  background: var(--fill);
+}
+
+.agent-plan header {
+  display: flex;
+  justify-content: space-between;
+  margin-block-end: 6px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-plan ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-plan li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+  padding-block: 7px;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+  transition: color var(--semantic-transition-feedback);
+}
+
+.agent-plan li:is([data-state="now"], [data-state="next"]) {
+  color: var(--semantic-color-text-primary);
+}
+
+.agent-plan :is(svg, i) {
+  box-sizing: border-box;
+  inline-size: 20px;
+  block-size: 20px;
+  margin-block-start: 2px;
+}
+
+.agent-plan .tick {
+  stroke: var(--semantic-color-background-canvas);
+}
+
+.agent-plan i {
+  scale: 0.8;
+  border: 1.75px dashed currentColor;
+  border-radius: var(--round-full);
+}
+
+.agent-plan [data-state="now"] i {
+  border-color: currentColor var(--pressed) var(--pressed);
+  border-style: solid;
+  animation: turning 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-plan [data-state="now"] i {
+    animation: none;
+  }
+}
+
 .questions {
   display: flex;
   flex-direction: column;
@@ -6232,6 +6296,12 @@ img.logo {
 .sign svg {
   inline-size: 16px;
   block-size: 16px;
+}
+
+@keyframes turning {
+  to {
+    rotate: 1turn;
+  }
 }
 
 @keyframes glimmer {

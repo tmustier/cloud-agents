@@ -41,7 +41,14 @@ import type { BranchHead } from "./landing";
 import { Landings } from "./landings";
 import { quietFamilies } from "./quiet";
 import type { Ask } from "./asks";
-import { writeAsked, writeLater, writeReport, writeSeen, writeStep } from "./agent-rows";
+import {
+  writeAsked,
+  writeLater,
+  writeReport,
+  writeSeen,
+  writeSeenBelow,
+  writeStep,
+} from "./agent-rows";
 import { writeEgress } from "./egress-rows";
 import { agentPage, deliverToOwner, slackPerson, tellOwner } from "./owner-message";
 import type { Notified } from "./owner-message";
@@ -363,6 +370,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "replies", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "asks", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "topics", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "plan", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "retry", "TEXT");
       ensureColumn(this.ctx.storage.sql, "agents", "pinned", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "later", "TEXT");
@@ -1950,6 +1958,9 @@ export class Control extends DurableObject<Env> {
 
   markSeen(owner: string, id: string, through: number): void {
     writeSeen(this.ctx.storage.sql, owner, id, through, Date.now());
+    if (through > 0) {
+      writeSeenBelow(this.ctx.storage.sql, owner, id);
+    }
   }
 
   pinAgent(owner: string, id: string, pinned: boolean): void {
@@ -2877,6 +2888,7 @@ type AgentSqlRow = {
   replies: string | null;
   asks: string | null;
   topics: string | null;
+  plan: string | null;
   retry: string | null;
   pinned: number | null;
   later: string | null;
@@ -3012,6 +3024,10 @@ function toAgentRecord(row: AgentSqlRow): AgentRecord {
   if (row.topics !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
     record.topics = JSON.parse(row.topics);
+  }
+  if (row.plan !== null) {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
+    record.plan = JSON.parse(row.plan);
   }
   if (row.retry !== null) {
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- Written by `reportAgentState` alone.
