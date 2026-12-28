@@ -32,6 +32,8 @@ const header = compile(
 
 // agent-default (not a user rule): 2026-12-28 — space for 50 KiB of JSON-escaped text, diagnostics and a path.
 const MAX_HEADER = 512 * 1024;
+// agent-default (not a user rule): 2026-12-28 — on a live Worker a single event-loop turn split four parallel reads into two processes.
+const COLLECT_MS = 10;
 
 type Request = {
   args: ReadToolInput;
@@ -195,7 +197,7 @@ export function runnerReads(current: () => Connection | undefined) {
       queued = batch;
       active = active.then(async () => {
         await new Promise<void>((resolve) => {
-          setTimeout(resolve, 0);
+          setTimeout(resolve, COLLECT_MS);
         });
         if (queued === batch) {
           queued = undefined;
