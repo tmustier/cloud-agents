@@ -34,6 +34,8 @@ The next group changed the treatment of six original reports and H-29. The [new 
 - **S10:** request a private copy with `!approvals`, refuse on the page, and check that the two exact Slack timestamps are updated without buttons. It cannot discover copies from before tracking started, or edit messages after Slack permanently refuses access.
 - **H-29:** accept a manual compaction, fail it later, restart the Worker and open on a phone. Its saved failure is visible until superseded. A retry can succeed. **INS-22:** the last tool step and its progress cannot substitute for an empty or failed reply. See [the answer-boundary tests](../../../test/last-said.test.ts).
 
+**Release checks.** The combined build at `84a0e62` includes the concurrent phone text layout and Restore changes. Production-mode builds before and after merging the new offline runner (`ba9816c`) matched across all 346 output files. `9950d0c` changes the two new tests to restart that same prebuilt Worker. After testing the busy Archive by its commitment rather than racing Dismiss, the prebuilt Worker passed 89 of 89 offline cases (`aa1b74f`). Separating four independent portal startup outcomes kept each within the standard test deadline (`1e1185f`); `npm run check`, 910 unit tests, 69 Pi tests and nine model configurations passed. `test:ui` tried 724 actions at 402×780 and 570 at 1424×850 without a broken rule. The combined live suite passed 28 tests, with the same five missing GitHub cases.
+
 ## Paths worth repeating
 
 | Situation | Reproduction and expected observation | Evidence |
