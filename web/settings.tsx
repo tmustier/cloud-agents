@@ -1,10 +1,9 @@
-import { useEffect } from "react";
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ComponentProps, MouseEvent, ReactNode } from "react";
 import { api } from "./api.ts";
-import { back, go, useNarrow, useRead } from "./hooks.ts";
+import { back, useNarrow, useRead } from "./hooks.ts";
 import {
   BackIcon,
-  ChevronIcon,
   ConnectionsIcon,
   DetailsIcon,
   KeyIcon,
@@ -44,10 +43,87 @@ const INDEX: ReadonlyArray<ReadonlyArray<SettingsPart>> = [
   ["projects", "members"],
   ["voice", "platform"],
 ];
+const PARTS = INDEX.flat();
+
+// agent-default (not a user rule): 2026-12-28 — how far below the top of what scrolls a part counts as read.
+const READ_AT = 96;
+
+/** Which part is being read. Towards the end the line it is read at moves down, as the last parts never reach the top. */
+function partAt(scroller: HTMLElement): SettingsPart | undefined {
+  const { top } = scroller.getBoundingClientRect();
+  const { clientHeight: height, scrollHeight, scrollTop } = scroller;
+  const left = Math.max(scrollHeight - height - scrollTop, 0);
+  const nearEnd = scrollHeight > height ? Math.max(1 - left / height, 0) ** 2 : 0;
+  const line = top + READ_AT + nearEnd * (height - READ_AT);
+  return PARTS.findLast((part) => {
+    const element = scroller.querySelector(`[data-part="${part}"]`);
+    return element !== null && element.getBoundingClientRect().top <= line;
+  });
+}
+
+/** The part being read, and the way to go to another. One gone to stays in place while what is above it loads. */
+function useReading(asked: SettingsPart | undefined) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const aim = useRef(asked);
+  const [part, setPart] = useState<SettingsPart>(asked ?? "models");
+  const show = useCallback((behavior: ScrollBehavior) => {
+    scroller.current
+      ?.querySelector(`[data-part="${aim.current}"]`)
+      ?.scrollIntoView({ behavior, block: "start" });
+  }, []);
+  const goTo = (next: SettingsPart) => {
+    aim.current = next;
+    setPart(next);
+    show("smooth");
+  };
+  useEffect(() => {
+    if (asked !== undefined) {
+      aim.current = asked;
+      show("instant");
+    }
+  }, [asked, show]);
+  useEffect(() => {
+    const element = scroller.current;
+    const content = element?.firstElementChild;
+    if (element === null || content === null || content === undefined) {
+      return undefined;
+    }
+    const heard = new AbortController();
+    const { signal } = heard;
+    const letGo = () => {
+      aim.current = undefined;
+    };
+    for (const kind of ["pointerdown", "touchstart", "wheel"]) {
+      element.addEventListener(kind, letGo, { passive: true, signal });
+    }
+    window.addEventListener("keydown", letGo, { signal });
+    element.addEventListener(
+      "scroll",
+      () => {
+        const read = aim.current ?? partAt(element);
+        if (read !== undefined) {
+          setPart(read);
+        }
+      },
+      { passive: true, signal },
+    );
+    const grown = new ResizeObserver(() => {
+      if (aim.current !== undefined) {
+        show("instant");
+      }
+    });
+    grown.observe(content);
+    return () => {
+      heard.abort();
+      grown.disconnect();
+    };
+  }, [show]);
+  return { scroller, part, goTo };
+}
 
 /**
- * Your sign-ins, keys, connections and secrets, whose values go in here and are never shown again. A phone shows the
- * index and then one part; a wider screen shows both.
+ * Your sign-ins, keys, connections and secrets, whose values go in here and are never shown again. All parts are on
+ * one page, with an index that follows along: across the top of a phone, and beside them on a wider screen.
  */
 export function Settings({ part: asked }: { part: string | undefined }) {
   const narrow = useNarrow();
@@ -64,7 +140,7 @@ export function Settings({ part: asked }: { part: string | undefined }) {
       keepWorkspace(workspace.value);
     }
   }, [workspace.value]);
-  const part = settingsPart(asked) ?? (narrow ? undefined : "models");
+  const { scroller, part, goTo } = useReading(settingsPart(asked));
 
   const github = credentials.value?.find(({ provider }) => provider === GITHUB);
   const connected = connectors.value?.filter(isListed).length;
@@ -101,71 +177,100 @@ export function Settings({ part: asked }: { part: string | undefined }) {
     }
   };
 
+  const linkTo = (one: SettingsPart) => ({
+    href: `/settings/${one}`,
+    "aria-current": part === one ? ("page" as const) : undefined,
+    onClick: (event: MouseEvent) => {
+      if (!event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        goTo(one);
+      }
+    },
+  });
+
   return (
     <section className="chat" aria-label="Settings">
       <header className="bar">
         <button
           type="button"
           className="icon only-narrow"
-          aria-label={part === undefined ? "All agents" : "All settings"}
-          onClick={() => back(part === undefined ? "/" : "/settings")}
+          aria-label="All agents"
+          onClick={() => back("/")}
         >
           <BackIcon />
         </button>
-        <h1 className="shown">
-          {narrow && part !== undefined ? SETTINGS_PARTS[part] : "Settings"}
-        </h1>
+        <h1>Settings</h1>
+        {narrow && <Strip part={part} linkTo={linkTo} />}
       </header>
-      <div className="scroll" key={part}>
+      <div className="scroll" ref={scroller}>
         <div className="rows settings">
-          {(!narrow || part === undefined) && (
+          {!narrow && (
             <nav className="settings-index" aria-label="Settings">
               {INDEX.map((parts) => (
-                <div key={parts[0]} className="settings-card">
-                  {parts.map((one) => (
-                    <PartLink key={one} part={one} count={counts[one]} isCurrent={part === one} />
-                  ))}
+                <div key={parts[0]}>
+                  {parts.map((one) => {
+                    const Icon = ICONS[one];
+                    const count = counts[one] ?? 0;
+                    return (
+                      <a key={one} className="item-head" {...linkTo(one)}>
+                        <Icon />
+                        <span className="what">{SETTINGS_PARTS[one]}</span>
+                        {count > 0 && <span className="value quiet">{count}</span>}
+                      </a>
+                    );
+                  })}
                 </div>
               ))}
-              {person.value !== undefined && (
-                <p className="quiet">Signed in as {person.value.displayName}</p>
-              )}
             </nav>
           )}
-          {part !== undefined && <div className="settings-part">{shown(part)}</div>}
+          <div className="settings-parts">
+            {PARTS.map((one) => {
+              const Icon = ICONS[one];
+              return (
+                <div key={one} className="settings-part" data-part={one}>
+                  <h2>
+                    <Icon />
+                    {SETTINGS_PARTS[one]}
+                  </h2>
+                  {shown(one)}
+                </div>
+              );
+            })}
+            {person.value !== undefined && (
+              <p className="quiet">Signed in as {person.value.displayName}</p>
+            )}
+          </div>
         </div>
       </div>
     </section>
   );
 }
 
-function PartLink({
+/** The index on a phone, which keeps the part being read in view. */
+function Strip({
   part,
-  count,
-  isCurrent,
+  linkTo,
 }: {
   part: SettingsPart;
-  count: number | undefined;
-  isCurrent: boolean;
+  linkTo: (part: SettingsPart) => ComponentProps<"a">;
 }) {
-  const Icon = ICONS[part];
-  const path = `/settings/${part}`;
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const element = strip.current;
+    const current = element?.querySelector<HTMLElement>("[aria-current]");
+    if (element !== null && current !== null && current !== undefined) {
+      const { left, width } = current.getBoundingClientRect();
+      const by = left + width / 2 - element.getBoundingClientRect().left - element.clientWidth / 2;
+      element.scrollBy({ left: by, behavior: "smooth" });
+    }
+  }, [part]);
   return (
-    <a
-      className="item-head"
-      href={path}
-      aria-current={isCurrent ? "page" : undefined}
-      onClick={(event) => {
-        if (!event.metaKey && !event.ctrlKey) {
-          event.preventDefault();
-          go(path, isCurrent);
-        }
-      }}
-    >
-      <Icon />
-      <span className="what">{SETTINGS_PARTS[part]}</span>
-      {count !== undefined && count > 0 && <span className="value quiet">{count}</span>}
-      <ChevronIcon />
-    </a>
+    <nav className="settings-strip" aria-label="Settings" ref={strip}>
+      {PARTS.map((one) => (
+        <a key={one} {...linkTo(one)}>
+          {SETTINGS_PARTS[one]}
+        </a>
+      ))}
+    </nav>
   );
 }
