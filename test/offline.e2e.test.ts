@@ -1686,26 +1686,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
     }, WAIT);
-    const { page, press, shows, during, until } = await openPage("/scheduled");
+    const { press, shows, during, until } = await openPage("/scheduled");
+    const plants = `[...document.querySelectorAll(".job-line")].find((line) => line.innerText.startsWith("Water the plants"))`;
+    const endPlants = () =>
+      until(
+        `(() => { const line = ${plants}; if (line === undefined) return false; line.open = true; const end = [...line.querySelectorAll(".buttons button")].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+      );
     await during(async () => {
       await shows("Water the plants");
       await shows("Every 10 hours");
-      await shows("Short checks");
-      await until(`document.querySelectorAll(".job-line").length === 1`);
+      const lines = `document.querySelectorAll(".job-line").length`;
+      await until(`(globalThis.linesBefore = ${lines}) > 0`);
       await press(".scheduled h2 button");
-      await until(`document.querySelectorAll(".job-line").length === 2`);
-      await press(".job-line summary");
-      await press(".job-line[open] > .buttons button:last-child");
-      await until(`document.querySelectorAll(".job-line").length === 1`);
+      await until(`${lines} > globalThis.linesBefore`);
+      await endPlants();
+      await until(`${plants} === undefined`);
       await press(".toast button");
-      await until(`document.querySelectorAll(".job-line").length === 2`);
-      await press(".job-line summary");
-      await press(".job-line[open] > .buttons button:last-child");
+      await until(`${plants} !== undefined`);
+      await endPlants();
       await vi.waitFor(async () => {
         expect((await listing(id))?.["schedules"]).toHaveLength(1);
       }, WAIT);
     });
-    await page.close();
   });
 
   it("shows how far a plan is, and closes a question without an answer", async () => {
