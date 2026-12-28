@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { beforeEach, expect, it } from "vite-plus/test";
 import { attentionOf } from "../src/outcome.ts";
 import {
+  withOldBackups,
   writeAsked,
   writeLater,
   writeReport,
@@ -10,6 +11,7 @@ import {
   writeSeenBelow,
   writeStep,
 } from "../src/agent-rows.ts";
+import { nodeSql } from "./node-sql.ts";
 
 let database = new DatabaseSync(":memory:");
 const sql = {
@@ -204,4 +206,24 @@ it("counts Restore as a look, without marking the next answer read or refreshing
   expect(row()).toMatchObject({ archived_at: null, seen_at: 50, seen_through: 3 });
   writeRestored(sql, "ada", "a1", 60);
   expect(row()).toMatchObject({ seen_at: 50 });
+});
+
+it("deletes the backups of agents archived over a week ago, once each time one is archived", () => {
+  const stored = nodeSql();
+  stored.exec(
+    "CREATE TABLE agents (id TEXT, owner TEXT, archived_at INTEGER, backups_deleted_at INTEGER)",
+  );
+  const day = 86_400_000;
+  const now = 100 * day;
+  for (const [id, owner, archived, deleted] of [
+    ["listed", "ada", null, null],
+    ["recent", "ada", now - 6 * day, null],
+    ["old", "ada", now - 8 * day, null],
+    ["done", "ada", now - 9 * day, now - 2 * day],
+    ["again", "ada", now - 10 * day, now - 30 * day],
+    ["others", "bob", now - 8 * day, null],
+  ] as const) {
+    stored.exec("INSERT INTO agents VALUES (?, ?, ?, ?)", id, owner, archived, deleted);
+  }
+  expect(withOldBackups(stored, "ada", now)).toEqual(["again", "old"]);
 });

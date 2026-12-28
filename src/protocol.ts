@@ -93,6 +93,8 @@ export type ModelOption = {
   thinking: Array<string>;
   speeds: Array<Speed>;
   contextWindow: number;
+  /** Where its conversations are compacted, when that is well before the window is full. */
+  compactsAt?: number | undefined;
 };
 
 export type Speed = "standard" | "fast" | "ultrafast";
@@ -360,10 +362,6 @@ export type FleetTreeEntry = {
   depth: number;
 };
 
-/**
- * Orders agents into a parent/child forest (newest roots first; children oldest-first under each parent).
- * Cycle-safe: any agent whose parent is absent or forms a cycle is promoted to a root.
- */
 /** `tree` without the finished families that agents other than `self` started; `finished` says how many went. */
 export function withoutFinished(
   tree: ReadonlyArray<FleetTreeEntry>,
@@ -395,6 +393,10 @@ export function withoutFinished(
   return shown;
 }
 
+/**
+ * Orders agents into a parent/child forest (newest roots first; children oldest-first under each parent).
+ * Cycle-safe: any agent whose parent is absent or forms a cycle is promoted to a root.
+ */
 export function formatFleetTree(agents: ReadonlyArray<AgentRecord>): Array<FleetTreeEntry> {
   const byId = new Map(agents.map((a) => [a.id, a]));
   const childrenByParent = new Map<string, Array<AgentRecord>>();

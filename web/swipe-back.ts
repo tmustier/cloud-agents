@@ -13,6 +13,26 @@ const FLICKED = 40;
 const NOT_FROM =
   ".field, .desktop .screen, .slippy, dialog, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
 
+/** The screen a finger moves, until it is back in its place or gone. */
+let moving: HTMLElement | undefined;
+let waiting: (() => void) | undefined;
+
+function settled(): void {
+  const run = waiting;
+  moving = undefined;
+  waiting = undefined;
+  run?.();
+}
+
+/** Runs `run` now, or once the swipe under way has settled: another screen in its place would end the swipe there. */
+export function afterSwipe(run: () => void): void {
+  if (moving?.isConnected === true) {
+    waiting = run;
+  } else {
+    run();
+  }
+}
+
 /**
  * On a phone, lets a swipe to the right take the screen that shows with it and go back to `to`: the list shows
  * under a chat that is leaving. Undefined `to` is the list itself, which has nowhere to go back to.
@@ -42,6 +62,7 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
       goes: ({ screen, target }, by) => by > 0 && !scrollsSideways(target, screen),
       move: ({ screen }, by) => {
         clearTimeout(settling);
+        moving = screen;
         element.dataset["peek"] = to === "/" ? "list" : "";
         screen.style.transition = "none";
         screen.style.translate = `${Math.max(by, 0)}px 0`;
@@ -56,6 +77,7 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
           } else {
             rest(screen);
             delete element.dataset["peek"];
+            settled();
           }
         }, SETTLE_MS);
       },
@@ -68,6 +90,7 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
         rest(screen);
       }
       delete element.dataset["peek"];
+      settled();
     };
   }, [main, to, narrow]);
 }

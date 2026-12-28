@@ -199,13 +199,6 @@ export async function holdDraft(key: string): Promise<() => void> {
   };
 }
 
-/** Forgets the draft of a message that was sent. Its box can't always: the page may have left it for where the message led. */
-export function dropDraft(key: string): void {
-  clearTimeout(due.get(key));
-  due.delete(key);
-  write(key, undefined);
-}
-
 /**
  * Keeps `message` in this tab while it is on its way, apart from the draft, so that it is neither lost with a
  * reload nor back in the box of one that only left the chat. Call what it returns when the send has ended.
@@ -249,6 +242,24 @@ export function storedDraft(key: string): Message {
   const kept = read(key);
   const draft = kept?.message ?? [];
   return isFlying(key) || kept?.leaving === undefined ? draft : before(kept.leaving, draft);
+}
+
+const boxes = new Map<string, (message: Message) => void>();
+
+/** Has `take` called with each message that comes back to the box for `key`. */
+export function takeReturned(key: string, take: (message: Message) => void): () => void {
+  boxes.set(key, take);
+  return () => {
+    if (boxes.get(key) === take) {
+      boxes.delete(key);
+    }
+  };
+}
+
+/** Puts a message that could not be sent back before the draft for `key`, and in its box if one is open. */
+export function returnToDraft(key: string, message: Message): void {
+  storeDraft(key, before(message, storedDraft(key)));
+  boxes.get(key)?.(message);
 }
 
 /** The Worker's draft for `key` when it is newer than this tab's, as one written on another device is. */

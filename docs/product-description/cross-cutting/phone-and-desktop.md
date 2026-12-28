@@ -14,11 +14,11 @@ At 390 px, tap a row to open chat. More opens a sheet with the full name, the ag
 
 | Width | What fits |
 | --- | --- |
-| Below 860 px | One main screen. At `/`, Search, Settings and more, and + share the list header. Back in a chat has a dot for other agents with news. No fixed descriptive banner is needed to reach More. |
+| Below 860 px | One main screen. At `/`, Search and the menu share the header. The + floats at bottom right. Back in a chat has a dot for other agents with news. No fixed descriptive banner is needed to reach More. |
 | 860–1199 px | A 300 px list and a right-hand screen. Changes, Desktop or a portal takes the place of the chat, not the list. At `/` the right side is New agent. |
 | From 1200 px | The right-hand area can split into two equal panes, chat and work. The list keeps its width. |
 
-The list + opens New agent or can be dragged to a project. It does not float over rows. On wide screens Search is a trigger above the filters. On a phone the sheet can include Later, Desktop and Changes followed by model settings, usage, topics and agent actions. On a wide page Desktop can be in the header, changed files in More and model settings below the box. The wide menu aligns to its trigger in browsers supporting CSS anchor positioning.
+The list + opens New agent or can be dragged to a project. On a phone, a swipe hides it, and the last row scrolls clear of it. On wide screens Search is a trigger above the filters. On a phone the sheet can include Later, Desktop and Changes followed by model settings, usage, topics and agent actions. On a wide page Desktop can be in the header, changed files in More and model settings below the box. The wide menu aligns to its trigger in browsers supporting CSS anchor positioning.
 
 ### Ending at once
 

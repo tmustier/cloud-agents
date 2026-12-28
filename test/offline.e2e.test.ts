@@ -192,6 +192,66 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await rows("/approvals")).toEqual([]);
   });
 
+  it("keeps one delivered decision when two approval buttons are pressed together", async () => {
+    const id = await start(mail("twice@example.com"));
+    const { taskId, key } = await asked(id);
+    const decide = () =>
+      worker.api("POST", `/approvals/${String(key)}`, { allow: true, agentId: id, taskId });
+    const results = await Promise.allSettled([decide(), decide()]);
+    expect(results.some((result) => result.status === "fulfilled")).toBe(true);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        expect(String(result.reason)).toContain("No pending approval");
+      }
+    }
+    await says(id, "assistant", "twice@example.com");
+    const row = (await rows("/approvals?all=1")).find((one) => one["agentId"] === id);
+    expect(row?.["deliveredAt"]).toBeTypeOf("number");
+    expect(row?.["withdrawnAt"]).toBeUndefined();
+  });
+
+  it("does not abort a newer turn when catching up with an earlier send", async () => {
+    const id = await start("First turn");
+    await says(id, "assistant", "You said: First turn");
+    await worker.api("POST", `/agents/${id}/messages`, {
+      id: "second",
+      text: mail("second@example.com"),
+    });
+    await approval(id);
+    await worker.api("POST", `/agents/${id}/abort`, { onlyPending: ["first"] });
+    expect(await agent(id)).toMatchObject({ status: "waiting_approval", pendingApprovals: 1 });
+    await worker.api("POST", `/agents/${id}/abort`, { onlyPending: ["second"] });
+    await vi.waitFor(
+      async () => expect(await agent(id)).toMatchObject({ pendingApprovals: 0 }),
+      WAIT,
+    );
+  });
+
+  it("keeps an idle agent’s question and line through a family stop", async () => {
+    const id = await start(ask({ question: "Which day?" }));
+    await vi.waitFor(
+      async () =>
+        expect(await listing(id)).toMatchObject({
+          status: "idle",
+          needsYou: "question",
+          asks: [{}],
+        }),
+      WAIT,
+    );
+    const before = await listing(id);
+    await worker.api("POST", `/agents/${id}/stop`, { tree: true });
+    await vi.waitFor(
+      async () =>
+        expect(await listing(id)).toMatchObject({
+          status: "stopped",
+          needsYou: "question",
+          asks: before?.["asks"],
+          activity: before?.["activity"],
+        }),
+      WAIT,
+    );
+  });
+
   it("withdraws only the stopped call, even when another task asks for the same approval", async () => {
     const task = mail("stopped@example.com");
     const id = await start(task);
@@ -294,6 +354,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const send =
       '/tool_search {"query":"gmail sends an email"}\n/gmail__send_message {"draftId":"r-1"}';
     const [sent, kept] = [await start(send), await start(send)];
+    const once = await start(send.replaceAll(/gmail(?= |__)/g, "gmail-work"));
     const decide = async (agentId: string, decision: JsonObject) => {
       const { key, taskId = "" } = await asked(agentId);
       await worker.api("POST", `/approvals/${String(key)}`, { agentId, taskId, ...decision });
@@ -318,6 +379,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(sent, "assistant", "Gmail did send_message");
     await decide(kept, { allow: false, reason: "not yet" });
     await says(kept, "assistant", "not yet");
+    expect((await asked(once))["draft"]).not.toHaveProperty("question");
+    await decide(once, { allow: true });
+    await says(once, "assistant", "Gmail did send_message");
 
     await worker.api("PUT", "/connectors/gmail", { access: "read" });
     const { json: tools } = await worker.api("GET", "/connectors/tools");
@@ -831,9 +895,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await admin("POST", `/agents/${running}/sharing`, { sharing: "prompt" });
       await bob("POST", `/agents/${running}/messages`, { text: "Keep Bob’s words" });
       await admin("POST", `/agents/${running}/messages`, { text: "Withdraw my words" });
+      await admin("POST", `/agents/${running}/messages`, {
+        text: "From Slack",
+        author: "slack:U1",
+      });
+      await admin("POST", `/agents/${running}/abort`, { onlyPending: ["unrelated"] });
+      expect(await listing(running)).toMatchObject({ status: "running" });
       await admin("POST", `/agents/${running}/abort`);
+      const { json } = await admin("GET", `/agents/${running}/entries?through=9999`);
+      for (const text of ["Keep Bob’s words", "Withdraw my words", "From Slack"]) {
+        expect(json).toMatchObject({
+          entries: expect.arrayContaining([
+            expect.objectContaining({
+              source: "withdrawn",
+              parts: [{ type: "text", text: expect.stringContaining(text) }],
+            }),
+          ]),
+        });
+      }
+      expect(JSON.stringify(await agent(running))).not.toContain('"status":"queued"');
       await admin("POST", `/agents/${running}/messages`, { text: "Resume" });
-      await says(running, "user", "Keep Bob’s words");
+      await says(running, "assistant", "You said: Resume");
       await admin("POST", `/agents/${running}/sharing`, { sharing: "private" });
     });
     await admin("PUT", "/workspace", { sharing: "view" });
@@ -964,7 +1046,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const here = { target: "runner:watched", cwd };
       const hung = await start('/bash {"command":"echo begun; sleep 600 && touch late.txt"}', here);
       await says(hung, "tool error", "begun");
-      await says(hung, "assistant", "wut interrupted you: you had been blocked");
+      await says(hung, "assistant", "The watchdog interrupted you: you had been blocked");
       const same = '/bash {"command":"sleep 0.4; echo again"}';
       const loops = await start(Array.from({ length: 60 }, () => same).join("\n"), here);
       await says(loops, "assistant", "it makes the same call again and again");
@@ -1170,6 +1252,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     return { page, until, press, write, send, shows, during };
   };
+
+  it("keeps a question for Restore without offering a one-press reply from the archive", async () => {
+    const id = await start(
+      ask({ question: "Release?", options: [{ label: "Yes" }, { label: "No" }] }),
+    );
+    await vi.waitFor(
+      async () => expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" }),
+      WAIT,
+    );
+    await worker.api("POST", `/agents/${id}/archive`);
+    const { page, until, press, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      const restore = 'button[aria-label="Restore"]';
+      await until(`document.querySelector('${restore}') !== null`);
+      expect((await page.run('document.querySelector(".chat .question") === null')).value).toBe(
+        true,
+      );
+      await press(restore);
+      await until(`document.querySelector(".chat .question")?.innerText.includes("Release?")`);
+    });
+  });
+
+  it("shows the note under a finished file when the tool is folded", async () => {
+    const id = await start(
+      '/send_file {"content":"First test","name":"results.txt","note":"All three checks passed."}',
+    );
+    const { until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(
+        'document.querySelector(".made .file-note")?.innerText === "All three checks passed."',
+      );
+      await until('document.querySelector(".made a")?.innerText === "results.txt"');
+    });
+  });
 
   it("shows the email a draft's number stands for, and sends it unless the press is taken back", async () => {
     const task = [
@@ -2004,8 +2120,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press("a[data-agent]");
       await until("location.pathname.startsWith('/a/')");
       await press('button[aria-label="New agent"]');
-      await shows("Starting agent…");
-      expect((await page.run(`${BOX} === null`)).value).toBe(true);
+      await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
       await page.run("release()");
       await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
     });
@@ -2102,6 +2217,96 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `(document.querySelector('button[aria-label="New agent"]').click(), location.search === "")`,
       );
       await newAgentHas("", "No project");
+    });
+  });
+
+  it("stays in the list when a new agent was swiped away before it started, and says there if it didn't", async () => {
+    const { page, until, press, write, send, shows, during } = await openPage("/", {
+      width: 390,
+      height: 844,
+    });
+    /** Has the finger at `x` do `type`; the swipe back starts in the space over the box. */
+    const finger = (type: string, x: number) =>
+      page.run(`(() => {
+        window.held ??= document.querySelector(".chat .scroll");
+        const touch = new Touch({ identifier: 1, target: window.held, clientX: ${x}, clientY: 400 });
+        const touches = ${type === "touchend"} ? [] : [touch];
+        window.held.dispatchEvent(new TouchEvent(${JSON.stringify(type)}, { touches, changedTouches: [touch], bubbles: true, cancelable: true }));
+        if (${type === "touchend"}) window.held = undefined;
+      })()`);
+    const drag = async () => {
+      await finger("touchstart", 60);
+      await finger("touchmove", 120);
+      await finger("touchmove", 300);
+    };
+    const isList = `location.pathname === "/" && document.querySelector(".chat") === null`;
+    /** Lets the start that waits go on, or fail, and waits until the page is done with it. */
+    const goOn = async (how: "answer" | "refuse") => {
+      await until("window.starts.length === 1");
+      await page.run(`window.starts.shift()(${JSON.stringify(how)})`);
+      await setTimeout(1500);
+    };
+    await during(async () => {
+      await until(`document.querySelector('button[aria-label="New agent"]') !== null`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.starts = [];
+        window.fetch = async (input, init) => {
+          if (String(input) !== "/api/agents" || init?.method !== "POST") return ask(input, init);
+          const how = await new Promise((resolve) => window.starts.push(resolve));
+          return how === "answer" ? ask(input, init) : Response.json({ error: "No room." }, { status: 503 });
+        };
+      })()`);
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Left behind");
+      await drag();
+      await finger("touchend", 300);
+      await until(isList);
+
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === ""`);
+      await write("Next one");
+      await goOn("answer");
+      expect((await page.run("location.pathname")).value).toBe("/new");
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("Next one");
+      await press('button[aria-label="Back"]');
+      await until(isList);
+      await shows("Left behind");
+
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === "Next one"`);
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await press('button[aria-label="Send"]');
+      await drag();
+      await goOn("answer");
+      expect((await page.run("location.pathname")).value).toBe("/new");
+      await finger("touchend", 300);
+      await until(isList);
+      await setTimeout(500);
+      expect((await page.run(isList)).value).toBe(true);
+
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Shown after all");
+      await drag();
+      await goOn("answer");
+      await finger("touchmove", 65);
+      await finger("touchend", 65);
+      await until(`location.pathname.startsWith("/a/")`);
+      await shows("You said: Shown after all");
+      await press(".chat .bar .only-narrow");
+      await until(isList);
+
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Refused");
+      await press('button[aria-label="Back"]');
+      await until(isList);
+      await goOn("refuse");
+      await shows("The new agent didn’t start: No room.");
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === "Refused"`);
     });
   });
 

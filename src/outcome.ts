@@ -112,9 +112,9 @@ Answer with one JSON object and nothing else:
 {"title": string, "status": string, "needsAnswer": boolean, "replies": string[], "stillOpen": boolean}
 
 title: only when you get a first_message, otherwise "". What the agent is for, 2 to 6 words, sentence case, no full stop. Name the subject, not "Agent" or "Task".
-status: one line of at most 12 words, no full stop, that tells the owner where things stand now, from the answer alone. A conversation moves on: never measure the answer against its first message, nor say what it does not answer. With a question: what it asks, such as "Asks whether to open a pull request". Otherwise the result, such as "Merged, checks green" or "Found 3 unused exports, removed them".
+status: one line of at most 12 words and ${MAX_LINE} characters, no full stop, that tells the owner where things stand now, from the answer alone. A conversation moves on: never measure the answer against its first message, nor say what it does not answer. With a question: what it asks, such as "Asks whether to open a pull request". Otherwise the result, such as "Merged, checks green" or "Found 3 unused exports, removed them".
 needsAnswer: true if the agent asks its owner something, offers a next step that waits for a yes, or cannot go on without them. False if it only reports. If unsure, true.
-replies: up to 3 short messages the owner would likely send next, in the owner's voice, each at most 6 words. For a yes/no question exactly ["Yes", "No"]. For a choice, the options. [] if nothing is likely.
+replies: up to ${MAX_REPLIES} short messages the owner would likely send next, in the owner's voice, each at most 6 words and ${MAX_REPLY} characters. For a yes/no question exactly ["Yes", "No"]. For a choice, the options. [] if nothing is likely.
 stillOpen: only when you get an open_question, which the agent asked its owner earlier and they have not answered. False if the answer shows that it no longer matters or that the agent went on without it; otherwise true. needsAnswer is about the answer alone.`;
 
 export function automaticName(task: string): string {
@@ -241,7 +241,13 @@ export function quietOutcome(ended: Ended, before: Outcome | undefined): Omit<Ou
 export function unsureVerdict(answer: string): Verdict {
   const first = answer
     .split("\n")
-    .map((line) => line.replaceAll(/[*_`#>]|^\s*[-+]\s/g, "").trim())
+    .map((line) =>
+      line
+        .replace(/^\s*(?:You said:\s*)?\[source=[^\]]+ author=[^\]]+ requester=[^\]]+\]\s*$/, "")
+        .replace(/^\s*(?:#{1,6}|>|[-+*])\s+/, "")
+        .replaceAll(/[*`]/g, "")
+        .trim(),
+    )
     .find((line) => line !== "");
   const line = oneLine(first, MAX_LINE);
   return { needsAnswer: true, unsure: true, replies: [], ...(line !== undefined && { line }) };
@@ -415,7 +421,7 @@ export function attentionOf({
 }
 
 // Slack takes 12,000 characters in such a message; a question stands at the end of a long answer.
-const MAX_TOLD = 2500; // agent-default (not a user rule): 2026-12-26
+export const MAX_TOLD = 2500; // agent-default (not a user rule): 2026-12-26
 
 /** Why a run failed, without the JSON a model's provider wraps it in. */
 export function failureLine(text: string): string {

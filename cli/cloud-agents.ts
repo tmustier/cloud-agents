@@ -180,7 +180,7 @@ const USAGE = `cloud-agents <command>
   watches <id> [--stop <url>]   What wakes the agent on GitHub, or end one of these
   schedules <id> [--stop|--run|--pause|--resume <schedule>]
                                 What the agent does later or repeatedly; end one, have it run now, or let it rest and go on
-  archive <id>                  Hide an agent and its children; a new message brings one back
+  archive <id>                  Hide an agent and its children; a new message brings one back, without its files after a week
   restore <id>                  Bring an archived agent and its children back
   checkpoint-sandbox <id>       Save the agent's /workspace to R2 and container snapshot now
   test-copy-login <worker>      Give a test copy made by scripts/test-copy.sh the model sign-in, from its folder
@@ -881,7 +881,7 @@ async function main(argv: Array<string>): Promise<void> {
       const {
         options,
         words: [id, ...words],
-      } = messageArgs(rest, ["--queue", "--wait", "--steer"]);
+      } = messageArgs(rest, ["--queue", "--wait", "--steer"], ["--request-id"]);
       const requestId = option(options, "--request-id") ?? randomUUID();
       const queue = flag(options, "--queue");
       if (flag(options, "--steer") && queue) {
@@ -1441,7 +1441,7 @@ function loadConfig(): Config {
   return { url: parsed["url"], token: parsed["token"] };
 }
 
-function messageArgs(args: Array<string>, flags: Array<string>) {
+function messageArgs(args: Array<string>, flags: Array<string>, sendOptions?: Array<string>) {
   let at = 0;
   while (args[at]?.startsWith("--")) {
     const name = need(args[at]);
@@ -1457,7 +1457,16 @@ function messageArgs(args: Array<string>, flags: Array<string>) {
       at += 2;
     }
   }
-  return { options: args.slice(0, at), words: args.slice(at) };
+  const words = args.slice(at);
+  if (sendOptions !== undefined) {
+    const misplaced = words.find((word) => flags.includes(word) || sendOptions.includes(word));
+    if (misplaced !== undefined) {
+      throw new Error(
+        `Put ${misplaced} before the agent id, or put -- before the agent id to send it as text.`,
+      );
+    }
+  }
+  return { options: args.slice(0, at), words };
 }
 
 function checkOptions(options: Array<string>) {

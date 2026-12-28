@@ -67,7 +67,7 @@ import { planText, readPlan } from "./plan";
 import type { Plan } from "./plan";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
-import { draftIn, gmailDraft } from "./ask-view.ts";
+import { draftIn, gmailDraft, isSaidByCard } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { pictureAnswer } from "./downloads";
 import { parseMapView } from "./map-view";
@@ -92,6 +92,7 @@ import {
   LUNA,
   Judging,
   MAX_JUDGED,
+  MAX_TOLD,
   NO_REPLY,
   outcomeAlert,
   quietOutcome,
@@ -121,6 +122,7 @@ import { controlNameForOwner, searchNameForOwner } from "./auth";
 import { addedConnectorsText } from "./connector-policy";
 import type { CatalogTool } from "./connector-policy";
 import { questionText, yesTo } from "./connector-question";
+import type { QuestionText } from "./connector-question";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
@@ -139,7 +141,7 @@ import {
 } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
 import { secretsText } from "./secrets";
-import { OUTSIDE_TEXT, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
+import { CARD_IS_THE_APPROVAL, OUTSIDE_TEXT, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
 import { voiceSectionText } from "./speech-protocol";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
@@ -153,6 +155,7 @@ import type { PlanLimits } from "./plan-limits";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
+  compactionSettings,
   DEFAULT_MODEL,
   DEFAULT_THINKING,
   LEVELS,
@@ -168,7 +171,7 @@ import { slackEscape } from "./slack";
 import { replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { removeTurnLimits } from "./turn-limit";
-import { formatError, isJsonObject } from "./parse";
+import { formatError, isJsonObject, parseJsonObject } from "./parse";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
 import type { SessionPage } from "./sessions";
@@ -326,7 +329,17 @@ function spawnInputOf(record: AgentRecord): SpawnAgentInput {
   return { id, owner, requester, name, task, model };
 }
 
-function buildPreamble(owner: string, target: AgentTarget, folder: string, cwd?: string): string {
+function buildPreamble(
+  owner: string,
+  target: AgentTarget,
+  folder: string,
+  cwd?: string,
+  parentId?: string,
+): string {
+  const parent =
+    parentId === undefined
+      ? ""
+      : `\n\nYour parent is agent ${parentId}. The answer to your starting task goes back to it when that turn ends, even if you are waiting. Later turns from a watch, schedule or child result stay in your own chat. To get the result of that wait to your parent, use agent_send with id ${parentId}.`;
   const machineParagraph =
     target.kind === "runner"
       ? `You are executing on ${owner}'s paired runner machine (\`runner:${target.runnerId}\`, working directory \`${cwd ?? "."}\`) over an outbound tunnel. The read, write, edit and bash tools act directly on that machine—including local files, git, and interactive terminal tools like \`rex\` (use \`rex run --focus=false --label <name> --cwd <dir> --json -- <cmd>\` for long-running interactive tasks). These are your owner's own files, and the platform keeps no backup of them.`
@@ -337,9 +350,13 @@ Your sandbox has a desktop with Chrome, which your owner can watch and use too. 
 Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The store loads when the sandbox starts, so the first call may wait a minute; \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`;
   return `You are a cloud agent working for ${owner}. You run on Cloudflare and keep working when nobody is watching, so finish the task end to end and report what you did, what you checked, and anything left open.
 
-${machineParagraph}
+${machineParagraph}${parent}
 
-Connectors: you can access any MCP connectors your owner has connected (such as Linear, Notion, Granola, Monaco and Superhuman). Their tools are not loaded by default: call tool_search (for example "linear issues" or "superhuman draft") to load the ones you need. In Linear, Notion and Granola you can read and make changes without asking, when the task calls for it. Monaco is read-only. In Superhuman you can read and write drafts freely; sending an email and other actions that reach people wait for your owner's approval. Superhuman may hold several of their email accounts: when it matters which, list them with its list_accounts and name the account in each call, or it uses the default one. The call pauses until they answer, and you get their decision as the tool result. Ask only for what the task needs, and show them the exact text you want to send. Your owner connects more themselves, under Connections in the page's Settings: Gmail, Google Calendar and Drive, about 150 other services, and any MCP server by its address; new agents then have them.
+A line like [source=agent author=… requester=…] names the source, author and requester. An answer to agent_send goes back to its sender; ${NO_REPLY} on an asynchronous message wakes nobody. Messages from a member in a shared chat use the owner's tools, approvals and budget.
+
+Connectors: you can access any MCP connectors your owner has connected (such as Linear, Notion, Granola, Monaco and Superhuman). Their tools are not loaded by default: call tool_search (for example "linear issues" or "superhuman draft") to load the ones you need. In Linear, Notion and Granola you can read and make changes without asking, when the task calls for it. Monaco is read-only. In Superhuman you can read and write drafts freely; sending an email and other actions that reach people wait for your owner's approval. Superhuman may hold several of their email accounts: when it matters which, list them with its list_accounts and name the account in each call, or it uses the default one. Your owner connects more themselves, under Connections in the page's Settings: Gmail, Google Calendar and Drive, about 150 other services, and any MCP server by its address; new agents then have them.
+
+Approvals: ${CARD_IS_THE_APPROVAL}
 
 When you hit a small tool, UI or workflow snag that need not interrupt the task, record it once with papercut and continue. Omit secrets, private or customer content, raw messages and command output. Handle blockers normally instead.
 
@@ -358,7 +375,7 @@ ${uiMenuText()}
 
 Showing a change: when your work changes what something looks like or how it behaves on screen, such as a page, a layout, a chart or a document, show your owner how it was before and how it is now, so that they see what changed without running it: send_file takes both, with \`before\`. Do it before your last message. Take the picture of before as you start, when you can. Nobody has to ask for it; a change nobody can see needs none.
 
-GitHub: after opening a pull request, or pushing work whose checks matter, call github_watch and end your turn. Don't poll or use gh event listen, which keep your sandbox running. A message from GitHub wakes you when something happens: read the details with gh, then do what your task calls for. You write there as your owner, so end every comment and review of yours with the line ${AGENT_MARK} on its own: it tells them apart, and keeps them from waking you.
+GitHub: after opening a pull request, or pushing work whose checks matter, call github_watch and end your turn. Don't poll or use gh event listen, which keep the machine busy. A message from GitHub wakes you when something happens: read the details with gh, then do what your task calls for. You write there as your owner, so end every comment and review of yours with the line ${AGENT_MARK} on its own: it tells them apart, and keeps them from waking you.
 
 Failing Workers: to be woken when one of your owner's Cloudflare Workers fails, use worker_watch and end your turn. When one does, read its details with worker_failures, find the cause in its code and do what your owner asked for. After a fix is deployed, use worker_failures again, at once and later with schedule: it fails still if the new version is among the latest occurrences. No new ones prove little when nobody has used that part since. site_visits tells you that for your owner's knowledge base sites; for others, say that you can't see it.
 
@@ -368,13 +385,15 @@ Going ahead: judge for yourself when to act and when to ask first. Say in your l
 
 ${OUTSIDE_TEXT}
 
+What the list shows: a smaller model reads the last ${MAX_JUDGED} characters of your answer to describe the result and whether you need your owner. An automatic alert includes up to the last ${MAX_TOLD} characters; a phone notification may be shorter. A successful alert_owner already counts as telling them for this turn.
+
 Your last message of a turn: once you end your turn, this conversation shows it with everything you wrote before it folded away. Make it stand on its own, with every link your owner needs, also those you gave earlier. A link to a file on your machine opens nothing for them: send them the file with send_file, or link to it on GitHub. In this order: the result, in a sentence; what you need from them, if anything; then what applies of \`**Chose for you:**\`, \`**Checked:**\`, \`**Not checked:**\` and \`**Left open:**\`, each with a line or a short list; then the rest, kept short, as they often read it on a phone. The page draws those four as a strip below the result and folds what follows them, showing the bold labels of its parts. Put each question with ask_owner, not in prose: in one line that a "yes" can only answer one way, with your pick and what each answer sets off. Your owner sees them with buttons right under your last message, so don't repeat them there. If another agent started you, that agent is the one to ask.
 
 Plan: for work of three steps or more, call plan with its steps before you begin, and again as each is done. Your owner watches it to see how far you are.
 
 Several topics: when this conversation holds more than one thing your owner may come back to, what they put off included, keep where_it_stands up to date. They read it to pick up where they left off, instead of asking you.
 
-Nothing to say: when GitHub, a schedule, a Worker or another agent wakes you and there is nothing your owner needs to know or do, end your turn with ${NO_REPLY} and not a word more. They see that you were woken, and are not called back to a conversation without news. A question you asked before stays open for them.
+Nothing to say: ending a turn just to wait with ${NO_REPLY} leaves the last answer in place, without a new unread mark. When GitHub, a schedule, a Worker or another agent wakes you and there is nothing your owner needs to know or do, end your turn with ${NO_REPLY} and not a word more. They see that you were woken, and are not called back to a conversation without news. A question you asked before stays open for them.
 
 Reaching your owner: they see what you write here only when they open this conversation. For a reminder, something urgent, or a decision you cannot go on without, use alert_owner too.
 
@@ -528,7 +547,7 @@ export class Agent extends DurableObject<Env> {
   readonly #retries: ModelRetries;
   readonly #afterFailedRun = new AfterFailedRun();
   #networkChange = Promise.resolve();
-  #settlingQuestions = Promise.resolve();
+  #settlingInput = Promise.resolve();
   #aborting = Promise.resolve();
   #voiceMode: { language?: string; until: number } | undefined;
   #isAskingAgain = false;
@@ -603,7 +622,13 @@ export class Agent extends DurableObject<Env> {
       kb: env.KB,
       files: env.FILES,
       loadWorkspace: () => this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace"),
-      saveWorkspaceRecord: (record) => this.ctx.storage.put("workspace", record),
+      saveWorkspaceRecord: async (record) => {
+        if (record === undefined) {
+          await this.ctx.storage.delete("workspace");
+        } else {
+          await this.ctx.storage.put("workspace", record);
+        }
+      },
       saveChanges: (changes) => this.#saveChanges(changes),
       loadAllowedDomains: async () =>
         (await this.ctx.storage.get<AgentRecord>("record"))?.allowedDomains,
@@ -792,9 +817,13 @@ export class Agent extends DurableObject<Env> {
           defineExtension({
             name: "cloud-agent",
             sections: [
-              section("preamble", () => buildPreamble(owner, target, this.#folder(), record?.cwd), {
-                tag: false,
-              }),
+              section(
+                "preamble",
+                () => buildPreamble(owner, target, this.#folder(), record?.cwd, record?.parentId),
+                {
+                  tag: false,
+                },
+              ),
               section("persistent_mode", ({ agent, conversationId }) => {
                 const selected: SelectedModel | undefined = agent.model;
                 if (conversationId !== ROOT_CONVERSATION_ID || !selected?.persistent) {
@@ -885,7 +914,11 @@ export class Agent extends DurableObject<Env> {
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
         this.#models.setProvider(this.#antigravityProvider(images));
-        for (const provider of modelProviders()) {
+        const providers = modelProviders();
+        const compaction = compactionSettings(
+          providers.flatMap((provider) => provider.getModels()),
+        );
+        for (const provider of providers) {
           this.#models.setProvider(
             providerWithHeaders(
               providerWithImages(
@@ -908,6 +941,7 @@ export class Agent extends DurableObject<Env> {
           registry: this.registry,
           env: () => this.#executionEnv(),
           settings: () => ({
+            compaction,
             retry: this.#retries.policy(Date.now()),
             afterFailedRun: this.#afterFailedRun.policy(),
           }),
@@ -2316,7 +2350,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "ask_owner",
         description:
-          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
+          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. A call that shows them an approval card, such as sending an email, needs no question first. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
         parameters: {
           type: "object",
           required: ["questions"],
@@ -2701,7 +2735,7 @@ export class Agent extends DurableObject<Env> {
             if (targetId === self) {
               continue;
             }
-            await exports.Agent.getByName(targetId).stop(`stopped by ${self}`);
+            await exports.Agent.getByName(targetId).stop(self);
             stopped.push(targetId);
           }
           return {
@@ -2716,7 +2750,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "agent_archive",
-        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. Nothing is deleted, and a message brings one back. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
+        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. A message brings one back; the files in its sandbox are deleted after a week in the archive, its conversation never. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something, leaves it unclear whether they need to answer, or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
         parameters: {
           type: "object",
           properties: {
@@ -2761,7 +2795,9 @@ export class Agent extends DurableObject<Env> {
                 `Not archived: ${agent.name} (${id}). Not finished, a watch or a schedule will wake: ${waiting.join(", ")}. If that is to end, the agent that has it stops it first.`,
               );
             } else if (id === self) {
-              lines.push("You will be archived once this turn has ended.");
+              lines.push(
+                "You will be archived once this turn has ended if it succeeds with nothing left for your owner to answer.",
+              );
             } else {
               const below = archived.length - 1;
               lines.push(
@@ -2775,13 +2811,13 @@ export class Agent extends DurableObject<Env> {
       {
         name: "send_file",
         description:
-          "Upload a file from your sandbox (`path`) or inline UTF-8 text (`content`) to R2, returning a durable fileId. Your owner sees it in this conversation, a picture as a picture, a recording as one to play and an .html file as a live page inside the conversation. Such a page is one file with its styles, scripts and data in it (pictures as data: URIs): it reaches no network, storage or other page. Make it for a phone about 360px wide first; it is as tall as its body, so no 100vh and no scrolling of its own. `pi.answer(text, state)` puts text in your owner's message box, replacing the page's last answer there; they add to it and send it themselves, and you get it as their message, so write text that makes sense alone. An empty text takes it out. `pi.onRestore((state) => …)` gives you back the last state when the page loads again, or undefined when they removed the answer; `pi.onSent(() => …)` says it went. For the conversation's own look in light and dark, use the CSS variables --text, --quiet, --canvas, --surface, --fill, --line, --accent, --on-accent, --accent-text, --warning, --positive and --negative. `pi` and these variables exist only in the conversation, so write `globalThis.pi?.answer(…)` and try the page in Chrome before you send it. To show a change they can see, send how it is now with `before`, the same thing from before your change, and say in `note` what the two show: they appear next to each other under that line. Optionally deliver a notification with the fileId to another agent (`toAgent`).",
+          "Upload a local file (`path`) or inline UTF-8 text (`content`) to R2, returning a durable fileId. Your owner sees it in this conversation, a picture as a picture, a recording as one to play and an .html file as a live page inside the conversation. Such a page is one file with its styles, scripts and data in it (pictures as data: URIs): it reaches no network, storage or other page. Make it for a phone about 360px wide first; it is as tall as its body, so no 100vh and no scrolling of its own. `pi.answer(text, state)` puts text in your owner's message box, replacing the page's last answer there; they add to it and send it themselves, and you get it as their message, so write text that makes sense alone. An empty text takes it out. `pi.onRestore((state) => …)` gives you back the last state when the page loads again, or undefined when they removed the answer; `pi.onSent(() => …)` says it went. For the conversation's own look in light and dark, use the CSS variables --text, --quiet, --canvas, --surface, --fill, --line, --accent, --on-accent, --accent-text, --warning, --positive and --negative. `pi` and these variables exist only in the conversation, so write `globalThis.pi?.answer(…)` and try the page in Chrome before you send it. To show a change they can see, send how it is now with `before`, the same thing from before your change, and say in `note` what the two show: they appear next to each other under that line. Optionally deliver a notification with the fileId to another agent (`toAgent`).",
         parameters: {
           type: "object",
           properties: {
             path: {
               type: "string",
-              description: "Path inside your sandbox to upload (mutually exclusive with content).",
+              description: "Local path to upload (mutually exclusive with content).",
             },
             content: {
               type: "string",
@@ -2985,7 +3021,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "read_file_ref",
         description:
-          "Read a file stored in R2 by its fileId (from send_file). Pass saveTo to write the bytes into your sandbox; omit saveTo to read UTF-8 text inline.",
+          "Read a file stored in R2 by its fileId (from send_file). Pass saveTo to save the bytes locally; omit saveTo to read UTF-8 text inline.",
         parameters: {
           type: "object",
           required: ["fileId"],
@@ -2993,7 +3029,7 @@ export class Agent extends DurableObject<Env> {
             fileId: { type: "string", description: "The fileId returned by send_file." },
             saveTo: {
               type: "string",
-              description: "Optional sandbox path to save the file bytes to.",
+              description: "Optional local path to save the file bytes to.",
             },
           },
         },
@@ -3267,9 +3303,9 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #settleInOrder<T>(work: () => Promise<T>): Promise<T> {
-    const before = this.#settlingQuestions;
+    const before = this.#settlingInput;
     const { promise, resolve } = Promise.withResolvers<void>();
-    this.#settlingQuestions = promise;
+    this.#settlingInput = promise;
     await before;
     try {
       return await work();
@@ -3556,6 +3592,10 @@ export class Agent extends DurableObject<Env> {
     return this.schedules.pause(id, isPaused);
   }
 
+  deleteBackups(): Promise<boolean> {
+    return this.sandbox.deleteBackups();
+  }
+
   async closePortals(port?: number): Promise<number> {
     return (await this.portals.close(port)).length;
   }
@@ -3579,12 +3619,18 @@ export class Agent extends DurableObject<Env> {
     return this.harness.wait(operationId, { signal: AbortSignal.timeout(timeoutMs) });
   }
 
-  async decide(taskId: string, key: string, allow: boolean, reason?: string) {
-    const payload = reason ? { allow, reason } : { allow };
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no TaskId parser; Control stores the numeric id emitted by ToolTask.
-    const result = await this.harness.signal(Number(taskId) as TaskId, Approval, key, payload);
-    this.sync.trigger();
-    return result;
+  decide(taskId: string, key: string, allow: boolean, reason?: string) {
+    return this.#settleInOrder(async () => {
+      const payload = reason ? { allow, reason } : { allow };
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- pi-durable exports no TaskId parser; Control stores the numeric id emitted by ToolTask.
+      const result = await this.harness.signal(Number(taskId) as TaskId, Approval, key, payload);
+      this.sync.trigger();
+      if (result === "delivered" || result === "duplicate") {
+        const control = await this.#control();
+        await control.markApprovalDelivered(this.#selfId(), taskId, key);
+      }
+      return result;
+    });
   }
 
   async signalChildResult(taskId: string, key: string, payload: ChildResultPayload) {
@@ -3594,7 +3640,7 @@ export class Agent extends DurableObject<Env> {
     return result;
   }
 
-  async #abortAndRecord(pi: Harness, wasRunning: boolean): Promise<void> {
+  async #abortAndRecord(pi: Harness, wasRunning: boolean, by: string): Promise<void> {
     const { withdrawn } = await this.harness.abort();
     if (!wasRunning && withdrawn.length === 0) {
       return;
@@ -3602,7 +3648,7 @@ export class Agent extends DurableObject<Env> {
     const conversation = await pi.root(BACKGROUND_CONTEXT);
     if (wasRunning) {
       await conversation.submit(
-        { type: "write", entry: { kind: "cloud.stopped", data: { at: Date.now() } } },
+        { type: "write", entry: { kind: "cloud.stopped", data: { at: Date.now(), author: by } } },
         BACKGROUND_CONTEXT,
       );
     }
@@ -3628,17 +3674,16 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  async #abortRun(person?: string): Promise<void> {
+  async #abortRun(by: string, onlyPending?: ReadonlyArray<string>): Promise<void> {
     const aborting = this.#aborting.then(async () => {
-      const { pi, live } = await this.#live();
-      const kept = person === undefined ? undefined : await this.#keepQueued(pi, undefined, person);
-      try {
-        await this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined));
-      } finally {
-        if (kept !== undefined && kept.size > 0) {
-          await this.#keepQueued(pi, kept);
-        }
+      if (
+        onlyPending !== undefined &&
+        !(await this.harness.pending()).some(({ operationId }) => onlyPending.includes(operationId))
+      ) {
+        return;
       }
+      const { pi, live } = await this.#live();
+      await this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined, by));
     });
     this.#aborting = aborting.then(
       () => {},
@@ -3647,8 +3692,8 @@ export class Agent extends DurableObject<Env> {
     await aborting;
   }
 
-  async abort(person: string): Promise<void> {
-    await this.#abortRun(person);
+  async abort(person: string, onlyPending?: ReadonlyArray<string>): Promise<void> {
+    await this.#abortRun(person, onlyPending);
     this.sync.trigger();
     const record = this.ctx.storage.kv.get<AgentRecord>("record");
     if (record !== undefined) {
@@ -3731,7 +3776,6 @@ export class Agent extends DurableObject<Env> {
   async #keepQueued(
     pi: Harness,
     lent?: ReadonlySet<SubmissionId>,
-    exceptAuthor?: string,
   ): Promise<ReadonlySet<SubmissionId>> {
     const changed = new Set<SubmissionId>();
     await pi.commit(async (tx) => {
@@ -3739,17 +3783,6 @@ export class Agent extends DurableObject<Env> {
       for (const item of (await tx.doc(InboxDoc, ROOT_CONVERSATION_ID)).items) {
         if (item.mode === "write") {
           continue;
-        }
-        if (exceptAuthor !== undefined) {
-          const data = item.entry?.data;
-          if (
-            item.entry?.kind !== "cloud.message" ||
-            !isJsonObject(data) ||
-            data["source"] !== "user" ||
-            data["author"] === exceptAuthor
-          ) {
-            continue;
-          }
         }
         if (lent?.has(item.id)) {
           delete item.onAbort;
@@ -3762,9 +3795,9 @@ export class Agent extends DurableObject<Env> {
     return changed;
   }
 
-  async stop(_reason?: string): Promise<string | undefined> {
+  async stop(by: string): Promise<string | undefined> {
     await this.ctx.storage.put("stopped", true);
-    await this.#abortRun();
+    await this.#abortRun(by);
     await this.#runnerTarget?.stop();
     await this.schedules.remove();
     await this.portals.close();
@@ -4436,8 +4469,10 @@ export class Agent extends DurableObject<Env> {
     if (end === "answered" && outcome === undefined) {
       return;
     }
+    // agent-default (not a user rule): 2026-12-28 — keep an unjudged answer meant for the owner visible; archiving also marks it read.
     const asksOwner =
-      outcome?.needsAnswer === true || (kv.get<Array<Ask>>("asks")?.length ?? 0) > 0;
+      (outcome?.needsAnswer === true && (outcome.unsure !== true || outcome.owed)) ||
+      (kv.get<Array<Ask>>("asks")?.length ?? 0) > 0;
     if (end === "answered" && !asksOwner) {
       await this.#controlFor(record.owner).archiveAtRest(record.owner, record.id);
     }
@@ -4538,6 +4573,9 @@ export class Agent extends DurableObject<Env> {
       return notRun(UNANSWERED);
     }
     let decision: { allow: boolean; reason?: string | undefined } | undefined = state?.value;
+    if (decision === undefined && (await this.#isApproved(tool, args, question, api.taskId))) {
+      decision = { allow: true };
+    }
     if (decision === undefined) {
       const until = await api.memo(`approvals.until.${key}`, api.now() + APPROVAL_WAIT_MS, context);
       const record = await this.ctx.storage.get<AgentRecord>("record");
@@ -4564,6 +4602,29 @@ export class Agent extends DurableObject<Env> {
     return "question" in outcome
       ? notRun(`${tool.connector} asked again after your owner said yes, so it may not have run.`)
       : { output: outcome.content, isError: outcome.isError };
+  }
+
+  /** Whether the owner's yes to this call, before it ran, was to all that its server asks now. */
+  async #isApproved(
+    tool: CatalogTool,
+    args: JsonObject,
+    question: QuestionText,
+    taskId: TaskId,
+  ): Promise<boolean> {
+    if (tool.gate !== "approve") {
+      return false;
+    }
+    const key = await digest(toolName(tool), JSON.stringify(args));
+    const control = await this.#control();
+    const card = await control.approvedCard(this.#selfId(), String(taskId), key);
+    return (
+      card !== undefined &&
+      isSaidByCard(
+        question.message,
+        args,
+        card.draftJson === undefined ? undefined : parseJsonObject(card.draftJson),
+      )
+    );
   }
 
   /** The draft that a call of `tool` names by its number, as the same service last returned it to this agent. */

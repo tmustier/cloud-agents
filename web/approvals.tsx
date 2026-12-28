@@ -124,13 +124,15 @@ function ApprovalCard({
     setSwapped(true);
   }
   useHeightMorph(shell, isHeld);
+  const [change, setChange] = useState("");
+  const wanted = change.trim();
   const decide = (allow: boolean) =>
     press(key, {
-      said: allow ? "Approved" : "Refused",
+      said: allow ? "Approved" : wanted === "" ? "Refused" : "Sent back",
       ms: allow ? HOLD_MS.yes : HOLD_MS.no,
-      send: () => api.decide(approval, allow),
+      send: () => api.decide(approval, allow, wanted === "" ? undefined : wanted),
     });
-  const hasKeys = asker === undefined && isFirst && held === undefined;
+  const hasKeys = asker === undefined && isFirst && held === undefined && wanted === "";
   useOffered(
     hasKeys
       ? [
@@ -184,13 +186,27 @@ function ApprovalCard({
             </a>
           )}
           <Notice problem={problems.get(key)} />
+          <textarea
+            className="to-change"
+            rows={1}
+            aria-label={`What to change: ${title}`}
+            placeholder="Or say what to change"
+            value={change}
+            onChange={(event) => setChange(event.target.value)}
+          />
           <div className="buttons">
-            <Button onClick={() => decide(true)}>
-              Approve {hasKeys && <KeyHint name="approve" />}
-            </Button>
-            <Button hierarchy="secondary" onClick={() => decide(false)}>
-              Don’t {hasKeys && <KeyHint name="refuse" />}
-            </Button>
+            {wanted === "" ? (
+              <>
+                <Button onClick={() => decide(true)}>
+                  Approve {hasKeys && <KeyHint name="approve" />}
+                </Button>
+                <Button hierarchy="secondary" onClick={() => decide(false)}>
+                  Don’t {hasKeys && <KeyHint name="refuse" />}
+                </Button>
+              </>
+            ) : (
+              <Button onClick={() => decide(false)}>Send back with this change</Button>
+            )}
             <span className="quiet">Until {moment(approval.until, "en")}</span>
           </div>
         </section>

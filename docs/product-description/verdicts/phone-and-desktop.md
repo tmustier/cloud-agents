@@ -1,6 +1,6 @@
 | ID | Verdict | Reason and evidence |
 | --- | --- | --- |
-| PD-1 | fixed | At 390 px the floating + hid a child toggle. The existing header + now serves both widths; compared matching preview screenshots and ran test:ui. |
+| PD-1 | fixed | The phone + stays in reach at bottom right. It disappears during a swipe; rows scroll above it, including the last (lastRowClearsThePlus). |
 | PD-2 | fixed | Suggested replies wrap at narrow widths. The old Ship/Review actions are gone; long labels and later actions no longer run off to the right (web/page.css, web/next-steps.tsx). |
 | PD-3 | fixed | Swipe-back excludes native dialog ancestors as well as role=dialog, including move, share and rename (web/swipe-back.ts). |
 | PD-4 | fixed | Mark unread now uses the same next-row fallback as Archive on wide pages, and does not redirect a later chat (web/chat.tsx). An empty list still leads to /. |

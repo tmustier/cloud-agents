@@ -4,7 +4,7 @@ import { figureLine } from "../web/figure-text.ts";
 import { claimWarmStream, forgetAll, keep, kept, warmStream } from "../web/kept.ts";
 import { withNews } from "../web/news.ts";
 import { startedWords } from "../web/started.ts";
-import { afterSends, sendInOrder } from "../web/sending.ts";
+import { afterSends, sendInOrder, stopNow } from "../web/sending.ts";
 import { IDLE } from "../src/timeline.ts";
 
 const agent = (id: string, more: Partial<AgentRow> = {}): AgentRow => ({
@@ -35,6 +35,26 @@ describe("the agent to turn to next", () => {
 });
 
 describe("a message on its way", () => {
+  it("sends Stop before a slow earlier message answers, then checks that message, not the next", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const events: Array<string> = [];
+    const sending = sendInOrder("chat", { key: "before", text: "Before" }, () => promise);
+    const stopping = stopNow(
+      "chat",
+      async () => {
+        events.push("stop");
+      },
+      async (keys) => {
+        events.push(...keys);
+      },
+    );
+    expect(events).toEqual(["stop"]);
+    const after = sendInOrder("chat", { key: "after", text: "After" }, async () => {});
+    resolve();
+    await Promise.all([sending, stopping, after]);
+    expect(events).toEqual(["stop", "before"]);
+  });
+
   it("orders sends and stopping by agent across visits, even when a send fails", async () => {
     const events: Array<string> = [];
     const first = sendInOrder("a", { key: "1", text: "yes" }, async () => {

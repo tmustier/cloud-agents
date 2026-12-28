@@ -15,6 +15,7 @@ export const withoutPictureMarks = (text: string): string =>
 const empty: ReadonlyArray<Sending> = [];
 const inFlight = new Map<string, ReadonlyArray<Sending>>();
 const last = new Map<string, Promise<void>>();
+const pending = new Map<string, Set<string>>();
 const changes = new EventTarget();
 function listen(notify: () => void) {
   changes.addEventListener("change", notify);
@@ -23,6 +24,22 @@ function listen(notify: () => void) {
 
 export function afterSends(id: string): Promise<void> {
   return last.get(id) ?? Promise.resolve();
+}
+
+/** Stops at once. If an earlier send arrives late, catches just that work, not a later turn. */
+export async function stopNow<T>(
+  id: string,
+  stop: () => Promise<T>,
+  catchUp: (keys: ReadonlyArray<string>) => Promise<void>,
+): Promise<T> {
+  const waiting = [...(pending.get(id) ?? [])];
+  const earlier = afterSends(id);
+  const result = await stop();
+  if (waiting.length > 0) {
+    await earlier;
+    await catchUp(waiting);
+  }
+  return result;
 }
 
 export async function sendInOrder(id: string, one: Sending, deliver: () => Promise<void>) {
@@ -38,6 +55,9 @@ export async function sendInOrder(id: string, one: Sending, deliver: () => Promi
     }
     changes.dispatchEvent(new Event("change"));
   }
+  const keys = pending.get(id) ?? new Set<string>();
+  pending.set(id, keys);
+  keys.add(one.key);
   update(true);
   const mine = afterSends(id).then(deliver);
   const settled = mine.catch(() => {});
@@ -49,6 +69,10 @@ export async function sendInOrder(id: string, one: Sending, deliver: () => Promi
     update(false);
     throw error;
   } finally {
+    keys.delete(one.key);
+    if (keys.size === 0) {
+      pending.delete(id);
+    }
     if (last.get(id) === settled) {
       last.delete(id);
     }

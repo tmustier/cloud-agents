@@ -5,7 +5,16 @@ import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
-import { createContext, lazy, memo, Suspense, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  lazy,
+  memo,
+  Suspense,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import { treesOf } from "./sections.ts";
 import type { AgentLanding, AgentRow } from "../clients/pi-roam/agent-row.ts";
@@ -333,7 +342,10 @@ function MadeRow({ agent, made }: { agent: string; made: Made }) {
         ) : null,
       )}
       {pages.map((page) => (
-        <LivePage key={page.id} id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />
+        <Fragment key={page.id}>
+          <LivePage id={page.id} src={livePageUrl(page.id, shared)} name={page.name} />
+          <FileNote file={page} />
+        </Fragment>
       ))}
       <StartedAgents parent={agent} started={made.agents} />
     </div>
@@ -562,6 +574,15 @@ function useSharedAgent(agent: string): string | undefined {
   return isShared ? agent : undefined;
 }
 
+function FileNote({ file, named = false }: { file: TimelineFile; named?: boolean }) {
+  return file.note === undefined ? null : (
+    <span className="quiet file-note">
+      {named ? `${file.name}: ` : ""}
+      {file.note}
+    </span>
+  );
+}
+
 export function Files({ agent, files }: { agent: string; files: ReadonlyArray<TimelineFile> }) {
   const urlOf = useFileUrl(agent);
   const pictures = files.filter((file) => file.contentType.startsWith("image/"));
@@ -570,19 +591,28 @@ export function Files({ agent, files }: { agent: string; files: ReadonlyArray<Ti
   return (
     <>
       <Pictures shots={pictures.map((file) => ({ src: urlOf(file), alt: file.name }))} />
+      {pictures.map((file) => (
+        <FileNote key={file.id} file={file} named={pictures.length > 1} />
+      ))}
       {recordings.map((file) => (
-        <Recording key={file.id} src={urlOf(file)} label={file.name} />
+        <Fragment key={file.id}>
+          <Recording src={urlOf(file)} label={file.name} />
+          <FileNote file={file} />
+        </Fragment>
       ))}
       {others.map((file) => (
-        <FileCard.Root key={file.id}>
-          <FileCard.Icon>
-            <DraftIcon />
-          </FileCard.Icon>
-          <FileCard.Title render={<a href={urlOf(file)} download={file.name} />}>
-            {file.name}
-          </FileCard.Title>
-          <FileCard.Description>{size(file.size)}</FileCard.Description>
-        </FileCard.Root>
+        <Fragment key={file.id}>
+          <FileCard.Root>
+            <FileCard.Icon>
+              <DraftIcon />
+            </FileCard.Icon>
+            <FileCard.Title render={<a href={urlOf(file)} download={file.name} />}>
+              {file.name}
+            </FileCard.Title>
+            <FileCard.Description>{size(file.size)}</FileCard.Description>
+          </FileCard.Root>
+          <FileNote file={file} />
+        </Fragment>
       ))}
     </>
   );

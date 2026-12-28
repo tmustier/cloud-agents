@@ -105,7 +105,7 @@ Source: `web/agent-list.tsx`, `web/sections.ts`, `web/hooks.ts`, `web/main.tsx`,
 
 **Slack, the command line and Pi.** Changes accepted there surface here on refresh. Pi’s groups are not this page’s sections.
 
-**Phone and desktop.** On a phone Search is a magnifier; on wide screens it is a field-shaped trigger. The + is in the bar on both.
+**Phone and desktop.** On a phone Search is a magnifier; on wide screens it is a field-shaped trigger. The + is at bottom right on a phone and in the bar on a wide screen.
 
 **Keyboard and assistive technology.** Heading buttons expose expanded state. Mark labels include “working”, “unread” and “waiting, goes on by itself”.
 

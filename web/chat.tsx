@@ -103,7 +103,7 @@ import { pathAfter } from "./palette.tsx";
 import { PlanCard } from "./plan.tsx";
 import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
-import { afterSends, useSending } from "./sending.ts";
+import { stopNow, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
@@ -469,8 +469,11 @@ export function Chat({
     });
 
   const stop = async () => {
-    await afterSends(id);
-    await api.abort(id);
+    await stopNow(
+      id,
+      () => api.abort(id),
+      (keys) => api.abort(id, keys),
+    );
     void refresh();
   };
 
@@ -620,8 +623,11 @@ export function Chat({
             name: "stop",
             label: stopLabel(plan.below),
             run: async () => {
-              await afterSends(id);
-              const { stopped, ends, warnings } = await api.stopTree(id);
+              const { stopped, ends, warnings } = await stopNow(
+                id,
+                () => api.stopTree(id),
+                (keys) => api.abort(id, keys),
+              );
               const count = stopped?.length ?? plan.below + 1;
               const loss = lossOf(ends ?? plan.ends);
               const text = `${count === 1 ? "Stopped" : `Stopped ${count} agents`}${loss ? ` · Ended ${loss}` : ""}`;
@@ -714,10 +720,12 @@ export function Chat({
       throw error;
     }
   };
+  const chosen = models?.models.find((one) => one.id === choice.model);
+  const measuredModel = models?.models.find((one) => one.id === (measured?.model ?? model));
   const figures = {
     context: measured?.context,
     cached: measured?.cached,
-    size: models?.models.find((one) => one.id === (measured?.model ?? model))?.contextWindow,
+    size: measuredModel?.compactsAt ?? measuredModel?.contextWindow,
     spent: agent?.usageCost ?? 0,
     onUsage: () => {
       setShowMore(false);
@@ -727,12 +735,7 @@ export function Chat({
   const facts =
     models === undefined || live === undefined
       ? undefined
-      : figureLine(
-          models.models.find((one) => one.id === choice.model)?.name ?? modelName(choice.model),
-          choice.thinking,
-          figures,
-          choice.speed,
-        );
+      : figureLine(chosen?.name ?? modelName(choice.model), choice.thinking, figures, choice.speed);
   const pickers = models !== undefined && (
     <>
       {isMine && (
@@ -971,7 +974,7 @@ export function Chat({
             </LiveAnswersContext>
             {agent !== undefined && <PlanCard agent={agent} />}
             <ApprovalCards approvals={asked} />
-            {agent !== undefined && (
+            {agent !== undefined && !archived && (
               <Questions
                 agent={rawAsks === undefined ? agent : { ...agent, asks: rawAsks }}
                 onAnswered={refresh}
@@ -1185,7 +1188,7 @@ export function Chat({
               }}
               placeholder={
                 archived && isMine
-                  ? "Message to restore this agent…"
+                  ? "Send to restore"
                   : waitingForApproval
                     ? isMine
                       ? "After you decide…"

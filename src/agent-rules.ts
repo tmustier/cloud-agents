@@ -12,6 +12,10 @@ export const WHEN_TO_ALERT =
 export const WHEN_TO_ARCHIVE =
   "Use it when your owner or your task asks for it, not merely because you are done: an archived agent's last message counts as read.";
 
+// agent-rule (not a user rule): 2026-12-28 — a question first made him approve every email twice; he agreed that the card is the only approval.
+export const CARD_IS_THE_APPROVAL =
+  "When a call waits for your owner's yes, the call itself asks them: they get a card with all it would do, for an email the recipients, subject, full text and attachments, and it runs only once they approve that exact version. This is the approval that their instructions want for an email, so make the call without asking first, in ask_owner or in prose: a question before it makes them approve twice. They can also answer on the card with what to change: change that and call again. You wait while a card is open, so do first what doesn't hang on it. A tool shows a card when its description says that it needs owner approval, and Gmail's tools that send always do. Anything sent in another way shows none.";
+
 // user-rule: 2026-12-28 — "also shoild be the default to display with images"
 export const MAP_PHOTOS_DEFAULT =
   "Display maps with images by default: include a real photo (`photoUrl` or `photo`) for every place when you build a map.";

@@ -436,6 +436,10 @@ p.under {
 }
 
 /* What scrolls keeps its layers to itself, below the buttons that float over it. */
+.list > .scroll {
+  scrollbar-gutter: stable;
+}
+
 .scroll {
   isolation: isolate;
   flex: 1;
@@ -797,6 +801,10 @@ p.under {
   box-shadow: var(--semantic-shadow-popup);
   transition: none;
   pointer-events: none;
+}
+
+.new.drags[data-dragging] {
+  position: absolute;
 }
 
 :root[data-dragging-new],
@@ -1187,6 +1195,11 @@ p.under {
 
 .inside .turn > .fold {
   padding-inline-start: 0;
+}
+
+.file-note {
+  font-size: var(--text-dense);
+  overflow-wrap: anywhere;
 }
 
 .made {
@@ -2838,6 +2851,18 @@ a.sub:active {
 .approval a {
   color: inherit;
   text-underline-offset: 3px;
+}
+
+.approval .to-change {
+  field-sizing: content;
+  min-block-size: 44px;
+  max-block-size: 8lh;
+  padding: 10px 12px;
+  border: var(--line);
+  border-radius: var(--round-card);
+  background: transparent;
+  font-size: var(--text-body);
+  resize: none;
 }
 
 .approval dl {
@@ -5357,7 +5382,7 @@ button.number {
   }
 
   .list > .scroll {
-    padding-block-end: calc(12px + env(safe-area-inset-bottom));
+    padding-block-end: calc(88px + env(safe-area-inset-bottom));
   }
 
   html[data-nav="forward"][data-from-list] main[data-inside] > .list {
@@ -5394,6 +5419,25 @@ button.number {
     translate: -14px 0;
     opacity: 0.85;
   }
+}
+
+.new {
+  position: absolute;
+  inset: auto 16px calc(16px + env(safe-area-inset-bottom)) auto;
+  display: grid;
+  place-items: center;
+  inline-size: 56px;
+  block-size: 56px;
+  border-radius: var(--round-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--semantic-shadow-popup);
+  transition: var(--press);
+}
+
+.new:active {
+  scale: 0.94;
+  background: var(--semantic-color-background-fill-primary-active);
 }
 
 .scrim {

@@ -271,8 +271,13 @@ export const api = {
       keepalive: outlivesPage,
     });
   },
-  decide: ({ key, agentId, taskId }: Approval, allow: boolean) =>
-    changeForSure(`/approvals/${key}`, { allow, agentId, taskId }),
+  decide: ({ key, agentId, taskId }: Approval, allow: boolean, reason?: string) =>
+    changeForSure(`/approvals/${key}`, {
+      allow,
+      agentId,
+      taskId,
+      ...(reason !== undefined && { reason }),
+    }),
   changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
   usage: (days: number) => read<UsageReport>(`/usage-report?days=${days}`),
@@ -333,7 +338,8 @@ export const api = {
     });
     return answerOf<TimelineFile>(response);
   },
-  abort: (id: string) => change(`/agents/${id}/abort`),
+  abort: (id: string, onlyPending?: ReadonlyArray<string>) =>
+    changeForSure(`/agents/${id}/abort`, { onlyPending }),
   /** Asks the model again at once, after a failure or instead of waiting for the next try. */
   retry: (id: string) => change(`/agents/${id}/retry`),
   stopTree: (id: string) =>

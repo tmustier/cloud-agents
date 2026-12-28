@@ -22,7 +22,7 @@
 | L20 | left | Folded headings aggregate winning marks; a child working behind a stronger need can remain hidden. Done is a section, not an extra icon (Marks, web/page.css). |
 | L21 | gone | Projects are filters, not moving groups. Their recent-use order is held while hovered or selected (Projects). |
 | L22 | gone | Child attention text spans the row and wraps to two lines. The old columns no longer squeeze it (web/page.css). |
-| L23 | duplicate | PD-1. The phone + now shares the header rather than covering a row. |
+| L23 | duplicate | PD-1. The phone + hides when a row is swiped; it stays at bottom right otherwise. |
 | L24 | gone | web/main.tsx combines live busy state and optimistic sends with the polled list. Other metadata still awaits a read. |
 | L25 | gone | A single working mark is used; the previous schedule/watch columns are no longer part of ordinary rows (Row, MarkSign). |
 | L26 | fixed | Busy and archived chats no longer offer Unread; the tray excludes archived and running rows or rows without a known answer. |

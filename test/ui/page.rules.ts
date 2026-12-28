@@ -33,7 +33,7 @@ const fingerPress = registerCustomAction(
     const PRESSABLE = "button, a[href], summary, [role=option], [role=menuitem]";
     // A device's files, microphone and voice, which a test browser has none of, and what may be where it leads already.
     const MOOT =
-      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .heading-jump, .call, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Fit all places'], [aria-label='Dictate message'], [aria-label^='Read a']";
+      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .heading-jump, .call, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Fit all places'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label^='Read a']";
     // agent-default (not a user rule): 2026-12-28 — how far a finger slides before a browser makes no click of it.
     const TAP_PX = 10;
     const target = document.elementFromPoint(x, y);
@@ -69,9 +69,15 @@ const fingerPress = registerCustomAction(
           clientY: atY,
         }),
       );
-    const isPlus = button.matches(".new");
+    const isPlus = button.matches(".list .drags");
     const isMoot = button.matches(MOOT);
     const before = shown();
+    const labelBefore = button.textContent;
+    let changed = false;
+    const labels = new MutationObserver(() => {
+      changed ||= button.textContent !== labelBefore;
+    });
+    labels.observe(button, { subtree: true, childList: true, characterData: true });
     touch("pointerdown", x, y);
     for (const part of [0.25, 0.5, 0.75, 1]) {
       await new Promise((resolve) => {
@@ -89,14 +95,15 @@ const fingerPress = registerCustomAction(
       }
     }
     const from = performance.now();
-    while (shown() === before && performance.now() - from < 1000) {
+    while (!changed && shown() === before && performance.now() - from < 1000) {
       await new Promise((resolve) => {
         setTimeout(resolve, 30);
       });
     }
+    labels.disconnect();
     window.lastPress = {
       label,
-      isHeard: shown() !== before,
+      isHeard: changed || shown() !== before,
       isMoot,
       plusLedTo: isPlus ? location.pathname : null,
     };
@@ -124,7 +131,7 @@ const pressable = extract(({ document, window }) => {
             width,
             height,
             label: (one.getAttribute("aria-label") ?? one.innerText).slice(0, 40),
-            isPlus: one.matches(".new"),
+            isPlus: one.matches(".list .drags"),
           },
         ]
       : [];
@@ -288,3 +295,30 @@ const outOfLine = extract(({ document }) => {
 
 /** Thomas, 28 December 2026: "we have inconsistencies in alignment/form between similar rows". */
 export const similarRowsLineUp = always(() => outOfLine.current.length === 0);
+
+const plusOverRow = extract(({ document }) => {
+  const plus = document.querySelector(".list > button.new");
+  const list = document.querySelector(".list > .scroll");
+  if (plus === null || list === null || document.querySelector("main[data-inside]") !== null) {
+    return false;
+  }
+  if (list.querySelector(".row[data-open]") !== null) {
+    return true;
+  }
+  if (list.scrollTop + list.clientHeight < list.scrollHeight - 1) {
+    return false;
+  }
+  if (
+    list
+      .getAnimations({ subtree: true })
+      .some((one) => one.effect?.getComputedTiming().iterations !== Infinity)
+  ) {
+    return false;
+  }
+  const bottom = plus.getBoundingClientRect().top;
+  return [...list.querySelectorAll(".row, .sweep")].some(
+    (row) => row.checkVisibility() && row.getBoundingClientRect().bottom > bottom,
+  );
+});
+
+export const lastRowClearsThePlus = always(() => !plusOverRow.current);
