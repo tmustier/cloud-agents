@@ -50,7 +50,13 @@ import {
   writeStep,
 } from "./agent-rows";
 import { writeEgress } from "./egress-rows";
-import { agentPage, deliverToOwner, slackPerson, tellOwner } from "./owner-message";
+import {
+  agentPage,
+  deliverToOwner,
+  slackPerson,
+  tellOwner,
+  transientSlackError,
+} from "./owner-message";
 import type { Notified } from "./owner-message";
 import type { Delivery } from "./owner-message";
 import { ProjectSnapshots } from "./project-snapshots";
@@ -1444,6 +1450,11 @@ export class Control extends DurableObject<Env> {
     const name = this.agent(this.#owner(), agentId)?.name ?? agentId;
     const view = viewOf(ask);
     const blocks = buildApprovalBlocks({
+      url: agentPage({
+        domain: this.env.DOMAIN,
+        isPrimary: this.#owner() === this.env.OWNER,
+        agentId,
+      }),
       agentName: name,
       agentId,
       taskId: ask.taskId,
@@ -1560,18 +1571,20 @@ export class Control extends DurableObject<Env> {
     if (botToken === undefined) {
       return false;
     }
-    if (blocksJson !== undefined) {
-      const parsed: unknown = JSON.parse(blocksJson);
-      const blocks: Array<SlackBlock> = Array.isArray(parsed) ? parsed.filter(isJsonObject) : [];
-      const result = await slackPostMessage({ botToken, channel, threadTs, text, blocks });
+    const parsed: unknown = blocksJson === undefined ? undefined : JSON.parse(blocksJson);
+    const blocks = Array.isArray(parsed) ? parsed.filter(isJsonObject) : undefined;
+    for (const chunk of blocks ? [text] : chunkSlackText(text)) {
+      const result = await slackPostMessage({
+        botToken,
+        channel,
+        threadTs,
+        text: chunk,
+        ...(blocks && { blocks }),
+      });
       if (!result.ok) {
-        throw new Error(`Slack chat.postMessage failed: ${result.error ?? "unknown"}`);
-      }
-      return true;
-    }
-    for (const chunk of chunkSlackText(text)) {
-      const result = await slackPostMessage({ botToken, channel, threadTs, text: chunk });
-      if (!result.ok) {
+        if (result.error && !transientSlackError(result.error)) {
+          return false;
+        }
         throw new Error(`Slack chat.postMessage failed: ${result.error ?? "unknown"}`);
       }
     }

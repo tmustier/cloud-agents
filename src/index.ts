@@ -61,6 +61,7 @@ import {
   slackRespondToInteraction,
   verifySlackSignature,
 } from "./slack";
+import { agentPage } from "./owner-message";
 import type { SlackAnswer } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
@@ -1242,7 +1243,13 @@ async function answerApi(
         }
       }
       if (request.method === "GET" && action === undefined) {
-        return json(await agent.status());
+        return json({
+          ...(await agent.status()),
+          status: agentRecord.status,
+          pendingApprovals: agentRecord.pendingApprovals,
+          needsYou: agentRecord.needsYou,
+          archivedAt: agentRecord.archivedAt,
+        });
       }
       if (request.method === "GET" && action === "transcript") {
         return json(await agent.transcript());
@@ -1775,21 +1782,38 @@ async function handleSlackEvents(
   if (threadOwner !== undefined && threadOwner !== principal.owner) {
     return json({ ok: true });
   }
-  const work = dispatchSlackMessage(principal.owner, env.OWNER, event);
+  const work = dispatchSlackMessage(principal.owner, env, event);
   ctx.waitUntil(work);
   return json({ ok: true });
 }
 
 async function dispatchSlackMessage(
   owner: string,
-  defaultOwner: string,
+  env: Env,
   event: Extract<ReturnType<typeof parseSlackEventPayload>, { kind: "message" }>,
 ): Promise<void> {
+  const defaultOwner = env.OWNER;
   const control = controlForOwner(owner, defaultOwner);
   const command = parseSlackCommand(event.text);
   const reply = (text: string, blocksJson?: string) =>
     control.postSlackReply(owner, event.channel, event.threadTs, text, blocksJson).catch(() => {});
 
+  if (event.hasFiles) {
+    await reply(
+      "I can’t read files here. Send the message and files on the page instead. Nothing was sent to an agent.",
+    );
+    return;
+  }
+  if ((command.kind === "fleet" || command.kind === "approvals") && !event.isDm) {
+    await reply("Send that command in a direct message to see your list privately.");
+    return;
+  }
+  if (command.kind === "unknown") {
+    await reply(
+      "Unknown command. Try `!ls`, `!status`, `!approvals`, `!stop`, `!steer text` or `!queue text`.",
+    );
+    return;
+  }
   if (command.kind === "fleet") {
     const rows = await control.listAgents(owner);
     const lines = formatFleetTree(rows)
@@ -1817,8 +1841,13 @@ async function dispatchSlackMessage(
         taskId: item.taskId,
         view: viewOf(item),
         key: item.key,
+        url: agentPage({
+          domain: env.DOMAIN,
+          isPrimary: owner === defaultOwner,
+          agentId: item.agentId,
+        }),
       });
-      await reply(viewOf(item).title, JSON.stringify(blocks));
+      await reply(slackEscape(viewOf(item).title), JSON.stringify(blocks));
     }
     return;
   }
@@ -1833,7 +1862,7 @@ async function dispatchSlackMessage(
     await reply(
       bound === undefined
         ? "This thread's agent is gone."
-        : `*${slackEscape(bound.name)}*\n${slackEscape(moveLine(moveOf(bound)))}`,
+        : `*${slackEscape(bound.name)}*${bound.archivedAt === undefined ? "" : " (archived)"}\n${slackEscape(moveLine(moveOf(bound)))}`,
     );
     return;
   }
@@ -1854,9 +1883,10 @@ async function dispatchSlackMessage(
   }
 
   const slackTarget = { channel: event.channel, threadTs: event.threadTs };
+  const messageId = `slack:${event.messageTs}`;
   if (boundAgentId !== undefined) {
     await exports.Agent.getByName(boundAgentId).deliver({
-      id: `slack:${event.messageTs}`,
+      id: messageId,
       owner,
       requester: owner,
       author: `slack:${event.user}`,
@@ -1878,7 +1908,7 @@ async function dispatchSlackMessage(
   });
   await control.bindSlackThread(event.channel, event.threadTs, owner, record.id);
   await getDirectory().bindSlackThreadOwner(event.channel, event.threadTs, owner);
-  await exports.Agent.getByName(record.id).start(record, { slack: slackTarget });
+  await exports.Agent.getByName(record.id).start(record, { slack: slackTarget }, { messageId });
   if (created) {
     await reply(
       `Started agent \`${record.id.slice(0, 8)}\` (${record.model}). I'll reply here when done.`,
@@ -1997,7 +2027,8 @@ async function handleSlackInteractions(
       ctx.waitUntil(
         slackRespondToInteraction({
           responseUrl: action.responseUrl,
-          text: `Could not apply decision: ${message}`,
+          text: slackEscape(`Could not apply decision: ${message}`),
+          isBeside: true,
         }).catch(() => {}),
       );
     }

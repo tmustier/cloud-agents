@@ -160,7 +160,8 @@ import {
   providerWithModes,
   selectModel,
 } from "./models";
-import { flushReplies } from "./replies";
+import { slackEscape } from "./slack";
+import { replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject } from "./parse";
@@ -3030,7 +3031,7 @@ export class Agent extends DurableObject<Env> {
       },
     });
     const envelope: MessageEnvelope = {
-      id: taskMessageId(record.id),
+      id: first.messageId ?? taskMessageId(record.id),
       owner: record.owner,
       requester: record.requester,
       author: record.parentId !== undefined ? record.requester : record.owner,
@@ -4749,6 +4750,8 @@ export class Agent extends DurableObject<Env> {
       .catch(() => {});
   }
 
+  readonly #flushReplies = replyQueue();
+
   /** Answers in how many milliseconds to run again, if at all. */
   async #reconcile(): Promise<number | undefined> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
@@ -4799,7 +4802,7 @@ export class Agent extends DurableObject<Env> {
         answeredBy(id),
         BACKGROUND_CONTEXT,
       );
-    let needsRetry = await flushReplies(
+    let needsRetry = await this.#flushReplies(
       {
         outstanding: () =>
           sql
@@ -4842,15 +4845,20 @@ export class Agent extends DurableObject<Env> {
             keepOnAbort: true,
           });
         },
-        slack: async (channel, thread, payload) => {
+        slack: async (channel, thread, payload, ids) => {
           const text =
             payload.status === "done"
               ? payload.text?.trim() || "(finished with no text answer)"
-              : `Agent ended unanswered (${payload.reason ?? "unknown"}). Run \`!status\` for details.`;
-          const posted = await control.postSlackReply(record.owner, channel, thread, text);
-          const input = await submission(payload.operationId);
-          if (posted && input !== undefined) {
-            this.#noteTold([input.id]);
+              : `Agent ended unanswered (${payload.reason ?? "unknown"}).`;
+          const posted = await control.postSlackReply(
+            record.owner,
+            channel,
+            thread,
+            slackEscape(text),
+          );
+          if (posted) {
+            const inputs = await Promise.all(ids.map(submission));
+            this.#noteTold(inputs.flatMap((input) => (input ? [input.id] : [])));
           }
         },
         delivered: (ids) =>
