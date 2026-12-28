@@ -1,168 +1,109 @@
-# Triage
+# What still goes wrong
 
-Everything the documents found that looks wrong: defects, and also behaviour that works as coded and is still wrong for a person. Deduplicated by root cause. **Status** says whether it was *seen* in the running page (and where) or *read only* from the code at `503c472`.
+## The result, 28 December
 
-> This is the first version, from the foundations and the pilot only (entries B-01 to B-24). The feature documents are being drafted by fifteen agents in parallel; their candidates are in `raw/*.md` as they land and will be merged here with new numbers. IDs are not renumbered.
+The original review counted headings. **425 were findings; 44 were state-machine notes**, including two different P23s. The [machine crosswalk](state-machines.md#the-44-additions-by-original-note) accounts for all 44. The earlier pilot (B-01–B-24) overlapping these areas is reconciled below, not added again.
 
-## Summary
+| Population | Entries | Fixed | Gone | Duplicate | Left |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 26 December findings | 425 | 178 | 64 | 34 | 149 |
+| Of those, high or partly high | 56 | 39 | 6 | 6 | 5 |
+| Additional findings in this pass | 23 | 22 | 0 | 0 | 1 |
 
-The largest cluster is **state collapse**: the product keeps seven facts about an agent and each interface shows a different, lossy projection of them (B-01 to B-09). The second is **time gaps with no state of their own**: between press and acceptance, between a run ending and the judge returning, between the list's 5-second reads, between two devices (B-10 to B-15). The third is **one word, two things** (B-16 to B-19). The rest are irreversible side effects that nothing announces (B-20 to B-22) and attention that is decided without a person (B-23, B-24).
+**Fixed** means a change in this review addresses the stated problem. **Gone** means the premise no longer held on recheck, often because the product changed independently. **Duplicate** directs the reader to the deciding finding, which itself can be left open. **Left** includes partial repairs, feature requests and conscious trade-offs as well as defects. Counts are of reports, not code changes or distinct bugs. Some high reports cover several effects; AP-17 has a high part alongside 55 high headings. S10 still describes stale copies of Slack cards even though S11 resolves the clipped text and link.
 
-| ID | Title | Severity | Area | Decision | Status |
-| --- | --- | --- | --- | --- | --- |
-| B-01 | An agent waiting for an approval counts as working in some places and at rest in others | medium | states | fix | seen |
-| B-02 | A question unanswered for 3 days is folded away as "quiet" | high | list | fix | read only |
-| B-03 | A pending question disappears when anything wakes the agent, not only when it is answered | high | states | product call | read only |
-| B-04 | Slack and the CLI show `idle` for finished, asking, stopped-by-button and never-ran alike | medium | interfaces | product call | read only |
-| B-05 | A stopped agent looks like any agent at rest, though its schedules and watches are gone | high | states | fix | read only |
-| B-06 | "Done" needs a landed branch, so agents that do not code are never done and never swept | medium | list | product call | seen |
-| B-07 | The row's mark is the family's but its line, time and boldness are the head's | medium | list | product call | seen |
-| B-08 | The mark ranks working above unread; the order ranks unread above working | low | list | fix | read only |
-| B-09 | A child's question never reaches the owner | medium | children | product call | seen (preview data) |
-| B-10 | After a run ends the row is unread with no line until the judge returns | low | states | fix | read only |
-| B-11 | A "Yes" from the list does not say what it answers and can answer a later question | high | list | fix | read only |
-| B-12 | A press on "Yes"/"No" shows nothing while the request is in flight | low | list | fix | read only |
-| B-13 | A chat shown from memory or while reconnecting looks exactly like a live one | high | chat | fix | read only |
-| B-14 | Nothing anywhere says the page is offline or how old what it shows is | medium | page | fix | read only |
-| B-15 | Suggested replies appear only when the list's and the chat's idea of the last entry agree | low | chat | fix | read only |
-| B-16 | "Stop" names two actions with very different consequences | high | chat | fix | read only |
-| B-17 | "Waiting" means four things | medium | words | product call | read only |
-| B-18 | Refuse / Reject / deny; Working / running / busy; needs you / for you / with news | low | words | fix | read only |
-| B-19 | "Unread" filter and blue dot disagree with "with news" and "Needs you" about what counts | low | list | product call | seen |
-| B-20 | Archiving ends schedules and watches for good and says nothing | high | archive | fix | read only |
-| B-21 | A message restores one agent; "Restore" restores the family | medium | archive | fix | read only |
-| B-22 | The seven-day sweep runs when someone reads the list | low | archive | product call | read only |
-| B-23 | An open chat on a visible page is marked read without anyone looking | medium | attention | product call | read only |
-| B-24 | A member who prompts a shared agent gets no signal that it answered | medium | sharing | product call | read only |
+## What remains most important
 
-## High
+| ID | What can still happen | Why it remains |
+| --- | --- | --- |
+| [G-3](verdicts/global.md) | A push provider accepts a full alert for one device, Slack stays silent, and the owner may never notice. | Acceptance is not a read receipt. Sending both unconditionally changes the notification policy. S19 and AP-16 describe the same choice. |
+| [PI-05](verdicts/pi.md) | A result read in Pi can still appear unread on the page. | The plugin does not receive proof of the visible end of Pi’s transcript. Opening a session is not that proof. |
+| [PI-06](verdicts/pi.md) | Pi’s own list does not show the Worker’s complete attention queue. | The plugin controls cloud placement, not every Pi row or the Inbox. An additional inbox would be a separate product surface. |
+| [SH-1](verdicts/sharing.md) | A writer on someone else’s agent has no personal answer mark. | The Worker keeps the owner’s cursor. A writer-specific cursor and delivery policy would be different data, not a copy of the owner’s private attention. |
+| [S4](verdicts/slack.md) | A Slack requester hears the answer to their message, not all later scheduled or page work. | Replies are addressed per operation. Mirroring later prompts to a channel could reveal unrelated work. |
 
-### B-02: A question unanswered for 3 days is folded away as "quiet"
+Other limitations worth knowing: approval alerts have no separate retry/reminder queue (AP-15, G-8); a saved list can outlive a failed refresh (L28); manual compaction has no durable receipt for a late failure (H-29); an unsent card edit is not a synced draft; and automatic forwarding of a child’s later result is not implemented (INS-1). The child is told how to send that result to its parent. Forwarding every subsequent turn would need recipient identity, retry and loop handling.
 
-- **Where the owner meets it:** an agent asked something; the owner did not get to it for a long weekend.
-- **What happens / expected:** after 3 days with no activity and no look, the family leaves the top of its group and is folded under "*N* quiet" at the bottom, together with agents that have nothing to say. It still counts in "Needs you *n*". Expected: the older an unanswered question, the more visible, or at least not less.
-- **Reproduce:** an agent with needs you = question whose `updatedAt` and `seenAt` are both more than 3 days old.
-- **Why:** `clients/pi-roam/agent-groups.ts` `isResting`: `isQuiet && (mark === "none" || (mark === "needsYou" && !waitsForApproval(node)))`. Approvals are exempt; questions are deliberately included.
-- **Decision:** fix, or a product call on what "quiet" is for.
-- **Raised by:** [agent-states](foundations/agent-states.md#the-mark-what-the-list-shows-for-a-family).
+## The common causes
 
-### B-03: A pending question disappears when anything wakes the agent
+| What the original reports shared | What changed and what to check |
+| --- | --- |
+| A decision looked like a string, not a particular request. AP-1–5, AP-10–11, AP-20–21, L2, S9–11, SE-17, CLI-26, B-11. | Approval identity includes agent and task; withdrawal ends the old task. A repeated decision delivers what was actually recorded. A suggested Yes names the answer that offered it. Reopen the same call or ask the same words twice and press the **older** button. [Approval evidence](verdicts/approvals.md). |
+| The app used several meanings of Stop. SE-1–8, SE-16, TR-1, SH-6, L1, L19, H-5, B-05/16. | The square interrupts a run. The menu counts the subtree; the result reports what ended. A delayed earlier send cannot abort a later turn. Unconsumed human inputs, including another writer’s, remain as withdrawals, not invisible queued work. An already finished child retains its question. [Sending evidence](verdicts/composing.md). |
+| A guess, a read and an explicit answer were treated alike. B-02/03/07/11/23, W-28, NS-12–16, AR-17. | Reading clears a guess. The Worker checks the exact set of questions, and already archived conversations reject late structured presses. Revised consequences change identity. A reader can skip, edit an option’s own words or answer only part of a group. [Questions](chat/next-steps.md). |
+| A reversible-looking action destroyed work. AR-1–7, AR-10–12, L29, W-1/8/9, PI-01. | Archive names what it would end and checks the plan. Holds can prevent dispatch, not reverse it. A failed family does not prevent refreshing a batch. Pi rolls back a refused archive. Restore resets the quiet clock. [Archive evidence](verdicts/archive.md). |
+| The list summarised one thing and acted on another. L3–6, L10–13, L17, L26–32, PD-1, B-07/08. | Use the same family, live/archived split and child ordering. A read gesture targets the relevant child. Closing a fold or removing the last project cannot leave an unreachable selection. The phone + moves out of the way during a swipe. [List evidence](verdicts/list.md). |
+| A second tap or late completion changed the wrong object. ST2–7/24–26, CO-1, SE-12, MC-1, H-2–4, G-31. | Start and send receipts are checked by id. Returning after a failed start and going elsewhere during a successful one are different. Model changes are ordered. An obsolete menu choice loses its action, not its slot. [Start evidence](verdicts/start.md). |
+| Authority was unclear or a form did more than it said. S-1–5, S-29, SH-3/5/6, H-1, ST10–14. | Creation checks the secret’s identity. Editing a member preserves disabled status. Workspace prompting is a staged choice naming whose tools and cost are involved. Move explains the affected family. Read-only Changes cannot offer a comment. [Settings](verdicts/settings.md) and [sharing](verdicts/sharing.md). |
+| State was present but the person could not see or use it. TR-17/20/30, H-7–12, W-5/6/14/18–21, PD-2, S-30. | Stale chat feedback, wake labels, file notes outside the fold, panels with a return route, and a photo viewer above the expanded map. Usage points to the current Settings. [Transcript](verdicts/transcript.md) and [panels](verdicts/waking.md). |
+| Other clients had different clocks or recipients. INS-1/2, PI-01–06, S3/4/9/10/11, CLI-1/8/26/27. | Named handoff for a waiting child, deduplicated Slack inputs, better CLI lookup and scope, and Pi session placement independent of the last borrowed folder. Delivery outside the app still has the limits above. [Instructions](verdicts/instructions.md). |
 
-- **Where:** an agent asks "Shall I merge?" and is also watching the pull request. A check finishes; GitHub wakes it; it writes "Checks are green." and rests.
-- **What happens / expected:** the moment the wake is accepted, the previous outcome (line, needs-an-answer, replies) is deleted. Whether the owner is still asked depends on whether the judge finds a question in the *new* last answer. The list goes from "?" to working to a blue dot; the question is now somewhere up the conversation behind "Worked for…". Expected: a question stays open until answered or withdrawn.
-- **Why:** `src/agent.ts` `#runAsked` (`kv.delete("outcome")`), called from `deliver` for every source.
-- **Decision:** product call: questions as objects with their own life, or instruct the agent to restate.
-- **Raised by:** [agent-states](foundations/agent-states.md#unread-and-needs-you), [turn-model](foundations/turn-model.md).
+## Every area
 
-### B-05: A stopped agent looks like any agent at rest
+The left link retains the original wording, steps and severity, including historical expectations that no longer apply. The right link gives the verdict and evidence for each ID. Columns count original findings only; additional IDs are below. `S-1` is Settings and `S1` is Slack.
 
-- **Where:** after "Stop it and its agents" (page), `!stop` (Slack), `cloud-agents stop`, or a parent's `agent_stop`.
-- **What happens / expected:** the row has no mark and no line; the chat says nothing; the chips for schedules, watches and portals are simply gone and the sandbox is off. Slack and the CLI say `[stopped]`. Expected: the page says it was stopped, by whom, and what was removed.
-- **Why:** `src/agent.ts` `stop` (removes schedules, portals, watches, sandbox; sets `stopped`); `web/agent-list.tsx` and `web/chat.tsx` never read `status === "stopped"`; `src/outcome.ts` `attentionOf` suppresses needs-you for it.
-- **Raised by:** [agent-states](foundations/agent-states.md#run-state).
+| Original notes | Entries | Fixed | Gone | Duplicate | Left | Decisions |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| [approvals](raw/approvals.md) | 30 | 8 | 10 | 4 | 8 | [approvals](verdicts/approvals.md) |
+| [cli](raw/cli.md) | 25 | 16 | 1 | 1 | 7 | [cli](verdicts/cli.md) |
+| [composing](raw/composing.md) | 32 | 13 | 1 | 6 | 12 | [composing](verdicts/composing.md) |
+| [global](raw/global.md) | 30 | 8 | 4 | 1 | 17 | [global](verdicts/global.md) |
+| [header](raw/header.md) | 28 | 17 | 6 | 2 | 3 | [header](verdicts/header.md) |
+| [instructions](raw/instructions.md) | 22 | 10 | 5 | 2 | 5 | [instructions](verdicts/instructions.md) |
+| [list](raw/list.md) | 30 | 12 | 10 | 3 | 5 | [list](verdicts/list.md) |
+| [phone-and-desktop](raw/phone-and-desktop.md) | 31 | 13 | 5 | 5 | 8 | [phone-and-desktop](verdicts/phone-and-desktop.md) |
+| [pi](raw/pi.md) | 29 | 6 | 0 | 1 | 22 | [pi](verdicts/pi.md) |
+| [settings](raw/settings.md) | 28 | 13 | 4 | 0 | 11 | [settings](verdicts/settings.md) |
+| [sharing](raw/sharing.md) | 37 | 15 | 5 | 5 | 12 | [archive](verdicts/archive.md) · [sharing](verdicts/sharing.md) |
+| [slack](raw/slack.md) | 22 | 10 | 0 | 2 | 10 | [slack](verdicts/slack.md) |
+| [start](raw/start.md) | 23 | 11 | 4 | 1 | 7 | [start](verdicts/start.md) |
+| [transcript](raw/transcript.md) | 28 | 15 | 2 | 0 | 11 | [transcript](verdicts/transcript.md) |
+| [waking](raw/waking.md) | 30 | 11 | 7 | 1 | 11 | [waking](verdicts/waking.md) |
 
-### B-11: A "Yes" from the list does not say what it answers
+### Additional findings
 
-- **Where:** "Yes"/"No" under a row; also the one-press replies in the chat.
-- **What happens / expected:** the message is the bare word, queued, not tied to the question. If the agent was woken, or answered from another device, after this page last read the list (up to 5 s visible, any length hidden or offline), the "Yes" is read after the current run as an answer to whatever is said next. Expected: an answer to a question that is no longer open is refused or shown as such.
-- **Why:** `web/agent-list.tsx` `Answers.say` sends `{ text, steer: false, id }`; `about` (the said-through entry) is used only locally. Same in `web/next-steps.tsx`.
-- **Raised by:** [answers from the list](list/answers-from-the-list.md#edge-cases).
+| IDs | Evidence |
+| --- | --- |
+| AP-20, AP-21, NS-12, NS-13, NS-14, NS-15, NS-16 | [approvals](verdicts/approvals.md) |
+| AR-17 | [archive](verdicts/archive.md) |
+| CLI-26, CLI-27 | [cli](verdicts/cli.md) |
+| SE-19, CO-15 | [composing](verdicts/composing.md) |
+| G-31 | [global](verdicts/global.md) |
+| H-29 | [header](verdicts/header.md) |
+| L31, L32 | [list](verdicts/list.md) |
+| S-29, S-30 | [settings](verdicts/settings.md) |
+| ST24, ST25, ST26 | [start](verdicts/start.md) |
+| TR-29, TR-30 | [transcript](verdicts/transcript.md) |
 
-### B-13: A chat shown from memory or while reconnecting looks exactly like a live one
+### Pilot B-01 to B-24
 
-- **Where:** opening an agent seen earlier in this tab; returning to a phone after a while; a dropped connection.
-- **What happens / expected:** the conversation shows as it was, with no sign that it is old or that the link is down. "Working…" may show for an agent that finished an hour ago, or the reverse. Only an error the page did not cause shows a notice. Expected: the reader can tell live from stale.
-- **Why:** `web/hooks.ts` `useTimeline` (`isFromBefore`, `fresh` are used only for `busy` and for marking seen); `web/chat.tsx` renders nothing for them.
-- **Raised by:** [navigation](foundations/navigation.md#staying-up-to-date).
+The [original pilot](https://github.com/tmustier/cloud-agents/blob/6ac2e7d/docs/product-description/bug-triage.md) is the historical reproduction record. These are cross-references, not extra rows in the totals.
 
-### B-16: "Stop" names two actions with very different consequences
+| ID | Current reading | Evidence |
+| --- | --- | --- |
+| B-01 | Changed. Waiting for approval is busy, but waiting on a person still has priority in the list. | AP-5, AP-9; `isAgentBusy`, `moveOf`. |
+| B-02 | Gone. Quiet for days on the page is a Done fold, not a hiding place for open questions. | `isResting` in `web/sections.ts`; AR-5. |
+| B-03 | Fixed for explicit questions. Wakes are not owner answers; an inferred question can be assessed again. | W-28, NS-15/16; `#runAsked`. |
+| B-04 | Changed. Status and move can now be shown together. Not every client uses every field. | [CLI](interfaces/cli.md), [Slack](interfaces/slack.md), `moveOf`. |
+| B-05 | Changed. Stop actor and withdrawals in the transcript, consequence and warning feedback after menu Stop. Not a historical list of lost resources. | H-5, TR-1, L19. |
+| B-06 | Gone on the page. Done and quiet sweeping do not require a repository. | `sectionOf`, `quietFamilies`. |
+| B-07 | Changed. Read-through covers indirect children. A child can still need the owner in its own right. The row’s time and boldness need not both be the family’s. | L13, L17, L18; `writeSeenBelow`. |
+| B-08 | Gone on the page. Section and mark share the family’s `signOf`; an active run can take priority over unread. | `web/sections.ts`, `clients/pi-roam/agent-groups.ts`. |
+| B-09 | Changed. A real child ask can surface. Ordinary reports to a parent and automatic alerts have different recipients. | G-24, INS-1/8. |
+| B-10 | Left. Ended and assessed still arrive separately. The list deliberately omits routine status prose. | M2; `#report` and `#judgeRun`. |
+| B-11 | Fixed. No answer buttons in the list. A stale chat Yes cannot answer the next question, even when the next one also offers Yes. | `suggestedFor`, NS-4/15; delayed HTTP regression. |
+| B-12 | Gone in the list. Immediate chat suggestions hide on submission; held questions offer Undo. | P8, P9. |
+| B-13 | Fixed. A reconnecting chat identifies the gap and cannot supply a new read receipt. | TR-17, `settledEntry`. |
+| B-14 | Partly fixed. A failed list read can show its age. Scrolling can leave that message out of view. | L28. |
+| B-15 | Kept. Matching stream and list is intentional. A trailing compaction summary need not invalidate the previous answer. | `repliesAt`, NS-11. |
+| B-16 | Fixed for the two page controls. Only the count-bearing menu item stops descendants. Slack has no light Stop. | H-5, L1, S8. |
+| B-17 | Changed. Waiting, Working, Held up, Standing and approval are different things. Not every client names them alike. | [Glossary](glossary.md), W-2. |
+| B-18 | Left. Client verbs and action vocabulary still differ. | AP-19, CLI-13, W-27. |
+| B-19 | Changed. The old state filter is gone. A Back count still counts other agents, not the families needing attention. | L8, H-28. |
+| B-20 | Fixed on the page. Warn before losing work; Undo prevents the loss. The decision is not deferred until Restore. | AR-1, W-8, L29. |
+| B-21 | Kept and explained. Restore includes descendants; a message targets one agent. | AR-4, SE-18, CLI-24. |
+| B-22 | Kept. Maintenance on a list read checks quiet families periodically, not at the exact anniversary. | `Control.pageList`, `archiveQuiet`. |
+| B-23 | Left. Visible, settled end is evidence of presentation, not human attention. | `useEndSeen`, PI-05. |
+| B-24 | Left. Shared writers still have no separate unread cursor. | SH-1, SH-2. |
 
-- **Where:** the Stop button in the message box; "Stop it and its agents" in the ⋯ menu and sheet.
-- **What happens / expected:** the button ends the run and keeps everything else. The menu item ends the run of the agent and of every agent below it, and also deletes all their schedules and watches, closes portals and shuts their sandboxes down, with no confirmation and no account of what was removed. The label mentions only "its agents". The menu item is offered only while the agent itself is busy, so a resting parent with running children cannot stop them from its own menu.
-- **Why:** `web/chat.tsx` (`stop` → `api.abort`; menu → `api.stopTree`), `src/index.ts` `stop` route, `src/agent.ts` `stop`.
-- **Raised by:** [turn-model](foundations/turn-model.md#stop).
-
-### B-20: Archiving ends schedules and watches for good and says nothing
-
-- **Where:** any way of archiving, including "Archive done", the 7-day sweep's exclusion aside (it skips agents that have them), and the agent archiving itself.
-- **What happens / expected:** "Morning sign-ups" with a weekday schedule is archived with two presses; the schedule is deleted; "Restore" brings the agent back without it; nothing at either moment says so. Expected: a warning before, or restoration after.
-- **Why:** `src/control.ts` `archive` (`unwatch`, `unschedule`, `closePortals`); the tool description of `agent_archive` tells the *agent* ("their schedules and watches end for good") but the page tells the owner nothing.
-- **Raised by:** [agent-states](foundations/agent-states.md#archived-and-how-an-agent-gets-there-and-back).
-
-## Medium
-
-### B-01: An agent waiting for an approval is working in some places and at rest in others
-
-- **What happens:** run state `waiting_approval` is busy (cannot be archived; no unread) but every "working" test in the page is `status === "running"`: no pulsing dot, not in "Working *n*" or "1 working", the time shows on the row as for a resting agent; and until the chat's live link answers, the chat itself treats it as at rest (turn folded, no Stop). Once live, the chat uses the agent's own busy flag and shows Stop.
-- **Why:** `web/agent-list.tsx` (`State`, `passes`), `clients/pi-roam/agent-groups.ts` `signOf`, `web/started.ts`, `web/chat.tsx` (`busy`), `clients/pi-roam/agent-tree.ts` `withLive`.
-- **Status:** seen in the preview at 390×844: "Reply to the venue · 50m · Waits for your approval", "Working 1" not counting it.
-
-### B-04: Slack and the CLI show `idle` for everything at rest
-
-- **What happens:** `!ls` and `cloud-agents ls` print the run state word. An agent asking the owner a question, one that finished, one stopped with the button and one that never ran are all `[idle]`; unread and needs-you are not printed at all.
-- **Why:** `src/index.ts` (Slack fleet line), `cli/cloud-agents.ts` (`ls`).
-
-### B-06: "Done" needs a landed branch
-
-- **What happens:** the green tick, "*N* done" and "Archive done" exist only for families whose every landing is over. Research, errands and anything outside a repository can only ever be "quiet" after 3 days or archived by hand or after 7.
-- **Why:** `clients/pi-roam/agent-groups.ts` `signOf` (`landedOf(...)?.over === true`).
-- **Status:** seen in the preview: "2 done" only under website, whose agents have merged landings; "Trains to Lisbon" (finished, 2 days) has no mark.
-
-### B-07: The mark is the family's; the rest of the row is the head's
-
-- **What happens:** "Offline mode" shows "?" with the line "npm test -- --run src/offline" and no time. The "?" belongs to a grandchild-level row hidden behind "5 agents · 1 working · 1 for you". The row gives no reason for its own mark; "Yes"/"No" for a child are not offered on the head row.
-- **Why:** `signOf(node)` uses `familyOf`; `Row` uses `agent` for name, line, state.
-- **Status:** seen in the preview at 390×844.
-
-### B-09: A child's question never reaches the owner
-
-- **What happens:** a child's run is not owed, so its question does not make it unread, need you, or alert, even when the parent is at rest and nobody will ever read it. In the preview, "Try Samsung Internet" has the line "Asks whether to go on without a device"; in real data that row would be grey with no mark.
-- **Why:** `src/agent.ts` `deliver` (`#runAsked(text, envelope.source !== "agent")`), `src/outcome.ts` `attentionOf`, `tellAt` (`!run.isChild`).
-- **Decision:** product call: the parent is meant to handle it; nothing checks that it did.
-
-### B-17: "Waiting" means four things
-
-Waits for your approval; waits for you (question or failure); waits for the world (a watch or schedule); a queued message waits. The row for the third reads like prose from the judge ("Opened a pull request, waits for its checks") with only an eye sign to tell it from a finished agent. See the glossary. (Thomas is changing how the third is shown on `main`.)
-
-### B-21: A message restores one agent; "Restore" restores the family
-
-- **What happens:** writing to an archived parent brings it back alone; its children stay archived and the parent's "Started *N* agents" lines point at rows that are not in the list. Writing to an archived child brings it back as a top-level row.
-- **Why:** `src/agent.ts` `deliver` (`restoreAgents(owner, [self])`) vs `src/index.ts` `restore` (`agentTree`).
-
-### B-23: An open chat on a visible page is marked read without anyone looking
-
-- **What happens:** on a wide page an agent left open is marked seen the moment its run ends if the end of the conversation is in view and the tab is the visible one in its window, even if the owner is in another application. It then never shows as unread, and the Slack alert for a question is suppressed if the 15 seconds have not passed ("unless they saw it").
-- **Why:** `web/hooks.ts` `useEndSeen` (intersection + `visibilityState`), `src/control.ts` `alertUnlessSeen`.
-- **Decision:** product call: what evidence of attention is enough to cancel an alert.
-
-### B-24: A member who prompts a shared agent gets no signal that it answered
-
-- **Why:** `src/sharing.ts` `forMember` strips `unread`, `needsYou`, `replies`. The answer's attention goes to the owner instead, who did not ask.
-
-### B-14: Nothing says the page is offline or how old what it shows is
-
-- **What happens:** a failed list read shows a red line above the rows and keeps the old rows; there is no banner, timestamp or dimming. Buttons on stale rows remain pressable.
-- **Why:** `web/hooks.ts` `useAgents`, `web/notice.tsx`.
-
-## Low
-
-### B-08: The mark ranks working above unread; the order ranks unread above working
-`signOf` order vs `PLACES` in `clients/pi-roam/agent-groups.ts`. A family that is both shows the working dot and sorts with the unread.
-
-### B-10: After a run ends the row is unread with no line until the judge returns
-`src/agent.ts` `#report`: `activity` is written only from an outcome or a failure. Usually seconds; up to a minute.
-
-### B-12: A press on "Yes"/"No" shows nothing while the request is in flight
-The buttons vanish; the row keeps its "?" until the list is read again.
-
-### B-15: Suggested replies need the list and the chat to agree
-`web/settled.ts` `repliesAt`: replies show only when the list's `saidThrough` equals the chat's newest entry and the end has been seen. Any entry after the answer (a late event row, for instance) hides them.
-
-### B-18: Three sets of names for one thing each
-See the table of names in [agent-states](foundations/agent-states.md#the-same-states-place-by-place).
-
-### B-19: "Unread", "Needs you" and "with news" count different sets
-"Needs you 6" counts families with any member needing you (including a failure, which has no filter of its own); "Unread 4" counts families with any unread member; the phone's back button says "6 with news" counting single agents that need you or are unread, excluding the open one. The three numbers are never the same and nothing explains the difference. Seen in the preview.
-
-### B-22: The seven-day sweep runs when someone reads the list
-`src/index.ts` `GET /agents` calls `control.archiveQuiet(owner)` first. Harmless in practice (the page polls), but archiving is a side effect of a read, and the Pi plugin's and CLI's reads trigger it too.
+See [verification](verification/README.md) for what the checks cover, and [interrupts](cross-cutting/interrupts.md) for behaviour across features.

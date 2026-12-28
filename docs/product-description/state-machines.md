@@ -1,176 +1,69 @@
-# Every implicit state machine found
+# State machines
 
-None of these is written as a state machine in the code. Each is a handful of booleans, timestamps, refs or columns whose combinations form states, with transitions spread over effects, handlers and SQL. Listed with where it lives, its states, what moves it, and what looks unsafe about it. "→ B-nn" points to [bug-triage.md](bug-triage.md).
+Many screens combine facts held in different places. The list can already say a run ended while the judge is still working; a question can survive reading; a stopped tool can have an old card on another device. The important state transitions are below. These are descriptions, not claims of formal verification. [Checks and evidence](verification/README.md) lists the smaller models that can actually be run.
 
-The first part is the machines of the product's objects (they exist on the Worker and every interface sees them). The second is the machines of the page (they exist per tab). The third is the other interfaces. Entries marked ★ are the ones where the states are most clearly under-specified: combinations exist that nobody chose.
+The 26 December inventory gave the core objects M1–13 and the page P1–22. The area notes added **44 numbered machine headings**. Some extend those, some name new ones, and two unrelated entries use P23. The crosswalk below preserves every source ID, including both P23s. They are not 44 additional defects.
 
-## Part 1: machines of the objects (the Worker)
+## Worker and conversation
 
-### M1 ★ Run state of an agent
-- **Where:** `src/protocol.ts` `deriveAgentRunState`; `src/agent.ts` `#state`, `#report`, `stop`, `abort`, `deliver`; `src/control.ts` `reportAgentState` and the approvals count; `src/agent-rows.ts` `writeReport`.
-- **States:** `running`, `waiting_approval`, `idle`, `failed`, `stopped`.
-- **Made from:** four booleans from two Durable Objects: `busy` (a live run exists), `stopped` (a stored flag set by `stop`, cleared by the next `deliver`), `failed` (the last run left a failure whose reason is not "aborted"), and "an undecided approval exists" (known to `Control`, not to the agent).
-- **Smells:** `waiting_approval` is painted on top by `Control`, so the agent and the list can disagree about whether it is busy. `idle` is the absence of the other three and so covers five different situations. `stopped` wins over `failed`. Precedence is fixed by the order of `if`s. Diagram and consequences in [foundations/agent-states.md](foundations/agent-states.md#run-state).
+| ID | States and transitions | Where to follow them |
+| --- | --- | --- |
+| M1 | Idle → running → waiting for approval → running → idle or failed. Stop the agent → stopped. New input can restart. The square interrupts a run, not necessarily the agent. | `src/protocol.ts`, `src/agent.ts`, [agent states](foundations/agent-states.md) |
+| M2 | Asked → ended → judged or uncertain → optionally awaiting an alert → told, seen or retry due. A new run supersedes judging. A silent wake can carry the old result forward. | `src/outcome.ts`, `src/agent.ts`, [turns](foundations/turn-model.md) |
+| M3 | Unseen or seen through entry N; independently no need, approval, explicit or inferred question, or failure. Reading ends an inference, not an explicit request. | `attentionOf`, `writeSeen`, `writeSeenBelow` |
+| M4 | Active → self-archive requested or owner action → refused or archived. Restore target and below, or write just to one. A quiet sweep and removal of old backups have separate clocks. | `src/quiet.ts`, `src/agent-rows.ts`, [Archive](chat/archiving.md) |
+| M5 | Call parked → pending → decided → delivered. A closed task can withdraw an undelivered request. Expiry is not refusal. A new call with identical arguments has another task identity. | `src/approvals.ts`, `src/control.ts`, `specs/ApprovalDelivery.tla` |
+| M6 | Waiting → due → script or direct wake → woke, quiet, skipped or failed. Recurrences can pause, resume, run now or end. Already delivered news is separate. | [Schedules](chat/watches-schedules-portals.md), `src/schedules.ts` |
+| M7 | Watching → progress, failure or finish → continue watching or end. An explicit end and stopping or archiving can also remove a registration. | `src/github-watches.ts`, `src/worker-watches.ts` |
+| M8 | Unpushed → pushed → open → merged → released, or closed; progress and whether it has gone as far as it can are separate. Not the definition of the page’s Done section. | `src/landings.ts`, `clients/pi-roam/agent-landing.ts` |
+| M9 | Absent, starting, live, dirty, saving, sleeping or replaced. Restoring a backup is not resuming every process. Runner files have a different owner and lifetime. | `src/sandbox.ts`, `specs/SandboxLifecycle.tla`, `specs/WorkspacePersistence.tla` |
+| M10 | Accepted → running, steering or following up → taken. An ordinary pending message can be withdrawn on Stop. A retained wake can wait for another message. | `src/agent.ts`, `src/timeline-view.ts`, [Sending](chat/sending.md) |
+| M11 | Request with return address → waiting or asynchronous → result, silence or failure → signal, message or retry. A later wake has a different delivery. | `src/agent.ts`, `specs/AgentOrchestration.tla` |
+| M12 | Private, workspace read or prompt. Default at start, explicit change down a branch, or reset to destination on family move. Editing a disabled account does not enable it. | `src/sharing.ts`, `src/members.ts`, [Sharing](chat/sharing.md) |
+| M13 | Permission not granted, subscription saved, full delivery, signed-out hint or expired endpoint. Push acceptance can suppress Slack. | `src/control.ts`, [Notifications](global/notifications.md) |
+| M14 | Portal registered → session requested → authenticated access, login failure or app error. Sleep can leave the registration intact. Stop, Archive or closure ends it. | `src/portals.ts`, [Desktop and portals](chat/portal-and-desktop.md) |
 
-### M2 ★ What the last run came to (asked → ended → judged → told)
-- **Where:** `src/agent.ts` `#runAsked`, `#settleRun`, `#judgeRun`, `#keepOutcome`, `#tellOwner`, `#reconcile`; `src/outcome.ts` `Asked`, `Ended`, `Outcome`, `Judging`, `tellAt`, `afterTelling`.
-- **States:** nothing asked; asked (run in progress); asked + ended (waiting for the judge); outcome kept (judged, failed, or unsure); outcome with `tellAt` (owner to be told); outcome told; and, crossing all of them, "archive once done" requested or not.
-- **Made from:** two key-value records (`asked`, `outcome`) of which at most one should exist, a `Judging` object holding one abortable request, a `toldInputs` list, and the `archiveOnceDone` flag.
-- **Moves on:** a message accepted (`#runAsked` deletes the outcome), the reconcile loop noticing the run ended, the judge returning (discarded if the agent is busy again or the run it judged is no longer the last), the 15 s tell delay, tell retries doubling from 1 min to 1 h, the owner seeing the entry.
-- **Smells:** a stopped run deletes `asked` and keeps no outcome, so the agent's row loses its line. The judge window (ended, not judged) is a visible state with no design: unread, no line, no replies. A wake that is not an answer destroys a pending question. `owed` is sticky within a run (`owed || before.owed`) but a run restarted by reconcile guesses it from "has no parent".
+## In one page
 
-### M3 ★ Attention (unread / needs you)
-- **Where:** `src/outcome.ts` `attentionOf`; inputs written by `src/agent-rows.ts` `writeReport` and `writeSeen`, `src/control.ts` `archiveAgentTree`.
-- **States:** the eight in the diagram in [foundations/agent-states.md](foundations/agent-states.md#unread-and-needs-you).
-- **Made from:** `status`, `pending_approvals`, `said_through`, `seen_through` (with 0 as a magic "marked unread"), `owed`, `needs_answer`, `archived_at`.
-- **Smells:** a pure function of seven columns, recomputed on every list read; no transition is an event, so nothing can be said to have "happened" (no history of what needed you when). `seen_through = 0` overloads a counter as a flag. "waits" has two definitions joined by `||`.
+| ID | States and transitions | Main evidence |
+| --- | --- | --- |
+| P1 | Empty, saved chat, fresh stream, reconnecting or failed. Only a fresh stream can establish the settled end. | `web/hooks.ts`, `web/kept.ts` |
+| P2 | Newest turn open or folded; following the end, reading away or jumping to a link. A finish can wait to fold until the reader returns. | `web/chat.tsx`, [Transcript](chat/transcript.md) |
+| P3 | Unsettled → settled end visible in a visible document → optimistic read → acknowledged or retried. A later answer needs a new receipt. | `web/settled.ts`, `useEndSeen`, `useSeen` |
+| P4 | Draft → Sending… → queued or in history. Failure returns words unless already observed. Identity is the submission id, not matching words. | `web/sending.ts`, `web/chat.tsx` |
+| P5 | Send disabled, Send, Queue after this run, running Stop. Stop remains available while typing. | `web/message-box.tsx` |
+| P6 | Edited → local, saving, held during delivery, acknowledged or recovered after failure. A recovered start is checked against the list. | `web/draft.ts`, `web/new-agent.tsx` |
+| P7 | Uploading, ready, failed, removed, attached or withdrawn. Removing a chip is not deletion of a stored file. | `web/uploads.ts`, [Composing](chat/composing.md) |
+| P8 | A suggestion is hidden, offered, inserted for editing or sent for a particular outcome. An ask is a separate object: open → chosen or written → held → answered, skipped or stale. | `web/questions.tsx`, `web/next-steps.tsx`, `src/asks.ts` |
+| P9 | **Retired:** no one-press Yes or No in the list. The owner opens the chat. Approval decisions still exist in the list. | [Answers from the list](list/answers-from-the-list.md) |
+| P10 | Closed, following the finger, revealing actions or marking read, settled or cancelled. The phone + leaves a swiped row clear. | `web/agent-list.tsx`, [Row actions](list/row-swipes.md) |
+| P11 | Resting → peeking → return or leave. A pending start checks how the swipe finished before navigating. | `web/swipe-back.ts`, `web/new-agent.tsx` |
+| P12 | Destination, history entry and slide are distinct. A panel can return to a named chat instead of the preceding panel. | `web/hooks.ts`, [Navigation](foundations/navigation.md) |
+| P13 | Project filter, section, quiet and descendant folds, selected family and position held while reading. The current need can move without changing the other facts. | `web/sections.ts`, [List](list/list.md) |
+| P14 | Unseen call → card, optional change text → held decision → Undo, dispatch or conflict. Reconciliation can remove a stale card. | `web/approvals.tsx`, `web/held.tsx`, [Approvals](chat/approvals.md) |
+| P15 | Ordinary Archive or a consequence sheet → held → undone, accepted, partly accepted in a batch or refused. The old armed button has gone. | `web/later-dialog.tsx`, `web/away.ts` |
+| P16 | Current model → choice in flight → saved or reverted. The measured context and selected model need not yet match. | `web/model-picker.tsx`, [Model and cost](chat/model-context-cost.md) |
+| P17 | Signed in → loss detected → sign-in again; an expired portal may need a separate entrance. | `web/hooks.ts`, `web/portal.tsx` |
+| P18 | Closed, commands, search or results. Focus in an editor, menu, dialog or Desktop affects shortcut dispatch. | `web/palette.tsx`, `web/shortcuts.ts` |
+| P19 | Unsupported, permission denied, off, turning on, on here or subscribed elsewhere. | `web/notifications.tsx` |
+| P20 | Chat alone, panel instead, or panel beside it. Changes can be live, saved, loading, empty or unavailable. | `web/panel.tsx`, `web/changes.tsx` |
+| P21 | Start with defaults or a chosen place → pending → enter, fail, stay away after navigation or recover after reload. A tap and a hold can choose different projects. | `web/hold-new.tsx`, [New agent](start/new-agent.md) |
+| P22 | Keyboard closed, held across navigation or open. The visual viewport can be much shorter than the layout. | `web/keyboard.ts`, [Phone and desktop](cross-cutting/phone-and-desktop.md) |
+| P23, composing | Next opportunity or after this run; an approval can prevent either being read now. | `web/message-box.tsx`, M10 |
+| P23, waking | Desktop unavailable, connecting, receiving frames, taking input or disconnected. | `web/desktop.tsx` |
+| P24 | Portal opening, live, reloading, missing, unauthorised or app error. | `web/portal.tsx`, M14 |
+| P25 | Watch or schedule chip → detail → held end, Undo or removal. A queued occurrence is a separate object. | `web/endings.ts`, `web/standing.tsx` |
 
-### M4 Archive
-- **Where:** `src/control.ts` `archiveAgentTree`, `archive`, `restoreAgents`, `archiveQuiet`; `src/quiet.ts`; `src/agent.ts` `#archiveOnceDone`, `#archiveIfAsked`, `deliver` (restores); `src/agent-rows.ts` `writeReport` (un-archives when busy); `src/index.ts` (the sweep runs inside `GET /agents`).
-- **States:** listed, archive requested by the agent for the end of its run, archived.
-- **Smells:** three different restore scopes (family, one agent, one agent implicitly). Archiving destroys watches and schedules irreversibly without that being part of the state. The seven-day sweep is a side effect of reading the list.
+## The 44 additions, by original note
 
-### M5 Approval
-- **Where:** `src/approvals.ts` (`approvalExtension`, `approvalToDecide`, `onlyCall`); `src/control.ts` (approvals table, `#notify`); `specs/ApprovalDelivery.tla` (this one *is* model-checked).
-- **States:** asked and pending; decided (allow / refuse) but not yet delivered to the agent; delivered; expired after 24 h.
-- **Smells:** keyed by a digest of tool name and arguments, so two identical calls share a key and old Slack buttons can refer to the wrong one (`onlyCall` refuses with "The same call was asked for more than once. Decide on the page…").
+| Source | Count | Correspondence |
+| --- | ---: | --- |
+| [Approvals](raw/approvals.md) | 3 | M5 call, P14 card, P8 suggestion. |
+| [Composing](raw/composing.md) | 6 | P4 send, P5 button, P6 draft, P7 attachment, P23 steer or queue, M10 harness delivery. |
+| [Sharing](raw/sharing.md) | 4 | M4 archive, P15 control, P16 picker, M12 sharing. |
+| [Waking](raw/waking.md) | 8 | M6 schedule, M7 watch, M8 landing, M14 portal, P20 panel, P23 Desktop, P24 portal frame, P25 chips. |
+| [List](raw/list.md) | 8 | LM1 placement and LM2 winning mark → M3/P13. LM3 fold and LM4 filter → P13. LM5 swipe → P10. LM6 bulk action → P15. LM7 known or missing child → M11/P13. LM8 family Stop and Archive → M1/M4/M5. |
+| [Instructions](raw/instructions.md) | 6 | I1 prompt assembled for a turn, I2 per-input return address, I3 watchdog observe or nudge, I4 replacement notice awaiting a tool, I5 self-archive requested, I6 judge input limited to available text. [What the agent knows](interfaces/agent-instructions.md). |
+| [CLI](raw/cli.md) | 9 | C1 wait or return, C2 operation pending or settled, C3 target and login selection, C4 flags or message text, C5 sign-in exchange, C6 terminal open or disconnected, C7 runner daemon connected or reconnecting, C8 runner status, C9 approval lookup and decision. [CLI](interfaces/cli.md). |
 
-### M6 Schedule
-- **Where:** `src/schedule.ts`, `src/schedules.ts`.
-- **States per schedule:** waiting until `nextAt`; script running; last result one of `woke`, `quiet`, `failed`, `skipped` ("skipped, the agent was still busy").
-- **Smells:** "skipped" means a due time passed silently; a "failed" script wakes the agent only "when it starts failing".
-
-### M7 Watch (GitHub, Worker)
-- **Where:** `src/github-watch.ts`, `src/github-watches.ts`, `src/worker-watch.ts`, `src/worker-watches.ts`.
-- **States:** watching; fired and still watching; ended by the watched thing finishing; ended by the owner, archive or stop.
-
-### M8 Landing of a branch
-- **Where:** `src/landing.ts`, `src/landings.ts`.
-- **States:** `unpushed` → `pushed` → `open` → `merged` → `released`, with `closed` as an exit; each with `over` yes/no depending on whether the repository has a `release` branch.
-- **Smells:** "done" in the list is derived from this alone.
-
-### M9 Sandbox lifecycle
-- **Where:** `src/sandbox.ts`, `src/watchdog.ts`; `specs/SandboxLifecycle.tla`, `specs/WorkspacePersistence.tla` (model-checked).
-- **States:** none; starting; running clean; running dirty; saving; stopped; replaced (restored from backup).
-- **Owner-visible only through:** the CLI's `sandbox` word, the Desktop screen, tool results.
-
-### M10 Message delivery to a busy agent
-- **Where:** `src/agent.ts` `deliver` (`whenBusy: steer | followUp`, `onAbort: keep | withdraw`); the live `queued` list in `src/timeline.ts`.
-- **States of a message:** accepted and started a run; queued as a steer; queued as a follow-up; taken; withdrawn by a stop; kept through a stop (child reports).
-
-### M11 Child result delivery
-- **Where:** `src/agent.ts` `#reconcile` (the `pending_replies` table); `specs/AgentOrchestration.tla`.
-- **States:** pending; settled as done or "unanswered (reason)"; delivered to the parent (as a signal to a parked tool or as a new message), to a Slack thread, or both; retry every 5 s on failure.
-
-### M12 Sharing
-- **Where:** `src/sharing.ts`; project and workspace defaults in `src/agent-projects.ts`, `src/members.ts`.
-- **States:** private, view, prompt; resolved from agent, then project, then workspace.
-
-### M13 Web-push device
-- **Where:** `src/control.ts` `#pushTo`, `push_devices`; `web/notifications.tsx`.
-- **States:** not asked; on; on but signed out (gets only a hint: "something waits", not what); gone (removed when the push service says so).
-
-## Part 2: machines of the page (per tab)
-
-### P1 ★ The chat's connection (`useTimeline`)
-- **Where:** `web/hooks.ts` `useTimeline`; `web/kept.ts`.
-- **States:** nothing known (`Loading…`); *from before* (showing this tab's memory, link not yet answered); *fresh* (snapshot received, link live); *cut off* (link lost, showing the last state, retrying with waits doubling 0.5 s → 15 s); silent (no bytes for 45 s → reopened); stale on return (hidden, then shown, no bytes for 5 s → reopened).
-- **Made from:** `timeline`, `known`, `problem`, `fresh`, `isFromBefore`, plus a ref with `heard` and `reopen`.
-- **Smells:** *from before* and *cut off* look identical to *fresh* on screen: no indicator says the chat is out of date. `busy` falls back to the list's `status === "running"` while from-before, which is wrong for `waiting_approval`.
-
-### P2 ★ Busy, open turn and scroll position in a chat
-- **Where:** `web/chat.tsx`: `busy`, `away`, `isOpen` (set during render), `atEnd` (a ref), `toEnd`, `isJumping`, `arrived`, `reached`.
-- **States:** the product of {busy, at rest} × {at the end, scrolled away} × {newest turn open, folded} × {jumping to a linked message, arrived, no target}.
-- **Rule:** the newest turn opens when the agent becomes busy and folds when it stops, but only if the owner is at the end; if they scrolled away it stays as it was until they return to the end.
-- **Smells:** state is set during render from two other states; the fold happening under the reader at the moment the run ends moves everything on screen.
-
-### P3 ★ Seen
-- **Where:** `web/hooks.ts` `useEndSeen`, `useSeen`; `web/settled.ts` `settledEntry`; `web/chat.tsx` (`newest`, `read`).
-- **States:** not settled; settled, end not in view; end seen for entry *n*; told to the Worker; telling failed (retry every 5 s).
-- **Smells:** "seen" needs no attention from a person (see agent-states). Sent again on every change of `unread`.
-
-### P4 ★ A message on its way (`useSending` + `MessageBox` + drafts)
-- **Where:** `web/sending.ts`, `web/message-box.tsx`, `web/draft.ts`.
-- **States of one message:** in the box (draft: in the tab; saved to the Worker after 0.7 s of rest); leaving (box emptied, shown with "Sending…", kept in the tab as `leaving`); delivered and shown twice-guarded for up to 4 s until the chat's own copy arrives (`hasArrived` matches by text); queued ("Queued" / "Sending to the running agent"); failed (written back into the box before whatever was typed since, with a notice; the same key is reused if resent unchanged); withdrawn by Stop (text returned to the box).
-- **Made from:** `message`, `pending`, `failed`, `tried` (ref), `hasJustSent` (0.7 s), `sending[]`, the module-level maps `flying`, `due`, `saving`, `held`, and `sessionStorage`.
-- **Smells:** arrival is detected by comparing text, so two identical messages or a message the Worker altered can show doubled or vanish early. The Send/Stop button is one control whose identity depends on `message.length === 0 && !hasJustSent`.
-
-### P5 The Send / Stop button
-- **Where:** `web/message-box.tsx`.
-- **States:** Send disabled (empty, at rest); Send enabled; Send held for 0.7 s after a press so a double tap does not stop the agent; Stop (busy and the box is empty); either disabled while an action is pending; disabled while a file uploads.
-
-### P6 Draft sync across devices
-- **Where:** `web/draft.ts` (`storeDraft`, `save`, `holdDraft`, `newerDraft`, `keepWhileSent`), `web/device.ts`.
-- **States per draft:** absent; in tab, unsaved; saved; held (a send is in flight, saves paused); leaving; adopted from another device (only if this box is untouched since it opened).
-- **Smells:** last-writer-wins by timestamp across devices with different clocks.
-
-### P7 An attachment
-- **Where:** `web/message-box.tsx` `attach`, `web/uploads.ts`.
-- **States:** chip uploading (spinner; Send disabled); uploaded; failed (chip removed, "*name*: *why*"); aborted by deleting the chip or leaving the screen.
-
-### P8 Suggested replies and next steps
-- **Where:** `web/next-steps.tsx`, `web/settled.ts` `repliesAt`.
-- **States:** hidden (busy, not settled, something on its way, or the list's `saidThrough` ≠ the chat's newest entry); offered; answered for entry *n* (hidden until a new question); Ship unarmed → "Press again to ship" for 5 s → sent.
-
-### P9 Answers from the list
-- **Where:** `web/agent-list.tsx` `Answers`.
-- **States:** no buttons; "Yes"/"No" offered; pressed (hidden at once, request in flight); failed (buttons back, notice); answered for entry *n*.
-
-### P10 A swiped row
-- **Where:** `web/agent-list.tsx` `useRowSwipes`, `web/swipe.ts`.
-- **States:** at rest; following the finger (undecided → sideways → swiping); open to the left (buttons showing); released past 84 px to the right (marks read/unread); closing; "just closed" for 400 ms (a press on a row does not open it).
-
-### P11 Swipe back
-- **Where:** `web/swipe-back.ts`, `web/hooks.ts` (`back`, `tell`, `isGoingBack`, view transitions).
-- **States:** resting; peeking (the list shows under the chat); settling back; leaving (180 ms, then history goes back).
-
-### P12 ★ Navigation and history
-- **Where:** `web/hooks.ts` `go`, `back`, `toList`, `useRoute`, `tell`; `history.state` (`inside`, `from`).
-- **States:** which screen; whether this history entry was pushed by the page (`inside`) and from where (`from`); whether a slide is running; whether the pop was the page's own.
-- **Smells:** "back" means three things (history back, replace with `/`, replace with the chat) depending on how the screen was reached.
-
-### P13 The list's groups, folds and held row
-- **Where:** `clients/pi-roam/agent-groups.ts`; `web/agent-list.tsx` `useFold`, `Resting`, `Started`, `useHeld`, `Filters`.
-- **States:** per group folded or not (per device); per group's resting fold; per parent's children fold; one filter or none (per page load); one held row.
-- **Smells:** a fold opens by itself when the selected agent is inside it and closes again when the owner leaves.
-
-### P14 Approvals in the page
-- **Where:** `web/approvals.tsx` `useApprovals`, `ApprovalCard`.
-- **States:** none known; read; decided locally (hidden at once, before the Worker's list agrees); failed; card collapsed or showing all.
-- **Smells:** the list of approvals is read only when the list of agents changes and some agent reports one, so a card can lag the row by a poll.
-
-### P15 Archive button
-- **Where:** `web/archive-button.tsx`.
-- **States:** icon; armed ("Archive" label, 3 s, ignores presses within 250 ms, disarmed by a press elsewhere); archiving.
-
-### P16 Model and thinking picker
-- **Where:** `web/chat.tsx` `picked`, `configure`; `web/model-picker.tsx`.
-- **States:** showing the agent's; showing the owner's pick while the request is in flight; reverted on failure.
-
-### P17 Sign-in
-- **Where:** `web/hooks.ts` `useSignInAgain`, `problemOf`; `web/kept.ts` `forgetAll`.
-- **States:** signed in; signed out noticed (tab memory wiped); reload attempted (at most once a minute; not while a field has focus).
-
-### P18 The palette
-- **Where:** `web/palette.tsx`, `web/offered.ts`, `web/shortcuts.ts` `focusOf`.
-- **States:** closed; open with commands; open with search results; and the focus classes that decide which shortcuts act: desktop, dialog, message, empty message, field, page.
-
-### P19 Notifications bell
-- **Where:** `web/notifications.tsx`, `web/public/notifications.js`.
-- **States:** unsupported; denied; off; turning on; on; on elsewhere only.
-
-### P20 Changes, Desktop, portal beside the chat
-- **Where:** `web/changes.tsx` (`useChanges`: live / saved / none), `web/desktop.tsx`, `web/portal.tsx`.
-- **States of Changes:** nothing recorded yet; read from the running sandbox ("live"); read from what was saved after the last run; loading; failed.
-
-### P21 New agent
-- **Where:** `web/new-agent.tsx`, `web/project-picker.tsx`, `web/repository-picker.tsx`, `web/drag-new.ts`.
-- **States:** composing; starting (request in flight with a request id so a retry does not make two); started (the page moves to the chat); failed (draft kept).
-
-### P22 Keyboard on a phone
-- **Where:** `web/keyboard.ts`, `web/main.tsx` `followKeyboard`.
-- **States:** closed; held open by a hidden stand-in field for up to 2 s while the next screen slides in; open.
-
-## Part 3: other interfaces
-
-Filled in from [interfaces/slack.md](interfaces/slack.md), [interfaces/cli.md](interfaces/cli.md) and [interfaces/pi-plugin.md](interfaces/pi-plugin.md) as they are written: the Slack thread binding (`specs/SlackBridge.tla`), the CLI's login and runner pairing, Pi's session placement and archive sync (`clients/pi-roam/session-list.ts`, `cloud-archive.ts`, `placements.ts`).
+[Pi](interfaces/pi-plugin.md) also has its own session placement, cloud connection, streaming and local read status. [Slack](interfaces/slack.md) binds a thread to an agent, routes individual requests and can keep old copies of decisions. Their states do not replace a Worker read receipt or tool identity. The [interrupt matrix](cross-cutting/interrupts.md) shows what crosses these boundaries.

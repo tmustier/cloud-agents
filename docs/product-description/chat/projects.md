@@ -28,7 +28,7 @@ The move does not restart a run. The next list read can change the project text,
 
 ### When it ends
 
-Settings lists projects by name including empty ones. Its count is non-archived heads, not all children. “New agents in it start in” changes only the default checkout. Explicit sharing changes apply to current agents too; “As the workspace says” applies to future starts while leaving existing grants alone. “Remove” has a confirmation and leaves agents in no project with their existing repositories. This is different from using Move to reset sharing.
+Settings lists projects by name including empty ones. Its count is non-archived heads, not all children. “Repository” changes only the default checkout. Explicit sharing changes apply to current agents too; “Workspace default” applies to future starts while leaving existing grants alone. “Remove” has a confirmation and leaves agents in no project with their existing repositories. This is different from using Move to reset sharing.
 
 ```mermaid
 stateDiagram-v2

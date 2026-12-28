@@ -12,8 +12,8 @@
 | ST10 | fixed | MoveDialog explains whole-family movement, retained repositories, replacement sharing and destination access, rather than implying the setting follows the agent. |
 | ST11 | fixed | Destination text compares the normalized No project value to the initial choice before showing (web/project-move.tsx). |
 | ST12 | duplicate | H-21. The wide chat header does not label the repository. The list can show project and Move shows membership; no extra chat banner added (web/chat.tsx). |
-| ST13 | left | Settings shows the active head count and removal consequence outside confirmation. No separate project recovery or expanded confirmation added (web/settings-projects.tsx). |
-| ST14 | fixed | Move now says each agent keeps its repository. Settings already labels the checkout as the one new agents start in. |
+| ST13 | left | The project row shows the active head count and Remove now says “Its agents stay, in no project.” It still does not explain retained grants or offer Undo (web/settings-projects.tsx). |
+| ST14 | fixed | Move now says each agent keeps its repository. Settings now calls the project default “Repository”; it does not change existing checkouts. |
 | ST15 | fixed | Alt+Shift+Enter in an owned projectless chat opens project=none. Alt+Enter reaches an available queue; it does not discard a draft to open New agent (web/chat.tsx, web/palette.tsx). |
 | ST16 | fixed | Missing-project, missing-GitHub-login and timeout notices use owner-facing language in web/api.ts and web/hooks.ts. |
 | ST17 | left | Automatic naming remains a 60-character fallback until a judged title is available. Rename is the owner override (src/outcome.ts, src/agent.ts). |

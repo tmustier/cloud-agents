@@ -64,7 +64,7 @@ Answering is sending a message, not an interruption of a tool call. The agent ca
 
 ### When it ends
 
-If there is no explicit question, the small model’s suggestions can arrive after the answer. They require a live, settled conversation, its last entry in view and the same entry number in the list. Writing in the box hides that row, not the question card. Erasing the draft can reveal it again. Sending a suggested Yes or No hides sending actions for that answer at once. On failure they can return with an error. Unlike an explicit question the model’s guess that the owner is needed is not a durable request to decide something. Reading clears that guess.
+If there is no explicit question, the small model’s suggestions can arrive after the answer. They require a live, settled conversation, its last entry in view and the same entry number in the list. Writing in the box hides that row, not the question card. Erasing the draft can reveal it again. Sending a suggested Yes or No hides sending actions for that answer at once. The press names the outcome that offered it. If a different question has arrived, even another Yes/No question, the Worker refuses the old press. An edited draft instead belongs to the person writing it. On failure they can return with an error. Unlike an explicit question the model’s guess that the owner is needed is not a durable request to decide something. Reading clears that guess.
 
 Source: `web/settled.ts`, `web/next-steps.tsx`, `src/outcome.ts` (`judge`, `attentionOf`), `src/agent.ts` (`#judgeRun`).
 

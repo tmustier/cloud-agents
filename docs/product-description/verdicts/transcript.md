@@ -33,3 +33,4 @@ Compared [December 26](../raw/transcript.md) with `8fc68b4` and the changes in `
 | TR-27 | left | The Markdown component deliberately treats pictures as links. Raw HTML is not an interactive page; agent-sent HTML runs in a separate sandbox. Syntax and maths renderers are not configured. |
 | TR-28 | left | Browser find depends on mounted, loaded text. The palette searches messages, not every tool output. Full-history search is a separate feature. |
 | TR-29 | fixed | New: a withdrawn spoken task could otherwise claim a later reply when its ID appears in the history. `VoiceReplies.read` retires it without activating a reply callback. |
+| TR-30 | fixed | New: a place photo opened behind the full-screen map. The phone interaction rule found the dead press. Reproduced by picking two places and tapping a photo. Removed the stacking override and verified what receives a tap in `test/offline.e2e.test.ts`. |

@@ -38,3 +38,4 @@
 | NS-13 | fixed | New: a previous group selection could be submitted behind an empty written answer. Only visible answers count; see `anAnswerIsWhatYouSee` and the grouped-answer regression. |
 | NS-14 | fixed | New: numbered shortcuts did not reach their question. The visible hints and “Something else…” now match the active keyboard actions (`web/questions.tsx`, shortcut test). |
 | NS-15 | fixed | New: a replacement with changed effects could inherit a stale answer. `readAsks` changes identity, `settle` rejects mixed or duplicate sets and the Agent serializes concurrent submissions. Unit and offline regressions. |
+| NS-16 | fixed | New, code review: the judge could use its earlier copy of the questions even after Skip. `#judgeRun` rereads the remaining questions before storing the outcome. Ordinary Skip covered offline, exact late-judge ordering not forced. |
