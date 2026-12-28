@@ -120,13 +120,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return (await rows("/approvals")).find((row) => row["agentId"] === agentId) ?? {};
   };
 
-  beforeEach(({ skip, task }) => {
+  beforeEach(async ({ skip, task }) => {
     if (TAKEN !== undefined) {
       const name = createHash("sha256").update(task.name).digest("hex");
       // Undefined when another run made the folder before.
       const isMine = mkdirSync(join(TAKEN, name), { recursive: true }) !== undefined;
       skip(!isMine, "Another run has it");
     }
+    // What a test leaves unsent is there on every device of the owner, so also in the next test's page.
+    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
   });
 
   beforeAll(async () => {

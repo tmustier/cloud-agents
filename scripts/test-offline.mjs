@@ -17,6 +17,12 @@ process.once("exit", () => rmSync(taken, { recursive: true, force: true }));
 for (const ending of ["SIGINT", "SIGTERM"]) {
   process.once(ending, () => process.exit(1));
 }
+const pids = [];
+process.once("exit", () => {
+  for (const pid of pids) {
+    process.kill(-pid, "SIGTERM");
+  }
+});
 const build = await buildOffline();
 const ends = await Promise.all(
   Array.from({ length: runs }, async () => {
@@ -33,8 +39,11 @@ const ends = await Promise.all(
           NO_COLOR: "1",
         },
         stdio: ["ignore", "pipe", "pipe"],
+        // A process group of its own, so that its Worker and Chrome end with it when this is interrupted.
+        detached: true,
       },
     );
+    pids.push(run.pid);
     let said = "";
     for (const stream of [run.stdout, run.stderr]) {
       stream.setEncoding("utf8").on("data", (text) => {
@@ -42,6 +51,7 @@ const ends = await Promise.all(
       });
     }
     const [code] = await once(run, "close");
+    pids.splice(pids.indexOf(run.pid), 1);
     const [, passed = "0"] = /Tests .*?(\d+) passed/.exec(said) ?? [];
     console.log(`${passed} passed${code === 0 ? "" : ", not all"}: ${seconds()} s`);
     if (code !== 0) {
