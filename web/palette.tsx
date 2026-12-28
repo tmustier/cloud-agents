@@ -28,6 +28,12 @@ const REST_MS = 150;
 
 const palette = SearchDialog.createHandle();
 
+export function closeSearch(): void {
+  if (palette.isOpen) {
+    palette.close();
+  }
+}
+
 const OPEN: Keys = { key: "k", mod: true };
 
 /** The shortcuts of Amp's web app. */
@@ -117,6 +123,13 @@ function toRun(event: KeyboardEvent): (() => void) | undefined {
     const keys = KEYS.get(name);
     return keys !== undefined && isPressed(event, keys);
   });
+  if (
+    held?.name === "new" &&
+    (focus === "dialog" ||
+      (focus === "message" && document.querySelector(".box .send[data-queue]") !== null))
+  ) {
+    return undefined;
+  }
   const single = mayPress(focus)
     ? singleKeyOf(
         event,

@@ -71,13 +71,13 @@ export function Figures(values: FigureValues) {
         className="figures"
         aria-label={`Context ${percent} full, cost ${costText(spent)}`}
       >
-        <Meter.Root aria-hidden className="meter only-wide" semantic={semantic} value={share * 100}>
+        <Meter.Root aria-hidden className="meter" semantic={semantic} value={share * 100}>
           <Meter.Track>
             <Meter.Indicator />
           </Meter.Track>
         </Meter.Root>
         <span>{contextText(values)}</span>
-        <span className="only-wide">{rate} cached</span>
+        <span>{rate} cached</span>
         <span>{costText(spent)}</span>
       </Popover.Trigger>
       <Popover.Portal>

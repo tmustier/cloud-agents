@@ -525,7 +525,13 @@ p.under {
   font-size: var(--text-body);
 }
 
-.result > :last-child {
+.result > :first-child {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.result > :last-child:not(:first-child) {
   flex: none;
   font-size: var(--text-dense);
 }
@@ -791,10 +797,6 @@ p.under {
   pointer-events: none;
 }
 
-.new.drags[data-dragging] {
-  position: absolute;
-}
-
 :root[data-dragging-new],
 :root[data-dragging-new] * {
   cursor: grabbing;
@@ -907,6 +909,15 @@ p.under {
   padding-inline-start: 20px;
   background: var(--accent);
   color: var(--on-accent);
+}
+
+.row[data-readied] .mark {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.row[aria-busy] {
+  opacity: 0.6;
 }
 
 .behind button {
@@ -2850,7 +2861,7 @@ a.sub:active {
 }
 
 @media (pointer: coarse) {
-  .approval button {
+  .approval .buttons button {
     min-block-size: 44px;
     padding-inline: 18px;
   }
@@ -3925,14 +3936,21 @@ a.sub:active {
   display: flex;
   align-items: center;
   gap: 8px;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  /* agent-default (not a user rule): 2026-12-28 — keep part of the chat visible with the keyboard up. */
+  max-block-size: calc(var(--page-height, 100dvh) * 0.3);
+  overflow: auto;
   padding: 2px 12px 8px;
-  scrollbar-width: none;
-  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
 
-.steps::-webkit-scrollbar {
-  display: none;
+.steps .step {
+  padding-block: 6px;
+  border-radius: var(--round-card);
+}
+
+.step .gist {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .step {
@@ -3941,7 +3959,7 @@ a.sub:active {
   flex: none;
   align-items: center;
   gap: 6px;
-  max-inline-size: min(78vw, 420px);
+  max-inline-size: min(100%, 78vw, 420px);
   min-block-size: 36px;
   padding-inline: 14px;
   border-radius: var(--round-full);
@@ -4985,6 +5003,7 @@ button.setup-line:is(:active, [data-popup-open]) {
 .menu {
   position: fixed;
   inset: calc(50px + env(safe-area-inset-top)) 8px auto auto;
+  right: anchor(right, 8px);
   margin: 0;
   padding: 4px;
   border: var(--line);
@@ -5032,7 +5051,7 @@ button.setup-line:is(:active, [data-popup-open]) {
 }
 
 .files {
-  padding: 12px 0 24px;
+  padding: 12px 0 calc(24px + env(safe-area-inset-bottom));
 }
 
 .files > .quiet {
@@ -5325,7 +5344,7 @@ button.number {
   }
 
   .list > .scroll {
-    padding-block-end: calc(88px + env(safe-area-inset-bottom));
+    padding-block-end: calc(12px + env(safe-area-inset-bottom));
   }
 
   html[data-nav="forward"][data-from-list] main[data-inside] > .list {
@@ -5364,25 +5383,6 @@ button.number {
   }
 }
 
-.new {
-  position: absolute;
-  inset: auto 16px calc(16px + env(safe-area-inset-bottom)) auto;
-  display: grid;
-  place-items: center;
-  inline-size: 56px;
-  block-size: 56px;
-  border-radius: var(--round-full);
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: var(--semantic-shadow-popup);
-  transition: var(--press);
-}
-
-.new:active {
-  scale: 0.94;
-  background: var(--semantic-color-background-fill-primary-active);
-}
-
 .scrim {
   background: var(--semantic-color-background-scrim);
 }
@@ -5407,12 +5407,11 @@ button.number {
 
 .sheet .name {
   margin: 0;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: var(--text-head);
   font-weight: 600;
   line-height: 22px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .sheet .name ~ :is(.quiet, .under) {
@@ -5582,12 +5581,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   .box,
   .steps {
     padding-inline: 16px;
-  }
-
-  .steps {
-    flex-wrap: wrap;
-    overflow: visible;
-    mask-image: none;
   }
 
   .next .notice {
@@ -5815,6 +5808,14 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
 .portal h1 {
   flex: 1;
+}
+
+.portal {
+  padding-block-end: env(safe-area-inset-bottom);
+}
+
+.rows:is(.settings, .usage) {
+  padding-block-end: calc(24px + env(safe-area-inset-bottom));
 }
 
 .portal iframe {

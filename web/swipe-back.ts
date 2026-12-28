@@ -11,7 +11,7 @@ const FAR = 0.35;
 const FLICKED = 40;
 
 const NOT_FROM =
-  ".field, .desktop .screen, .slippy, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
+  ".field, .desktop .screen, .slippy, dialog, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
 
 /**
  * On a phone, lets a swipe to the right take the screen that shows with it and go back to `to`: the list shows

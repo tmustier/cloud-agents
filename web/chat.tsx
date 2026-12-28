@@ -266,6 +266,9 @@ export function Chat({
   const [moving, setMoving] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [showMore, setShowMore] = useState(false);
+  if (showMore && !narrow) {
+    setShowMore(false);
+  }
   /** A press on it that the agent may not have heard of yet. */
   const [compacting, setCompacting] = useState(false);
   const [picked, setPicked] = useState<Choice>();
@@ -578,14 +581,22 @@ export function Chat({
     agent?.pinned === true
       ? { name: "unpin", label: "Unpin", run: () => api.pin(id, false) }
       : { name: "pin", label: "Pin", run: () => api.pin(id, true) },
-    {
-      name: "unread",
-      label: "Mark as unread",
-      run: async () => {
-        await api.seen(id, 0);
-        toList();
-      },
-    },
+    ...(archived || busy || agent?.saidThrough === undefined
+      ? []
+      : [
+          {
+            name: "unread",
+            label: "Mark as unread",
+            run: async () => {
+              const next = pathAfter();
+              const from = location.href;
+              await api.seen(id, 0);
+              if (location.href === from) {
+                leaveTo(next);
+              }
+            },
+          },
+        ]),
     usageItem,
     ...(busy
       ? [
@@ -614,13 +625,14 @@ export function Chat({
   const project = isMine ? agent?.project : undefined;
   useOffered([
     ...commands,
-    ...(project === undefined
+    ...(agent === undefined || !isMine
       ? []
       : [
           {
             name: "new-here",
-            label: `New agent in ${project.name}`,
-            run: () => go(newIn(project.id)),
+            label:
+              project === undefined ? "New agent in no project" : `New agent in ${project.name}`,
+            run: () => go(newIn(project?.id)),
           },
         ]),
     {

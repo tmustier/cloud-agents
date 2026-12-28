@@ -1679,6 +1679,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await worker.api("GET", "/push")).json).toEqual(json);
     const elsewhere = { endpoint: "https://example.com/push", p256dh: "a", auth: "b" };
     await expect(worker.api("POST", "/push", elsewhere)).rejects.toThrow("push subscription");
+    await expect(
+      worker.api("POST", "/push", {
+        endpoint: "https://fcm.googleapis.com/not-registered",
+        p256dh: Buffer.from([4, ...Array.from({ length: 64 }, () => 0)]).toString("base64url"),
+        auth: Buffer.alloc(16).toString("base64url"),
+        isQuiet: true,
+      }),
+    ).rejects.toThrow("Notifications are off");
   });
 
   it("holds a conversation on the page", async () => {
@@ -1916,6 +1924,44 @@ describe("the Worker and its page, without containers and with a stand-in model"
         );
         expect((await page.run("document.querySelectorAll('.made .change').length")).value).toBe(1);
       });
+    });
+  });
+
+  it("retries the same start until its settings change and stays where the owner went", async () => {
+    await start("Another chat");
+    const { page, until, press, send, shows, during } = await openPage("/new?project=none");
+    await during(async () => {
+      await shows("Claude Opus");
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.starts = [];
+        window.fetch = (input, init) => {
+          if (String(input) !== "/api/agents" || init?.method !== "POST") return ask(input, init);
+          window.starts.push(JSON.parse(init.body));
+          if (window.starts.length < 3) return Promise.reject(new TypeError("lost"));
+          return new Promise(resolve => { window.release = () => resolve(ask(input, init)); });
+        };
+      })()`);
+      await send("Start in the background");
+      await shows("Can't reach the server.");
+      await press('button[aria-label="Send"]');
+      await until("window.starts.length === 2");
+      await shows("Can't reach the server.");
+      expect((await page.run("starts[0].requestId === starts[1].requestId")).value).toBe(true);
+      await until(
+        `[...document.querySelectorAll('.levels button')].some(one => one.textContent === (starts[1].thinking === 'low' ? 'High' : 'Low') && (one.click(), true))`,
+      );
+      await press('button[aria-label="Send"]');
+      await shows("Starting agent…");
+      await until("window.release !== undefined");
+      expect((await page.run("starts[1].requestId !== starts[2].requestId")).value).toBe(true);
+      await press("a[data-agent]");
+      await until("location.pathname.startsWith('/a/')");
+      await press('button[aria-label="New agent"]');
+      await shows("Starting agent…");
+      expect((await page.run(`${BOX} === null`)).value).toBe(true);
+      await page.run("release()");
+      await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
     });
   });
 
