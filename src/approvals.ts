@@ -61,7 +61,7 @@ export type ApprovalRecord = ApprovalAsk & {
  * Parks gated tool calls until the owner approves or refuses those exact arguments, or the wait expires.
  */
 export function approvalExtension(
-  gated: ReadonlySet<string>,
+  needsApproval: (tool: string, args: JsonObject) => boolean | Promise<boolean>,
   identity: () => Promise<{ owner: string; requester: string }>,
   ask: (request: ApprovalAsk, args: JsonObject) => Promise<ApprovalDecision | undefined>,
 ) {
@@ -70,10 +70,10 @@ export function approvalExtension(
     hooks: [
       hook(ToolTask, {
         beforeTool: async (call, api, context) => {
-          if (!gated.has(call.name)) {
+          const args: JsonObject = isJsonObject(call.arguments) ? call.arguments : {};
+          if (!(await needsApproval(call.name, args))) {
             return undefined;
           }
-          const args: JsonObject = isJsonObject(call.arguments) ? call.arguments : {};
           const argumentsJson = JSON.stringify(args);
           const key = await digest(call.name, argumentsJson);
           const until = await api.memo(`approvals.until.${key}`, api.now() + WAIT_MS, context);

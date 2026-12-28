@@ -643,11 +643,7 @@ export class Agent extends DurableObject<Env> {
         )) {
           this.registry.install(extension);
         }
-        // agent-rule (not a user rule): 2026-12-27 — the owner approves every typing of a secret, whatever the site: it can spend their money.
-        const gated = new Set([
-          ...catalog.filter((tool) => tool.gate === "approve").map(toolName),
-          TYPE_SECRET,
-        ]);
+        const gated = new Set(catalog.filter((tool) => tool.gate === "approve").map(toolName));
         const agentId = this.#selfId();
         this.registry.install(
           defineExtension({
@@ -692,7 +688,16 @@ export class Agent extends DurableObject<Env> {
         );
         this.registry.install(
           approvalExtension(
-            gated,
+            async (tool, args) => {
+              if (gated.has(tool)) {
+                return true;
+              }
+              if (tool !== TYPE_SECRET) {
+                return false;
+              }
+              const typing = await this.#typing(args);
+              return !("problem" in typing) && typing.approve;
+            },
             async () => {
               const latest = await this.ctx.storage.get<AgentRecord>("record");
               const resolvedOwner = latest?.owner ?? owner;
@@ -1508,7 +1513,8 @@ export class Agent extends DurableObject<Env> {
   async #typing(
     args: unknown,
   ): Promise<
-    { secret: string; site: string; wholeCard: boolean; part?: CardPart } | { problem: string }
+    | { secret: string; site: string; wholeCard: boolean; approve: boolean; part?: CardPart }
+    | { problem: string }
   > {
     const typing = parseTyping(args);
     if (typing instanceof Error) {
@@ -1528,14 +1534,18 @@ export class Agent extends DurableObject<Env> {
     if (use.form === "text" && typing.part !== undefined) {
       return { problem: `${typing.secret} is one line of text and has no parts. Leave part out.` };
     }
-    return { ...typing, wholeCard: use.form === "card" && typing.part === undefined };
+    return {
+      ...typing,
+      wholeCard: use.form === "card" && typing.part === undefined,
+      approve: use.approve === true,
+    };
   }
 
   #typeSecretTool(self: string): ToolRegistration {
     return {
       name: TYPE_SECRET,
       description:
-        "Have the platform type one of your typed secrets into the page open in your sandbox's Chrome. You never see the value, and the fields show as dots. Your owner approves each call on their phone and sees `site` and `reason`, so say in `reason` what is paid or sent, to whom and how much. Get the page ready in earlier steps, not alongside this call. A card: fill in everything else first, with the payment form on screen; Chrome then fills number, expiry, security code and name in one go. If it can't, click one field and pass `part` for it, once for each field. Text: click the field first. Afterwards check the page and submit it yourself. If their bank asks your owner to confirm a payment, tell them with alert_owner and wait.",
+        "Have the platform type one of your typed secrets into the page open in your sandbox's Chrome. You never see the value, and the fields show as dots. For secrets set to ask first, your owner approves each call on their phone and sees `site` and `reason`, so say in `reason` what is paid or sent, to whom and how much. Get the page ready in earlier steps, not alongside this call. A card: fill in everything else first, with the payment form on screen; Chrome then fills number, expiry, security code and name in one go. If it can't, click one field and pass `part` for it, once for each field. Text: click the field first. Afterwards check the page and submit it yourself. If their bank asks your owner to confirm a payment, tell them with alert_owner and wait.",
       parameters: {
         type: "object",
         properties: {

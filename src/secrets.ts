@@ -12,7 +12,7 @@ export type SecretHeader = { header: string } | { basicUser: string };
 /**
  * `proxy`: added to matching requests outside the sandbox, so an agent can use it but not read it.
  * `env`: a real value in the sandbox's environment, which an agent can read and leak.
- * `typed`: typed into a page in the sandbox's Chrome when the owner approves, and kept from what the agent reads.
+ * `typed`: typed into a page in the sandbox's Chrome (when the owner approves if `approve` is set), and kept from what the agent reads.
  */
 export type SecretUse =
   | ({
@@ -21,7 +21,7 @@ export type SecretUse =
       hosts: Array<string>;
     } & SecretHeader)
   | { kind: "env" }
-  | { kind: "typed"; form: "text" }
+  | { kind: "typed"; form: "text"; approve?: boolean }
   /** `card` names it without giving it away, such as "Visa ending 4242"; it is read from the value when that is set. */
   | {
       kind: "typed";
@@ -29,6 +29,7 @@ export type SecretUse =
       card: string;
       /** Which of its owner's addresses it is billed to (`Details`), when not to the default one. */
       billing?: string;
+      approve?: boolean;
     };
 
 /** A secret without its value (`GET /secrets`). */
@@ -101,6 +102,16 @@ function parseHeader(value: { header?: unknown; basicUser?: unknown }): SecretHe
   return { header: line };
 }
 
+function parseApprove(value: unknown): boolean | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "boolean") {
+    throw new Error("approve must be true or false");
+  }
+  return value;
+}
+
 /** Reads a use, from a request or as stored. Throws an Error saying what is wrong. */
 export function parseSecretUse(value: unknown): SecretUse {
   if (!isJsonObject(value)) {
@@ -110,18 +121,21 @@ export function parseSecretUse(value: unknown): SecretUse {
     return { kind: "env" };
   }
   if (value["kind"] === "typed" && value["form"] === "text") {
-    return { kind: "typed", form: "text" };
+    const approve = parseApprove(value["approve"]);
+    return { kind: "typed", form: "text", ...(approve !== undefined && { approve }) };
   }
   if (value["kind"] === "typed" && value["form"] === "card") {
     const { card, billing, address } = value;
     if (address !== undefined) {
       throw new Error("a card's address is now under Your details; load this page again");
     }
+    const approve = parseApprove(value["approve"]);
     return {
       kind: "typed",
       form: "card",
       card: typeof card === "string" ? card : "",
       ...(typeof billing === "string" && { billing }),
+      ...(approve !== undefined && { approve }),
     };
   }
   const hosts = value["hosts"];
@@ -212,12 +226,15 @@ function headerOf(name: string, header: SecretHeader, value: string): RequestHea
 
 /** `use` and `value` as they are stored. Throws unless the value can be used that way. */
 function checkedSecret(name: string, use: SecretUse, value: string): SecretSetting {
-  if (use.kind === "typed" && use.form === "card") {
-    const card = parseCard(value);
-    return { use: { ...use, card: cardLabel(card) }, value: JSON.stringify(card) };
-  }
   if (use.kind === "typed") {
+    const { approve, ...rest } = use;
+    const normalized = approve === true ? { ...rest, approve: true } : rest;
+    if (normalized.form === "card") {
+      const card = parseCard(value);
+      return { use: { ...normalized, card: cardLabel(card) }, value: JSON.stringify(card) };
+    }
     checkTypedText(value);
+    return { use: normalized, value };
   }
   if (use.kind === "proxy") {
     const header = headerOf(name, use, value);
@@ -288,9 +305,10 @@ export function describeUse(use: SecretUse): string {
     return "environment variable, readable by agents";
   }
   if (use.kind === "typed") {
+    const when = use.approve ? " when you approve" : "";
     return use.form === "card"
-      ? `${use.card}, typed into payment forms when you approve; agents cannot read it`
-      : "typed into web pages when you approve; agents cannot read it";
+      ? `${use.card}, typed into payment forms${when}; agents cannot read it`
+      : `typed into web pages${when}; agents cannot read it`;
   }
   const header = "basicUser" in use ? `Authorization: Basic ${use.basicUser}:${SLOT}` : use.header;
   return `added to HTTPS requests to ${use.hosts.join(", ")} as "${header}"`;
@@ -309,7 +327,7 @@ export function secretsText(
       use.kind === "env"
         ? `- $${name}`
         : use.kind === "typed"
-          ? `- ${name}: ${use.form === "card" ? `a payment card, ${use.card}` : "one line of text"}`
+          ? `- ${name}: ${use.form === "card" ? `a payment card, ${use.card}` : "one line of text"}${use.approve ? " (asks your owner first)" : ""}`
           : `- ${name}: ${describeUse(use)}`,
     );
   const where = repo === undefined ? "" : ` --repo ${repo}`;
@@ -330,20 +348,28 @@ export function secretsText(
     ...(typed.length === 0
       ? []
       : [
-          `Details the platform types into a web page for you, which you cannot read. Open the page in Chrome, then call type_secret; your owner approves each use.`,
+          `Details the platform types into a web page for you, which you cannot read. Open the page in Chrome, then call type_secret.`,
           ...list(typed),
         ]),
     `When the task needs a credential you don't have, say which. Your owner sets it with no need to paste it here: under Secrets in the page's Settings, or on their computer with \`cloud-agents secrets set NAME --host api.example.com${where}\`, or with \`--env\` instead of \`--host\` for a tool that must hold the value. A payment card, or another detail for a web form, goes under Secrets too, as "Typed into pages" (\`--card\` or \`--typed\`). You have it from your next step on.`,
   ].join("\n");
 }
 
-/** A card set again without saying where it is billed to stays as it was; an empty `billing` means the default address. */
-function withBilling(
+/** A typed secret set again without saying whether it asks for approval (or where a card is billed to) keeps what it had. */
+function withTyped(
   use: SecretUse | undefined,
   before: SecretUse | undefined,
 ): SecretUse | undefined {
-  const isCard = (one: SecretUse | undefined) => one?.kind === "typed" && one.form === "card";
-  return isCard(use) && isCard(before) ? { ...before, ...use } : use;
+  if (use?.kind !== "typed" || before?.kind !== "typed") {
+    return use;
+  }
+  if (use.form === "card" && before.form === "card") {
+    return { ...before, ...use };
+  }
+  if (use.form === "text" && before.form === "text") {
+    return { ...before, ...use };
+  }
+  return use;
 }
 
 /** Throws what to tell whoever asked. */
@@ -351,7 +377,7 @@ export function changedSecret(
   change: SecretChange,
   existing: SecretSetting | undefined,
 ): SecretSetting {
-  const use = withBilling(change.use, existing?.use) ?? existing?.use;
+  const use = withTyped(change.use, existing?.use) ?? existing?.use;
   const value = change.value ?? existing?.value;
   if (use === undefined) {
     throw new Error(

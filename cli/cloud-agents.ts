@@ -99,12 +99,13 @@ const USAGE = `cloud-agents <command>
                                 WARNING: agents get the value itself, in the sandbox's environment. They, and all
                                 they run, can read it and leak it. Prefer --host; use this only for a tool that
                                 must hold the value
-  secrets set <NAME> [--repo owner/name] (--card [--billing <address name>] | --typed)
-                                For web forms. Agents can't read it: when one needs it on a page it asks you, and
-                                once you approve it is typed there, shown as dots and kept out of what the agent
-                                reads. --card asks for number, expiry, security code and name, or takes them as
-                                JSON; leave the number empty to keep the card. --billing is one of your addresses
-                                (details), if not the default. --typed is one line of text, such as a passport number
+  secrets set <NAME> [--repo owner/name] (--card [--billing <address name>] | --typed) [--approve | --no-approve]
+                                For web forms. Agents can't read it: when typed into a page it is shown as dots and
+                                kept out of what the agent reads. Pass --approve to require your approval before each
+                                typing (off by default; --no-approve turns it off again). --card asks for number,
+                                expiry, security code and name, or takes them as JSON; leave the number empty to keep
+                                the card. --billing is one of your addresses (details), if not the default. --typed is
+                                one line of text, such as a passport number
                                 All: without --repo it is for every agent. The value is asked for, piped in
                                 or printed by --value-cmd "<command>". Set again to change the value or the use
   secrets rm <NAME> [--repo owner/name]
@@ -1118,6 +1119,8 @@ async function secretsCommand(args: Array<string>): Promise<void> {
   const isEnv = flag(args, "--env");
   const isCard = flag(args, "--card");
   const isText = flag(args, "--typed");
+  const isApprove = flag(args, "--approve");
+  const isNoApprove = flag(args, "--no-approve");
   const billing = option(args, "--billing");
   if (repo?.trim() === "") {
     throw new Error("--repo is empty. Leave it out for a secret every agent gets.");
@@ -1143,26 +1146,35 @@ async function secretsCommand(args: Array<string>): Promise<void> {
     return;
   }
   const isProxy = hosts.length > 0;
+  const isTyped = isCard || isText;
   if (
     action !== "set" ||
     name === undefined ||
     args.length > 2 ||
     [isEnv, isProxy, isCard, isText].filter(Boolean).length > 1 ||
     (!isProxy && (header !== undefined || basicUser !== undefined)) ||
-    (!isCard && billing !== undefined)
+    (!isCard && billing !== undefined) ||
+    (isApprove && isNoApprove) ||
+    (!isTyped && (isApprove || isNoApprove))
   ) {
     throw new Error(
-      'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card [--billing <address name>] | --typed) [--value-cmd "<command>"]',
+      'usage: cloud-agents secrets set <NAME> [--repo owner/name] (--host <host[/path]>... [--header "<Header: {secret}>" | --basic <user>] | --env | --card [--billing <address name>] | --typed) [--approve | --no-approve] [--value-cmd "<command>"]',
     );
   }
+  const approve = isApprove ? true : isNoApprove ? false : undefined;
   const secret = await apiObject("PUT", `/secrets/${encodeURIComponent(name)}${query}`, {
     value: isCard ? await readCard(name, command) : await readSecretValue(name, command),
     use: isEnv
       ? { kind: "env" }
       : isCard
-        ? { kind: "typed", form: "card", billing: billing && (await addressNamed(billing)) }
+        ? {
+            kind: "typed",
+            form: "card",
+            billing: billing && (await addressNamed(billing)),
+            ...(approve !== undefined && { approve }),
+          }
         : isText
-          ? { kind: "typed", form: "text" }
+          ? { kind: "typed", form: "text", ...(approve !== undefined && { approve }) }
           : isProxy
             ? { kind: "proxy", hosts, header, basicUser }
             : undefined,

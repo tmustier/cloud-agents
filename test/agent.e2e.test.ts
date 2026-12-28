@@ -744,7 +744,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     const card = { number, expiry: "12/30", code: "737", name: "Ada Lovelace" };
     const kept = await api("PUT", "/secrets/E2E_CARD", {
       value: JSON.stringify(card),
-      use: { kind: "typed", form: "card" },
+      use: { kind: "typed", form: "card", approve: true },
     });
     expect(kept.json).toMatchObject({ how: expect.stringContaining("Visa ending 4242") });
     // Like some real checkouts, it blocks style elements and rewrites the number, which then isn't autofilled any more.

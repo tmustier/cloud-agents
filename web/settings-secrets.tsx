@@ -36,62 +36,76 @@ export function Secrets({ addresses }: { addresses: ReadonlyArray<SavedAddress> 
           <h3>{place === "" ? EVERY_AGENT : place}</h3>
           {secrets
             ?.filter(({ repo }) => (repo ?? "") === place)
-            .map((secret) => (
-              <Item
-                key={secret.name}
-                name={secret.name}
-                state={`${sentence(secret.how)}.`}
-                acts={
-                  <>
-                    <button
-                      type="button"
-                      className="plain"
-                      onClick={() => setOpen(open === keyOf(secret) ? undefined : keyOf(secret))}
-                    >
-                      Replace the value
-                    </button>
-                    <Act
-                      label="Remove"
-                      isRisky
-                      run={async () => {
-                        await api.removeSecret(secret.name, secret.repo);
+            .map((secret) => {
+              const typedUse = isTypedUse(secret.use) ? secret.use : undefined;
+              return (
+                <Item
+                  key={secret.name}
+                  name={secret.name}
+                  state={`${sentence(secret.how)}.`}
+                  acts={
+                    <>
+                      {typedUse !== undefined && (
+                        <Act
+                          label={typedUse.approve ? "Don’t ask first" : "Ask first"}
+                          run={async () => {
+                            await api.setSecret(secret.name, secret.repo, {
+                              use: { ...typedUse, approve: !typedUse.approve },
+                            });
+                            await refresh();
+                          }}
+                        />
+                      )}
+                      <button
+                        type="button"
+                        className="plain"
+                        onClick={() => setOpen(open === keyOf(secret) ? undefined : keyOf(secret))}
+                      >
+                        Replace the value
+                      </button>
+                      <Act
+                        label="Remove"
+                        isRisky
+                        run={async () => {
+                          await api.removeSecret(secret.name, secret.repo);
+                          await refresh();
+                        }}
+                      />
+                    </>
+                  }
+                >
+                  {isCardUse(secret.use) && addresses !== undefined && (
+                    <BilledTo
+                      use={secret.use}
+                      addresses={addresses}
+                      save={async (use) => {
+                        await api.setSecret(secret.name, secret.repo, { use });
                         await refresh();
                       }}
                     />
-                  </>
-                }
-              >
-                {isCardUse(secret.use) && addresses !== undefined && (
-                  <BilledTo
-                    use={secret.use}
-                    addresses={addresses}
-                    save={async (use) => {
-                      await api.setSecret(secret.name, secret.repo, { use });
-                      await refresh();
-                    }}
-                  />
-                )}
-                {open === keyOf(secret) &&
-                  (isCardUse(secret.use) ? (
-                    <NewCard
-                      save={async (value) => {
-                        await api.setSecret(secret.name, secret.repo, { value });
-                        await refresh();
-                      }}
-                      onClose={() => setOpen(undefined)}
-                    />
-                  ) : (
-                    <ValueForm
-                      label={`New value of ${secret.name}`}
-                      save={async (value) => {
-                        await api.setSecret(secret.name, secret.repo, { value });
-                        await refresh();
-                      }}
-                      onClose={() => setOpen(undefined)}
-                    />
-                  ))}
-              </Item>
-            ))}
+                  )}
+                  {open === keyOf(secret) &&
+                    (isCardUse(secret.use) ? (
+                      <NewCard
+                        save={async (value) => {
+                          await api.setSecret(secret.name, secret.repo, { value });
+                          await refresh();
+                        }}
+                        onClose={() => setOpen(undefined)}
+                      />
+                    ) : (
+                      <ValueForm
+                        label={`New value of ${secret.name}`}
+                        save={async (value) => {
+                          await api.setSecret(secret.name, secret.repo, { value });
+                          await refresh();
+                        }}
+                        onClose={() => setOpen(undefined)}
+                      />
+                    ))}
+                </Item>
+              );
+            })}
         </div>
       ))}
       {secrets !== undefined &&
@@ -111,7 +125,12 @@ type Form = Extract<SecretUse, { kind: "typed" }>["form"];
 
 const KINDS: ReadonlyArray<Kind> = ["proxy", "env", "typed"];
 
+type TypedUse = Extract<SecretUse, { kind: "typed" }>;
 type CardUse = Extract<SecretUse, { form: "card" }>;
+
+function isTypedUse(use: SecretUse): use is TypedUse {
+  return use.kind === "typed";
+}
 
 function isCardUse(use: SecretUse): use is CardUse {
   return use.kind === "typed" && use.form === "card";
@@ -251,6 +270,7 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
   const [repo, setRepo] = useState("");
   const [kind, setKind] = useState<Kind>("proxy");
   const [form, setForm] = useState<Form>("card");
+  const [approve, setApprove] = useState(false);
   const [card, setCard] = useState(NO_CARD);
   const [hosts, setHosts] = useState("");
   const [header, setHeader] = useState("");
@@ -274,8 +294,8 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
       ? { kind }
       : kind === "typed"
         ? form === "card"
-          ? { kind, form, card: "" }
-          : { kind, form }
+          ? { kind, form, card: "", ...(approve && { approve: true }) }
+          : { kind, form, ...(approve && { approve: true }) }
         : header.trim() === ""
           ? { kind, hosts: named, header: "Authorization: Bearer {secret}" }
           : { kind, hosts: named, header: header.trim() };
@@ -352,8 +372,7 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
         <>
           <p className="quiet">
             For a payment card, or a detail such as a passport number. Agents can’t read it. When
-            one needs it on a web page it asks you, saying where and what for. Once you approve, it
-            is typed there, shown as dots and kept out of what the agent reads.
+            typed into a web page, it is shown as dots and kept out of what the agent reads.
           </p>
           <SegmentedControl.Root
             aria-label="What it is"
@@ -363,6 +382,19 @@ function NewSecret({ onSaved, onClose }: { onSaved: () => Promise<void>; onClose
             <SegmentedControl.Item value="card">A card</SegmentedControl.Item>
             <SegmentedControl.Item value="text">One line of text</SegmentedControl.Item>
           </SegmentedControl.Root>
+          <SegmentedControl.Root
+            aria-label="Whether agents ask before typing it"
+            value={[approve ? "ask" : "no"]}
+            onValueChange={([next]) => setApprove(next === "ask")}
+          >
+            <SegmentedControl.Item value="no">No asking</SegmentedControl.Item>
+            <SegmentedControl.Item value="ask">Ask first</SegmentedControl.Item>
+          </SegmentedControl.Root>
+          <p className="quiet">
+            {approve
+              ? "When an agent needs it on a page, it asks you first, saying where and what for."
+              : "Agents type it into pages without a separate approval prompt."}
+          </p>
           {isCard && <CardFields card={card} onChange={setCard} />}
         </>
       ) : kind === "proxy" ? (
