@@ -127,6 +127,19 @@ describe("the sessions database", () => {
     expect(store.behind([agent("a", 7000)])).toEqual([{ id: "a", through: 2 }]);
   });
 
+  it("finds a call's result, and a result's call, without reading the rest of the agent's messages", () => {
+    const sql = nodeSql();
+    new SessionStore(sql);
+    const plan = sql
+      .exec<{ detail: string }>(
+        `EXPLAIN QUERY PLAN SELECT t.name, m.duration_ms FROM tool_calls t
+         JOIN messages m ON m.agent_id = t.agent_id AND m.tool_call_id = t.call_id`,
+      )
+      .toArray()
+      .map(({ detail }) => detail);
+    expect(plan[1]).toMatch(/\(agent_id=\? AND (?:tool_)?call_id=\?\)/);
+  });
+
   it("links each papercut to its own model call across pages, repeated copies and reused call IDs", () => {
     const sql = nodeSql();
     const store = new SessionStore(sql);

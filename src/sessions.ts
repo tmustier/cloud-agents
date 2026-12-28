@@ -167,9 +167,12 @@ const SCHEMA = [
     stop_reason TEXT, error TEXT, tool_call_id TEXT, tool_name TEXT, is_error INTEGER, duration_ms INTEGER,
     PRIMARY KEY (agent_id, entry, seq))`,
   "CREATE INDEX IF NOT EXISTS messages_at ON messages (at)",
+  `CREATE INDEX IF NOT EXISTS messages_call ON messages (agent_id, tool_call_id)
+    WHERE tool_call_id IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS tool_calls (
     agent_id TEXT NOT NULL, entry INTEGER NOT NULL, call_id TEXT NOT NULL, name TEXT NOT NULL,
     arguments TEXT NOT NULL, at INTEGER, PRIMARY KEY (agent_id, entry, call_id))`,
+  "CREATE INDEX IF NOT EXISTS tool_calls_call ON tool_calls (agent_id, call_id)",
   `CREATE TABLE IF NOT EXISTS papercut_results (
     agent_id TEXT NOT NULL, entry INTEGER NOT NULL, seq INTEGER NOT NULL, details TEXT NOT NULL,
     PRIMARY KEY (agent_id, entry, seq))`,
