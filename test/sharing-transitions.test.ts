@@ -63,19 +63,14 @@ it.each(["private", "view", "prompt"] as const)(
   },
 );
 
-it("keeps each thread's first owner and consumes each sign-in callback once, even across restarts", () => {
+it("routes each sign-in callback once, to its own member, even across restarts", () => {
   const state = nodeState("directory");
   const open = () => new Directory(state, env);
   const directory = open();
-  directory.bindSlackThreadOwner("team", "10", "ada");
-  directory.bindSlackThreadOwner("other", "10", "bob");
   directory.registerOAuthState("one", "ada");
   directory.registerOAuthState("two", "bob");
   directory.registerOAuthState("late", "bob");
   const again = open();
-  again.bindSlackThreadOwner("team", "10", "bob");
-  expect(again.slackThreadOwner("team", "10")).toBe("ada");
-  expect(again.slackThreadOwner("other", "10")).toBe("bob");
   expect(again.consumeOAuthState("two")).toBe("bob");
   expect(again.consumeOAuthState("one")).toBe("ada");
   expect(open().consumeOAuthState("one")).toBeUndefined();

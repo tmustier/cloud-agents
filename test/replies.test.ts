@@ -170,3 +170,19 @@ it("delivers one post per answer in a thread even when stop and sync overlap", a
   );
   expect(rows.size).toBe(0);
 });
+
+it("retries one Slack post for the whole answer, only in the channel that refused it", async () => {
+  const { add, replies, rows, flush } = fixture();
+  const thread = { parent_id: null, slack_channel: "C1", slack_thread_ts: "T" };
+  add("a", 5, thread);
+  add("b", 5, thread);
+  add("c", 5, { ...thread, slack_channel: "C2" });
+  replies.slack.mockRejectedValueOnce(new Error("HTTP 429"));
+  expect(await flush()).toBe(true);
+  expect([...rows.keys()]).toEqual(["a", "b"]);
+  expect(replies.slack).toHaveBeenCalledTimes(2);
+  expect(await flush()).toBe(false);
+  expect(rows.size).toBe(0);
+  expect(replies.slack).toHaveBeenCalledTimes(3);
+  expect(replies.slack).toHaveBeenLastCalledWith("C1", "T", expect.anything(), ["a", "b"]);
+});

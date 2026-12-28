@@ -3225,13 +3225,14 @@ export class Agent extends DurableObject<Env> {
       },
     });
     const envelope: MessageEnvelope = {
-      id: first.messageId ?? taskMessageId(record.id),
+      id: taskMessageId(record.id),
       owner: record.owner,
       requester: record.requester,
       author: record.parentId !== undefined ? record.requester : record.owner,
       source: record.parentId !== undefined ? "agent" : "user",
       text: record.task,
       keepOnAbort: record.parentId !== undefined,
+      ...first.message,
     };
     if (replyTo !== undefined) {
       envelope.replyTo = replyTo;

@@ -110,7 +110,8 @@ export type AgentSettings = {
 
 /** What the first message of a new agent brings besides its task. */
 export type FirstMessage = Omit<AgentSettings, "model"> & {
-  messageId?: string;
+  /** The incoming post, which may differ from the task that registered the agent if two posts raced. */
+  message?: Required<Pick<MessageEnvelope, "id" | "author" | "text" | "steer">>;
   usesSandboxSettings?: boolean;
   files?: Array<FileRef>;
   /** Where the agent starts. */
