@@ -38,3 +38,4 @@ Compared [December 26](../raw/composing.md) with `8fc68b4` and the changes in `8
 | CO-14 | fixed | `newerDraft` checks that the calling effect is current and untouched before writing tab storage. The second development tab displayed the saved draft on its first open. |
 | SE-19 | fixed | New: a lost reply after confirmed acceptance could still restore the message. `MessageBox` now checks received IDs in the failure path before returning anything to the editor. |
 | CO-15 | fixed | New: stopping via live speech ignored the text returned by the old box-only stop handler. The common Worker record now preserves those withdrawals without depending on any editor. |
+| SE-20 | fixed | New: the next send from the same page could join the run that a late Stop was about to interrupt. `web/sending.ts` keeps the immediate Stop and its catch-up in the same per-agent order as sends. `test/phone.test.ts` verifies the order during a late send and after failure. |

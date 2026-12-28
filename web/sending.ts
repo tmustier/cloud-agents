@@ -26,6 +26,16 @@ export function afterSends(id: string): Promise<void> {
   return last.get(id) ?? Promise.resolve();
 }
 
+function track<T>(id: string, work: Promise<T>): Promise<T> {
+  const settled = Promise.allSettled([afterSends(id), work]).then(() => {
+    if (last.get(id) === settled) {
+      last.delete(id);
+    }
+  });
+  last.set(id, settled);
+  return work;
+}
+
 /** Stops at once. If an earlier send arrives late, catches just that work, not a later turn. */
 export async function stopNow<T>(
   id: string,
@@ -34,12 +44,16 @@ export async function stopNow<T>(
 ): Promise<T> {
   const waiting = [...(pending.get(id) ?? [])];
   const earlier = afterSends(id);
-  const result = await stop();
-  if (waiting.length > 0) {
-    await earlier;
-    await catchUp(waiting);
-  }
-  return result;
+  return track(
+    id,
+    stop().then(async (result) => {
+      if (waiting.length > 0) {
+        await earlier;
+        await catchUp(waiting);
+      }
+      return result;
+    }),
+  );
 }
 
 export async function sendInOrder(id: string, one: Sending, deliver: () => Promise<void>) {
@@ -59,11 +73,8 @@ export async function sendInOrder(id: string, one: Sending, deliver: () => Promi
   pending.set(id, keys);
   keys.add(one.key);
   update(true);
-  const mine = afterSends(id).then(deliver);
-  const settled = mine.catch(() => {});
-  last.set(id, settled);
   try {
-    await mine;
+    await track(id, afterSends(id).then(deliver));
     setTimeout(() => update(false), DELIVERED_MS);
   } catch (error) {
     update(false);
@@ -72,9 +83,6 @@ export async function sendInOrder(id: string, one: Sending, deliver: () => Promi
     keys.delete(one.key);
     if (keys.size === 0) {
       pending.delete(id);
-    }
-    if (last.get(id) === settled) {
-      last.delete(id);
     }
   }
 }

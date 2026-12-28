@@ -2,10 +2,10 @@
 
 | ID | Verdict | Reason and evidence |
 | --- | --- | --- |
-| W-1 | fixed | Ending a chat watch or schedule now uses the same five-second Undo as Standing (`useEndings`, `HeldPresses`). Verified the schedule is still there after Undo. Portal Close is separate. |
-| W-2 | gone | A finite wait is represented in Waiting or Later, recurring work in Standing. A stronger need can take precedence (`moveOf`, `sectionOf`). |
+| W-1 | fixed | Ending a chat watch or schedule now uses the same five-second Undo as Scheduled (`useEndings`, `HeldPresses`). Verified the schedule is still there after Undo. Portal Close is separate. |
+| W-2 | gone | A finite wait is represented in Waiting or Later, recurring work in Scheduled. A stronger need can take precedence (`moveOf`, `sectionOf`). |
 | W-3 | gone | The old three-day quiet rule does not hide watched families. `quietFamilies` excludes watches and schedules from the seven-day sweep. |
-| W-4 | left | The current result appears in schedule details and Standing; trouble has a mark and a missed run can put a family in Needs you. No durable, per-occurrence history is shown in the chat. |
+| W-4 | left | The current result appears in schedule details and Scheduled; trouble has a mark and a missed run can put a family in Needs you. No durable, per-occurrence history is shown in the chat. |
 | W-5 | fixed | A pending wake carries its source through the timeline. The chat uses `Wake` rather than the owner’s speech bubble. `test/timeline.test.ts`. |
 | W-6 | fixed | `newsOf` summarises a script failure or timeout without the internal schedule id. The full report can still be opened. Other free-form wake text can still start with the author’s words. |
 | W-7 | gone | One-off waits can say “Waiting until …” (`Awaited`). A schedule’s detail opens with the message; the compact date is not the only description. |

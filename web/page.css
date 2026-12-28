@@ -5354,6 +5354,15 @@ button.number {
     scroll-padding-block-start: var(--over);
   }
 
+  .settings-page > .notice {
+    margin-block-start: calc(var(--over) + 16px);
+  }
+
+  .settings-page > .notice + .scroll {
+    padding-block-start: 0;
+    scroll-padding-block-start: 0;
+  }
+
   .list {
     position: relative;
     isolation: isolate;
@@ -5849,6 +5858,10 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
     align-items: start;
     gap: 32px;
     max-inline-size: 880px;
+  }
+
+  .settings-parts:only-child {
+    grid-column: 1 / -1;
   }
 
   .settings-index {

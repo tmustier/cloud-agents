@@ -12,7 +12,7 @@ Make “Garden” from [New agent](../start/new-agent.md). It is immediately sel
 
 ### Starting
 
-The owner’s menu says “Put in a project” or “Move to another project”. “Move to a project” opens with the current choice. It offers “No project”, named projects with repository notes and “New project”. The latter asks for a name. On a phone, More also shows the project and agent’s own repository when available. On wide screens the list can show the project but the chat title is not a project label.
+The owner’s menu says “Put in a project” or “Move to another project”. “Move to a project” opens with the current choice. It offers “No project”, named projects with repository notes and “New project”. The latter asks for a name. On a phone, More also shows the project and agent’s own repository when available. The list filters by project but does not put project names on rows. The chat title is not a project label.
 
 ### Ending at once
 
@@ -24,7 +24,7 @@ The owner’s menu says “Put in a project” or “Move to another project”.
 
 ### While the agent works
 
-The move does not restart a run. The next list read can change the project text, filter choices and which members still see the family. A move can make existing conversation history visible to others. Repository-scoped access still follows the agent’s actual repository.
+The move does not restart a run. The next list read can change the project shown in More, filter choices and which members still see the family. A move can make existing conversation history visible to others. Repository-scoped access still follows the agent’s actual repository.
 
 ### When it ends
 

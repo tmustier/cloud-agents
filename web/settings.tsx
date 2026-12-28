@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentProps, MouseEvent, ReactNode } from "react";
 import { api } from "./api.ts";
-import { back, useNarrow, useRead } from "./hooks.ts";
+import { back, useAction, useNarrow, useRead } from "./hooks.ts";
 import {
   BackIcon,
   ConnectionsIcon,
@@ -13,6 +13,8 @@ import {
   ProjectsIcon,
   VoiceIcon,
 } from "./icons.tsx";
+import { Notice } from "./notice.tsx";
+import type { Read } from "./settings-part.tsx";
 import { Connections } from "./settings-connections.tsx";
 import { YourDetails } from "./settings-details.tsx";
 import { GITHUB, PlatformKeys, platformKeys } from "./settings-keys.tsx";
@@ -131,6 +133,7 @@ export function Settings({ part: asked }: { part: string | undefined }) {
   const signIns = useRead(api.signIns);
   const credentials = useRead(api.credentials);
   const connectors = useRead(api.connectors);
+  const directory = useRead(api.directory);
   const secrets = useRead(api.allSecrets);
   const details = useRead(api.details);
   const projects = useRead(api.projects);
@@ -141,6 +144,33 @@ export function Settings({ part: asked }: { part: string | undefined }) {
     }
   }, [workspace.value]);
   const { scroller, part, goTo } = useReading(settingsPart(asked));
+
+  const reads = [
+    signIns,
+    credentials,
+    connectors,
+    directory,
+    secrets,
+    details,
+    projects,
+    workspace,
+  ];
+  const first = signIns.problem;
+  const common =
+    first !== undefined &&
+    reads.every(
+      ({ problem }) => problem?.text === first.text && problem.signedOut === first.signedOut,
+    )
+      ? first
+      : undefined;
+  const voiceOnly = common !== undefined && reads.every(({ value }) => value === undefined);
+  const retry = useAction();
+  const tryAgain = () =>
+    void retry.run(async () => {
+      await Promise.all([...reads, person].map(({ refresh }) => refresh()));
+    });
+  const inPart = <T,>(read: Read<T>): Read<T> =>
+    common === undefined || read.value === undefined ? read : { ...read, problem: undefined };
 
   const github = credentials.value?.find(({ provider }) => provider === GITHUB);
   const connected = connectors.value?.filter(isListed).length;
@@ -159,21 +189,27 @@ export function Settings({ part: asked }: { part: string | undefined }) {
   const shown = (one: SettingsPart): ReactNode => {
     switch (one) {
       case "models":
-        return <ModelSignIns signIns={signIns} />;
+        return <ModelSignIns signIns={inPart(signIns)} />;
       case "connections":
-        return <Connections connectors={connectors} credentials={credentials} />;
+        return (
+          <Connections
+            connectors={inPart(connectors)}
+            directory={inPart(directory)}
+            credentials={inPart(credentials)}
+          />
+        );
       case "secrets":
-        return <Secrets secrets={secrets} addresses={details.value?.addresses} />;
+        return <Secrets secrets={inPart(secrets)} addresses={details.value?.addresses} />;
       case "details":
-        return <YourDetails details={details} />;
+        return <YourDetails details={inPart(details)} />;
       case "projects":
-        return <Projects projects={projects} />;
+        return <Projects projects={inPart(projects)} />;
       case "members":
-        return <Members workspace={workspace} />;
+        return <Members workspace={inPart(workspace)} />;
       case "voice":
         return <VoiceSettings />;
       case "platform":
-        return <PlatformKeys credentials={credentials} signIns={signIns} />;
+        return <PlatformKeys credentials={inPart(credentials)} signIns={inPart(signIns)} />;
     }
   };
 
@@ -189,7 +225,7 @@ export function Settings({ part: asked }: { part: string | undefined }) {
   });
 
   return (
-    <section className="chat" aria-label="Settings">
+    <section className="chat settings-page" aria-label="Settings">
       <header className="bar">
         <button
           type="button"
@@ -199,12 +235,13 @@ export function Settings({ part: asked }: { part: string | undefined }) {
         >
           <BackIcon />
         </button>
-        <h1>Settings</h1>
-        {narrow && <Strip part={part} linkTo={linkTo} />}
+        <h1 className={voiceOnly ? "shown" : undefined}>Settings</h1>
+        {narrow && !voiceOnly && <Strip part={part} linkTo={linkTo} />}
       </header>
+      <Notice problem={common} {...(retry.pending ? {} : { retry: tryAgain })} />
       <div className="scroll" ref={scroller}>
         <div className="rows settings">
-          {!narrow && (
+          {!narrow && !voiceOnly && (
             <nav className="settings-index" aria-label="Settings">
               {INDEX.map((parts) => (
                 <div key={parts[0]}>
@@ -225,6 +262,9 @@ export function Settings({ part: asked }: { part: string | undefined }) {
           )}
           <div className="settings-parts">
             {PARTS.map((one) => {
+              if (voiceOnly && one !== "voice") {
+                return null;
+              }
               const Icon = ICONS[one];
               return (
                 <div key={one} className="settings-part" data-part={one}>

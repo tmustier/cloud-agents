@@ -14,6 +14,15 @@ The [description](../README.md) is about the app on 28 December 2026. The [verdi
 | Test deployment | `npm run test:e2e` deploys a disposable Worker and uses real agents. The combined run on `71e0f83` passed 28 tests. Five GitHub-dependent cases were skipped: repository start, repository secrets, setup reuse, repository profile registration and a job with repository credentials. The sandbox’s outbound GitHub login is not an `E2E_GITHUB_TOKEN` for another Worker. |
 | Other clients | Pi 1.12.0 talking to the offline Worker, plugin model and server tests, CLI parsing tests, signed Slack event replay and locally rendered messages. [Pi](../interfaces/pi-plugin.md), [CLI](../interfaces/cli.md) and [Slack](../interfaces/slack.md) describe the actual boundaries. |
 
+## After the main review
+
+The [main release](https://github.com/tmustier/cloud-agents/commit/725d7eb) added only documentation after `71e0f83`. It included 23 extra findings (22 fixed). The [Stop and Slack follow-up](https://github.com/tmustier/cloud-agents/commit/0164dd7) brings that to 25 (24 fixed). On `0164dd7`, 877 unit tests, 69 client tests and 81 offline tests passed. The phone run covered 688 actions with no broken rules. Two new failure cases:
+
+- **SE-20:** delay a send while Stop is in flight. Queue a new send before the catch-up has finished, including when the first Stop request fails. The next send now waits for that check (`test/phone.test.ts`).
+- **S23:** post a signed Slack button press for an open question after archiving. The local Worker previously accepted it (200); it now rejects it (409), leaves the question intact and accepts it after Restore (200). This is a signed replay, not a message sent to a Slack workspace.
+
+The two original counts that changed later were **178 fixed → 179** and **64 gone → 63**. The scrolling Settings release brought back S-19. A fresh visit with all remote reads blocked gave eight notices in one page. [The fix](https://github.com/tmustier/cloud-agents/commit/1111d7b) uses one retry and keeps Voice. The phone regression checks that the retry control is below the header and that the requested part comes back. An open project edit also survived a failed refresh and successful retry in the preview. This is the same original finding, not a 26th new one.
+
 ## Paths worth repeating
 
 | Situation | Reproduction and expected observation | Evidence |
@@ -32,7 +41,7 @@ No physical iPhone, VoiceOver, locked-phone notification delivery, real email re
 
 ## Counting the review
 
-Count numbered level-three and level-four headings in each [original note](../raw/) before its “State machines” heading. Join their IDs to the first column of the [verdict tables](../verdicts/). The 425 source IDs each occur once in the decisions. The other 23 verdict IDs are new findings. Count the 44 later headings by **file and ID**, since P23 is reused. S1 and S-1 are different. The original 24 B cases have a separate [crosswalk](../bug-triage.md#pilot-b-01-to-b-24), not a second vote. The high subset includes AP-17’s high component.
+Count numbered level-three and level-four headings in each [original note](../raw/) before its “State machines” heading. Join their IDs to the first column of the [verdict tables](../verdicts/). The 425 source IDs each occur once in the decisions. The other 25 verdict IDs are new findings. Count the 44 later headings by **file and ID**, since P23 is reused. S1 and S-1 are different. The original 24 B cases have a separate [crosswalk](../bug-triage.md#pilot-b-01-to-b-24), not a second vote. The high subset includes AP-17’s high component.
 
 <details>
 <summary>Recount and check for missing or repeated IDs from the repository root</summary>

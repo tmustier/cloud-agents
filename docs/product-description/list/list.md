@@ -12,9 +12,9 @@ In the preview, the projects stand at the top. “Pinned” has one family. In �
 
 ### Starting
 
-The list has no visible title; “Agents” is there for screen readers. A phone has the projects, Search and “Settings and more” in the bar, or the logo in place of the projects when there are fewer than two to choose from. A wide screen has the search field and “Settings and more” in the bar, and the projects below it. The phone’s + stays at bottom right; hold or slide from it to choose a project. A wide screen has + in the bar. The menu includes “Standing”, “Settings”, “Usage” and “Notifications”. The Standing count includes repeating schedules and Worker watches; a problem adds a dot. “No agents yet. Start one with +.” is for an empty account, not a list waiting to load.
+The list has no visible title; “Agents” is there for screen readers. A phone has the projects, Search and “Settings and more” in the bar, or the logo in place of the projects when there are fewer than two to choose from. A wide screen has the search field and “Settings and more” in the bar, and the projects below it. The phone’s + stays at bottom right; hold or slide from it to choose a project. A wide screen has + in the bar. The menu includes “Scheduled”, “Usage”, “Notifications” and “Settings”. The Scheduled count covers repeating jobs, one-offs and Worker watches, not short checks. A missed run, even in a short check, replaces the number with “A run is missing” and adds a dot to the menu button. “No agents yet. Start one with +.” is for an empty account, not a list waiting to load.
 
-Projects appear as a sideways strip, which on a phone stays in place as the list scrolls, when there are at least two choices, including “No project” where applicable. They come from the owner’s families outside Archived, newest request to the head first. Hovering or picking holds their order. Pick again to clear. The list, count, approval cards and + follow that choice; Search and Standing do not.
+Projects appear as a sideways strip, which on a phone stays in place as the list scrolls, when there are at least two choices, including “No project” where applicable. They come from the owner’s families outside Archived, newest request to the head first. Hovering or picking holds their order. Pick again to clear. The list, count, approval cards and + follow that choice; Search and Scheduled do not.
 
 ### Ending at once
 
@@ -33,7 +33,7 @@ A row opens its chat. Reading through the end and sending are separate events. N
 | Ready | Something unread or a timed return, unless a stronger mark wins. |
 | Working | Running, including automatic model retries. |
 | Waiting | Will continue by itself. A distant time without watches can put it in Later. |
-| Done | No nearer claim. Quiet standing work can instead live only under Standing. |
+| Done | No nearer claim. Quiet recurring work can instead live only under Scheduled. |
 | Shared with you | Another member’s agent, outside the owner’s counts. |
 | Later | Hidden until a time or news, or sleeping over three days without a watch. An explicit deferral takes precedence over Pin until interrupted. |
 | Archived | Separate tree; most recently archived family first. |
@@ -42,7 +42,7 @@ Ready and Done use recent family activity or return time; Later uses the next du
 
 ### When it ends
 
-Amber dots mark a request or missed run, red a failure, blue news. Moving points mean work; a hollow amber ring means model retry and a quiet ring means waiting. A finished check is not shown on list rows. Bold is the row’s own unread or return state. A child’s news can instead say “New from …”. The line below the name is for attention, retry, return or child news, not every last message. It wraps to two lines. Space for the name takes precedence over the project.
+Amber dots mark a request or missed run, red a failure, blue news. Moving points mean work; a hollow amber ring means model retry and a quiet ring means waiting. A finished check is not shown on list rows. Bold is the row’s own unread or return state. A child’s news can instead say “New from …”. The line below the name is for attention, retry, return or child news, not every last message. It wraps to two lines. Rows show no project label. The strip still filters by project.
 
 Reading can hold the selected head in Ready or Working while its mark changes. That does not keep it in Needs you. An explicit unanswered card can still need the owner after reading; a plain read answer alone does not.
 

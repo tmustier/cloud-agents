@@ -22,3 +22,4 @@
 | S20 | left | A follow-up still has no reaction or intermediate post. Adding acknowledgement traffic to every turn would change the notification experience. |
 | S21 | left | `slack_threads` maps many threads to an agent. Showing those private destinations on a potentially shared page needs a separate access design. |
 | S22 | left | `!status` now reports whose move and archive state. Generic stop counts, unbound-thread wording and CLI-only linking remain. The local reserved `owner` id refused linking; a test member worked. |
+| S23 | fixed | New: an old Slack question button could wake an archived agent. `answerFromSlack` checks the same archive state as the page. Offline signed press returned 200 before the fix, 409 after it and 200 once restored. |
