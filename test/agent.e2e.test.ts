@@ -352,6 +352,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
   async function runningToken(id: string) {
     const shell = terminal(id, expect);
     try {
+      // agent-default (not a user rule): 2026-12-28 — the same wait as a terminal in the other end-to-end cases.
       await vi.waitFor(() => expect(shell.output()).toContain('{"type":"live"}'), {
         timeout: 120_000,
         interval: 200,
@@ -1912,6 +1913,16 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     const runnerDir = mkdtempSync(join(tmpdir(), "cloud-agents-runner-e2e-"));
     const marker = `runner-ok-${Date.now().toString(36)}`;
     writeFileSync(join(runnerDir, "seed.txt"), `${marker}\n`, "utf8");
+    writeFileSync(
+      join(runnerDir, "square.png"),
+      "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAAiklEQVR42u3QMQ0AAAjAsPk3DQ44uZpUQavhpECQIEGCBAkSJAhBggQJEiRIkCAECRIkSJAgQYJQIEiQIEGCBAkShCBBggQJEiRIEIIECRIkSJAgQQgSJEiQIEGCBAlCkCBBggQJEiQIQYIECRIkSJAgBAkSJEiQIEGCBCFIkCBBggQJEoQgQYLeLK/h3g6RPleGAAAAAElFTkSuQmCC",
+      "base64",
+    );
+    writeFileSync(
+      join(runnerDir, "node"),
+      `#!/bin/sh\n"$RUNNER_NODE" "$@" && printf '%s\\n' "$5" >> reader-ran\n`,
+      { mode: 0o755 },
+    );
 
     const reg = await api("POST", "/runners", {
       id: "e2e-mac",
@@ -1938,7 +1949,12 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       ],
       {
         cwd: ROOT,
-        env: { ...process.env, CLOUD_AGENTS_URL: workerUrl },
+        env: {
+          ...process.env,
+          CLOUD_AGENTS_URL: workerUrl,
+          PATH: `${runnerDir}:${process.env["PATH"]}`,
+          RUNNER_NODE: process.execPath,
+        },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
@@ -1973,7 +1989,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         ...QUICK,
         target: "runner:e2e-mac",
         cwd: runnerDir,
-        task: `Read seed.txt in your working directory, write "ack:${marker}" to output.txt, and reply with the exact contents of seed.txt.`,
+        task: 'Use the read tool in parallel on seed.txt and square.png in your working directory. Write "ack:" followed by the text from seed.txt to output.txt. Reply with the exact text from seed.txt and the colour of the square.',
       });
       expect(start.status).toBe(201);
       if (
@@ -2009,6 +2025,11 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
         settled?.text?.includes(marker),
         `Expected marker ${marker} in reply: ${settled?.text ?? "(empty)"}\nDaemon logs:\n${daemonLogs.join("")}`,
       ).toBe(true);
+      expect(settled?.text).toMatch(/blue/i);
+      const batches = readFileSync(join(runnerDir, "reader-ran"), "utf8");
+      expect(batches).toContain("seed.txt");
+      expect(batches).toContain("square.png");
+      expect(await resultsOf(agentId)).toContain("[image]");
       expect(readFileSync(join(runnerDir, "output.txt"), "utf8").includes(`ack:${marker}`)).toBe(
         true,
       );

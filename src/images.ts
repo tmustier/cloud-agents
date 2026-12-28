@@ -19,6 +19,7 @@ import type {
   Extension,
   Page,
   Storage,
+  ToolExecutionApi,
   ToolExecutionResult,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
@@ -511,13 +512,24 @@ function mimeTypeOf(data: string): string | undefined {
  */
 export function readImagesSafely<Tool extends ToolRegistration>(
   extension: Extension<Tool>,
+  onRunner?: (
+    args: unknown,
+    api: ToolExecutionApi,
+    context: Context,
+  ) => Promise<ToolExecutionResult | undefined>,
 ): Extension<Tool> {
   let last: Promise<unknown> = Promise.resolve();
   const tools = extension.tools?.map((tool): Tool => {
     if (tool.name !== "read") {
       return tool;
     }
-    const execute: Tool["execute"] = (args, api, context) => {
+    const execute: Tool["execute"] = async (args, api, context) => {
+      if (onRunner !== undefined) {
+        const local = await onRunner(args, api, context);
+        if (local !== undefined) {
+          return adviseCropping(local);
+        }
+      }
       const result = last.then(async () => {
         const read = await tool.execute(args, api, context);
         return read.kind === undefined ? adviseCropping(read) : read;

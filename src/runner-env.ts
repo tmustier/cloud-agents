@@ -9,6 +9,7 @@ import type {
   TransportEvents,
 } from "@earendil-works/pi-env";
 import { runnerDoName } from "./runner-protocol";
+import { runnerReads } from "./runner-reads";
 
 // agent-default (not a user rule): 2026-12-09 — close idle runner session WebSocket so the Agent DO can hibernate.
 const CONNECTION_IDLE_MS = 2 * 60 * 1000;
@@ -50,6 +51,7 @@ export type RunnerTargetOptions = {
  * owner's paired `Runner` Durable Object to an outbound Mac/Rex runner daemon.
  */
 export class RunnerTarget {
+  readonly read = runnerReads(() => this.#current?.connection);
   readonly #loadOwner: () => Promise<string>;
   readonly #runnerId: string;
   readonly #cwd: string;

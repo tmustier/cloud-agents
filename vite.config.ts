@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
+import { build } from "rolldown";
 import { defineConfig } from "vite-plus";
 import { pluginOptions } from "./offline/config.ts";
 
@@ -19,6 +20,31 @@ const inDependencies = {
           piRoamCode.find.test(source) ? piRoamCode.replacement : null,
       },
     ],
+  },
+};
+
+const reader = {
+  name: "runner-read",
+  async load(id: string) {
+    if (!id.endsWith("/runner-read.mjs?bundle")) {
+      return null;
+    }
+    const input = id.slice(0, -"?bundle".length);
+    const { output } = await build({
+      input,
+      platform: "node",
+      write: false,
+      output: { format: "esm", minify: true },
+    });
+    const [chunk] = output;
+    if (
+      output.length !== 1 ||
+      chunk?.type !== "chunk" ||
+      chunk.imports.some((id) => !id.startsWith("node:"))
+    ) {
+      throw new Error("Expected a self-contained runner reader");
+    }
+    return `export default ${JSON.stringify(chunk.code)}`;
   },
 };
 
@@ -41,7 +67,7 @@ export default defineConfig((run) => ({
   ssr: { optimizeDeps: inDependencies },
   // Tests run the code as it was when they began: a file saved meanwhile would reload the page or restart the Worker.
   ...(process.env["OFFLINE_WATCH"] === "off" && { server: { watch: null, hmr: false } }),
-  plugins: process.env["VITEST"] ? [] : [cloudflare(pluginOptions(run))],
+  plugins: [reader, ...(process.env["VITEST"] ? [] : [cloudflare(pluginOptions(run))])],
   fmt: {
     ignorePatterns: [".cloudflare/**", ".wrangler/**", "clients/**", "container/**", "docs/**"],
   },
