@@ -16,6 +16,15 @@ export function settledEntry(
 export function repliesAt(
   newest: number | undefined,
   agent: Pick<AgentRow, "replies" | "saidThrough"> | undefined,
+  entries?: ReadonlyArray<Pick<TimelineEntry, "id" | "role">>,
 ): ReadonlyArray<string> {
-  return newest !== undefined && agent?.saidThrough === newest ? (agent.replies ?? []) : [];
+  if (newest === undefined || agent?.saidThrough === undefined) {
+    return [];
+  }
+  const last = entries?.at(-1);
+  const through =
+    last?.role === "summary" && last.id === newest
+      ? entries?.findLast((entry) => entry.role !== "summary")?.id
+      : newest;
+  return agent.saidThrough === through || agent.saidThrough === newest ? (agent.replies ?? []) : [];
 }

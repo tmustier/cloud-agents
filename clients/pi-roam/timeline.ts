@@ -5,7 +5,13 @@
  */
 
 /** A file sent with a message; `GET /files/:id` has it. */
-export type TimelineFile = { id: string; name: string; contentType: string; size: number };
+export type TimelineFile = {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  note?: string;
+};
 
 export type TimelinePart =
   | { type: "text"; text: string }
@@ -67,6 +73,9 @@ export type LiveTool = {
 };
 
 export type QueuedMessage = {
+  source?: string;
+  author?: string;
+  messageId?: string;
   id: number;
   text: string;
   steer: boolean;

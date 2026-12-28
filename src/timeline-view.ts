@@ -61,6 +61,19 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
         return short;
       };
   const result: TimelineEntry = { id: entry.id, role: "user", parts: [] };
+  if (
+    entry.kind === "cloud.stopped" &&
+    isJsonObject(entry.data) &&
+    typeof entry.data["at"] === "number"
+  ) {
+    return {
+      ...result,
+      source: "stopped",
+      ...(typeof entry.data["author"] === "string" && { author: entry.data["author"] }),
+      at: entry.data["at"],
+      parts: [{ type: "text", text: "Stopped" }],
+    };
+  }
   let pictures = 0;
   for (const message of entry.model ?? []) {
     const from = pictures;
@@ -107,16 +120,28 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
       result.parts.push(part);
     }
   }
-  if (entry.kind === "pi.compaction") {
+  if (
+    entry.kind === "cloud.withdrawn" &&
+    isJsonObject(entry.data) &&
+    typeof entry.data["text"] === "string"
+  ) {
+    result.parts = [{ type: "text", text: entry.data["text"] }];
+    if (typeof entry.data["at"] === "number") {
+      result.at = entry.data["at"];
+    }
+  } else if (entry.kind === "pi.compaction") {
     result.role = "summary";
   } else if (entry.kind === "pi.reset") {
     result.role = "reset";
   } else if (result.parts.length === 0 && result.error === undefined) {
     return undefined;
   }
-  if (entry.kind === "cloud.message" && isJsonObject(entry.data)) {
+  if (
+    (entry.kind === "cloud.message" || entry.kind === "cloud.withdrawn") &&
+    isJsonObject(entry.data)
+  ) {
     if (typeof entry.data["source"] === "string") {
-      result.source = entry.data["source"];
+      result.source = entry.kind === "cloud.withdrawn" ? "withdrawn" : entry.data["source"];
     }
     if (typeof entry.data["messageId"] === "string") {
       result.messageId = entry.data["messageId"];
@@ -183,6 +208,17 @@ function toQueued(item: Exclude<InboxState["items"][number], { mode: "write" }>)
     text: plainText(parts),
     steer: item.mode === "steer",
   };
+  if (entry.kind === "cloud.message" && isJsonObject(entry.data)) {
+    if (typeof entry.data["messageId"] === "string") {
+      queued.messageId = entry.data["messageId"];
+    }
+    if (typeof entry.data["source"] === "string") {
+      queued.source = entry.data["source"];
+    }
+    if (typeof entry.data["author"] === "string") {
+      queued.author = entry.data["author"];
+    }
+  }
   if (files.length > 0) {
     queued.files = files;
   }
@@ -191,7 +227,10 @@ function toQueued(item: Exclude<InboxState["items"][number], { mode: "write" }>)
 
 /** The files a message brought, as `Agent.deliver` recorded them. */
 function filesOf(entry: { readonly kind: string; readonly data?: unknown }): Array<TimelineFile> {
-  if (entry.kind !== "cloud.message" || !isJsonObject(entry.data)) {
+  if (
+    (entry.kind !== "cloud.message" && entry.kind !== "cloud.withdrawn") ||
+    !isJsonObject(entry.data)
+  ) {
     return [];
   }
   const files: unknown = entry.data["files"];

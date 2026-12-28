@@ -1,15 +1,6 @@
-import { useCallback, useRef, useState } from "react";
-import type { Row } from "../clients/pi-roam/chat-model.ts";
-import { withoutEnvelope } from "../clients/pi-roam/chat-model.ts";
-import type { QueuedMessage } from "../src/timeline.ts";
+import { useSyncExternalStore } from "react";
 
-/** A message on its way to the Worker, shown in the chat from the moment it is sent. */
-export type Sending = {
-  key: string;
-  text: string;
-  /** The chat's newest entry when it was sent. */
-  since: number;
-};
+export type Sending = { key: string; text: string };
 
 // agent-default (not a user rule): 2026-12-26 — how long a delivered message may stay beside the chat's own copy of it.
 const DELIVERED_MS = 4000;
@@ -21,45 +12,76 @@ export const withoutPictureMarks = (text: string): string =>
     .filter((part) => part !== "\u{1F5BC}")
     .join("\n\n");
 
-/** Whether the chat shows `one` itself by now, as a message or among those queued. */
-export function hasArrived(
-  one: Sending,
-  rows: ReadonlyArray<Row>,
-  queued: ReadonlyArray<QueuedMessage>,
-): boolean {
-  return (
-    queued.some((message) => withoutEnvelope(message.text).trim() === one.text) ||
-    rows.some(
-      (row) =>
-        row.kind === "message" &&
-        row.entry > one.since &&
-        withoutPictureMarks(row.text) === one.text,
-    )
-  );
+const empty: ReadonlyArray<Sending> = [];
+const inFlight = new Map<string, ReadonlyArray<Sending>>();
+const last = new Map<string, Promise<void>>();
+const pending = new Map<string, Set<string>>();
+const changes = new EventTarget();
+function listen(notify: () => void) {
+  changes.addEventListener("change", notify);
+  return () => changes.removeEventListener("change", notify);
 }
 
-/**
- * Messages on their way, and `send` to add one for as long as `deliver` takes and the chat needs to show it. Each is
- * delivered after the one before it has ended, so that they arrive in the order they were sent.
- */
-export function useSending(newest: number) {
-  const [sending, setSending] = useState<ReadonlyArray<Sending>>([]);
-  const last = useRef<Promise<void>>(Promise.resolve());
-  const send = useCallback(
-    async (key: string, text: string, deliver: () => Promise<void>) => {
-      const without = (now: ReadonlyArray<Sending>) => now.filter((one) => one.key !== key);
-      setSending((now) => [...without(now), { key, text, since: newest }]);
-      const mine = last.current.then(deliver);
-      last.current = mine.catch(() => {});
-      try {
-        await mine;
-      } catch (error) {
-        setSending(without);
-        throw error;
-      }
-      setTimeout(() => setSending(without), DELIVERED_MS);
-    },
-    [newest],
-  );
+export function afterSends(id: string): Promise<void> {
+  return last.get(id) ?? Promise.resolve();
+}
+
+/** Stops at once. If an earlier send arrives late, catches just that work, not a later turn. */
+export async function stopNow<T>(
+  id: string,
+  stop: () => Promise<T>,
+  catchUp: (keys: ReadonlyArray<string>) => Promise<void>,
+): Promise<T> {
+  const waiting = [...(pending.get(id) ?? [])];
+  const earlier = afterSends(id);
+  const result = await stop();
+  if (waiting.length > 0) {
+    await earlier;
+    await catchUp(waiting);
+  }
+  return result;
+}
+
+export async function sendInOrder(id: string, one: Sending, deliver: () => Promise<void>) {
+  function update(add: boolean) {
+    const rest = (inFlight.get(id) ?? empty).filter((item) => item.key !== one.key);
+    if (add) {
+      rest.push(one);
+    }
+    if (rest.length === 0) {
+      inFlight.delete(id);
+    } else {
+      inFlight.set(id, rest);
+    }
+    changes.dispatchEvent(new Event("change"));
+  }
+  const keys = pending.get(id) ?? new Set<string>();
+  pending.set(id, keys);
+  keys.add(one.key);
+  update(true);
+  const mine = afterSends(id).then(deliver);
+  const settled = mine.catch(() => {});
+  last.set(id, settled);
+  try {
+    await mine;
+    setTimeout(() => update(false), DELIVERED_MS);
+  } catch (error) {
+    update(false);
+    throw error;
+  } finally {
+    keys.delete(one.key);
+    if (keys.size === 0) {
+      pending.delete(id);
+    }
+    if (last.get(id) === settled) {
+      last.delete(id);
+    }
+  }
+}
+
+export function useSending(id: string) {
+  const sending = useSyncExternalStore(listen, () => inFlight.get(id) ?? empty);
+  const send = (key: string, text: string, deliver: () => Promise<void>) =>
+    sendInOrder(id, { key, text }, deliver);
   return { sending, send };
 }

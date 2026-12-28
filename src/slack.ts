@@ -12,6 +12,8 @@ export type SlackEvent =
   | { readonly kind: "challenge"; readonly challenge: string }
   | {
       readonly kind: "message";
+      readonly isDm: boolean;
+      readonly hasFiles: boolean;
       readonly eventId: string;
       readonly channel: string;
       readonly threadTs: string;
@@ -22,6 +24,7 @@ export type SlackEvent =
   | { readonly kind: "ignore" };
 
 export type SlackCommand =
+  | { readonly kind: "unknown" }
   | { readonly kind: "fleet" }
   | { readonly kind: "approvals" }
   | { readonly kind: "status" }
@@ -139,13 +142,19 @@ export function parseSlackEventPayload(payload: unknown): SlackEvent {
   if (!isDm && !isMention) {
     return { kind: "ignore" };
   }
-  if (event["bot_id"] !== undefined || event["subtype"] !== undefined) {
+  if (
+    event["bot_id"] !== undefined ||
+    (event["subtype"] !== undefined && event["subtype"] !== "file_share")
+  ) {
     return { kind: "ignore" };
   }
   const channel = event["channel"];
   const messageTs = event["ts"];
   const user = event["user"];
-  const rawText = event["text"];
+  const hasFiles =
+    event["subtype"] === "file_share" ||
+    (Array.isArray(event["files"]) && event["files"].length > 0);
+  const rawText = event["text"] ?? (hasFiles ? "" : undefined);
   if (
     typeof channel !== "string" ||
     typeof messageTs !== "string" ||
@@ -155,7 +164,7 @@ export function parseSlackEventPayload(payload: unknown): SlackEvent {
     return { kind: "ignore" };
   }
   const text = isMention ? stripBotMention(rawText) : rawText.trim();
-  if (text === "") {
+  if (text === "" && !hasFiles) {
     return { kind: "ignore" };
   }
   const threadTs =
@@ -166,7 +175,7 @@ export function parseSlackEventPayload(payload: unknown): SlackEvent {
     typeof payload["event_id"] === "string" && payload["event_id"] !== ""
       ? payload["event_id"]
       : messageTs;
-  return { kind: "message", eventId, channel, threadTs, messageTs, user, text };
+  return { kind: "message", isDm, hasFiles, eventId, channel, threadTs, messageTs, user, text };
 }
 
 export function parseSlackCommand(text: string): SlackCommand {
@@ -193,6 +202,9 @@ export function parseSlackCommand(text: string): SlackCommand {
   const steerMatch = /^(?:!steer|steer:)\s+([\s\S]+)$/i.exec(trimmed);
   if (steerMatch?.[1]) {
     return { kind: "message", text: steerMatch[1].trim(), steer: true };
+  }
+  if (/^!\w/.test(trimmed)) {
+    return { kind: "unknown" };
   }
   return { kind: "message", text: trimmed, steer: true };
 }
@@ -351,6 +363,7 @@ export function buildApprovalBlocks(input: {
   taskId: string;
   view: AskView;
   key: string;
+  url?: string | undefined;
 }): Array<SlackBlock> {
   const value = `${input.key}/${input.agentId}/${input.taskId}`;
   const short = input.key.slice(0, 8);
@@ -367,7 +380,7 @@ export function buildApprovalBlocks(input: {
       elements: [
         {
           type: "mrkdwn",
-          text: `Agent \`${input.agentId}\` · Key \`${short}\``,
+          text: `Agent \`${input.agentId}\` · Key \`${short}\`${input.url ? ` · <${input.url}|Open it>` : ""}`,
         },
       ],
     },

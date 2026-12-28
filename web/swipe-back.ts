@@ -13,7 +13,7 @@ const FAR = 0.3;
 const CARRY_MS = 200;
 
 const NOT_FROM =
-  ".field:focus-within, .desktop .screen, .slippy, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
+  ".field:focus-within, .desktop .screen, .slippy, dialog, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
 
 /** The screen a finger moves, until it is back in its place or gone. */
 let moving: HTMLElement | undefined;

@@ -119,6 +119,11 @@ it("falls back on Slack when no device took it, and says which failure is worth 
   const down: Notified = { kind: "failed", why: "No answer", inFull: false };
   expect(await told(none, delivered)).toMatchObject({ delivery: delivered, inSlack: true });
   expect(await told(down, missing)).toMatchObject({ delivery: { kind: "failed" } });
-  expect(await told(none, lost)).toMatchObject({ delivery: lost, inSlack: false });
-  expect(await told(none, missing)).toMatchObject({ delivery: missing });
+  expect(await told(none, lost)).toMatchObject({
+    delivery: { kind: "failed", why: "Slack did not answer; No device" },
+    inSlack: false,
+  });
+  expect(await told(none, missing)).toMatchObject({
+    delivery: { kind: "unavailable", why: "No Slack; No device" },
+  });
 });

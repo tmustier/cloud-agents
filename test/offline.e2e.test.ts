@@ -56,7 +56,12 @@ const question = (name: string) =>
  * depending on when the Worker hears that it was read.
  */
 const withDoneOpen = (expression: string) =>
-  `(document.querySelector('[data-section="done"] [aria-expanded="false"]')?.click(), new Promise((resolve) => setTimeout(() => resolve(${expression}), 50)))`;
+  `(() => {
+    const closed = document.querySelector('.group[data-section="done"] .head h2 button[aria-expanded="false"]');
+    if (closed === null) return ${expression};
+    closed.click();
+    return false;
+  })()`;
 
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
@@ -208,6 +213,92 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(allowed, "assistant", "It returned: Sent email 1 to yes@example.com");
     await says(refused, "assistant", "not today");
     expect(await rows("/approvals")).toEqual([]);
+  });
+
+  it("keeps one delivered decision when two approval buttons are pressed together", async () => {
+    const id = await start(mail("simultaneous@example.com"));
+    const { taskId, key } = await asked(id);
+    const decide = () =>
+      worker.api("POST", `/approvals/${String(key)}`, { allow: true, agentId: id, taskId });
+    const results = await Promise.allSettled([decide(), decide()]);
+    expect(results.some((result) => result.status === "fulfilled")).toBe(true);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        expect(String(result.reason)).toContain("No pending approval");
+      }
+    }
+    await says(id, "assistant", "simultaneous@example.com");
+    const row = (await rows("/approvals?all=1")).find((one) => one["agentId"] === id);
+    expect(row?.["deliveredAt"]).toBeTypeOf("number");
+    expect(row?.["withdrawnAt"]).toBeUndefined();
+  });
+
+  it("does not abort a newer turn when catching up with an earlier send", async () => {
+    const id = await start("First turn");
+    await says(id, "assistant", "You said: First turn");
+    await worker.api("POST", `/agents/${id}/messages`, {
+      id: "second",
+      text: mail("second@example.com"),
+    });
+    await approval(id);
+    await worker.api("POST", `/agents/${id}/abort`, { onlyPending: ["first"] });
+    expect(await agent(id)).toMatchObject({ status: "waiting_approval", pendingApprovals: 1 });
+    await worker.api("POST", `/agents/${id}/abort`, { onlyPending: ["second"] });
+    await vi.waitFor(
+      async () => expect(await agent(id)).toMatchObject({ pendingApprovals: 0 }),
+      WAIT,
+    );
+  });
+
+  it("keeps an idle agent’s question and line through a family stop", async () => {
+    const id = await start(ask({ question: "Which day?" }));
+    await vi.waitFor(
+      async () =>
+        expect(await listing(id)).toMatchObject({
+          status: "idle",
+          needsYou: "question",
+          asks: [{}],
+        }),
+      WAIT,
+    );
+    const before = await listing(id);
+    await worker.api("POST", `/agents/${id}/stop`, { tree: true });
+    await vi.waitFor(
+      async () =>
+        expect(await listing(id)).toMatchObject({
+          status: "stopped",
+          needsYou: "question",
+          asks: before?.["asks"],
+          activity: before?.["activity"] ?? expect.any(String),
+        }),
+      WAIT,
+    );
+  });
+
+  it("withdraws only the stopped call, even when another task asks for the same approval", async () => {
+    const task = mail("stopped@example.com");
+    const id = await start(task);
+    const { taskId, key } = await asked(id);
+    await worker.api("POST", `/agents/${id}/abort`);
+    expect(await rows("/approvals")).not.toContainEqual(expect.objectContaining({ agentId: id }));
+    const previous = (await rows("/approvals?all=1")).find((one) => one["agentId"] === id);
+    expect(previous).toMatchObject({ taskId, key, withdrawnAt: expect.any(Number) });
+    expect(previous?.["decision"]).toBeUndefined();
+    await worker.api("POST", `/agents/${id}/messages`, { text: task });
+    const again = await asked(id);
+    expect(again["key"]).toBe(key);
+    expect(again["taskId"]).not.toBe(taskId);
+    await expect(
+      worker.api("POST", `/approvals/${String(key)}`, { allow: true, agentId: id, taskId }),
+    ).rejects.toThrow("No pending approval");
+    expect(await agent(id)).toMatchObject({ status: "waiting_approval", pendingApprovals: 1 });
+    await worker.api("POST", `/agents/${id}/stop`);
+    expect(await rows("/approvals")).not.toContainEqual(expect.objectContaining({ agentId: id }));
+    await vi.waitFor(
+      async () => expect(await agent(id)).toMatchObject({ status: "stopped", pendingApprovals: 0 }),
+      WAIT,
+    );
+    await worker.api("POST", `/agents/${id}/archive`);
   });
 
   it("gives agents an MCP server their owner added, which asks before it changes anything", async () => {
@@ -575,14 +666,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
     );
     expect(await listed()).toEqual(expect.arrayContaining([before, after]));
     expect(await rows(`/agents/${after}/schedules`)).toHaveLength(1);
+    await expect(worker.api("POST", `/agents/${after}/archive`, { ends: [] })).rejects.toThrow(
+      "before archiving",
+    );
+    expect(await listed()).toContain(after);
+    expect(await rows(`/agents/${after}/schedules`)).toHaveLength(1);
     await worker.api("POST", `/agents/${after}/archive`);
     expect(await listed()).not.toContain(after);
     expect(await rows(`/agents/${after}/schedules`)).toEqual([]);
   });
 
-  it("archives an agent that asks for it once its turn has ended, and a message brings it back", async () => {
+  it("keeps a self-archiving agent when it is unclear whether it asked something", async () => {
     const id = await start("/agent_archive {}");
     await says(id, "assistant", "once this turn has ended");
+    await vi.waitFor(
+      async () => expect(await listing(id)).toMatchObject({ needsYou: "question" }),
+      WAIT,
+    );
+  });
+
+  it("archives an agent that asks for it once its turn has ended, and a message brings it back", async () => {
+    const id = await start("/agent_archive {}\n/quiet");
+    await says(id, "tool result", "once this turn has ended");
     await vi.waitUntil(async () => !(await listed()).includes(id), WAIT);
     await worker.api("POST", `/agents/${id}/messages`, { text: "One more thing" });
     await says(id, "assistant", "You said: One more thing");
@@ -783,11 +888,59 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await bob("GET", `/agents/${id}/terminal`)).status).toBe(403);
     expect((await bob("GET", "/approvals")).json).toEqual([]);
 
+    const messages = `/agents/${id}/messages`;
+    await admin("POST", messages, { text: ask({ question: "Keep the schedule?" }) });
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", asks: [{}] });
+    }, WAIT);
+    const open = (await listing(id))?.["asks"];
+    const [one] = Array.isArray(open) ? open : [];
+    expect(
+      await bob("POST", messages, {
+        answers: [{ id: isJsonObject(one) ? one["id"] : "", text: "No" }],
+      }),
+    ).toMatchObject({ status: 403 });
+    expect(await bob("POST", messages, { text: "And the report?" })).toMatchObject({ status: 200 });
+    await says(id, "assistant", "And the report?");
+    expect((await listing(id))?.["asks"]).toEqual(open);
+
     await admin("POST", `/agents/${id}/sharing`, { sharing: "private" });
     expect(await sees()).toEqual([]);
     expect((await bob("GET", `/agents/${id}/transcript`)).status).toBe(404);
     expect((await bob("GET", `/files/${fileId}?agent=${id}`)).status).toBe(404);
 
+    await onRunner("shared-stop", async (cwd) => {
+      const running = await start('/bash {"command":"touch begun.txt; sleep 600"}', {
+        target: "runner:shared-stop",
+        cwd,
+      });
+      await vi.waitUntil(() => existsSync(join(cwd, "begun.txt")), WAIT);
+      await admin("POST", `/agents/${running}/sharing`, { sharing: "prompt" });
+      await bob("POST", `/agents/${running}/messages`, { text: "Keep Bob’s words" });
+      await admin("POST", `/agents/${running}/messages`, { text: "Withdraw my words" });
+      await admin("POST", `/agents/${running}/messages`, {
+        text: "From Slack",
+        author: "slack:U1",
+      });
+      await admin("POST", `/agents/${running}/abort`, { onlyPending: ["unrelated"] });
+      expect(await listing(running)).toMatchObject({ status: "running" });
+      await admin("POST", `/agents/${running}/abort`);
+      const { json } = await admin("GET", `/agents/${running}/entries?through=9999`);
+      for (const text of ["Keep Bob’s words", "Withdraw my words", "From Slack"]) {
+        expect(json).toMatchObject({
+          entries: expect.arrayContaining([
+            expect.objectContaining({
+              source: "withdrawn",
+              parts: [{ type: "text", text: expect.stringContaining(text) }],
+            }),
+          ]),
+        });
+      }
+      expect(JSON.stringify(await agent(running))).not.toContain('"status":"queued"');
+      await admin("POST", `/agents/${running}/messages`, { text: "Resume" });
+      await says(running, "assistant", "You said: Resume");
+      await admin("POST", `/agents/${running}/sharing`, { sharing: "private" });
+    });
     await admin("PUT", "/workspace", { sharing: "view" });
     try {
       const parent = await start('/agent_start {"task":"Say cheese","wait":true}');
@@ -916,7 +1069,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const here = { target: "runner:watched", cwd };
       const hung = await start('/bash {"command":"echo begun; sleep 600 && touch late.txt"}', here);
       await says(hung, "tool error", "begun");
-      await says(hung, "assistant", "wut interrupted you: you had been blocked");
+      await says(hung, "assistant", "The watchdog interrupted you: you had been blocked");
       const same = '/bash {"command":"sleep 0.4; echo again"}';
       const loops = await start(Array.from({ length: 60 }, () => same).join("\n"), here);
       await says(loops, "assistant", "it makes the same call again and again");
@@ -1139,6 +1292,89 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("ties a one-press suggested reply to the answer that offered it", async () => {
+    const id = await start("Shall I merge it?");
+    const path = `/agents/${id}/messages`;
+    const ready = (question: string) =>
+      vi.waitFor(async () => {
+        const row = await listing(id);
+        expect(row).toMatchObject({ activity: `You said: ${question}`, replies: ["Yes", "No"] });
+        return Number(row?.["saidThrough"]);
+      }, WAIT);
+    const first = await ready("Shall I merge it?");
+    const { page, press, until, during } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    await during(async () => {
+      await until(`document.querySelector(".chat .next .step") !== null`);
+      await page.run(`(() => {
+        const request = window.fetch;
+        window.fetch = async (url, init) => {
+          if (!String(url).endsWith('/messages')) return request(url, init);
+          await new Promise(resolve => { window.releaseReply = resolve; });
+          const result = await request(url, init);
+          window.replyStatus = result.status;
+          return result;
+        };
+      })()`);
+      await press(".chat .next .step");
+      await until("typeof window.releaseReply === 'function'");
+      await worker.api("POST", path, { text: "Shall I publish it?" });
+      const second = await ready("Shall I publish it?");
+      expect(second).toBeGreaterThan(first);
+      await page.run("window.releaseReply()");
+      await until("window.replyStatus !== undefined");
+      expect((await page.run("window.replyStatus")).value).toBe(409);
+      expect((await listing(id))?.["saidThrough"]).toBe(second);
+      const reply = { id: crypto.randomUUID(), text: "No", suggestedFor: second };
+      expect((await worker.api("POST", path, reply)).json).toMatchObject({ accepted: true });
+      expect((await worker.api("POST", path, reply)).json).toMatchObject({ accepted: false });
+      await says(id, "assistant", "You said: No");
+    });
+  });
+
+  it("keeps a question for Restore without offering a one-press reply from the archive", async () => {
+    const id = await start(
+      ask({ question: "Release?", options: [{ label: "Yes" }, { label: "No" }] }),
+    );
+    await vi.waitFor(
+      async () => expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" }),
+      WAIT,
+    );
+    const questions = (await listing(id))?.["asks"];
+    const [question] = Array.isArray(questions) ? questions : [];
+    const askId = isJsonObject(question) ? question["id"] : undefined;
+    expect(askId).toBeTypeOf("string");
+    await worker.api("POST", `/agents/${id}/archive`);
+    await expect(
+      worker.api("POST", `/agents/${id}/messages`, { answers: [{ id: askId, text: "Yes" }] }),
+    ).rejects.toThrow("not open");
+    await expect(worker.api("POST", `/agents/${id}/skip`, { ids: [askId] })).rejects.toThrow(
+      "not open",
+    );
+    const { page, until, press, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      const restore = 'button[aria-label="Restore"]';
+      await until(`document.querySelector('${restore}') !== null`);
+      expect((await page.run('document.querySelector(".chat .question") === null')).value).toBe(
+        true,
+      );
+      await press(restore);
+      await until(`document.querySelector(".chat .question")?.innerText.includes("Release?")`);
+    });
+  });
+
+  it("shows the note under a finished file when the tool is folded", async () => {
+    const id = await start(
+      '/send_file {"content":"First test","name":"results.txt","note":"All three checks passed."}',
+    );
+    const { until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(
+        'document.querySelector(".made .file-note")?.innerText === "All three checks passed."',
+      );
+      await until('document.querySelector(".made a")?.innerText === "results.txt"');
+    });
+  });
+
   it("shows the email a draft's number stands for, and sends it unless the press is taken back", async () => {
     const task = [
       '/tool_search {"query":"superhuman draft email"}',
@@ -1188,9 +1424,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const card = `document.querySelector(".chat .questions")`;
     const press = (scope: string, label: string) =>
       until(
-        `(() => { const button = [...(${scope}?.querySelectorAll("button") ?? [])].find((one) => one.innerText.includes(${JSON.stringify(label)}) && !one.disabled); button?.click(); return button !== undefined; })()`,
+        `(() => { const button = [...(${scope}?.querySelectorAll("button") ?? [])].find((one) => (one.querySelector(":scope > kbd + span")?.innerText ?? one.innerText).startsWith(${JSON.stringify(label)}) && !one.disabled); button?.click(); return button !== undefined; })()`,
       );
     await press(question("Release it?"), "Yes");
+    const release = question("Release it?");
+    await page.run(`(${release}).querySelector('.other').click()`);
+    await until(`document.activeElement === (${release}).querySelector("input")`);
+    expect((await page.run(`(${card}).querySelector('.buttons button').disabled`)).value).toBe(
+      true,
+    );
+    await page.type("Yes");
+    await page.type(", tomorrow");
+    expect((await page.run(`(${release}).querySelector("input").value`)).value).toBe(
+      "Yes, tomorrow",
+    );
+    await press(release, "Yes");
     await press(question("Tell Grace?"), "No");
     await press(card, "Send 2 of 3");
     await until(`document.querySelector(".chat .held")?.innerText.startsWith("Yes · No")`);
@@ -1248,6 +1496,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(afterText).toMatchObject({ status: "running" });
     expect(afterText).not.toHaveProperty("asks");
     expect(afterText).not.toHaveProperty("needsYou");
+  });
+
+  it("settles a question once when two answers arrive together", async () => {
+    const id = await start(ask({ question: "Choose one?" }));
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle", asks: [{}] });
+    }, WAIT);
+    const open = (await listing(id))?.["asks"];
+    const [one] = Array.isArray(open) ? open : [];
+    const replies = await Promise.allSettled(
+      ["Today", "Tomorrow"].map((text) =>
+        worker.api("POST", `/agents/${id}/messages`, {
+          id: randomUUID(),
+          answers: [{ id: isJsonObject(one) ? one["id"] : "", text }],
+        }),
+      ),
+    );
+    expect(replies.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+    expect(replies.find((reply) => reply.status === "rejected")?.reason).toMatchObject({
+      message: expect.stringContaining("not open any more"),
+    });
   });
 
   it("hides an agent until later, and shows it sooner when it asks something new", async () => {
@@ -1460,6 +1729,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(`document.activeElement !== ${BOX}`);
 
       await until(`document.querySelectorAll(".chat .option").length > 1`);
+      await key("3");
+      await until(`document.activeElement === document.querySelector(".chat .own-words input")`);
+      await page.run(`document.activeElement.blur()`);
       await key("2");
       await until(`document.querySelector(".chat .held")?.innerText.startsWith("Coffee")`);
       await key("z");
@@ -1489,6 +1761,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await key("z");
       await until(`document.querySelector(".toasts") === null`);
       expect(await listing(second)).toBeDefined();
+    });
+  });
+
+  it("shows what is scheduled, and ends it with a press that can be taken back", async () => {
+    const id = await start(
+      [
+        '/schedule {"action":"add","every_minutes":600,"name":"Water the plants","message":"Look"}',
+        '/schedule {"action":"add","every_minutes":2,"message":"Look"}',
+      ].join("\n"),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
+    }, WAIT);
+    const { press, shows, during, until } = await openPage("/scheduled");
+    const plants = `[...document.querySelectorAll(".job-line")].find((line) => line.innerText.startsWith("Water the plants"))`;
+    const endPlants = () =>
+      until(
+        `(() => { const line = ${plants}; if (line === undefined) return false; line.open = true; const end = [...line.querySelectorAll(".buttons button")].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+      );
+    await during(async () => {
+      await shows("Water the plants");
+      await shows("Every 10 hours");
+      const lines = `document.querySelectorAll(".job-line").length`;
+      await until(`(globalThis.linesBefore = ${lines}) > 0`);
+      await press(".scheduled h2 button");
+      await until(`${lines} > globalThis.linesBefore`);
+      await endPlants();
+      await until(`${plants} === undefined`);
+      await press(".toast button");
+      await until(`${plants} !== undefined`);
+      await endPlants();
+      await vi.waitFor(async () => {
+        expect((await listing(id))?.["schedules"]).toHaveLength(1);
+      }, WAIT);
     });
   });
 
@@ -1602,10 +1908,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/messages`, { text: "A reply that is no draft" });
     expect(await draft()).toEqual({ message: ["Look at ", chip], at: 10 });
     await worker.api("POST", `/agents/${id}/messages`, { text: "Look at a.ts", sendsDraft: true });
-    expect(await draft()).toEqual({ message: [], at: 0 });
+    expect(await draft()).toEqual({ message: [], at: 11 });
     await worker.api("POST", `/drafts/${id}`, { message: ["again"], at: 20 });
     await worker.api("POST", `/drafts/${id}`, { message: [], at: 30 });
-    expect(await draft()).toEqual({ message: [], at: 0 });
+    expect(await draft()).toEqual({ message: [], at: 30 });
     const answer = await fetch(`${worker.url}/agents`, {
       headers: { authorization: `Bearer ${worker.token}` },
     });
@@ -1625,6 +1931,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await worker.api("GET", "/push")).json).toEqual(json);
     const elsewhere = { endpoint: "https://example.com/push", p256dh: "a", auth: "b" };
     await expect(worker.api("POST", "/push", elsewhere)).rejects.toThrow("push subscription");
+    await expect(
+      worker.api("POST", "/push", {
+        endpoint: "https://fcm.googleapis.com/not-registered",
+        p256dh: Buffer.from([4, ...Array.from({ length: 64 }, () => 0)]).toString("base64url"),
+        auth: Buffer.alloc(16).toString("base64url"),
+        isQuiet: true,
+      }),
+    ).rejects.toThrow("Notifications are off");
   });
 
   it("holds a conversation on the page", async () => {
@@ -1766,7 +2080,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector(".place-detail h2")?.textContent === "O'denbar UMAMI" && document.querySelector(".place-detail-photo img")?.naturalWidth > 0`,
         );
-        // Step to the next option inside the detail screen, then return to the full-screen map.
+        await press(".place-detail-photo");
+        const viewer = '[role="dialog"]:not(.map-sheet)';
+        await until(`document.querySelector('${viewer} [aria-label="Close"]') !== null`);
+        expect(
+          (
+            await page.run(
+              `document.querySelector('${viewer}').contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))`,
+            )
+          ).value,
+        ).toBe(true);
+        await press(`${viewer} [aria-label="Close"]`);
+        await until(`document.querySelector('${viewer}') === null`);
         await press(`.place-detail [aria-label="Next place"]`);
         await until(`document.querySelector(".place-detail h2")?.textContent === "Kiln"`);
         await press(`.place-detail .map-expand-btn`);
@@ -1864,6 +2189,69 @@ describe("the Worker and its page, without containers and with a stand-in model"
         );
         expect((await page.run("document.querySelectorAll('.made .change').length")).value).toBe(1);
       });
+    });
+  });
+
+  it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
+    const { page, until, send, shows, during } = await openPage("/new?project=none");
+    await during(async () => {
+      await shows("Claude Opus");
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = async (input, init) => {
+          const response = await ask(input, init);
+          if (String(input) === "/api/agents" && init?.method === "POST" && response.ok) {
+            window.hasTask = true;
+            return new Promise(() => {});
+          }
+          return response;
+        };
+      })()`);
+      await send("Accepted during a reload");
+      await until("window.hasTask === true");
+      await page.run("location.reload()");
+      await until(
+        `!window.hasTask && document.querySelector('.start [aria-label="Model"]') !== null`,
+      );
+      await shows("Accepted during a reload");
+      expect((await page.run(`${BOX}?.textContent`)).value).toBe("");
+    });
+  });
+
+  it("retries the same start until its settings change and stays where the owner went", async () => {
+    await start("Another chat");
+    const { page, until, press, send, shows, during } = await openPage("/new?project=none");
+    await during(async () => {
+      await shows("Claude Opus");
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.starts = [];
+        window.fetch = (input, init) => {
+          if (String(input) !== "/api/agents" || init?.method !== "POST") return ask(input, init);
+          window.starts.push(JSON.parse(init.body));
+          if (window.starts.length < 3) return Promise.reject(new TypeError("lost"));
+          return new Promise(resolve => { window.release = () => resolve(ask(input, init)); });
+        };
+      })()`);
+      await send("Start in the background");
+      await shows("Can't reach the server.");
+      await press('button[aria-label="Send"]');
+      await until("window.starts.length === 2");
+      await shows("Can't reach the server.");
+      expect((await page.run("starts[0].requestId === starts[1].requestId")).value).toBe(true);
+      await until(
+        `[...document.querySelectorAll('.levels button')].some(one => one.textContent === (starts[1].thinking === 'low' ? 'High' : 'Low') && (one.click(), true))`,
+      );
+      await press('button[aria-label="Send"]');
+      await shows("Starting agent…");
+      await until("window.release !== undefined");
+      expect((await page.run("starts[1].requestId !== starts[2].requestId")).value).toBe(true);
+      await press("a[data-agent]");
+      await until("location.pathname.startsWith('/a/')");
+      await press('button[aria-label="New agent"]');
+      await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
+      await page.run("release()");
+      await until(`location.pathname === '/new' && ${BOX}?.textContent === ''`);
     });
   });
 
@@ -2258,7 +2646,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until("window.speak !== undefined");
       await page.run('speak("first"); speak("second")');
       await shows("Waiting for agent");
-      await until(`document.body.innerText.split("Sending to the running agent").length === 3`);
+      await until(
+        `document.body.innerText.split("Queued until you approve or decline").length === 3`,
+      );
       await worker.api("POST", `/approvals/${String(key)}`, { allow: false });
       await until("window.answers.length >= 2");
       expect((await page.run("window.answers")).value).toEqual([
@@ -2609,6 +2999,30 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("warns before archiving a schedule and lets the owner undo ending it from a phone", async () => {
+    const id = await start('/schedule {"action":"add","in_minutes":600,"message":"Later"}');
+    await says(id, "assistant", "It returned:");
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+    const { during, press, until, shows } = await openPage(`/a/${id}`, { width: 402, height: 780 });
+    await during(async () => {
+      await press('.tools [aria-label="Archive"]');
+      await shows("End the schedule and archive");
+      await until(`(document.querySelector('dialog.later')?.close(),true)`);
+      await press('.awaited button.icon, .watches button[aria-label^="Stop the schedule"]');
+      await shows("Ended the schedule");
+      await press(".toast button");
+      await until(
+        `!!document.querySelector('.awaited button.icon, .watches button[aria-label^="Stop the schedule"]')`,
+      );
+      await press('.tools [aria-label="Archive"]');
+      await press("dialog.later button");
+      await until(`location.pathname === "/"`);
+      await press(".toast button");
+    });
+    expect(await rows(`/agents/${id}/schedules`)).toHaveLength(1);
+    expect(await listing(id)).toBeDefined();
+  });
+
   it("offers Archive in a chat that is at work too, and asks whether to stop it", async () => {
     await onRunner("archive-busy", async (cwd) => {
       const id = await start('/bash {"command":"touch begun.txt; sleep 600"}', {
@@ -2680,6 +3094,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
           return true;
         })()`);
         await chat.shows("Queue with alt enter");
+        await chat.until(`document.querySelectorAll('.said > .quiet').length >= 3`);
+        await chat.write("Leave my draft alone");
+        await chat.press(".field .stop");
+        await chat.shows("Run: Stopped");
+        await chat.until(`document.body.innerText.split("Withdrawn").length === 4`);
+        await chat.shows("Leave my draft alone");
+        const { json } = await worker.api("GET", `/agents/${id}/entries?through=9999`);
+        expect(json).toMatchObject({
+          entries: expect.arrayContaining([
+            expect.objectContaining({
+              source: "withdrawn",
+              parts: [{ type: "text", text: "Steer right now" }],
+            }),
+          ]),
+        });
       });
       await worker.api("POST", `/agents/${id}/stop`);
     });

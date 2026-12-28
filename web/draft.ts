@@ -33,7 +33,10 @@ export function toSend(message: Message): Written {
         return `\`${part.path}\``;
       }
       if (part.kind === "comment") {
-        return `\n\nOn ${part.on}:\n> ${part.code}\n\n${part.text}\n\n`;
+        const fence = "`".repeat(
+          Math.max(3, ...Array.from(part.code.matchAll(/`+/g), ([ticks]) => ticks.length + 1)),
+        );
+        return `\n\nOn ${part.on}:\n${fence}\n${part.code}\n${fence}\n\n${part.text}\n\n`;
       }
       if (part.kind === "answer") {
         return `\n\n${part.text}\n\n`;
@@ -71,11 +74,19 @@ const flat = (messages: ReadonlyArray<Message>): Message =>
 export const before = (written: Message, now: Message): Message =>
   flat([written, now].filter((message) => message.length > 0));
 
+type Pending = { message: Message; key: string };
+
 /**
  * A draft as this tab keeps it. The Worker has it too once `isSaved`, and it alone keeps it when the tab is gone:
- * nothing written stays on the device. `leaving` is what is on its way as a message.
+ * nothing written stays on the device. `pending` holds messages on the way, `leaving` those from an older release.
  */
-type Kept = { message: Message; at: number; isSaved: boolean; leaving?: Message };
+type Kept = {
+  message: Message;
+  at: number;
+  isSaved: boolean;
+  leaving?: Message;
+  pending?: ReadonlyArray<Pending>;
+};
 
 // agent-default (not a user rule): 2026-12-26 — how long writing rests before the Worker is given the draft.
 const SAVE_MS = 700;
@@ -83,7 +94,7 @@ const SAVE_MS = 700;
 const MOST_AFTER_PAGE = 60_000;
 
 const PREFIX = "draft/";
-const flying = new Map<string, ReadonlyArray<Message>>();
+const flying = new Map<string, ReadonlyArray<Pending>>();
 const due = new Map<string, ReturnType<typeof setTimeout>>();
 const saving = new Map<string, Promise<void>>();
 const held = new Map<string, number>();
@@ -121,7 +132,8 @@ function save(key: string): Promise<void> {
     () => {
       const now = read(key);
       if (now?.at === kept.at) {
-        const isGone = now.message.length === 0 && now.leaving === undefined;
+        const isGone =
+          now.message.length === 0 && now.leaving === undefined && now.pending === undefined;
         write(key, isGone ? undefined : { ...now, isSaved: true });
       }
     },
@@ -164,6 +176,7 @@ export function storeDraft(key: string, message: Message): void {
     at: Date.now(),
     isSaved: false,
     ...(leaving !== undefined && { leaving }),
+    ...(kept?.pending !== undefined && { pending: kept.pending }),
   });
   saveSoon(key);
 }
@@ -190,15 +203,38 @@ export async function holdDraft(key: string): Promise<() => void> {
  * Keeps `message` in this tab while it is on its way, apart from the draft, so that it is neither lost with a
  * reload nor back in the box of one that only left the chat. Call what it returns when the send has ended.
  */
-export function keepWhileSent(key: string, message: Message): () => void {
-  const keep = (all: ReadonlyArray<Message>) => {
+export function keepWhileSent(key: string, message: Message, id: string): () => void {
+  const keep = (all: ReadonlyArray<Pending>) => {
     flying.set(key, all);
-    const { leaving: _, ...kept } = read(key) ?? { message: [], at: Date.now(), isSaved: true };
+    const {
+      leaving: _,
+      pending: _pending,
+      ...kept
+    } = read(key) ?? { message: [], at: Date.now(), isSaved: true };
     const isGone = all.length === 0 && kept.message.length === 0 && kept.isSaved;
-    write(key, isGone ? undefined : { ...kept, ...(all.length > 0 && { leaving: flat(all) }) });
+    write(key, isGone ? undefined : { ...kept, ...(all.length > 0 && { pending: all }) });
   };
-  keep([...(flying.get(key) ?? []), message]);
-  return () => keep((flying.get(key) ?? []).filter((one) => one !== message));
+  keep([...(flying.get(key) ?? []), { key: id, message }]);
+  return () => keep((flying.get(key) ?? []).filter((one) => one.key !== id));
+}
+
+/** After a reload, offer only messages not accounted for in the transcript or queue. */
+export function recoverDraft(key: string, received: ReadonlySet<string>) {
+  const kept = read(key);
+  if (kept?.pending === undefined || isFlying(key)) {
+    return undefined;
+  }
+  const missing = kept.pending.filter((one) => !received.has(one.key));
+  const message = flat([
+    ...missing.map((one) => one.message),
+    ...(kept.message.length === 0 ? [] : [kept.message]),
+  ]);
+  write(key, { message, at: Date.now(), isSaved: false });
+  saveSoon(key);
+  return {
+    message,
+    retry: missing.length === 1 && kept.message.length === 0 ? missing[0]?.key : undefined,
+  };
 }
 
 /** The draft as this tab has it, after anything that a page which is gone was still sending. */
@@ -227,10 +263,13 @@ export function returnToDraft(key: string, message: Message): void {
 }
 
 /** The Worker's draft for `key` when it is newer than this tab's, as one written on another device is. */
-export async function newerDraft(key: string): Promise<Message | undefined> {
+export async function newerDraft(
+  key: string,
+  accepts: () => boolean = () => true,
+): Promise<Message | undefined> {
   const remote = await api.draft(key);
   const kept = read(key);
-  if (remote.at <= (kept?.at ?? 0) || isFlying(key)) {
+  if (!accepts() || remote.at <= (kept?.at ?? 0) || isFlying(key) || kept?.pending !== undefined) {
     return undefined;
   }
   write(key, { message: remote.message, at: remote.at, isSaved: true });
@@ -251,7 +290,7 @@ const keysHere = (): Array<string> =>
 export function forgetSavedDrafts(): void {
   for (const key of keysHere()) {
     const kept = read(key);
-    if (kept?.isSaved === true && kept.leaving === undefined) {
+    if (kept?.isSaved === true && kept.leaving === undefined && kept.pending === undefined) {
       write(key, undefined);
     }
   }

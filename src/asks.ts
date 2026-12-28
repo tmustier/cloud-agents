@@ -21,6 +21,8 @@ export type Ask = {
 
 export type AskAnswer = { id: string; text: string };
 
+export const QUESTION_CLOSED = "This question is not open any more.";
+
 // agent-default (not a user rule): 2026-12-27 — sizes that a person takes in on a phone.
 const MOST = { asks: 10, options: 5, question: 200, label: 60, words: 300, answer: 4000 };
 
@@ -68,9 +70,7 @@ function readAsk(value: unknown, before: ReadonlyArray<Ask>, now: number): Ask |
     }
     options.push(option);
   }
-  // The same question asked again is the same question: a press on it that is under way still counts.
-  const same = before.find((one) => one.question === question);
-  const ask: Ask = { id: same?.id ?? crypto.randomUUID(), question, options, at: now };
+  const ask: Ask = { id: crypto.randomUUID(), question, options, at: now };
   if (given["why"] !== undefined) {
     const why = line(given["why"], MOST.words, "why");
     if (why instanceof Error) {
@@ -85,7 +85,18 @@ function readAsk(value: unknown, before: ReadonlyArray<Ask>, now: number): Ask |
     }
     ask.pick = pick;
   }
-  return ask;
+  const same = before.find(
+    (one) =>
+      one.question === question &&
+      one.why === ask.why &&
+      one.pick === ask.pick &&
+      one.options.length === options.length &&
+      options.every(
+        ({ label, effect }, index) =>
+          one.options[index]?.label === label && one.options[index]?.effect === effect,
+      ),
+  );
+  return same === undefined ? ask : { ...ask, id: same.id };
 }
 
 /** Reads the arguments of `ask_owner`: all that is asked from now on, in place of the questions open `before`. */
@@ -143,7 +154,7 @@ export function settle(
     const answer = answers.find(({ id }) => id === ask.id);
     return answer === undefined ? [] : [`${ask.question}\n→ ${answer.text}`];
   });
-  if (answered.length === 0) {
+  if (answered.length === 0 || answered.length !== answers.length) {
     return undefined;
   }
   const left = open.filter(({ id }) => answers.every((answer) => answer.id !== id));

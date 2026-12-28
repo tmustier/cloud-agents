@@ -1,5 +1,12 @@
-import { type Ctx, type FacetHost, type PiRoamPrincipal, SessionId } from "@earendil-works/pi-roam/v1";
-import { callerKey, Gives, Things } from "@earendil-works/pi-roam/v1/server";
+import {
+	type Ctx,
+	type FacetHost,
+	type PiRoamPrincipal,
+	SessionId,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { callerKey, Gives, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import type { ConnectionId } from "./contract.ts";
 import { agentOf, type Placement, PlacementStore } from "./placements.ts";
 import { cloudPlugin } from "./plugin.ts";
@@ -17,6 +24,7 @@ export const ArchiveSync = cloudPlugin.local("archive-sync", {
 
 export function serveArchiveSync(host: FacetHost<PiRoamPrincipal>, fetchImpl: FetchLike): void {
 	host.serve(ArchiveSync, ({ session }, self) => {
+		const runtime = self.registry(ServerRuntime);
 		const things = self.get(Things, {});
 		const store = self.get(PlacementStore, {});
 		const placement = store.sessions.at(session);
@@ -29,24 +37,24 @@ export function serveArchiveSync(host: FacetHost<PiRoamPrincipal>, fetchImpl: Fe
 			if (now === undefined || kept.at !== "cloud" || now.archived === kept.archived) return;
 			const api = await placementApi(kept, fetchImpl, ctx);
 			const agent = agentOf(session, kept);
-			if (now.archived) await archiveAgent(api, agent);
-			else await restoreAgent(api, agent);
+			if (now.archived) {
+				try {
+					await api.archive(agent);
+				} catch (error) {
+					if (isRefusal(error, 409)) {
+						await runtime.value.host.root(async (root) => {
+							const pi = await root.get(Workspace, { workspace: await things.pi({}, root) });
+							await withTicks(pi, "move")?.archiveWorkspace({ workspace: session, archived: false }, root);
+						}, ctx);
+						return;
+					}
+					if (!isRefusal(error, 404)) throw error;
+				}
+			} else await restoreAgent(api, agent);
 			await store.set({ session, placement: { ...kept, archived: now.archived } }, ctx);
 		});
 		return {};
 	});
-}
-
-/** Archives an agent and those it started, stopping them first if they work. */
-export async function archiveAgent(api: WorkerApi, agent: string): Promise<void> {
-	try {
-		await api.archive(agent);
-	} catch (error) {
-		if (isRefusal(error, 404)) return;
-		if (!isRefusal(error, 409)) throw error;
-		await api.stop(agent, true);
-		await api.archive(agent);
-	}
 }
 
 async function restoreAgent(api: WorkerApi, agent: string): Promise<void> {

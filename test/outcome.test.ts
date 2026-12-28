@@ -154,6 +154,14 @@ describe("the model that judges", () => {
     }
   });
 
+  it("keeps identifiers intact and drops quoted sender details when there is no judge", async () => {
+    const answer =
+      "[source=child_result author=Bob requester=ada]\n\n**Fixed** `snake_case` in user_id.";
+    expect(await judge(undefined, { ...EXCHANGE, answer })).toMatchObject({
+      line: "Fixed snake_case in user_id.",
+    });
+  });
+
   it("is not needed: without one the agent is shown, and nothing is said in Slack", async () => {
     const verdict = await judge(undefined, EXCHANGE);
     expect(verdict).toEqual({ needsAnswer: true, unsure: true, replies: [], line: "Done." });
@@ -290,6 +298,9 @@ describe("what waits for the owner", () => {
       needsYou: "question",
     });
     expect(attentionOf({ ...asks, status: "stopped" })).toEqual({});
+    expect(attentionOf({ ...asks, status: "stopped", asks: true })).toEqual({
+      needsYou: "question",
+    });
   });
 
   it("puts away the question and the failure of an archived agent", () => {

@@ -101,7 +101,11 @@ export function MoveDialog({
           />
         )}
         <p className="quiet">
-          The agents it started move with it. {chosen !== current && sharedAs(workspace, target)}
+          The whole family moves together, including parents and children. Each keeps its
+          repository.{" "}
+          {chosen !== (current ?? NONE) && hasOthers(workspace) && (
+            <>This replaces their sharing settings. {sharedAs(workspace, target)}</>
+          )}
         </p>
         <Notice problem={action.problem} />
         <div className="share-acts">

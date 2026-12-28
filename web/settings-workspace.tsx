@@ -1,5 +1,5 @@
 import "./workspace.css";
-import { Input } from "@earendil-works/elanor-react";
+import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { api } from "./api.ts";
@@ -9,7 +9,8 @@ import { Notice } from "./notice.tsx";
 import { Act, Group, Item, SaveForm, Unread } from "./settings-part.tsx";
 import type { Read } from "./settings-part.tsx";
 import { SharingChoice } from "./sharing.tsx";
-import { keepWorkspace, PROMPT_WARNING, SHARING_CHOICES } from "./workspace.ts";
+import type { Sharing } from "../src/sharing.ts";
+import { keepWorkspace, SHARING_CHOICES } from "./workspace.ts";
 
 const ID = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const ONLY_OWNER = "Only the member who started it.";
@@ -33,7 +34,7 @@ export function Members({ workspace: read }: { workspace: Read<Workspace> }) {
                     ? `${member.displayName} (you)`
                     : member.displayName
                 }
-                detail={member.email ?? "No email, so can’t sign in"}
+                detail={member.email ?? "No email on file"}
                 value={member.disabled ? "Disabled" : member.role === "admin" ? "Admin" : undefined}
               >
                 {isAdmin
@@ -119,6 +120,7 @@ function NewAgents({
   refresh: () => Promise<void>;
 }) {
   const sharing = useAction();
+  const [picked, pick] = useState<Sharing>();
   const usual = SHARING_CHOICES.find((choice) => choice.sharing === workspace.sharing);
   return (
     <Group title="Who can open new agents" note="Change it for one agent in its menu.">
@@ -126,17 +128,41 @@ function NewAgents({
         <div className="item-body">
           <SharingChoice
             name="Who can open new agents"
-            value={workspace.sharing}
+            value={picked ?? workspace.sharing}
             disabled={sharing.pending}
             aboutPrivate={ONLY_OWNER}
-            onChange={(next) =>
-              void sharing.run(async () => {
-                keepWorkspace(await api.setDefaultSharing(next));
-                await refresh();
-              })
-            }
+            onChange={(next) => pick(next === workspace.sharing ? undefined : next)}
           />
-          {workspace.sharing === "prompt" && <p className="warning">{PROMPT_WARNING}</p>}
+          {(picked ?? workspace.sharing) === "prompt" && (
+            <p className="warning">
+              Everyone in the workspace can ask new agents to read their owner’s other agents and
+              run commands with the owner’s sign-ins, connections and secrets, at the owner’s cost.
+            </p>
+          )}
+          {picked !== undefined && picked !== workspace.sharing && (
+            <div className="does">
+              <Button
+                disabled={sharing.pending}
+                onClick={() =>
+                  void sharing.run(async () => {
+                    keepWorkspace(await api.setDefaultSharing(picked));
+                    await refresh();
+                    pick(undefined);
+                  })
+                }
+              >
+                Save
+              </Button>
+              <button
+                type="button"
+                className="plain"
+                disabled={sharing.pending}
+                onClick={() => pick(undefined)}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
           <Notice problem={sharing.problem} />
         </div>
       ) : (
@@ -180,7 +206,13 @@ function MemberForm({
       label={member === undefined ? "Add" : "Save"}
       isReady={why === undefined}
       save={async () => {
-        await api.setMember({ owner: id, displayName, email: email.trim(), role });
+        await api.setMember({
+          owner: id,
+          displayName,
+          email: email.trim(),
+          role,
+          keepDisabled: true,
+        });
         await refresh();
       }}
       onSaved={onSaved}
