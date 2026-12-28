@@ -928,6 +928,26 @@ describe("workspace backups", () => {
     },
   );
 
+  it("puts a scripts-only replacement back to sleep after the old machine's idle shutdown", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    vi.setSystemTime(sandbox.restsAt);
+    const destroying = Promise.withResolvers<void>();
+    const destroyed = Promise.withResolvers<void>();
+    state.whileStopping = async () => {
+      destroying.resolve();
+      await destroyed.promise;
+    };
+    const idle = sandbox.rest();
+    await destroying.promise;
+    const script = sandbox.startScript("new", "true", 10);
+    destroyed.resolve();
+    await Promise.all([idle, script]);
+    expect(state.starts).toHaveLength(2);
+    await sandbox.restAfterScripts();
+    expect(sandbox.running).toBe(false);
+  });
+
   it.each(["stop", "rest", "checkpoint"] as const)(
     "%s only shares an in-flight backup that includes its edits",
     async (save) => {

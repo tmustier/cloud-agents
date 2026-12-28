@@ -1,10 +1,17 @@
 import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
+import { withPage } from "../clients/pi-roam/chat-model.ts";
+import type { Known } from "../clients/pi-roam/chat-model.ts";
 import { imagesOf } from "../src/images";
 import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline";
 import type { Timeline, TimelineEntry, TimelineEvent } from "../src/timeline";
 import { formatDeliveredMessage } from "../src/protocol";
-import { TimelineFeed, toTimelineEntry } from "../src/timeline-view";
+import {
+  TimelineFeed,
+  toTimelineEntries,
+  toTimelineEntry,
+  toTimelinePage,
+} from "../src/timeline-view";
 
 type Source = Pick<EntryRecord, "kind" | "model" | "data"> & { id: number };
 
@@ -73,12 +80,12 @@ function view(entries: Array<Source>, docs: Record<string, JsonObject> = {}, bef
   return before === undefined ? { entries, docs } : { entries, docs, before };
 }
 
-function writing(text: string, output = "") {
+function writing(text: string, output = "", name = "bash") {
   return {
     "pi.live": {
       run: {},
       generation: { message: { role: "assistant", content: [{ type: "text", text }] } },
-      tools: [{ callId: "c1", name: "bash", status: "running", output }],
+      tools: [{ callId: "c1", name, status: "running", output }],
     },
   };
 }
@@ -209,6 +216,70 @@ describe("timeline feed", () => {
     ).toEqual(IDLE);
   });
 
+  it("matches served pages across every cut, including a reconnect at a hidden record", () => {
+    const log: Array<Source> = [
+      user(2, "hello"),
+      { id: 4, kind: "pi.system" },
+      toolResult(5, "done"),
+      { id: 6, kind: "pi.system" },
+      { id: 7, kind: "pi.system" },
+      { id: 8, kind: "cloud.stopped", data: { at: 8 } },
+      user(10, "more"),
+    ];
+    const newest = log.toReversed();
+    const all = toTimelineEntries(log);
+    for (let cut = 0; cut <= log.length; cut++) {
+      for (let start = 0; start < log.length; start++) {
+        const feed = new TimelineFeed();
+        const first = feed.snapshot(view(log.slice(0, cut)));
+        const cursor = log[start - 1]?.id;
+        const last = view(log.slice(start), {}, cursor);
+        const reconnect = new TimelineFeed().snapshot(last);
+        const page = toTimelinePage(newest, log.length - start);
+        expect(reconnect).toMatchObject(page);
+        for (const event of [feed.next(last), reconnect]) {
+          const streamed = follow([first, event]);
+          if (streamed === undefined) {
+            throw new Error("Missing snapshot");
+          }
+          if (cursor === undefined || cursor <= (first.entries.at(-1)?.id ?? -1)) {
+            expect(streamed.entries, `cut ${cut}, start ${start}`).toEqual(all);
+          }
+          let known: Known = streamed;
+          while (known.earlier !== undefined) {
+            const through = known.earlier;
+            const older = toTimelinePage(
+              newest.filter(({ id }) => id <= through),
+              2,
+            );
+            expect(older.earlier ?? -1).toBeLessThan(through);
+            known = withPage(known, older);
+          }
+          expect(known.entries, `cut ${cut}, start ${start}`).toEqual(all);
+        }
+      }
+    }
+  });
+
+  it("reproduces a fresh live view for every pair of appends, replacements and resets", () => {
+    const states = [
+      view([]),
+      view([], writing("")),
+      view([], writing("ré", "🪴")),
+      view([], writing("résumé", "🪴🪴")),
+      view([], writing("résumé", "🪴🪴", "read")),
+      view([], writing("résumé", "x".repeat(8001))),
+      view([], { "pi.inbox": { items: [{ id: 1, mode: "steer", content: "next" }] } }),
+    ];
+    for (const before of states) {
+      for (const after of states) {
+        const feed = new TimelineFeed();
+        const streamed = follow([feed.snapshot(before), feed.next(after)]);
+        expect(streamed?.live).toEqual(new TimelineFeed().snapshot(after).live);
+      }
+    }
+  });
+
   it("sends only the text added while an answer is written", () => {
     const feed = new TimelineFeed();
     const events = [
@@ -262,7 +333,7 @@ describe("following a timeline", () => {
   });
 
   it("reads events split anywhere, skips pings, and rejects unknown ones", async () => {
-    const event: TimelineEvent = { type: "snapshot", entries: [entry(1)], live: IDLE };
+    const event = new TimelineFeed().snapshot(view([user(1, "résumé 🪴\nmore")]));
     const bytes = new TextEncoder().encode(
       `: ping\n\ndata: ${JSON.stringify(event)}\n\ndata: {"type":"other"}\n\n`,
     );

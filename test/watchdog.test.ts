@@ -54,7 +54,10 @@ function agent() {
       state.whileAsking();
       return state.verdict;
     },
-    note: async (text) => void did.push(["note", text]),
+    note: async (text) => {
+      did.push(["note", text]);
+      return true;
+    },
     stop: async (calls) => {
       did.push(["stop", calls.join()]);
       running.splice(0);
@@ -183,6 +186,18 @@ describe("the watchdog", () => {
     hang();
     await pass(40);
     expect(one.did).toHaveLength(2);
+  });
+
+  it("leaves the call alone if the run cannot take the interruption", async () => {
+    const one = agent();
+    one.state.first = 17;
+    one.state.verdict = "HUNG: sleeps";
+    one.running.push({ id: 1, call: "bash: {}", startedAt: Date.now(), output: "", outputSize: 0 });
+    const note = vi.spyOn(one.watchable, "note").mockResolvedValue(false);
+    new Watchdog(one.watchable).watch(true);
+    await pass(11);
+    expect(note).toHaveBeenCalledWith(expect.any(String), one.state.first);
+    expect(one.did).toEqual([]);
   });
 
   it("does nothing with an answer that comes after a new message or the end of the run", async () => {
