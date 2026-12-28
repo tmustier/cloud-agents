@@ -58,7 +58,8 @@ const PASSING: ReadonlySet<string> = new Set([
   "request_timeout",
 ]);
 
-const isPassing = (error: string) => PASSING.has(error) || /^HTTP (?:429|5)/.test(error);
+export const transientSlackError = (error: string) =>
+  PASSING.has(error) || /^HTTP (?:429|5)/.test(error);
 
 // agent-default (not a user rule): 2026-12-26
 const REGISTER_TRIES = 3;
@@ -88,7 +89,10 @@ export async function deliverToOwner({
   }
   if (!sent.ok) {
     const error = sent.error ?? "unknown";
-    return { kind: isPassing(error) ? "failed" : "unavailable", why: `Slack answered: ${error}` };
+    return {
+      kind: transientSlackError(error) ? "failed" : "unavailable",
+      why: `Slack answered: ${error}`,
+    };
   }
   keep(sent);
   for (let tries = 1; tries <= REGISTER_TRIES; tries++) {

@@ -1,14 +1,14 @@
 import { Dropdown } from "@earendil-works/elanor-react";
-import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { idOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import type { LocationChoice, LocationChoiceOrNull } from "@earendil-works/pi-roam/v1/sessions";
-import { CloudIcon, ComputerIcon, FolderIcon, useMessages, useThings } from "@earendil-works/pi-roam/v1/web";
+import { CloudIcon, ComputerIcon, FolderIcon, useMessages, useThing, useThings } from "@earendil-works/pi-roam/v1/web";
 import { useOpenCommandMenu } from "@earendil-works/pi-roam/v1/web/commands";
 import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
 import { commandsAt } from "@earendil-works/pi-roam/v1/web/kit";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { isValidElement, type ReactElement, useEffect, useState } from "react";
-import { CloudMachine } from "./contract.ts";
+import { CloudMachine, type ConnectionId, ConnectionKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./start-where.module.css";
 
@@ -55,6 +55,25 @@ function useStartPage(element: HTMLElement | null) {
 const FOLDER = "folder";
 
 function Where({ workspace }: { readonly workspace: WorkspaceId }) {
+	const connections = useThings(workspace, { kind: ConnectionKind });
+	const row = connections.kind === "ready" ? connections.rows[0] : undefined;
+	const thing = row && idOf(ConnectionKind, row);
+	return thing ? (
+		<ConnectedWhere workspace={workspace} thing={thing} />
+	) : (
+		<Picker workspace={workspace} configured={false} />
+	);
+}
+function ConnectedWhere({ workspace, thing }: { workspace: WorkspaceId; thing: ConnectionId }) {
+	const hold = useThing(ConnectionKind, workspace, thing, ["hasToken", "url"]);
+	return (
+		<Picker
+			workspace={workspace}
+			configured={hold.kind === "ready" && hold.held.data.hasToken && !!hold.held.data.url}
+		/>
+	);
+}
+function Picker({ workspace, configured }: { workspace: WorkspaceId; configured: boolean }) {
 	const { t } = useMessages(messages);
 	const [element, setElement] = useState<HTMLElement | null>(null);
 	const page = useStartPage(element);
@@ -91,7 +110,11 @@ function Where({ workspace }: { readonly workspace: WorkspaceId }) {
 						<Dropdown.Positioner>
 							<Dropdown.Popup>
 								{rows.map((row) => (
-									<Dropdown.Item key={row.machine} value={row.machine} disabled={row.status === "unavailable"}>
+									<Dropdown.Item
+										key={row.machine}
+										value={row.machine}
+										disabled={row.status === "unavailable" || (row.machine === cloud && !configured)}
+									>
 										<Dropdown.ItemText>
 											<span className={styles.machine}>
 												{iconOf(row.machine)}

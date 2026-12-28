@@ -232,7 +232,7 @@ it("says it isn't connected before it is", async () => {
 	});
 });
 
-it("archives and restores a cloud session's agent with the session, stopping one at work", async () => {
+it("archives and restores a cloud session's agent with the session, undoing Archive for one at work", async () => {
 	const { connection } = await as("viewer");
 	const workspace = await k.workspace("01a29e82-ee51-77d1-a846-da127078d74d" as SessionId);
 	const session = sessionOf(workspace);
@@ -249,8 +249,16 @@ it("archives and restores a cloud session's agent with the session, stopping one
 			until(kept.placement, (placement) => placement.archived === archived, within("the agent to follow", ctx));
 		worker.busy = true;
 		await k.things.setArchived({ parent: k.pi, workspace, archived: true }, ctx);
+		const things = await ctx.get(Things, {});
+		const deadline = within("the session to come back", ctx);
+		while ((await things.archivedOf({ workspaces: [workspace] }, deadline))[0]?.archived)
+			await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(posts(), [`${path}/archive`]);
+		assert.equal(worker.busy, true);
+		worker.busy = false;
+		await k.things.setArchived({ parent: k.pi, workspace, archived: true }, ctx);
 		await settled(true);
-		assert.deepEqual(posts(), [`${path}/archive`, `${path}/stop {"tree":true}`, `${path}/archive`]);
+		assert.deepEqual(posts(), [`${path}/archive`, `${path}/archive`]);
 		worker.calls = [];
 		await k.things.setArchived({ parent: k.pi, workspace, archived: false }, ctx);
 		await settled(false);

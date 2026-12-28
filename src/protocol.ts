@@ -105,6 +105,7 @@ export type AgentSettings = {
 
 /** What the first message of a new agent brings besides its task. */
 export type FirstMessage = Omit<AgentSettings, "model"> & {
+  messageId?: string;
   usesSandboxSettings?: boolean;
   files?: Array<FileRef>;
   /** Where the agent starts. */
