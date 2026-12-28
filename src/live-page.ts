@@ -23,14 +23,14 @@ const POLICY = [
 const STYLE = `
 :root {
   color-scheme: light dark;
-  --text: light-dark(oklch(17.8% 0 0), oklch(97.3% 0 0));
-  --quiet: light-dark(oklch(48.2% 0 0), oklch(74.2% 0 0));
-  --canvas: light-dark(oklch(99.1% 0 0), oklch(22.3% 0 0));
-  --surface: light-dark(oklch(97.2% 0 0), oklch(25.5% 0 0));
-  --fill: light-dark(oklch(94.9% 0 0), oklch(30.2% 0 0));
-  --line: light-dark(oklch(91.4% 0 0), oklch(36% 0 0));
-  --accent: oklch(48.2% 0.075 231.5);
-  --on-accent: oklch(97.3% 0 0);
+  --text: light-dark(#0d0f22, #fff4ec);
+  --quiet: light-dark(#595c75, #a9abb6);
+  --canvas: light-dark(#fff7ee, #171930);
+  --surface: light-dark(#fcf1e9, #1f2139);
+  --fill: light-dark(#faebe2, #292c45);
+  --line: light-dark(#eedfd7, #40435e);
+  --accent: light-dark(#2b2d58, #f6d9c8);
+  --on-accent: light-dark(#fdeee6, #2b2d58);
   --accent-text: light-dark(oklch(44% 0.085 231.5), oklch(78% 0.085 231.5));
   --warning: light-dark(oklch(48.2% 0.097 82.4), oklch(80% 0.14 82.4));
   --positive: light-dark(oklch(45% 0.13 155), oklch(76% 0.13 155));

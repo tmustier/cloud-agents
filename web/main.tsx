@@ -19,6 +19,7 @@ import { AgentList } from "./agent-list.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { tidyDevice } from "./device.ts";
+import { useOpening } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
 import { applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
@@ -173,6 +174,7 @@ function Page() {
   );
   const isInside =
     route.id !== undefined || route.fresh || route.scheduled || route.usage || route.settings;
+  useOpening(agents !== undefined || problem !== undefined);
   const main = useRef<HTMLElement>(null);
   useSwipeBack(
     main,
@@ -191,6 +193,7 @@ function Page() {
         approvals={approvals}
         problem={problem}
         selected={route.id}
+        isInSight={!narrow || !isInside}
         refresh={refresh}
         onPrefetchScheduled={() => void loadScheduled()}
         onPrefetchUsage={() => void loadUsage()}
