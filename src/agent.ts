@@ -230,7 +230,8 @@ import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, isOnlyPings, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
-import { SANDBOX_CWD, Sandbox, isStillBig, sandboxInstance } from "./sandbox";
+import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
+import { larger, rememberedSize, rememberSize } from "./sandbox-size";
 import { SandboxRest } from "./sandbox-rest";
 import type { SandboxEvent } from "./sandbox-usage";
 import { historyText } from "./antigravity/conversation";
@@ -556,18 +557,27 @@ export class Agent extends DurableObject<Env> {
       },
       record: (event) => void this.#keepSandboxEvent(event),
       size: {
-        isBig: async () => {
+        preferred: async () => {
+          const own = rememberedSize(ctx.storage.kv);
           const project = ctx.storage.kv.get<Project>("project");
-          return (
-            isStillBig(ctx.storage.kv.get<number>("bigSandbox")) ||
-            (project !== undefined && (await (await this.#control()).outgrewSandbox(project.repo)))
-          );
+          if (own === "big" || !project) {
+            return own;
+          }
+          try {
+            return larger(own, await (await this.#control()).sandboxSize(project.repo));
+          } catch (error) {
+            // oxlint-disable-next-line no-console -- Workers Logs ingests structured JSON.
+            console.log(
+              JSON.stringify({ event: "sandbox_size_failed", error: formatError(error) }),
+            );
+            return own;
+          }
         },
-        outgrew: async () => {
-          ctx.storage.kv.put("bigSandbox", Date.now());
+        remember: async (size) => {
+          rememberSize(ctx.storage.kv, size);
           const project = ctx.storage.kv.get<Project>("project");
           if (project !== undefined) {
-            await (await this.#control()).noteOutgrownSandbox(project.repo);
+            await (await this.#control()).noteOutgrownSandbox(project.repo, size);
           }
         },
       },
