@@ -4553,8 +4553,27 @@ dialog.later {
 }
 
 .setup-line > .gist {
-  flex: 1;
   font-weight: 500;
+}
+
+.setup-line > svg:last-child {
+  margin-inline-start: auto;
+}
+
+/* Whose a model is, which gives way before its name does. */
+.from {
+  flex: 0 1000 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--quiet);
+  font-size: var(--text-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-line > .from,
+.pick-row > .from {
+  margin-inline-start: -4px;
 }
 
 .setup-line > svg {
@@ -4825,7 +4844,7 @@ button.setup-line:is(:active, [data-popup-open]) {
   margin: 0;
 }
 
-.pick-row > .gist + :last-child {
+.pick-row > :is(.gist, .from) + :last-child {
   margin-inline-start: auto;
 }
 

@@ -68,6 +68,9 @@ export function ModelPicker({
           <>
             {inCard && <AutoAwesomeIcon />}
             <span className="gist">{chosen?.name ?? modelName(value.model)}</span>
+            {chosen !== undefined && (
+              <span className={inCard ? "from" : "from only-wide"}>{chosen.provider}</span>
+            )}
             {inCard ? <UnfoldMoreIcon /> : <ChevronIcon />}
           </>
         }
@@ -101,12 +104,12 @@ function Models({ models, value, onChange }: Picks) {
     value,
     ...recentChoices(models).filter(({ model }) => model !== value.model),
   ]);
-  const rowOf = ({ info }: ListedModel, note?: string): ModelRow => {
+  const rowOf = ({ info }: ListedModel, from?: string): ModelRow => {
     const model = models.find((one) => one.id === info.model);
     return {
       key: info.model,
       label: info.name,
-      ...(note !== undefined && { note }),
+      from,
       choice: {
         model: info.model,
         thinking: fittingLevel(model, value.thinking),
@@ -114,11 +117,10 @@ function Models({ models, value, onChange }: Picks) {
       },
     };
   };
-  const familyOf = (id: string) => providers.find(({ provider }) => provider === id)?.family;
   const groups = (): Array<PickGroup<ModelRow>> => {
     const ranked = rankedModels(providers, query);
     if (ranked !== undefined) {
-      return [{ rows: ranked.map((model) => rowOf(model, familyOf(model.provider))) }];
+      return [{ rows: ranked.map((model) => rowOf(model, model.providerLabel)) }];
     }
     const shown = providers.find(({ provider }) => provider === only);
     if (shown !== undefined) {
@@ -139,13 +141,16 @@ function Models({ models, value, onChange }: Picks) {
         ? [
             {
               label: "Recent",
-              rows: recent.map((choice) => ({
-                key: choice.model,
-                label:
-                  models.find((one) => one.id === choice.model)?.name ?? modelName(choice.model),
-                note: modeOf(choice),
-                choice,
-              })),
+              rows: recent.map((choice) => {
+                const model = models.find((one) => one.id === choice.model);
+                return {
+                  key: choice.model,
+                  label: model?.name ?? modelName(choice.model),
+                  from: model?.provider,
+                  note: modeOf(choice),
+                  choice,
+                };
+              }),
             },
           ]
         : []),

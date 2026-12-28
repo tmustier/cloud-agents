@@ -4,7 +4,14 @@ import type { ReactNode } from "react";
 import { useNarrow } from "./hooks.ts";
 import { holdKeyboard } from "./keyboard.ts";
 
-export type PickRow = { key: string; label: string; note?: string; icon?: ReactNode };
+export type PickRow = {
+  key: string;
+  label: string;
+  /** Whose it is, right after the label. */
+  from?: string | undefined;
+  note?: string;
+  icon?: ReactNode;
+};
 
 export type PickGroup<Row extends PickRow> = {
   label?: string;
@@ -140,6 +147,7 @@ export function PickList<Row extends PickRow>({
     >
       {row.icon}
       <span className="gist">{row.label}</span>
+      {row.from !== undefined && <span className="from">{row.from}</span>}
       {row.note !== undefined && <span className="quiet">{row.note}</span>}
       <SearchableDropdown.ItemIndicator />
     </SearchableDropdown.Item>

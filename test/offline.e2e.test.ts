@@ -1882,7 +1882,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
         window.dispatchEvent(new PointerEvent("pointerup", at(to.x + 40, to.y + 20)));
       })()`);
       await newAgentHas("", "Garden");
-      await press('button[aria-label="New agent"]');
+      // Right after a drag, the + takes a click for the one a browser makes of it.
+      await until(
+        `(document.querySelector('button[aria-label="New agent"]').click(), location.search === "")`,
+      );
       await newAgentHas("", "No project");
     });
   });
@@ -1905,7 +1908,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `[...document.querySelectorAll("[role=option]")].some((one) => one.querySelector(".gist")?.textContent === "Claude Opus 5.6" && (one.click(), true))`,
       );
       await until(
-        `document.querySelector('.again [aria-label="Model"]')?.textContent === "Claude Opus 5.6"`,
+        `document.querySelector('.again [aria-label="Model"] .gist')?.textContent === "Claude Opus 5.6"`,
       );
       await again("Try again");
       await shows("You said: Try me");
@@ -1914,7 +1917,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label^="All agents"]');
       await press('button[aria-label="New agent"]');
       await until(
-        `document.querySelector('.start [aria-label="Model"]')?.textContent === "Claude Opus 5.6"`,
+        `document.querySelector('.start [aria-label="Model"] .gist')?.textContent === "Claude Opus 5.6"`,
       );
     });
     const said = await rows(`/agents/${id}/transcript`);
@@ -1929,7 +1932,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
     const has = (model: string, level: string) =>
       until(
-        `document.querySelector('.start [aria-label="Model"]')?.textContent === ${JSON.stringify(model)} && document.querySelector(".start [data-pressed]")?.textContent === ${JSON.stringify(level)}`,
+        `document.querySelector('.start [aria-label="Model"] .gist')?.textContent === ${JSON.stringify(model)} && document.querySelector(".start [data-pressed]")?.textContent === ${JSON.stringify(level)}`,
       );
     const isWriting = `${BOX}.contains(document.activeElement)`;
     const focusBox = async () => {
@@ -1970,6 +1973,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await has("Claude Fable 5.2", "Low");
       await open();
       await until(`document.querySelector(".picker")?.innerText.includes("Recent") === true`);
+      expect((await page.run(`document.querySelector('.pick-row .from')?.textContent`)).value).toBe(
+        "Anthropic",
+      );
       await choose("Claude Haiku 5.5");
       await has("Claude Haiku 5.5", "High");
     });
