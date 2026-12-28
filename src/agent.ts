@@ -3175,19 +3175,6 @@ export class Agent extends DurableObject<Env> {
     return { operationId: receipt.operationId };
   }
 
-  /** Starts the machine while the model reads a message, as its answer usually begins with a command. */
-  #warmSandbox(): void {
-    if (this.#runnerTarget !== undefined || this.sandbox.running) {
-      return;
-    }
-    this.ctx.waitUntil(
-      this.sandbox.prepare().catch((error: unknown) => {
-        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-        console.log(JSON.stringify({ event: "warm_failed", error: formatError(error) }));
-      }),
-    );
-  }
-
   /** Has the machine get ready while the agent reads its task. */
   #takeProject(project: Project | undefined): void {
     if (project === undefined) {
@@ -3393,7 +3380,6 @@ export class Agent extends DurableObject<Env> {
       operationId,
     });
     if (receipt.accepted) {
-      this.#warmSandbox();
       const isUser = envelope.source === "user";
       const record = await this.ctx.storage.get<AgentRecord>("record");
       this.#runAsked(
