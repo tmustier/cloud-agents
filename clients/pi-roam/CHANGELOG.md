@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Changed
+
+- News that ends a watch on GitHub says what happened, and no longer "You are no longer watching it", which was meant
+  for the agent.
+
 ## [0.21.0]
 
 ### Added

@@ -1132,6 +1132,42 @@ p.under {
   opacity: var(--semantic-number-opacity-message-pending);
 }
 
+/* From another agent: on the side of what agents say, and drawn as a line around it rather than a person's bubble. */
+.said[data-agents] {
+  align-self: flex-start;
+  border: var(--line);
+  background: none;
+}
+
+.said[data-agents] .answer :is(p, li, td, th, blockquote) {
+  font-size: var(--text-dense);
+}
+
+.said[data-agents] .acts {
+  justify-content: flex-start;
+}
+
+.reply-to {
+  margin-block-end: 4px;
+  color: var(--quiet);
+  font-size: var(--text-label);
+}
+
+.said .plain {
+  margin-block-end: -8px;
+  margin-inline-start: -10px;
+}
+
+.clipped:not([data-state="whole"]) {
+  /* agent-default (not a user rule): 2026-12-28 — enough to tell what another agent wants. */
+  max-block-size: 7lh;
+  overflow: hidden;
+}
+
+.clipped[data-state="cut"] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2lh), transparent);
+}
+
 /* Lines of work that follow each other read as one block. */
 .rows > :is(.fold, .event) + :is(.fold, .event) {
   margin-block-start: -14px;
@@ -1167,7 +1203,7 @@ p.under {
 
 .event a:not(:hover),
 .fold > summary a:not(:hover),
-.said .agent-link:not(:hover) {
+:is(.said, .reply-to) .agent-link:not(:hover) {
   text-decoration-color: var(--semantic-color-border-primary);
 }
 
@@ -3521,6 +3557,7 @@ a.sub:active {
 }
 
 .event .gist,
+.gist:has(> .waits),
 .fold[open] > summary > .gist {
   white-space: normal;
   overflow-wrap: anywhere;
