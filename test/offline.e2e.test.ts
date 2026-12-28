@@ -268,6 +268,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const send =
       '/tool_search {"query":"gmail sends an email"}\n/gmail__send_message {"draftId":"r-1"}';
     const [sent, kept] = [await start(send), await start(send)];
+    const once = await start(send.replaceAll(/gmail(?= |__)/g, "gmail-work"));
     const decide = async (agentId: string, decision: JsonObject) => {
       const { key, taskId = "" } = await asked(agentId);
       await worker.api("POST", `/approvals/${String(key)}`, { agentId, taskId, ...decision });
@@ -292,6 +293,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(sent, "assistant", "Gmail did send_message");
     await decide(kept, { allow: false, reason: "not yet" });
     await says(kept, "assistant", "not yet");
+    expect((await asked(once))["draft"]).not.toHaveProperty("question");
+    await decide(once, { allow: true });
+    await says(once, "assistant", "Gmail did send_message");
 
     await worker.api("PUT", "/connectors/gmail", { access: "read" });
     const { json: tools } = await worker.api("GET", "/connectors/tools");

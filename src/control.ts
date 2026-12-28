@@ -1088,6 +1088,25 @@ export class Control extends DurableObject<Env> {
     return undefined;
   }
 
+  /** What the card of a call that its owner approved showed next to its arguments; undefined unless they approved it. */
+  approvedCard(agentId: string, taskId: string, key: string): { draftJson?: string } | undefined {
+    const row = this.ctx.storage.sql
+      .exec<{ decision: string | null; draft: string | null }>(
+        "SELECT decision, draft FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ?",
+        agentId,
+        taskId,
+        key,
+      )
+      .toArray()[0];
+    if (row === undefined || row.decision === null) {
+      return undefined;
+    }
+    if (parseDecision(row.decision)?.allow !== true) {
+      return undefined;
+    }
+    return row.draft === null ? {} : { draftJson: row.draft };
+  }
+
   approvals(pendingOnly: boolean): Array<ApprovalRecord> {
     return this.ctx.storage.sql
       .exec<{
