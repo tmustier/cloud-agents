@@ -156,7 +156,7 @@ const TERMINAL_SECRETS = `if AGENT_SECRETS=$(${FETCH_SECRETS}); then eval "$AGEN
 export AGENT_SECRETS=1`;
 
 /** The knowledge base snapshot every sandbox mounts: a squashfs image of the store with its search index. */
-export { KB_OBJECT };
+export { KB_OBJECT, KB_TARBALL };
 
 export type EgressBinding = (init: { props: EgressProps }) => Fetcher;
 
@@ -264,9 +264,9 @@ const KB_OBJECT = "kb-store.sqfs";
 const KB = "/opt/kb";
 const KB_LOCK = `exec 9>${KB}.lock && flock 9`;
 const KB_MOUNT = `{ mountpoint -q ${KB}/store || mount -t squashfs -o loop,ro ${KB}/image.sqfs ${KB}/store; }`;
-/** Succeeds when the image with etag `$1` is in place, mounting it if this start lost the mount. */
+/** Succeeds when what was published with etag `$1` is in place, mounting the image if this start lost the mount. */
 const KB_REUSE = `${KB_LOCK}
-[ "$(cat ${KB}/image.etag 2>/dev/null)" = "$1" ] && ${KB_MOUNT} && rm -f ${KB}/.failed`;
+[ "$(cat ${KB}/image.etag 2>/dev/null)" = "$1" ] && { [ -e ${KB}/store/REVISION ] || ${KB_MOUNT}; } && rm -f ${KB}/.failed`;
 /**
  * Writes the image of etag $1 and size $2 from stdin and mounts it at /opt/kb/store, where the published index was
  * built, since kb keys it by that path. The index cache holds a link to it, as kb also writes a lock there.
@@ -275,6 +275,7 @@ const KB_REUSE = `${KB_LOCK}
 const KB_REPLACE = `${KB_LOCK}
 set -e
 trap 'rm -f ${KB}/next.sqfs' EXIT
+mountpoint -q ${KB}/store || rm -rf ${KB}/store
 mkdir -p ${KB}/store /opt/kb-index
 rm -f ${KB}/.failed ${KB}/image.etag
 cat > ${KB}/next.sqfs
@@ -285,6 +286,19 @@ ${KB_MOUNT}
 ln -sfn store/REVISION ${KB}/REVISION
 rm -f /opt/kb-index/index-*
 ln -s ${KB}/store/.kb-index/index-*.sqlite /opt/kb-index/
+echo "$1" > ${KB}/image.etag`;
+/** What jobs published before images, which each machine unpacks and indexes itself, until an image is published. */
+const KB_TARBALL = "kb-store.tar.zst";
+const KB_UNPACK = `${KB_LOCK}
+set -e
+rm -rf ${KB}/unpack /opt/kb-index/index-* ${KB}/.failed ${KB}/image.etag
+mkdir -p ${KB}/unpack /opt/kb-index
+zstd -dc | tar -x -C ${KB}/unpack
+! mountpoint -q ${KB}/store || umount -l ${KB}/store
+rm -rf ${KB}/store
+mv ${KB}/unpack ${KB}/store
+ln -sfn store/REVISION ${KB}/REVISION
+HIA_INDEX_CACHE=/opt/kb-index python3 -I ${KB}/store/scripts/kb/kb find warm up >/dev/null 2>&1 || true
 echo "$1" > ${KB}/image.etag`;
 
 type ConnectionPayload = Parameters<Connection["request"]>[1];
@@ -1722,9 +1736,9 @@ export class Sandbox {
     throw new Error(problem);
   }
 
-  /** The bytes it downloaded, none when the machine had the published image; undefined if it failed. */
+  /** The bytes it downloaded, none when the machine had what was published; undefined if it failed. */
   async #loadKb(): Promise<number | undefined> {
-    const published = await this.#kb.head(KB_OBJECT);
+    const published = (await this.#kb.head(KB_OBJECT)) ?? (await this.#kb.head(KB_TARBALL));
     if (published === null) {
       await this.#failKb("no snapshot published");
       return undefined;
@@ -1733,16 +1747,23 @@ export class Sandbox {
     if ((await reuse.exitCode) === 0) {
       return 0;
     }
-    const object = await this.#kb.get(KB_OBJECT);
+    const object = await this.#kb.get(published.key);
     if (object === null) {
       await this.#failKb("no snapshot published");
       return undefined;
     }
-    const replace = await this.#container.exec(
-      ["sh", "-c", KB_REPLACE, "kb", object.etag, String(object.size)],
+    const load = await this.#container.exec(
+      [
+        "sh",
+        "-c",
+        object.key === KB_OBJECT ? KB_REPLACE : KB_UNPACK,
+        "kb",
+        object.etag,
+        String(object.size),
+      ],
       { stdin: object.body },
     );
-    if ((await replace.exitCode) !== 0) {
+    if ((await load.exitCode) !== 0) {
       await this.#failKb("loading it failed");
       return undefined;
     }
