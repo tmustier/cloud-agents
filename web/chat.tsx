@@ -69,6 +69,7 @@ import {
 import { BackIcon, ChangesIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import type { MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
+import { providerIn } from "./model-families.ts";
 import { PlanRing } from "./plan-limits.tsx";
 import { FigureCard, Figures } from "./figures.tsx";
 import { useOffered } from "./offered.ts";
@@ -761,7 +762,7 @@ export function Chat({
           <div className="tools">
             {isMine && live !== undefined && (
               <PlanRing
-                provider={choice.model.split("/")[0] ?? ""}
+                provider={providerIn(choice.model)}
                 readAgain={busy}
                 context={`${percentText(shareOf(figures))} full`}
                 onUsage={figures.onUsage}

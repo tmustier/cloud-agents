@@ -12,6 +12,7 @@ import { BackIcon } from "./icons.tsx";
 import { storedPlaces, storePlaces } from "./kept.ts";
 import { liveCall } from "./live-call.ts";
 import { MessageBox } from "./message-box.tsx";
+import { providerIn } from "./model-families.ts";
 import type { Sent } from "./message-box.tsx";
 import { choiceOf, lastChoice, rememberChoice } from "./last-choice.ts";
 import { ModelPicker, providersOf } from "./model-picker.tsx";
@@ -161,7 +162,6 @@ export function NewAgent({
     rememberPlace(next);
   };
   const providers = useMemo(() => providersOf(models?.models ?? []), [models]);
-  const providerOf = (model: string) => models?.models.find((one) => one.id === model)?.provider;
   const pickChoice = (all: Models, next: Choice) => {
     setPicked(next);
     rememberChoice(all, next);
@@ -252,9 +252,9 @@ export function NewAgent({
               providers.map(({ provider, label }) => (
                 <Chip
                   key={provider}
-                  isPicked={providerOf(choice.model) === provider}
+                  isPicked={providerIn(choice.model) === provider}
                   onPick={() => {
-                    if (providerOf(choice.model) !== provider) {
+                    if (providerIn(choice.model) !== provider) {
                       pickChoice(models, choiceOf(models, provider, choice));
                     }
                   }}

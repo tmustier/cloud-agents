@@ -3,8 +3,8 @@ import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-l
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
 import { useMemo, useRef, useState } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { FAMILIES } from "./model-families.ts";
-import { PlansLeft } from "./plan-limits.tsx";
+import { FAMILIES, providerIn } from "./model-families.ts";
+import { PlanLeft, PlansRead } from "./plan-limits.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import type { ModelOption, Speed } from "../src/protocol.ts";
 
@@ -101,22 +101,26 @@ export function ModelPicker({
               <SearchableDropdown.InputGroup>
                 <SearchableDropdown.Input aria-label="Search models" placeholder="Search models" />
               </SearchableDropdown.InputGroup>
-              <PlansLeft />
               <SearchableDropdown.Empty>No model matches.</SearchableDropdown.Empty>
-              <SearchableDropdown.List aria-label="Models">
-                {ranked === undefined
-                  ? groups.map((group) => (
-                      <SearchableDropdown.Group key={group.provider}>
-                        <SearchableDropdown.GroupLabel>
-                          {group.providerLabel}
-                        </SearchableDropdown.GroupLabel>
-                        {group.models.map((model) => (
-                          <ModelRow key={model.key} model={model} />
-                        ))}
-                      </SearchableDropdown.Group>
-                    ))
-                  : ranked.map((model) => <ModelRow key={model.key} model={model} />)}
-              </SearchableDropdown.List>
+              <PlansRead>
+                <SearchableDropdown.List aria-label="Models">
+                  {ranked === undefined
+                    ? groups.map((group) => (
+                        <SearchableDropdown.Group key={group.provider}>
+                          <SearchableDropdown.GroupLabel>
+                            {FAMILIES.get(group.provider) ?? group.providerLabel}
+                            <PlanLeft provider={group.provider} />
+                          </SearchableDropdown.GroupLabel>
+                          {group.models.map((model) => (
+                            <ModelRow key={model.key} model={model} />
+                          ))}
+                        </SearchableDropdown.Group>
+                      ))
+                    : ranked.map((model) => (
+                        <ModelRow key={model.key} model={model} isAmongOthers />
+                      ))}
+                </SearchableDropdown.List>
+              </PlansRead>
             </SearchableDropdown.Popup>
           </SearchableDropdown.Positioner>
         </SearchableDropdown.Portal>
@@ -203,19 +207,26 @@ function ModePicker<T extends string>({
   );
 }
 
-function ModelRow({ model }: { model: ListedModel }) {
+/** `isAmongOthers` says whose the model is, where no heading does. */
+function ModelRow({
+  model,
+  isAmongOthers = false,
+}: {
+  model: ListedModel;
+  isAmongOthers?: boolean;
+}) {
   return (
     <SearchableDropdown.Item value={model}>
-      {model.info.name} <span className="quiet">{model.providerLabel}</span>
+      {model.info.name} {isAmongOthers && <span className="quiet">{model.providerLabel}</span>}
       <SearchableDropdown.ItemIndicator />
     </SearchableDropdown.Item>
   );
 }
 
 function rowsOf(models: ReadonlyArray<ModelOption>) {
-  return [...Map.groupBy(models, (model) => model.provider)].map(([provider, own]) => ({
+  return [...Map.groupBy(models, ({ id }) => providerIn(id))].map(([provider, own]) => ({
     provider,
-    name: provider,
+    name: own[0]?.provider ?? provider,
     providerName: provider,
     models: own.map((model) => ({
       model: model.id,

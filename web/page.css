@@ -19,6 +19,9 @@
     --semantic-color-background-fill-inverse-active
   );
   --semantic-color-text-on-primary-fill: var(--semantic-color-text-on-inverse-fill);
+
+  /* The corners of menus and what opens over the page. */
+  --semantic-dimension-radius-small: 14px;
 }
 
 :root {
@@ -404,6 +407,11 @@ p.under {
   box-shadow: none;
   color: inherit;
   font-size: var(--text-dense);
+}
+
+.plan-left {
+  margin-inline-start: 8px;
+  font-weight: 400;
 }
 
 .plan h3,

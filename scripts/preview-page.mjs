@@ -1157,23 +1157,24 @@ const MODELS = {
     .map((name) => ({
       id: `anthropic/claude-${name}-5-5`,
       name: `Claude ${name[0].toUpperCase()}${name.slice(1)} 5.5`,
-      provider: "anthropic",
+      provider: "Anthropic",
       thinking: ["off", "low", "medium", "high"],
       contextWindow: 1_000_000,
     }))
     .concat(
-      ["openai-codex/gpt-6.3-astra GPT-6.3 Astra", "antigravity/gemini-4-neon Gemini 4 Neon"].map(
-        (words) => {
-          const [id, ...name] = words.split(" ");
-          return {
-            id,
-            name: name.join(" "),
-            provider: id.split("/")[0],
-            thinking: ["low", "medium", "high"],
-            contextWindow: 400_000,
-          };
-        },
-      ),
+      [
+        "openai-codex/gpt-6.3-astra OpenAI-Codex GPT-6.3 Astra",
+        "antigravity/gemini-4-neon Antigravity Gemini 4 Neon",
+      ].map((words) => {
+        const [id, provider, ...name] = words.split(" ");
+        return {
+          id,
+          name: name.join(" "),
+          provider,
+          thinking: ["low", "medium", "high"],
+          contextWindow: 400_000,
+        };
+      }),
     ),
 };
 

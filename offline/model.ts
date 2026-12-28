@@ -31,7 +31,11 @@ export async function answerModel(request: Request): Promise<Response> {
   }
   const turn = observed(body["messages"]) ?? judged(body["messages"]) ?? nextTurn(body["messages"]);
   return new Response(events(String(body["model"]), turn), {
-    headers: { "content-type": "text/event-stream" },
+    headers: {
+      "content-type": "text/event-stream",
+      "anthropic-ratelimit-unified-7d-utilization": "0.4",
+      "anthropic-ratelimit-unified-7d-reset": String(Math.floor(Date.now() / 1000) + 86_400),
+    },
   });
 }
 
@@ -234,6 +238,11 @@ export async function answerCodex(request: Request): Promise<Response> {
     { type: "response.completed", response: { status: "completed", output: [item] } },
   ];
   return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
-    headers: { "content-type": "text/event-stream" },
+    headers: {
+      "content-type": "text/event-stream",
+      "x-codex-primary-used-percent": "88",
+      "x-codex-primary-window-minutes": "300",
+      "x-codex-primary-reset-at": String(Math.floor(Date.now() / 1000) + 3600),
+    },
   });
 }

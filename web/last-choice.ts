@@ -1,5 +1,6 @@
 import type { ModelOption } from "../src/protocol.ts";
 import type { Models } from "./api.ts";
+import { providerIn } from "./model-families.ts";
 import { fittingLevel, fittingSpeed } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 
@@ -28,7 +29,7 @@ export const lastChoice = ({ default: usual, models }: Models): Choice =>
 /** What was picked last among the models of `provider`, or what is nearest to `usual`. */
 export const choiceOf = ({ models }: Models, provider: string, usual: Choice): Choice =>
   choiceIn(
-    models.filter((one) => one.provider === provider),
+    models.filter((one) => providerIn(one.id) === provider),
     localStorage.getItem(lastOf(provider)),
     usual,
   );
@@ -38,8 +39,5 @@ export function rememberChoice(all: Models, next: Choice): void {
   const thinking = next.thinking === "persistent" ? lastChoice(all).thinking : next.thinking;
   const words = `${next.model} ${thinking} ${next.speed}`;
   localStorage.setItem(LAST, words);
-  const provider = all.models.find((one) => one.id === next.model)?.provider;
-  if (provider !== undefined) {
-    localStorage.setItem(lastOf(provider), words);
-  }
+  localStorage.setItem(lastOf(providerIn(next.model)), words);
 }

@@ -1,7 +1,8 @@
 import { Popover } from "@earendil-works/elanor-react";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { limitsLeft } from "../src/plan-limits.ts";
-import type { LimitWindow, PlanLimits } from "../src/plan-limits.ts";
+import type { Limits, LimitWindow, PlanLimits } from "../src/plan-limits.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
 import { percentText } from "./figure-text.ts";
@@ -17,6 +18,9 @@ const dayAndTime = new Intl.DateTimeFormat("en-GB", {
 
 const shareLeft = ({ used }: LimitWindow): number => Math.max(0, Math.min(1, 1 - used));
 
+const scarcest = ({ windows }: PlanLimits): number => Math.min(...windows.map(shareLeft));
+
+const NO_PLANS: Limits["plans"] = {};
 const DAY = 24;
 const WEEK = 7 * DAY;
 
@@ -65,6 +69,23 @@ function Windows({ limits, now }: { limits: PlanLimits; now: number }) {
   );
 }
 
+const PlansContext = createContext<Limits["plans"]>({});
+
+/** Reads what is left once, for the `PlanLeft`s inside. */
+export function PlansRead({ children }: { children: ReactNode }) {
+  const { value } = useRead(api.limits);
+  return <PlansContext value={value?.plans ?? NO_PLANS}>{children}</PlansContext>;
+}
+
+/** What is left of `provider`'s subscription in two words, when it is known. */
+export function PlanLeft({ provider }: { provider: string }) {
+  const [now] = useState(Date.now);
+  const limits = limitsLeft(useContext(PlansContext)[provider], now);
+  return (
+    limits !== undefined && <span className="plan-left">{percentText(scarcest(limits))} left</span>
+  );
+}
+
 /** What is left of each subscription; nothing until a model has answered on one, or once its windows have ended. */
 export function PlansLeft() {
   const { value } = useRead(api.limits);
@@ -108,7 +129,7 @@ export function PlanRing({
   if (limits === undefined) {
     return null;
   }
-  const left = Math.min(...limits.windows.map(shareLeft));
+  const left = scarcest(limits);
   const name = FAMILIES.get(provider) ?? provider;
   return (
     <Popover.Root>

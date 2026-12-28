@@ -2171,6 +2171,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("shows on a phone how much is left of the subscription a chat's model runs on, and archives from there", async () => {
+    await worker.api(
+      "PUT",
+      "/credentials/openai-codex",
+      await chatGptSignIn().read("openai-codex"),
+    );
+    const claude = await start("Hello Claude");
+    await says(claude, "assistant", "You said: Hello Claude");
+    const gpt = await start("Hello GPT", { model: "openai-codex/gpt-6.3-astra" });
+    await says(gpt, "assistant", "Tier: standard");
+    const phone = { width: 375, height: 812 };
+    const first = await openPage(`/a/${claude}`, phone);
+    await first.during(async () => {
+      await first.until(`document.querySelector(".ring")?.innerText === "60"`);
+    });
+    const second = await openPage(`/a/${gpt}`, phone);
+    await second.during(async () => {
+      await second.until(`document.querySelector(".ring")?.innerText === "12"`);
+      await second.press(".ring");
+      await second.until(
+        `document.querySelector(".plan")?.innerText.includes("12% left") === true`,
+      );
+      await second.press('.tools [aria-label="Archive"]');
+      await second.until(`location.pathname === "/"`);
+    });
+  });
+
   it("steers by default while busy, and queues on press-and-hold of Send or Alt+Enter", async () => {
     await onRunner("hold-queue", async (cwd) => {
       const id = await start('/bash {"command":"touch begun.txt; sleep 600"}', {
