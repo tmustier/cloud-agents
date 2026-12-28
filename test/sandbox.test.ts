@@ -5,6 +5,8 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { Observation } from "everystate";
+import { assertConforms } from "./conform";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
 import { OUTGROWN_FOR_MS, Sandbox, isStillBig, sandboxInstance } from "../src/sandbox";
@@ -60,6 +62,8 @@ function setUp({
   const r2 = new Map<string, string>();
   const state = {
     files: "",
+    image: "image",
+    snapshotFiles: "",
     running: false,
     profileSaves: 0,
     profileDeleted: false,
@@ -146,12 +150,14 @@ function setUp({
       return state.usage;
     }
     if (command.startsWith("cat /run/sandbox-image")) {
-      return "image";
+      return state.image;
     }
     return "";
   };
   const container = {
-    images: { sandbox: "image" },
+    get images() {
+      return { sandbox: state.image };
+    },
     get running() {
       return state.running;
     },
@@ -164,8 +170,12 @@ function setUp({
       state.instances.push(options.instance);
       state.entrypoint = options.entrypoint.join(" ");
       state.starts.push(options.containerSnapshot?.id ?? options.image ?? "");
+      const snapshot = options.containerSnapshot?.id === "snapshot";
+      if (snapshot && !state.takesSnapshots) {
+        throw new Error("snapshot expired");
+      }
       state.running = true;
-      state.files = "";
+      state.files = snapshot ? state.snapshotFiles : "";
     },
     destroy: async () => {
       await state.whileStopping();
@@ -180,6 +190,7 @@ function setUp({
         throw new Error("no snapshots here");
       }
       await state.whileSnapshotting();
+      state.snapshotFiles = state.files;
       return { id: "snapshot", size: 1 };
     },
     exec: async (args: Array<string>, options?: { stdin?: ReadableStream }) => {
@@ -531,6 +542,30 @@ describe("workspace backups", () => {
     expect(state.notices).toEqual([expect.stringContaining("failed")]);
   });
 
+  it.each(["same", "upgrade", "expired", "unavailable"])(
+    "restores the last checkpoint, checking the image and falling back to R2 (%s)",
+    async (how) => {
+      const { sandbox, state } = setUp();
+      await sandbox.ready();
+      state.takesSnapshots = how !== "unavailable";
+      state.files = "my work";
+      await sandbox.stop();
+      if (how === "upgrade") {
+        state.image = "new";
+      } else if (how === "expired") {
+        state.takesSnapshots = false;
+      }
+      await sandbox.ready();
+      expect(state.files).toBe("my work");
+      const starts =
+        how === "same" ? ["snapshot"] : how === "expired" ? ["snapshot", "image"] : [state.image];
+      expect(state.starts.slice(1)).toEqual(starts);
+      if (how === "expired") {
+        expect(state.record?.containerSnapshotId).toBeUndefined();
+      }
+    },
+  );
+
   it("backs up while the agent works, unless nothing changed", async () => {
     const { sandbox, state, r2 } = setUp();
     await sandbox.ready();
@@ -572,6 +607,73 @@ describe("workspace backups", () => {
     expect(state.running).toBe(false);
     expect(state.record?.r2Key).toBeDefined();
     expect(await sandbox.rest()).toBeUndefined();
+  });
+
+  it("obeys the idle deadlines across cold alarms, including a return during the last save", async () => {
+    const minute = 60_000;
+    const trace: Array<Observation> = [];
+    for (const first of ["idle", "working", "programs", "owner"]) {
+      for (const during of ["absent", "work", "owner", "late"]) {
+        const { sandbox, restart, state } = setUp();
+        let machine = sandbox;
+        const observe = (action: string, params?: Array<unknown>, delay?: number) => {
+          const remaining = Math.max(0, machine.restsAt - Date.now()) / minute;
+          trace.push({ action, params, state: { running: machine.running, remaining, delay } });
+        };
+        const advance = (minutes: number) => {
+          vi.setSystemTime(Date.now() + minutes * minute);
+          observe("Advance", [minutes]);
+        };
+        const cold = async () => {
+          machine = await restart();
+          observe("Reconstruct");
+        };
+        const activity = (owner: boolean) => {
+          if (owner) {
+            machine.noteInteraction();
+          } else {
+            machine.noteWork();
+          }
+          observe("Activity", [owner]);
+        };
+        const alarm = async (probe: string) => {
+          state.left = probe;
+          const again = await machine.rest();
+          observe("Alarm", [probe], again === undefined ? 0 : (again - Date.now()) / minute);
+        };
+        await machine.ready();
+        observe("Start");
+        if (first === "owner") {
+          activity(true);
+        }
+        advance(1);
+        await cold();
+        if (first !== "idle") {
+          await alarm(first === "owner" ? "idle" : first);
+          advance(first === "owner" ? 19 : first === "programs" ? 4 : 1);
+          await cold();
+        }
+        state.left = "";
+        state.whileUploading = () => {
+          observe("BeginSave");
+          if (during !== "absent") {
+            activity(during === "owner");
+            if (during === "late") {
+              advance(1);
+            }
+          }
+        };
+        const next = await machine.rest();
+        observe("FinishSave", undefined, next === undefined ? 0 : (next - Date.now()) / minute);
+        state.whileUploading = () => {};
+        if (machine.running) {
+          advance(20);
+          await cold();
+          await alarm("idle");
+        }
+      }
+    }
+    assertConforms("SandboxLifecycle", trace);
   });
 
   it("stops even if every idle check starts a fresh object", async () => {
@@ -639,6 +741,20 @@ describe("workspace backups", () => {
     expect(await (await restart()).rest()).toBeUndefined();
     expect(state.running).toBe(false);
     expect(r2.size).toBe(0);
+  });
+
+  it("cancels a start suspended in Control when the owner stops the machine", async () => {
+    const owner = Promise.withResolvers<string>();
+    const { sandbox, state } = setUp({ loadOwner: () => owner.promise });
+    const start = sandbox.prepare();
+    const stop = sandbox.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    owner.resolve("ada");
+    await expect(start).rejects.toThrow("stopped while starting");
+    await stop;
+    expect(state.starts).toEqual([]);
+    await sandbox.ready();
+    expect(state.starts).toEqual(["image"]);
   });
 
   it("does not launch a machine without its idle check", async () => {
