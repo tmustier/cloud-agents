@@ -5830,20 +5830,12 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   .settings-index {
     position: sticky;
     inset-block-start: 16px;
+    display: flex;
+    flex-direction: column;
     gap: 12px;
   }
 
-  .settings-index > .settings-card {
-    overflow: visible;
-    border-radius: 0;
-    background: none;
-  }
-
-  .settings-index > .settings-card > * {
-    border: 0;
-  }
-
-  .settings-index > .settings-card + .settings-card {
+  .settings-index > div + div {
     padding-block-start: 12px;
     border-block-start: var(--line);
   }
@@ -5863,14 +5855,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   .settings-index .item-head > svg:first-child {
     inline-size: 20px;
     block-size: 20px;
-  }
-
-  .settings-index .item-head > svg:last-child {
-    display: none;
-  }
-
-  .settings > .settings-index > .quiet {
-    padding-inline: 10px;
   }
 
   .box,
@@ -6128,19 +6112,77 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   padding-block-end: calc(40px + env(safe-area-inset-bottom));
 }
 
-.settings-index,
+.settings-parts,
 .settings-part {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 16px;
   min-inline-size: 0;
+}
+
+.settings-parts {
+  gap: 44px;
+}
+
+.settings-part {
+  scroll-margin-block-start: 16px;
+}
+
+.settings-part > h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 4px;
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: 28px;
+}
+
+.settings-strip {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  align-self: stretch;
+  align-items: center;
+  min-inline-size: 0;
+  margin-inline: 8px -12px;
+  padding-inline: 8px 40px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  pointer-events: auto;
+  mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 28px), transparent);
+}
+
+.settings-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-strip a {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-block-size: 44px;
+  padding-inline: 12px;
+  border-radius: var(--round-full);
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.settings-strip a[aria-current] {
+  background: var(--fill);
+  color: var(--semantic-color-text-primary);
+  font-weight: 600;
 }
 
 .settings-part > button {
   align-self: flex-start;
 }
 
-.settings > * > .quiet,
+.settings-parts > .quiet,
+.settings-part > .quiet,
 .settings-group > .quiet {
   padding-inline: 16px;
   font-size: var(--text-dense);
@@ -6152,7 +6194,8 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   gap: 8px;
 }
 
-.settings-group > h2 {
+.settings-group > h3 {
+  margin: 0;
   padding-inline: 16px;
   color: var(--quiet);
   font-size: var(--text-dense);

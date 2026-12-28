@@ -1120,10 +1120,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     try {
       const part = async (label: string) => {
         await until(
-          `(() => { const back = document.querySelector('button[aria-label="All settings"]'); back?.click(); return back === null; })()`,
-        );
-        await until(
-          `(() => { const link = [...document.querySelectorAll('.settings-index a')].find((one) => one.querySelector('.what')?.textContent === ${JSON.stringify(label)}); link?.click(); return link !== undefined; })()`,
+          `(() => { const link = [...document.querySelectorAll('.settings-strip a')].find((one) => one.textContent === ${JSON.stringify(label)}); link?.click(); return link?.ariaCurrent === 'page'; })()`,
         );
       };
       const open = (item: string) =>
