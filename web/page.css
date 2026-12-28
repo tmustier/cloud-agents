@@ -937,7 +937,7 @@ p.under {
   color: var(--semantic-color-text-primary);
 }
 
-.line:is([data-kind="retry"], [data-kind="amiss"]) {
+.line:is([data-kind="retry"], [data-kind="missed"]) {
   color: var(--semantic-color-text-warning);
 }
 
@@ -5851,7 +5851,7 @@ img.logo {
 }
 
 .sign[data-mark="needsYou"],
-.sign[data-mark="amiss"] {
+.sign[data-mark="missed"] {
   background: var(--semantic-color-text-warning);
   color: var(--semantic-color-background-canvas);
 }

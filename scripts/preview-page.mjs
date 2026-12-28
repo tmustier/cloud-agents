@@ -255,6 +255,39 @@ const agents = [
     ],
     activity: "No refund yet, looks again in a month",
   }),
+  agent("archives", "Family archives", 3 * MINUTE, {
+    repo: SITE,
+    unread: true,
+    watches: [`https://github.com/${SITE}/commit/1ed433a1c0de5f2b7a9d3e8c6f1a0b4d2e7c9f12`],
+    schedules: [
+      {
+        id: "s7",
+        time: { at: "07:50", timeZone: "Europe/London" },
+        message: "Check the archives for new registers.",
+        script: "python3 tools/archive_news.py",
+        nextAt: now + 18 * HOUR,
+        last: { at: now - 5 * HOUR, result: "failed", why: "HTTP Error 522" },
+        runs: { all: 1, woke: 0 },
+      },
+    ],
+    activity: "Sent the enquiry to the Lozère archives",
+  }),
+  agent("tides", "Tide tables", 30 * MINUTE, {
+    repo: SITE,
+    unread: true,
+    watches: [`https://github.com/${SITE}/pull/12`],
+    schedules: [
+      {
+        id: "s8",
+        time: { at: "06:00", timeZone: "Europe/London" },
+        message: "Fetch today's tides.",
+        nextAt: now - 7 * HOUR,
+        last: { at: now - 31 * HOUR, result: "woke" },
+        runs: { all: 12, woke: 12 },
+      },
+    ],
+    activity: "Added the tides for Faro",
+  }),
   agent("keeper", "weather-api-keeper", DAY, {
     watches: [
       "https://dash.cloudflare.com/?to=/:account/workers/services/view/weather-api/production/issues",

@@ -11,7 +11,7 @@ import { useHeld, usePresence } from "./held.tsx";
 import { back, go, useNow } from "./hooks.ts";
 import { BackIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
-import { isAmiss, standingOf } from "./sections.ts";
+import { isAmiss, needsOwner, standingOf } from "./sections.ts";
 import { Standing } from "./standing.tsx";
 
 // agent-default (not a user rule): 2026-12-28 — matches Standing's undo hold for ending a watch.
@@ -91,7 +91,7 @@ function StandingCard({
             }
           }}
         >
-          {(mark !== "none" || amiss) && <NodeSign node={node} now={now} />}
+          {(mark !== "none" || needsOwner(node, now)) && <NodeSign node={node} now={now} />}
           <span className="name">{agent.name}</span>
         </a>
         <span className="meta quiet">

@@ -3,7 +3,8 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf, lastActive, treeOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isBack, isPutOff } from "../clients/pi-roam/later.ts";
-import { isOff } from "../clients/pi-roam/schedule-label.ts";
+import { isMissed, isOff } from "../clients/pi-roam/schedule-label.ts";
+import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { isWorkerWatch } from "../clients/pi-roam/watch-label.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
 
@@ -66,6 +67,29 @@ export function isAmiss(node: AgentNode, now: number): boolean {
   return familyOf(node).some(({ schedules = [] }) => isOff(schedules, now));
 }
 
+/**
+ * The run that a family missed, which nobody but its owner can see to. A script that failed is its agent's to mend:
+ * that wakes it, and it asks when it can't.
+ */
+export function missedIn(
+  node: AgentNode,
+  now: number,
+): { agent: AgentRow; schedule: ScheduleRow } | undefined {
+  for (const agent of familyOf(node)) {
+    const schedule = agent.schedules?.find((row) => isMissed(row, now));
+    if (schedule !== undefined) {
+      return { agent, schedule };
+    }
+  }
+  return undefined;
+}
+
+/** Whether it is its owner's move. */
+export function needsOwner(node: AgentNode, now: number): boolean {
+  const sign = signOf(node);
+  return sign === "needsYou" || sign === "failed" || missedIn(node, now) !== undefined;
+}
+
 function sectionOf(node: AgentNode, now: number): SectionName | undefined {
   const { agent } = node;
   if (agent.archivedAt !== undefined) {
@@ -78,13 +102,13 @@ function sectionOf(node: AgentNode, now: number): SectionName | undefined {
   if (isPutOff(agent, family, now)) {
     return "later";
   }
-  const sign = signOf(node);
   if (family.some(({ pinned }) => pinned === true)) {
     return "pinned";
   }
-  if (sign === "needsYou" || sign === "failed" || isAmiss(node, now)) {
+  if (needsOwner(node, now)) {
     return "needsYou";
   }
+  const sign = signOf(node);
   if (sign === "unread" || isBack(agent, family, now)) {
     return "ready";
   }

@@ -27,7 +27,7 @@ import { ancestorsOf, canArchive, familyOf } from "../clients/pi-roam/agent-tree
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isBack, isPutOffIn } from "../clients/pi-roam/later.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
-import { isOff, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
+import { receiptOf, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import { useArchive } from "./away.ts";
@@ -52,6 +52,8 @@ import {
   isAmiss,
   keep,
   keepsSection,
+  missedIn,
+  needsOwner,
   projectsIn,
   SECTIONS,
   sectionsOf,
@@ -242,10 +244,7 @@ export function AgentList({
     list
       .filter(({ name }) => name === "pinned" || name === "needsYou")
       .flatMap(({ nodes }) => nodes)
-      .filter((node) => {
-        const mark = signOf(node);
-        return mark === "needsYou" || mark === "failed" || isAmiss(node, now);
-      }).length;
+      .filter((node) => needsOwner(node, now)).length;
   const asking = countAsking(sections);
   const askingHere = countAsking(shown);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -933,12 +932,12 @@ function Resting({
   );
 }
 
-type ShownMark = Mark | "amiss";
+type ShownMark = Mark | "missed";
 
 const MARK_WORDS: Record<Exclude<ShownMark, "none">, string> = {
   needsYou: "needs you",
   failed: "failed",
-  amiss: "schedule missed or failed",
+  missed: "missed a scheduled run",
   working: "working",
   retrying: "held up by its model, tries again by itself",
   unread: "unread",
@@ -946,12 +945,15 @@ const MARK_WORDS: Record<Exclude<ShownMark, "none">, string> = {
   done: "done",
 };
 
-/** The mark of a family; an unread one that goes on by itself shows both. */
-export function NodeSign({ node, now }: { node: AgentNode; now?: number }) {
+/** The mark of a family, where what needs its owner comes first. */
+function markIn(node: AgentNode, now: number): ShownMark {
   const mark = signOf(node);
-  if (mark === "none" && now !== undefined && isAmiss(node, now)) {
-    return <MarkSign mark="amiss" />;
-  }
+  return mark !== "needsYou" && mark !== "failed" && needsOwner(node, now) ? "missed" : mark;
+}
+
+/** The mark of a family; an unread one that goes on by itself shows both. */
+export function NodeSign({ node, now }: { node: AgentNode; now: number }) {
+  const mark = markIn(node, now);
   return <MarkSign mark={mark} goesOn={mark === "unread" && isAwaiting(node)} />;
 }
 
@@ -968,21 +970,16 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
     >
       {mark === "done" && <DoneIcon />}
       {mark === "needsYou" && "?"}
-      {(mark === "failed" || mark === "amiss") && "!"}
+      {(mark === "failed" || mark === "missed") && "!"}
     </span>
   );
 }
 
 /** The marks among `nodes` that a folded group would otherwise hide. */
-export function Marks({ nodes, now }: { nodes: ReadonlyArray<AgentNode>; now?: number }) {
-  const marks = new Set<ShownMark>(
-    nodes.map((node) => {
-      const mark = signOf(node);
-      return mark === "none" && now !== undefined && isAmiss(node, now) ? "amiss" : mark;
-    }),
-  );
+export function Marks({ nodes, now }: { nodes: ReadonlyArray<AgentNode>; now: number }) {
+  const marks = new Set(nodes.map((node) => markIn(node, now)));
   return (
-    ["needsYou", "failed", "amiss", "working", "retrying", "unread", "waiting"] as const
+    ["needsYou", "failed", "missed", "working", "retrying", "unread", "waiting"] as const
   ).flatMap((mark) => (marks.has(mark) ? [<MarkSign key={mark} mark={mark} />] : []));
 }
 
@@ -1146,14 +1143,6 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
   );
 }
 
-function kindOf(agent: AgentRow, asker: AgentRow | undefined, now: number): string | undefined {
-  if (agent.retry !== undefined) {
-    return "retry";
-  }
-  const off = moveOf(agent).state === "standing" && isOff(agent.schedules ?? [], now);
-  return off ? "amiss" : (asker ?? agent).needsYou;
-}
-
 /** One agent: what it asks, does, waits for or came to, and the project it is in. One that another started says so only when it needs its owner. */
 function Row({
   node,
@@ -1171,17 +1160,29 @@ function Row({
   const workspace = useWorkspace();
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
   const { state } = moveOf(agent);
-  const isOver = state === "done" || state === "waiting";
-  const landed = isOver ? landedOf(landingsOf(familyOf(node))) : undefined;
   const asker =
     agent.needsYou === undefined
       ? familyOf(node).find(({ needsYou }) => needsYou !== undefined)
       : undefined;
+  const needs = (asker ?? agent).needsYou;
+  const missed = isAway || needs !== undefined ? undefined : missedIn(node, now);
   const said =
-    asker === undefined ? lineOf(agent) : [`${asker.name}: ${lineOf(asker).join(" · ")}`];
+    missed !== undefined
+      ? [missedWords(missed, agent, now)]
+      : asker === undefined
+        ? lineOf(agent)
+        : [`${asker.name}: ${lineOf(asker).join(" · ")}`];
+  const isOver = state === "done" || state === "waiting";
+  const landed = isOver && missed === undefined ? landedOf(landingsOf(familyOf(node))) : undefined;
   const comesBack = !isAway && agent.later !== undefined && isBack(agent, familyOf(node), now);
   const due = isAway ? dueOf(node) : undefined;
-  const kind = isAway ? undefined : kindOf(agent, asker, now);
+  const kind = isAway
+    ? undefined
+    : missed !== undefined
+      ? "missed"
+      : agent.retry === undefined
+        ? needs
+        : "retry";
   const parts = [
     comesBack ? { name: "back", text: "Back, as you asked" } : undefined,
     isBelow || isOneProject
@@ -1221,6 +1222,16 @@ function Row({
 const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Which run a family's row says was missed, and by whom when that is not the row's own agent. */
+function missedWords(
+  { agent, schedule }: NonNullable<ReturnType<typeof missedIn>>,
+  shown: AgentRow,
+  now: number,
+): string {
+  const receipt = receiptOf(schedule, now) ?? "missed a run";
+  return agent.id === shown.id ? capital(receipt) : `${agent.name}: ${receipt}`;
+}
 
 /** What a row says of its agent, the most telling first. */
 export function lineOf(agent: AgentRow): Array<string> {

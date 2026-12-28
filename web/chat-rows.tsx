@@ -383,6 +383,7 @@ const FIRST: ReadonlyArray<Mark> = [
 
 /** What the agents an agent `started`, and those below them, are up to: one line that opens to a line for each. */
 export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
+  const now = useNow();
   if (started.length === 0) {
     return null;
   }
@@ -392,7 +393,7 @@ export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
     <Fold
       title={
         <span className="below">
-          <Marks nodes={children} />
+          <Marks nodes={children} now={now} />
           {startedWords(children.flatMap(familyOf))}
         </span>
       }
@@ -410,6 +411,7 @@ function AgentLines({
 }: {
   lines: ReadonlyArray<{ key: string; name: string; node: AgentNode | undefined }>;
 }) {
+  const now = useNow();
   return (
     <ul className="subs">
       {lines.map(({ key, name, node }) => (
@@ -421,7 +423,7 @@ function AgentLines({
             </span>
           ) : (
             <AgentLink agent={node.agent.id} className="sub">
-              <NodeSign node={node} />
+              <NodeSign node={node} now={now} />
               <span className="name" data-unread={node.agent.unread}>
                 {node.agent.name}
               </span>

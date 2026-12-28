@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { keep, keepsSection, projectsIn, sectionsOf, standingOf } from "../web/sections.ts";
+import {
+  keep,
+  keepsSection,
+  missedIn,
+  projectsIn,
+  sectionsOf,
+  standingOf,
+} from "../web/sections.ts";
 
 const DAY = 24 * 3_600_000;
 const NOW = 100 * DAY;
@@ -94,6 +101,28 @@ describe("the list's sections", () => {
       shared: ["shared"],
       archived: ["archived"],
     });
+  });
+
+  it("asks its owner about a missed run, but leaves a script that failed to its agent, which that woke", () => {
+    const failed = every(NOW + 1000, { last: { at: NOW - 1000, result: "failed" } });
+    const missed = every(NOW - DAY);
+    const agents = [
+      agent("resting", { schedules: failed }),
+      agent("said", { schedules: failed, unread: true }),
+      agent("watching", { schedules: failed, watches: [PULL] }),
+      agent("stuck", { schedules: failed, needsYou: "question" }),
+      agent("late", { schedules: missed, unread: true, watches: [PULL], createdAt: 0 }),
+      agent("parent", { createdAt: -1 }),
+      agent("helper", { parentId: "parent", schedules: missed }),
+    ];
+    expect(namesOf(agents)).toEqual({
+      needsYou: ["stuck", "late", "parent"],
+      ready: ["said"],
+      waiting: ["watching"],
+    });
+    const parent = sectionsOf(agents, NOW)[0]?.nodes[2];
+    expect(parent && missedIn(parent, NOW)?.agent.id).toBe("helper");
+    expect(standingOf(agents, NOW).map(({ agent: { id } }) => id)).toContain("resting");
   });
 
   it("sorts archived agents by archivedAt descending so recently archived ones come first", () => {
