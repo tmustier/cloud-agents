@@ -69,6 +69,7 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
     return {
       ...result,
       source: "stopped",
+      ...(typeof entry.data["author"] === "string" && { author: entry.data["author"] }),
       at: entry.data["at"],
       parts: [{ type: "text", text: "Stopped" }],
     };

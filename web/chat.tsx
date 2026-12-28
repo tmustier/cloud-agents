@@ -103,7 +103,7 @@ import { pathAfter } from "./palette.tsx";
 import { PlanCard } from "./plan.tsx";
 import { Portal } from "./portal.tsx";
 import { PictureViewer } from "./pictures.tsx";
-import { afterSends, useSending } from "./sending.ts";
+import { stopNow, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
@@ -469,8 +469,11 @@ export function Chat({
     });
 
   const stop = async () => {
-    await afterSends(id);
-    await api.abort(id);
+    await stopNow(
+      id,
+      () => api.abort(id),
+      (keys) => api.abort(id, keys),
+    );
     void refresh();
   };
 
@@ -620,8 +623,11 @@ export function Chat({
             name: "stop",
             label: stopLabel(plan.below),
             run: async () => {
-              await afterSends(id);
-              const { stopped, ends, warnings } = await api.stopTree(id);
+              const { stopped, ends, warnings } = await stopNow(
+                id,
+                () => api.stopTree(id),
+                (keys) => api.abort(id, keys),
+              );
               const count = stopped?.length ?? plan.below + 1;
               const loss = lossOf(ends ?? plan.ends);
               const text = `${count === 1 ? "Stopped" : `Stopped ${count} agents`}${loss ? ` · Ended ${loss}` : ""}`;

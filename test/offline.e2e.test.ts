@@ -831,9 +831,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await admin("POST", `/agents/${running}/sharing`, { sharing: "prompt" });
       await bob("POST", `/agents/${running}/messages`, { text: "Keep Bob’s words" });
       await admin("POST", `/agents/${running}/messages`, { text: "Withdraw my words" });
+      await admin("POST", `/agents/${running}/messages`, {
+        text: "From Slack",
+        author: "slack:U1",
+      });
+      await admin("POST", `/agents/${running}/abort`, { onlyPending: ["unrelated"] });
+      expect(await listing(running)).toMatchObject({ status: "running" });
       await admin("POST", `/agents/${running}/abort`);
+      const { json } = await admin("GET", `/agents/${running}/entries?through=9999`);
+      for (const text of ["Keep Bob’s words", "Withdraw my words", "From Slack"]) {
+        expect(json).toMatchObject({
+          entries: expect.arrayContaining([
+            expect.objectContaining({
+              source: "withdrawn",
+              parts: [{ type: "text", text: expect.stringContaining(text) }],
+            }),
+          ]),
+        });
+      }
+      expect(JSON.stringify(await agent(running))).not.toContain('"status":"queued"');
       await admin("POST", `/agents/${running}/messages`, { text: "Resume" });
-      await says(running, "user", "Keep Bob’s words");
+      await says(running, "assistant", "You said: Resume");
       await admin("POST", `/agents/${running}/sharing`, { sharing: "private" });
     });
     await admin("PUT", "/workspace", { sharing: "view" });

@@ -2696,7 +2696,7 @@ export class Agent extends DurableObject<Env> {
             if (targetId === self) {
               continue;
             }
-            await exports.Agent.getByName(targetId).stop(`stopped by ${self}`);
+            await exports.Agent.getByName(targetId).stop(self);
             stopped.push(targetId);
           }
           return {
@@ -3589,7 +3589,7 @@ export class Agent extends DurableObject<Env> {
     return result;
   }
 
-  async #abortAndRecord(pi: Harness, wasRunning: boolean): Promise<void> {
+  async #abortAndRecord(pi: Harness, wasRunning: boolean, by: string): Promise<void> {
     const { withdrawn } = await this.harness.abort();
     if (!wasRunning && withdrawn.length === 0) {
       return;
@@ -3597,7 +3597,7 @@ export class Agent extends DurableObject<Env> {
     const conversation = await pi.root(BACKGROUND_CONTEXT);
     if (wasRunning) {
       await conversation.submit(
-        { type: "write", entry: { kind: "cloud.stopped", data: { at: Date.now() } } },
+        { type: "write", entry: { kind: "cloud.stopped", data: { at: Date.now(), author: by } } },
         BACKGROUND_CONTEXT,
       );
     }
@@ -3623,17 +3623,16 @@ export class Agent extends DurableObject<Env> {
     }
   }
 
-  async #abortRun(person?: string): Promise<void> {
+  async #abortRun(by: string, onlyPending?: ReadonlyArray<string>): Promise<void> {
     const aborting = this.#aborting.then(async () => {
-      const { pi, live } = await this.#live();
-      const kept = person === undefined ? undefined : await this.#keepQueued(pi, undefined, person);
-      try {
-        await this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined));
-      } finally {
-        if (kept !== undefined && kept.size > 0) {
-          await this.#keepQueued(pi, kept);
-        }
+      if (
+        onlyPending !== undefined &&
+        !(await this.harness.pending()).some(({ operationId }) => onlyPending.includes(operationId))
+      ) {
+        return;
       }
+      const { pi, live } = await this.#live();
+      await this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined, by));
     });
     this.#aborting = aborting.then(
       () => {},
@@ -3642,8 +3641,8 @@ export class Agent extends DurableObject<Env> {
     await aborting;
   }
 
-  async abort(person: string): Promise<void> {
-    await this.#abortRun(person);
+  async abort(person: string, onlyPending?: ReadonlyArray<string>): Promise<void> {
+    await this.#abortRun(person, onlyPending);
     this.sync.trigger();
     const record = this.ctx.storage.kv.get<AgentRecord>("record");
     if (record !== undefined) {
@@ -3726,7 +3725,6 @@ export class Agent extends DurableObject<Env> {
   async #keepQueued(
     pi: Harness,
     lent?: ReadonlySet<SubmissionId>,
-    exceptAuthor?: string,
   ): Promise<ReadonlySet<SubmissionId>> {
     const changed = new Set<SubmissionId>();
     await pi.commit(async (tx) => {
@@ -3734,17 +3732,6 @@ export class Agent extends DurableObject<Env> {
       for (const item of (await tx.doc(InboxDoc, ROOT_CONVERSATION_ID)).items) {
         if (item.mode === "write") {
           continue;
-        }
-        if (exceptAuthor !== undefined) {
-          const data = item.entry?.data;
-          if (
-            item.entry?.kind !== "cloud.message" ||
-            !isJsonObject(data) ||
-            data["source"] !== "user" ||
-            data["author"] === exceptAuthor
-          ) {
-            continue;
-          }
         }
         if (lent?.has(item.id)) {
           delete item.onAbort;
@@ -3757,9 +3744,9 @@ export class Agent extends DurableObject<Env> {
     return changed;
   }
 
-  async stop(_reason?: string): Promise<string | undefined> {
+  async stop(by: string): Promise<string | undefined> {
     await this.ctx.storage.put("stopped", true);
-    await this.#abortRun();
+    await this.#abortRun(by);
     await this.#runnerTarget?.stop();
     await this.schedules.remove();
     await this.portals.close();

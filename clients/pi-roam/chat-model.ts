@@ -201,7 +201,7 @@ export function rowsOf(
 					key: `${entry.id}`,
 					from: "Run",
 					url: undefined,
-					title: "Stopped",
+					title: entry.author === undefined ? "Stopped" : `Stopped by ${names.get(entry.author) ?? entry.author}`,
 					more: "",
 					at: entry.at,
 				});

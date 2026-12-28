@@ -333,7 +333,8 @@ export const api = {
     });
     return answerOf<TimelineFile>(response);
   },
-  abort: (id: string) => change(`/agents/${id}/abort`),
+  abort: (id: string, onlyPending?: ReadonlyArray<string>) =>
+    changeForSure(`/agents/${id}/abort`, { onlyPending }),
   /** Asks the model again at once, after a failure or instead of waiting for the next try. */
   retry: (id: string) => change(`/agents/${id}/retry`),
   stopTree: (id: string) =>

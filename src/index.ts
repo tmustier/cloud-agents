@@ -1580,7 +1580,14 @@ async function answerApi(
           : json({ error: "This conversation is still too short to compact." }, 409);
       }
       if (request.method === "POST" && action === "abort") {
-        await agent.abort(owner);
+        const { onlyPending } = await readOptionalJsonObject(request);
+        if (
+          onlyPending !== undefined &&
+          (!Array.isArray(onlyPending) || !onlyPending.every((id) => typeof id === "string"))
+        ) {
+          return json({ error: "Expected message IDs." }, 400);
+        }
+        await agent.abort(owner, onlyPending);
         return json({ aborted: true });
       }
       if (request.method === "POST" && action === "retry") {
@@ -1594,7 +1601,7 @@ async function answerApi(
         const ids = plan?.members.map((member) => member.id) ?? [id];
         const warnings: Array<string> = [];
         for (const targetId of ids) {
-          const warning = await exports.Agent.getByName(targetId).stop(`stopped by ${owner}`);
+          const warning = await exports.Agent.getByName(targetId).stop(owner);
           if (warning) {
             const name = plan?.members.find((member) => member.id === targetId)?.name ?? targetId;
             warnings.push(`${name}: ${warning}`);
@@ -1639,7 +1646,7 @@ async function answerApi(
             if (stops !== true) {
               return stillBusy([member.name]);
             }
-            const warning = await exports.Agent.getByName(member.id).stop(`archived by ${owner}`);
+            const warning = await exports.Agent.getByName(member.id).stop(owner);
             if (warning) {
               warnings.push(`${member.name}: ${warning}`);
             }
@@ -1949,7 +1956,7 @@ async function dispatchSlackMessage(
     }
     const ids = command.tree ? await control.agentTree(owner, boundAgentId) : [boundAgentId];
     for (const targetId of ids) {
-      await exports.Agent.getByName(targetId).stop("stopped from Slack");
+      await exports.Agent.getByName(targetId).stop("Slack");
     }
     await reply(
       `Stopped ${ids.length} agent(s): ${ids.map((i) => `\`${i.slice(0, 8)}\``).join(", ")}`,
