@@ -5,6 +5,7 @@ import { modelName } from "../clients/pi-roam/model-name.ts";
 import type { CloudflareCosts, CloudflareProduct } from "../src/cloudflare-costs.ts";
 import { NO_USAGE, sumOf } from "../src/usage.ts";
 import type { ModelUsage, UsageReport } from "../src/usage.ts";
+import { Loading } from "./cloud.tsx";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
 import { PlansLeft } from "./plan-limits.tsx";
@@ -115,7 +116,7 @@ function RangeReport({
           Try again
         </button>
       )}
-      {report === undefined && problem === undefined && <p className="quiet">Loading…</p>}
+      {report === undefined && problem === undefined && <Loading />}
       {report !== undefined && <Report report={report} measure={measure} agents={agents} />}
     </>
   );

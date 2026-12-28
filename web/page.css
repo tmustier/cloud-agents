@@ -1045,26 +1045,62 @@ p.under {
   font-variant-numeric: tabular-nums;
 }
 
-.working {
-  display: inline-block;
-  inline-size: 8px;
-  block-size: 8px;
-  margin-inline: 2px;
-  border-radius: var(--round-full);
-  background: var(--semantic-color-text-positive);
-  animation: working 1.4s ease-in-out infinite;
+.busy {
+  flex: none;
+  inline-size: 18px;
+  block-size: 16px;
+  overflow: visible;
+  fill: var(--accent);
+  margin-inline-end: 3px;
+  vertical-align: -3px;
 }
 
-@keyframes working {
+:is(.sign, .loading, .agent-plan) .busy {
+  margin-inline-end: 0;
+}
+
+.busy > g {
+  fill: var(--on-accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .busy {
+    animation: bob 1.6s ease-in-out infinite;
+  }
+
+  .busy > g {
+    animation: look-about 4s step-end infinite;
+  }
+}
+
+@keyframes bob {
   50% {
-    opacity: 0.25;
+    translate: 0 -1.5px;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .working {
-    animation: none;
+@keyframes look-about {
+  0% {
+    translate: -4px 0;
   }
+
+  40% {
+    translate: 1px 0;
+  }
+
+  50% {
+    translate: 5px 0;
+  }
+
+  90% {
+    translate: 1px 0;
+  }
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .notice {
@@ -3068,18 +3104,6 @@ a.sub:active {
   scale: 0.8;
   border: 1.75px dashed currentColor;
   border-radius: var(--round-full);
-}
-
-.agent-plan [data-state="now"] i {
-  border-color: currentColor var(--pressed) var(--pressed);
-  border-style: solid;
-  animation: turning 1s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .agent-plan [data-state="now"] i {
-    animation: none;
-  }
 }
 
 .questions {
@@ -7358,25 +7382,6 @@ img.logo {
   color: var(--quiet);
 }
 
-.sign[data-mark="working"]::before,
-.sign[data-mark="working"]::after {
-  grid-area: 1 / 1;
-  inline-size: 8px;
-  block-size: 13px;
-  border-radius: 0;
-  background:
-    radial-gradient(circle 1.5px, currentColor 90%, transparent) 0 0 / 3px 3px no-repeat,
-    radial-gradient(circle 1.5px, currentColor 90%, transparent) 5px 5px / 3px 3px no-repeat,
-    radial-gradient(circle 1.5px, currentColor 90%, transparent) 0 10px / 3px 3px no-repeat;
-  animation: glimmer 1.2s ease-in-out infinite alternate;
-  content: "";
-}
-
-.sign[data-mark="working"]::after {
-  scale: -1 1;
-  animation-delay: -1.2s;
-}
-
 .list .sign[data-mark="done"] {
   display: none;
 }
@@ -7384,29 +7389,6 @@ img.logo {
 .sign svg {
   inline-size: 16px;
   block-size: 16px;
-}
-
-@keyframes turning {
-  to {
-    rotate: 1turn;
-  }
-}
-
-@keyframes glimmer {
-  from {
-    opacity: 0.25;
-  }
-
-  to {
-    opacity: 0.9;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sign[data-mark="working"]::before,
-  .sign[data-mark="working"]::after {
-    animation: none;
-  }
 }
 
 .resting {

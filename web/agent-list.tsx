@@ -35,7 +35,14 @@ import { moveOf } from "../clients/pi-roam/whose-move.ts";
 import { receiptOf, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
-import { NappingCloud, PulledCloud, SunnyCloud, useAllClear } from "./cloud.tsx";
+import {
+  Loading,
+  NappingCloud,
+  BusyCloud,
+  PulledCloud,
+  SunnyCloud,
+  useAllClear,
+} from "./cloud.tsx";
 import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
@@ -387,7 +394,11 @@ export function AgentList({
             <Notice problem={problem} />
           </div>
         )}
-        {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
+        {agents === undefined && problem === undefined && (
+          <div className="pad">
+            <Loading />
+          </div>
+        )}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
         <FlipScope
           scroller={swipes.scroller}
@@ -1055,6 +1066,7 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
       aria-label={goesOn ? `${MARK_WORDS[mark]}, ${MARK_WORDS.waiting}` : MARK_WORDS[mark]}
     >
       {mark === "done" && <DoneIcon />}
+      {mark === "working" && <BusyCloud />}
     </span>
   );
 }
