@@ -83,16 +83,28 @@ const BIG: SandboxInstance = "standard-2";
 const OUTGROWN_MEMORY = 2.5 * 2 ** 30;
 const OUTGROWN_DISK = 8e9;
 
+/**
+ * The kernel's default refuses to reserve more than the machine has, which tools that reserve address space up front,
+ * such as oxlint, do on a machine of 3 GiB. The machine is a VM of its own.
+ */
+export const OVERCOMMIT = "echo 1 > /proc/sys/vm/overcommit_memory 2>/dev/null; ";
+
 function sizeOf(instance: SandboxInstance): InstanceSize {
   return instance === "small" ? SMALL : instance;
 }
 
-/** Whether a machine of `instance` was too small for what ran on it. */
-export function outgrew(instance: SandboxInstance, usage: SandboxUsage): boolean {
-  return (
-    instance === "small" &&
-    (usage.peakAnon > OUTGROWN_MEMORY || usage.oomKills > 0 || usage.diskUsed > OUTGROWN_DISK)
-  );
+/** Whether what ran on a machine would have been too much for `small`. */
+export function outgrew(usage: SandboxUsage): boolean {
+  return usage.peakAnon > OUTGROWN_MEMORY || usage.oomKills > 0 || usage.diskUsed > OUTGROWN_DISK;
+}
+
+// agent-default (not a user rule): 2026-12-28 — Thomas chose a week: a project goes back to `small` after a week in
+// which none of its machines would have outgrown it.
+export const OUTGROWN_FOR_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Whether a machine outgrew `small` at `at`, an epoch time, recently enough to start big. */
+export function isStillBig(at: unknown, now = Date.now()): boolean {
+  return typeof at === "number" && now - at < OUTGROWN_FOR_MS;
 }
 
 /** The instance type `SANDBOX_INSTANCE` names; the live Worker's when it names none. */
@@ -994,7 +1006,7 @@ export class Sandbox {
   async #logUsage(): Promise<void> {
     try {
       const usage = logUsage(this.#agentId, this.#running, await this.#read(READ_USAGE));
-      if (outgrew(this.#running, usage)) {
+      if (this.#instance === "small" && outgrew(usage)) {
         await this.#size.outgrew();
       }
     } catch (error) {
@@ -1174,7 +1186,7 @@ export class Sandbox {
         const entrypoint = [
           "sh",
           "-c",
-          `${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} exec sleep infinity`,
+          `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} exec sleep infinity`,
         ];
         this.#running =
           this.#instance === "small" && (await this.#size.isBig().catch(() => false))
