@@ -1,6 +1,8 @@
 /** What an agent does later or repeatedly, as the Worker lists it. */
 export type ScheduleRow = {
 	readonly id: string;
+	/** What it is for, in its agent's words. */
+	readonly name?: string | undefined;
 	readonly time:
 		| { readonly everyMinutes: number }
 		/** `days` are weekdays, 0 for Sunday. */

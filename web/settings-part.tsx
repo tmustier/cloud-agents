@@ -32,7 +32,7 @@ export function Group({
 }) {
   return (
     <section className="settings-group" aria-label={label}>
-      {title !== undefined && <h2>{title}</h2>}
+      {title !== undefined && <h3>{title}</h3>}
       <div className="settings-card">{children}</div>
       {note !== undefined && <p className="quiet">{note}</p>}
     </section>

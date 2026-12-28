@@ -3,7 +3,7 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { familyOf, lastActive, treeOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isBack, isPutOff } from "../clients/pi-roam/later.ts";
-import { isMissed, isOff } from "../clients/pi-roam/schedule-label.ts";
+import { isMissed } from "../clients/pi-roam/schedule-label.ts";
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { isWorkerWatch } from "../clients/pi-roam/watch-label.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
@@ -60,11 +60,6 @@ export function hasStanding(family: ReadonlyArray<AgentRow>): boolean {
     ({ watches = [], schedules = [] }) =>
       watches.some(isWorkerWatch) || schedules.some(({ time }) => !("once" in time)),
   );
-}
-
-/** Whether a family has a schedule that missed its last run or whose script failed. */
-export function isAmiss(node: AgentNode, now: number): boolean {
-  return familyOf(node).some(({ schedules = [] }) => isOff(schedules, now));
 }
 
 /**
@@ -167,7 +162,7 @@ function isResting(node: AgentNode, section: SectionName, now: number): boolean 
 
 /**
  * Every agent with those it started, in the section of whose move it is. Quiet standing jobs live in their own view
- * (`standingOf`) unless they need attention, are running, or have something unread.
+ * (`jobsOf`) unless they need attention, are running, or have something unread.
  */
 export function sectionsOf(
   agents: ReadonlyArray<AgentRow>,
@@ -199,16 +194,6 @@ export function sectionsOf(
     const nodes = all.filter((node) => !resting.includes(node));
     return all.length === 0 ? [] : [{ name, heading, nodes, resting }];
   });
-}
-
-/** Own active agents that run on a repeating schedule or watch a Worker, amiss ones first. */
-export function standingOf(agents: ReadonlyArray<AgentRow>, now: number): Array<AgentNode> {
-  return treeOf(
-    agents.filter(({ archivedAt, access }) => archivedAt === undefined && access === undefined),
-  )
-    .filter((node) => hasStanding(familyOf(node)))
-    .toSorted((a, b) => lastAsked(b) - lastAsked(a))
-    .toSorted((a, b) => Number(isAmiss(b, now)) - Number(isAmiss(a, now)));
 }
 
 /** A project that agents in the list are in, or none, with how many families are in it. */

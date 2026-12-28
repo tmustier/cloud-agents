@@ -130,6 +130,8 @@ export function NewAgent({
       active = false;
     };
   }, [attempt]);
+  // A call that began in the list goes on here, where the keyboard would hide half the page.
+  const [isCalling] = useState(() => liveCall.view() !== undefined);
   const actions = useRef<ComposerActions<MessageChip>>(null);
   const places = useMemo(
     () =>
@@ -282,7 +284,7 @@ export function NewAgent({
         received={checkedStarts ? received : undefined}
         model={choice?.model}
         placeholder="Describe a task"
-        focused
+        focused={!isCalling}
         actionsRef={actions}
         send={async (message) => {
           const from = location.href;

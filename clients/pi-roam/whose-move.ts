@@ -58,10 +58,10 @@ export function moveOf(agent: Moving, timeZone?: string): Move {
 		}
 		const [watch] = watches;
 		const schedule = schedules.find(({ isPaused }) => isPaused !== true) ?? schedules[0];
-		if (watch !== undefined) return { state: "standing", words: "Standing", about: `watches ${watchLabel(watch)}` };
+		if (watch !== undefined) return { state: "standing", words: "Always on", about: `watches ${watchLabel(watch)}` };
 		if (schedule !== undefined) {
 			const when = scheduleLabel(schedule, "en", timeZone);
-			return { state: "standing", words: "Standing", about: schedule.isPaused === true ? "paused" : when };
+			return { state: "standing", words: "Scheduled", about: schedule.isPaused === true ? "paused" : when };
 		}
 	}
 	return { state: "done", words: "Done", about: activity };

@@ -1146,10 +1146,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     try {
       const part = async (label: string) => {
         await until(
-          `(() => { const back = document.querySelector('button[aria-label="All settings"]'); back?.click(); return back === null; })()`,
-        );
-        await until(
-          `(() => { const link = [...document.querySelectorAll('.settings-index a')].find((one) => one.querySelector('.what')?.textContent === ${JSON.stringify(label)}); link?.click(); return link !== undefined; })()`,
+          `(() => { const link = [...document.querySelectorAll('.settings-strip a')].find((one) => one.textContent === ${JSON.stringify(label)}); link?.click(); return link?.ariaCurrent === 'page'; })()`,
         );
       };
       const open = (item: string) =>
@@ -1779,6 +1776,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("shows what is scheduled, and ends it with a press that can be taken back", async () => {
+    const id = await start(
+      [
+        '/schedule {"action":"add","every_minutes":600,"name":"Water the plants","message":"Look"}',
+        '/schedule {"action":"add","every_minutes":2,"message":"Look"}',
+      ].join("\n"),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
+    }, WAIT);
+    const { press, shows, during, until } = await openPage("/scheduled");
+    const plants = `[...document.querySelectorAll(".job-line")].find((line) => line.innerText.startsWith("Water the plants"))`;
+    const endPlants = () =>
+      until(
+        `(() => { const line = ${plants}; if (line === undefined) return false; line.open = true; const end = [...line.querySelectorAll(".buttons button")].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+      );
+    await during(async () => {
+      await shows("Water the plants");
+      await shows("Every 10 hours");
+      const lines = `document.querySelectorAll(".job-line").length`;
+      await until(`(globalThis.linesBefore = ${lines}) > 0`);
+      await press(".scheduled h2 button");
+      await until(`${lines} > globalThis.linesBefore`);
+      await endPlants();
+      await until(`${plants} === undefined`);
+      await press(".toast button");
+      await until(`${plants} !== undefined`);
+      await endPlants();
+      await vi.waitFor(async () => {
+        expect((await listing(id))?.["schedules"]).toHaveLength(1);
+      }, WAIT);
+    });
+  });
+
   it("shows how far a plan is, and closes a question without an answer", async () => {
     const plan = JSON.stringify({ steps: ["Boil the water", "Pour it", "Drink"], done: 1 });
     const id = await start(`/plan ${plan}\n${drinkQuestion("What to drink?")}`);
@@ -2383,6 +2414,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await touch("pointermove", plus, -14);
       await touch("pointerup", plus, -14);
       await until(`location.pathname === "/new" && location.search === ""`);
+
+      await back();
+      const way = (name: string) => `${item}.parentElement.querySelector('[data-way="${name}"]')`;
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointermove", way("screenshot"));
+      await until(`${way("screenshot")}.dataset.over === ""`);
+      await touch("pointerup", way("screenshot"));
+      await until(`document.querySelector(".hold-new [data-stays]") !== null`);
+      await page.run(`(() => {
+        const input = document.querySelector('.hold-new input[type="file"]');
+        const picked = new DataTransfer();
+        picked.items.add(new File(["a picture"], "IMG_7.svg", { type: "image/svg+xml" }));
+        input.files = picked.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await until(`location.search.startsWith("?project=")`);
+      await until(`${BOX}?.textContent.includes("IMG_7.svg") === true`);
+
+      await page.run(
+        "navigator.mediaDevices.getUserMedia = () => new Promise(() => {}); history.back()",
+      );
+      await until(`location.pathname === "/" && ${isShut}`);
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointermove", way("call"));
+      await touch("pointerup", way("call"));
+      await until(`location.search.startsWith("?project=")`);
+      await until(`document.querySelector(".chat")?.innerText.includes("Hang up") === true`);
     });
   });
 

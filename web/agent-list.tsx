@@ -53,10 +53,10 @@ import type { AgentMeta } from "./list-motion.ts";
 import { Notice } from "./notice.tsx";
 import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
+import { jobsOf, jobsSummary } from "./scheduled.ts";
 import {
   dueOf,
   inProject,
-  isAmiss,
   keep,
   keepsSection,
   missedIn,
@@ -64,7 +64,6 @@ import {
   projectsIn,
   SECTIONS,
   sectionsOf,
-  standingOf,
 } from "./sections.ts";
 import type { InProject, Kept, SectionName } from "./sections.ts";
 import { childOrder, startedWords } from "./started.ts";
@@ -112,9 +111,6 @@ const SwipedContext = createContext<{
   act: () => {},
   justClosed: () => false,
 });
-
-/** Whether the list shows one project only, which its rows then needn't name. */
-const OneProjectContext = createContext(false);
 
 export function ago(at: number, now = Date.now()): string {
   const minutes = Math.floor((now - at) / 60_000);
@@ -190,7 +186,7 @@ export function AgentList({
   problem,
   selected,
   refresh,
-  onPrefetchStanding,
+  onPrefetchScheduled,
   onPrefetchUsage,
   onPrefetchSettings,
 }: {
@@ -199,7 +195,7 @@ export function AgentList({
   problem: Problem | undefined;
   selected: string | undefined;
   refresh: () => Promise<void>;
-  onPrefetchStanding?: () => void;
+  onPrefetchScheduled?: () => void;
   onPrefetchUsage?: () => void;
   onPrefetchSettings?: () => void;
 }) {
@@ -213,8 +209,7 @@ export function AgentList({
     isSwiping,
   );
   const { sections, now } = useSections(agents, useKept(agents, selected));
-  const standing = useMemo(() => standingOf(agents ?? [], now), [agents, now]);
-  const standingAmiss = standing.some((node) => isAmiss(node, now));
+  const scheduled = jobsSummary(jobsOf(agents ?? []), now);
   const [folds, toggleFold] = useFolds();
   const [layoutVersion, setLayoutVersion] = useState(0);
   const bumpLayout = useCallback(() => setLayoutVersion((version) => version + 1), []);
@@ -377,9 +372,8 @@ export function AgentList({
             <SearchIcon />
           </button>
           <ListMenu
-            standingCount={standing.length}
-            standingAmiss={standingAmiss}
-            onPrefetchStanding={onPrefetchStanding}
+            scheduled={scheduled}
+            onPrefetchScheduled={onPrefetchScheduled}
             onPrefetchUsage={onPrefetchUsage}
             onPrefetchSettings={onPrefetchSettings}
           />
@@ -419,36 +413,34 @@ export function AgentList({
                 <ApprovalCards approvals={cards} agents={agents ?? []} />
               </div>
             )}
-          <OneProjectContext value={project?.id !== undefined}>
-            <SwipedContext value={swipes.context}>
-              {shown.map(({ name, heading, nodes, resting }) => (
-                <Group
-                  key={name}
-                  id={name}
-                  heading={heading}
-                  agents={agents ?? []}
-                  nodes={nodes}
-                  resting={resting}
-                  selected={selected}
-                  now={now}
-                  folded={(name !== "needsYou" || hasPinned) && folds.has(name)}
-                  hideHeading={name === "needsYou" && !hasPinned}
-                  onToggle={() => toggleFold(name)}
-                  onLayoutChange={bumpLayout}
-                  refresh={refresh}
-                  cards={
-                    name === "needsYou" &&
-                    (cards.waiting.length > 0 || cards.problem !== undefined) ? (
-                      <div data-flip-id="approvals:needsYou" data-flip-section="needsYou">
-                        <ApprovalCards approvals={cards} agents={agents ?? []} />
-                      </div>
-                    ) : undefined
-                  }
-                  onCards={onCards}
-                />
-              ))}
-            </SwipedContext>
-          </OneProjectContext>
+          <SwipedContext value={swipes.context}>
+            {shown.map(({ name, heading, nodes, resting }) => (
+              <Group
+                key={name}
+                id={name}
+                heading={heading}
+                agents={agents ?? []}
+                nodes={nodes}
+                resting={resting}
+                selected={selected}
+                now={now}
+                folded={(name !== "needsYou" || hasPinned) && folds.has(name)}
+                hideHeading={name === "needsYou" && !hasPinned}
+                onToggle={() => toggleFold(name)}
+                onLayoutChange={bumpLayout}
+                refresh={refresh}
+                cards={
+                  name === "needsYou" &&
+                  (cards.waiting.length > 0 || cards.problem !== undefined) ? (
+                    <div data-flip-id="approvals:needsYou" data-flip-section="needsYou">
+                      <ApprovalCards approvals={cards} agents={agents ?? []} />
+                    </div>
+                  ) : undefined
+                }
+                onCards={onCards}
+              />
+            ))}
+          </SwipedContext>
         </FlipScope>
       </div>
       {swipes.narrow && swipes.context.swiped === undefined && (
@@ -460,15 +452,13 @@ export function AgentList({
 
 /** What the list's bar has no room for. */
 function ListMenu({
-  standingCount,
-  standingAmiss,
-  onPrefetchStanding,
+  scheduled: { count, isMissing },
+  onPrefetchScheduled,
   onPrefetchUsage,
   onPrefetchSettings,
 }: {
-  standingCount: number;
-  standingAmiss: boolean;
-  onPrefetchStanding: (() => void) | undefined;
+  scheduled: { count: number; isMissing: boolean };
+  onPrefetchScheduled: (() => void) | undefined;
   onPrefetchUsage: (() => void) | undefined;
   onPrefetchSettings: (() => void) | undefined;
 }) {
@@ -476,31 +466,23 @@ function ListMenu({
     <Popover.Root>
       <Popover.Trigger className="icon" aria-label="Settings and more">
         <MoreIcon />
-        {standingAmiss && <span className="dot" aria-hidden="true" />}
+        {isMissing && <span className="dot" aria-hidden="true" />}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="end" sideOffset={4}>
           <Popover.Popup className="list-menu" aria-label="Settings and more">
             <Popover.Close
               className="menu-item"
-              onPointerDown={onPrefetchStanding}
-              onPointerEnter={onPrefetchStanding}
-              onClick={() => go("/standing")}
+              onPointerDown={onPrefetchScheduled}
+              onPointerEnter={onPrefetchScheduled}
+              onClick={() => go("/scheduled")}
             >
-              <span>Standing</span>
-              {standingCount > 0 && (
-                <span className={standingAmiss ? "retrying count" : "quiet count"}>
-                  {standingCount}
-                </span>
+              <span>Scheduled</span>
+              {isMissing ? (
+                <span className="retrying count">A run is missing</span>
+              ) : (
+                count > 0 && <span className="quiet count">{count}</span>
               )}
-            </Popover.Close>
-            <Popover.Close
-              className="menu-item"
-              onPointerDown={onPrefetchSettings}
-              onPointerEnter={onPrefetchSettings}
-              onClick={() => go("/settings")}
-            >
-              Settings
             </Popover.Close>
             <Popover.Close
               className="menu-item"
@@ -511,6 +493,14 @@ function ListMenu({
               Usage
             </Popover.Close>
             <Notifications />
+            <Popover.Close
+              className="menu-item"
+              onPointerDown={onPrefetchSettings}
+              onPointerEnter={onPrefetchSettings}
+              onClick={() => go("/settings")}
+            >
+              Settings
+            </Popover.Close>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -1271,7 +1261,7 @@ function Finished({
   );
 }
 
-/** One agent and its project in a line, and below it what it needs its owner for. */
+/** One agent in a line, and below it what it needs its owner for. */
 function Row({
   node,
   now,
@@ -1284,7 +1274,6 @@ function Row({
   isAway: boolean;
 }) {
   const { agent } = node;
-  const isOneProject = useContext(OneProjectContext);
   const workspace = useWorkspace();
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
   const { state } = moveOf(agent);
@@ -1311,7 +1300,6 @@ function Row({
       : agent.retry === undefined
         ? needs
         : "retry";
-  const project = isBelow || isOneProject ? undefined : agent.project?.name;
   const news =
     isAway || kind !== undefined || agent.unread === true
       ? undefined
@@ -1322,15 +1310,17 @@ function Row({
     ...said,
   ];
   const says = kind !== undefined || comesBack || news !== undefined;
-  const title = [agent.name, project, whose, landed?.label, ...parts].filter(Boolean).join(" · ");
+  const title = [agent.name, agent.project?.name, whose, landed?.label, ...parts]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <>
       <span className="name" data-unread={!isAway && (comesBack || agent.unread)} title={title}>
         {agent.name}
       </span>
-      {(whose ?? project) !== undefined && (
-        <span className="project">
-          <span>{[whose, project].filter(Boolean).join(" · ")}</span>
+      {whose !== undefined && (
+        <span className="whose">
+          <span>{whose}</span>
         </span>
       )}
       {isAway ? (
