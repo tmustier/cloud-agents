@@ -13,7 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import type { AgentRow, AgentTopic } from "../clients/pi-roam/agent-row.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
 import { ancestorsOf, canArchive, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
@@ -81,7 +81,7 @@ import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
 import { Standing } from "./standing.tsx";
-import { Topics } from "./topics.tsx";
+import { TopicList, Topics } from "./topics.tsx";
 import { trackedOf } from "./track.ts";
 import { NextSteps } from "./next-steps.tsx";
 import { isPutOffIn } from "../clients/pi-roam/later.ts";
@@ -108,6 +108,10 @@ const IN_DOORS: ReadonlySet<string> = new Set(["archive", "later"]);
 const BESIDE = "beside";
 // agent-default (not a user rule): 2026-12-27 — a new answer, or questions, longer than the screen open at their start, with this much of what is above it.
 const ABOVE_ANSWER = 44;
+
+/** How much of a conversation's top its bar covers, on a phone. */
+const underBar = (scroller: Element) =>
+  Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
 
 const PANEL_EXIT_MS = 300;
 const WORKING_EXIT_MS = 180;
@@ -329,7 +333,7 @@ export function Chat({
       return;
     }
     isPlaced.current = true;
-    const { top } = element.getBoundingClientRect();
+    const top = element.getBoundingClientRect().top + underBar(element);
     const goTo = (start: number) => {
       atEnd.current = false;
       element.scrollTop += start - top - ABOVE_ANSWER;
@@ -685,19 +689,14 @@ export function Chat({
   const panelPresence = usePresence(seesPanel && isRoomy, PANEL_EXIT_MS);
   const renderedPanel = useRetained(activePanel, seesPanel || (isRoomy && panelPresence.mounted));
   const supersededViews = useMemo(() => supersededUiViews(rows), [rows]);
-  const topics = (
-    <Topics
-      topics={agent?.topics}
-      onGoOn={
-        access === "view"
-          ? undefined
-          : ({ title }) => {
-              composer.current?.insert(`Back to ${title}: `, { space: false });
-              composer.current?.focus();
-            }
-      }
-    />
-  );
+  const goOn =
+    access === "view"
+      ? undefined
+      : ({ title }: AgentTopic) => {
+          setShowMore(false);
+          composer.current?.insert(`Back to ${title}: `, { space: false });
+          composer.current?.focus();
+        };
   return (
     <div className="agent" data-beside={seesPanel ? "" : undefined}>
       <section className="chat" aria-label={agent?.name ?? "Agent"}>
@@ -709,26 +708,13 @@ export function Chat({
             onClick={() => back("/")}
           >
             <BackIcon />
-            {news.length > 0 && <span className="count">{news.length}</span>}
+            {news.length > 0 && <span className="dot" />}
           </button>
           <div className="title">
-            {parent !== undefined && <AgentLink agent={parent.id}>{parent.name}</AgentLink>}
-            <h1>
-              {narrow ? (
-                <button
-                  type="button"
-                  className="about"
-                  aria-haspopup="dialog"
-                  aria-label={`About ${[agent?.name ?? "this agent", move && moveLine(move), facts].filter(Boolean).join(", ")}`}
-                  onClick={() => setShowMore(true)}
-                >
-                  {agent?.name ?? "Agent"}
-                </button>
-              ) : (
-                (agent?.name ?? "Agent")
-              )}
-            </h1>
-            {narrow && topics}
+            {!narrow && parent !== undefined && (
+              <AgentLink agent={parent.id}>{parent.name}</AgentLink>
+            )}
+            <h1>{agent?.name ?? "Agent"}</h1>
             {!narrow && move !== undefined && (
               <p className="under move" data-state={move.state}>
                 <span key={move.state} className="move-text">
@@ -764,6 +750,7 @@ export function Chat({
               type="button"
               className="icon"
               aria-label="More"
+              aria-description={[agent?.name, move && moveLine(move), facts].filter(Boolean).join(", ")}
               aria-haspopup="dialog"
               aria-expanded={showMore}
               onClick={() => setShowMore(true)}
@@ -783,7 +770,7 @@ export function Chat({
             />
           )}
         </header>
-        {!narrow && topics}
+        {!narrow && <Topics topics={agent?.topics} onGoOn={goOn} />}
         <div
           ref={scroller}
           className="scroll"
@@ -927,8 +914,6 @@ export function Chat({
               replies={repliesAt(read, agent)}
               about={newest}
               busy={busy || live === undefined || onTheirWay.length > 0}
-              next={narrow && agent?.needsYou === undefined ? news[0] : undefined}
-              onNext={(next) => go(`/a/${next}`, true)}
               onArchive={
                 isLanded && !archived && canArchive(agents, id)
                   ? async () => {
@@ -991,6 +976,11 @@ export function Chat({
                         {moveLine(move)}
                       </p>
                     )}
+                    {parent !== undefined && (
+                      <p className="quiet">
+                        Started by <AgentLink agent={parent.id}>{parent.name}</AgentLink>
+                      </p>
+                    )}
                     {(agent?.project ?? agent?.repo) !== undefined && (
                       <p className="quiet">
                         {[agent?.project?.name, agent?.repo].filter(Boolean).join(" · ")}
@@ -1034,6 +1024,7 @@ export function Chat({
                         <FigureCard {...figures} />
                       </>
                     )}
+                    <TopicList topics={agent?.topics} onGoOn={goOn} />
                     <div className="acts-list">
                       {items.map(
                         (item) =>

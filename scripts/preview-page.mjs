@@ -802,8 +802,44 @@ const PREVIEW_FILES = new Map([
   ],
 ]);
 
+const ROUTE = `Fly into Sydney and out of Cairns, with **five stops** and no long drive on a travel day.
+
+- **Mon 4, Sydney:** Walk Bondi to Coogee before it gets hot, then take the ferry to Watsons Bay for a late lunch.
+- **Thu 7, Byron Bay:** Three nights. Whales pass the lighthouse until about 9 in the morning.
+- **Sun 10, Noosa:** Stay near the national park, so that the coast track starts at your door.
+- **Wed 13, Airlie Beach:** Sail the Whitsundays on Thursday; Friday is a spare day in case of wind.
+- **Sat 16, Port Douglas:** Reef on Sunday, rainforest on Monday, and home from Cairns on Tuesday.
+
+**If you only have ten days:** cut Noosa, not the Whitsundays.
+
+**Swap to consider:** Lady Elliot Island instead of Airlie Beach, if you prefer turtles to sailing.
+
+**Chose for you:** Flights between the coasts instead of a hire car, which saves two days of driving.
+
+**Checked:** Fares for two on 4 and 19 January, and that the lodge in Port Douglas has rooms.
+
+**Not checked:** Whether the reef boat runs on Sunday. The office opens at 9.
+
+**Left open:** The hotel in Sydney. I sent three to pick from.
+
+**What it costs**
+
+About $3,900 for two without food.`;
+
 function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
   const start = updatedAt - 6 * MINUTE;
+  if (id === "trip") {
+    return [
+      said(1, task, start),
+      answered(
+        2,
+        "Two weeks is enough for the whole coast. **Do you want to drive?**",
+        start + MINUTE,
+      ),
+      said(3, "rather not. beaches, a bit of reef, nothing touristy", start + 2 * MINUTE),
+      answered(4, ROUTE, updatedAt),
+    ];
+  }
   if (id === "sydney-dinner" || id === "sydney-itinerary") {
     const fileId = id === "sydney-dinner" ? "map-sydney-dinner" : "map-sydney-itinerary";
     const bytes = PREVIEW_FILES.get(fileId)?.body.length ?? 0;

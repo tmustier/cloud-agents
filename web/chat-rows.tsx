@@ -633,8 +633,10 @@ function AnswerRow({
           >
             <ReplyIcon />
           </IconButton>
-          <LinkButton agent={agent} id={row.key} />
-          <Clock at={row.at} />
+          <span className="on-press">
+            <LinkButton agent={agent} id={row.key} />
+            <Clock at={row.at} />
+          </span>
         </div>
       )}
     </div>
@@ -658,7 +660,10 @@ const PROOF: Record<ProofKind, string> = {
   leftOpen: "Left open",
 };
 
-/** An answer that hands back work: its result, then the proof on a strip, then the rest behind a line. */
+/** What only backs the result up, and stays behind a line until someone wants it. */
+const BACKING: ReadonlySet<ProofKind> = new Set(["checked", "notChecked"]);
+
+/** An answer that hands back work: its result, what its owner may want to change or go on with, then the rest behind lines. */
 function HandBackAnswer({
   text,
   writing,
@@ -675,32 +680,37 @@ function HandBackAnswer({
     return <Answer text={text} writing={writing} />;
   }
   const { result, proof, rest } = handed;
+  const part = ({ kind, text: said }: (typeof proof)[number]) => (
+    <section key={kind} data-kind={kind}>
+      <h4>
+        {PROOF[kind]}
+        {kind === "chose" && !writing && (
+          <button type="button" className="plain" onClick={() => onQuote(said)}>
+            Change
+          </button>
+        )}
+      </h4>
+      <Answer text={said} writing={writing && rest === undefined} />
+    </section>
+  );
+  const backing = proof.filter(({ kind }) => BACKING.has(kind));
   return (
     <div className="hand-back">
       {result !== "" && <Answer text={result} writing={false} />}
-      <dl className="proof">
-        {proof.map(({ kind, text: said }) => (
-          <div key={kind} data-kind={kind}>
-            <dt>
-              {PROOF[kind]}
-              {kind === "chose" && !writing && (
-                <button type="button" className="plain" onClick={() => onQuote(said)}>
-                  Change
-                </button>
-              )}
-            </dt>
-            <dd>
-              <Answer text={said} writing={writing && rest === undefined} />
-            </dd>
-          </div>
-        ))}
-        <Tracks landings={landings} />
-      </dl>
-      {rest !== undefined && (
-        <Fold title={rest.names.length === 0 ? "More" : rest.names.join(" · ")}>
-          <Answer text={rest.text} writing={writing} />
-        </Fold>
-      )}
+      {proof.filter(({ kind }) => !BACKING.has(kind)).map(part)}
+      <Tracks landings={landings} />
+      <div className="behind-lines">
+        {backing.length > 0 && (
+          <Fold title={backing.map(({ kind }) => PROOF[kind]).join(" · ")}>
+            {backing.map(part)}
+          </Fold>
+        )}
+        {rest !== undefined && (
+          <Fold title={rest.names.length === 0 ? "More" : rest.names.join(" · ")}>
+            <Answer text={rest.text} writing={writing} />
+          </Fold>
+        )}
+      </div>
     </div>
   );
 }

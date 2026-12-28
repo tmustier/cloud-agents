@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { usePresence, useRetained } from "./held.tsx";
 import { useAction } from "./hooks.ts";
-import { ChevronIcon, SendIcon } from "./icons.tsx";
+import { SendIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 
 /** A model wrote the replies after reading what may come from anywhere; only these are sent as they are. */
@@ -12,7 +12,6 @@ const NO_REPLIES: ReadonlyArray<string> = [];
 
 type StepsSnapshot = {
   offered: ReadonlyArray<string>;
-  onward: { id: string; name: string } | undefined;
   hasArchive: boolean;
 };
 
@@ -21,8 +20,6 @@ export function NextSteps({
   replies,
   about,
   busy,
-  next,
-  onNext,
   onArchive,
   onEdit,
   send,
@@ -31,9 +28,6 @@ export function NextSteps({
   /** The entry they answer, which tells one question from the next. */
   about: number | undefined;
   busy: boolean;
-  /** Another agent with news, offered once this one asks nothing. */
-  next: { id: string; name: string } | undefined;
-  onNext: (id: string) => void;
   /** Offered once all the agent committed is as far as it can get; it also moves on. */
   onArchive: (() => Promise<void>) | undefined;
   /** Puts a reply in the message box, to change or send. */
@@ -60,15 +54,13 @@ export function NextSteps({
   // Once something is sent, nothing that sends takes its place under the same finger.
   const isAnswered = about !== undefined && answered === about;
   const offered = busy || isAnswered ? NO_REPLIES : replies;
-  const onward = offered.length === 0 ? next : undefined;
   const archive = busy || isAnswered ? undefined : onArchive;
   const hasArchive = archive !== undefined;
-  const hasContent =
-    offered.length > 0 || onward !== undefined || hasArchive || problem !== undefined;
+  const hasContent = offered.length > 0 || hasArchive || problem !== undefined;
   const { mounted, shown } = usePresence(hasContent, EXIT_MS);
   const currentView = useMemo<StepsSnapshot | undefined>(
-    () => (hasContent ? { offered, onward, hasArchive } : undefined),
-    [hasContent, offered, onward, hasArchive],
+    () => (hasContent ? { offered, hasArchive } : undefined),
+    [hasContent, offered, hasArchive],
   );
   const view = useRetained(currentView, mounted);
   if (!mounted || view === undefined) {
@@ -100,18 +92,6 @@ export function NextSteps({
                 onClick={() => archive !== undefined && void run(archive)}
               >
                 Archive
-              </button>
-            )}
-            {view.onward !== undefined && (
-              <button
-                type="button"
-                className="step onward"
-                disabled={!hasContent}
-                onClick={() => view.onward !== undefined && onNext(view.onward.id)}
-              >
-                <span className="quiet">Next</span>
-                <span className="gist">{view.onward.name}</span>
-                <ChevronIcon />
               </button>
             )}
           </div>

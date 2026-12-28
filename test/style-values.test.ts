@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vite-plus/test";
 
 /** The message box, whose round ends keep their shape when it grows, and lines too thin for the page's own corners. */
-const OWN_CORNERS = new Set(["22px", "2px", "3px 3px 0 0"]);
+const OWN_CORNERS = new Set(["28px", "2px", "3px 3px 0 0"]);
 
 const isNamed = (value: string) =>
   value === "inherit" || value === "0" || value.startsWith("var(--");

@@ -16,7 +16,7 @@ export function Topics({
 }: {
   topics: AgentRow["topics"];
   /** Undefined for a reader who can't write here. */
-  onGoOn: ((topic: AgentTopic) => void) | undefined;
+  onGoOn: GoOn;
 }) {
   const [isOpen, setOpen] = useState(false);
   const { mounted, shown } = usePresence(isOpen, POPUP_MS);
@@ -59,38 +59,59 @@ export function Topics({
       </button>
       {mounted && (
         <div className="topics-list" data-open={shown ? "" : undefined} inert={!isOpen}>
-          {GROUPS.map(({ state, heading }) => {
-            const inIt = list.filter((topic) => topic.state === state);
-            return inIt.length === 0 ? null : (
-              <div key={state} role="group" aria-label={heading}>
-                <h2>{heading}</h2>
-                {inIt.map((topic) => (
-                  <div key={topic.title} className="topic" data-state={state}>
-                    <h3>
-                      {state === "done" && <DoneIcon />}
-                      {topic.title}
-                    </h3>
-                    {topic.note !== undefined && <p>{topic.note}</p>}
-                    {onGoOn !== undefined && state !== "done" && (
-                      <button
-                        type="button"
-                        aria-label={`Go on with ${topic.title}`}
-                        onClick={() => {
-                          setOpen(false);
-                          onGoOn(topic);
-                        }}
-                      >
-                        Go on
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            );
-          })}
+          <Groups
+            list={list}
+            onGoOn={
+              onGoOn &&
+              ((topic) => {
+                setOpen(false);
+                onGoOn(topic);
+              })
+            }
+          />
           <p className="quiet">As of {clockOf(at, now)}</p>
         </div>
       )}
+    </section>
+  );
+}
+
+type GoOn = ((topic: AgentTopic) => void) | undefined;
+
+function Groups({ list, onGoOn }: { list: ReadonlyArray<AgentTopic>; onGoOn: GoOn }) {
+  return GROUPS.map(({ state, heading }) => {
+    const inIt = list.filter((topic) => topic.state === state);
+    return inIt.length === 0 ? null : (
+      <div key={state} role="group" aria-label={heading}>
+        <h2>{heading}</h2>
+        {inIt.map((topic) => (
+          <div key={topic.title} className="topic" data-state={state}>
+            <h3>
+              {state === "done" && <DoneIcon />}
+              {topic.title}
+            </h3>
+            {topic.note !== undefined && <p>{topic.note}</p>}
+            {onGoOn !== undefined && state !== "done" && (
+              <button
+                type="button"
+                aria-label={`Go on with ${topic.title}`}
+                onClick={() => onGoOn(topic)}
+              >
+                Go on
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  });
+}
+
+/** The same, where there is room for all of it. */
+export function TopicList({ topics, onGoOn }: { topics: AgentRow["topics"]; onGoOn: GoOn }) {
+  return topics === undefined || topics.list.length < FROM ? null : (
+    <section className="topics-here" aria-label="Where it stands">
+      <Groups list={topics.list} onGoOn={onGoOn} />
     </section>
   );
 }

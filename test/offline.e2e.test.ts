@@ -1266,7 +1266,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("draws what an answer checked and chose as a strip, folds the rest, and opens a new one at its start", async () => {
+  it("shows what an answer chose, folds what it checked and the rest, and opens a new one at its start", async () => {
     const id = await start(
       `The charts follow the theme.${"\n\nAnother line of the result.".repeat(20)}
 
@@ -1284,7 +1284,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, press, during, until } = await openPage(`/a/${id}`);
     await during(async () => {
       await until(
-        `[...document.querySelectorAll(".proof dt")].map((one) => one.firstChild.data).join() === "Chose for you,Checked,Not checked"`,
+        `[...document.querySelectorAll(".hand-back > section h4, .hand-back summary .gist")].map((one) => one.firstChild.data).join() === "Chose for you,Checked · Not checked,Good to know"`,
       );
       await until(`document.querySelector(".chat .to-end") !== null`);
       const top = `document.querySelector(".spoken").getBoundingClientRect().top - document.querySelector(".chat .scroll").getBoundingClientRect().top`;
@@ -1293,11 +1293,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const { value } = await page.run("document.querySelector('.hand-back').innerText");
       expect(value).toContain("Good to know");
       expect(value).not.toContain("one commit back");
-      await press(".hand-back .fold summary");
+      expect(value).not.toContain("212 tests");
+      await press(".hand-back .fold:last-child summary");
       await until(
         `document.querySelector(".hand-back").innerText.includes("one commit back") === true`,
       );
-      await press(".proof dt button");
+      await press(".hand-back h4 button");
       await until(`${BOX}.innerText.includes("Blue bars.")`);
     });
   });
