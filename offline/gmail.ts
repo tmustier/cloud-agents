@@ -25,7 +25,7 @@ const TOOLS: Array<JsonObject> = [
 /** The first token given is spent at once, so that the next call has to renew it. */
 let renewed = 0;
 /** How often it asked whether to send, which each question carries, as Google's do. */
-let asked = 0;
+const asked = new Set<string>();
 
 /** Stands in for Google's Gmail server, which lists its tools to anyone, and for the sign-in of `offline-app`. */
 export async function answerGmail(request: Request): Promise<Response> {
@@ -136,11 +136,13 @@ export async function answerGmail(request: Request): Promise<Response> {
     if (
       said["action"] !== "accept" ||
       chosen !== "ALLOW_ONCE" ||
-      params["requestState"] !== `asked-${asked}`
+      !asked.delete(String(params["requestState"]))
     ) {
+      const requestState = `asked-${crypto.randomUUID()}`;
+      asked.add(requestState);
       const result = {
         resultType: "input_required",
-        requestState: `asked-${++asked}`,
+        requestState,
         inputRequests: {
           send: {
             method: "elicitation/create",

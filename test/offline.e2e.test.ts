@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { startOffline } from "../offline/start.ts";
 import type { OfflineWorker } from "../offline/start.ts";
 import { isJsonObject } from "../src/parse.ts";
@@ -19,12 +19,19 @@ import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { wav } from "../web/record.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
-import { openInChrome } from "./chrome.ts";
+import { closeChrome, openInChrome } from "./chrome.ts";
 import { offlineServers } from "./offline-servers.ts";
 
 const ROOT = join(import.meta.dirname, "..");
+/** `OFFLINE_SLICE=1/4` runs every fourth test from the second on; scripts/test-offline.mjs runs all slices at once. */
+const [slice = 0, slices = 1] = (process.env["OFFLINE_SLICE"] ?? "0/1").split("/").map(Number);
+let listed = 0;
+const it: typeof test = Object.assign(
+  (...of: Parameters<typeof test>) => (listed++ % slices === slice ? test : test.skip)(...of),
+  test,
+);
 // agent-default (not a user rule): 2026-12-26
-const WAIT = { timeout: 30_000, interval: 200 };
+const WAIT = { timeout: 30_000, interval: 40 };
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
 const BOX = "document.querySelector('[role=textbox]')";
@@ -108,6 +115,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   afterAll(async () => {
+    await closeChrome();
     await worker.stop();
     rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   });
@@ -150,7 +158,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("streams an answer as it is written, and serves the same entries afterwards", async () => {
-    const id = await start("A task with many words. ".repeat(30));
+    const id = await start("Slowly, a task with many words. ".repeat(20));
     const response = await fetch(`${worker.url}/agents/${id}/stream`, {
       headers: { authorization: `Bearer ${worker.token}` },
     });
@@ -372,7 +380,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitUntil(async () => (await rows(`/agents/${id}/schedules`)).length === 0, {
       // agent-default (not a user rule): 2026-12-26
       timeout: 90_000,
-      interval: 1000,
+      interval: 100,
     });
     await says(id, "assistant", "Time for tea");
   });
@@ -1514,7 +1522,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("says in words what a command does, how long it has run, and what it printed last", async () => {
     await onRunner("clock", async (cwd) => {
       const id = await start(
-        '/bash {"command":"echo begun; sleep 12; echo over","doing":"Waiting for the tide"}',
+        '/bash {"command":"echo begun; sleep 7; echo over","doing":"Waiting for the tide"}',
         { target: "runner:clock", cwd },
       );
       const { page, until } = await openPage(`/a/${id}`);
@@ -1827,12 +1835,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await send("Start from the page");
       await shows("You said: Start from the page");
+      const started = `a[href="${String((await page.run("location.pathname")).value)}"]`;
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
 
       await pick("ada/engine");
       await write("Half written");
-      await press('a[href^="/a/"]');
+      await press(started);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
@@ -1844,17 +1853,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
             ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
             : ask(input, init);
       })()`);
-      await press('a[href^="/a/"]');
+      await press(started);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "No project");
 
       await worker.api("POST", "/projects", { name: "Garden" });
-      await press('a[href^="/a/"]');
+      await press(started);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await pick("Garden");
-      await press('a[href^="/a/"]');
+      await press(started);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "Garden");
@@ -1875,7 +1884,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${garden}.click()`);
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
-      await press('a[href^="/a/"]');
+      await press(started);
       await shows("You said: Start from the page");
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');

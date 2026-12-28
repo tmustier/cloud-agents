@@ -8,7 +8,7 @@ const CF = join(ROOT, "node_modules/cf/bin/cf");
 // agent-default (not a user rule): 2026-12-26 — a first start bundles every dependency.
 const START_MS = 180_000;
 // agent-default (not a user rule): 2026-12-26
-const POLL_MS = 500;
+const POLL_MS = 100;
 // agent-default (not a user rule): 2026-12-26
 const PORT = 8788;
 
@@ -38,7 +38,7 @@ export async function startOffline(of: { port: number; state: string }): Promise
     ]),
     {
       cwd: ROOT,
-      env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state },
+      env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state, OFFLINE_PAGE: "built" },
       stdio: "inherit",
       detached: true,
     },

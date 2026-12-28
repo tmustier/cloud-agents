@@ -24,8 +24,21 @@ export type ChromePage = {
 
 type Size = { width: number; height: number };
 
-/** Opens `url` in a Chrome of its own, over the DevTools protocol. */
-export async function openInChrome(url: string, size: Size): Promise<ChromePage> {
+type Browser = {
+  send: (method: string, params?: JsonObject, sessionId?: string) => Promise<JsonObject>;
+  close: () => Promise<void>;
+};
+
+let shared: Promise<Browser> | undefined;
+
+/** Ends the Chrome that every page shared. */
+export async function closeChrome(): Promise<void> {
+  const browser = await shared;
+  shared = undefined;
+  await browser?.close();
+}
+
+async function startChrome(): Promise<Browser> {
   const path = process.env["CHROME_PATH"] ?? PLACES.find((place) => existsSync(place));
   if (path === undefined) {
     throw new Error("Chrome was not found; set CHROME_PATH");
@@ -39,26 +52,26 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
       "--no-first-run",
       "--remote-debugging-port=0",
       `--user-data-dir=${profile}`,
-      url,
+      "about:blank",
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
   const ended = new Promise<void>((resolve) => {
     chrome.once("exit", () => resolve());
   });
-  const browser = await new Promise<string>((resolve, reject) => {
+  const address = await new Promise<string>((resolve, reject) => {
     let said = "";
     chrome.stderr.on("data", (chunk: Buffer) => {
       said += chunk.toString("utf8");
-      const address = /DevTools listening on ws:\/\/([^/]+)/.exec(said)?.[1];
-      if (address !== undefined) {
-        resolve(address);
+      const found = /DevTools listening on (ws:\S+)/.exec(said)?.[1];
+      if (found !== undefined) {
+        resolve(found);
       }
     });
     chrome.once("error", reject);
     chrome.once("exit", () => reject(new Error(`Chrome ended: ${said}`)));
   });
-  const socket = new WebSocket(await pageSocket(browser));
+  const socket = new WebSocket(address);
   const waiting = new Map<number, (message: JsonObject) => void>();
   socket.addEventListener("message", ({ data }) => {
     const message: unknown = JSON.parse(String(data));
@@ -72,23 +85,67 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
     socket.addEventListener("error", () => reject(new Error("Chrome did not answer")));
   });
   let last = 0;
-  const send = async (method: string, params: JsonObject = {}): Promise<JsonObject> => {
-    const id = ++last;
-    const answer = new Promise<JsonObject>((resolve) => {
-      waiting.set(id, resolve);
-    });
-    socket.send(JSON.stringify({ id, method, params }));
-    const { result, error } = await answer;
-    if (!isJsonObject(result)) {
-      throw new Error(`${method}: ${JSON.stringify(error)}`);
-    }
-    return result;
+  return {
+    send: async (method, params = {}, sessionId) => {
+      const id = ++last;
+      const answer = new Promise<JsonObject>((resolve) => {
+        waiting.set(id, resolve);
+      });
+      socket.send(
+        JSON.stringify({ id, method, params, ...(sessionId !== undefined && { sessionId }) }),
+      );
+      const { result, error } = await answer;
+      if (!isJsonObject(result)) {
+        throw new Error(`${method}: ${JSON.stringify(error)}`);
+      }
+      return result;
+    },
+    close: async () => {
+      socket.close();
+      chrome.kill();
+      await ended;
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    },
   };
+}
+
+// agent-default (not a user rule): 2026-12-28 — what the page waits a second or more for passes this much faster.
+const HURRY = 8;
+const HURRIED = `(() => {
+  const faster = (ms) => (ms >= 1000 ? ms / ${HURRY} : ms);
+  for (const name of ["setTimeout", "setInterval"]) {
+    const real = window[name].bind(window);
+    window[name] = (run, ms, ...rest) => real(run, faster(ms), ...rest);
+  }
+})()`;
+
+/** Opens `url` in a window with cookies and storage of its own, in the one Chrome of the suite. */
+export async function openInChrome(url: string, size: Size): Promise<ChromePage> {
+  shared ??= startChrome();
+  const browser = await shared;
+  const { browserContextId } = await browser.send("Target.createBrowserContext");
+  const { targetId } = await browser.send("Target.createTarget", {
+    url: "about:blank",
+    browserContextId: String(browserContextId),
+    newWindow: true,
+    ...size,
+  });
+  const attached = await browser.send("Target.attachToTarget", {
+    targetId: String(targetId),
+    flatten: true,
+  });
+  const send = (method: string, params: JsonObject = {}) =>
+    browser.send(method, params, String(attached["sessionId"]));
   const resize = async (to: Size) => {
     const metrics = { ...to, deviceScaleFactor: 1, mobile: false };
     await send("Emulation.setDeviceMetricsOverride", metrics);
   };
+  // Windows of one Chrome take the focus from each other, and what is behind draws less often.
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await send("Page.enable");
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: HURRIED });
   await resize(size);
+  await send("Page.navigate", { url });
   const run = async (expression: string): Promise<{ value: unknown }> => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", {
       expression,
@@ -123,23 +180,9 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
       return Buffer.from(String(data), "base64");
     },
     close: async () => {
-      socket.close();
-      chrome.kill();
-      await ended;
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+      await browser.send("Target.disposeBrowserContext", {
+        browserContextId: String(browserContextId),
+      });
     },
   };
-}
-
-async function pageSocket(browser: string): Promise<string> {
-  const response = await fetch(`http://${browser}/json/list`);
-  const targets: unknown = await response.json();
-  const page = Array.isArray(targets)
-    ? targets.filter(isJsonObject).find(({ type }) => type === "page")
-    : undefined;
-  const address = page?.["webSocketDebuggerUrl"];
-  if (typeof address !== "string") {
-    throw new Error("Chrome has no page open");
-  }
-  return address;
 }

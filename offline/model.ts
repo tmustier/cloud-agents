@@ -5,8 +5,8 @@ type Turn = { text?: string; call?: { name: string; input: JsonObject } };
 
 const CALL = /^\/([\w-]+) (\{.*\})$/gm;
 const REFUSE = /^\/refuse (\{.*\})$/m;
-// agent-default (not a user rule): 2026-12-26 — slow enough to see an answer arrive.
-const WORD_MS = 30;
+// agent-default (not a user rule): 2026-12-28 — slow enough to see an answer arrive, for a message that says "slowly".
+const SLOW_WORD_MS = 30;
 
 /**
  * Stands in for Anthropic's Messages API. A message's lines such as `/bash {"command":"ls"}` are the tools the model
@@ -30,7 +30,8 @@ export async function answerModel(request: Request): Promise<Response> {
     return refusal;
   }
   const turn = observed(body["messages"]) ?? judged(body["messages"]) ?? nextTurn(body["messages"]);
-  return new Response(events(String(body["model"]), turn), {
+  const wordMs = /slowly/i.test(JSON.stringify(body["messages"])) ? SLOW_WORD_MS : 0;
+  return new Response(events(String(body["model"]), turn, wordMs), {
     headers: {
       "content-type": "text/event-stream",
       "anthropic-ratelimit-unified-7d-utilization": "0.4",
@@ -143,7 +144,7 @@ function textOf(block: JsonObject): string {
   return typeof block["text"] === "string" ? block["text"] : "";
 }
 
-function events(model: string, { text, call }: Turn): ReadableStream<Uint8Array> {
+function events(model: string, { text, call }: Turn, wordMs: number): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
   const encoder = new TextEncoder();
@@ -157,7 +158,9 @@ function events(model: string, { text, call }: Turn): ReadableStream<Uint8Array>
     await send("content_block_start", { index, content_block });
     for (const delta of deltas) {
       await send("content_block_delta", { index, delta });
-      await scheduler.wait(WORD_MS);
+      if (wordMs > 0) {
+        await scheduler.wait(wordMs);
+      }
     }
     await send("content_block_stop", { index });
   };
