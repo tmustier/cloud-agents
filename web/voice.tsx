@@ -456,7 +456,15 @@ export function useVoice(options: Voice) {
             className="voice-orb"
             data-phase={speechState.phase}
             aria-label={
-              speechState.phase === "speaking" ? "Stop speaking" : phaseLabel(speechState.phase)
+              speechState.phase === "speaking"
+                ? "Stop speaking"
+                : speechState.phase === "error"
+                  ? "Try voice again"
+                  : phaseLabel(speechState.phase)
+            }
+            disabled={
+              !speechState.audioBlocked &&
+              !["speaking", "preparing", "error"].includes(speechState.phase)
             }
             title={
               speechState.phase === "speaking"
@@ -468,6 +476,9 @@ export function useVoice(options: Voice) {
                 speechSession.current?.unblock();
               } else if (speechState.phase === "speaking" || speechState.phase === "preparing") {
                 speechSession.current?.interruptSpeech();
+              } else if (speechState.phase === "error") {
+                stopSpeech();
+                startSpeech();
               }
             }}
           />
