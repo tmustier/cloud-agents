@@ -93,6 +93,15 @@ const METERS: Record<MeterName, Meter> = {
   buildMinutes: { product: "builds", price: 0.005, included: 6000 },
 };
 
+/** List price of a sandbox's reserved memory and disk so far, excluding metered CPU and egress. */
+export function allocationUsd(size: { memoryMib: number; diskMb: number }, ms: number): number {
+  return (
+    (ms / 1000) *
+    ((size.memoryMib / 1024) * METERS.containerMemory.price +
+      (size.diskMb / 1000) * METERS.containerDisk.price)
+  );
+}
+
 /** Workers Paid, a month. */
 const PLAN = 5;
 

@@ -5,7 +5,7 @@ const TAP_MS = 10;
 
 const touch = window.matchMedia("(pointer: coarse)");
 /** What `ticksDrags` was given. */
-export const DRAG_SURFACE = ".drag-strip > div";
+export const DRAG_SURFACE = ".drag-surface";
 const canVibrate = "vibrate" in navigator;
 const hasSwitch = "switch" in HTMLInputElement.prototype;
 
@@ -119,8 +119,8 @@ export const needsDragStrip = touch.matches && hasSwitch && !canVibrate;
 
 /**
  * A `ref` for what lies over the place where a drag that ticks starts. On iOS it holds a switch that the finger is
- * on all along, so a drag that starts there scrolls nothing, and one shorter than about a quarter of a second does
- * not tick.
+ * on all along, so WebKit scrolls nothing for a drag that starts there (`scrollsFrom` does), and does not tick in the
+ * first quarter of a second, nor as the finger lets go.
  */
 export function ticksDrags(surface: HTMLElement | null): (() => void) | undefined {
   return surface === null ? undefined : hapticDrag(surface).destroy;

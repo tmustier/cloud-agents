@@ -105,11 +105,72 @@ for (const sample of usage) {
   });
 }
 const each = [...peaks.values()];
-console.log(`Sandboxes measured: ${each.length}, from ${usage.length} samples, one at each backup`);
+console.log(`Agents measured: ${each.length}, from ${usage.length} samples, one at each backup`);
 console.log(`  most memory programs held, GiB: ${quantiles(each.map((p) => gib(p.peakAnon)))}`);
 console.log(
   `  most disk used, GB: ${quantiles(each.map((p) => Math.round(p.diskUsed / 1e8) / 10))}`,
 );
 console.log(
-  `  sandboxes where the kernel killed a program for memory: ${each.filter((p) => p.oomKills > 0).length}`,
+  `  agents where the kernel killed a program for memory: ${each.filter((p) => p.oomKills > 0).length}`,
 );
+
+const stops = await events("sandbox_stopped");
+const id = (event) => `${event.agentId}:${event.startedAt}`;
+const runs = new Map(
+  starts
+    .filter((s) => s.startedAt !== undefined)
+    .map((s) => [
+      id(s),
+      {
+        instance: s.instance,
+        causes: new Set(),
+        moveTo: undefined,
+        oomKills: 0,
+        allocationUsd: 0,
+      },
+    ]),
+);
+for (const sample of [...usage, ...stops]) {
+  const run = runs.get(id(sample));
+  if (!run) {
+    continue;
+  }
+  run.allocationUsd = Math.max(run.allocationUsd, sample.allocationUsd ?? 0);
+  if (sample.event === "sandbox_stopped") {
+    continue;
+  }
+  run.peakAnon = Math.max(run.peakAnon ?? 0, sample.peakAnon);
+  run.diskUsed = Math.max(run.diskUsed ?? 0, sample.diskUsed);
+  run.oomKills = Math.max(run.oomKills, sample.oomKills);
+  if (sample.moveTo && run.moveTo !== "big") {
+    run.moveTo = sample.moveTo;
+  }
+  for (const cause of sample.causes ?? []) {
+    run.causes.add(cause);
+  }
+}
+console.log(
+  `By size for ${runs.size} starts with lifetime IDs. Costs cover memory and disk through the last sample or stop, excluding CPU and egress.`,
+);
+for (const [instance, group] of Map.groupBy(runs.values(), (run) => run.instance)) {
+  const measured = group.filter((run) => run.peakAnon !== undefined);
+  const moves = measured.filter((run) => run.moveTo !== undefined);
+  const targets = ["small", "big"].map(
+    (size) => `${size} ${moves.filter((run) => run.moveTo === size).length}`,
+  );
+  const causes = ["memory", "disk", "oom"].map(
+    (cause) => `${cause} ${moves.filter((run) => run.causes.has(cause)).length}`,
+  );
+  const cost = group.reduce((sum, run) => sum + run.allocationUsd, 0);
+  console.log(
+    `  ${instance}: ${group.length} starts, ${measured.length} measured, $${cost.toFixed(4)} allocated`,
+  );
+  console.log(`    memory peaks, GiB: ${quantiles(measured.map((r) => gib(r.peakAnon)))}`);
+  console.log(
+    `    disk peaks, GB: ${quantiles(measured.map((r) => Math.round(r.diskUsed / 1e8) / 10))}`,
+  );
+  console.log(`    OOM kills: ${measured.reduce((n, r) => n + r.oomKills, 0)}`);
+  console.log(
+    `    would move up: ${moves.length} to ${targets.join(", ")} (${causes.join(", ")}; causes can overlap)`,
+  );
+}
