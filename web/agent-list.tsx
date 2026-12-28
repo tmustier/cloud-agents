@@ -34,6 +34,7 @@ import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
 import { useDragNew } from "./drag-new.ts";
 import { ticks } from "./haptics.ts";
+import { HoldNew } from "./hold-new.tsx";
 import { go, newIn, useAction, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, MoreIcon, NewIcon, SearchIcon } from "./icons.tsx";
@@ -418,9 +419,7 @@ export function AgentList({
           </OneProjectContext>
         </FlipScope>
       </div>
-      <button type="button" className="new only-narrow drags" aria-label={startLabel} {...dragNew}>
-        <NewIcon />
-      </button>
+      <HoldNew label={startLabel} recent={projects} onPress={() => go(start)} />
     </section>
   );
 }

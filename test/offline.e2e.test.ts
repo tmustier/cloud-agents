@@ -1940,6 +1940,63 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("starts a new agent in a project that a thumb slides to from a phone's +", async () => {
+    const { json: allotment } = await worker.api("POST", "/projects", { name: "Allotment" });
+    const project = isJsonObject(allotment) ? allotment["id"] : undefined;
+    await start("Potatoes", project === undefined ? {} : { project });
+    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
+    const plus = `document.querySelector(".hold-new .new")`;
+    const item = `[...document.querySelectorAll(".hold-new [role=menuitem]")].find((one) => one.innerText === "Allotment")`;
+    const touch = (kind: string, on: string, by = 0) =>
+      page.run(`(() => {
+        const { x, y, width, height } = ${on}.getBoundingClientRect();
+        ${plus}.dispatchEvent(new PointerEvent(${JSON.stringify(kind)}, {
+          clientX: x + width / 2, clientY: y + height / 2 + ${by}, pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, bubbles: true,
+        }));
+      })()`);
+    const isShut = `${plus}.ariaExpanded === "false" && document.querySelector(".hold-new [role=menu]") === null`;
+    const back = async () => {
+      await page.run("history.back()");
+      await until(`location.pathname === "/" && ${isShut}`);
+    };
+    await during(async () => {
+      await until(
+        `[...document.querySelectorAll(".list a[data-agent], .list .row")].some((one) => one.innerText.includes("Potatoes"))`,
+      );
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointermove", item);
+      await until(`${item}.dataset.over === ""`);
+      await touch("pointerup", item);
+      await until(`location.search.startsWith("?project=") && ${isShut}`);
+      await until(
+        `document.querySelector('[aria-label="Project"]')?.innerText.includes("Allotment") === true`,
+      );
+
+      await back();
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointerup", plus);
+      expect((await page.run(`${item} !== undefined && location.pathname === "/"`)).value).toBe(
+        true,
+      );
+      await page.run(`${item}.click()`);
+      await until(`location.search.startsWith("?project=")`);
+
+      await back();
+      await touch("pointerdown", plus);
+      await touch("pointermove", plus, -60);
+      await until(`${item} !== undefined`);
+      await touch("pointerup", plus, -700);
+      await until(`location.pathname === "/" && ${isShut}`);
+
+      await touch("pointerdown", plus);
+      await touch("pointermove", plus, -14);
+      await touch("pointerup", plus, -14);
+      await until(`location.pathname === "/new" && location.search === ""`);
+    });
+  });
+
   it("stays in the list when a new agent was swiped away before it started, and says there if it didn't", async () => {
     const { page, until, press, write, send, shows, during } = await openPage("/", {
       width: 390,
