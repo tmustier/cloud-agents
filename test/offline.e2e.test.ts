@@ -756,6 +756,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
       text: `/agent_send {"id":"${child}","text":"Include a summary","steer":true}`,
     });
     await says(parent, "tool result", "Delivered message");
+    const chat = await openPage(`/a/${child}`, { width: 390, height: 844 });
+    await chat.during(async () => {
+      await chat.until('document.querySelectorAll(".said[data-agents] .agent-link").length === 2');
+      await chat.until(
+        `/ · Queued until you approve or decline\\s+Include a summary/.test([...document.querySelectorAll(".said[data-agents]")].at(-1).innerText)`,
+      );
+    });
     await worker.api("POST", `/approvals/${String(key)}`, { allow: false, reason: "not today" });
     await says(parent, "assistant", `finished operations task:${child}, msg:${parent}:`);
     const messages = (await rows(`/agents/${parent}/transcript`)).filter((line) =>

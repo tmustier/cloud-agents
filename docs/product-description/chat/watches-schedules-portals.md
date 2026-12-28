@@ -39,7 +39,7 @@ A wake goes to the agent that registered it. It can start a run at rest or wait 
 
 ### While the agent works
 
-News appears as an event, not a message attributed to the owner. GitHub news can link to the affected item. A script error can say “The script failed” or “The script ran out of time” with the full report behind it. A queued event is still news. If it was deliberately kept through Stop, the idle chat says “Waiting for the next message”. Stop does not start another run just to consume it.
+News appears as an event, not a message attributed to the owner. GitHub news can link to the affected item. A script error can say “The script failed” or “The script ran out of time” with the full report behind it. A queued event is still news and ends in “· Queued”. If it was deliberately kept through Stop, the idle chat says “Waiting for the next message”. Stop does not start another run just to consume it.
 
 ### When it ends
 
