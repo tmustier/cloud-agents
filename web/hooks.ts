@@ -45,6 +45,8 @@ export type Route = {
   standing: boolean;
   usage: boolean;
   settings: boolean;
+  /** The part of the settings that shows, by the end of its address. */
+  settingsPart?: string;
   /** Where `/new?project=` starts the agent: a project's id, or `none`. */
   project?: string;
 };
@@ -174,6 +176,7 @@ export function useRoute(): Route {
   const address = useSyncExternalStore(onMove, () => location.pathname + location.search);
   const { pathname: path, searchParams } = new URL(address, location.origin);
   const found = /^\/a\/([\w-]+)(?:\/(?:(changes|desktop)|portal\/(\d+)))?$/.exec(path);
+  const settings = /^\/settings(?:\/([a-z]+))?$/.exec(path);
   const fresh = path === "/new";
   const project = fresh ? searchParams.get("project") : null;
   const route: Route = {
@@ -183,7 +186,8 @@ export function useRoute(): Route {
     fresh,
     standing: path === "/standing",
     usage: path === "/usage",
-    settings: path === "/settings",
+    settings: settings !== null,
+    ...(settings?.[1] !== undefined && { settingsPart: settings[1] }),
     ...(project !== null && project !== "" && { project }),
   };
   if (found?.[1] === undefined) {

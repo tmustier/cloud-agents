@@ -9,6 +9,7 @@ import { api } from "./api.ts";
 import { go, newIn, problemOf, useNarrow } from "./hooks.ts";
 import { offeredNow, useOffers } from "./offered.ts";
 import { AllKeys, KeysView, showKeys } from "./keys.tsx";
+import { SETTINGS_PARTS } from "./settings-parts.ts";
 import {
   focusOf,
   isPressed,
@@ -75,10 +76,17 @@ const ALWAYS: ReadonlyArray<Command> = [
   { name: "all-usage", label: "Usage of all agents", run: () => go("/usage") },
   {
     name: "settings",
-    label: "Settings: sign-ins, keys, connections and secrets",
+    label: "Settings",
     run: () => go("/settings"),
   },
 ];
+
+/** Each part of the settings, once something is typed. */
+const SETTINGS: ReadonlyArray<Command> = Object.entries(SETTINGS_PARTS).map(([part, title]) => ({
+  name: `settings ${part}`,
+  label: `Settings: ${title}`,
+  run: () => go(`/settings/${part}`),
+}));
 
 /** A new agent in each project of the list, by the project it was last asked something in. */
 function newInEach(agents: ReadonlyArray<AgentRow>): Array<Command> {
@@ -243,7 +251,7 @@ function Results({
   const actions = [
     ...offers,
     ...ALWAYS,
-    ...(query === "" ? [] : each.filter(({ label }) => !offered.has(label))),
+    ...(query === "" ? [] : [...SETTINGS, ...each.filter(({ label }) => !offered.has(label))]),
   ].filter(
     ({ label, name }) =>
       !(narrow && REPEATED.has(name)) &&

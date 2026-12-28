@@ -1,179 +1,238 @@
-import { Button, ButtonLink, Input } from "@earendil-works/elanor-react";
-import { useCallback, useState } from "react";
+import { ButtonLink, Input } from "@earendil-works/elanor-react";
+import { useState } from "react";
+import type { SignInRow } from "../src/models.ts";
+import type { CredentialSummary } from "../src/protocol.ts";
 import { api } from "./api.ts";
-import { useAction, useRead } from "./hooks.ts";
-import { Notice } from "./notice.tsx";
-import { Act, dayOf, Item, Part, ValueForm } from "./settings-part.tsx";
+import { Act, dayOf, Group, Item, SaveForm, Unread, ValueForm } from "./settings-part.tsx";
+import type { Read } from "./settings-part.tsx";
 
-const GITHUB = "github";
+export const GITHUB = "github";
 /** What `gh auth token` has, and `admin:repo_hook` for the webhook a watch of a repository adds. */
 const NEW_GITHUB_TOKEN =
   "https://github.com/settings/tokens/new?description=cloud-agents&scopes=repo,workflow,read:org,admin:repo_hook";
 const NAME = /^[\w.-]{1,100}$/;
 
-/** Keys kept by name that are no model's and no connector's: GitHub's first, then any other. */
-export function Keys() {
-  const read = useCallback(async () => {
-    const [stored, signIns] = await Promise.all([api.credentials(), api.signIns()]);
-    const models = new Set(signIns.map(({ provider }) => provider));
-    return {
-      models,
-      keys: stored.filter(
-        ({ provider }) => !models.has(provider) && !provider.startsWith("connector:"),
-      ),
-    };
-  }, []);
-  const { value, problem, refresh } = useRead(read);
-  const keys = value?.keys;
-  const [open, setOpen] = useState<string>();
-  const github = keys?.find(({ provider }) => provider === GITHUB);
-  const others = keys?.filter(({ provider }) => provider !== GITHUB) ?? [];
-  const replace = (name: string, label: string) => (
-    <ValueForm
-      label={label}
-      save={async (key) => {
-        await api.setKey(name, key);
+/** The keys that cloud-agents looks up by name, and what each is for. */
+const KNOWN: ReadonlyMap<string, { label: string; about: string }> = new Map([
+  ["slack-bot", { label: "Slack bot token", about: "Lets agents message you in Slack." }],
+  [
+    "slack-signing-secret",
+    { label: "Slack signing secret", about: "Lets your Slack replies reach agents." },
+  ],
+  [
+    "cloudflare-analytics",
+    { label: "Cloudflare costs", about: "Shows what Cloudflare costs under Usage." },
+  ],
+  [
+    "cloudflare-observability",
+    { label: "Cloudflare errors", about: "Lets agents read why your Workers fail." },
+  ],
+  [
+    "cloudflare-alerts",
+    { label: "Cloudflare alerts", about: "Lets Cloudflare wake an agent when a Worker fails." },
+  ],
+  [
+    "cloudflare-deploy",
+    { label: "Cloudflare deploys", about: "Lets agents deploy your Workers and test copies." },
+  ],
+]);
+
+/** Made by the Worker itself, for notifications. */
+const OWN = "web-push";
+
+const labelOf = (provider: string): string => KNOWN.get(provider)?.label ?? provider;
+
+/** The stored keys that are no model's, no connection's and not GitHub's. */
+export function platformKeys(
+  stored: ReadonlyArray<CredentialSummary>,
+  signIns: ReadonlyArray<SignInRow>,
+): Array<CredentialSummary> {
+  const elsewhere = new Set([GITHUB, OWN, ...signIns.map(({ provider }) => provider)]);
+  return stored
+    .filter(({ provider }) => !elsewhere.has(provider) && !provider.startsWith("connector:"))
+    .toSorted((a, b) => labelOf(a.provider).localeCompare(labelOf(b.provider)));
+}
+
+function RemoveKey({ provider, refresh }: { provider: string; refresh: () => Promise<void> }) {
+  return (
+    <Act
+      label="Remove"
+      isRisky
+      run={async () => {
+        await api.removeCredential(provider);
         await refresh();
       }}
-      onClose={() => setOpen(undefined)}
     />
-  );
-  return (
-    <Part
-      title="GitHub and other keys"
-      about="Agents never see these. GitHub’s is added to their requests to GitHub, outside their machines."
-    >
-      <Notice problem={problem} />
-      {keys === undefined && problem === undefined && <p className="quiet">Loading…</p>}
-      {keys !== undefined && (
-        <Item
-          name="GitHub"
-          state={github === undefined ? "No token" : `Token set on ${dayOf(github.updatedAt)}`}
-          acts={
-            <>
-              <button
-                type="button"
-                className="plain"
-                onClick={() => setOpen(open === GITHUB ? undefined : GITHUB)}
-              >
-                {github === undefined ? "Set a token" : "Replace"}
-              </button>
-              {github !== undefined && (
-                <Act
-                  label="Remove"
-                  isRisky
-                  run={async () => {
-                    await api.removeCredential(GITHUB);
-                    await refresh();
-                  }}
-                />
-              )}
-            </>
-          }
-        >
-          {open === GITHUB && (
-            <>
-              <ButtonLink
-                href={NEW_GITHUB_TOKEN}
-                target="_blank"
-                rel="noreferrer"
-                hierarchy="secondary"
-              >
-                Make a token on GitHub
-              </ButtonLink>
-              {replace(GITHUB, "GitHub token")}
-            </>
-          )}
-        </Item>
-      )}
-      {others.map((key) => (
-        <Item
-          key={key.provider}
-          name={key.provider}
-          state={`Set on ${dayOf(key.updatedAt)}`}
-          acts={
-            <>
-              <button
-                type="button"
-                className="plain"
-                onClick={() => setOpen(open === key.provider ? undefined : key.provider)}
-              >
-                Replace
-              </button>
-              <Act
-                label="Remove"
-                isRisky
-                run={async () => {
-                  await api.removeCredential(key.provider);
-                  await refresh();
-                }}
-              />
-            </>
-          }
-        >
-          {open === key.provider && replace(key.provider, `New value of ${key.provider}`)}
-        </Item>
-      ))}
-      {keys !== undefined &&
-        (open === "" ? (
-          <NewKey
-            taken={
-              new Set([...(value?.models ?? []), GITHUB, ...keys.map(({ provider }) => provider)])
-            }
-            onSaved={refresh}
-            onClose={() => setOpen(undefined)}
-          />
-        ) : (
-          <button type="button" className="plain add" onClick={() => setOpen("")}>
-            Add a key
-          </button>
-        ))}
-    </Part>
   );
 }
 
+/** The token agents reach GitHub with, among the connections. */
+export function GitHub({ credentials }: { credentials: Read<Array<CredentialSummary>> }) {
+  const { value: stored, refresh } = credentials;
+  if (stored === undefined) {
+    return null;
+  }
+  const token = stored.find(({ provider }) => provider === GITHUB);
+  return (
+    <Item
+      name="GitHub"
+      icon={<GitHubMark />}
+      value={token === undefined ? "Add token" : "Connected"}
+      isToDo={token === undefined}
+    >
+      {(close) => (
+        <>
+          {token !== undefined && <p className="quiet">Token added {dayOf(token.updatedAt)}.</p>}
+          <ButtonLink
+            href={NEW_GITHUB_TOKEN}
+            target="_blank"
+            rel="noreferrer"
+            hierarchy="secondary"
+          >
+            Make a token on GitHub
+          </ButtonLink>
+          <ValueForm
+            label={token === undefined ? "GitHub token" : "New GitHub token"}
+            save={async (key) => {
+              await api.setKey(GITHUB, key);
+              await refresh();
+            }}
+            onSaved={close}
+            beside={token !== undefined && <RemoveKey provider={GITHUB} refresh={refresh} />}
+          />
+        </>
+      )}
+    </Item>
+  );
+}
+
+function GitHubMark() {
+  return (
+    <svg className="logo" viewBox="-4 -4 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8" />
+    </svg>
+  );
+}
+
+/** Keys that cloud-agents itself uses, and those that jobs name. */
+export function PlatformKeys({
+  credentials,
+  signIns,
+}: {
+  credentials: Read<Array<CredentialSummary>>;
+  signIns: Read<Array<SignInRow>>;
+}) {
+  const { refresh } = credentials;
+  const keys =
+    credentials.value === undefined || signIns.value === undefined
+      ? undefined
+      : platformKeys(credentials.value, signIns.value);
+  return (
+    <>
+      <Unread of={credentials.problem === undefined ? { ...signIns, value: keys } : credentials} />
+      {keys !== undefined && (
+        <Group label="Platform keys" note="Used by cloud-agents itself. Agents can’t read them.">
+          {keys.map(({ provider, updatedAt }) => (
+            <Item key={provider} name={labelOf(provider)}>
+              {(close) => (
+                <>
+                  <p className="quiet">
+                    {KNOWN.get(provider)?.about} Added {dayOf(updatedAt)}.
+                  </p>
+                  <ValueForm
+                    label="New value"
+                    save={async (key) => {
+                      await api.setKey(provider, key);
+                      await refresh();
+                    }}
+                    onSaved={close}
+                    beside={<RemoveKey provider={provider} refresh={refresh} />}
+                  />
+                </>
+              )}
+            </Item>
+          ))}
+          <Item name="Add key" isAdd>
+            {(close) => (
+              <NewKey
+                taken={
+                  new Set([
+                    GITHUB,
+                    OWN,
+                    ...(signIns.value ?? []).map(({ provider }) => provider),
+                    ...(credentials.value ?? []).map(({ provider }) => provider),
+                  ])
+                }
+                refresh={refresh}
+                onSaved={close}
+              />
+            )}
+          </Item>
+        </Group>
+      )}
+    </>
+  );
+}
+
+const OTHER = "";
+
 function NewKey({
   taken,
+  refresh,
   onSaved,
-  onClose,
 }: {
   taken: ReadonlySet<string>;
-  onSaved: () => Promise<void>;
-  onClose: () => void;
+  refresh: () => Promise<void>;
+  onSaved: () => void;
 }) {
-  const action = useAction();
-  const [name, setName] = useState("");
+  const offered = [...KNOWN].filter(([provider]) => !taken.has(provider));
+  const [picked, setPicked] = useState(offered[0]?.[0] ?? OTHER);
+  const [typed, setTyped] = useState("");
   const [value, setValue] = useState("");
-  const why = !NAME.test(name.trim())
-    ? "Name it with letters, digits, dots and hyphens."
-    : taken.has(name.trim())
-      ? "That name is already in use. Check Model sign-ins or the keys above."
-      : undefined;
+  const name = picked === OTHER ? typed.trim() : picked;
+  const why =
+    typed === "" || picked !== OTHER
+      ? undefined
+      : !NAME.test(name)
+        ? "Use letters, digits, dots and hyphens."
+        : taken.has(name)
+          ? "That name is already in use. Check Models, Connections or Platform keys."
+          : undefined;
   return (
-    <form
-      className="fields"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void action
-          .run(async () => {
-            await api.setKey(name.trim(), value.trim());
-            await onSaved();
-          })
-          .then((saved) => saved && onClose());
+    <SaveForm
+      isReady={name !== "" && why === undefined && value.trim() !== ""}
+      save={async () => {
+        await api.setKey(name, value.trim());
+        await refresh();
       }}
+      onSaved={onSaved}
     >
       <label>
-        <span>Name, such as slack-bot or cloudflare-observability</span>
-        <Input
-          autoComplete="off"
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          autoFocus
-        />
+        <span>Key</span>
+        <select value={picked} onChange={(event) => setPicked(event.target.value)}>
+          {offered.map(([provider, { label }]) => (
+            <option key={provider} value={provider}>
+              {label}
+            </option>
+          ))}
+          <option value={OTHER}>Other</option>
+        </select>
       </label>
+      {picked === OTHER ? (
+        <label>
+          <span>Name</span>
+          <Input
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+        </label>
+      ) : (
+        <p className="quiet">{KNOWN.get(picked)?.about}</p>
+      )}
       <label>
         <span>Value</span>
         <Input
@@ -183,20 +242,7 @@ function NewKey({
           onChange={(event) => setValue(event.target.value)}
         />
       </label>
-      {name !== "" && why !== undefined && <p className="quiet">{why}</p>}
-      <Notice problem={action.problem} />
-      <div className="does">
-        <Button
-          type="submit"
-
-          disabled={action.pending || why !== undefined || value.trim() === ""}
-        >
-          Save
-        </Button>
-        <button type="button" className="plain" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </form>
+      {why !== undefined && <p className="quiet">{why}</p>}
+    </SaveForm>
   );
 }

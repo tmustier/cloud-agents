@@ -54,12 +54,12 @@ export const SHARING_CHOICES: ReadonlyArray<{ sharing: Sharing; label: string; a
   {
     sharing: "view",
     label: "Workspace can read",
-    about: "Everyone in the workspace can read it, its files and its changes.",
+    about: "Everyone can read it, its files and changes.",
   },
   {
     sharing: "prompt",
     label: "Workspace can prompt",
-    about: "Everyone in the workspace can also send it messages and stop a run.",
+    about: "Everyone can also message it and stop it.",
   },
 ];
 

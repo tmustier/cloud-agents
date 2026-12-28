@@ -178,9 +178,11 @@ function Page() {
     main,
     route.id !== undefined && (route.changes || route.desktop || route.portal !== undefined)
       ? `/a/${route.id}`
-      : isInside
-        ? "/"
-        : undefined,
+      : route.settingsPart !== undefined
+        ? "/settings"
+        : isInside
+          ? "/"
+          : undefined,
   );
   return (
     <main ref={main} data-inside={isInside ? "" : undefined}>
@@ -224,7 +226,7 @@ function Page() {
         </Suspense>
       ) : route.settings ? (
         <Suspense fallback={<LoadingView title="Settings" />}>
-          <Settings />
+          <Settings part={route.settingsPart} />
         </Suspense>
       ) : route.fresh || !narrow ? (
         <Suspense fallback={<LoadingView title="New agent" />}>
