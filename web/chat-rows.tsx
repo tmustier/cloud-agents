@@ -4,7 +4,7 @@ import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { CopyButton, FileCard, IconButton } from "@earendil-works/elanor-react";
+import { CopyButton, FileCard, IconButton, Popover } from "@earendil-works/elanor-react";
 import {
   createContext,
   Fragment,
@@ -43,7 +43,7 @@ import { BeforeAfter } from "./before-after.tsx";
 import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import { usePresence, useRetained } from "./held.tsx";
-import { useAction, useNow } from "./hooks.ts";
+import { useAction, useCoarsePointer, useNow } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 import { countText } from "./figure-text.ts";
@@ -541,11 +541,29 @@ const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" 
 function Clock({ at }: { at: number }) {
   const when = new Date(at);
   const [today] = useState(() => new Date().toDateString());
-  return (
-    <time dateTime={when.toISOString()} title={when.toLocaleString()}>
+  const touch = useCoarsePointer();
+  const full = when.toLocaleString();
+  const time = (
+    <time dateTime={when.toISOString()} title={full}>
       {when.toDateString() === today ? "" : `${day.format(when)}, `}
       {clock.format(when)}
     </time>
+  );
+  return touch ? (
+    <Popover.Root>
+      <Popover.Trigger className="stamp" aria-label={full}>
+        {time}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="top" sideOffset={8}>
+          <Popover.Popup>
+            <Popover.Title className="touch-detail">{full}</Popover.Title>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  ) : (
+    time
   );
 }
 

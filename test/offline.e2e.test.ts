@@ -1337,6 +1337,69 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("shows the full time on touch without taking the neighbouring answer action", async () => {
+    const id = await start("Show me the time");
+    await says(id, "assistant", "You said: Show me the time");
+    const { page, until, during, press } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await page.enableTouch();
+      await press(".spoken");
+      await until(`document.querySelector('.spoken .acts .stamp')?.offsetWidth > 0`);
+      const { value } = await page.run(`(() => {
+        const stamp = document.querySelector('.spoken .acts .stamp');
+        const {left,top,width,height} = stamp.getBoundingClientRect();
+        const x = left + width / 2;
+        const y = top + height / 2 - 20;
+        const link = stamp.parentElement.querySelector('button[aria-label^="Copy a link"]');
+        const rect = link.getBoundingClientRect();
+        return {x, y, separate: link.contains(document.elementFromPoint(rect.right - 1, y))};
+      })()`);
+      if (
+        !isJsonObject(value) ||
+        typeof value["x"] !== "number" ||
+        typeof value["y"] !== "number"
+      ) {
+        throw new Error("Missing timestamp");
+      }
+      expect(value["separate"]).toBe(true);
+      await page.touch("touchStart", value["x"], value["y"]);
+      await page.touch("touchEnd");
+      await until(
+        `document.querySelector('.touch-detail')?.textContent === document.querySelector('.spoken .acts time').title`,
+      );
+    });
+  });
+
+  it("previews daily amounts while a finger crosses the chart without selecting a range", async () => {
+    const { page, until, during } = await openPage("/usage", { width: 390, height: 844 });
+    await during(async () => {
+      await page.enableTouch();
+      await until(`document.querySelector('.days button') !== null`);
+      const { value: y } = await page.run(
+        `document.querySelector('.days').getBoundingClientRect().top + 40`,
+      );
+      if (typeof y !== "number") {
+        throw new Error("Missing chart");
+      }
+      await page.touch("touchStart", 295, y);
+      await page.touch("touchEnd");
+      await until(`document.querySelector('.days [aria-pressed=true]') !== null`);
+      await page.touch("touchStart", 100, y);
+      await until(
+        `document.querySelector('.day-detail')?.textContent === document.elementFromPoint(100, ${y}).closest('button').title`,
+      );
+      await page.touch("touchMove", 200, y);
+      await until(
+        `document.querySelector('.day-detail')?.textContent === document.elementFromPoint(200, ${y}).closest('button').title`,
+      );
+      await page.touch("touchEnd");
+      await until(`document.querySelector('.day-detail') === null`);
+      expect(
+        (await page.run(`document.querySelectorAll('.days [aria-pressed=true]').length`)).value,
+      ).toBe(1);
+    });
+  });
+
   it("keeps a failed refresh visible while scrolled and clears it on recovery", async () => {
     const id = await start("List refresh");
     await says(id, "assistant", "You said: List refresh");
