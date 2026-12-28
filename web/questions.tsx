@@ -154,7 +154,7 @@ export function Questions({
                     ? "Send all"
                     : `Send ${ready} of ${asks.length}`}
               </Button>
-              {picks.length > 0 && (
+              {picks.some(([id]) => (picked.get(id) ?? "") === "") && (
                 <Button
                   hierarchy="secondary"
                   onClick={() =>
