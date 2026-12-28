@@ -1204,6 +1204,7 @@ const MODELS = {
       provider: "Anthropic",
       thinking: ["off", "low", "medium", "high"],
       contextWindow: 1_000_000,
+      compactsAt: 500_000,
     }))
     .concat(
       [

@@ -18,7 +18,9 @@ export const WAIT_MS = 24 * 60 * 60 * 1000;
 export const UNANSWERED = "Your owner did not approve this within a day, so it was not run.";
 
 export const refusal = (reason?: string): string =>
-  `Your owner refused this, so it was not run${reason ? `. Their reason: ${reason}` : "."}`;
+  reason
+    ? `Your owner did not approve this, so it was not run. They said: ${reason}`
+    : "Your owner refused this, so it was not run.";
 
 export type ApprovalDecision = {
   allow: boolean;

@@ -93,6 +93,8 @@ export type ModelOption = {
   thinking: Array<string>;
   speeds: Array<Speed>;
   contextWindow: number;
+  /** Where its conversations are compacted, when that is well before the window is full. */
+  compactsAt?: number | undefined;
 };
 
 export type Speed = "standard" | "fast" | "ultrafast";
