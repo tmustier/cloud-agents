@@ -5,7 +5,7 @@ import type { PendingReplyRow } from "../src/replies.ts";
 import type { ChildResultPayload } from "../src/protocol.ts";
 import { assertConforms } from "./conform.ts";
 
-function fixture() {
+function fixture(answerText = "All done") {
   const rows = new Map<string, PendingReplyRow>();
   const answers = new Map<string, number>();
   const inbox = new Map<string, string>();
@@ -28,7 +28,7 @@ function fixture() {
       childName: "Bo",
       operationId,
       status: "done",
-      text: "All done",
+      text: answerText,
     })),
     answer: async (id: string) => answers.get(id),
     message: vi.fn(async (parent: string, id: string, text: string) => {
@@ -148,23 +148,30 @@ it("uses the original delivery key even for a row discovered after delivery", as
   expect(rows.size).toBe(0);
 });
 
-it("wakes nobody to say that there is nothing to say, except whoever started the agent", async () => {
-  const { add, replies, inbox, rows, flush } = fixture();
-  replies.wait.mockImplementation(async (operationId) => ({
-    childId: "kid",
-    childName: "Bo",
-    operationId,
-    status: "done",
-    text: "NO_REPLY",
-  }));
+it.each(["NO_REPLY", "NO_REPLY\n", " \r\nNO_REPLY\t "])(
+  "keeps %j silent for asynchronous messages, but answers a waiter and reports a child start",
+  async (text) => {
+    const { add, replies, inbox, rows, flush } = fixture(text);
+    add("msg:p:1", 12);
+    add("msg:p:2", 12);
+    add("msg:p:3", 12, { task_id: "10", signal_key: "msg:p:3" });
+    expect(await flush()).toBe(false);
+    expect(inbox.size).toBe(0);
+    expect(replies.signal).toHaveBeenCalledTimes(1);
+    expect(rows.size).toBe(0);
+    add("task:kid", 13);
+    add("msg:p:4", 13);
+    await flush();
+    expect(inbox.size).toBe(1);
+  },
+);
+
+it("delivers a message answer that mentions NO_REPLY alongside other text", async () => {
+  const text = "NO_REPLY\nThis is what the command printed.";
+  const { add, inbox, flush } = fixture(text);
   add("msg:p:1", 12);
-  expect(await flush()).toBe(false);
-  expect(inbox.size).toBe(0);
-  expect(rows.size).toBe(0);
-  add("task:kid", 13);
-  add("msg:p:2", 13);
   await flush();
-  expect(inbox.size).toBe(1);
+  expect([...inbox.values()]).toEqual([expect.stringContaining(text)]);
 });
 
 it("delivers one post per answer in a thread even when stop and sync overlap", async () => {
