@@ -1,109 +1,64 @@
 ---- MODULE SandboxLifecycle ----
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals
 
-CONSTANTS Calls, MaxEpoch
-
-VARIABLES
-  containerRunning,
-  starting,          \* TRUE while a single serialised #start() is running
-  startEpoch,        \* epoch captured when #start() began
-  epoch,             \* incremented by stop(); cancels any in-flight start
-  connGen,           \* generation of #current connection (0 = none)
-  activeCount,       \* in-flight calls on current connGen only
-  stoppedByOwner,    \* TRUE after stop() finishes until a newer call starts
-  callState,         \* "idle" | "waiting_start" | "running" | "done" | "aborted"
-  callGen            \* connGen the call belongs to
-
-vars == <<containerRunning, starting, startEpoch, epoch, connGen, activeCount, stoppedByOwner, callState, callGen>>
+\* Minutes to the ordinary and background-program deadlines, and the delay returned by rest().
+VARIABLES running, remaining, background, delay, saving, interrupted, quiet
+vars == <<running, remaining, background, delay, saving, interrupted, quiet>>
 
 Init ==
-  /\ containerRunning = FALSE
-  /\ starting = FALSE
-  /\ startEpoch = 0
-  /\ epoch = 1
-  /\ connGen = 0
-  /\ activeCount = 0
-  /\ stoppedByOwner = FALSE
-  /\ callState = [c \in Calls |-> "idle"]
-  /\ callGen = [c \in Calls |-> 0]
+  /\ running = FALSE /\ remaining = 0 /\ background = 0 /\ delay = 0
+  /\ saving = FALSE /\ interrupted = FALSE /\ quiet = FALSE
 
-\* Call obtains TrackedConnection for current epoch and requests #start() if needed
-BeginCall(c) ==
-  /\ callState[c] = "idle"
-  /\ LET nextGen == IF connGen = 0 THEN epoch ELSE connGen
-     IN /\ connGen' = nextGen
-        /\ callGen' = [callGen EXCEPT ![c] = nextGen]
-        /\ activeCount' = activeCount + 1
-        /\ stoppedByOwner' = FALSE
-        /\ IF containerRunning
-           THEN /\ callState' = [callState EXCEPT ![c] = "running"]
-                /\ UNCHANGED <<starting, startEpoch>>
-           ELSE IF starting
-                THEN /\ callState' = [callState EXCEPT ![c] = "waiting_start"]
-                     /\ UNCHANGED <<starting, startEpoch>>
-                ELSE /\ callState' = [callState EXCEPT ![c] = "waiting_start"]
-                     /\ starting' = TRUE
-                     /\ startEpoch' = epoch
-        /\ UNCHANGED <<containerRunning, epoch>>
+Start ==
+  /\ ~running /\ running' = TRUE /\ remaining' = 1 /\ background' = 5
+  /\ quiet' = FALSE /\ UNCHANGED <<delay, saving, interrupted>>
 
-\* Serialised #start() finishes intercept setup: only starts container if epoch still matches
-FinishStart ==
-  /\ starting
-  /\ starting' = FALSE
-  /\ IF startEpoch = epoch
-     THEN /\ containerRunning' = TRUE
-          /\ callState' = [c \in Calls |-> IF callState[c] = "waiting_start" /\ callGen[c] = epoch THEN "running" ELSE callState[c]]
-     ELSE /\ containerRunning' = containerRunning
-          /\ callState' = [c \in Calls |-> IF callState[c] = "waiting_start" /\ callGen[c] = startEpoch THEN "aborted" ELSE callState[c]]
-  /\ UNCHANGED <<startEpoch, epoch, connGen, activeCount, stoppedByOwner, callGen>>
+Activity(owner) ==
+  /\ running /\ ~quiet
+  /\ remaining' = IF owner THEN 20 ELSE IF remaining > 0 THEN remaining ELSE 1
+  /\ background' = 5 /\ interrupted' = saving
+  /\ UNCHANGED <<running, delay, saving, quiet>>
 
-\* Call finishes; only decrements activeCount if its generation is still #current
-FinishCall(c) ==
-  /\ callState[c] \in {"running", "aborted"}
-  /\ callState' = [callState EXCEPT ![c] = "done"]
-  /\ activeCount' = IF callGen[c] = connGen /\ activeCount > 0 THEN activeCount - 1 ELSE activeCount
-  /\ UNCHANGED <<containerRunning, starting, startEpoch, epoch, connGen, stoppedByOwner, callGen>>
+Less(n, minutes) == IF minutes > n THEN 0 ELSE n - minutes
+Advance(minutes) ==
+  /\ running /\ remaining' = Less(remaining, minutes) /\ background' = Less(background, minutes)
+  /\ UNCHANGED <<running, delay, saving, interrupted, quiet>>
 
-\* Idle timer disconnects #current only when activeCount = 0
-IdleDisconnect ==
-  /\ connGen # 0
-  /\ activeCount = 0
-  /\ connGen' = 0
-  /\ UNCHANGED <<containerRunning, starting, startEpoch, epoch, activeCount, stoppedByOwner, callState, callGen>>
+Reconstruct == running /\ ~saving /\ UNCHANGED vars
 
-\* Owner stop() increments epoch, disconnects #current, resets activeCount, awaits any in-flight start, destroys container
-OwnerStop ==
-  /\ epoch < MaxEpoch
-  /\ ~starting
-  /\ epoch' = epoch + 1
-  /\ connGen' = 0
-  /\ activeCount' = 0
-  /\ containerRunning' = FALSE
-  /\ stoppedByOwner' = TRUE
-  /\ UNCHANGED <<starting, startEpoch, callState, callGen>>
+Alarm(probe) ==
+  /\ running /\ ~saving /\ (~quiet \/ probe # "working")
+  /\ LET busy == remaining = 0 /\ probe = "working"
+         wait == IF remaining > 0 THEN remaining ELSE
+                   IF busy THEN 1 ELSE IF probe = "programs" THEN background ELSE 0
+     IN /\ delay' = wait /\ running' = (wait > 0)
+        /\ remaining' = IF busy THEN 1 ELSE remaining
+        /\ background' = IF busy THEN 5 ELSE background
+  /\ UNCHANGED <<saving, interrupted, quiet>>
 
-\* Owner stop() initiated while #start() is in flight: bumps epoch first so FinishStart aborts instead of launching container
-OwnerStopDuringStart ==
-  /\ epoch < MaxEpoch
-  /\ starting
-  /\ startEpoch = epoch
-  /\ epoch' = epoch + 1
-  /\ connGen' = 0
-  /\ activeCount' = 0
-  /\ stoppedByOwner' = TRUE
-  /\ UNCHANGED <<containerRunning, starting, startEpoch, callState, callGen>>
+\* Split an idle stop at the asynchronous backup so a tool or owner can return during it.
+BeginSave ==
+  /\ running /\ remaining = 0 /\ ~saving /\ saving' = TRUE
+  /\ UNCHANGED <<running, remaining, background, delay, interrupted, quiet>>
+
+FinishSave ==
+  /\ saving /\ saving' = FALSE /\ interrupted' = FALSE
+  /\ running' = interrupted
+  /\ delay' = IF interrupted /\ remaining = 0 THEN 1 ELSE remaining
+  /\ UNCHANGED <<remaining, background, quiet>>
+
+Quiet ==
+  /\ running /\ ~quiet /\ quiet' = TRUE
+  /\ UNCHANGED <<running, remaining, background, delay, saving, interrupted>>
 
 Next ==
-  \/ FinishStart
-  \/ IdleDisconnect
-  \/ OwnerStop
-  \/ OwnerStopDuringStart
-  \/ \E c \in Calls : BeginCall(c) \/ FinishCall(c)
+  \/ Start \/ Reconstruct \/ BeginSave \/ FinishSave \/ Quiet
+  \/ \E owner \in BOOLEAN : Activity(owner)
+  \/ \E minutes \in {1, 4, 5, 19, 20} : Advance(minutes)
+  \/ \E probe \in {"idle", "programs", "working"} : Alarm(probe)
 
-Spec == Init /\ [][Next]_vars
+Spec == Init /\ [][Next]_vars /\ WF_vars(Advance(1)) /\ WF_vars(Alarm("idle")) /\ WF_vars(FinishSave)
 
-ActiveCountNonNegative == activeCount >= 0
-ActiveMatchesCurrent ==
-  activeCount = Cardinality({c \in Calls : callState[c] \in {"waiting_start", "running", "aborted"} /\ callGen[c] = connGen})
-NoLeakedContainerAfterStop == stoppedByOwner => ~containerRunning
+RespectsGrace == ~running => remaining = 0 /\ delay = 0
+StopsWhenQuiet == quiet ~> ~running
 ====
