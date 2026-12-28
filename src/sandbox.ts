@@ -58,7 +58,7 @@ const WORK_IDLE_MS = 60 * 1000;
 const PROGRAMS_IDLE_MS = 5 * 60 * 1000;
 const SEEN_IDLE_MS = 20 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-28 — how often a busy machine is looked at, so it stops soon after the work.
-const BUSY_LOOK_MS = 60 * 1000;
+export const BUSY_LOOK_MS = 60 * 1000;
 // Cloudflare's own timer, for when the object is gone: it counts any message, a client's keepalive too.
 const INACTIVITY_TIMEOUT_MS = SEEN_IDLE_MS;
 // agent-default (not a user rule): 2026-12-08 — close the daemon connection after this long without tool calls so the DO can hibernate.
@@ -353,6 +353,13 @@ function replacedNotice(saved: WorkspaceSnapshotRecord | undefined, hasPrograms:
 
 type NextFolder = { get: () => string | undefined; take: (folder: string) => void };
 
+export type SandboxActivity = {
+  workedAt: number;
+  seenAt: number;
+  cpu: { at: number; used: number } | undefined;
+  instance: SandboxInstance;
+};
+
 type SizeMemory = { isBig: () => Promise<boolean>; outgrew: () => Promise<void> };
 
 /**
@@ -360,7 +367,8 @@ type SizeMemory = { isBig: () => Promise<boolean>; outgrew: () => Promise<void> 
  * runs by itself, such as Chrome or a server; then `cpu` and the machine's CPU time so far, in microseconds.
  */
 const READ_LEFT = [
-  `for d in /run/commands/* /run/schedules/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && kill -0 "$(cat "$d/pid")" 2>/dev/null && { echo working; exit 0; }; done`,
+  `for d in /run/commands/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && ! flock -n "$d/lock" true && { echo working; exit 0; }; done`,
+  `for d in /run/schedules/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && ps -o stat= -p "$(cat "$d/pid")" | grep -q '^[^Z]' && { echo working; exit 0; }; done`,
   `ps -eo ppid=,stat=,args= | awk '$1 == 1 && $2 !~ /^Z/ && $0 !~ /sandbox-ready/ { found = 1 } END { if (found) print "programs" }'`,
   `sed -n 's/^usage_usec /cpu /p' /sys/fs/cgroup/cpu.stat`,
 ].join("\n");
@@ -432,8 +440,8 @@ export class Sandbox {
   #seenAt = 0;
   /** The machine's CPU time, in microseconds, when `rest` last looked. */
   #cpu: { at: number; used: number } | undefined;
-  #isRestPlanned = false;
-  readonly #awake: () => void;
+  readonly #awake: () => Promise<void>;
+  readonly #keepActivity: (activity: SandboxActivity) => void;
   readonly #record: (event: SandboxEvent) => void;
   readonly #size: SizeMemory;
   /** The size of the machine that runs, or last ran. */
@@ -473,15 +481,23 @@ export class Sandbox {
     secrets: () => Promise<string>;
     /** Keeps what happened to the machine. */
     record?: (event: SandboxEvent) => void;
-    /** Hears that the machine runs, so that `rest` is called later. */
-    awake?: () => void;
+    /** Arms the durable idle check before starting a machine. */
+    awake: () => Promise<void>;
+    activity: { get: () => SandboxActivity | undefined; put: (activity: SandboxActivity) => void };
     /** Whether this agent's machines, or its project's, outgrew `small`. */
     size?: SizeMemory;
   }) {
-    this.#awake = options.awake ?? (() => {});
+    this.#awake = options.awake;
+    this.#keepActivity = options.activity.put;
+    const activity = options.activity.get();
+    this.#seenAt = activity?.seenAt ?? 0;
+    if (options.container.running && activity) {
+      this.#workedAt = activity.workedAt;
+      this.#cpu = activity.cpu;
+    }
     this.#record = options.record ?? (() => {});
     this.#size = options.size ?? { isBig: async () => false, outgrew: async () => {} };
-    this.#running = options.instance;
+    this.#running = options.container.running && activity ? activity.instance : options.instance;
     this.#project = options.project;
     this.#keepAlive = options.keepAlive;
     this.#secrets = options.secrets;
@@ -537,7 +553,11 @@ export class Sandbox {
     if (this.#container.running) {
       await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
       if (!this.#restoring.get()) {
-        this.noteActivity();
+        if (!this.#workedAt) {
+          this.noteActivity();
+        } else {
+          this.#profile.active(INACTIVITY_TIMEOUT_MS);
+        }
       }
     }
   }
@@ -1312,6 +1332,12 @@ export class Sandbox {
             : this.#instance;
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
+        await this.#awake();
+        if (epoch !== this.#epoch) {
+          return;
+        }
+        this.#cpu = undefined;
+        this.noteActivity();
         this.#restoring.set(true);
         // A snapshot has the workspace where it was.
         const moves = nextFolder !== undefined && saved?.r2Key !== undefined;
@@ -1467,15 +1493,21 @@ export class Sandbox {
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
     this.noteActivity();
-    if (!this.#isRestPlanned) {
-      this.#isRestPlanned = true;
-      this.#awake();
-    }
+  }
+
+  #rememberActivity(): void {
+    this.#keepActivity({
+      workedAt: this.#workedAt,
+      seenAt: this.#seenAt,
+      cpu: this.#cpu,
+      instance: this.#running,
+    });
   }
 
   /** The agent, or a program it started, works in the machine. */
   noteActivity(): void {
     this.#workedAt = Date.now();
+    this.#rememberActivity();
     this.#profile.active(INACTIVITY_TIMEOUT_MS);
   }
 
@@ -1492,43 +1524,61 @@ export class Sandbox {
 
   /** Stops the machine once nobody has worked on it or used it for a while, after saving it; when to call again, if ever. */
   async rest(): Promise<number | undefined> {
+    if (this.#starting !== undefined) {
+      return Date.now() + BUSY_LOOK_MS;
+    }
     if (!this.#container.running) {
-      this.#isRestPlanned = false;
       return undefined;
     }
-    const isInUse =
-      this.#active > 0 ||
-      this.#waiting > 0 ||
-      this.#starting !== undefined ||
-      this.#restoring.get();
-    if (isInUse) {
+    if (this.#restoring.get()) {
+      return this.#stopIdle("its files were not restored");
+    }
+    if (this.#active > 0 || this.#waiting > 0) {
       this.noteActivity();
       return Date.now() + BUSY_LOOK_MS;
     }
     if (Date.now() < this.restsAt) {
       return this.restsAt;
     }
-    const left = await this.#read(READ_LEFT).catch(() => "working");
-    const used = cpuOf(left);
+    const left = await this.#read(READ_LEFT).catch((error: unknown) => {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({
+          event: "sandbox_probe_failed",
+          agentId: this.#agentId,
+          error: formatError(error),
+        }),
+      );
+      return undefined;
+    });
+    // agent-default (not a user rule): 2026-12-28 — retry an unavailable probe until the platform inactivity deadline.
+    if (left === undefined && Date.now() < this.#workedAt + INACTIVITY_TIMEOUT_MS) {
+      return Date.now() + BUSY_LOOK_MS;
+    }
+    const used = cpuOf(left ?? "");
     const before = this.#cpu;
     this.#cpu = used === undefined ? undefined : { at: Date.now(), used };
+    this.#rememberActivity();
     const isBusyByItself =
-      left.includes("programs") &&
+      left?.includes("programs") &&
       used !== undefined &&
       before !== undefined &&
       Date.now() > before.at &&
       (used - before.used) / 1000 / (Date.now() - before.at) > WORKING_CPU_SHARE;
-    if (left.includes("working") || isBusyByItself) {
+    if (left?.includes("working") || isBusyByItself) {
       this.noteActivity();
       return Date.now() + BUSY_LOOK_MS;
     }
     const worked = this.#workedAt;
     const seen = this.#seenAt;
-    const due = left.includes("programs")
+    const due = left?.includes("programs")
       ? Math.max(this.#workedAt + PROGRAMS_IDLE_MS, this.restsAt)
       : this.restsAt;
     if (Date.now() < due) {
       return due;
+    }
+    if (left?.includes("programs") && used !== undefined && before === undefined) {
+      return Date.now() + BUSY_LOOK_MS;
     }
     await this.#profile.saveWithWarning(true);
     if (this.dirty) {
@@ -1539,10 +1589,14 @@ export class Sandbox {
     if (isBack || this.#active > 0 || this.#starting !== undefined) {
       return Math.max(this.restsAt, Date.now() + BUSY_LOOK_MS);
     }
+    return this.#stopIdle("nobody worked on it for a while");
+  }
+
+  async #stopIdle(reason: string): Promise<undefined> {
     this.#epoch++;
     this.terminal.end();
     this.#disconnect();
-    const going = this.#container.destroy("nobody worked on it for a while");
+    const going = this.#container.destroy(reason);
     this.#starting = going;
     try {
       await going;
@@ -1552,7 +1606,6 @@ export class Sandbox {
         this.#starting = undefined;
       }
     }
-    this.#isRestPlanned = false;
     this.#cpu = undefined;
     return undefined;
   }
