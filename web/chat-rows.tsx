@@ -38,6 +38,7 @@ import { usePresence, useRetained } from "./held.tsx";
 import { useAction, useNow } from "./hooks.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
+import { countText } from "./figure-text.ts";
 import { handBackOf } from "./hand-back.ts";
 import type { ProofKind } from "./hand-back.ts";
 import { Tracks } from "./tracks.tsx";
@@ -144,7 +145,14 @@ export const ChatRow = memo(function ChatRow({
       );
     case "marker":
       return (
-        <Fold title={row.mark === "summary" ? "Earlier conversation, summarized" : "New context"}>
+        <Fold
+          title={
+            row.mark === "reset"
+              ? "New context"
+              : `Made room: summarized the conversation so far${row.from === undefined ? "" : `, ${countText(row.from)} tokens`}`
+          }
+          note={row.at !== undefined && <Clock at={row.at} />}
+        >
           <Answer text={row.text} writing={false} />
         </Fold>
       );

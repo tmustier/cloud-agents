@@ -1389,7 +1389,19 @@ const WRITES = {
     Object.assign(one, { model, thinking, speed });
     tell(one.id, { type: "update", entries: [], live: live(one.id) });
   },
-  compact: () => {},
+  compact: (one) => {
+    setTimeout(() => {
+      add(one, (id) => ({
+        id,
+        role: "summary",
+        parts: [{ type: "text", text: "They want two weeks from Sydney to Cairns without a car." }],
+        at: Date.now(),
+      }));
+    }, 4000);
+    return new Promise((resolve) => {
+      setTimeout(() => resolve({ ok: true }), 4000);
+    });
+  },
   sharing: (one, { sharing }) =>
     Object.assign(one, { sharing: sharing === "private" ? undefined : sharing }),
 };
@@ -1708,7 +1720,7 @@ const PUSH_KEY =
 let notified = false;
 const drafts = new Map();
 
-function answer(method, path, body, query) {
+async function answer(method, path, body, query) {
   const [kind, id, action] = path.split("/").filter(Boolean);
   if (kind === "models") {
     return MODELS;
@@ -1795,7 +1807,7 @@ function answer(method, path, body, query) {
   ) {
     return undefined;
   }
-  return does(one, body) ?? { ok: true };
+  return (await does(one, body)) ?? { ok: true };
 }
 
 const TYPES = {
@@ -1856,7 +1868,7 @@ const serve = async (request, response) => {
       stream(one, response);
       return;
     }
-    const found = answer(request.method, path, body, searchParams);
+    const found = await answer(request.method, path, body, searchParams);
     response.writeHead(found === undefined ? 404 : 200, { "content-type": "application/json" });
     const missing = { error: `The preview has no answer to ${request.method} ${path}` };
     response.end(JSON.stringify(found ?? missing));

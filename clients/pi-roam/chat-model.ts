@@ -69,7 +69,15 @@ export type Row =
 			/** The agent went on after it. */
 			readonly passed: boolean;
 	  }
-	| { readonly kind: "marker"; readonly key: string; readonly mark: "summary" | "reset"; readonly text: string }
+	| {
+			readonly kind: "marker";
+			readonly key: string;
+			readonly mark: "summary" | "reset";
+			readonly text: string;
+			readonly at: number | undefined;
+			/** How many tokens the model read last before it. */
+			readonly from: number | undefined;
+	  }
 	| {
 			readonly kind: "report";
 			readonly key: string;
@@ -174,7 +182,15 @@ export function rowsOf(
 	const rows: Row[] = [];
 	for (const entry of entries) {
 		if (entry.role === "summary" || entry.role === "reset") {
-			rows.push({ kind: "marker", key: `${entry.id}`, mark: entry.role, text: textOf(entry.parts) });
+			const before = entries.findLast((one) => one.id < entry.id && one.context !== undefined);
+			rows.push({
+				kind: "marker",
+				key: `${entry.id}`,
+				mark: entry.role,
+				text: textOf(entry.parts),
+				at: entry.at,
+				from: before?.context,
+			});
 			continue;
 		}
 		if (entry.role === "user") {

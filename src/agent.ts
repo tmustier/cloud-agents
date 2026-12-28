@@ -822,10 +822,18 @@ export class Agent extends DurableObject<Env> {
               }),
               hook(CompactionTask, {
                 // The CLI keeps its own memory, and must not be asked to write a summary of Pi's.
-                beforeCompact: async ({ messages }, api, context) =>
-                  (await api.agent(context)).model?.provider === ANTIGRAVITY
-                    ? { kind: "summary", summary: historyText(messages, MAX_ANTIGRAVITY_SUMMARY) }
-                    : undefined,
+                beforeCompact: async ({ messages, reason }, api, context) => {
+                  if ((await api.agent(context)).model?.provider !== ANTIGRAVITY) {
+                    return undefined;
+                  }
+                  if (reason === "manual") {
+                    await this.#compactAgy();
+                  }
+                  return {
+                    kind: "summary",
+                    summary: historyText(messages, MAX_ANTIGRAVITY_SUMMARY),
+                  };
+                },
               }),
             ],
             tools: [
@@ -3298,16 +3306,6 @@ export class Agent extends DurableObject<Env> {
   async compact(): Promise<boolean> {
     const pi = await this.harness.pi();
     const conversation = await pi.root(BACKGROUND_CONTEXT);
-    const { model } = await conversation.agent(BACKGROUND_CONTEXT);
-    if (
-      model?.provider === ANTIGRAVITY &&
-      this.ctx.storage.kv.get<KeptBridge>("antigravityBridge") !== undefined
-    ) {
-      await this.#antigravity
-        .bridge()
-        .then((bridge) => bridge.compact())
-        .catch(() => {});
-    }
     const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
     this.sync.trigger();
     const settled = await Promise.race([
@@ -3320,6 +3318,19 @@ export class Agent extends DurableObject<Env> {
       outcome.result.entryId === undefined &&
       outcome.result.submissionId === undefined
     );
+  }
+
+  /** Has the CLI shorten its own memory. Without it the chat is shortened all the same. */
+  async #compactAgy(): Promise<void> {
+    if (this.ctx.storage.kv.get<KeptBridge>("antigravityBridge") === undefined) {
+      return;
+    }
+    try {
+      await (await this.#antigravity.bridge()).compact();
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.error(JSON.stringify({ event: "agy_not_compacted", error: formatError(error) }));
+    }
   }
 
   /** News of something it watches. The same `id` counts once. */

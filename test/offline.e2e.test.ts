@@ -378,7 +378,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it(
-    "keeps a question open while an agent is woken without news",
+    "keeps what an agent asked last in its line while it is woken without news, but nobody waiting once that is read",
     { timeout: 200_000 },
     async () => {
       const id = await start('/schedule {"action":"add","in_minutes":1,"message":"/quiet"}');
@@ -386,14 +386,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await worker.api("POST", `/agents/${id}/messages`, { text: "Shall I merge it?" });
       const question = {
         status: "idle",
-        needsYou: "question",
         activity: "You said: Shall I merge it?",
         replies: ["Yes", "No"],
       };
-      await vi.waitFor(async () => expect(await agent(id)).toMatchObject(question), WAIT);
+      await vi.waitFor(
+        async () => expect(await agent(id)).toMatchObject({ ...question, needsYou: "question" }),
+        WAIT,
+      );
       const asked = Number((await agent(id))?.["saidThrough"]);
       await worker.api("POST", `/agents/${id}/seen`, { through: asked });
       expect((await agent(id))?.["unread"]).toBeUndefined();
+      expect((await agent(id))?.["needsYou"]).toBeUndefined();
 
       await vi.waitFor(async () => expect((await agent(id))?.["saidThrough"]).not.toBe(asked), {
         // agent-default (not a user rule): 2026-12-27
@@ -407,7 +410,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
       const { page, shows, during } = await openPage(`/a/${id}`);
       await during(async () => {
-        await shows("Needs you · You said: Shall I merge it?");
+        await shows("Done · You said: Shall I merge it?");
         const { value } = await page.run("document.querySelector('.rows').innerText");
         expect(value).not.toContain("NO_REPLY");
       });
@@ -2255,6 +2258,39 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await second.press('.tools [aria-label="Archive"]');
       await second.until(`location.pathname === "/"`);
+    });
+  });
+
+  it("shows that a conversation is being compacted, and that it was", async () => {
+    // One word, as the stand-in answers word by word.
+    const long = "rain".repeat(30_000);
+    const id = await start(long);
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle" });
+    }, WAIT);
+    await worker.api("POST", `/agents/${id}/messages`, { text: "And tomorrow?" });
+    await says(id, "assistant", "You said: And tomorrow?");
+    const { page, during, press, until, shows } = await openPage(`/a/${id}`, {
+      width: 375,
+      height: 812,
+    });
+    await during(async () => {
+      await shows("And tomorrow?");
+      await page.run(`(() => {
+        window.told = [];
+        new MutationObserver(() => {
+          if (document.body.innerText.includes("Making room")) window.told.push("making");
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      })()`);
+      await press('button[aria-label="More"]');
+      await until(`(() => {
+        const act = [...document.querySelectorAll(".act")].find((one) => one.innerText.startsWith("Compact"));
+        act?.click();
+        return act !== undefined;
+      })()`);
+      await until(`window.told.length > 0`);
+      await until(`document.querySelector(".chat .rows").innerText.includes("Made room")`);
+      await until(`!document.querySelector(".chat .rows").innerText.includes("Making room")`);
     });
   });
 

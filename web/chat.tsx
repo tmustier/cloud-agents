@@ -246,6 +246,8 @@ export function Chat({
   const [moving, setMoving] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [showMore, setShowMore] = useState(false);
+  /** A press on it that the agent may not have heard of yet. */
+  const [compacting, setCompacting] = useState(false);
   const [picked, setPicked] = useState<Choice>();
   const toEnd = useCallback(() => {
     const element = scroller.current;
@@ -253,6 +255,13 @@ export function Chat({
       element.scrollTop = element.scrollHeight;
     }
   }, []);
+  // It shows at the end, wherever the reader was.
+  useEffect(() => {
+    if (compacting) {
+      atEnd.current = true;
+      toEnd();
+    }
+  }, [compacting, toEnd]);
   const wasOpen = useRef(isOpen);
   const answerAnchor = useRef<{ key: string; relTop: number } | undefined>(undefined);
   const skipNextToEnd = useRef(false);
@@ -527,6 +536,14 @@ export function Chat({
     label: "Tokens and cost",
     run: async () => setShowUsage(true),
   };
+  const compact = async () => {
+    setCompacting(true);
+    try {
+      await api.compact(id);
+    } finally {
+      setCompacting(false);
+    }
+  };
   const ownItems = [
     { name: "rename", label: "Rename", run: async () => setRenaming(true) },
     ...(hasOthers(workspace) || agent?.sharing !== undefined
@@ -557,7 +574,7 @@ export function Chat({
             run: () => api.stopTree(id),
           },
         ]
-      : [{ name: "compact", label: "Compact the conversation", run: () => api.compact(id) }]),
+      : [{ name: "compact", label: "Compact the conversation", run: compact }]),
     ...(isHideable ? [laterItem] : []),
     ...(archived ? [{ name: "restore", label: "Restore", run: () => api.restore(id) }] : []),
     ...(archived ? [] : [{ name: "archive", label: "Archive", run: archive }]),
@@ -702,10 +719,15 @@ export function Chat({
     access !== "view" &&
     onTheirWay.length === 0 &&
     (waitsToRetry || (hasFailed && live.failure?.reason !== "nothing_to_answer"));
-  const showsWorking = busy && !isRetrying && lastKind !== "steps";
+  const isCompacting = compacting || live?.compacting === true;
+  const showsWorking = isCompacting || (busy && !isRetrying && lastKind !== "steps");
   const workingPresence = usePresence(showsWorking, WORKING_EXIT_MS);
   const workingLabel = useRetained(
-    showsWorking ? (live?.compacting === true ? "Making room in memory…" : "Working…") : undefined,
+    showsWorking
+      ? isCompacting
+        ? "Making room: summarizing the conversation so far…"
+        : "Working…"
+      : undefined,
     workingPresence.mounted,
   );
   const toEndPresence = usePresence(away, TO_END_EXIT_MS);

@@ -648,7 +648,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     expect((await api("POST", `/agents/${agentId}/stop-sandbox`)).status).toBe(200);
     const seen = await row();
     expect(seen?.["unread"]).toBeUndefined();
-    expect(seen?.["needsYou"]).toBe("question");
+    expect(seen?.["needsYou"]).toBeUndefined();
     expect(seen?.["seenAt"]).toBeTypeOf("number");
     expect(seen?.["updatedAt"]).toBe(asked?.["updatedAt"]);
   });
