@@ -37,9 +37,13 @@ export function useWithoutAway(
     }
     const isAway = ({ id }: AgentRow) =>
       going.includes(id) || ancestorsOf(agents, id).some((one) => going.includes(one));
+    const latestArchived = Math.max(0, ...agents.map((agent) => agent.archivedAt ?? 0));
     return agents.map((agent) =>
       isAway(agent)
-        ? { ...agent, archivedAt: agent.archivedAt ?? agent.updatedAt }
+        ? {
+            ...agent,
+            archivedAt: agent.archivedAt ?? Math.max(agent.updatedAt, latestArchived + 1),
+          }
         : later.has(agent.id)
           ? { ...agent, later: later.get(agent.id) }
           : agent,

@@ -65,6 +65,7 @@ const ALWAYS: ReadonlyArray<Command> = [
   { name: "next", label: "Next agent in the list", run: () => step(1) },
   { name: "previous", label: "Previous agent in the list", run: () => step(-1) },
   { name: "keys", label: "Show all keys", run: () => showKeys(true) },
+  { name: "standing", label: "Standing: schedules and watches", run: () => go("/standing") },
   { name: "all-usage", label: "Usage of all agents", run: () => go("/usage") },
   {
     name: "settings",

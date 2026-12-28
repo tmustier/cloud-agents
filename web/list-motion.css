@@ -93,7 +93,7 @@
   animation: list-arrival-wash 1100ms var(--primitive-cubic-bezier-ease-out);
 }
 
-.list li[data-arrived="new"] > .row > a {
+.list li[data-arrived="ready"] > .row > a {
   --arrival-wash: var(--semantic-color-background-fill-ghost-information-active);
   animation: list-arrival-wash 900ms var(--primitive-cubic-bezier-ease-out);
 }

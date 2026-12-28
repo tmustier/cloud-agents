@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { keep, keepsSection, projectsIn, sectionsOf } from "../web/sections.ts";
+import { keep, keepsSection, projectsIn, sectionsOf, standingOf } from "../web/sections.ts";
 
 const DAY = 24 * 3_600_000;
 const NOW = 100 * DAY;
@@ -19,6 +19,9 @@ const agent = (id: string, more: Partial<AgentRow> = {}): AgentRow => ({
 const PULL = "https://github.com/ada/app/pull/41";
 const WORKER = "https://dash.cloudflare.com/x/workers/services/view/api/production";
 const once = (nextAt: number) => [{ id: "s", time: { once: nextAt }, message: "go", nextAt }];
+const every = (nextAt: number, more: Partial<NonNullable<AgentRow["schedules"]>[number]> = {}) => [
+  { id: "r", time: { everyMinutes: 30 }, message: "check", nextAt, ...more },
+];
 const namesOf = (agents: Array<AgentRow>, kept?: ReturnType<typeof keep>) =>
   Object.fromEntries(
     sectionsOf(agents, NOW, kept).map(({ name, nodes, resting }) => [
@@ -28,10 +31,11 @@ const namesOf = (agents: Array<AgentRow>, kept?: ReturnType<typeof keep>) =>
   );
 
 describe("the list's sections", () => {
-  it("puts each agent where its next move is", () => {
+  it("puts each agent where its next move is, with Pinned up top, Ready above Working, and quiet Standing aside", () => {
     const agents = [
-      agent("asks", { needsYou: "question", unread: true, pinned: true }),
+      agent("asks", { needsYou: "question", unread: true }),
       agent("failed", { status: "failed", needsYou: "failure", createdAt: 0 }),
+      agent("missed", { schedules: every(NOW - DAY), createdAt: -1 }),
       agent("runs", { status: "running" }),
       agent("said", { unread: true, watches: [PULL] }),
       agent("waits", { watches: [PULL] }),
@@ -39,21 +43,66 @@ describe("the list's sections", () => {
       agent("over", {}),
       agent("old", { updatedAt: NOW - 9 * DAY }),
       agent("keeper", { watches: [WORKER], updatedAt: NOW - 9 * DAY }),
-      agent("kept", { pinned: true }),
+      agent("kept", { pinned: true, needsYou: "question" }),
       agent("theirs", { access: "view" }),
       agent("away", { archivedAt: 1, needsYou: "question" }),
     ];
+    const sections = sectionsOf(agents, NOW);
+    expect(sections.map(({ name }) => name)).toEqual([
+      "pinned",
+      "needsYou",
+      "ready",
+      "working",
+      "waiting",
+      "done",
+      "shared",
+      "later",
+      "archived",
+    ]);
     expect(namesOf(agents)).toEqual({
-      needsYou: ["asks", "failed"],
       pinned: ["kept"],
+      needsYou: ["asks", "failed", "missed"],
+      ready: ["said"],
       working: ["runs"],
-      new: ["said"],
       waiting: ["waits"],
       done: ["over", "(old)"],
-      standing: ["keeper"],
       shared: ["theirs"],
       later: ["far"],
       archived: ["away"],
+    });
+    expect(standingOf(agents, NOW).map(({ agent: { id } }) => id)).toEqual(["missed", "keeper"]);
+  });
+
+  it("lists all active standing agents in standingOf even while running or unread, amiss first", () => {
+    const agents = [
+      agent("quiet", { watches: [WORKER], askedAt: 10 }),
+      agent("running", { status: "running", schedules: every(NOW + 1000), askedAt: 20 }),
+      agent("amiss", { schedules: every(NOW - DAY), askedAt: 1 }),
+      agent("archived", { watches: [WORKER], archivedAt: NOW - 10 }),
+      agent("shared", { watches: [WORKER], access: "view" }),
+      agent("oneShot", { schedules: once(NOW + 1000) }),
+    ];
+    expect(standingOf(agents, NOW).map(({ agent: { id } }) => id)).toEqual([
+      "amiss",
+      "running",
+      "quiet",
+    ]);
+    expect(namesOf(agents)).toEqual({
+      needsYou: ["amiss"],
+      working: ["running"],
+      waiting: ["oneShot"],
+      shared: ["shared"],
+      archived: ["archived"],
+    });
+  });
+
+  it("sorts archived agents by archivedAt descending so recently archived ones come first", () => {
+    const agents = [
+      agent("recent-work-archived-earlier", { updatedAt: NOW - 10, archivedAt: NOW - 1000 }),
+      agent("old-work-archived-just-now", { updatedAt: NOW - 5 * DAY, archivedAt: NOW - 5 }),
+    ];
+    expect(namesOf(agents)).toEqual({
+      archived: ["old-work-archived-just-now", "recent-work-archived-earlier"],
     });
   });
 
@@ -70,7 +119,7 @@ describe("the list's sections", () => {
 
   it("brings it back when its time comes, until it is looked at", () => {
     const later = { at: NOW - 5, until: NOW - 1 };
-    expect(namesOf([agent("a", { later })])).toEqual({ new: ["a"] });
+    expect(namesOf([agent("a", { later })])).toEqual({ ready: ["a"] });
     expect(namesOf([agent("a", { later, needsYou: "question" })])).toEqual({ needsYou: ["a"] });
     expect(namesOf([agent("a", { later, seenAt: NOW })])).toEqual({ done: ["a"] });
   });
@@ -82,7 +131,7 @@ describe("the list's sections", () => {
     expect(namesOf([{ ...put, askedAt: NOW }])).toEqual({ done: ["a"] });
     expect(namesOf([put, agent("b", { ...helper, needsAt: NOW - 9 })])).toEqual({ later: ["a"] });
     expect(namesOf([put, agent("b", { ...helper, needsAt: NOW })])).toEqual({ needsYou: ["a"] });
-    expect(namesOf([{ ...put, later: { at: NOW - 5 }, unread: true }])).toEqual({ new: ["a"] });
+    expect(namesOf([{ ...put, later: { at: NOW - 5 }, unread: true }])).toEqual({ ready: ["a"] });
   });
 
   it("goes by a whole family: a parent whose helper asks needs you", () => {
@@ -95,10 +144,11 @@ describe("the list's sections", () => {
 
   it("leaves the open agent where it was as it is read, unless it asks or starts working", () => {
     const unread = agent("a", { unread: true });
-    const keptNew = keep([unread], "a");
-    expect(namesOf([agent("a")], keptNew)).toEqual({ new: ["a"] });
-    expect(namesOf([agent("a", { needsYou: "question" })], keptNew)).toEqual({ needsYou: ["a"] });
-    expect(namesOf([agent("a", { status: "running" })], keptNew)).toEqual({ working: ["a"] });
+    const keptReady = keep([unread], "a");
+    expect(namesOf([agent("a")], keptReady)).toEqual({ ready: ["a"] });
+    expect(namesOf([agent("a", { watches: [WORKER] })], keptReady)).toEqual({ ready: ["a"] });
+    expect(namesOf([agent("a", { needsYou: "question" })], keptReady)).toEqual({ needsYou: ["a"] });
+    expect(namesOf([agent("a", { status: "running" })], keptReady)).toEqual({ working: ["a"] });
 
     const done = agent("b");
     const keptDone = keep([done], "b");
@@ -116,8 +166,9 @@ describe("the list's sections", () => {
       needsYou: ["d"],
     });
 
-    expect(keepsSection(keptNew, "a", "done")).toBe(true);
-    expect(keepsSection(keptNew, "a", "working")).toBe(false);
+    expect(keepsSection(keptReady, "a", "done")).toBe(true);
+    expect(keepsSection(keptReady, "a", undefined)).toBe(true);
+    expect(keepsSection(keptReady, "a", "working")).toBe(false);
     expect(keepsSection(keptAsking, "c", "working")).toBe(false);
   });
 

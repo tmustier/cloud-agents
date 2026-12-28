@@ -3185,6 +3185,97 @@ a.sub:active {
   block-size: 18px;
 }
 
+.standing-page {
+  gap: 20px;
+}
+
+.standing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.standing-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.standing-head > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.standing-head > a:hover .name {
+  text-decoration: underline;
+}
+
+.standing-head .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.standing-head .meta {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-dense);
+}
+
+.standing-head .project {
+  color: var(--semantic-color-text-link);
+}
+
+.standing-member {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.standing-helper {
+  font-size: var(--text-dense);
+  text-decoration: none;
+}
+
+.standing-helper:hover {
+  text-decoration: underline;
+}
+
+.watch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  padding: 6px 8px 6px 14px;
+}
+
+.watch-row > .sign {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--round-full);
+  background: var(--semantic-color-text-positive);
+}
+
+.watch-row > .gist {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.watch-row > .gist a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
+
 .standing {
   display: flex;
   flex-direction: column;
@@ -3514,6 +3605,15 @@ a.sub:active {
 
 .icon {
   position: relative;
+}
+
+.icon .dot {
+  position: absolute;
+  inset: 9px 7px auto auto;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--round-full);
+  background: var(--semantic-color-text-warning);
 }
 
 .icon .count {
@@ -5208,7 +5308,8 @@ img.logo {
   outline-offset: 2px;
 }
 
-.sign[data-mark="needsYou"] {
+.sign[data-mark="needsYou"],
+.sign[data-mark="amiss"] {
   background: var(--semantic-color-text-warning);
   color: var(--semantic-color-background-canvas);
 }

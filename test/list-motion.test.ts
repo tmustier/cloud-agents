@@ -64,9 +64,9 @@ describe("classifyArrival", () => {
   it("highlights attention upgrades and suppresses kept-section release moves", () => {
     expect(classifyArrival("working", "needsYou", "working", "needsYou", false)).toBe("needsYou");
     expect(classifyArrival("working", "needsYou", "working", "failed", false)).toBe("failed");
-    expect(classifyArrival("working", "new", "working", "unread", false)).toBe("new");
+    expect(classifyArrival("working", "ready", "working", "unread", false)).toBe("ready");
     expect(classifyArrival("done", "working", "none", "working", false)).toBe("working");
-    expect(classifyArrival("new", "done", "unread", "none", false)).toBeUndefined();
+    expect(classifyArrival("ready", "done", "unread", "none", false)).toBeUndefined();
     expect(classifyArrival("working", "needsYou", "working", "needsYou", true)).toBeUndefined();
     expect(classifyArrival("needsYou", "needsYou", "needsYou", "needsYou", false)).toBeUndefined();
   });

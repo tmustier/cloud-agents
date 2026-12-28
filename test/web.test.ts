@@ -90,6 +90,7 @@ function ask(method: string, path: string, headers: Record<string, string> = {})
 const kindOf = (path: string) => webRequest(new URL(`https://agents.example${path}`))?.kind;
 
 it("keeps the page's addresses apart from those of the token API", () => {
+  expect(kindOf("/standing")).toBe("page");
   expect(kindOf("/usage")).toBe("page");
   expect(kindOf("/settings")).toBe("page");
   expect(kindOf("/api/usage-report?days=1")).toBe("api");

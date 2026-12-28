@@ -4,17 +4,17 @@ import { familyOf, lastActive, treeOf } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import { isBack, isPutOff } from "../clients/pi-roam/later.ts";
 import { isOff } from "../clients/pi-roam/schedule-label.ts";
+import { isWorkerWatch } from "../clients/pi-roam/watch-label.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
 
 /** The list's sections in their order: by whose move it is, as `whose-move.ts` has it, and what stands apart from that. */
 export const SECTIONS = [
-  { name: "needsYou", heading: "Needs you" },
   { name: "pinned", heading: "Pinned" },
+  { name: "needsYou", heading: "Needs you" },
+  { name: "ready", heading: "Ready" },
   { name: "working", heading: "Working" },
-  { name: "new", heading: "New" },
   { name: "waiting", heading: "Waiting" },
   { name: "done", heading: "Done" },
-  { name: "standing", heading: "Standing" },
   { name: "shared", heading: "Shared with you" },
   { name: "later", heading: "Later" },
   { name: "archived", heading: "Archived" },
@@ -53,7 +53,20 @@ export function dueOf(node: AgentNode): number | undefined {
   return later === undefined ? (Number.isFinite(next) ? next : undefined) : later.until;
 }
 
-function sectionOf(node: AgentNode, now: number): SectionName {
+/** Whether a family has a repeating schedule or a Cloudflare Worker watch. */
+export function hasStanding(family: ReadonlyArray<AgentRow>): boolean {
+  return family.some(
+    ({ watches = [], schedules = [] }) =>
+      watches.some(isWorkerWatch) || schedules.some(({ time }) => !("once" in time)),
+  );
+}
+
+/** Whether a family has a schedule that missed its last run or whose script failed. */
+export function isAmiss(node: AgentNode, now: number): boolean {
+  return familyOf(node).some(({ schedules = [] }) => isOff(schedules, now));
+}
+
+function sectionOf(node: AgentNode, now: number): SectionName | undefined {
   const { agent } = node;
   if (agent.archivedAt !== undefined) {
     return "archived";
@@ -66,22 +79,22 @@ function sectionOf(node: AgentNode, now: number): SectionName {
     return "later";
   }
   const sign = signOf(node);
-  if (sign === "needsYou" || sign === "failed") {
-    return "needsYou";
-  }
   if (family.some(({ pinned }) => pinned === true)) {
     return "pinned";
+  }
+  if (sign === "needsYou" || sign === "failed" || isAmiss(node, now)) {
+    return "needsYou";
+  }
+  if (sign === "unread" || isBack(agent, family, now)) {
+    return "ready";
   }
   if (sign === "working" || sign === "retrying") {
     return "working";
   }
-  if (sign === "unread" || isBack(agent, family, now)) {
-    return "new";
-  }
   if (isAwaiting(node)) {
     return sleepsLong(family, now) ? "later" : "waiting";
   }
-  return family.some((one) => moveOf(one).state === "standing") ? "standing" : "done";
+  return family.some((one) => moveOf(one).state === "standing") ? undefined : "done";
 }
 
 const treesOf = (agents: ReadonlyArray<AgentRow>): ReadonlyArray<AgentNode> => [
@@ -90,11 +103,15 @@ const treesOf = (agents: ReadonlyArray<AgentRow>): ReadonlyArray<AgentNode> => [
 ];
 
 /** Whether `kept` still holds an agent in `kept.section` when its live state would place it in `section`. */
-export function keepsSection(kept: Kept | undefined, id: string, section: SectionName): boolean {
+export function keepsSection(
+  kept: Kept | undefined,
+  id: string,
+  section: SectionName | undefined,
+): boolean {
   return (
     kept?.id === id &&
-    (kept.section === "new" || kept.section === "working") &&
-    (section === "new" || section === "waiting" || section === "done" || section === "standing")
+    (kept.section === "ready" || kept.section === "working") &&
+    (section === undefined || section === "ready" || section === "waiting" || section === "done")
   );
 }
 
@@ -104,7 +121,8 @@ export function keep(
   now = Date.now(),
 ): Kept | undefined {
   const node = treesOf(agents).find((one) => one.agent.id === id);
-  return node && { id, section: sectionOf(node, now) };
+  const section = node && sectionOf(node, now);
+  return section === undefined ? undefined : { id, section };
 }
 
 /** When a family last did something, or came back into sight. */
@@ -112,6 +130,9 @@ const lastNews = (node: AgentNode): number =>
   Math.max(lastActive(node), node.agent.later?.until ?? 0);
 
 const lastAsked = ({ agent }: AgentNode) => agent.askedAt ?? agent.createdAt;
+
+const archivedAtOf = (node: AgentNode): number =>
+  Math.max(...familyOf(node).map(({ archivedAt = 0 }) => archivedAt));
 
 /** Whether nothing happened in a family for days. */
 function isResting(node: AgentNode, section: SectionName, now: number): boolean {
@@ -121,28 +142,32 @@ function isResting(node: AgentNode, section: SectionName, now: number): boolean 
 }
 
 /**
- * Every agent with those it started, in the section of whose move it is. In one, those with news come newest first,
- * and the others as the person last wrote to them; a schedule that went wrong comes before those that work.
+ * Every agent with those it started, in the section of whose move it is. Quiet standing jobs live in their own view
+ * (`standingOf`) unless they need attention, are running, or have something unread.
  */
 export function sectionsOf(
   agents: ReadonlyArray<AgentRow>,
   now: number,
   kept?: Kept,
 ): Array<Section> {
-  const placed = treesOf(agents).map((node) => {
+  const placed = treesOf(agents).flatMap((node) => {
     const section = sectionOf(node, now);
     const isKept = kept !== undefined && keepsSection(kept, node.agent.id, section);
-    return { node, section: isKept ? kept.section : section };
+    const placedSection = isKept ? kept.section : section;
+    return placedSection === undefined ? [] : [{ node, section: placedSection }];
   });
-  const isAmiss = (node: AgentNode) =>
-    familyOf(node).some(({ schedules = [] }) => isOff(schedules, now));
   return SECTIONS.flatMap(({ name, heading }) => {
-    const byNews = name === "new" || name === "done" || name === "archived";
+    const byNews = name === "ready" || name === "done";
     const all = placed
       .filter(({ section }) => section === name)
       .map(({ node }) => node)
-      .toSorted((a, b) => (byNews ? lastNews(b) - lastNews(a) : lastAsked(b) - lastAsked(a)))
-      .toSorted((a, b) => (name === "standing" ? Number(isAmiss(b)) - Number(isAmiss(a)) : 0))
+      .toSorted((a, b) =>
+        name === "archived"
+          ? archivedAtOf(b) - archivedAtOf(a) || lastNews(b) - lastNews(a)
+          : byNews
+            ? lastNews(b) - lastNews(a)
+            : lastAsked(b) - lastAsked(a),
+      )
       .toSorted((a, b) =>
         name === "later" ? (dueOf(a) ?? Number.MAX_VALUE) - (dueOf(b) ?? Number.MAX_VALUE) : 0,
       );
@@ -150,6 +175,16 @@ export function sectionsOf(
     const nodes = all.filter((node) => !resting.includes(node));
     return all.length === 0 ? [] : [{ name, heading, nodes, resting }];
   });
+}
+
+/** Own active agents that run on a repeating schedule or watch a Worker, amiss ones first. */
+export function standingOf(agents: ReadonlyArray<AgentRow>, now: number): Array<AgentNode> {
+  return treeOf(
+    agents.filter(({ archivedAt, access }) => archivedAt === undefined && access === undefined),
+  )
+    .filter((node) => hasStanding(familyOf(node)))
+    .toSorted((a, b) => lastAsked(b) - lastAsked(a))
+    .toSorted((a, b) => Number(isAmiss(b, now)) - Number(isAmiss(a, now)));
 }
 
 /** A project that agents in the list are in, or none, with how many families are in it. */

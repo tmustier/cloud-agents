@@ -49,19 +49,20 @@ import { openSearch, SearchTrigger } from "./palette.tsx";
 import {
   dueOf,
   inProject,
+  isAmiss,
   keep,
   keepsSection,
   projectsIn,
   SECTIONS,
   sectionsOf,
+  standingOf,
 } from "./sections.ts";
 import type { InProject, Kept, SectionName } from "./sections.ts";
 import { startedWords } from "./started.ts";
 import { followSwipes } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
 
-// agent-default (not a user rule): 2026-12-26 — what is over or put off starts folded.
-const FOLDED: ReadonlySet<string> = new Set(["archived", "later"]);
+const FOLDED: ReadonlySet<string> = new Set(["done", "archived", "later"]);
 
 // agent-default (not a user rule): 2026-12-27 — how many likely-next chats are prefetched in the background.
 const MOST_AHEAD = 6;
@@ -172,6 +173,7 @@ export function AgentList({
   problem,
   selected,
   refresh,
+  onPrefetchStanding,
   onPrefetchUsage,
   onPrefetchSettings,
 }: {
@@ -180,6 +182,7 @@ export function AgentList({
   problem: Problem | undefined;
   selected: string | undefined;
   refresh: () => Promise<void>;
+  onPrefetchStanding?: () => void;
   onPrefetchUsage?: () => void;
   onPrefetchSettings?: () => void;
 }) {
@@ -193,6 +196,8 @@ export function AgentList({
     isSwiping,
   );
   const { sections, now } = useSections(agents, useKept(agents, selected));
+  const standing = useMemo(() => standingOf(agents ?? [], now), [agents, now]);
+  const standingAmiss = standing.some((node) => isAmiss(node, now));
   const [folds, toggleFold] = useFolds();
   const [layoutVersion, setLayoutVersion] = useState(0);
   const bumpLayout = useCallback(() => setLayoutVersion((version) => version + 1), []);
@@ -231,8 +236,16 @@ export function AgentList({
     }
     return { meta: nextMeta, sectionCounts: counts };
   }, [shown, folds]);
-  const asking = sections.find(({ name }) => name === "needsYou")?.nodes.length ?? 0;
-  const askingHere = shown.find(({ name }) => name === "needsYou")?.nodes.length ?? 0;
+  const countAsking = (list: ReadonlyArray<{ name: SectionName; nodes: ReadonlyArray<AgentNode> }>) =>
+    list
+      .filter(({ name }) => name === "pinned" || name === "needsYou")
+      .flatMap(({ nodes }) => nodes)
+      .filter((node) => {
+        const mark = signOf(node);
+        return mark === "needsYou" || mark === "failed" || isAmiss(node, now);
+      }).length;
+  const asking = countAsking(sections);
+  const askingHere = countAsking(shown);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const prevAsking = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -332,7 +345,13 @@ export function AgentList({
           >
             <SearchIcon />
           </button>
-          <ListMenu onPrefetchUsage={onPrefetchUsage} onPrefetchSettings={onPrefetchSettings} />
+          <ListMenu
+            standingCount={standing.length}
+            standingAmiss={standingAmiss}
+            onPrefetchStanding={onPrefetchStanding}
+            onPrefetchUsage={onPrefetchUsage}
+            onPrefetchSettings={onPrefetchSettings}
+          />
           <button
             type="button"
             className="icon only-wide drags"
@@ -373,11 +392,13 @@ export function AgentList({
                   key={name}
                   id={name}
                   heading={heading}
+                  agents={agents ?? []}
                   nodes={nodes}
                   resting={resting}
                   selected={selected}
                   now={now}
                   folded={folds.has(name)}
+                  hideHeading={name === "needsYou" && !shown.some((one) => one.name === "pinned")}
                   onToggle={() => toggleFold(name)}
                   onLayoutChange={bumpLayout}
                   refresh={refresh}
@@ -405,9 +426,15 @@ export function AgentList({
 
 /** What the list's bar has no room for. */
 function ListMenu({
+  standingCount,
+  standingAmiss,
+  onPrefetchStanding,
   onPrefetchUsage,
   onPrefetchSettings,
 }: {
+  standingCount: number;
+  standingAmiss: boolean;
+  onPrefetchStanding: (() => void) | undefined;
   onPrefetchUsage: (() => void) | undefined;
   onPrefetchSettings: (() => void) | undefined;
 }) {
@@ -415,10 +442,24 @@ function ListMenu({
     <Popover.Root>
       <Popover.Trigger className="icon" aria-label="Settings and more">
         <MoreIcon />
+        {standingAmiss && <span className="dot" aria-hidden="true" />}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="end" sideOffset={4}>
           <Popover.Popup className="list-menu" aria-label="Settings and more">
+            <Popover.Close
+              className="menu-item"
+              onPointerDown={onPrefetchStanding}
+              onPointerEnter={onPrefetchStanding}
+              onClick={() => go("/standing")}
+            >
+              <span>Standing</span>
+              {standingCount > 0 && (
+                <span className={standingAmiss ? "retrying count" : "quiet count"}>
+                  {standingCount}
+                </span>
+              )}
+            </Popover.Close>
             <Popover.Close
               className="menu-item"
               onPointerDown={onPrefetchSettings}
@@ -744,11 +785,13 @@ function useFolds(): [ReadonlySet<SectionName>, (id: SectionName) => void] {
 function Group({
   id,
   heading,
+  agents,
   nodes,
   resting,
   selected,
   now,
   folded,
+  hideHeading,
   onToggle,
   onLayoutChange,
   refresh,
@@ -757,6 +800,7 @@ function Group({
 }: {
   id: SectionName;
   heading: string;
+  agents: ReadonlyArray<AgentRow>;
   /** Approvals to decide on, before the agents. */
   cards: ReactNode;
   /** The agents that those are from. */
@@ -766,26 +810,29 @@ function Group({
   selected: string | undefined;
   now: number;
   folded: boolean;
+  hideHeading: boolean;
   onToggle: () => void;
   onLayoutChange: () => void;
   refresh: () => Promise<void>;
 }) {
   return (
     <div className="group" data-section={id}>
-      {id === "needsYou" ? (
+      {hideHeading ? (
         // The page's title says it, and how many.
         <h2 className="sr-only">{heading}</h2>
       ) : (
         <div className="head" data-flip-id={`head:${id}`} data-flip-section={id}>
           <h2>
             <button type="button" aria-expanded={!folded} onClick={onToggle}>
-              {folded && id !== "later" && <Marks nodes={nodes} />}
+              {folded && id !== "later" && <Marks nodes={nodes} now={now} />}
               {heading}
               <span className="count">{nodes.length + resting.length}</span>
               <ChevronIcon />
             </button>
           </h2>
-          {id === "done" && !folded && <Sweep nodes={[...nodes, ...resting]} refresh={refresh} />}
+          {id === "done" && (
+            <Sweep agents={agents} nodes={[...nodes, ...resting]} refresh={refresh} />
+          )}
         </div>
       )}
       {!folded && cards}
@@ -814,19 +861,23 @@ function Group({
   );
 }
 
-/** Archives what a repository has taken as far as it goes. */
+/** Archives every finished agent in the section, with a moment to take it back. */
 function Sweep({
+  agents,
   nodes,
   refresh,
 }: {
+  agents: ReadonlyArray<AgentRow>;
   nodes: ReadonlyArray<AgentNode>;
   refresh: () => Promise<void>;
 }) {
   const archive = useArchive(refresh);
-  const landed = nodes.flatMap((node) => (signOf(node) === "done" ? [node.agent] : []));
-  return landed.length === 0 ? null : (
-    <button type="button" className="sweep" onClick={() => archive(landed)}>
-      Archive {landed.length} merged
+  const archivable = nodes.flatMap((node) =>
+    canArchive(agents, node.agent.id) ? [node.agent] : [],
+  );
+  return archivable.length === 0 ? null : (
+    <button type="button" className="sweep" onClick={() => archive(archivable)}>
+      Archive all
     </button>
   );
 }
@@ -880,9 +931,12 @@ function Resting({
   );
 }
 
-const MARK_WORDS: Record<Exclude<Mark, "none">, string> = {
+type ShownMark = Mark | "amiss";
+
+const MARK_WORDS: Record<Exclude<ShownMark, "none">, string> = {
   needsYou: "needs you",
   failed: "failed",
+  amiss: "schedule missed or failed",
   working: "working",
   retrying: "held up by its model, tries again by itself",
   unread: "unread",
@@ -891,12 +945,15 @@ const MARK_WORDS: Record<Exclude<Mark, "none">, string> = {
 };
 
 /** The mark of a family; an unread one that goes on by itself shows both. */
-export function NodeSign({ node }: { node: AgentNode }) {
+export function NodeSign({ node, now }: { node: AgentNode; now?: number }) {
   const mark = signOf(node);
+  if (mark === "none" && now !== undefined && isAmiss(node, now)) {
+    return <MarkSign mark="amiss" />;
+  }
   return <MarkSign mark={mark} goesOn={mark === "unread" && isAwaiting(node)} />;
 }
 
-export function MarkSign({ mark, goesOn = false }: { mark: Mark; goesOn?: boolean }) {
+export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: boolean }) {
   return mark === "none" ? (
     <span className="sign" />
   ) : (
@@ -909,17 +966,22 @@ export function MarkSign({ mark, goesOn = false }: { mark: Mark; goesOn?: boolea
     >
       {mark === "done" && <DoneIcon />}
       {mark === "needsYou" && "?"}
-      {mark === "failed" && "!"}
+      {(mark === "failed" || mark === "amiss") && "!"}
     </span>
   );
 }
 
 /** The marks among `nodes` that a folded group would otherwise hide. */
-export function Marks({ nodes }: { nodes: ReadonlyArray<AgentNode> }) {
-  const marks = new Set(nodes.map(signOf));
-  return (["needsYou", "failed", "working", "retrying", "unread", "waiting"] as const).flatMap(
-    (mark) => (marks.has(mark) ? [<MarkSign key={mark} mark={mark} />] : []),
+export function Marks({ nodes, now }: { nodes: ReadonlyArray<AgentNode>; now?: number }) {
+  const marks = new Set<ShownMark>(
+    nodes.map((node) => {
+      const mark = signOf(node);
+      return mark === "none" && now !== undefined && isAmiss(node, now) ? "amiss" : mark;
+    }),
   );
+  return (
+    ["needsYou", "failed", "amiss", "working", "retrying", "unread", "waiting"] as const
+  ).flatMap((mark) => (marks.has(mark) ? [<MarkSign key={mark} mark={mark} />] : []));
 }
 
 /** The section of the agent on screen, as it was when it was opened, cleared once it moves out of it. */
@@ -1086,8 +1148,8 @@ function kindOf(agent: AgentRow, asker: AgentRow | undefined, now: number): stri
   if (agent.retry !== undefined) {
     return "retry";
   }
-  const isAmiss = moveOf(agent).state === "standing" && isOff(agent.schedules ?? [], now);
-  return isAmiss ? "amiss" : (asker ?? agent).needsYou;
+  const off = moveOf(agent).state === "standing" && isOff(agent.schedules ?? [], now);
+  return off ? "amiss" : (asker ?? agent).needsYou;
 }
 
 /** One agent: what it asks, does, waits for or came to, and the project it is in. One that another started says so only when it needs its owner. */
@@ -1129,7 +1191,7 @@ function Row({
   ].filter((part) => part !== undefined);
   return (
     <>
-      {isAway ? <span className="sign" /> : <NodeSign node={node} />}
+      {isAway ? <span className="sign" /> : <NodeSign node={node} now={now} />}
       <span className="name" data-unread={!isAway && (comesBack || agent.unread)}>
         {agent.name}
       </span>

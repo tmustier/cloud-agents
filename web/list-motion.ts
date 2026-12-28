@@ -6,19 +6,18 @@ import { SECTIONS } from "./sections.ts";
 import type { SectionName } from "./sections.ts";
 
 export const SECTION_RANK: Readonly<Record<SectionName, number>> = {
-  needsYou: 0,
-  pinned: 1,
-  working: 2,
-  new: 3,
+  pinned: 0,
+  needsYou: 1,
+  ready: 2,
+  working: 3,
   waiting: 4,
   done: 5,
-  standing: 6,
-  shared: 7,
-  later: 8,
-  archived: 9,
+  shared: 6,
+  later: 7,
+  archived: 8,
 };
 
-export type ArrivalKind = "needsYou" | "failed" | "new" | "working";
+export type ArrivalKind = "needsYou" | "failed" | "ready" | "working";
 
 export type AgentMeta = {
   readonly section: SectionName;
@@ -189,10 +188,10 @@ export function classifyArrival(
     return "needsYou";
   }
   if (
-    (nextSection === "new" && prevSection !== "new") ||
+    (nextSection === "ready" && prevSection !== "ready") ||
     (nextMark === "unread" && prevMark !== "unread")
   ) {
-    return "new";
+    return "ready";
   }
   if (nextSection === "working" && prevSection !== "working") {
     return "working";
