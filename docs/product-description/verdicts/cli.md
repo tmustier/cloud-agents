@@ -23,7 +23,7 @@
 | CLI-21 | left | `stop --tree` remains explicit; `mv`, `share`, `archive` and `restore` describe family scope in help. Changing default stop scope could destroy more work. |
 | CLI-22 | fixed | `cli/login.ts` checks the terminal before prompting; sign-ins needing no local answer can still run without one. |
 | CLI-23 | fixed | `findProject` supplies the saved name to `mv`; `projects` handles singular. Counts still describe agents listed versus family members moved. |
-| CLI-24 | left | Worker restoration by message concerns the addressed agent. `formatFleetTree` places a child at the root if its parent is absent; not a CLI-only choice. |
+| CLI-24 | duplicate | AR-4. Worker restoration by message concerns the addressed agent. `formatFleetTree` places a child at the root if its parent is absent; not a CLI-only choice. |
 | CLI-25 | fixed | `test/cli.test.ts` exercises the real executable with stub responses for options, stdin, exact calls, history and unanswered exits. |
 | CLI-26 | fixed | Identical calls (AP-11): `approvals` prints `prefix/agent/task`; both decision commands pass the agent and task to `readAskingCall`. |
 | CLI-27 | fixed | `approvals --all` distinguishes expired, withdrawn and decided-but-undelivered calls. Mocked history test covers all three; withdrawal depends on the integrated Worker field. |

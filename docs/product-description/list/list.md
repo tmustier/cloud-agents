@@ -12,7 +12,7 @@ In the preview, “8 need you” is a button that scrolls to the top. “Pinned�
 
 ### Starting
 
-“Agents” becomes “1 needs you” or “N need you” when there are families needing attention, counting Pinned too. Search, “Settings and more” and “New agent” are available at the top. The menu includes “Standing”, “Settings”, “Usage” and “Notifications”. The Standing count includes repeating schedules and Worker watches; a problem adds a dot. “No agents yet. Start one with +.” is for an empty account, not a list waiting to load.
+“Agents” becomes “1 needs you” or “N need you” when there are families needing attention, counting Pinned too. Search and “Settings and more” are at the top. The phone’s + stays at bottom right; hold or slide from it to choose a project. A wide screen has + in the bar. The menu includes “Standing”, “Settings”, “Usage” and “Notifications”. The Standing count includes repeating schedules and Worker watches; a problem adds a dot. “No agents yet. Start one with +.” is for an empty account, not a list waiting to load.
 
 Projects appear as a sideways strip when there are at least two choices, including “No project” where applicable. They come from the owner’s families outside Archived, newest request to the head first. Hovering or picking holds their order. Pick again to clear. The list, count, approval cards and + follow that choice; Search and Standing do not.
 

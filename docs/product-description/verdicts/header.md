@@ -14,7 +14,7 @@
 | H-10 | fixed | The chip is the sole added comment. Unadded fields survive folding, repeated line press and closing the panel within this chat. Reload or leaving the agent still ends a local field. |
 | H-11 | fixed | Line tests selection at click time. A noncollapsed pointer selection does not open the field; keyboard activation works. |
 | H-12 | fixed | No stat remains. Roomy panel switches use replacement history rather than pushing each toggle. |
-| H-13 | gone | Narrow chat has a name and More; no diff counter or squeezed figures line. Model and level are in the sheet. |
+| H-13 | gone | The name is in More and the accessible heading, not a line over the phone chat. No diff counter. Model and level are in the sheet. |
 | H-14 | gone | The clipped press target is gone; More is a separate button. |
 | H-15 | gone | No narrow subtitle rotates through repository, activity and figures. More has an accessible description. |
 | H-16 | fixed | Rename agent has Cancel, rejects blank and unchanged names, retains typed input on errors and closes after success. Previewed with Changes alongside. |

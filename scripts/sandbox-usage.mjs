@@ -81,8 +81,16 @@ const withProject = ready.filter((r) => r.projectMs !== undefined);
 console.log(
   `  project set up, s after the start: ${quantiles(withProject.map((r) => seconds(r.projectMs)))}`,
 );
+const loaded = ready.filter((r) => r.kbMs !== undefined);
 console.log(
-  `  knowledge base loaded, s after the start: ${quantiles(ready.filter((r) => r.kbMs !== undefined).map((r) => seconds(r.kbMs)))}`,
+  `  knowledge base loaded, s after the start: ${quantiles(loaded.map((r) => seconds(r.kbMs)))}`,
+);
+const downloads = loaded.filter((r) => r.kbBytes > 0);
+console.log(
+  `    when it was downloaded, s: ${quantiles(downloads.map((r) => seconds(r.kbMs)))}, MB/s: ${quantiles(downloads.map((r) => Math.round(r.kbBytes / 1e3 / r.kbMs)))}`,
+);
+console.log(
+  `    when the machine had it, s: ${quantiles(loaded.filter((r) => r.kbBytes === 0).map((r) => seconds(r.kbMs)))}`,
 );
 
 const usage = await events("sandbox_usage");

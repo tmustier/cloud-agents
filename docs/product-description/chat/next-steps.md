@@ -91,7 +91,7 @@ Source: `web/shortcuts.ts`, `web/palette.tsx`, `web/questions.tsx`, `src/sharing
 | Reload, lock, hide, quit | Hiding dispatches holds early. A reload discards local editing. A hard kill can lose a press before dispatch. Pending server questions return with the list. |
 | No network, lost stream, sign-out | No new suggested replies while the chat is cut off. A failed answer can show a problem; a lost response may follow an accepted answer. Reopen to check. |
 | Another device or member | No shared draft of a card answer. Of two owner answers to the same question, one can be accepted. The other device can still show the old card until refreshed. |
-| Archive, move, restore | A move or rename does not answer a question. Stop-and-archive can end the run. Restoring is not sending. |
+| Archive, move, restore | A move or rename does not answer a question. Stop-and-archive can end the run. Archived questions remain recorded but have no answer controls. Restore makes them available again without sending a message. |
 | Resize or cancelled touch | No change to the agent without a completed press. |
 
 ## Interactions with other systems

@@ -1,8 +1,8 @@
 #!/bin/sh
-# The owner's knowledge base. The platform unpacks a snapshot into /opt/kb when the sandbox starts;
+# The owner's knowledge base. The platform mounts its published snapshot at /opt/kb/store when the sandbox starts;
 # wait for it on first use, then run the store's own kb command.
 i=0
-while [ ! -e /opt/kb/.ready ]; do
+while [ ! -e /opt/kb/store/REVISION ]; do
   if [ -e /opt/kb/.failed ]; then echo "kb: the knowledge base snapshot failed to load: $(cat /opt/kb/.failed)" >&2; exit 1; fi
   [ $i -eq 0 ] && echo "kb: waiting for the knowledge base to finish loading…" >&2
   i=$((i + 1))

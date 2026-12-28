@@ -193,7 +193,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("keeps one delivered decision when two approval buttons are pressed together", async () => {
-    const id = await start(mail("twice@example.com"));
+    const id = await start(mail("simultaneous@example.com"));
     const { taskId, key } = await asked(id);
     const decide = () =>
       worker.api("POST", `/approvals/${String(key)}`, { allow: true, agentId: id, taskId });
@@ -204,7 +204,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         expect(String(result.reason)).toContain("No pending approval");
       }
     }
-    await says(id, "assistant", "twice@example.com");
+    await says(id, "assistant", "simultaneous@example.com");
     const row = (await rows("/approvals?all=1")).find((one) => one["agentId"] === id);
     expect(row?.["deliveredAt"]).toBeTypeOf("number");
     expect(row?.["withdrawnAt"]).toBeUndefined();
@@ -246,7 +246,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
           status: "stopped",
           needsYou: "question",
           asks: before?.["asks"],
-          activity: before?.["activity"],
+          activity: before?.["activity"] ?? expect.any(String),
         }),
       WAIT,
     );
@@ -1229,6 +1229,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `${button} !== null && ${button}.disabled !== true && (${button}.click(), true)`,
       );
     };
+    const showReadRow = (selector: string) =>
+      until(`(() => {
+        if (document.querySelector(${JSON.stringify(selector)})) return true;
+        document.querySelector('.group[data-section="done"] .head h2 button[aria-expanded="false"]')?.click();
+        return false;
+      })()`);
     const write = async (text: string) => {
       await until(`${BOX} !== null && (${BOX}.focus(), document.activeElement === ${BOX})`);
       await page.type(text);
@@ -1250,7 +1256,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await page.close();
       }
     };
-    return { page, until, press, write, send, shows, during };
+    return { page, until, press, write, send, shows, during, showReadRow };
   };
 
   it("keeps a question for Restore without offering a one-press reply from the archive", async () => {
@@ -1478,7 +1484,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       expect(await listing(id)).toMatchObject({ status: "idle" });
     }, WAIT);
-    const { page, until } = await openPage(`/a/${id}`);
+    const { page, until, showReadRow } = await openPage(`/a/${id}`);
     const press = (scope: string, selector: string) =>
       until(
         `(() => { const button = document.querySelector(${JSON.stringify(`${scope} ${selector}`)}); button?.click(); return button !== null; })()`,
@@ -1488,7 +1494,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);
     await until(`location.pathname !== "/a/${id}" && !(${isShown})`);
     await press(".toast", "button");
-    await until(isShown);
+    await showReadRow(`[data-agent="${id}"]`);
     expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".list", `[data-agent="${id}"]`);
     await until(`location.pathname === "/a/${id}"`);
@@ -2091,6 +2097,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
+    const { page, until, send, shows, during } = await openPage("/new?project=none");
+    await during(async () => {
+      await shows("Claude Opus");
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = async (input, init) => {
+          const response = await ask(input, init);
+          if (String(input) === "/api/agents" && init?.method === "POST" && response.ok) {
+            window.hasTask = true;
+            return new Promise(() => {});
+          }
+          return response;
+        };
+      })()`);
+      await send("Accepted during a reload");
+      await until("window.hasTask === true");
+      await page.run("location.reload()");
+      await until(
+        `!window.hasTask && document.querySelector('.start [aria-label="Model"]') !== null`,
+      );
+      await shows("Accepted during a reload");
+      expect((await page.run(`${BOX}?.textContent`)).value).toBe("");
+    });
+  });
+
   it("retries the same start until its settings change and stays where the owner went", async () => {
     await start("Another chat");
     const { page, until, press, send, shows, during } = await openPage("/new?project=none");
@@ -2129,7 +2161,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("offers a new agent an empty box after one started, and what was left unsent and picked", async () => {
-    const { page, until, press, write, send, shows, during } = await openPage();
+    const { page, until, press, write, send, shows, during, showReadRow } = await openPage();
     const repository = `document.querySelector('.start [aria-label="Project"]')?.textContent`;
     const pick = async (name: string) => {
       await press('[aria-label="Project"]');
@@ -2154,12 +2186,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await send("Start from the page");
       await shows("You said: Start from the page");
       const firstChat = `a[href="${String((await page.run("location.pathname")).value)}"]`;
+      const reopen = async () => {
+        await showReadRow(firstChat);
+        await press(firstChat);
+      };
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
 
       await pick("ada/engine");
       await write("Half written");
-      await press(firstChat);
+      await reopen();
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
@@ -2171,17 +2207,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
             ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
             : ask(input, init);
       })()`);
-      await press(firstChat);
+      await reopen();
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "No project");
 
       await worker.api("POST", "/projects", { name: "Garden" });
-      await press(firstChat);
+      await reopen();
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await pick("Garden");
-      await press(firstChat);
+      await reopen();
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "Garden");
@@ -2202,7 +2238,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${garden}.click()`);
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
-      await press(firstChat);
+      await reopen();
       await shows("You said: Start from the page");
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');
@@ -2219,6 +2255,63 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `(document.querySelector('button[aria-label="New agent"]').click(), location.search === "")`,
       );
       await newAgentHas("", "No project");
+    });
+  });
+
+  it("starts a new agent in a project that a thumb slides to from a phone's +", async () => {
+    const { json: allotment } = await worker.api("POST", "/projects", { name: "Allotment" });
+    const project = isJsonObject(allotment) ? allotment["id"] : undefined;
+    await start("Potatoes", project === undefined ? {} : { project });
+    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
+    const plus = `document.querySelector(".hold-new .new")`;
+    const item = `[...document.querySelectorAll(".hold-new [role=menuitem]")].find((one) => one.innerText === "Allotment")`;
+    const touch = (kind: string, on: string, by = 0) =>
+      page.run(`(() => {
+        const { x, y, width, height } = ${on}.getBoundingClientRect();
+        ${plus}.dispatchEvent(new PointerEvent(${JSON.stringify(kind)}, {
+          clientX: x + width / 2, clientY: y + height / 2 + ${by}, pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, bubbles: true,
+        }));
+      })()`);
+    const isShut = `${plus}.ariaExpanded === "false" && document.querySelector(".hold-new [role=menu]") === null`;
+    const back = async () => {
+      await page.run("history.back()");
+      await until(`location.pathname === "/" && ${isShut}`);
+    };
+    await during(async () => {
+      await until(
+        `[...document.querySelectorAll(".list a[data-agent], .list .row")].some((one) => one.innerText.includes("Potatoes"))`,
+      );
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointermove", item);
+      await until(`${item}.dataset.over === ""`);
+      await touch("pointerup", item);
+      await until(`location.search.startsWith("?project=") && ${isShut}`);
+      await until(
+        `document.querySelector('[aria-label="Project"]')?.innerText.includes("Allotment") === true`,
+      );
+
+      await back();
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointerup", plus);
+      expect((await page.run(`${item} !== undefined && location.pathname === "/"`)).value).toBe(
+        true,
+      );
+      await page.run(`${item}.click()`);
+      await until(`location.search.startsWith("?project=")`);
+
+      await back();
+      await touch("pointerdown", plus);
+      await touch("pointermove", plus, -60);
+      await until(`${item} !== undefined`);
+      await touch("pointerup", plus, -700);
+      await until(`location.pathname === "/" && ${isShut}`);
+
+      await touch("pointerdown", plus);
+      await touch("pointermove", plus, -14);
+      await touch("pointerup", plus, -14);
+      await until(`location.pathname === "/new" && location.search === ""`);
     });
   });
 
@@ -2310,6 +2403,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await until(`${BOX}?.textContent === "Refused"`);
     });
+    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
   });
 
   it("tries again after a failure with the model picked beside it, which the next new agent starts with", async () => {

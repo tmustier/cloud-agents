@@ -41,7 +41,7 @@ Choosing a model, level or speed submits the combination without sending a messa
 
 ### While the agent works
 
-A new measured answer updates context and cache. Until then the token count and window stay paired with the measured model if known, not the optimistic choice. The meter changes colour at 80% and 95%. A summary or reset makes the count unknown until measured again. A missing model window is not an unlimited window.
+A new measured answer updates context and cache. Until then the token count and limit stay paired with the measured model if known, not the optimistic choice. The denominator is its compaction limit when one is set, otherwise its context window. A model advertised as supporting a million tokens can compact at 500,000 here: 250,000 tokens then reads as half full, not a quarter. The meter changes colour at 80% and 95%. A summary or reset makes the count unknown until measured again. A missing model window is not an unlimited window.
 
 The bar ring is for the owner and can be absent if there are no live plan windows. Press it for the provider, each window’s share left and reset time when used, “This chat” with its context percentage, and the link to the breakdown. Limits expire with time; opening this panel does not ask the provider to perform a new generation.
 

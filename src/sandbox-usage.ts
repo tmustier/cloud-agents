@@ -63,6 +63,8 @@ export type SandboxEvent =
       reason: WakeReason;
       projectMs: number | undefined;
       kbMs: number | undefined;
+      /** What the knowledge base's load downloaded: 0 when the machine had the published image. */
+      kbBytes: number | undefined;
     }
   | ({ event: "sandbox_usage"; instance: string } & SandboxUsage)
   | { event: "sandbox_stopped"; instance: string; why: "idle" | "scripts" | "asked" };

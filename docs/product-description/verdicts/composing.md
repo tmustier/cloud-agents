@@ -21,9 +21,9 @@ Compared [December 26](../raw/composing.md) with `8fc68b4` and the changes in `8
 | SE-15 | left | There is no general recall after dispatch. Cancelling fetch cannot undo server acceptance. SE-4 orders Stop after dispatch; withdrawal applies only while waiting. |
 | SE-16 | duplicate | SE-2 records the original author and text on the Worker, never transfers another participant’s input into a draft. |
 | SE-17 | duplicate | AP-1 and AP-2 own the lifetime of the approval and late decisions. |
-| SE-18 | left | Sending intentionally restores that agent. `Chat` does not add another pre-send warning; a restore prompt would change the direct reply path. |
+| SE-18 | fixed | “Send to restore” in the archived composer now says what submission will do. Only the recipient is restored. Offline archived-question regression. |
 | CO-1 | fixed | `Control` keeps a dated empty draft. An untouched box rechecks on focus and new receipts. Sent in one of two tabs, checked both after reload/focus: both empty. Concurrent edits remain separate (CO-11). |
-| CO-2 | left | `page.css` hides next steps during composition. Keeping unrelated actions visible around a phone keyboard is a layout choice distinct from fitting the replies (PD-2). |
+| CO-2 | duplicate | NS-9. Next steps hide during composition; the explicit question remains. |
 | CO-3 | left | `MessageChipView` still uses a paperclip for file and path. Selected chips can be deleted; adding a separate touch control inside the shared rich editor needs a chip design. |
 | CO-4 | left | `Suggestions` fetches on opening and `Sandbox.listFiles` starts a sandbox. The on-demand listing has no offline index; delaying it would change when suggestions exist. |
 | CO-5 | duplicate | G-2 covers unknown slash text; B-16 and the header/menu action cover the scope of stopping. `Chat.commands` reuses the same actions. |

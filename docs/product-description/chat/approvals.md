@@ -2,7 +2,7 @@
 
 ## Summary
 
-An approval belongs to **one call**, not to an agent, a draft or the idea of sending something. The difference from [a question](next-steps.md) is that here the call has already been prepared. “Approve” lets the service try it; “Don’t” refuses it. Sending a correction in the chat does **not** change it. To change a recipient, for example, decline and tell the agent what to change. The owner of the agent decides, even if another person wrote to it.
+An approval belongs to **one call**, not to an agent, a draft or the idea of sending something. The difference from [a question](next-steps.md) is that here the call has already been prepared. “Approve” lets the service try it; “Don’t” refuses it. Sending a correction in the chat does **not** change it. To change a recipient, for example, type the change **on the card** and send it back instead. The owner of the agent decides, even if another person wrote to it.
 
 Source: `src/approvals.ts`, `src/agent.ts` (`approvalExtension`, `#callConnector`), `web/approvals.tsx`.
 
@@ -38,7 +38,9 @@ stateDiagram-v2
 
 ### Starting
 
-A gated call pauses before running. A connector can also pause by asking its own question. If it wants more than a yes the agent can supply, the call returns an explanation rather than a blank form. When an approval first opens, the owner is alerted; returning from a restart does not generate a second alert for the same call. The list has the pending count and the calls in one read. A fresh chat also requests the list when its set of parked calls changes. Ordinary polling is every five seconds while visible.
+The call itself is the request for permission; a preliminary Yes/No question is not needed. A gated call pauses before running. A connector can also pause by asking its own question. If it wants more than a yes the agent can supply, the call returns an explanation rather than a blank form. When an approval first opens, the owner is alerted; returning from a restart does not generate a second alert for the same call. The list has the pending count and the calls in one read. A fresh chat also requests the list when its set of parked calls changes. Ordinary polling is every five seconds while visible.
+
+For a Gmail confirmation that means the same thing as the exact call already approved, one yes is enough. A server asking for a new decision can require a new card. An “allow once” choice is not permission to allow the tool always. A further question after the connector has been answered can mean the action did not run.
 
 For a letter the card can show From, To, Cc, Bcc, Subject, Attached, other arguments and body. It renders text, not an email client’s layout. A saved draft can be shown from what the service last returned. If its text is unavailable a warning says so; “Open the draft” is possible when there is a suitable link. This is not a lock on a draft someone else can edit. A request to type a secret shows the intended use, not the secret. A list card shortens a body over 400 characters or eight lines. “Read all of it” expands it; “Show less” folds it. The deadline stays visible. In chat the whole body starts open.
 
@@ -46,7 +48,7 @@ Source: `src/ask-view.ts`, `src/agent.ts` (`#draftOf`, `#callConnector`), `src/c
 
 ### Ending at once
 
-Reading the card, following its agent link or closing a draft window changes nothing. Undo before the countdown ends restores the question in this page. No explanation is attached to a refusal on the page. Typing “yes” as a chat message is not a decision.
+Reading the card, following its agent link or closing a draft window changes nothing. Undo before the countdown ends restores the question in this page. The field “Or say what to change” belongs to the card. Typing there replaces both decision buttons with “Send back with this change”. That refuses this version and sends the reason with it. It does not edit the recipient or grant permission for a replacement. Clear the field to get the original buttons back. Typing “yes” as a chat message is not a decision.
 
 ### Becoming a run
 
@@ -81,7 +83,7 @@ Source: `web/shortcuts.ts`, `web/approvals.tsx`, `web/held.tsx`, `src/sharing.ts
 | Interrupt | Before the decision reaches the Worker | Once the decision is recorded |
 |---|---|---|
 | Stop | The call is withdrawn when its tool stops. A delayed press can’t revive it. | Can interrupt a run, not recall an email. A decision not yet taken by the tool can miss it. |
-| Another message | Queued behind the decision. A refusal and a correction are separate actions. | The agent sees it as a steer or follow-up, not a change to the call. |
+| Another message | Queued behind the decision. A correction in the **card** instead refuses this call and tells the agent why. | The agent sees it as a steer or follow-up, not a change to the call. |
 | Change chat, list, palette or Back | Same page: the countdown continues; a different card may now have the shortcut. | No need to keep the page open. |
 | Agent finishes, asks, fails | A question may coexist with the card. Ended tasks lose their cards when reported. | The outcome follows the run, not the decision alone. |
 | Another call or question | Independent cards, even for the same arguments. | A new call needs its own answer. |
@@ -116,7 +118,7 @@ Source: `web/held.tsx` (`sendAll`, `press`), `web/api.ts` (`changeForSure`), `we
 
 **Phone and desktop.** Other agents’ cards aren’t in the phone chat. The list scrolls when there are more than fit.
 
-**Keyboard and assistive technology.** A card is a region named by the question. The held choice is a status with an Undo button and seconds left. The first eligible chat card offers the corresponding palette commands.
+**Keyboard and assistive technology.** A card is a region named by the question. The held choice is a status with an Undo button and seconds left. The first eligible chat card offers the corresponding palette commands, unless it contains a requested change. A typed change is local to that card and can disappear on navigation or reload.
 
 Source: `src/owner-message.ts`, `src/control.ts`, `src/approvals.ts`, `web/approvals.tsx`, `web/held.tsx`.
 
@@ -128,4 +130,4 @@ Source: `src/owner-message.ts`, `src/control.ts`, `src/approvals.ts`, `web/appro
 
 ## Open questions and verification
 
-At `8baac63`, exercised the phone layout with the offline Worker and a stand-in mail service: message behind an approval, Stop, card gone, message returned. The offline regression also stops, repeats identical arguments, tries the old card, stops the family member and archives it. `test/approvals.test.ts` checks old keys and delivery retries. `specs/ApprovalDelivery.tla` covers stop before, during and after the decision, not external delivery. Real mail, notification services and a 24-hour expiry were not exercised here. See [verdicts](../verdicts/approvals.md).
+Exercised the phone layout with the offline Worker and a stand-in mail service: message behind an approval, Stop, card gone. Unconsumed messages now stay in the conversation as withdrawals, not in the composer. The earlier pictures show the lifetime of the card; they predate the change field. The integrated regressions also exercise Gmail’s matching and differing requests, the correction reason and simultaneous presses. The offline regression also stops, repeats identical arguments, tries the old card, stops the family member and archives it. `test/approvals.test.ts` checks old keys and delivery retries. `specs/ApprovalDelivery.tla` covers stop before, during and after the decision, not external delivery. Real mail, notification services and a 24-hour expiry were not exercised here. See [verdicts](../verdicts/approvals.md).
