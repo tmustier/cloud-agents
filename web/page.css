@@ -1120,6 +1120,25 @@ p.under {
   opacity: var(--semantic-number-opacity-message-pending);
 }
 
+.said:has(> .reactions) {
+  position: relative;
+  margin-block-end: 16px;
+}
+
+.reactions {
+  position: absolute;
+  inset-block-end: -20px;
+  inset-inline-start: 12px;
+  display: flex;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 2px solid var(--semantic-color-background-canvas);
+  border-radius: var(--round-full);
+  background: var(--fill);
+  font-size: var(--text-body);
+  line-height: 20px;
+}
+
 /* Lines of work that follow each other read as one block. */
 .rows > :is(.fold, .event) + :is(.fold, .event) {
   margin-block-start: -14px;
@@ -7283,6 +7302,11 @@ img.logo {
       var(--semantic-transition-movement-indicator-timing-function) backwards;
   }
 
+  .reactions > [data-arrived] {
+    animation: reaction-arrive 250ms var(--semantic-transition-movement-navigation-timing-function)
+      backwards;
+  }
+
   .spoken > .acts[data-arrived] {
     animation: acts-arrive var(--semantic-transition-fade-content-duration)
       var(--semantic-transition-fade-content-timing-function) backwards;
@@ -7347,6 +7371,13 @@ img.logo {
   from {
     opacity: 0;
     translate: 0 6px;
+  }
+}
+
+@keyframes reaction-arrive {
+  from {
+    opacity: 0;
+    scale: 0.4;
   }
 }
 
