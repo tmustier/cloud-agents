@@ -596,15 +596,19 @@ describe.runIf(process.platform === "linux")("starting a server", () => {
     await expect(fetch(`http://127.0.0.1:${PORT}`)).rejects.toThrow();
   });
 
-  it("tells one that listens on localhost, one that ends and one that takes too long", async () => {
-    for (const host of ["127.0.0.1", "::1"]) {
-      expect((await bash(START_SERVER, { COMMAND: serve(host) }))[0]).toBe("local");
-      await bash(STOP_SERVER);
-    }
+  it.each(["127.0.0.1", "::1"])("detects a server listening only on %s", async (host) => {
+    expect((await bash(START_SERVER, { COMMAND: serve(host) }))[0]).toBe("local");
+    await bash(STOP_SERVER);
+  });
+
+  it("reports the error from one that ends before listening", async () => {
     expect(await bash(START_SERVER, { COMMAND: "echo oops >&2; exit 3" })).toEqual([
       "ended",
       "oops",
     ]);
+  });
+
+  it("recognizes a server that takes too long", async () => {
     expect(await bash(START_SERVER, { COMMAND: "sleep 60", LIMIT: "1" })).toEqual(["slow"]);
     await bash(STOP_SERVER);
   });
