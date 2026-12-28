@@ -74,6 +74,8 @@ function setUp({
     unpackFails: false,
     hasChanged: true,
     whileUploading: (): void | Promise<void> => {},
+    whileStopping: async () => {},
+    whileLoading: async () => {},
     notices: new Array<string>(),
     project: undefined as Project | undefined,
     kept: undefined as ProjectSnapshot | undefined,
@@ -166,6 +168,7 @@ function setUp({
       state.files = "";
     },
     destroy: async () => {
+      await state.whileStopping();
       state.running = false;
     },
     interceptAllOutboundHttp: async () => {},
@@ -293,6 +296,7 @@ function setUp({
       checkedOut: async (isThere) => void state.checkedOut.push(isThere),
     },
     secrets: async () => {
+      await state.whileLoading();
       if (state.versionFails) {
         throw new Error("Control restarts");
       }
@@ -738,6 +742,35 @@ describe("workspace backups", () => {
     expect(state.record).toBe(saved);
   });
 
+  it.each(["stop", "rest", "restAfterScripts"] as const)(
+    "two tools waiting for %s share one new machine",
+    async (end) => {
+      for (const stillRunning of [true, false]) {
+        const { sandbox, state } = setUp();
+        if (end === "restAfterScripts") {
+          await sandbox.startScript("one", "true", 10);
+        } else {
+          await sandbox.ready();
+        }
+        vi.setSystemTime(sandbox.restsAt);
+        const stopping = Promise.withResolvers<void>();
+        const stopped = Promise.withResolvers<void>();
+        state.whileStopping = async () => {
+          state.running = stillRunning;
+          stopping.resolve();
+          await stopped.promise;
+        };
+        const shutdown = sandbox[end]();
+        await stopping.promise;
+        const tools = [sandbox.ready(), sandbox.ready()];
+        stopped.resolve();
+        await Promise.all([shutdown, ...tools]);
+        expect(state.starts, `running during destroy: ${stillRunning}`).toEqual(["image", "image"]);
+        expect(sandbox.running).toBe(true);
+      }
+    },
+  );
+
   it.each(["stop", "rest", "checkpoint"] as const)(
     "%s only shares an in-flight backup that includes its edits",
     async (save) => {
@@ -823,6 +856,43 @@ describe("workspace backups", () => {
     await sandbox.stop();
     await sandbox.ready();
     expect(state.notices).toEqual([expect.stringContaining("later changes are gone")]);
+  });
+
+  it("keeps the machine if a new script starts while the previous one's files upload", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.startScript("first", "true", 10);
+    await sandbox.killScript("first");
+    state.whileUploading = () => sandbox.startScript("next", "true", 10);
+    await sandbox.restAfterScripts();
+    expect(sandbox.running).toBe(true);
+    state.whileUploading = () => {};
+    await sandbox.restAfterScripts();
+    expect(sandbox.running).toBe(false);
+  });
+
+  it("keeps the machine when an incoming tool is still getting ready during an idle save", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    vi.setSystemTime(sandbox.restsAt);
+    const upload = Promise.withResolvers<void>();
+    const tool = Promise.withResolvers<void>();
+    const loading = Promise.withResolvers<void>();
+    state.whileUploading = () => {
+      upload.resolve();
+      return loading.promise;
+    };
+    const alarm = sandbox.rest();
+    await upload.promise;
+    state.whileLoading = async () => {
+      loading.resolve();
+      await tool.promise;
+    };
+    const incoming = sandbox.ready();
+    const next = await alarm;
+    tool.resolve();
+    await incoming;
+    expect(next).toBe(sandbox.restsAt);
+    expect(sandbox.running).toBe(true);
   });
 
   it("still counts changes made during a backup as unsaved", async () => {
