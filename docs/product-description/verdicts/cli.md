@@ -1,6 +1,6 @@
 | ID | Verdict | Reason and evidence |
 | --- | --- | --- |
-| CLI-1 | fixed | `messageArgs` stops at the first positional or `--`. Offline echoes included `--name`, `--steer` and `--force`. |
+| CLI-1 | fixed | `start` stops reading options at the task. `send` rejects known flags misplaced after the id, before contacting the Worker; `--` before the id makes them literal. `test/cli.test.ts`. |
 | CLI-2 | fixed | `waitFor` writes unanswered results to stderr and sets exit 1. Checked `not_found` offline and `aborted` in `test/cli.test.ts`. |
 | CLI-3 | fixed | After a running long poll, `waitFor` reports status changes to stderr and points to `approvals` when blocked. No streamed answer. |
 | CLI-4 | fixed | `toCliAgentRecord` now retains `needsYou` for `moveOf`; saw “Needs you” on the second line of offline `ls`. No unread dot. |
@@ -11,7 +11,7 @@
 | CLI-9 | fixed | Help distinguishes interrupting the run, stopping the agent, and saving and stopping the sandbox. |
 | CLI-10 | left | `waitFor` and `log` print without a seen receipt. A pipe or script can consume output without a person reading it. |
 | CLI-11 | fixed | `send <id> -` reads stdin, an empty message fails locally. Both cases tested in `test/cli.test.ts`. |
-| CLI-12 | left | Bad keys throw from `approvalToDecide` on this branch. HTTP error mapping belongs to the shared decision route being integrated with AP-1. |
+| CLI-12 | fixed | Control now returns a conflict to the shared decision route, which maps missing, stale or ambiguous calls to HTTP 409 rather than an internal error. Offline stale press and ambiguous-call tests. |
 | CLI-13 | left | `refuse` is an existing script command and matches Pi’s action. Slack’s “Don’t” is a button label, not a shell verb. |
 | CLI-14 | left | `answerApi` addresses full ids; abbreviated ids can collide, including across shared and archived agents. |
 | CLI-15 | left | `status` and several commands print JSON; others are tables or text. A stable general machine format would be a separate output contract. |

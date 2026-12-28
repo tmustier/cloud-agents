@@ -1,10 +1,12 @@
 # Changes and header actions
 
-H-2 through H-5 are covered with the menu and stop actions.
-
 | ID | Verdict | Reason and evidence |
 | --- | --- | --- |
 | H-1 | fixed | Chat passes no comment handler through Changes/File to Diff for a reader. Preview /a/theirs-read/changes: no line buttons or false acknowledgement. |
+| H-2 | fixed | A chat action failure appears in the page notices even if the end of the conversation is out of view (`useAction(report)` and `HeldPresses`). |
+| H-3 | fixed | Repeated actions no longer vanish: the occupied slot reports “Another action is still in progress.” Setup changes have an ordered save path and Stop does not queue behind them (`web/chat.tsx`). |
+| H-4 | fixed | `useMenuItems` preserves the open menu’s actions in their original slots and disables obsolete ones. Dismiss and reopen for new actions. |
+| H-5 | fixed | The menu names the scope and number below it; one press is intentional. The result reports the family stopped, things ended and returned warnings (`stopLabel`, `lossOf`, `api.stopTree`, `src/index.ts`). |
 | H-6 | fixed | Mark as unread now calls toList, which goes back to the list or replaces the current route. |
 | H-7 | fixed | useChanges reads on demand, on foreground, refresh and run/list changes. A superseded response cannot overwrite the new one. Read/Saved timestamps distinguish live and stored results. |
 | H-8 | fixed | Refresh stays available after failure. More opens Changes even without any reading. |

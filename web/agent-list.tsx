@@ -38,6 +38,7 @@ import { ApprovalCards } from "./approvals.tsx";
 import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
+import { ticks } from "./haptics.ts";
 import { useDragNew } from "./drag-new.ts";
 import { go, newIn, problemOf, useNarrow, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -808,6 +809,7 @@ function Behind({ agent }: { agent: AgentRow }) {
       {actsOf(agent).map((one) => (
         <button
           key={one.label}
+          ref={ticks}
           type="button"
           data-kind={one.name}
           onClick={() => act(agent.id, one)}

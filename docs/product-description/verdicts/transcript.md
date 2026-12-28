@@ -23,7 +23,7 @@ Compared [December 26](../raw/transcript.md) with `8fc68b4` and the changes in `
 | TR-17 | fixed | `Chat` labels stale state “Reconnecting…” and stops treating it as current work. Failed list reads can include the last refresh time (`useAgents`). Silence is detected after the stream timeout, not immediately. Also B-13 and B-14. |
 | TR-18 | left | `MadeRow` keeps outputs visible by kind when work folds. A separate fold or reordering would also move interactive maps and live pages. |
 | TR-19 | left | `madeBy` includes tool images in the strip without inferred captions. Selecting which evidence to hide or rename is a product choice. |
-| TR-20 | left | A plain file card still shows name and size. The note remains in the call; only paired media use a caption. Extending captions across galleries, cards and live pages requires a presentation decision. Also INS-12. |
+| TR-20 | fixed | `sentFile` retains the original call’s note beside its file. `FileNote` shows it on the page even when the tool folds. Tested the shared client model and a narrow offline chat. INS-12 is the same omission. |
 | TR-21 | left | A call, the child it started and the family summary have different scopes. `StartedAgents` substitutes the linked child once the list supplies it. |
 | TR-22 | left | Clipping is per entry. `CallRow` fetches the full entry once; reliable per-call controls need finer clipping metadata and an expansion policy. |
 | TR-23 | left | A human message stays visible in full. Folding it by length would hide requested context and introduce a cutoff. |

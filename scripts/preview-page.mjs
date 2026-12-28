@@ -492,6 +492,7 @@ function decide(key, { agentId }) {
     agents.find(({ id }) => id === agentId),
     { status: "idle", pendingApprovals: 0, needsYou: undefined },
   );
+  tell(agentId, { type: "update", entries: [], live: live(agentId) });
   return { ok: true };
 }
 
@@ -1113,9 +1114,14 @@ const withEnd = (one) => ({
   ...(one.status !== "running" && { saidThrough: entriesOf(one).length }),
 });
 const live = (id) => ({
-  busy: agents.find((one) => one.id === id)?.status === "running",
+  busy: agents.some(
+    (one) => one.id === id && (one.status === "running" || one.status === "waiting_approval"),
+  ),
   partial: [],
-  tools: id === "works" ? [LONG_TEST] : [],
+  tools:
+    id === "works" && agents.some((one) => one.id === id && one.status === "running")
+      ? [LONG_TEST]
+      : [],
   queued: queuedByAgent.get(id) ?? [],
   compacting: false,
   model: agents.find((one) => one.id === id)?.model ?? "anthropic/claude-opus-5-5",
@@ -1141,6 +1147,31 @@ function add(one, make) {
   tell(one.id, { type: "update", entries: [entry], live: live(one.id) });
 }
 
+const replies = new Map();
+function stopWork(one, status) {
+  const { id } = one;
+  const running = live(id).busy;
+  clearTimeout(replies.get(id));
+  replies.delete(id);
+  approvals = approvals.filter((ask) => ask.agentId !== id);
+  if (one.pendingApprovals > 0) {
+    one.needsYou = undefined;
+  }
+  Object.assign(one, { status, pendingApprovals: 0, activity: undefined });
+  const dropped = queuedByAgent.get(id) ?? [];
+  queuedByAgent.delete(id);
+  for (const message of dropped) {
+    add(one, (key) =>
+      said(key, message.text, Date.now(), { source: "withdrawn", messageId: message.messageId }),
+    );
+  }
+  if (running) {
+    add(one, (key) => said(key, "Stopped", Date.now(), { source: "stopped" }));
+  } else {
+    tell(id, { type: "update", entries: [], live: live(id) });
+  }
+}
+
 /** The agent works for three seconds, then asks something. */
 function hear(one, text) {
   Object.assign(one, {
@@ -1153,18 +1184,22 @@ function hear(one, text) {
   });
   const envelope = one.access === undefined ? "" : "[source=user author=ada requester=ada]\n\n";
   add(one, (id) => said(id, `${envelope}${text}`, Date.now()));
-  setTimeout(() => {
-    Object.assign(one, {
-      status: "idle",
-      activity: "Asks whether to go on",
-      ...(one.access === undefined && {
-        unread: true,
-        needsYou: "question",
-        replies: ["Yes", "No"],
-      }),
-    });
-    add(one, (id) => answered(id, "I looked into it. Shall I go on?", Date.now()));
-  }, 3000);
+  replies.set(
+    one.id,
+    setTimeout(() => {
+      replies.delete(one.id);
+      Object.assign(one, {
+        status: "idle",
+        activity: "Asks whether to go on",
+        ...(one.access === undefined && {
+          unread: true,
+          needsYou: "question",
+          replies: ["Yes", "No"],
+        }),
+      });
+      add(one, (id) => answered(id, "I looked into it. Shall I go on?", Date.now()));
+    }, 3000),
+  );
 }
 
 const PATCH = `@@ -1,4 +1,5 @@
@@ -1331,16 +1366,16 @@ const READS = {
   entries: () => ({ entries: [] }),
 };
 const WRITES = {
-  messages: (one, { text, answers, steer }) => {
+  messages: (one, { text, answers, steer, id }) => {
     const said = (answers ?? []).map(({ id, text: answer }) => {
       const ask = one.asks.find((other) => other.id === id);
       return `${ask.question}\n→ ${answer}`;
     });
     one.asks = answers && one.asks.filter(({ id }) => answers.every((other) => other.id !== id));
     const spoken = answers ? said.join("\n\n") : text;
-    if (one.status === "running") {
+    if (live(one.id).busy) {
       const list = queuedByAgent.get(one.id) ?? [];
-      list.push({ id: nextQueuedId++, text: spoken, steer: steer === true });
+      list.push({ id: nextQueuedId++, messageId: id, text: spoken, steer: steer === true });
       queuedByAgent.set(one.id, list);
       tell(one.id, { type: "update", entries: [], live: live(one.id) });
       return;
@@ -1364,8 +1399,25 @@ const WRITES = {
           : { at: Date.now(), until: until === "news" ? undefined : until },
     }),
   name: (one, { name }) => Object.assign(one, { name }),
-  abort: (one) => Object.assign(one, { status: "idle", activity: undefined }),
-  stop: (one) => Object.assign(one, { status: "stopped", activity: undefined }),
+  abort: (one, { onlyPending }) => {
+    if (
+      onlyPending === undefined ||
+      live(one.id).queued.some(({ messageId }) => onlyPending.includes(messageId))
+    ) {
+      stopWork(one, "idle");
+    }
+  },
+  stop: (one) => {
+    const family = new Set([one]);
+    for (const head of family) {
+      stopWork(head, "stopped");
+      Object.assign(head, { schedules: [], watches: [], portals: [] });
+      for (const child of agents.filter(({ parentId }) => parentId === head.id)) {
+        family.add(child);
+      }
+    }
+    return { stopped: [...family].map(({ id }) => id) };
+  },
   archive: (one) => Object.assign(one, { archivedAt: Date.now() }),
   restore: (one) => Object.assign(one, { archivedAt: undefined }),
   watches: (one, { stop }) =>
