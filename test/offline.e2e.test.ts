@@ -1304,6 +1304,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("shows a single retry when Settings cannot load, keeps Voice and recovers the requested part", async () => {
+    const { page, press, until, shows, during } = await openPage("/", { width: 402, height: 780 });
+    await during(async () => {
+      await until(`document.querySelector('.list .bar') !== null`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) => String(input).startsWith("/api/")
+          ? Promise.reject(new TypeError("unavailable")) : ask(input, init);
+        window.recover = () => { window.fetch = ask; };
+        history.pushState({}, "", "/settings/projects");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      })()`);
+      await until(
+        `document.querySelector('.chat .notice') !== null && !document.querySelector('.settings')?.innerText.includes('Loading…')`,
+      );
+      expect((await page.run(`document.querySelectorAll('.chat [role=alert]').length`)).value).toBe(
+        1,
+      );
+      await until(
+        `document.querySelector('.chat .notice button')?.getBoundingClientRect().top >= document.querySelector('.chat .bar').getBoundingClientRect().bottom`,
+      );
+      await shows("Play a sample");
+      await page.run("window.recover()");
+      await press(".chat .notice button");
+      await shows("New project");
+      await until(
+        `document.querySelector('.settings-strip [aria-current]')?.innerText === 'Projects' && document.querySelector('.chat .notice') === null`,
+      );
+    });
+  });
+
   it("ties a one-press suggested reply to the answer that offered it", async () => {
     const id = await start("Shall I merge it?");
     const path = `/agents/${id}/messages`;

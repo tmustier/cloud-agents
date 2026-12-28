@@ -64,13 +64,15 @@ function accountId(service: string, account: string, taken: ReadonlySet<string>)
 /** The services agents reach through MCP: those connected, and a directory of the others. */
 export function Connections({
   connectors,
+  directory: services,
   credentials,
 }: {
   connectors: Read<Array<ConnectorStatusRow>>;
+  directory: Read<Directory>;
   credentials: Read<Array<CredentialSummary>>;
 }) {
   const { value: rows, refresh } = connectors;
-  const { value: directory = NO_SERVICES, problem: noDirectory } = useRead(api.directory);
+  const { value: directory = NO_SERVICES, problem: noDirectory } = services;
   const [needed, setNeeded] = useState<{ id: string; service: string; app: NeededApp }>();
   /** The one of the directory whose key is asked for. */
   const [keyed, setKeyed] = useState<string>();
