@@ -19,7 +19,7 @@ This README covers setting it up, using it and releasing it. How a part behaves 
 | Slack                                              | `src/slack.ts`, `slack-app-manifest.yaml`                                  |
 | Pi sessions on the Worker, and the Pi Roam plugin  | `src/pi-session/`, `clients/pi-roam` ([README](clients/pi-roam/README.md)) |
 | The command line                                   | `cli/cloud-agents.ts`                                                      |
-| TLA+ specs of the trickier protocols               | `specs/`                                                                   |
+| Races, recovery and TLA+ models                    | [State checks](specs/README.md)                                             |
 
 `Control` stores sign-ins. `Egress` adds credentials to eligible requests outside the sandbox. Software in the sandbox can still use those permissions. Antigravity runs signed in inside its sandbox; environment secrets and approved form values also enter the sandbox. See [Secrets](#secrets), [build and release security](docs/build-trust.md) and the [architecture map](docs/architecture.html).
 
@@ -158,6 +158,8 @@ Store keys on the page under Settings → Platform keys, or with `cloud-agents c
 
 ## Checks and tests
 
+`npm run test:state` checks the models and exercises the real code under competing events in about three seconds. [State checks](specs/README.md) lists the assumptions, the traces checked in the offline Worker and the gaps.
+
 Agents test their changes as they work (see [AGENTS.md](AGENTS.md)). Pull requests have no independent test run. GitHub Actions is off, as Thomas chose not to pay for it (27 December 2026); `images.yml` and `ios-link-proof` are disabled in GitHub, and a changed image is built by the release itself.
 
 Every hour a cloud agent runs [`scripts/check-main.sh`](scripts/check-main.sh). If `main` has moved, it checks a fresh archive of the latest commit: types, lint and formatting, unit tests, specs, client checks, page build and offline tests. Several pushes can share one run. A break can go unnoticed until the next run finishes. The script wakes the agent on failure; it investigates and alerts Thomas on Slack once per break, with the range since the last pass when available.
@@ -169,7 +171,7 @@ The e2e tests read an Anthropic sign-in from `~/.config/cloud-agents/trial-auth.
 ## Local development
 
 - `npm run dev:offline` runs the Worker and page at `http://localhost:8788` with no Docker, sign-in or network. The model repeats your message and calls tools named on lines such as `/schedule {"action":"list"}`. Agents get no sandbox. It prints the rest.
-- `npm run test:offline` tests that Worker and page in 40 seconds: it builds them once and serves that several times, each with data and a Chrome of its own. `-- -t "email"` runs only the tests with that in their name. In them a schedule's minute lasts 2 seconds, and the model takes its time only over a message that says "slowly".
+- `npm run test:offline` tests that Worker and page in about a minute: it builds them once and serves that several times, each with data and a Chrome of its own. `-- -t "email"` runs only the tests with that in their name. In them a schedule's minute lasts 2 seconds, and the model takes its time only over a message that says "slowly".
 - `npm run dev:pi` adds a Pi with the plugin in `clients/pi-roam`, signed in to that Worker. It prints what to open and press.
 - `npm run test:ui -- [seconds] [width] [height]` explores that page by itself with [Bombadil](https://github.com/antithesishq/bombadil), pressing as a finger does, and says which rule of `test/ui/page.rules.ts` broke and after which presses. The rules say what always holds, such as that nothing lies over the buttons. A bug on screen is worth a rule there.
 - `node scripts/preview-page.mjs` serves the page with invented agents, which are at the top of the script.

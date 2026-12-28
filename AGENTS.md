@@ -34,6 +34,7 @@ When a rule is needed all the same, it goes in `src/agent-rules.ts`, with a mark
 ```sh
 npm run check       # regenerates cf types, runs oxfmt check + type-aware oxlint + tsc via Vite+
 npm run check:specs # model-checks TLA+ specs under specs/ with everystate
+npm run test:state  # both models plus fast race, replay and recovery checks against the code
 npm test            # fast unit tests (Vitest via Vite+)
 npm run test:offline # the Worker and its page here, with a stand-in model; no Docker or sign-in
 npm run test:ui     # explores the page like a finger for two minutes and says which rules of test/ui broke
