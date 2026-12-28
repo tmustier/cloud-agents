@@ -6,6 +6,8 @@ import { isJsonObject } from "./parse";
 /** An issue or pull request by number, or a commit by any name git knows it under. */
 export type WatchTarget = { repo: string; number: number } | { repo: string; ref: string };
 
+export type PullClosure = { at: number; merged: boolean };
+
 /** What a delivery says, for the watches it concerns. */
 export type GitHubNews =
   | {
@@ -16,6 +18,7 @@ export type GitHubNews =
       key: string;
       /** Nothing more is expected from the issue or pull request. */
       final: boolean;
+      closure?: PullClosure;
     }
   | { kind: "checks"; sha: string };
 
@@ -141,14 +144,19 @@ export function readGitHubDelivery(event: string, payload: JsonObject): GitHubNe
     }
     case "pull_request": {
       const pull = objectOf(payload["pull_request"]);
-      return action === "closed"
-        ? message(
-            pull,
-            pull["merged"] === true ? "It was merged" : "It was closed without merging",
-            `closed:${String(pull["closed_at"])}`,
-            true,
-          )
-        : undefined;
+      if (action !== "closed" || typeof pull["number"] !== "number") {
+        return undefined;
+      }
+      const merged = pull["merged"] === true;
+      const at = Date.parse(String(pull["closed_at"]));
+      return {
+        kind: "message",
+        number: pull["number"],
+        text: merged ? "It was merged" : "It was closed without merging",
+        key: `closed:${String(pull["closed_at"])}`,
+        final: true,
+        ...(Number.isFinite(at) && { closure: { at, merged } }),
+      };
     }
     case "issues": {
       const issue = objectOf(payload["issue"]);

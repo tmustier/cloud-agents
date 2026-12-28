@@ -32,7 +32,7 @@ Compared [December 26](../raw/composing.md) with `8fc68b4` and the changes in `8
 | CO-8 | duplicate | H-9 and H-10 cover returning from Changes and keeping line notes in sync with the chip. |
 | CO-9 | kept | `Said` draws quotations but otherwise displays the exact plain text sent. Rendering all user Markdown would also interpret literal code and paths. |
 | CO-10 | kept | `Chip.Progress` announces an upload and blocks Send; `save` still has no visible draft status. A durable save indicator would be new UI. |
-| CO-11 | left | `keepDraft` still compares device timestamps. A clearing now has a version, but independent edits are not merged. A multi-writer policy remains open. |
+| CO-11 | fixed | `Control.editDraft` replaces only the named base revision. Two offline Chrome clients with opposite one-day clock offsets edited the same draft, switched between copies, sent one and reopened the other. `test/offline.e2e.test.ts` also covers concurrent saves, migration, stale clear and stale send. |
 | CO-12 | fixed | `attach` no longer prefixes a refusal already naming its file. Drop remains scoped to the editor; other chat surfaces can have independent interactions. |
 | CO-13 | kept | Removing an upload chip aborts an unfinished request, not a completed file record. Deleting stored files safely requires knowing which other drafts and messages still refer to them. |
 | CO-14 | fixed | `newerDraft` checks that the calling effect is current and untouched before writing tab storage. The second development tab displayed the saved draft on its first open. |

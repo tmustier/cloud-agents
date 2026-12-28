@@ -13,7 +13,7 @@
 | W-9 | fixed | The chat no longer treats landing as permission to silently cancel other work. All Archive paths go through `useAskArchive`, even when the family is eligible for a next step. |
 | W-10 | gone | No Ship button to reappear. |
 | W-11 | kept | A member’s projection can omit watches and landings. The chat does not grant owner controls to restore parity: links and scripts can be private (`forMember`). |
-| W-12 | left | `LandingBook` and watches have distinct clocks and sources. A stale landing is possible after new webhook news. Resolving it needs a shared freshness policy for repository status. |
+| W-12 | fixed | `416cce3`: GitHub pull request closure or merge invalidates the contradictory landing and schedules an immediate check rather than waiting for the normal poll. `src/landing.ts` uses GitHub times and checks the branch and previous result before writing. `test/github-watch.test.ts` and `test/landing.test.ts` cover merge payloads, repository and PR matching, lagging GitHub responses, out-of-order reads, reopening, restart and release status. No live webhook was sent. |
 | W-13 | gone | Family-level `signOf` and `isAwaiting` look at descendants. The old columns for the head’s eye and calendar are gone. Specific waits are in the relevant chat. |
 | W-14 | fixed | A retained non-person input now says “Waiting for the next message” at rest, not “Queued” on a nonexistent run. Stop does not immediately restart work. Ordinary messages are withdrawn instead (SH-6). |
 | W-15 | kept | Ending future occurrences does not recall one already sent. Retracting news after delivery would change the meaning of Stop and risk losing genuine events. |

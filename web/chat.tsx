@@ -20,13 +20,7 @@ import { ancestorsOf, familyOf } from "../clients/pi-roam/agent-tree.ts";
 import { awaitedBy } from "../clients/pi-roam/awaited.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import {
-  errorText,
-  newsOf,
-  rowsOf,
-  withoutEnvelope,
-  withTurns,
-} from "../clients/pi-roam/chat-model.ts";
+import { errorText, queuedRow, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { archivePlan, lossOf, stopLabel } from "./archive.ts";
@@ -44,8 +38,6 @@ import type { Answered } from "./answered.ts";
 import {
   Below,
   ChatRow,
-  Event as Wake,
-  Files,
   NodesContext,
   nodesOf,
   Retrying,
@@ -74,6 +66,7 @@ import {
   useTimeline,
 } from "./hooks.ts";
 import { BackIcon, ChangesIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
+import { draftRevision } from "./draft.ts";
 import type { MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { providerIn } from "./model-families.ts";
@@ -214,6 +207,16 @@ export function Chat({
     [known, live, names, me],
   );
   const rows = useMemo(() => withTurns(said, isOpen), [said, isOpen]);
+  const waiting = useMemo(
+    () =>
+      (live?.queued ?? []).flatMap((message) => {
+        const row = queuedRow(message, names, me);
+        return row === undefined || row.kind === "call" || row.kind === "thought"
+          ? []
+          : [{ row, steer: message.steer }];
+      }),
+    [live?.queued, names, me],
+  );
   const { sending, send } = useSending(id);
   const received = useMemo(
     () =>
@@ -714,6 +717,7 @@ export function Chat({
           steer,
           id: key,
           sendsDraft,
+          ...(sendsDraft && { draftRevision: draftRevision(id) }),
           ...(suggestedFor !== undefined && { suggestedFor }),
         });
       } catch (error) {
@@ -1002,51 +1006,31 @@ export function Chat({
                 onAnswered={refresh}
               />
             )}
-            {live?.queued.map((message) => {
-              const { source, author } = message;
-              const key = `queued-${message.id}`;
-              const text = withoutEnvelope(message.text);
-              const wake = source === "webhook" || source === "schedule" || source === "watchdog";
-              const note = !busy
-                ? "Waiting for the next message"
-                : waitingForApproval
-                  ? isMine
-                    ? "Queued until you approve or decline"
-                    : "Queued until the owner decides"
-                  : message.steer
-                    ? "Sending to the running agent"
-                    : wake
-                      ? "Queued for this run"
-                      : "Queued";
-              if (wake) {
-                return (
-                  <Wake
-                    key={key}
-                    row={{
-                      kind: "event",
-                      key,
-                      from: author ?? source,
-                      ...newsOf(text, source),
-                      at: undefined,
-                    }}
-                    note={note}
-                  />
-                );
-              }
-              return (
-                <Said
-                  key={key}
-                  text={text}
-                  note={
-                    author !== undefined && author !== me
-                      ? `${names.get(author) ?? author} · ${note}`
-                      : note
+            <AgentsContext value={agents}>
+              {waiting.map(({ row, steer }) => (
+                <ChatRow
+                  key={row.key}
+                  row={row}
+                  agent={id}
+                  reader={reader}
+                  onQuote={undefined}
+                  going={false}
+                  whole={whole}
+                  target={undefined}
+                  waits={
+                    !busy
+                      ? "Waiting for the next message"
+                      : waitingForApproval
+                        ? isMine
+                          ? "Queued until you approve or decline"
+                          : "Queued until the owner decides"
+                        : steer
+                          ? "Sending to the running agent"
+                          : "Queued"
                   }
-                >
-                  {message.files && <Files agent={id} files={message.files} />}
-                </Said>
-              );
-            })}
+                />
+              ))}
+            </AgentsContext>
             {onTheirWay.map((one) => (
               <Said key={`sending-${one.key}`} text={one.text} note="Sending…" isLeaving />
             ))}

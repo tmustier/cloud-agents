@@ -1,4 +1,5 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
+import type { PullClosure } from "./github-watch";
 import { isJsonObject } from "./parse.ts";
 import { parseRepo } from "./project.ts";
 import type { AskGitHub } from "./project.ts";
@@ -31,7 +32,7 @@ export type Landing = {
   over: boolean;
 };
 
-type Found = Pick<Landing, "stage" | "pull" | "over">;
+type Found = Pick<Landing, "stage" | "pull" | "over"> & { updatedAt?: number };
 
 /** Where a repository's work ends up. */
 export type FinishLine = { main: string; release?: string };
@@ -202,7 +203,13 @@ async function copyOn(
   return there[Math.min(...pairs.map(({ copy }) => copy))]?.sha;
 }
 
-type Pull = { number: number; isOpen: boolean; head: string; mergedAs?: string };
+type Pull = {
+  updatedAt?: number;
+  number: number;
+  isOpen: boolean;
+  head: string;
+  mergedAs?: string;
+};
 
 /** The pull requests from `branch`, newest first. */
 async function pullsFrom(repo: string, branch: string, ask: AskGitHub): Promise<Array<Pull>> {
@@ -220,7 +227,9 @@ async function pullsFrom(repo: string, branch: string, ask: AskGitHub): Promise<
     }
     const merged = one["merged_at"] !== null && one["merged_at"] !== undefined;
     const mergedAs = one["merge_commit_sha"];
+    const updatedAt = Date.parse(String(one["updated_at"]));
     pulls.push({
+      ...(Number.isFinite(updatedAt) && { updatedAt }),
       number: one["number"],
       isOpen: one["state"] === "open",
       head: String(one["head"]["sha"]),
@@ -256,7 +265,10 @@ export async function findLanding(
     return { stage: "unpushed", over: false };
   }
   const pull = await pullOf(branch, ask);
-  const numbered = pull === undefined ? {} : { pull: pull.number };
+  const numbered =
+    pull === undefined
+      ? {}
+      : { pull: pull.number, ...(pull.updatedAt !== undefined && { updatedAt: pull.updatedAt }) };
   if (pull?.isOpen === true) {
     return { stage: "open", over: false, ...numbered };
   }
@@ -340,6 +352,9 @@ export class LandingBook {
       pushed INTEGER NOT NULL, stage TEXT, pull INTEGER, over INTEGER NOT NULL DEFAULT 0,
       reported_at INTEGER NOT NULL, checked_at INTEGER,
       PRIMARY KEY (agent_id, repo, branch))`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS landing_pulls (
+      repo TEXT COLLATE NOCASE NOT NULL, pull INTEGER NOT NULL, state TEXT NOT NULL,
+      changed_at INTEGER NOT NULL, PRIMARY KEY (repo, pull))`);
   }
 
   /**
@@ -402,6 +417,67 @@ export class LandingBook {
     return found;
   }
 
+  /** A close invalidates an open label. Only the branch comparison can say whether it reached main or release. */
+  closed(repo: string, pull: number, closure: PullClosure): boolean {
+    const tracked = this.#sql
+      .exec(
+        "SELECT 1 FROM landings WHERE repo = ? COLLATE NOCASE AND (pull = ? OR pull IS NULL) LIMIT 1",
+        repo,
+        pull,
+      )
+      .toArray();
+    if (
+      tracked.length === 0 ||
+      this.#recordPull(repo, pull, closure.merged ? "merged" : "closed", closure.at) !== "new"
+    ) {
+      return false;
+    }
+    const changed = this.#sql
+      .exec(
+        `UPDATE landings SET stage = NULL, checked_at = NULL, over = 0
+       WHERE repo = ? COLLATE NOCASE AND pull = ? AND stage IN ('open', 'pushed', 'closed') RETURNING agent_id`,
+        repo,
+        pull,
+      )
+      .toArray();
+    return changed.length > 0;
+  }
+
+  #recordPull(
+    repo: string,
+    pull: number,
+    state: "open" | "closed" | "merged",
+    at: number,
+  ): "new" | "same" | "stale" {
+    const previous = this.#sql
+      .exec<{ state: string; changed_at: number }>(
+        "SELECT state, changed_at FROM landing_pulls WHERE repo = ? AND pull = ?",
+        repo,
+        pull,
+      )
+      .toArray()[0];
+    if (previous !== undefined) {
+      if (previous.state === state && previous.changed_at >= at) {
+        return "same";
+      }
+      if (
+        previous.state === "merged" ||
+        previous.changed_at > at ||
+        (previous.changed_at === at && state === "open")
+      ) {
+        return "stale";
+      }
+    }
+    this.#sql.exec(
+      "INSERT OR REPLACE INTO landing_pulls (repo, pull, state, changed_at) VALUES (?, ?, ?, ?)",
+      repo,
+      pull,
+      state,
+      at,
+    );
+    return "new";
+  }
+
   /** When the next branch is due to be asked about; undefined when none is, or there is no GitHub login to ask with. */
   nextLookAt(): number | undefined {
     const due = this.#ask() === undefined ? [] : this.#open().map(dueAt);
@@ -419,12 +495,22 @@ export class LandingBook {
       const line = lines.get(row.repo) ?? finishLineOf(row.repo, ask);
       lines.set(row.repo, line);
       const head = { repo: row.repo, branch: row.branch, head: row.head, pushed: row.pushed === 1 };
-      const at = [row.agent_id, row.repo, row.branch, row.head];
+      const at = [row.agent_id, row.repo, row.branch, row.head, row.checked_at, row.stage];
+      const unchanged =
+        "agent_id = ? AND repo = ? AND branch = ? AND head = ? AND checked_at IS ? AND stage IS ?";
       try {
         const found = await findLanding(head, await line, ask);
+        if (
+          (found.stage === "open" || found.stage === "closed") &&
+          found.pull !== undefined &&
+          this.#recordPull(row.repo, found.pull, found.stage, found.updatedAt ?? 0) === "stale"
+        ) {
+          this.#sql.exec(`UPDATE landings SET checked_at = ? WHERE ${unchanged}`, now, ...at);
+          continue;
+        }
         this.#sql.exec(
           `UPDATE landings SET checked_at = ?, stage = ?, pull = ?, over = ?, pushed = ?
-           WHERE agent_id = ? AND repo = ? AND branch = ? AND head = ?`,
+           WHERE ${unchanged}`,
           now,
           found.stage,
           found.pull ?? null,
@@ -434,7 +520,7 @@ export class LandingBook {
         );
       } catch {
         this.#sql.exec(
-          "UPDATE landings SET checked_at = ?, stage = CASE pushed WHEN 0 THEN NULL ELSE stage END WHERE agent_id = ? AND repo = ? AND branch = ? AND head = ?",
+          `UPDATE landings SET checked_at = ?, stage = CASE pushed WHEN 0 THEN NULL ELSE stage END WHERE ${unchanged}`,
           now,
           ...at,
         );

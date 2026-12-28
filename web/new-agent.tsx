@@ -8,7 +8,7 @@ import type { Models, ProfileRow, ProjectRow } from "./api.ts";
 import { PeekingCloud } from "./cloud.tsx";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
-import { namesIn } from "./draft.ts";
+import { draftRevision, namesIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
 import { back, go, problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -234,7 +234,11 @@ export function NewAgent({
         ).join(".");
         requestId = `new:${key}:${signature}`;
       }
-      const { id } = await api.start({ ...input, requestId });
+      const { id } = await api.start({
+        ...input,
+        requestId,
+        ...(sendsDraft && { draftRevision: draftRevision("new") }),
+      });
       return id;
     };
     starting.current = request();

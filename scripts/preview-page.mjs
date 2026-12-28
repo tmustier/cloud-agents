@@ -875,6 +875,21 @@ const ROUTE = `Fly into Sydney and out of Cairns, with **five stops** and no lon
 
 About $3,900 for two without food.`;
 
+const BRIEF = `Find out which old browsers lose the list when the connection drops, and fix the page for them.
+
+**What we know**
+
+- Chrome 120 and Safari 17 keep it.
+- \`src/offline.ts\` writes to the cache only once the page is idle, which some browsers never report.
+
+**How to test**
+
+1. Open the page, wait for the list, then switch the network off.
+2. Reload. The list should be there, with "Showing the last saved list" above it.
+3. Switch the network on again and check that what you wrote meanwhile went out.
+
+Tell me per browser what you saw. I go on with the unit tests, so leave \`test/offline\` to me.`;
+
 function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
   const start = updatedAt - 6 * MINUTE;
   if (id === "trip") {
@@ -967,6 +982,30 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
           : "Mapped **Mon 28** (Bondi coastal walk → Sean's lunch) and **Tue 29** (Sydney Modern → **Kiln** at 19:30). Tap any stop to inspect or shortlist changes.",
         updatedAt,
       ),
+    ];
+  }
+  if (id === "child") {
+    return [
+      said(1, `[source=agent author=works requester=works]\n\n${BRIEF}`, start, {
+        source: "agent",
+        author: "works",
+      }),
+      ...chatOf({ task, updatedAt, activity }).slice(1, 3),
+      answered(4, "Samsung Internet is the only one left that loses the list.", start + 3 * MINUTE),
+      said(
+        5,
+        `[source=agent author=Try Safari 15 requester=reader-0]\n\nSafari 15 is done. Both **main** and \`release\` are at 147320d3b88e5db32c29aa3572a2445d296a992c, so it's your turn now.`,
+        start + 4 * MINUTE,
+        { source: "agent", author: "Try Safari 15" },
+      ),
+      answered(6, "Thanks. I take it from there.", start + 5 * MINUTE),
+      said(
+        7,
+        "[source=agent author=Try Firefox ESR requester=reader-1]\n\nFirefox ESR keeps the list too.",
+        start + 6 * MINUTE,
+        { source: "agent", author: "Try Firefox ESR" },
+      ),
+      answered(8, "👍", start + 6 * MINUTE),
     ];
   }
   if (id === "theirs-prompt") {
@@ -1111,7 +1150,28 @@ const LONG_TEST = {
   printedAt: now - 4 * MINUTE,
 };
 const readers = new Map();
-const queuedByAgent = new Map();
+const queuedByAgent = new Map([
+  [
+    "child",
+    [
+      {
+        source: "webhook",
+        author: "GitHub",
+        text: `[source=webhook author=GitHub requester=ada]\n\nhttps://github.com/${APP}/commit/dabf893c1a0c0de5f2b7a9d3e8c6f1a0b4d2e7c9: No check has started on dabf893 in 10 minutes, so there seem to be none to wait for. You are no longer watching it.`,
+      },
+      {
+        source: "child_result",
+        author: "reader-1",
+        text: '[source=child_result author=reader-1 requester=ada]\n\nChild agent "Try Firefox ESR" (reader-1) finished operation msg:child:call_0ace1c99e2244971b9152174def5b78a|fc_0b1ff2c2293b8dfb016b32dbb15b4887d29a1f92809be858c4:\n\nStopped retry `2465d728`. The rollout is on hold; `dabf893` was not deployed.',
+      },
+      {
+        source: "agent",
+        author: "Offline mode",
+        text: "[source=agent author=Offline mode requester=works]\n\nLeave **Samsung Internet** for last, please.",
+      },
+    ].map((message, at) => ({ id: 900 + at, steer: false, ...message })),
+  ],
+]);
 let nextQueuedId = 1;
 /** Entries are numbered from 1. */
 const withEnd = (one) => ({
@@ -1795,6 +1855,7 @@ const PUSH_KEY =
   "BEKmMBt8nvarhTdd3F0K3OaGebK7Bpa5KhKvks79DALfeZdQsRofrrU_vO5LS_uo4Zl_XZ8jc6WiQBXJx0tU_t0";
 let notified = false;
 const drafts = new Map();
+const savedEdits = new Set();
 
 async function answer(method, path, body, query) {
   const [kind, id, action] = path.split("/").filter(Boolean);
@@ -1838,10 +1899,24 @@ async function answer(method, path, body, query) {
     return method === "GET" ? approvals : decide(id, body);
   }
   if (kind === "drafts") {
+    const versions = drafts.get(id) ?? new Map();
     if (method === "POST") {
-      drafts.set(id, body);
+      const edit = `${id}/${body.revision}`;
+      if (!savedEdits.has(edit)) {
+        savedEdits.add(edit);
+        versions.delete(body.base);
+        if (body.message.length) {
+          versions.set(body.revision, body.message);
+        }
+        drafts.set(id, versions);
+      }
+      return { count: versions.size };
     }
-    return method === "GET" ? (drafts.get(id) ?? { message: [], at: 0 }) : { ok: true };
+    const current = query.get("revision") ?? "";
+    const keys = [...versions.keys()].sort((a, b) => a.localeCompare(b));
+    const revision =
+      keys.find((key) => (query.has("next") ? key > current : key >= current)) ?? keys[0] ?? "";
+    return { revision, message: versions.get(revision) ?? [], count: versions.size };
   }
   if (kind === "push") {
     notified = method === "GET" ? notified : id !== "remove";
@@ -1867,14 +1942,14 @@ async function answer(method, path, body, query) {
         (into ?? repo) && { project: inProject(into?.id) ?? projectOfRepo(repo) },
       ),
     );
+    if (body.sendsDraft) {
+      drafts.get("new")?.delete(body.draftRevision);
+    }
     chats.set(made.id, []);
     hear(made, body.task);
     return made;
   }
   const one = agents.find((known) => known.id === id);
-  if (action === "messages" && body.sendsDraft === true) {
-    drafts.delete(id);
-  }
   const does = (method === "GET" ? READS : WRITES)[action];
   if (
     one === undefined ||
@@ -1883,7 +1958,11 @@ async function answer(method, path, body, query) {
   ) {
     return undefined;
   }
-  return (await does(one, body)) ?? { ok: true };
+  const answer = await does(one, body);
+  if (action === "messages" && body.sendsDraft === true) {
+    drafts.get(id)?.delete(body.draftRevision);
+  }
+  return answer ?? { ok: true };
 }
 
 const TYPES = {
