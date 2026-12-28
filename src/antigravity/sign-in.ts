@@ -184,6 +184,7 @@ export async function signInToAntigravity(
 ): Promise<string | undefined> {
   interaction.notify({ type: "progress", message: "Starting the Antigravity CLI…" });
   const link = linkIn(await run(START_SIGN_IN, {}));
+  interaction.signal?.throwIfAborted();
   if ("error" in link) {
     throw new Error(link.error);
   }
@@ -193,6 +194,7 @@ export async function signInToAntigravity(
     message:
       "Sign in there, then paste the code Google shows. The Antigravity CLI waits five minutes for it.",
     placeholder: "4/0A…",
+    ...(interaction.signal !== undefined && { signal: interaction.signal }),
   });
   const said = await run(finish, { AGY_CODE: code.trim() });
   const failure = failureIn(said);
@@ -200,4 +202,45 @@ export async function signInToAntigravity(
     throw new Error(failure ?? lastLine(said) ?? "The Antigravity CLI did not sign in.");
   }
   return modelsIn(said);
+}
+
+/**
+ * The sign-ins of each owner, one after the other: they share a machine, the files on it and the wait for what it
+ * stores, so one that was given up has to be over before the next starts.
+ */
+export class AntigravitySignIns {
+  readonly #awaited = new Set<string>();
+  readonly #last = new Map<string, Promise<void>>();
+
+  /** Whether a sign-in of `owner` is running, whose files may be stored. */
+  isAwaited(owner: string): boolean {
+    return this.#awaited.has(owner);
+  }
+
+  /** Does `signIn` once the owner's earlier ones are over, then `cleanUp`, for which only the next one waits. */
+  async run<T>(
+    owner: string,
+    signal: AbortSignal | undefined,
+    signIn: () => Promise<T>,
+    cleanUp: () => Promise<void>,
+  ): Promise<T> {
+    const before = this.#last.get(owner);
+    const over = Promise.withResolvers<void>();
+    this.#last.set(owner, over.promise);
+    await before;
+    if (signal?.aborted === true) {
+      over.resolve();
+      signal.throwIfAborted();
+    }
+    this.#awaited.add(owner);
+    try {
+      return await signIn();
+    } finally {
+      this.#awaited.delete(owner);
+      void cleanUp().then(
+        () => over.resolve(),
+        () => over.resolve(),
+      );
+    }
+  }
 }

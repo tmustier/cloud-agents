@@ -69,6 +69,7 @@ import type { GitHubNews, WatchTarget } from "./github-watch";
 import { collectDescendants, isAgentBusy } from "./protocol";
 import {
   ANTIGRAVITY,
+  AntigravitySignIns,
   END_SIGN_IN,
   finishSignIn,
   signInMachine,
@@ -221,7 +222,7 @@ export class Control extends DurableObject<Env> {
   readonly #projectSnapshots: ProjectSnapshots;
   readonly #usage: UsageLedger;
   readonly #logins = new Map<string, Logins>();
-  readonly #awaitAntigravity = new Set<string>();
+  readonly #antigravitySignIns = new AntigravitySignIns();
   readonly #projects: AgentProjects;
   readonly #cloudflare: CloudflareLedger;
   #readingCloudflare: Promise<void> | undefined;
@@ -545,22 +546,30 @@ export class Control extends DurableObject<Env> {
 
   async #signInToAntigravity(owner: string, interaction: AuthInteraction): Promise<void> {
     const machine = exports.Agent.getByName(signInMachine(owner));
-    this.#awaitAntigravity.add(owner);
-    try {
-      const models = await signInToAntigravity(
-        (script, env) => machine.runSignIn(owner, script, env),
-        interaction,
-        finishSignIn(CA, ENVIRONMENT_HOST),
-      );
-      if (this.secret(owner, ANTIGRAVITY) === undefined) {
-        throw new Error("The sign-in was not stored.");
-      }
-      this.ctx.storage.kv.put("antigravityModels", models ?? "");
-      this.ctx.storage.kv.delete("antigravityPlan");
-    } finally {
-      this.#awaitAntigravity.delete(owner);
-      this.ctx.waitUntil(machine.runSignIn(owner, END_SIGN_IN, {}).catch(() => {}));
-    }
+    await this.#antigravitySignIns.run(
+      owner,
+      interaction.signal,
+      async () => {
+        const models = await signInToAntigravity(
+          (script, env) => machine.runSignIn(owner, script, env),
+          interaction,
+          finishSignIn(CA, ENVIRONMENT_HOST),
+        );
+        if (this.secret(owner, ANTIGRAVITY) === undefined) {
+          throw new Error("The sign-in was not stored.");
+        }
+        this.ctx.storage.kv.put("antigravityModels", models ?? "");
+        this.ctx.storage.kv.delete("antigravityPlan");
+      },
+      () => {
+        const ended = machine.runSignIn(owner, END_SIGN_IN, {}).then(
+          () => {},
+          () => {},
+        );
+        this.ctx.waitUntil(ended);
+        return ended;
+      },
+    );
   }
 
   /**
@@ -568,7 +577,7 @@ export class Control extends DurableObject<Env> {
    * a sign-in of theirs is running on may store them, or any sandbox could sign its owner in as somebody else.
    */
   keepAntigravitySignIn(owner: string, agentId: string, files: string): boolean {
-    if (!this.#awaitAntigravity.has(owner) || agentId !== signInMachine(owner)) {
+    if (!this.#antigravitySignIns.isAwaited(owner) || agentId !== signInMachine(owner)) {
       return false;
     }
     this.putCredential(owner, ANTIGRAVITY, { type: "api_key", key: files });

@@ -1,6 +1,7 @@
 import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  AntigravitySignIns,
   failureIn,
   finishSignIn,
   linkIn,
@@ -10,6 +11,7 @@ import {
   takeSignIn,
   usesAntigravity,
 } from "../src/antigravity/sign-in.ts";
+import { Logins } from "../src/logins.ts";
 import { signIns } from "../src/models.ts";
 
 const LINK =
@@ -108,6 +110,86 @@ describe("signing in to Antigravity", () => {
     expect(failureIn("OK\nGemini")).toBeUndefined();
     expect(modelsIn("OK\n")).toBeUndefined();
     expect(signInMachine("thomas")).toBe("antigravity-sign-in:thomas");
+  });
+});
+
+async function settle(): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setTimeout(resolve, 0);
+  await promise;
+}
+
+/** One machine, which gives a link when the test says so and on which every finish stores the sign-in if it is awaited. */
+function shared() {
+  const turns = new AntigravitySignIns();
+  const did: Array<string> = [];
+  const links: Array<(said: string) => void> = [];
+  const logins = new Logins((_provider, interaction) =>
+    turns.run(
+      "owner",
+      interaction.signal,
+      async () => {
+        await signInToAntigravity(
+          async (script) => {
+            if (script === "finish") {
+              did.push("finish");
+              return turns.isAwaited("owner") ? "OK" : "FAILED The sign-in could not be stored.";
+            }
+            did.push("start");
+            const link = Promise.withResolvers<string>();
+            links.push(link.resolve);
+            return link.promise;
+          },
+          interaction,
+          "finish",
+        );
+      },
+      async () => void did.push("clean"),
+    ),
+  );
+  return { did, links, logins, turns };
+}
+
+describe("Antigravity sign-ins started while another runs", () => {
+  it("stores the second one's sign-in, though the first ends in between", async () => {
+    const { did, links, logins, turns } = shared();
+    void logins.start("antigravity");
+    await settle();
+    const second = logins.start("antigravity");
+    await settle();
+    expect(did).toEqual(["start"]);
+    links[0]?.("");
+    await settle();
+    expect(did).toEqual(["start", "clean", "start"]);
+    links[1]?.(ASKS);
+    const { id } = await second;
+    expect(await logins.answer(id, "4/0Acode")).toMatchObject({ state: "done" });
+    await settle();
+    expect(did).toEqual(["start", "clean", "start", "finish", "clean"]);
+    expect(turns.isAwaited("owner")).toBe(false);
+  });
+
+  it("lets the next one go on when one that waits for its code is cancelled", async () => {
+    const { did, links, logins } = shared();
+    const first = logins.start("antigravity");
+    await settle();
+    links[0]?.(ASKS);
+    logins.cancel((await first).id);
+    void logins.start("antigravity");
+    await settle();
+    expect(did).toEqual(["start", "clean", "start"]);
+  });
+
+  it("never starts one that was cancelled while it waited", async () => {
+    const { did, links, logins } = shared();
+    void logins.start("antigravity");
+    await settle();
+    void logins.start("antigravity");
+    void logins.start("antigravity");
+    await settle();
+    links[0]?.(ASKS);
+    await settle();
+    expect(did).toEqual(["start", "clean", "start"]);
   });
 });
 
