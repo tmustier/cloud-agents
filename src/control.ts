@@ -2522,6 +2522,15 @@ export class Control extends DurableObject<Env> {
     return this.#projectSnapshots.keep(snapshot, generation);
   }
 
+  /** Whether a machine of an agent in `repo` was once too small, so that its agents start on a bigger one. */
+  outgrewSandbox(repo: string): boolean {
+    return this.ctx.storage.kv.get<boolean>(`bigSandbox:${repo}`) === true;
+  }
+
+  noteOutgrownSandbox(repo: string): void {
+    this.ctx.storage.kv.put(`bigSandbox:${repo}`, true);
+  }
+
   forgetProjectSnapshots(repo: string): number {
     return this.#projectSnapshots.forget(repo);
   }

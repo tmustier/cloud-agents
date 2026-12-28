@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
 import { Sandbox, sandboxInstance } from "../src/sandbox";
+import type { SandboxInstance } from "../src/sandbox";
 import type { Project } from "../src/project";
 import type { ProjectSnapshot } from "../src/project-snapshots";
 import type { WorkspaceSnapshotRecord } from "../src/sandbox";
@@ -43,12 +44,16 @@ function setUp({
   reuses = true,
   loadOwner = async () => "ada",
   awake = () => {},
+  instance = "standard-2",
+  size,
 }: {
   withProfile?: boolean;
   route?: NetworkRoute;
   reuses?: boolean;
   loadOwner?: () => Promise<string>;
   awake?: () => void;
+  instance?: SandboxInstance;
+  size?: { isBig: () => Promise<boolean>; outgrew: () => Promise<void> };
 } = {}) {
   const chosen = withProfile ? { name: "Work", id: "profile-id" } : undefined;
   let active: ChromeProfile | undefined;
@@ -96,6 +101,9 @@ function setUp({
     cloneProblem: "",
     checkedOut: new Array<boolean>(),
     entrypoint: "",
+    left: "",
+    usage: "",
+    instances: new Array<unknown>(),
   };
   const run = async (command: string, stdin: ReadableStream | undefined) => {
     if (command.includes("codes=")) {
@@ -125,6 +133,12 @@ function setUp({
     if (command.endsWith("cat /run/project/cloned")) {
       return state.cloneProblem;
     }
+    if (command.includes("/run/commands/*")) {
+      return state.left;
+    }
+    if (command.startsWith('echo "peak')) {
+      return state.usage;
+    }
     if (command.startsWith("cat /run/sandbox-image")) {
       return "image";
     }
@@ -138,8 +152,10 @@ function setUp({
     start: (options: {
       entrypoint: Array<string>;
       image?: string;
+      instance?: unknown;
       containerSnapshot?: { id: string };
     }) => {
+      state.instances.push(options.instance);
       state.entrypoint = options.entrypoint.join(" ");
       state.starts.push(options.containerSnapshot?.id ?? options.image ?? "");
       state.running = true;
@@ -221,7 +237,8 @@ function setUp({
     },
     id: "id",
     agentId: "agent",
-    instance: "standard-2",
+    instance,
+    ...(size !== undefined && { size }),
     usesSettings: () => withProfile || route !== "off",
     loadSettings: async () => {
       if (state.unavailableSettings) {
@@ -473,25 +490,31 @@ describe("workspace backups", () => {
     expect([r2.size, state.record?.r2Key]).toEqual([size, before]);
   });
 
-  it("stops 5 minutes after its agent last worked, or 20 after its owner last used it", async () => {
+  it("stops 60 s after its last command, 5 minutes while a program it started runs, not within 20 of its owner", async () => {
     const { sandbox, state } = setUp();
+    const begun = Date.now();
     await sandbox.ready();
-    expect(await sandbox.rest(false)).toBe(Date.now() + 5 * 60_000);
-    await vi.advanceTimersByTimeAsync(4 * 60_000);
-    expect(await sandbox.rest(true)).toBe(Date.now() + 60_000);
-    await vi.advanceTimersByTimeAsync(4 * 60_000);
-    expect(await sandbox.rest(false)).toBe(Date.now() + 60_000);
+    expect(await sandbox.rest()).toBe(begun + 60_000);
+    await vi.advanceTimersByTimeAsync(61_000);
+    state.left = "working";
+    expect(await sandbox.rest()).toBe(Date.now() + 60_000);
+    const worked = Date.now();
+    state.left = "programs";
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(await sandbox.rest()).toBe(worked + 5 * 60_000);
     expect(state.running).toBe(true);
     sandbox.noteInteraction();
-    await vi.advanceTimersByTimeAsync(6 * 60_000);
-    expect(await sandbox.rest(false)).toBe(Date.now() + 14 * 60_000);
-    await vi.advanceTimersByTimeAsync(14 * 60_000);
+    const seen = Date.now();
+    state.left = "";
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(await sandbox.rest()).toBe(seen + 20 * 60_000);
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
     state.files = "late";
     state.unsaved = true;
-    expect(await sandbox.rest(false)).toBeUndefined();
+    expect(await sandbox.rest()).toBeUndefined();
     expect(state.running).toBe(false);
     expect(state.record?.r2Key).toBeDefined();
-    expect(await sandbox.rest(false)).toBeUndefined();
+    expect(await sandbox.rest()).toBeUndefined();
   });
 
   it("asks to be looked at once for each time it starts", async () => {
@@ -500,10 +523,29 @@ describe("workspace backups", () => {
     await sandbox.ready();
     await sandbox.startDesktop();
     expect(woken).toBe(1);
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(await sandbox.rest(false)).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await sandbox.rest()).toBeUndefined();
     await sandbox.ready();
     expect(woken).toBe(2);
+  });
+
+  it("starts small, and bigger once a machine of its project outgrew that", async () => {
+    let isBig = false;
+    const { sandbox, state } = setUp({
+      instance: "small",
+      size: { isBig: async () => isBig, outgrew: async () => void (isBig = true) },
+    });
+    await sandbox.ready();
+    expect(state.instances.at(-1)).toEqual({ vcpu: 1, memoryMib: 3072, diskMb: 10_000 });
+    state.usage = `peak ${2 * 2 ** 30}`;
+    await sandbox.saveWorkspace();
+    expect(isBig).toBe(false);
+    state.usage = `peak ${3 * 2 ** 30}`;
+    await sandbox.saveWorkspace();
+    expect(isBig).toBe(true);
+    await sandbox.stop();
+    await sandbox.ready();
+    expect(state.instances.at(-1)).toBe("standard-2");
   });
 
   it("saves files while a portal is in use, and the machine once it is quiet", async () => {
@@ -906,6 +948,6 @@ describe("starting from an earlier setup", () => {
 
 it("starts the instance type the Worker names, or the live Worker's", () => {
   expect(sandboxInstance("basic")).toBe("basic");
-  expect(sandboxInstance(undefined)).toBe("standard-2");
-  expect(sandboxInstance("huge")).toBe("standard-2");
+  expect(sandboxInstance(undefined)).toBe("small");
+  expect(sandboxInstance("huge")).toBe("small");
 });

@@ -53,9 +53,11 @@ export function parseUsage(output: string): SandboxUsage {
   };
 }
 
-export function logUsage(agentId: string, instance: string, output: string): void {
+export function logUsage(agentId: string, instance: string, output: string): SandboxUsage {
+  const usage = parseUsage(output);
   // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-  console.log(JSON.stringify({ event: "sandbox_usage", agentId, instance, ...parseUsage(output) }));
+  console.log(JSON.stringify({ event: "sandbox_usage", agentId, instance, ...usage }));
+  return usage;
 }
 
 export type SandboxStart = {
