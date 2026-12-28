@@ -28,7 +28,7 @@ Family marks give priority to an explicit need over failure, then active work (i
 
 ### When it ends
 
-A report goes to the parent. A top-level parent’s response to a report can itself be owed to the owner. A child’s own outcome need not notify the owner, even if the owner wrote to it. A direct approval is a separate event. Active and archived family counts are computed separately; historic call links can still lead to archived chats.
+A report goes to the parent. A top-level parent’s response to a report can itself be owed to the owner. A child answering the owner directly can notify them about a question or a failure. An ordinary report to its parent cannot. A direct approval is a separate event. Active and archived family counts are computed separately; historic call links can still lead to archived chats.
 
 ```mermaid
 stateDiagram-v2

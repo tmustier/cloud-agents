@@ -174,6 +174,41 @@ describe("timeline entries", () => {
 });
 
 describe("timeline feed", () => {
+  it("carries a manual compaction failure across reconnects until a summary replaces it", () => {
+    const feed = new TimelineFeed();
+    const task = { taskId: 12, trigger: "manual" };
+    const failed = view([], {
+      "pi.live": { compactionFailure: { ...task, error: "Out of quota" } },
+    });
+    feed.snapshot(view([], { "pi.live": { compactions: [task] } }));
+    const receipt = { ...IDLE, compactionFailure: "Out of quota" };
+    expect(feed.next(failed)).toEqual({ type: "update", live: receipt });
+    const restarted = new TimelineFeed();
+    const recovered = restarted.snapshot(failed);
+    expect(recovered.live).toEqual(receipt);
+    const retry = restarted.next(
+      view([], {
+        "pi.live": {
+          compactions: [{ ...task, taskId: 13 }],
+          compactionFailure: { ...task, error: "Out of quota" },
+        },
+      }),
+    );
+    const summary = restarted.next(view([{ id: 7, kind: "pi.compaction" }]));
+    expect(follow([recovered, retry, summary])).toMatchObject({
+      entries: [{ role: "summary" }],
+      live: IDLE,
+    });
+    expect(summary?.live).toEqual(IDLE);
+  });
+
+  it("does not report an automatic compaction as a failed manual request", () => {
+    const failed = { taskId: 7, trigger: "threshold", error: "Out of quota" };
+    expect(
+      new TimelineFeed().snapshot(view([], { "pi.live": { compactionFailure: failed } })).live,
+    ).toEqual(IDLE);
+  });
+
   it("sends only the text added while an answer is written", () => {
     const feed = new TimelineFeed();
     const events = [

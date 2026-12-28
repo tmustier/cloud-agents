@@ -50,7 +50,7 @@ The square sends Stop at once. If earlier local sends arrive late, a catch-up re
 1. The last entries, any error and the agent’s live state settle. The Worker records which answer is owed and through which entry. The list can have the answer before the judge’s words are ready.
 2. A plain `NO_REPLY` without a newly opened question preserves the prior outcome. A failed run has an explanation. For an ordinary answer a smaller model can supply a title, status and replies. An explicit question has stronger identity than the interpretation of prose.
 3. At rest a result newer than the owner’s read cursor can become unread. A person’s message counts as owed. Non-agent wakes of a top-level agent can count too; the ordinary reply of a child to its parent is not the owner’s personal task. Reading clears an inferred need, not an explicit unanswered request.
-4. A definite question or failure on an owed top-level run can schedule an alert. Seen work or work already delivered through Slack or an explicit alert need not be sent again. An uncertain verdict does not by itself notify. A failed ordinary alert can be retried; the initial approval alert has a different path.
+4. A definite question or failure on an owed top-level run or a child the owner addressed directly can schedule an alert. A read, a reply to the originating Slack thread or a direct alert repeating the same question can prevent a duplicate. Uncertainty alone does not notify. Transient delivery failures are retried for these automatic alerts and for initial approval alerts.
 5. A response due to an agent or Slack is routed by input, not by the last person to visit the conversation. A local page becoming hidden does not suspend this process.
 
 ## What the owner can do during a run

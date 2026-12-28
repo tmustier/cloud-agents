@@ -133,7 +133,7 @@ export function toTimelineEntry(entry: SourceEntry, full = false): TimelineEntry
     result.role = "summary";
   } else if (entry.kind === "pi.reset") {
     result.role = "reset";
-  } else if (result.parts.length === 0 && result.error === undefined) {
+  } else if (result.parts.length === 0 && result.role !== "assistant") {
     return undefined;
   }
   if (
@@ -192,6 +192,9 @@ export function toTimelineLive(
   }
   if (live?.generation?.retry !== undefined) {
     result.retry = { at: live.generation.retry.at, error: live.generation.retry.error };
+  }
+  if (live?.compactionFailure?.trigger === "manual") {
+    result.compactionFailure = shorten(live.compactionFailure.error);
   }
   if (live?.runFailure !== undefined) {
     result.failure = explainRunFailure(live.runFailure);

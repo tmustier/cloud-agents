@@ -20,7 +20,7 @@ A line such as `[source=agent author=… requester=…]` identifies the delivery
 
 ### Ending at once
 
-An agent may answer without a tool. A wait can end a turn before a task has finished. The page keeps an ordinary progress answer as an answer. A bare `NO_REPLY` on a qualifying quiet turn keeps the previous result and does not create fresh unread work. It is not a substitute for a newly opened explicit question, and prose saying nothing happened is not the same as the marker.
+An agent may answer without a tool. A wait can end a turn before a task has finished. A sentence beside a tool call is progress. If the last step fails or returns no text, the judge and automatic alert do not borrow an earlier sentence. An empty reply gives the list and CLI “Finished without an answer” unless another status takes precedence. The chat keeps the progress inside the work fold and shows a final error outside it. A bare `NO_REPLY` on a qualifying quiet turn keeps the previous result and does not create fresh unread work. It is not a substitute for a newly opened explicit question, and prose saying nothing happened is not the same as the marker.
 
 ### Becoming a run
 
@@ -42,11 +42,11 @@ The agent is told the owner can watch or operate the desktop, and that an app ca
 
 ### When it ends
 
-The agent is asked for a self-contained result and links, then anything needed from the owner. The page recognises “Chose for you”, “Checked”, “Not checked” and “Left open” as a summary strip. The rest can fold. This is a display convention, not evidence that a check actually ran. The owner can open the steps and tool results. A final empty message can leave an earlier nonempty assistant line as the text available for assessment.
+The agent is asked for a self-contained result and links, then anything needed from the owner. The page recognises “Chose for you”, “Checked”, “Not checked” and “Left open” as a summary strip. The rest can fold. This is a display convention, not evidence that a check actually ran. The owner can open the steps and tool results. A final empty message does not promote an earlier progress line to the answer. A failed turn keeps its error and folds the progress with the work.
 
-The judge normally gets up to the last 6,000 characters of the answer, the triggering message and, where relevant, an earlier open question and the original task. It can propose a title, a line of up to 120 characters and up to three replies of up to 60 characters. It does not see the entire investigation. The automatic alert can include up to the last 2,500 characters of the answer. A phone notification can be shorter still. An explicit alert can be up to 3,000 characters, and successful delivery during a run can suppress another alert at its end. A failed alert is a failed tool step, not a separate permanent banner.
+The judge normally gets up to the last 6,000 characters of the answer, the triggering message and, where relevant, an earlier open question and the original task. It can propose a title, a line of up to 120 characters and up to three replies of up to 60 characters. It does not see the entire investigation. The automatic alert can include up to the last 2,500 characters of the answer. A phone notification can be shorter still. An explicit alert can be up to 3,000 characters, and a delivered copy of the same question can suppress the automatic one. An unrelated alert cannot silence another question or a subsequent failure. A failed alert is a failed tool step, not a separate permanent banner.
 
-Source: `src/agent.ts` (`#submit`, `#runAsked`, `#lastSaid`, `#judgeRun`, `#tellOwner`, `#reconcile`), `src/outcome.ts`, `src/asks.ts`, `src/watchdog.ts`, `src/connector-question.ts`, `web/chat-rows.tsx`.
+Source: `src/agent.ts` (`#submit`, `#runAsked`, `#lastSaid`, `#judgeRun`, `#tellOwner`, `#reconcile`), `src/last-said.ts`, `src/outcome.ts`, `src/asks.ts`, `src/watchdog.ts`, `src/connector-question.ts`, `web/chat-rows.tsx`.
 
 ## Variants
 

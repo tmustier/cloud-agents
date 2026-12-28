@@ -8,7 +8,7 @@
 | ST6 | fixed | A second form in this tab waits for the pending start without mounting an editable duplicate. Covered by test/offline.e2e.test.ts. |
 | ST7 | fixed | Project and repository failures retain available choices, show a notice and offer Try again. An unresolved requested destination cannot silently start elsewhere. |
 | ST8 | gone | ProjectPicker has a permanent New project action and offers the typed name when search is empty. |
-| ST9 | left | Filters represent active families. Empty projects are accessible in the picker and Settings; adding all of them to the list would change the strip’s scope. |
+| ST9 | kept | Filters represent active families. Empty projects are accessible in the picker and Settings; adding all of them to the list would change the strip’s scope. |
 | ST10 | fixed | MoveDialog explains whole-family movement, retained repositories, replacement sharing and destination access, rather than implying the setting follows the agent. |
 | ST11 | fixed | Destination text compares the normalized No project value to the initial choice before showing (web/project-move.tsx). |
 | ST12 | duplicate | H-21. The wide chat header does not label the repository. The list can show project and Move shows membership; no extra chat banner added (web/chat.tsx). |
@@ -16,9 +16,9 @@
 | ST14 | fixed | Move now says each agent keeps its repository. Settings now calls the project default “Repository”; it does not change existing checkouts. |
 | ST15 | fixed | Alt+Shift+Enter in an owned projectless chat opens project=none. Alt+Enter reaches an available queue; it does not discard a draft to open New agent (web/chat.tsx, web/palette.tsx). |
 | ST16 | fixed | Missing-project, missing-GitHub-login and timeout notices use owner-facing language in web/api.ts and web/hooks.ts. |
-| ST17 | left | Automatic naming remains a 60-character fallback until a judged title is available. Rename is the owner override (src/outcome.ts, src/agent.ts). |
-| ST18 | left | The wide root deliberately mounts New agent next to the list. A different idle screen is a product choice (web/main.tsx). |
-| ST19 | left | The page still lacks explicit runner, branch, initial name and network controls; adding CLI-level setup is a new flow. |
+| ST17 | kept | Automatic naming remains a 60-character fallback until a judged title is available. Rename is the owner override (src/outcome.ts, src/agent.ts). |
+| ST18 | kept | The wide root deliberately mounts New agent next to the list. A different idle screen is a product choice (web/main.tsx). |
+| ST19 | kept | The page still lacks explicit runner, branch, initial name and network controls; adding CLI-level setup is a new flow. |
 | ST20 | gone | The project-heading + buttons are gone. A list + and a separately labelled attachment button remain (web/agent-list.tsx, web/message-box.tsx). |
 | ST21 | left | Contextual labels remain. The Settings number counts live heads; the family operation can affect more agents (src/agent-projects.ts). |
 | ST22 | left | Shared rows still include project metadata. Removing it across sheet, search and clients is an access policy change (src/sharing.ts forMember). |

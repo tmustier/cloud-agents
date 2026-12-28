@@ -130,7 +130,7 @@ export class SecretStore {
       .exec<SecretRow>("SELECT * FROM secrets WHERE repo = ? AND name = ?", repo, name)
       .toArray();
     if (change.createOnly && row !== undefined) {
-      throw new Error(`${name} already exists here. Use “Replace the value” to change it.`);
+      throw new Error(`${name} already exists here. Open it to change its value.`);
     }
     const { use, value } = changedSecret(
       change,

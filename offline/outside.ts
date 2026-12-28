@@ -1,4 +1,5 @@
 import { answerGmail } from "./gmail.ts";
+import { answerSlack } from "./slack.ts";
 import { uncompressed } from "../src/images.ts";
 import { answerCodex, answerModel } from "./model.ts";
 import { answerSuperhuman } from "./superhuman.ts";
@@ -16,6 +17,8 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
   const request = new Request(input, uncompressed(init));
   const { host, pathname } = new URL(request.url);
   switch (host) {
+    case "slack.com":
+      return answerSlack(request);
     case "chatgpt.com":
       if (pathname === "/backend-api/codex/realtime/calls") {
         return new Response("v=0\r\nanswer", { headers: { "content-type": "application/sdp" } });
