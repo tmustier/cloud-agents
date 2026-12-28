@@ -4979,10 +4979,14 @@ button.setup-line:is(:active, [data-popup-open]) {
   white-space: nowrap;
 }
 
+.tools > button[popovertarget="more"] {
+  anchor-name: --chat-more;
+}
+
 .menu {
   position: fixed;
   inset: calc(50px + env(safe-area-inset-top)) 8px auto auto;
-  right: anchor(right, 8px);
+  right: anchor(--chat-more right, 8px);
   margin: 0;
   padding: 4px;
   border: var(--line);
