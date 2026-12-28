@@ -36,7 +36,7 @@ The next group changed the treatment of six original reports and H-29. The [new 
 
 **Release checks.** The combined build at `84a0e62` includes the concurrent phone text layout and Restore changes. Production-mode builds before and after merging the new offline runner (`ba9816c`) matched across all 346 output files. `9950d0c` changes the two new tests to restart that same prebuilt Worker. After testing the busy Archive by its commitment rather than racing Dismiss, the prebuilt Worker passed 89 of 89 offline cases (`aa1b74f`). Separating four independent portal startup outcomes kept each within the standard test deadline (`1e1185f`); `npm run check`, 910 unit tests, 69 Pi tests and nine model configurations passed. `test:ui` tried 724 actions at 402×780 and 570 at 1424×850 without a broken rule. The combined live suite passed 28 tests, with the same five missing GitHub cases.
 
-The first follow-up reached production in [154e554](https://github.com/tmustier/cloud-agents/commit/154e5546d91bf6ca1c6eeddc6d01085459e7487a), with the profile-loading repair, updated runtime and reactions. [Workers Builds](https://github.com/tmustier/cloud-agents/runs/162100449729) finished on 28 December at 23:02 UTC.
+The first of the three groups reached production in [154e554](https://github.com/tmustier/cloud-agents/commit/154e5546d91bf6ca1c6eeddc6d01085459e7487a), with the profile-loading repair, updated runtime and reactions. [Workers Builds](https://github.com/tmustier/cloud-agents/runs/162100449729) finished on 28 December at 23:02 UTC.
 
 ### Second group: a second writer, a failed refresh and the right Slack thread
 
@@ -45,6 +45,15 @@ The first follow-up reached production in [154e554](https://github.com/tmustier/
 - **S18:** a reply to a job alert has no agent to prompt. A reply to a cost alert belongs to the investigator already named in the thread. A fresh Slack message still starts an agent.
 
 `5c97d66` passed checks, 947 unit tests, 74 client tests, 96 offline tests and eight model configurations. This integration also includes the separate workspace persistence fix: [the sandbox tests](../../../test/sandbox.test.ts) exercise the storage implementation itself; [SandboxLifecycle](../../../specs/SandboxLifecycle.tla) checks the remaining model.
+
+The [second group](https://github.com/tmustier/cloud-agents/commit/e359bf98c2e5e3181eda98a4c3ff24124fe52323) also passed the real-model deployment (28 tests, five GitHub skips), 790 phone and 556 desktop actions. [Workers Builds](https://github.com/tmustier/cloud-agents/runs/162104978311) finished on 28 December at 23:11 UTC.
+
+### Third group: decisions, access and touch
+
+- **AP-14, AP-18:** before the change the pending card had no author link. The [Worker test](../../../test/offline.e2e.test.ts) uses a real member token, follows [Alex’s link](../pictures/current/approval-writer.png) in the 402 px page, queues another call with the same arguments, refuses one and approves the other. It opens both [decision records](../pictures/current/approval-history.png), checks their limited fields and checks that access ends when sharing ends. [Client tests](../../../clients/pi-roam/test/chat-model.test.ts) also reproduce and prevent a provider’s reused call ID from relabelling an earlier refusal as success.
+- **S-20, S-22, S-23, ST13, ST21, ST22:** compare an ordinary member, an admin, the permanent deployment owner and a demoted admin. Check project access independently from sharing an agent; compare active families with the names affected by sharing or removal. Check that connection explanations expose the action to take, not a raw service response. See [Settings](../global/settings.md), [projects](../chat/projects.md) and [sharing](../chat/sharing.md).
+- **PD-16, PD-25, TR-22:** Chrome touch checks use actual pointer events. The [phone limits](../cross-cutting/phone-and-desktop.md) remain explicit: individual diff lines and dense chart marks are not each 44 px. [Timeline tests](../../../test/timeline.test.ts) cover simultaneous clipped and complete calls, patch-only displays and fresh output after expansion.
+- **INS-13, PI-16, PI-29:** compare the runner’s offered tools and its file header with the sandbox’s. In the [Pi plugin](../interfaces/pi-plugin.md), leave one approval pending and refuse another, then cancel one delayed watch removal without interfering with the other.
 
 ## Paths worth repeating
 

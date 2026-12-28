@@ -88,7 +88,7 @@ Source: `web/project-move.tsx`, `web/chat.tsx`, `web/settings-projects.tsx`, `we
 
 **Offline and reconnection.** A failed move displays a notice; moving is not queued for offline delivery.
 
-**Other devices and members.** A member can see an owner’s project label without having project management rights.
+**Other devices and members.** A member can open a shared agent without seeing its owner’s project label. The repository, if shown, is separate.
 
 **Notifications and unread.** A move does not answer an outstanding question.
 
