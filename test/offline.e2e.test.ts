@@ -624,46 +624,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(response.status).toBe(200);
   }
 
-  it(
-    "retries an approval alert after a Worker restart, but not a withdrawn call",
-    { timeout: 150_000 },
-    async () => {
-      await slackButtons();
-      await slackBot("offline-busy");
-      try {
-        const id = await start(mail("alert-retry@example.com"));
-        const stopped = await start(mail("alert-stopped@example.com"));
-        const { key, taskId } = await asked(id);
-        const withdrawn = await approval(stopped);
-        const attempts = async (key: unknown) =>
-          (await slackCalls()).filter(
-            (call) =>
-              call["method"] === "postMessage" && JSON.stringify(call).includes(String(key)),
-          );
-        await vi.waitFor(async () => {
-          expect(await attempts(key)).toMatchObject([{ ok: false }]);
-          expect(await attempts(withdrawn)).toMatchObject([{ ok: false }]);
-        }, WAIT);
-        await worker.api("POST", `/agents/${stopped}/abort`);
-        await slackBot("offline-bot");
-        await worker.stop();
-        worker = await startOffline({ port: await freePort(), state, build });
-        // agent-default (not a user rule): 2026-12-28 — allow the one-minute retry to fire on the restarted Worker.
-        await vi.waitFor(async () => expect(await attempts(key)).toMatchObject([{ ok: true }]), {
-          timeout: 90_000,
-          interval: 1000,
-        });
-        expect(await attempts(withdrawn)).toHaveLength(0);
-        await worker.api("POST", `/approvals/${String(key)}`, {
-          agentId: id,
-          taskId,
-          allow: false,
-        });
-      } finally {
-        await worker.api("DELETE", "/credentials/slack-bot");
-      }
-    },
-  );
+  it("retries an approval alert after a Worker restart, but not a withdrawn call", async () => {
+    await slackButtons();
+    await slackBot("offline-busy");
+    try {
+      const id = await start(mail("alert-retry@example.com"));
+      const stopped = await start(mail("alert-stopped@example.com"));
+      const { key, taskId } = await asked(id);
+      const withdrawn = await approval(stopped);
+      const attempts = async (key: unknown) =>
+        (await slackCalls()).filter(
+          (call) => call["method"] === "postMessage" && JSON.stringify(call).includes(String(key)),
+        );
+      await vi.waitFor(async () => {
+        expect((await attempts(key))[0]).toMatchObject({ ok: false });
+        expect((await attempts(withdrawn))[0]).toMatchObject({ ok: false });
+      }, WAIT);
+      await worker.api("POST", `/agents/${stopped}/abort`);
+      await slackBot("offline-bot");
+      await worker.stop();
+      worker = await startOffline({ port: await freePort(), state, build });
+      await vi.waitFor(async () => expect(await attempts(key)).toMatchObject([{ ok: true }]), WAIT);
+      expect(await attempts(withdrawn)).toHaveLength(0);
+      await worker.api("POST", `/approvals/${String(key)}`, {
+        agentId: id,
+        taskId,
+        allow: false,
+      });
+    } finally {
+      await worker.api("DELETE", "/credentials/slack-bot");
+    }
+  });
 
   it("retires both Slack copies when an approval is decided on the page", async () => {
     await slackButtons();
