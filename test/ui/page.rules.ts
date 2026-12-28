@@ -69,7 +69,7 @@ const fingerPress = registerCustomAction(
           clientY: atY,
         }),
       );
-    const isPlus = button.matches(".new");
+    const isPlus = button.matches(".list .drags");
     const isMoot = button.matches(MOOT);
     const before = shown();
     touch("pointerdown", x, y);
@@ -124,7 +124,7 @@ const pressable = extract(({ document, window }) => {
             width,
             height,
             label: (one.getAttribute("aria-label") ?? one.innerText).slice(0, 40),
-            isPlus: one.matches(".new"),
+            isPlus: one.matches(".list .drags"),
           },
         ]
       : [];
@@ -288,3 +288,23 @@ const outOfLine = extract(({ document }) => {
 
 /** Thomas, 28 December 2026: "we have inconsistencies in alignment/form between similar rows". */
 export const similarRowsLineUp = always(() => outOfLine.current.length === 0);
+
+const plusOverRow = extract(({ document }) => {
+  const plus = document.querySelector(".list > button.new");
+  const list = document.querySelector(".list > .scroll");
+  if (plus === null || list === null || document.querySelector("main[data-inside]") !== null) {
+    return false;
+  }
+  if (list.querySelector(".row[data-open]") !== null) {
+    return true;
+  }
+  if (list.scrollTop + list.clientHeight < list.scrollHeight - 1) {
+    return false;
+  }
+  const bottom = plus.getBoundingClientRect().top;
+  return [...list.querySelectorAll(".row, .sweep")].some(
+    (row) => row.getBoundingClientRect().bottom > bottom && row.getAnimations().length === 0,
+  );
+});
+
+export const lastRowClearsThePlus = always(() => !plusOverRow.current);

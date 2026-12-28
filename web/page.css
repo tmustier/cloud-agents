@@ -799,6 +799,10 @@ p.under {
   pointer-events: none;
 }
 
+.new.drags[data-dragging] {
+  position: absolute;
+}
+
 :root[data-dragging-new],
 :root[data-dragging-new] * {
   cursor: grabbing;
@@ -5339,7 +5343,7 @@ button.number {
   }
 
   .list > .scroll {
-    padding-block-end: calc(12px + env(safe-area-inset-bottom));
+    padding-block-end: calc(88px + env(safe-area-inset-bottom));
   }
 
   html[data-nav="forward"][data-from-list] main[data-inside] > .list {
@@ -5376,6 +5380,25 @@ button.number {
     translate: -14px 0;
     opacity: 0.85;
   }
+}
+
+.new {
+  position: absolute;
+  inset: auto 16px calc(16px + env(safe-area-inset-bottom)) auto;
+  display: grid;
+  place-items: center;
+  inline-size: 56px;
+  block-size: 56px;
+  border-radius: var(--round-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--semantic-shadow-popup);
+  transition: var(--press);
+}
+
+.new:active {
+  scale: 0.94;
+  background: var(--semantic-color-background-fill-primary-active);
 }
 
 .scrim {

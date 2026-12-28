@@ -322,7 +322,17 @@ export function AgentList({
   }, [aheadTargets]);
   const start = project === undefined ? "/new" : newIn(project.id);
   const startLabel = project?.id === undefined ? "New agent" : `New agent in ${project.name}`;
-  const dragNew = useDragNew(swipes.scroller, () => go(start));
+  const alreadyHere = location.pathname + location.search === start;
+  const dragNew = useDragNew(swipes.scroller, () => {
+    const box = document.querySelector<HTMLElement>(
+      '.chat[aria-label="New agent"] [role="textbox"]',
+    );
+    if (alreadyHere && box !== null) {
+      box.focus();
+    } else {
+      go(start);
+    }
+  });
   const filterKey = project === undefined ? "all" : (project.id ?? "none");
   const approvalsKey = `${cards.waiting.map(({ agentId, taskId, key }) => `${agentId}/${taskId}/${key}`).join(",")}#${cards.problem?.text ?? ""}`;
   const scrollToTop = () => {
@@ -364,15 +374,18 @@ export function AgentList({
             onPrefetchUsage={onPrefetchUsage}
             onPrefetchSettings={onPrefetchSettings}
           />
-          <button
-            type="button"
-            className="icon new drags"
-            aria-label={startLabel}
-            title={`${startLabel}. Drag it onto a project to start one there.`}
-            {...dragNew}
-          >
-            <NewIcon />
-          </button>
+          {!swipes.narrow && (
+            <button
+              type="button"
+              className="icon drags"
+              aria-label={startLabel}
+              aria-current={alreadyHere ? "page" : undefined}
+              title={`${startLabel}. Drag it onto a project to start one there.`}
+              {...dragNew}
+            >
+              <NewIcon />
+            </button>
+          )}
         </div>
       </header>
       <div className="scroll" ref={swipes.scroller}>
@@ -429,6 +442,11 @@ export function AgentList({
           </OneProjectContext>
         </FlipScope>
       </div>
+      {swipes.narrow && swipes.context.swiped === undefined && (
+        <button type="button" className="new drags" aria-label={startLabel} {...dragNew}>
+          <NewIcon />
+        </button>
+      )}
     </section>
   );
 }
@@ -751,7 +769,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
     return () => document.removeEventListener("pointerdown", close, { capture: true });
   }, [isOpen]);
 
-  return { scroller, context };
+  return { scroller, context, narrow };
 }
 
 /** What a swipe offers, under a mouse. */
