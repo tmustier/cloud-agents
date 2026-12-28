@@ -45,7 +45,7 @@ export type Route = {
   standing: boolean;
   usage: boolean;
   settings: boolean;
-  /** The part of the settings that shows, by the end of its address. */
+  /** The part of the settings to open at, by the end of its address. */
   settingsPart?: string;
   /** Where `/new?project=` starts the agent: a project's id, or `none`. */
   project?: string;
