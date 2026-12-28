@@ -74,7 +74,7 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
         settled();
       }
     };
-    let isFar = false;
+    let hasTicked = false;
     const pressed = new AbortController();
     element.addEventListener("pointerdown", () => settling?.leaves === true && finish(null), {
       capture: true,
@@ -87,7 +87,7 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
           screen?.contains(target) === true &&
           (target.closest(NOT_FROM) === null || target.closest(DRAG_SURFACE) !== null) &&
           getSelection()?.isCollapsed !== false;
-        isFar = false;
+        hasTicked = false;
         return isFree && screen !== null ? { screen, target } : undefined;
       },
       goes: ({ screen, target }, by) => by > 0 && !scrollsBack(target, screen),
@@ -98,17 +98,14 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
         element.dataset["peek"] = to === "/" ? "list" : "";
         screen.style.transition = "none";
         screen.style.translate = `${Math.max(by, 0)}px 0`;
-        if (by > screen.clientWidth * FAR !== isFar) {
-          isFar = !isFar;
+        if (!hasTicked) {
+          hasTicked = true;
           tickDrag(target);
         }
       },
-      end: ({ screen, target }, by, speed) => {
+      end: ({ screen }, by, speed) => {
         const width = screen.clientWidth;
         if (by + speed * CARRY_MS > width * FAR) {
-          if (!isFar) {
-            tickDrag(target);
-          }
           const ms = (width - by) / Math.max(speed, LEAVE_SPEED);
           settle(screen, true, Math.min(Math.max(ms, 0), SETTLE_MS));
         } else {
