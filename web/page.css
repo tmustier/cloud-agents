@@ -4704,6 +4704,15 @@ dialog.later {
   padding: 24px 12px 12px;
 }
 
+.start:has(> .notice) {
+  gap: 12px;
+}
+
+.start > .notice {
+  margin-inline: 0;
+  margin-block-end: 0;
+}
+
 .start > :first-child {
   margin-block-start: auto;
 }

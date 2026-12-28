@@ -70,12 +70,14 @@ function askedPlace(asked: string, places: ReadonlyArray<Place> | undefined): Pl
 export function NewAgent({
   models,
   agents,
+  checkedStarts,
   project: asked,
   onStarted,
 }: {
   models: Models | undefined;
   /** Newest first. */
   agents: ReadonlyArray<AgentRow>;
+  checkedStarts: boolean;
   /** Where the address asks it to start, instead of where one was started last: a project's id, or `none`. */
   project?: string | undefined;
   onStarted: () => Promise<void>;
@@ -114,9 +116,12 @@ export function NewAgent({
               ? problemOf(repos.reason)
               : undefined;
         if (failure !== undefined) {
+          const missingList = listed === undefined ? "projects" : "repositories";
           setProblem({
             ...failure,
-            text: `Couldn't load ${listed === undefined ? "projects" : "repositories"}. ${failure.text}`,
+            text: failure.text.includes(missingList)
+              ? failure.text
+              : `Couldn't load ${missingList}. ${failure.text}`,
           });
         }
       }
@@ -242,12 +247,7 @@ export function NewAgent({
             </button>
           </p>
         )}
-        <Notice problem={problem} />
-        {problem !== undefined && !problem.signedOut && (
-          <button type="button" className="link" onClick={() => retry(attempt + 1)}>
-            Try again
-          </button>
-        )}
+        <Notice problem={problem} retry={() => retry(attempt + 1)} />
         {missing && <p>Choose a project or No project before starting.</p>}
         <div inert={busy} className="setup" role="group" aria-label="Where it works, and with what">
           <ProjectPicker
@@ -279,7 +279,7 @@ export function NewAgent({
       </div>
       <MessageBox
         draft="new"
-        received={received}
+        received={checkedStarts ? received : undefined}
         model={choice?.model}
         placeholder="Describe a task"
         focused

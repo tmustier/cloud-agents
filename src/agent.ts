@@ -5033,7 +5033,7 @@ export class Agent extends DurableObject<Env> {
     }
     const pendingOps = new Set((await this.harness.pending()).map((op) => op.operationId));
     const ended = !busy && pendingOps.size === 0;
-    const how = failure !== undefined ? "failed" : stopped || aborted ? "aborted" : "answered";
+    const how = failure !== undefined ? "failed" : aborted ? "aborted" : "answered";
     const settled = ended ? await this.#settleRun(record, how) : undefined;
     if (failure !== undefined) {
       this.#logOutOfMemory(failure);
@@ -5131,7 +5131,7 @@ export class Agent extends DurableObject<Env> {
       { has: (id) => pendingOps.has(answeredBy(id)) },
     );
     if (ended && !needsRetry) {
-      await this.#archiveIfAsked(record, how).catch(() => {
+      await this.#archiveIfAsked(record, stopped ? "aborted" : how).catch(() => {
         needsRetry = true;
       });
     }

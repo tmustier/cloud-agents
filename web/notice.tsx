@@ -1,16 +1,22 @@
 import type { Problem } from "./hooks.ts";
 
-export function Notice({ problem }: { problem: Problem | undefined }) {
+export function Notice({ problem, retry }: { problem: Problem | undefined; retry?: () => void }) {
   if (problem === undefined) {
     return null;
   }
   return (
     <div className="notice" role="alert">
       <span>{problem.text}</span>
-      {problem.signedOut && (
+      {problem.signedOut ? (
         <button type="button" onClick={() => location.reload()}>
           Sign in
         </button>
+      ) : (
+        retry !== undefined && (
+          <button type="button" className="link" onClick={retry}>
+            Try again
+          </button>
+        )
       )}
     </div>
   );
