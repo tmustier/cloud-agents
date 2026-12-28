@@ -20,7 +20,7 @@ A line such as `[source=agent author=… requester=…]` identifies the delivery
 
 ### Ending at once
 
-An agent may answer without a tool. A wait can end a turn before a task has finished. A sentence beside a tool call is progress. If the last step fails or returns no text, the judge and automatic alert do not borrow an earlier sentence. An empty reply gives the list and CLI “Finished without an answer” unless another status takes precedence. The chat keeps the progress inside the work fold and shows a final error outside it. A bare `NO_REPLY` on a qualifying quiet turn keeps the previous result and does not create fresh unread work. It is not a substitute for a newly opened explicit question, and prose saying nothing happened is not the same as the marker.
+An agent may answer without a tool. A wait can end a turn before a task has finished. A sentence beside a tool call is progress. If the last step fails or returns no text, the judge and automatic alert do not borrow an earlier sentence. An empty reply gives the list and CLI “Finished without an answer” unless another status takes precedence. The chat keeps the progress inside the work fold and shows a final error outside it. A bare `NO_REPLY` on a qualifying quiet turn keeps the previous result and does not create fresh unread work. An answer of one emoji is as quiet, and shows on the message it answers. Neither is a substitute for a newly opened explicit question, and prose saying nothing happened is not the same as the marker.
 
 ### Becoming a run
 

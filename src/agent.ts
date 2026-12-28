@@ -94,6 +94,7 @@ import {
   judgeModelFor,
   LUNA,
   Judging,
+  isQuiet,
   MAX_JUDGED,
   MAX_TOLD,
   NO_REPLY,
@@ -233,7 +234,8 @@ import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, isOnlyPings, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
-import { SANDBOX_CWD, Sandbox, isStillBig, sandboxInstance } from "./sandbox";
+import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
+import { larger, rememberedSize, rememberSize } from "./sandbox-size";
 import { SandboxRest } from "./sandbox-rest";
 import type { SandboxEvent } from "./sandbox-usage";
 import { historyText } from "./antigravity/conversation";
@@ -402,6 +404,8 @@ Several topics: when this conversation holds more than one thing your owner may 
 
 Nothing to say: ending a turn just to wait with ${NO_REPLY} leaves the last answer in place, without a new unread mark. When GitHub, a schedule, a Worker or another agent wakes you and there is nothing your owner needs to know or do, end your turn with ${NO_REPLY} and not a word more. They see that you were woken, and are not called back to a conversation without news. A question you asked before stays open for them.
 
+Reactions: when all you say is one emoji, such as 👍, this conversation shows it on the message it answers, like a reaction in a chat app, instead of an answer below it. That works between steps, where it tells whoever wrote that you took in their message, and as the end of a turn, where it leaves no unread mark and alerts nobody. It fits a message that needs no words back, such as an update; from the emoji alone nobody can tell whether work is done.
+
 Reaching your owner: they see what you write here only when they open this conversation. For a reminder, something urgent, or a decision you cannot go on without, use alert_owner too.
 
 Write plain English.`;
@@ -559,18 +563,27 @@ export class Agent extends DurableObject<Env> {
       },
       record: (event) => void this.#keepSandboxEvent(event),
       size: {
-        isBig: async () => {
+        preferred: async () => {
+          const own = rememberedSize(ctx.storage.kv);
           const project = ctx.storage.kv.get<Project>("project");
-          return (
-            isStillBig(ctx.storage.kv.get<number>("bigSandbox")) ||
-            (project !== undefined && (await (await this.#control()).outgrewSandbox(project.repo)))
-          );
+          if (own === "big" || !project) {
+            return own;
+          }
+          try {
+            return larger(own, await (await this.#control()).sandboxSize(project.repo));
+          } catch (error) {
+            // oxlint-disable-next-line no-console -- Workers Logs ingests structured JSON.
+            console.log(
+              JSON.stringify({ event: "sandbox_size_failed", error: formatError(error) }),
+            );
+            return own;
+          }
         },
-        outgrew: async () => {
-          ctx.storage.kv.put("bigSandbox", Date.now());
+        remember: async (size) => {
+          rememberSize(ctx.storage.kv, size);
           const project = ctx.storage.kv.get<Project>("project");
           if (project !== undefined) {
-            await (await this.#control()).noteOutgrownSandbox(project.repo);
+            await (await this.#control()).noteOutgrownSandbox(project.repo, size);
           }
         },
       },
@@ -697,7 +710,9 @@ export class Agent extends DurableObject<Env> {
         const record = await this.ctx.storage.get<AgentRecord>("record");
         const owner = record?.owner ?? (await this.#owner());
         const target = this.#configureTarget(record);
-        const codingTools = withDoing(readImagesSafely(createCodingTools()));
+        const codingTools = withDoing(
+          readImagesSafely(createCodingTools(), this.#runnerTarget?.read),
+        );
         const steps: StepSource = {
           bridge: (epoch) => this.#antigravity.known(epoch),
           stopTurn: () => this.#antigravity.stopTurn(),
@@ -4792,8 +4807,8 @@ export class Agent extends DurableObject<Env> {
     const { answer } = await this.#lastSaid();
     const initialAsks = kv.get<Array<Ask>>("asks") ?? [];
     const isNewlyAsked = initialAsks.some(({ at }) => at >= asked.at);
-    if (answer?.text === NO_REPLY && !isNewlyAsked) {
-      const quiet = quietOutcome(ended, asked.before);
+    if (answer !== undefined && isQuiet(answer.text) && !isNewlyAsked) {
+      const quiet = quietOutcome(ended, asked.before, answer.text);
       kv.put<Outcome>("outcome", { ...quiet, owed: asked.before?.owed === true });
       kv.delete("asked");
       await this.#report(record);

@@ -32,6 +32,8 @@
   --accent: var(--semantic-color-background-fill-primary);
   --news: light-dark(#2f7ea8, #5ea6cf);
   --asks: light-dark(#d9980f, #dba33a);
+  --cloud: light-dark(#f2c6b0, #f6d9c9);
+  --cloud-eyes: #2b2f55;
   --on-accent: var(--semantic-color-text-on-primary-fill);
 
   /* All the text there is: a page's title, a card's, what is read, what is listed, and what stands beside it. */
@@ -1154,6 +1156,25 @@ p.under {
 
 .clipped[data-state="cut"] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 2lh), transparent);
+}
+
+.said:has(> .reactions) {
+  position: relative;
+  margin-block-end: 16px;
+}
+
+.reactions {
+  position: absolute;
+  inset-block-end: -20px;
+  inset-inline-start: 12px;
+  display: flex;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 2px solid var(--semantic-color-background-canvas);
+  border-radius: var(--round-full);
+  background: var(--fill);
+  font-size: var(--text-body);
+  line-height: 20px;
 }
 
 /* Lines of work that follow each other read as one block. */
@@ -4766,9 +4787,79 @@ dialog.later {
 }
 
 .setup-room {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: end;
+}
+
+/* It ends at the edge of the card below it, so that it looks over it. */
+.peeking {
+  position: absolute;
+  inset: auto 28px 100% auto;
+  inline-size: 104px;
+  block-size: 120px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.peeking > svg {
+  position: absolute;
+  inset-block-start: 100%;
+  inline-size: 100%;
+  overflow: visible;
+  translate: 0 -70%;
+  transition: translate 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.peeking[data-off] > svg {
+  translate: 0 -112%;
+}
+
+.peeking .look {
+  translate: calc(var(--look-x, 0) * 3px) calc(var(--look-y, 1) * 3px);
+  transition: translate 160ms ease-out;
+}
+
+.start:has(> :not(.setup-room)) .peeking {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .peeking > svg {
+    animation: peek 620ms 260ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+  }
+
+  .peeking .blink {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: blink 5.2s 1.4s infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .peeking > svg,
+  .peeking .look {
+    transition: none;
+  }
+}
+
+@keyframes peek {
+  from {
+    translate: 0 4%;
+  }
+}
+
+@keyframes blink {
+  0%,
+  95%,
+  100% {
+    scale: 1 1;
+  }
+
+  97.5% {
+    scale: 1 0.1;
+  }
 }
 
 .setup {
@@ -7320,6 +7411,11 @@ img.logo {
       var(--semantic-transition-movement-indicator-timing-function) backwards;
   }
 
+  .reactions > [data-arrived] {
+    animation: reaction-arrive 250ms var(--semantic-transition-movement-navigation-timing-function)
+      backwards;
+  }
+
   .spoken > .acts[data-arrived] {
     animation: acts-arrive var(--semantic-transition-fade-content-duration)
       var(--semantic-transition-fade-content-timing-function) backwards;
@@ -7384,6 +7480,13 @@ img.logo {
   from {
     opacity: 0;
     translate: 0 6px;
+  }
+}
+
+@keyframes reaction-arrive {
+  from {
+    opacity: 0;
+    scale: 0.4;
   }
 }
 

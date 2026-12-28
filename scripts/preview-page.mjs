@@ -999,6 +999,13 @@ function chatOf({ id, owner, task, updatedAt, activity, needsYou }) {
         { source: "agent", author: "Try Safari 15" },
       ),
       answered(6, "Thanks. I take it from there.", start + 5 * MINUTE),
+      said(
+        7,
+        "[source=agent author=Try Firefox ESR requester=reader-1]\n\nFirefox ESR keeps the list too.",
+        start + 6 * MINUTE,
+        { source: "agent", author: "Try Firefox ESR" },
+      ),
+      answered(8, "👍", start + 6 * MINUTE),
     ];
   }
   if (id === "theirs-prompt") {

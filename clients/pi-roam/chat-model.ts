@@ -1,3 +1,4 @@
+import { reactionOf } from "./reaction.ts";
 import {
 	IDLE,
 	type LiveTool,
@@ -51,6 +52,8 @@ export type Row =
 			readonly entry: number;
 			readonly files: readonly TimelineFile[];
 			readonly images: number;
+			/** The emojis the agent answered it with, in place of words. */
+			readonly reactions?: readonly string[] | undefined;
 	  }
 	| {
 			readonly kind: "answer";
@@ -270,7 +273,7 @@ export function rowsOf(
 				return;
 			}
 			const row = spokenRow(key, part, false);
-			if (row === undefined) return;
+			if (row === undefined || reacts(rows, row)) return;
 			if (row.kind !== "answer") {
 				rows.push(row);
 				return;
@@ -313,7 +316,7 @@ export function rowsOf(
 			return;
 		}
 		const row = spokenRow(key, part, index === live.partial.length - 1);
-		if (row !== undefined) rows.push(row);
+		if (row !== undefined && !reacts(rows, row)) rows.push(row);
 	});
 	return rows.map((row, index) => (row.kind === "error" && goesOn(rows[index + 1]) ? { ...row, passed: true } : row));
 }
@@ -380,6 +383,19 @@ export function queuedRow(
 	};
 	const [row] = rowsOf([entry], IDLE, names, reader);
 	return row === undefined ? undefined : { ...row, key: `queued-${id}` };
+}
+
+/** Puts `said` on the message it answers when it is only an emoji. News and reports take none, so there it stays an answer. */
+function reacts(rows: Row[], said: Row): boolean {
+	const reaction = said.kind === "answer" ? reactionOf(said.text) : undefined;
+	const index = rows.findLastIndex(wakes);
+	const message = rows[index];
+	if (reaction === undefined || message?.kind !== "message") return false;
+	const { reactions = [] } = message;
+	const before = rows.at(-1);
+	if (before?.kind === "error") rows[rows.length - 1] = { ...before, passed: true };
+	rows[index] = { ...message, reactions: [...reactions.filter((one) => one !== reaction), reaction] };
+	return true;
 }
 
 /** A failure's text without the time left, which each try finds shorter. */
@@ -639,7 +655,8 @@ function senderOf(text: string): string | undefined {
 function spokenRow(key: string, part: TimelinePart, writing: boolean): Row | undefined {
 	if (part.type === "text") {
 		const text = part.text.trim();
-		const isNothing = text === "" || text === NO_REPLY || (writing && NO_REPLY.startsWith(text));
+		const mayBecomeNothing = writing && (NO_REPLY.startsWith(text) || reactionOf(text) !== undefined);
+		const isNothing = text === "" || text === NO_REPLY || mayBecomeNothing;
 		return isNothing ? undefined : { kind: "answer", key, text: part.text, writing };
 	}
 	if (part.type === "thinking") {
