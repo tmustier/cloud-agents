@@ -1694,6 +1694,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     } finally {
       await worker.api("DELETE", "/secrets/GOOGLE_PLACES_API_KEY");
     }
+
+    const previewId = await start(
+      `/ui ${JSON.stringify({
+        kind: "map",
+        id: "venue-preview",
+        data: {
+          title: "Venue Preview",
+          places: [
+            {
+              name: "Test Venue",
+              lat: -33.87,
+              lng: 151.22,
+              url: "https://photos.example.test/venue-page",
+            },
+          ],
+        },
+      })}`,
+    );
+    await says(previewId, "assistant", "Photos: 1/1 places (1 from venue pages).");
   });
 
   it("shows a change before and after on the page, and sends a part of a file that is asked for", async () => {

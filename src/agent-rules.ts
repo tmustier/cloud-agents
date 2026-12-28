@@ -11,3 +11,7 @@ export const WHEN_TO_ALERT =
 // agent-rule (not a user rule): 2026-12-26 — an archived agent's last message counts as read, so its owner could miss the result.
 export const WHEN_TO_ARCHIVE =
   "Use it when your owner or your task asks for it, not merely because you are done: an archived agent's last message counts as read.";
+
+// user-rule: 2026-12-28 — "also shoild be the default to display with images"
+export const MAP_PHOTOS_DEFAULT =
+  "Display maps with images by default: include a real photo (`photoUrl` or `photo`) for every place when you build a map.";

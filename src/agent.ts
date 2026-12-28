@@ -1449,6 +1449,62 @@ export class Agent extends DurableObject<Env> {
       }
     }
 
+    let pagePhotos = 0;
+    const pageJobs: Array<{ placeIndex: number; urls: Array<string> }> = [];
+    for (const [placeIndex, candidate] of resolvedPlaces.entries()) {
+      if (!isJsonObject(candidate) || (perPlaceUploaded[placeIndex]?.length ?? 0) > 0) {
+        continue;
+      }
+      const urls: Array<string> = [];
+      for (const field of ["url", "bookingUrl"] as const) {
+        const value = candidate[field];
+        if (typeof value === "string") {
+          const trimmed = value.trim();
+          if (/^https:\/\//i.test(trimmed) && !urls.includes(trimmed)) {
+            urls.push(trimmed);
+          }
+        }
+      }
+      if (urls.length > 0) {
+        pageJobs.push({ placeIndex, urls });
+      }
+    }
+
+    // agent-default (not a user rule): 2026-12-28 — pull og:image previews in small parallel batches when places have no photo yet.
+    const pageBatch = 5;
+    for (let start = 0; start < pageJobs.length; start += pageBatch) {
+      const slice = pageJobs.slice(start, start + pageBatch);
+      const settled = await Promise.all(
+        slice.map(async (job) => {
+          for (const pageUrl of job.urls) {
+            const found = await egress.fetchPagePreviewImage(pageUrl);
+            if (found !== undefined) {
+              return found;
+            }
+          }
+          return undefined;
+        }),
+      );
+      for (const [offset, photo] of settled.entries()) {
+        const job = slice[offset];
+        if (job === undefined || photo === undefined) {
+          continue;
+        }
+        const photoId = await api.memo(
+          `map.page.${api.callId}.${job.placeIndex}`,
+          crypto.randomUUID(),
+          context,
+        );
+        await this.#keepFile(self, photoId, {
+          bytes: photo.bytes,
+          name: photo.name,
+          contentType: photo.contentType,
+        });
+        perPlaceUploaded[job.placeIndex]?.push({ fileId: photoId });
+        pagePhotos++;
+      }
+    }
+
     const finalPlaces = resolvedPlaces.map((candidate, index) => {
       if (!isJsonObject(candidate)) {
         return candidate;
@@ -1489,10 +1545,23 @@ export class Agent extends DurableObject<Env> {
     const withPhotos = parsed.spec.places.filter(
       (place) => place.photos !== undefined && place.photos.length > 0,
     ).length;
+    const missingPhotos = parsed.spec.places
+      .filter((place) => place.photos === undefined || place.photos.length === 0)
+      .map((place) => place.name);
     const notes: Array<string> = [formatSentFile(record)];
-    if (withPhotos > 0 || enrichedPhotos > 0) {
+    const sources: Array<string> = [];
+    if (enrichedPhotos > 0) {
+      sources.push(`${enrichedPhotos} via Google Places`);
+    }
+    if (pagePhotos > 0) {
+      sources.push(`${pagePhotos} from venue pages`);
+    }
+    notes.push(
+      `Photos: ${withPhotos}/${parsed.spec.places.length} places${sources.length > 0 ? ` (${sources.join(", ")})` : ""}.`,
+    );
+    if (missingPhotos.length > 0) {
       notes.push(
-        `Photos: ${withPhotos}/${parsed.spec.places.length} places${enrichedPhotos > 0 ? ` (${enrichedPhotos} via Google Places)` : ""}.`,
+        `Missing photos: ${missingPhotos.join(", ")} — pass photoUrl or photo to show images on their cards.`,
       );
     }
     if (skippedPhotos.length > 0) {

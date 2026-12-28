@@ -35,6 +35,12 @@ export async function outside(input: RequestInfo | URL, init?: RequestInit): Pro
           headers: { "content-type": "image/png" },
         });
       }
+      if (pathname === "/venue-page") {
+        return new Response(
+          '<!doctype html><html><head><meta property="og:image" content="/venue-og.png"></head></html>',
+          { headers: { "content-type": "text/html; charset=utf-8" } },
+        );
+      }
       return new Response(SAMPLE_PNG, { headers: { "content-type": "image/png" } });
     case "places.googleapis.com": {
       if (request.headers.get("x-goog-api-key") !== "offline-places-key") {

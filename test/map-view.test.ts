@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   enrichPlaceWithGooglePlaces,
+  extractPageImageUrls,
+  fetchPagePreviewImage,
   fetchPublicImage,
   parsePublicHttpsUrl,
   sniffImageType,
@@ -383,6 +385,39 @@ describe("map media mirroring and Google Places enrichment", () => {
     expect(result?.googleMapsUrl).toBe("https://maps.google.com/?cid=777");
     expect(result?.photo?.contentType).toBe("image/png");
     expect(seenKeys).toEqual(["test-places-key", "test-places-key"]);
+  });
+
+  it("extracts and mirrors OpenGraph/Twitter preview images from venue pages safely", async () => {
+    const html = `<!doctype html><html><head>
+      <meta name="twitter:image" content="/img/twitter.png">
+      <meta property="og:image" content="https://cdn.example.com/hero.png?a=1&amp;b=2">
+      <meta property="og:image:secure_url" content="https://127.0.0.1/blocked.png">
+    </head><body>Hi</body></html>`;
+    const urls = extractPageImageUrls(html, new URL("https://venue.example.com/rooms"));
+    expect(urls).toEqual([
+      "https://cdn.example.com/hero.png?a=1&b=2",
+      "https://venue.example.com/img/twitter.png",
+    ]);
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = urlOfInput(input);
+      if (url === "https://venue.example.com/rooms") {
+        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+      }
+      if (url === "https://cdn.example.com/hero.png?a=1&b=2") {
+        return new Response("broken", { status: 404 });
+      }
+      if (url === "https://venue.example.com/img/twitter.png") {
+        return new Response(PNG, { headers: { "content-type": "image/png" } });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const preview = await fetchPagePreviewImage("https://venue.example.com/rooms", {
+      fetchImpl: fakeFetch,
+    });
+    expect(preview?.contentType).toBe("image/png");
+    expect(preview?.name).toBe("twitter.png");
   });
 });
 

@@ -43,18 +43,68 @@ function unproject(x: number, y: number, zoom: number) {
 
 type Camera = { lat: number; lng: number; zoom: number };
 
+function mapPadding(
+  width: number,
+  height: number,
+  expanded: boolean,
+  hasFilters: boolean,
+  hasPicked: boolean,
+) {
+  if (!expanded) {
+    const narrow = width < 520;
+    return {
+      left: Math.max(28, Math.min(48, width * 0.1)),
+      right: narrow
+        ? Math.max(46, Math.min(64, width * 0.14))
+        : Math.max(60, Math.min(82, width * 0.18)),
+      top: Math.max(30, Math.min(48, height * 0.2)),
+      bottom: Math.max(28, Math.min(46, height * 0.18)),
+    };
+  }
+  const narrow = width < 680;
+  const pickedExtra = hasPicked ? 58 : 0;
+  return {
+    left: Math.max(30, Math.min(56, width * 0.1)),
+    right: narrow
+      ? Math.max(36, Math.min(56, width * 0.12))
+      : Math.max(64, Math.min(88, width * 0.16)),
+    top: hasFilters
+      ? Math.max(114, Math.min(144, height * 0.2))
+      : Math.max(76, Math.min(104, height * 0.14)),
+    bottom: Math.max(170, Math.min(220, height * 0.28)) + pickedExtra,
+  };
+}
+
+function shiftForPadding(
+  lat: number,
+  lng: number,
+  zoom: number,
+  pad: { left: number; right: number; top: number; bottom: number },
+): Camera {
+  const centerWorld = project(lat, lng, zoom);
+  const shifted = unproject(
+    centerWorld.x + (pad.right - pad.left) / 2,
+    centerWorld.y + (pad.bottom - pad.top) / 2,
+    zoom,
+  );
+  return { lat: shifted.lat, lng: shifted.lng, zoom };
+}
+
 function fitCamera(
   points: ReadonlyArray<{ lat: number; lng: number }>,
   width: number,
   height: number,
   expanded: boolean,
+  hasFilters: boolean,
+  hasPicked: boolean,
 ): Camera {
   const [first] = points;
   if (first === undefined) {
     return { lat: 0, lng: 0, zoom: 2 };
   }
+  const pad = mapPadding(width, height, expanded, hasFilters, hasPicked);
   if (points.length === 1) {
-    return { lat: first.lat, lng: first.lng, zoom: SINGLE_ZOOM };
+    return shiftForPadding(first.lat, first.lng, SINGLE_ZOOM, pad);
   }
   let minLat = first.lat;
   let maxLat = first.lat;
@@ -76,28 +126,14 @@ function fitCamera(
   }
   const lat = (minLat + maxLat) / 2;
   const lng = (minLng + maxLng) / 2;
-  const padLeft = Math.max(40, Math.min(72, width * 0.14));
-  const padRight = Math.max(68, Math.min(96, width * 0.22));
-  const padTop = expanded
-    ? Math.max(116, Math.min(156, height * 0.22))
-    : Math.max(54, Math.min(82, height * 0.22));
-  const padBottom = expanded
-    ? Math.max(210, Math.min(280, height * 0.34))
-    : Math.max(42, Math.min(68, height * 0.18));
-  const availW = Math.max(80, width - padLeft - padRight);
-  const availH = Math.max(80, height - padTop - padBottom);
+  const availW = Math.max(80, width - pad.left - pad.right);
+  const availH = Math.max(80, height - pad.top - pad.bottom);
   const topLeft = project(maxLat, minLng, 0);
   const bottomRight = project(minLat, maxLng, 0);
   const spanX = Math.max(1e-6, Math.abs(bottomRight.x - topLeft.x));
   const spanY = Math.max(1e-6, Math.abs(bottomRight.y - topLeft.y));
   const zoom = clampZoom(Math.min(Math.log2(availW / spanX), Math.log2(availH / spanY), 16.2));
-  const centerWorld = project(lat, lng, zoom);
-  const shifted = unproject(
-    centerWorld.x + (padRight - padLeft) / 2,
-    centerWorld.y + (padBottom - padTop) / 2,
-    zoom,
-  );
-  return { lat: shifted.lat, lng: shifted.lng, zoom };
+  return shiftForPadding(lat, lng, zoom, pad);
 }
 
 const DAY_COLORS = [
@@ -186,6 +222,8 @@ export function SlippyMap({
   centerTarget,
   interactivePan,
   expanded,
+  hasFilters = false,
+  hasPicked = false,
   onSelect,
   onOpenDetail,
   onExpand,
@@ -208,6 +246,10 @@ export function SlippyMap({
   /** True when 1-finger touch drag should pan the map (full-screen sheet). */
   interactivePan: boolean;
   expanded: boolean;
+  /** True when floating filter pills sit below the full-screen top bar. */
+  hasFilters?: boolean;
+  /** True when the picked summary footer is open below the full-screen carousel. */
+  hasPicked?: boolean;
   onSelect: (id: string) => void;
   onOpenDetail?: (id: string) => void;
   onExpand?: () => void;
@@ -215,7 +257,7 @@ export function SlippyMap({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const theme = useMapTheme();
-  const [size, setSize] = useState<{ width: number; height: number }>({ width: 360, height: 260 });
+  const [size, setSize] = useState<{ width: number; height: number }>({ width: 360, height: 184 });
   const allPoints = useMemo(() => {
     const pts = pins.map(({ place }) => ({ lat: place.lat, lng: place.lng }));
     if (anchor !== undefined) {
@@ -224,9 +266,13 @@ export function SlippyMap({
     return pts;
   }, [pins, anchor]);
 
+  const pad = useMemo(
+    () => mapPadding(size.width, size.height, expanded, hasFilters, hasPicked),
+    [size.width, size.height, expanded, hasFilters, hasPicked],
+  );
   const fitted = useMemo(
-    () => fitCamera(allPoints, size.width, size.height, expanded),
-    [allPoints, size.width, size.height, expanded],
+    () => fitCamera(allPoints, size.width, size.height, expanded, hasFilters, hasPicked),
+    [allPoints, size.width, size.height, expanded, hasFilters, hasPicked],
   );
   const focusedPlace =
     focusTrigger > 0 && selectedId !== undefined
@@ -235,21 +281,23 @@ export function SlippyMap({
   const cameraKey = `${fitKey}:${focusTrigger}:${focusedPlace?.id ?? ""}:${centerTarget?.seq ?? 0}`;
   const baseCamera = useMemo<Camera>(() => {
     if (centerTarget !== undefined && centerTarget.seq > focusTrigger) {
-      return {
-        lat: centerTarget.lat,
-        lng: centerTarget.lng,
-        zoom: centerTarget.zoom ?? Math.max(fitted.zoom, SINGLE_ZOOM),
-      };
+      return shiftForPadding(
+        centerTarget.lat,
+        centerTarget.lng,
+        centerTarget.zoom ?? Math.max(fitted.zoom, SINGLE_ZOOM),
+        pad,
+      );
     }
     if (focusedPlace !== undefined) {
-      return {
-        lat: focusedPlace.lat,
-        lng: focusedPlace.lng,
-        zoom: Math.max(fitted.zoom, Math.min(15.2, fitted.zoom + 0.5)),
-      };
+      return shiftForPadding(
+        focusedPlace.lat,
+        focusedPlace.lng,
+        Math.max(fitted.zoom, Math.min(15.2, fitted.zoom + 0.5)),
+        pad,
+      );
     }
     return fitted;
-  }, [centerTarget, focusTrigger, focusedPlace, fitted]);
+  }, [centerTarget, focusTrigger, focusedPlace, fitted, pad]);
 
   const [manual, setManual] = useState<{ key: string; camera: Camera }>();
   const camera = manual?.key === cameraKey ? manual.camera : baseCamera;
@@ -631,25 +679,23 @@ export function SlippyMap({
           );
         })}
 
-        {selectedPin !== undefined &&
+        {expanded &&
+          selectedPin !== undefined &&
           selectedScreen !== undefined &&
           selectedScreen.x > -40 &&
           selectedScreen.x < size.width + 40 &&
-          selectedScreen.y > -20 &&
-          selectedScreen.y < size.height + 20 && (
+          selectedScreen.y > pad.top - 12 &&
+          selectedScreen.y < size.height - pad.bottom + 24 && (
             <button
               type="button"
               className="pin-callout"
               aria-label={`View details for ${selectedPin.place.name}`}
               style={{
-                transform: `translate(${Math.max(106, Math.min(size.width - 154, selectedScreen.x))}px, ${Math.max(42, selectedScreen.y - 26)}px)`,
+                transform: `translate(${Math.max(96, Math.min(size.width - 96, selectedScreen.x))}px, ${Math.max(pad.top + 8, selectedScreen.y - 24)}px)`,
               }}
               onClick={() => onOpenDetail?.(selectedPin.place.id)}
             >
               <strong>{selectedPin.place.name}</strong>
-              {selectedPin.place.distance !== undefined && (
-                <span>{selectedPin.place.distance}</span>
-              )}
               {onOpenDetail !== undefined && (
                 <span className="pin-callout-more" aria-hidden="true">
                   ›
@@ -663,7 +709,7 @@ export function SlippyMap({
         {!expanded && onExpand !== undefined && (
           <button
             type="button"
-            className="map-ctrl"
+            className="map-ctrl map-ctrl-expand"
             aria-label="Expand map"
             title="Full screen map"
             onClick={onExpand}
@@ -688,7 +734,7 @@ export function SlippyMap({
         {onLocate !== undefined && (
           <button
             type="button"
-            className="map-ctrl"
+            className="map-ctrl map-ctrl-locate"
             data-active={userLocation !== undefined ? "" : undefined}
             data-locating={locating ? "" : undefined}
             aria-label="Show my location"
@@ -709,15 +755,25 @@ export function SlippyMap({
             </svg>
           </button>
         )}
-        <button type="button" className="map-ctrl" aria-label="Zoom in" onClick={() => zoomAt(1)}>
+        <button
+          type="button"
+          className="map-ctrl map-ctrl-zoom"
+          aria-label="Zoom in"
+          onClick={() => zoomAt(1)}
+        >
           +
         </button>
-        <button type="button" className="map-ctrl" aria-label="Zoom out" onClick={() => zoomAt(-1)}>
+        <button
+          type="button"
+          className="map-ctrl map-ctrl-zoom"
+          aria-label="Zoom out"
+          onClick={() => zoomAt(-1)}
+        >
           −
         </button>
         <button
           type="button"
-          className="map-ctrl"
+          className="map-ctrl map-ctrl-fit"
           aria-label="Fit all places"
           title="Fit all"
           onClick={fitAll}

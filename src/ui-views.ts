@@ -4,6 +4,7 @@
  * for pick-to-composer replies, and supports in-place updates via a stable `id`.
  */
 
+import { MAP_PHOTOS_DEFAULT } from "./agent-rules.ts";
 import { MAP_VIEW_TYPE } from "./map-view.ts";
 
 export const UI_VIEW_KINDS = ["map"] as const;
@@ -47,20 +48,20 @@ export function normalizeViewId(raw: string | undefined, fallback: string): stri
 export function uiMenuText(): string {
   return [
     "Showing something to use: call the `ui` tool for native mobile-first views — omit `data` first to read a kind's schema and guidelines, then pass `data` to render (reuse `id` to update an earlier view in place). Available kinds:",
-    "- `map`: places, restaurants, hotels, routes, and day-by-day itineraries (interactive tiles, pins, photos, filters, Google Maps links, full-screen mobile sheet, pick-to-reply).",
+    "- `map`: places, restaurants, hotels, routes, and day-by-day itineraries (interactive tiles, pins, photos by default, filters, Google Maps links, full-screen mobile sheet, pick-to-reply).",
     "For bespoke one-off interactive pages outside these kinds (such as a calculator, diagram, or walkthrough), write a single HTML file and send it with `send_file`. For plain decisions, use `ask_owner`.",
   ].join("\n");
 }
 
 const MAP_GUIDE = `# UI view: map
 
-Renders a native interactive map + swipeable place cards (or chronological itinerary) right in the conversation, with a full-screen mobile sheet, pin-to-card sync, tag filters, day tabs, dashed routes, Google Maps links, and pick-to-reply chips.
+Renders a native interactive map + swipeable photo place cards (or chronological itinerary) right in the conversation, with a full-screen mobile sheet, pin-to-card sync, tag filters, day tabs, dashed routes, Google Maps links, and pick-to-reply chips.
 
 Call \`ui({ kind: "map", id: "<optional-slug>", data: { ... } })\`. Reuse the same \`id\` (e.g. \`"sydney-dinner"\`) when revising a shortlist or itinerary so the older map collapses to "Updated below".
 
 ## Payload (\`data\`)
-- \`title\` (string, required): short heading.
-- \`subtitle\` (string, optional): one-line context.
+- \`title\` (string, required): short heading (fits on one line on mobile).
+- \`subtitle\` (string, optional): brief one-line context.
 - \`mode\` ("places" | "itinerary", optional): inferred as \`"itinerary"\` when \`days\` or \`place.day\` is set.
 - \`route\` (boolean, optional): connect stops in order (defaults to true in itinerary mode, false in places mode).
 - \`pickPrompt\` (string, optional): short verb for the Pick button and reply chip, e.g. \`"Book"\` or \`"Shortlist"\`.
@@ -70,17 +71,17 @@ Call \`ui({ kind: "map", id: "<optional-slug>", data: { ... } })\`. Reuse the sa
   - \`name\` (required), \`lat\` (required), \`lng\` (required)
   - \`id\` (optional), \`category\` (\`food\`|\`drink\`|\`coffee\`|\`stay\`|\`sight\`|\`shop\`|\`activity\`|\`transit\`|\`other\`)
   - \`area\`, \`address\` (include address or area so Google Maps opens the real venue card), \`googleMapsUrl\` (optional direct Google Maps link)
-  - \`rating\` (e.g. \`"4.9★"\`), \`price\` (e.g. \`"$$$"\`), \`hours\`, \`distance\` (e.g. \`"3 min walk"\`)
+  - \`rating\` (e.g. \`"4.9★"\`), \`price\` (short, e.g. \`"$$$"\` or \`"£206"\`), \`hours\`, \`distance\` (short, e.g. \`"5 min walk"\`)
   - \`status\` (live cue, e.g. \`"Live 21:30 on SevenRooms"\`), \`statusTone\` (\`"positive"\`|\`"warning"\`|\`"neutral"\`)
-  - \`note\` (concise reason to go or what to order), \`tags\` (up to 8 filter pills)
+  - \`note\` (concise reason to go or what to order; shown in the place detail screen), \`tags\` (up to 8 filter pills)
   - \`url\` (website), \`bookingUrl\` (direct booking link), \`phone\`
   - \`photoUrl\` / \`photoUrls\` (https:// image URLs — mirrored into R2 automatically), \`photo\` / \`photos\` (sandbox image paths, existing R2 fileIds, or \`{ url | path | fileId, caption? }\`, up to 6 per place)
   - Itinerary fields: \`day\`, \`order\`, \`time\`, \`duration\`, \`travel\` (from previous stop), \`booked\` (boolean)
 
 ## Pictures and links
-- Include at least one real photo per place whenever you have one (\`photoUrl\` from venue websites/search, or local screenshots/images): cards with photos are much easier to scan on a phone.
+- ${MAP_PHOTOS_DEFAULT}
 - Any \`photoUrl\` is fetched and mirrored into R2 automatically; unreachable URLs are skipped with a note rather than failing the map.
-- If the owner has configured \`GOOGLE_PLACES_API_KEY\` in Settings → Secrets, places without photos automatically get a Google Places photo and exact Google Maps link.
+- When a place has no explicit photo yet, the platform automatically looks for a photo via \`GOOGLE_PLACES_API_KEY\` (when configured in Settings → Secrets) and falls back to the venue's \`url\` / \`bookingUrl\` preview image (\`og:image\`). Passing explicit \`photoUrl\` values is still the surest way to get great photos for every card.
 - Include \`address\` (or \`area\`) on every place so the Maps button opens the real Google Maps venue page.
 
 ## Minimal example

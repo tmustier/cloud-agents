@@ -157,6 +157,7 @@ export function MapView({
   const [activeDay, setActiveDay] = useState<string>("all");
   const [activeTag, setActiveTag] = useState<string>("all");
   const [view, setView] = useState<"map" | "list">("map");
+  const [sheetView, setSheetView] = useState<"map" | "list">("map");
   const [expanded, setExpanded] = useState(false);
   const [detailId, setDetailId] = useState<string>();
   const [showOlder, setShowOlder] = useState(false);
@@ -413,6 +414,11 @@ export function MapView({
     [focusPlace],
   );
 
+  const openSheet = useCallback((initialView: "map" | "list" = "map") => {
+    setSheetView(initialView);
+    setExpanded(true);
+  }, []);
+
   const closeSheet = useCallback(() => {
     setDetailId(undefined);
     setExpanded(false);
@@ -420,8 +426,8 @@ export function MapView({
 
   const backToMap = useCallback(() => {
     setDetailId(undefined);
+    setSheetView("map");
     setExpanded(true);
-    setView("map");
   }, []);
 
   const onCarouselScroll = useCallback((container: HTMLDivElement, inSheet: boolean) => {
@@ -495,9 +501,11 @@ export function MapView({
   }
 
   const activeDayObj = spec.days?.find((day) => day.id === activeDay);
+  const hasFilters = (spec.days !== undefined && spec.days.length > 0) || tags.length > 0;
   const fitKey = `${activeDay}:${activeTag}:${sheetOpen ? "fs" : "in"}`;
   const canPick = answers !== undefined;
   const pickVerb = spec.pickPrompt ?? "Pick";
+  const listLabel = spec.mode === "itinerary" ? "Plan" : "List";
 
   const detailIndex =
     detailId === undefined ? -1 : pins.findIndex(({ place }) => place.id === detailId);
@@ -592,10 +600,15 @@ export function MapView({
     const isPicked = pickedSet.has(place.id);
     const liveDist = liveDistanceFor(place);
     const meta = [place.area, liveDist ?? place.distance, place.hours].filter(Boolean).join(" · ");
+    const compactMeta = [liveDist ?? place.distance, place.area].filter(Boolean).join(" · ");
     const slot = [place.time, place.duration].filter(Boolean).join(" · ");
+    const subParts = [slot, place.rating, CATEGORY_LABELS[place.category], place.price].filter(
+      Boolean,
+    );
     const firstPhoto = place.photos?.[0];
+    const photoCount = place.photos?.length ?? 0;
 
-    if (variant === "compact") {
+    if (variant === "compact" || variant === "inline") {
       return (
         <article
           key={place.id}
@@ -607,7 +620,11 @@ export function MapView({
               refs.set(place.id, node);
             }
           }}
-          className="place-card place-card-compact"
+          className={
+            variant === "compact"
+              ? "place-card place-card-compact place-card-sheet"
+              : "place-card place-card-compact"
+          }
           data-selected={isSelected ? "" : undefined}
           data-picked={isPicked ? "" : undefined}
           onClick={(event) => {
@@ -618,38 +635,53 @@ export function MapView({
           }}
         >
           {firstPhoto !== undefined && (
-            <div className="place-thumb" aria-hidden="true">
-              <img
-                src={fileUrl(firstPhoto.fileId, shared)}
-                alt={firstPhoto.caption ?? place.name}
-                loading="lazy"
-              />
+            <div className="place-thumb" data-pictures="">
+              <button
+                type="button"
+                className="place-photo-btn place-thumb-btn"
+                aria-haspopup="dialog"
+                aria-label={`View photo of ${place.name}`}
+                onClick={openPicture}
+              >
+                <img
+                  src={fileUrl(firstPhoto.fileId, shared)}
+                  alt={firstPhoto.caption ?? place.name}
+                  loading="lazy"
+                />
+              </button>
+              <span className="place-num place-thumb-num" style={{ background: color }}>
+                {number}
+              </span>
+              {photoCount > 1 && <span className="place-thumb-count">1/{photoCount}</span>}
             </div>
           )}
           <div className="place-compact-body">
             <div className="place-top">
-              <span className="place-num" style={{ background: color }}>
-                {number}
-              </span>
+              {firstPhoto === undefined && (
+                <span className="place-num" style={{ background: color }}>
+                  {number}
+                </span>
+              )}
               <div className="place-titles">
                 <h3 className="place-name">{place.name}</h3>
-                <div className="place-sub">
-                  {slot !== "" && <span className="place-slot">{slot}</span>}
-                  <span>{CATEGORY_LABELS[place.category]}</span>
-                  {place.price !== undefined && <span>{place.price}</span>}
-                  {place.rating !== undefined && <span>{place.rating}</span>}
-                </div>
+                {subParts.length > 0 && (
+                  <p className="place-sub place-sub-line">{subParts.join(" · ")}</p>
+                )}
               </div>
-              <button
-                type="button"
-                className="place-open-btn"
-                aria-label={`Details for ${place.name}`}
-                onClick={() => openDetail(place.id)}
-              >
-                ›
-              </button>
+              {place.booked ? (
+                <span className="place-booked">Booked</span>
+              ) : (
+                <button
+                  type="button"
+                  className="place-open-btn"
+                  aria-label={`Details for ${place.name}`}
+                  onClick={() => openDetail(place.id)}
+                >
+                  ›
+                </button>
+              )}
             </div>
-            {meta !== "" && <p className="place-meta quiet">{meta}</p>}
+            {compactMeta !== "" && <p className="place-meta quiet">{compactMeta}</p>}
             {place.status !== undefined && (
               <p className="place-status" data-tone={place.statusTone ?? "neutral"}>
                 {place.status}
@@ -692,7 +724,7 @@ export function MapView({
             refs.set(place.id, node);
           }
         }}
-        className={variant === "timeline" ? "place-card place-card-row" : "place-card"}
+        className="place-card place-card-row"
         data-selected={isSelected ? "" : undefined}
         data-picked={isPicked ? "" : undefined}
         onClick={(event) => {
@@ -702,38 +734,39 @@ export function MapView({
           openDetail(place.id);
         }}
       >
-        {place.photos !== undefined && place.photos.length > 0 && (
-          <div className="place-photos" data-pictures="">
-            {place.photos.map((photo, index) => (
-              <button
-                key={photo.fileId}
-                type="button"
-                className="place-photo-btn"
-                aria-haspopup="dialog"
-                onClick={openPicture}
-              >
-                <img
-                  src={fileUrl(photo.fileId, shared)}
-                  alt={photo.caption ?? `${place.name} photo ${index + 1}`}
-                  loading="lazy"
-                />
-              </button>
-            ))}
+        {firstPhoto !== undefined && (
+          <div className="place-row-thumb" data-pictures="">
+            <button
+              type="button"
+              className="place-photo-btn place-thumb-btn"
+              aria-haspopup="dialog"
+              aria-label={`View photo of ${place.name}`}
+              onClick={openPicture}
+            >
+              <img
+                src={fileUrl(firstPhoto.fileId, shared)}
+                alt={firstPhoto.caption ?? place.name}
+                loading="lazy"
+              />
+            </button>
+            <span className="place-num place-thumb-num" style={{ background: color }}>
+              {number}
+            </span>
+            {photoCount > 1 && <span className="place-thumb-count">1/{photoCount}</span>}
           </div>
         )}
         <div className="place-body">
           <div className="place-top">
-            <span className="place-num" style={{ background: color }}>
-              {number}
-            </span>
+            {firstPhoto === undefined && (
+              <span className="place-num" style={{ background: color }}>
+                {number}
+              </span>
+            )}
             <div className="place-titles">
               <h3 className="place-name">{place.name}</h3>
-              <div className="place-sub">
-                {slot !== "" && <span className="place-slot">{slot}</span>}
-                <span>{CATEGORY_LABELS[place.category]}</span>
-                {place.price !== undefined && <span>{place.price}</span>}
-                {place.rating !== undefined && <span>{place.rating}</span>}
-              </div>
+              {subParts.length > 0 && (
+                <p className="place-sub place-sub-line">{subParts.join(" · ")}</p>
+              )}
             </div>
             {place.booked ? (
               <span className="place-booked">Booked</span>
@@ -755,7 +788,7 @@ export function MapView({
               {place.status}
             </p>
           )}
-          {place.note !== undefined && <p className="place-note">{place.note}</p>}
+          {place.note !== undefined && <p className="place-note place-note-clamp">{place.note}</p>}
 
           <div className="place-actions">
             {canPick && (
@@ -792,18 +825,20 @@ export function MapView({
                 Call
               </a>
             )}
-            {variant === "timeline" && (
-              <button
-                type="button"
-                className="place-act"
-                onClick={() => {
-                  focusPlace(place.id);
+            <button
+              type="button"
+              className="place-act"
+              onClick={() => {
+                focusPlace(place.id);
+                if (inSheet) {
+                  setSheetView("map");
+                } else {
                   setView("map");
-                }}
-              >
-                On map
-              </button>
-            )}
+                }
+              }}
+            >
+              On map
+            </button>
           </div>
         </div>
       </article>
@@ -1098,9 +1133,10 @@ export function MapView({
             centerTarget={centerTarget}
             interactivePan={false}
             expanded={false}
+            hasFilters={hasFilters}
             onSelect={(placeId) => selectFromPin(placeId, false)}
             onOpenDetail={openDetail}
-            onExpand={() => setExpanded(true)}
+            onExpand={() => openSheet("map")}
             onLocate={userLoc.locate}
           />
           <div
@@ -1143,19 +1179,18 @@ export function MapView({
             </p>
           </div>
           <div className="map-head-acts">
-            <div className="map-seg" role="group" aria-label="View mode">
-              <button type="button" aria-pressed={view === "map"} onClick={() => setView("map")}>
-                Map
-              </button>
-              <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")}>
-                {spec.mode === "itinerary" ? "Plan" : "List"}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="map-mode-btn"
+              onClick={() => setView(view === "map" ? "list" : "map")}
+            >
+              {view === "map" ? listLabel : "Map"}
+            </button>
             <button
               type="button"
               className="map-expand-btn"
               aria-label="Open full-screen map"
-              onClick={() => setExpanded(true)}
+              onClick={() => openSheet(view)}
             >
               Full
             </button>
@@ -1183,14 +1218,15 @@ export function MapView({
         createPortal(
           <div
             className="map-sheet"
-            data-view={view}
+            data-view={sheetView}
             data-detail={detailItem !== undefined ? "" : undefined}
+            data-picked={picked.length > 0 ? "" : undefined}
             role="dialog"
             aria-modal="true"
             aria-label={detailItem?.place.name ?? spec.title}
           >
             <div className="map-sheet-stage">
-              {view === "map" ? (
+              {sheetView === "map" ? (
                 <>
                   <div className="map-sheet-canvas">
                     <SlippyMap
@@ -1207,6 +1243,8 @@ export function MapView({
                       centerTarget={centerTarget}
                       interactivePan={true}
                       expanded={true}
+                      hasFilters={hasFilters}
+                      hasPicked={picked.length > 0}
                       onSelect={(placeId) => {
                         selectFromPin(placeId, true);
                         if (detailItem !== undefined) {
@@ -1219,23 +1257,15 @@ export function MapView({
                   </div>
                   <header className="map-sheet-float-top">
                     <div className="map-sheet-bar-float">
-                      <div className="map-head-text">
-                        <h2>{spec.title}</h2>
-                        {spec.subtitle !== undefined && <p className="quiet">{spec.subtitle}</p>}
-                      </div>
+                      <h2 className="map-sheet-title">{spec.title}</h2>
                       <div className="map-head-acts">
-                        <div className="map-seg" role="group" aria-label="View mode">
-                          <button type="button" aria-pressed={true} onClick={() => setView("map")}>
-                            Map
-                          </button>
-                          <button
-                            type="button"
-                            aria-pressed={false}
-                            onClick={() => setView("list")}
-                          >
-                            {spec.mode === "itinerary" ? "Plan" : "List"}
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          className="map-mode-btn"
+                          onClick={() => setSheetView("list")}
+                        >
+                          {listLabel}
+                        </button>
                         <button
                           type="button"
                           className="map-close-btn"
@@ -1282,14 +1312,13 @@ export function MapView({
                       {spec.subtitle !== undefined && <p className="quiet">{spec.subtitle}</p>}
                     </div>
                     <div className="map-head-acts">
-                      <div className="map-seg" role="group" aria-label="View mode">
-                        <button type="button" aria-pressed={false} onClick={() => setView("map")}>
-                          Map
-                        </button>
-                        <button type="button" aria-pressed={true} onClick={() => setView("list")}>
-                          {spec.mode === "itinerary" ? "Plan" : "List"}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        className="map-mode-btn"
+                        onClick={() => setSheetView("map")}
+                      >
+                        Map
+                      </button>
                       <button
                         type="button"
                         className="map-close-btn"
@@ -1300,7 +1329,7 @@ export function MapView({
                       </button>
                     </div>
                   </header>
-                  <div className="map-sheet-body" data-view={view}>
+                  <div className="map-sheet-body" data-view={sheetView}>
                     {renderFilters()}
                     {renderTimeline(true)}
                   </div>

@@ -29,6 +29,8 @@ export type PlaceEnrichResult = {
 const FETCH_TIMEOUT_MS = 8000;
 // agent-default (not a user rule): 2026-12-27 — matches mobile photo cards without bloating R2.
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+// agent-default (not a user rule): 2026-12-28 — head metadata sits in the first 128 KB of a venue page.
+const MAX_HTML_BYTES = 128 * 1024;
 // agent-default (not a user rule): 2026-12-27 — caps redirect chains while validating every hop.
 const MAX_REDIRECTS = 3;
 // agent-default (not a user rule): 2026-12-27 — 900px is crisp at 2x on mobile cards without huge downloads.
@@ -409,4 +411,208 @@ export async function enrichPlaceWithGooglePlaces(
     ...(googleMapsUrl !== undefined && { googleMapsUrl }),
     ...(photo !== undefined && { photo }),
   };
+}
+
+async function readPrefixText(response: Response, limit: number): Promise<string> {
+  if (response.body === null) {
+    return "";
+  }
+  const reader = response.body.getReader();
+  const chunks: Array<Uint8Array> = [];
+  let total = 0;
+  try {
+    while (total < limit) {
+      const step = await reader.read();
+      if (step.done) {
+        break;
+      }
+      const chunk: unknown = step.value;
+      if (!ArrayBuffer.isView(chunk)) {
+        continue;
+      }
+      const remaining = limit - total;
+      const len = Math.min(chunk.byteLength, remaining);
+      chunks.push(new Uint8Array(chunk.buffer, chunk.byteOffset, len));
+      total += len;
+      if (total >= limit) {
+        await reader.cancel();
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(out);
+}
+
+function decodeHtmlAttr(raw: string): string {
+  return raw
+    .replaceAll("&amp;", "&")
+    .replaceAll("&#38;", "&")
+    .replaceAll("&#x26;", "&")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .trim();
+}
+
+function readTagAttrs(tag: string): Map<string, string> {
+  const attrs = new Map<string, string>();
+  const pattern = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  for (const match of tag.matchAll(pattern)) {
+    const key = match[1]?.toLowerCase();
+    const val = match[2] ?? match[3] ?? match[4];
+    if (key !== undefined && val !== undefined && !attrs.has(key)) {
+      attrs.set(key, decodeHtmlAttr(val));
+    }
+  }
+  return attrs;
+}
+
+const META_IMAGE_PRIORITY = new Map<string, number>([
+  ["og:image:secure_url", 0],
+  ["og:image", 1],
+  ["twitter:image", 2],
+  ["twitter:image:src", 3],
+]);
+
+/** Extracts prioritized public `https:` preview image URLs (`og:image` / `twitter:image`) from HTML. */
+export function extractPageImageUrls(
+  html: string,
+  baseUrl: URL,
+  blockedHosts: ReadonlyArray<string | undefined> = [],
+): Array<string> {
+  const found: Array<{ priority: number; url: string }> = [];
+  for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const attrs = readTagAttrs(match[0]);
+    const key = (attrs.get("property") ?? attrs.get("name") ?? "").toLowerCase();
+    const priority = META_IMAGE_PRIORITY.get(key);
+    const content = attrs.get("content");
+    if (priority !== undefined && content !== undefined && content !== "") {
+      found.push({ priority, url: content });
+    }
+  }
+  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+    const attrs = readTagAttrs(match[0]);
+    const rel = (attrs.get("rel") ?? "").toLowerCase();
+    const href = attrs.get("href");
+    if (rel === "image_src" && href !== undefined && href !== "") {
+      found.push({ priority: 4, url: href });
+    }
+  }
+  found.sort((a, b) => a.priority - b.priority);
+  const out: Array<string> = [];
+  const seen = new Set<string>();
+  for (const item of found) {
+    if (out.length >= 4) {
+      break;
+    }
+    let resolved: URL;
+    try {
+      resolved = new URL(item.url, baseUrl);
+    } catch {
+      continue;
+    }
+    const checked = parsePublicHttpsUrl(resolved.href, blockedHosts);
+    if (checked === undefined || seen.has(checked.href)) {
+      continue;
+    }
+    seen.add(checked.href);
+    out.push(checked.href);
+  }
+  return out;
+}
+
+/** Fetches a venue page's OpenGraph/Twitter preview image when no explicit place photo was supplied. */
+export async function fetchPagePreviewImage(
+  pageUrl: string,
+  options: FetchImageOptions = {},
+): Promise<MirroredImage | undefined> {
+  const blocked = options.blockedHosts ?? [];
+  const doFetch = options.fetchImpl ?? fetch;
+  let current = parsePublicHttpsUrl(pageUrl, blocked);
+  if (current === undefined) {
+    return undefined;
+  }
+  if (options.hostAllowed !== undefined && !options.hostAllowed(current.hostname)) {
+    return undefined;
+  }
+
+  let html: string | undefined;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    let response: Response;
+    try {
+      const headers = new Headers(hop === 0 ? options.headers : undefined);
+      if (!headers.has("user-agent")) {
+        headers.set("user-agent", "cloud-agents/1.0");
+      }
+      if (!headers.has("accept")) {
+        headers.set("accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1");
+      }
+      response = await doFetch(current.href, {
+        method: "GET",
+        headers,
+        redirect: "manual",
+        signal: controller.signal,
+      });
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      await response.body?.cancel();
+      if (location === null || hop === MAX_REDIRECTS) {
+        return undefined;
+      }
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(location, current);
+      } catch {
+        return undefined;
+      }
+      const checked = parsePublicHttpsUrl(nextUrl.href, blocked);
+      if (checked === undefined) {
+        return undefined;
+      }
+      if (options.hostAllowed !== undefined && !options.hostAllowed(checked.hostname)) {
+        return undefined;
+      }
+      current = checked;
+      continue;
+    }
+
+    if (!response.ok) {
+      await response.body?.cancel();
+      return undefined;
+    }
+    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+    if (!contentType.includes("text/html") && !contentType.includes("application/xhtml+xml")) {
+      await response.body?.cancel();
+      return undefined;
+    }
+    html = await readPrefixText(response, MAX_HTML_BYTES);
+    break;
+  }
+
+  if (html === undefined || html === "") {
+    return undefined;
+  }
+  const candidates = extractPageImageUrls(html, current, blocked);
+  for (const candidate of candidates) {
+    const fetched = await fetchPublicImage(candidate, options);
+    if (!("error" in fetched)) {
+      return fetched;
+    }
+  }
+  return undefined;
 }

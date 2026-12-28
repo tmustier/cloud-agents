@@ -20,7 +20,7 @@ import type { NetworkRoute } from "./runner-protocol";
 import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
 import { relayTunnel } from "./worker-tunnel";
 import { SIGN_IN_HEADER, MOST_SIGN_IN_CHARS, SIGN_IN_PATH } from "./antigravity/sign-in";
-import { enrichPlaceWithGooglePlaces, fetchPublicImage } from "./map-media";
+import { enrichPlaceWithGooglePlaces, fetchPagePreviewImage, fetchPublicImage } from "./map-media";
 import type { MirroredImage, PlaceEnrichQuery, PlaceEnrichResult } from "./map-media";
 
 export type EgressProps = {
@@ -447,6 +447,14 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   /** Fetches a public https image for native UI views while enforcing egress host boundaries. */
   async fetchPublicImage(url: string): Promise<MirroredImage | { error: string }> {
     return fetchPublicImage(url, {
+      blockedHosts: [this.env.CLOUD_AGENTS_DOMAIN, this.env.ACCESS_TEAM_DOMAIN],
+      hostAllowed: (host) => sandboxDomainAllowed(host, this.ctx.props.allowedDomains, this.env),
+    });
+  }
+
+  /** Fetches a venue page's OpenGraph/Twitter preview image when a map place has no explicit photo. */
+  async fetchPagePreviewImage(url: string): Promise<MirroredImage | undefined> {
+    return fetchPagePreviewImage(url, {
       blockedHosts: [this.env.CLOUD_AGENTS_DOMAIN, this.env.ACCESS_TEAM_DOMAIN],
       hostAllowed: (host) => sandboxDomainAllowed(host, this.ctx.props.allowedDomains, this.env),
     });
