@@ -977,6 +977,15 @@ export function Chat({
                   throw error;
                 }
               }}
+              speech={{
+                agentId: id,
+                entries: known?.entries ?? [],
+                live,
+                send: (text, key) => post({ text, files: [], key }, false, false),
+                stop: async () => {
+                  await stop();
+                },
+              }}
               placeholder={isMine ? "Message this agent" : `Message ${ownerName}’s agent`}
               uploadTo={isMine ? undefined : id}
               files={files}

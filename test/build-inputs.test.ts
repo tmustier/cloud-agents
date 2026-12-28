@@ -46,3 +46,16 @@ for (const image of ["container", "container-jobs"]) {
     expect(dockerfile).toMatch(/pip install .*--require-hashes/);
   });
 }
+
+it("pins the base image and verifies hashes in container-speech", () => {
+  const dockerfile = readFileSync(
+    resolve(import.meta.dirname, "..", "container-speech", "Dockerfile"),
+    "utf8",
+  );
+  const bases = dockerfile.match(/^FROM .+$/gm) ?? [];
+  expect(bases.length).toBeGreaterThan(0);
+  for (const base of bases) {
+    expect(base).toMatch(/@sha256:[0-9a-f]{64}(?: AS \w+)?$/);
+  }
+  expect(dockerfile).toMatch(/sha256sum -c/);
+});

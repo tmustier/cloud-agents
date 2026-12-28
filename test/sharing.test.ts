@@ -38,14 +38,16 @@ describe("who reaches an agent", () => {
       expect(mayCall("view", "GET", action)).toBe(true);
       expect(mayCall("prompt", "GET", action)).toBe(true);
     }
-    for (const action of ["messages", "abort"]) {
+    for (const action of ["messages", "abort", "voice"]) {
       expect(mayCall("view", "POST", action)).toBe(false);
       expect(mayCall("prompt", "POST", action)).toBe(true);
       expect(mayCall("owner", "POST", action)).toBe(true);
     }
-    expect(mayCall("view", "GET", "files")).toBe(false);
-    expect(mayCall("prompt", "GET", "files")).toBe(true);
-    expect(mayCall("owner", "GET", "files")).toBe(true);
+    for (const action of ["files", "voice"]) {
+      expect(mayCall("view", "GET", action)).toBe(false);
+      expect(mayCall("prompt", "GET", action)).toBe(true);
+      expect(mayCall("owner", "GET", action)).toBe(true);
+    }
   });
 
   it("keeps everything else with the owner, also what nobody has named yet", () => {

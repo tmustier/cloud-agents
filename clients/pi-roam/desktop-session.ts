@@ -1,25 +1,54 @@
+import { HOLD_MS, type MouseButton, type PadAct, Trackpad } from "./desktop-trackpad.ts";
+import type { Point } from "./desktop-two-fingers.ts";
+import { followed, pinched, type Room, resting, UNZOOMED, type Zoom } from "./desktop-zoom.ts";
 import { WaymoteSession, type WaymoteSessionState } from "./vendor/waymote/waymote.js";
 
 export type DesktopChannel = "stream" | "control";
+
+export type TouchMode = "trackpad" | "direct";
+
+export type TrackpadPointer = {
+	/** Pixel offset inside the desktop screen container, matching the zoomed/letterboxed canvas. */
+	readonly x: number;
+	readonly y: number;
+	readonly visible: boolean;
+	readonly dragging: boolean;
+};
 
 export type DesktopState =
 	| { readonly kind: "starting" | "live" | "reconnecting" | "unsupported" }
 	| { readonly kind: "failed"; readonly reason: string };
 
-type Point = { readonly x: number; readonly y: number };
-type View = { readonly scale: number; readonly x: number; readonly y: number };
+export type DesktopCallbacks = {
+	readonly onPointer?: (pointer: TrackpadPointer) => void;
+	readonly onModifiers?: (keys: readonly number[]) => void;
+};
 
-const WHOLE: View = { scale: 1, x: 0, y: 0 };
-const MAX_ZOOM = 5; // agent-default (not a user rule): 2026-12-23
+const MAX_ZOOM = 6; // agent-default (not a user rule): 2026-12-23
 /** Chrome on Wayland scrolls 12 pixels for each unit it is sent. */
 const WHEEL_SCALE = 1 / 12;
 const TAP_PX = 10; // agent-default (not a user rule): 2026-12-23
+
+/** Linux key codes for the mobile key strip (matching Waymote's key map). */
+export const DESKTOP_KEYS = {
+	esc: 1,
+	tab: 15,
+	ctrl: 29,
+	shift: 42,
+	alt: 56,
+	up: 103,
+	left: 105,
+	right: 106,
+	down: 108,
+} as const;
 
 /** An agent's desktop on a canvas, from creation until `stop`. Pressing it takes the mouse and keyboard. */
 export class DesktopSession {
 	readonly #session: WaymoteSession;
 	readonly #surface: ReturnType<WaymoteSession["attachSurface"]>;
 	readonly #stops: (() => void)[] = [];
+	readonly #touch: TouchController;
+	#sticky: readonly number[] = [];
 	#shown = false;
 	#stopped = false;
 
@@ -28,6 +57,7 @@ export class DesktopSession {
 		canvas: HTMLCanvasElement,
 		connect: (channel: DesktopChannel) => Promise<WebSocket>,
 		onState: (state: DesktopState) => void,
+		callbacks: DesktopCallbacks = {},
 	) {
 		let problem: string | undefined;
 		this.#session = new WaymoteSession({
@@ -45,14 +75,23 @@ export class DesktopSession {
 		});
 		this.#surface = this.#session.attachSurface({ canvas, controlOnFocus: true, clipboardAutoSync: true });
 		this.#session.input.setSwapCommandControl(/Mac/.test(navigator.platform));
-		const tell = ({ video }: WaymoteSessionState) => {
+		const tell = ({ video, input }: WaymoteSessionState) => {
 			if (this.#stopped) return;
+			const nextSticky = input.stickyModifiers ?? [];
+			if (
+				nextSticky.length !== this.#sticky.length ||
+				nextSticky.some((key, index) => key !== this.#sticky[index])
+			) {
+				this.#sticky = nextSticky;
+				callbacks.onModifiers?.(nextSticky);
+			}
 			if (video.state === "connected") this.#shown = true;
 			if (video.state === "connected") onState({ kind: "live" });
 			else if (problem !== undefined) onState({ kind: "failed", reason: problem });
 			else onState({ kind: this.#shown ? "reconnecting" : "starting" });
 		};
-		this.#stops.push(this.#session.on("state", tell), touches(canvas), wheel(canvas));
+		this.#touch = createTouchController(canvas, () => this.#session.input.acquire(), callbacks.onPointer);
+		this.#stops.push(this.#session.on("state", tell), () => this.#touch.dispose(), wheel(canvas));
 		if (!("VideoDecoder" in globalThis)) {
 			onState({ kind: "unsupported" });
 			return;
@@ -67,7 +106,33 @@ export class DesktopSession {
 
 	/** Opens a phone's keyboard, typing into the desktop. Only works while handling a press. */
 	type(): void {
+		this.#session.input.acquire();
 		this.#surface.focusTextInput();
+	}
+
+	setTouchMode(mode: TouchMode): void {
+		this.#touch.setMode(mode);
+	}
+
+	setDragHold(held: boolean): void {
+		this.#touch.setDragHold(held);
+	}
+
+	tapKey(linuxCode: number): void {
+		this.#session.input.acquire();
+		this.#session.input.tapKey(linuxCode);
+	}
+
+	toggleModifier(linuxCode: number): void {
+		this.#session.input.acquire();
+		const next = this.#sticky.includes(linuxCode)
+			? this.#sticky.filter((key) => key !== linuxCode)
+			: [...this.#sticky, linuxCode];
+		this.#session.input.setStickyModifiers(next);
+	}
+
+	resetZoom(): void {
+		this.#touch.resetZoom();
 	}
 
 	stop(): void {
@@ -76,6 +141,13 @@ export class DesktopSession {
 		void this.#session.dispose();
 	}
 }
+
+type TouchController = {
+	setMode(mode: TouchMode): void;
+	setDragHold(held: boolean): void;
+	resetZoom(): void;
+	dispose(): void;
+};
 
 function scroll(canvas: HTMLCanvasElement, x: number, y: number, mode: number = WheelEvent.DOM_DELTA_PIXEL): void {
 	canvas.dispatchEvent(
@@ -99,72 +171,268 @@ function wheel(canvas: HTMLCanvasElement): () => void {
 	return () => canvas.removeEventListener("wheel", turned, { capture: true });
 }
 
-/** Fingers on a desktop made for a mouse: a tap clicks, one finger scrolls, two zoom and move the picture. */
-function touches(canvas: HTMLCanvasElement): () => void {
-	const fingers = new Map<number, Point>();
-	let start: Point | undefined;
-	let view = WHOLE;
-	const show = (next: View) => {
-		const scale = Math.min(MAX_ZOOM, Math.max(1, next.scale));
-		const within = (at: number, size: number) => Math.min(0, Math.max(size * (1 - scale), at));
-		view = { scale, x: within(next.x, canvas.clientWidth), y: within(next.y, canvas.clientHeight) };
-		canvas.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+/** Measures the rendered `object-fit: contain` video rectangle inside `canvas` (untransformed). */
+function videoRect(canvas: HTMLCanvasElement): { left: number; top: number; width: number; height: number } {
+	const paneWidth = Math.max(1, canvas.clientWidth);
+	const paneHeight = Math.max(1, canvas.clientHeight);
+	const vw = canvas.width || paneWidth;
+	const vh = canvas.height || paneHeight;
+	const aspect = vw / vh;
+	const paneAspect = paneWidth / paneHeight;
+	if (paneAspect > aspect) {
+		const width = paneHeight * aspect;
+		return { left: (paneWidth - width) / 2, top: 0, width, height: paneHeight };
+	}
+	const height = paneWidth / aspect;
+	return { left: 0, top: (paneHeight - height) / 2, width: paneWidth, height };
+}
+
+function createTouchController(
+	canvas: HTMLCanvasElement,
+	acquire: () => void,
+	onPointer?: (pointer: TrackpadPointer) => void,
+): TouchController {
+	let mode: TouchMode = "trackpad";
+	let zoom: Zoom = UNZOOMED;
+	let pinchBase: Zoom = UNZOOMED;
+	let cursor: Point = { x: 0.5, y: 0.5 };
+	let cursorVisible = false;
+	let dragging = false;
+	let dragLock = false;
+	let holdTimer: ReturnType<typeof setTimeout> | undefined;
+	let rafId = 0;
+
+	const directFingers = new Map<number, Point>();
+	let directStart: Point | undefined;
+
+	const room = (): Room => {
+		const rect = videoRect(canvas);
+		return {
+			pane: { width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight) },
+			picture: { width: rect.width, height: rect.height },
+		};
 	};
-	const mouse = (type: string, { x, y }: Point) =>
+
+	const notifyPointer = () => {
+		const client = cursorClient();
+		const parent = canvas.parentElement?.getBoundingClientRect() ?? canvas.getBoundingClientRect();
+		onPointer?.({
+			x: client.x - parent.left,
+			y: client.y - parent.top,
+			visible: cursorVisible && mode === "trackpad",
+			dragging: dragging || dragLock,
+		});
+	};
+
+	const applyZoom = (next: Zoom) => {
+		zoom = next;
+		const pw = Math.max(1, canvas.clientWidth);
+		const ph = Math.max(1, canvas.clientHeight);
+		// Transform origin is top-left (0 0); convert centered zoom (x, y from pane center) to top-left translate.
+		const tx = next.x + (pw * (1 - next.scale)) / 2;
+		const ty = next.y + (ph * (1 - next.scale)) / 2;
+		canvas.style.transform =
+			next.scale === 1 && next.x === 0 && next.y === 0 ? "" : `translate(${tx}px, ${ty}px) scale(${next.scale})`;
+	};
+
+	/** Converts normalized video coordinates (0..1) to viewport clientX/clientY under the current zoom. */
+	const cursorClient = (): Point => {
+		const box = canvas.getBoundingClientRect();
+		const rect = videoRect(canvas);
+		const pw = Math.max(1, canvas.clientWidth);
+		const ph = Math.max(1, canvas.clientHeight);
+		const localX = rect.left + cursor.x * rect.width;
+		const localY = rect.top + cursor.y * rect.height;
+		return {
+			x: box.left + (localX / pw) * box.width,
+			y: box.top + (localY / ph) * box.height,
+		};
+	};
+
+	const mouse = (type: string, at: Point, button: MouseButton = 0) => {
 		canvas.dispatchEvent(
-			new PointerEvent(type, { clientX: x, clientY: y, button: 0, pointerType: "mouse", bubbles: true }),
+			new PointerEvent(type, {
+				clientX: at.x,
+				clientY: at.y,
+				button,
+				buttons: type === "pointerdown" ? (button === 0 ? 1 : button === 2 ? 2 : 4) : 0,
+				pointerType: "mouse",
+				bubbles: true,
+			}),
 		);
-	const pair = () => {
-		const [a, b] = [...fingers.values()];
+	};
+
+	const paneCenter = (client: Point): Point => {
+		const parent = canvas.parentElement?.getBoundingClientRect() ?? canvas.getBoundingClientRect();
+		return {
+			x: client.x - (parent.left + parent.width / 2),
+			y: client.y - (parent.top + parent.height / 2),
+		};
+	};
+
+	const clearHold = () => {
+		clearTimeout(holdTimer);
+		holdTimer = undefined;
+	};
+
+	const scheduleHold = () => {
+		clearHold();
+		holdTimer = setTimeout(() => {
+			holdTimer = undefined;
+			if (trackpad.rested(performance.now())) {
+				scheduleHold();
+			}
+		}, HOLD_MS);
+	};
+
+	const handlePad = (act: PadAct) => {
+		acquire();
+		cursorVisible = true;
+		switch (act.do) {
+			case "by": {
+				const rect = videoRect(canvas);
+				const scale = Math.max(1, zoom.scale);
+				cursor = {
+					x: Math.min(1, Math.max(0, cursor.x + act.dx / (rect.width * scale))),
+					y: Math.min(1, Math.max(0, cursor.y + act.dy / (rect.height * scale))),
+				};
+				if (zoom.scale > 1) {
+					applyZoom(followed(zoom, cursor, room()));
+				}
+				mouse("pointermove", cursorClient());
+				notifyPointer();
+				return;
+			}
+			case "click": {
+				const at = cursorClient();
+				mouse("pointermove", at);
+				if (dragLock && act.button === 0) {
+					dragLock = false;
+					mouse("pointerup", at, 0);
+					notifyPointer();
+					return;
+				}
+				for (let i = 0; i < act.clicks; i++) {
+					mouse("pointerdown", at, act.button);
+					mouse("pointerup", at, act.button);
+				}
+				notifyPointer();
+				return;
+			}
+			case "hold": {
+				if (!dragging && !dragLock) {
+					dragging = true;
+					navigator.vibrate?.(15);
+					mouse("pointerdown", cursorClient(), 0);
+					notifyPointer();
+				}
+				return;
+			}
+			case "release": {
+				if (dragging) {
+					dragging = false;
+					if (!dragLock) {
+						mouse("pointerup", cursorClient(), 0);
+					}
+					notifyPointer();
+				}
+				return;
+			}
+			case "scroll": {
+				const perPixel = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
+				mouse("pointermove", cursorClient());
+				scroll(canvas, act.dx * perPixel, act.dy * perPixel);
+				return;
+			}
+			case "zoom": {
+				if (act.begins) pinchBase = zoom;
+				applyZoom(pinched(pinchBase, paneCenter(act.from), paneCenter(act.to), act.scale, room()));
+				notifyPointer();
+				return;
+			}
+			case "leave": {
+				applyZoom(resting(zoom, room()));
+				notifyPointer();
+				return;
+			}
+		}
+	};
+
+	const trackpad = new Trackpad(handlePad);
+
+	const requestFrame = () => {
+		if (rafId !== 0) return;
+		rafId = requestAnimationFrame(() => {
+			rafId = 0;
+			trackpad.frame();
+		});
+	};
+
+	const directPair = () => {
+		const [a, b] = [...directFingers.values()];
 		if (a === undefined || b === undefined) return undefined;
 		return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, apart: Math.hypot(a.x - b.x, a.y - b.y) };
 	};
+
 	const down = (event: PointerEvent) => {
 		if (event.pointerType !== "touch") return;
 		event.stopImmediatePropagation();
-		fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-		start = fingers.size === 1 ? { x: event.clientX, y: event.clientY } : undefined;
+		if (mode === "trackpad") {
+			trackpad.down(event.pointerId, { x: event.clientX, y: event.clientY }, event.timeStamp);
+			scheduleHold();
+			return;
+		}
+		directFingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+		directStart = directFingers.size === 1 ? { x: event.clientX, y: event.clientY } : undefined;
 	};
+
 	const move = (event: PointerEvent) => {
 		if (event.pointerType !== "touch") return;
 		event.stopImmediatePropagation();
-		const from = fingers.get(event.pointerId);
-		if (from === undefined) return;
-		const to = { x: event.clientX, y: event.clientY };
-		const before = pair();
-		if (before !== undefined) {
-			fingers.set(event.pointerId, to);
-			const after = pair() ?? before;
-			const scale = Math.min(MAX_ZOOM, Math.max(1, (view.scale * after.apart) / Math.max(1, before.apart)));
-			// The canvas's place without the transform, as the point between the fingers stays under them.
-			const box = canvas.getBoundingClientRect();
-			const left = box.left - view.x;
-			const top = box.top - view.y;
-			const grown = scale / view.scale;
-			show({
-				scale,
-				x: after.x - left - (before.x - left - view.x) * grown,
-				y: after.y - top - (before.y - top - view.y) * grown,
-			});
+		if (mode === "trackpad") {
+			trackpad.move(event.pointerId, { x: event.clientX, y: event.clientY }, event.timeStamp);
+			requestFrame();
 			return;
 		}
-		if (start !== undefined && Math.hypot(to.x - start.x, to.y - start.y) < TAP_PX) return;
-		start = undefined;
-		fingers.set(event.pointerId, to);
+		const from = directFingers.get(event.pointerId);
+		if (from === undefined) return;
+		const to = { x: event.clientX, y: event.clientY };
+		const before = directPair();
+		if (before !== undefined) {
+			directFingers.set(event.pointerId, to);
+			const after = directPair() ?? before;
+			const factor =
+				Math.min(MAX_ZOOM, Math.max(1, (zoom.scale * after.apart) / Math.max(1, before.apart))) / zoom.scale;
+			applyZoom(pinched(zoom, paneCenter(before), paneCenter(after), factor, room()));
+			return;
+		}
+		if (directStart !== undefined && Math.hypot(to.x - directStart.x, to.y - directStart.y) < TAP_PX) return;
+		directStart = undefined;
+		directFingers.set(event.pointerId, to);
 		const perPixel = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
 		scroll(canvas, (from.x - to.x) * perPixel, (from.y - to.y) * perPixel);
 	};
+
 	const up = (event: PointerEvent) => {
 		if (event.pointerType !== "touch") return;
 		event.stopImmediatePropagation();
-		fingers.delete(event.pointerId);
-		const at = start;
-		start = undefined;
+		if (mode === "trackpad") {
+			clearHold();
+			if (event.type === "pointercancel") trackpad.cancel();
+			else trackpad.up(event.pointerId, event.timeStamp);
+			return;
+		}
+		directFingers.delete(event.pointerId);
+		if (directFingers.size === 0) applyZoom(resting(zoom, room()));
+		const at = directStart;
+		directStart = undefined;
 		if (event.type !== "pointerup" || at === undefined) return;
-		mouse("pointerdown", at);
-		mouse("pointerup", at);
+		acquire();
+		mouse("pointerdown", at, 0);
+		mouse("pointerup", at, 0);
 	};
-	// Waymote captures the pointer that pressed, and a tap's has already left.
+
+	// Waymote captures the pointer that pressed, and a synthetic mouse tap's pointerId is 0.
 	const capture = canvas.setPointerCapture;
 	canvas.setPointerCapture = (id) => {
 		if (id !== 0) capture.call(canvas, id);
@@ -172,7 +440,40 @@ function touches(canvas: HTMLCanvasElement): () => void {
 	const listeners = { pointerdown: down, pointermove: move, pointerup: up, pointercancel: up };
 	const types = ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const;
 	for (const type of types) canvas.addEventListener(type, listeners[type], { capture: true });
-	return () => {
-		for (const type of types) canvas.removeEventListener(type, listeners[type], { capture: true });
+
+	return {
+		setMode(next: TouchMode) {
+			if (mode === next) return;
+			clearHold();
+			trackpad.cancel();
+			directFingers.clear();
+			directStart = undefined;
+			mode = next;
+			notifyPointer();
+		},
+		setDragHold(held: boolean) {
+			if (dragLock === held) return;
+			acquire();
+			dragLock = held;
+			cursorVisible = true;
+			const at = cursorClient();
+			mouse("pointermove", at);
+			mouse(held ? "pointerdown" : "pointerup", at, 0);
+			notifyPointer();
+		},
+		resetZoom() {
+			applyZoom(UNZOOMED);
+			notifyPointer();
+		},
+		dispose() {
+			clearHold();
+			cancelAnimationFrame(rafId);
+			trackpad.cancel();
+			if (dragLock) {
+				dragLock = false;
+				mouse("pointerup", cursorClient(), 0);
+			}
+			for (const type of types) canvas.removeEventListener(type, listeners[type], { capture: true });
+		},
 	};
 }

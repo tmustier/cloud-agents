@@ -29,6 +29,7 @@ import { Suggestions } from "./suggestions.tsx";
 import type { Command } from "./suggestions.tsx";
 import type { SpokenTask } from "./live-call.ts";
 import { useVoice } from "./voice.tsx";
+import type { SpeechChat } from "./voice.tsx";
 import { upload } from "./uploads.ts";
 
 const touch = window.matchMedia("(pointer: coarse)");
@@ -49,6 +50,7 @@ export function MessageBox({
   draft,
   model,
   onTask,
+  speech,
   placeholder,
   send,
   queue,
@@ -65,6 +67,7 @@ export function MessageBox({
   draft: string;
   model: string | undefined;
   onTask: SpokenTask;
+  speech?: SpeechChat;
   placeholder: string;
   send: (message: Sent) => Promise<void>;
   /** Sends after the running turn finishes instead of steering it; offered on press-and-hold, right-click and Alt+Enter. */
@@ -172,6 +175,7 @@ export function MessageBox({
     model,
     pending: pending || uploading(message),
     task: onTask,
+    speech,
     report: setFailed,
     insert: (result) => {
       const chip =

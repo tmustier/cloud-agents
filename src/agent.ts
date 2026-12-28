@@ -137,6 +137,7 @@ import {
 import { instructionSections, instructionsText } from "./instructions";
 import { secretsText } from "./secrets";
 import { OUTSIDE_TEXT, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
+import { voiceSectionText } from "./speech-protocol";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
 import skills from "./skills.json";
@@ -482,6 +483,7 @@ export class Agent extends DurableObject<Env> {
   readonly #afterFailedRun = new AfterFailedRun();
   #networkChange = Promise.resolve();
   #aborting = Promise.resolve();
+  #voiceMode: { language?: string; until: number } | undefined;
 
   constructor(
     ctx: DurableObjectState,
@@ -749,6 +751,7 @@ export class Agent extends DurableObject<Env> {
               section("senders", () =>
                 this.ctx.storage.kv.get<boolean>("piSession") === true ? PI_SENDERS : undefined,
               ),
+              section("voice", () => this.#voiceSection()),
             ],
             hooks: [
               hook(GenerationTask, {
@@ -3517,6 +3520,32 @@ export class Agent extends DurableObject<Env> {
     server.addEventListener("error", leave);
     this.ctx.waitUntil(ended.then(() => this.sandbox.clientLeft()));
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Marks whether a live voice conversation is open on this agent. */
+  setVoiceMode(active: boolean, language?: string): void {
+    if (!active) {
+      this.#voiceMode = undefined;
+      return;
+    }
+    // agent-default (not a user rule): 2026-12-28 — expires automatically if the client disconnects without telling us.
+    const ttlMs = 15 * 60_000;
+    this.#voiceMode = {
+      ...(language !== undefined && { language }),
+      until: Date.now() + ttlMs,
+    };
+  }
+
+  #voiceSection(): string | undefined {
+    const mode = this.#voiceMode;
+    if (mode === undefined) {
+      return undefined;
+    }
+    if (Date.now() > mode.until) {
+      this.#voiceMode = undefined;
+      return undefined;
+    }
+    return voiceSectionText(mode.language);
   }
 
   /** Starts this agent's desktop, waking its sandbox. */

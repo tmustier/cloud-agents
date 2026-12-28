@@ -1906,15 +1906,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
   })()`;
   const CALL_BUTTON = 'button[aria-label="Start voice call"]';
+  const VOICE_MODE_BUTTON = 'button[aria-label="Start voice mode (hold for Codex Live)"]';
 
-  it("steers two spoken requests into a busy chat and returns both answers to the call", async () => {
+  it("steers two spoken requests into a busy chat on hold-for-Codex-Live and returns both answers to the call", async () => {
     const id = await start(mail("voice@example.com"));
     const key = await approval(id);
-    const { page, press, until, shows, during } = await openPage(`/a/${id}`);
+    const { page, until, shows, during } = await openPage(`/a/${id}`);
     await during(async () => {
-      await until(`document.querySelector('${CALL_BUTTON}') !== null`);
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
       await page.run(LIVE_VOICE);
-      await press(CALL_BUTTON);
+      await page.run(`(() => {
+        const button = document.querySelector('${VOICE_MODE_BUTTON}');
+        const box = button.getBoundingClientRect();
+        button.dispatchEvent(new PointerEvent("pointerdown", {
+          clientX: box.left + 8,
+          clientY: box.top + 8,
+          pointerId: 1,
+          pointerType: "mouse",
+          button: 0,
+          bubbles: true,
+        }));
+      })()`);
       await until("window.speak !== undefined");
       await page.run('speak("first"); speak("second")');
       await shows("Waiting for agent");
@@ -1925,6 +1937,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
         ["first", "You said: first"],
         ["second", "You said: second"],
       ]);
+    });
+  });
+
+  it("opens pi-speech live voice mode on short tap of the phone button", async () => {
+    const id = await start("Hello voice");
+    const { page, press, until, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      await until(`document.querySelector('${VOICE_MODE_BUTTON}') !== null`);
+      await page.run(`(() => {
+        const microphone = new AudioContext().createMediaStreamDestination();
+        navigator.mediaDevices.getUserMedia = async () => microphone.stream;
+        window.openedSocket = null;
+        window.WebSocket = class extends EventTarget {
+          static OPEN = 1;
+          readyState = 1;
+          binaryType = "arraybuffer";
+          constructor(url) {
+            super();
+            window.openedSocket = String(url);
+            queueMicrotask(() => this.dispatchEvent(new Event("open")));
+          }
+          send() {}
+          close() { this.readyState = 3; }
+        };
+      })()`);
+      await press(VOICE_MODE_BUTTON);
+      await until(`document.querySelector('[data-voice-phase="listening"]') !== null`);
+      const socketUrl = (await page.run("window.openedSocket")).value;
+      expect(String(socketUrl)).toContain(`/api/agents/${id}/voice/room?silence=`);
+      await page.run(`(() => {
+        const end = [...document.querySelectorAll('button')].find((b) => b.textContent === 'End');
+        end?.click();
+      })()`);
+      await until(`document.querySelector('[data-voice-phase]') === null`);
     });
   });
 

@@ -21,9 +21,9 @@ const READS: ReadonlySet<string | undefined> = new Set([
   "entries",
   "wait",
 ]);
-const PROMPTS: ReadonlySet<string | undefined> = new Set(["messages", "abort"]);
-/** Listing an agent's files starts its machine, at its owner's cost, as a message does. */
-const PROMPTING_READS: ReadonlySet<string | undefined> = new Set(["files"]);
+const PROMPTS: ReadonlySet<string | undefined> = new Set(["messages", "abort", "voice"]);
+/** Listing an agent's files or opening voice starts containers, at its owner's cost, as a message does. */
+const PROMPTING_READS: ReadonlySet<string | undefined> = new Set(["files", "voice"]);
 
 export function parseSharing(value: unknown): Sharing | undefined {
   return SHARINGS.find((sharing) => sharing === value);

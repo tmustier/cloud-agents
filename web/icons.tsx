@@ -60,3 +60,15 @@ export const KeyboardIcon = icon(
     <path d="M7 10.25h.01M10.3 10.25h.01M13.7 10.25h.01M17 10.25h.01M9 14h6" />
   </>,
 );
+export const MicOffIcon = icon(
+  <>
+    <path d="M12 3a3 3 0 0 1 3 3v4.5M9 9v1.5a3 3 0 0 0 5.12 2.12" />
+    <path d="M19 10.5a7 7 0 0 1-1.46 4.28M5 10.5a7 7 0 0 0 10.17 6.24M12 17.5V21M8.5 21h7M3 3l18 18" />
+  </>,
+);
+export const TrackpadIcon = icon(
+  <>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+    <path d="M3.5 14.5h17M12 14.5v5" />
+  </>,
+);

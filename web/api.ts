@@ -187,6 +187,30 @@ export const api = {
     });
     return response.text();
   },
+  voiceSample: async (
+    body: { voice: string; language: string; speed: number; text?: string },
+    signal?: AbortSignal,
+  ): Promise<ArrayBuffer> => {
+    const response = await call("/voice/sample", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(PROVIDER_TIMEOUT_MS)])
+        : AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+    });
+    return response.arrayBuffer();
+  },
+  setVoiceMode: (id: string, active: boolean, language?: string): Promise<void> =>
+    changeForSure(`/agents/${id}/voice`, {
+      active,
+      ...(language !== undefined && { language }),
+    }),
+  voiceRoomUrl: (id: string, silence: number): string => {
+    const url = new URL(`/api/agents/${id}/voice/room?silence=${silence}`, location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    return url.toString();
+  },
   startDesktop: async (id: string): Promise<void> => {
     await write<object>(`/agents/${id}/desktop`, {}, DESKTOP_TIMEOUT_MS);
   },
