@@ -2094,6 +2094,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await until(`${BOX}?.textContent === "Refused"`);
     });
+    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
   });
 
   it("tries again after a failure with the model picked beside it, which the next new agent starts with", async () => {
