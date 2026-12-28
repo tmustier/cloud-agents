@@ -7,6 +7,7 @@
   --primitive-font-family-sans-serif: var(--face);
   --semantic-font-family-ui: var(--face);
   --semantic-font-family-prose: var(--face);
+  --semantic-font-family-code: var(--mono);
 }
 
 /* Dusk, the colours of the icon: cream or night, and buttons of the other. Thrice, to win over the dark tokens. */
@@ -61,6 +62,9 @@
   --text-body: 16px;
   --text-dense: 14px;
   --text-label: 13px;
+
+  /* agent-default (not a user rule): 2026-12-29 — code beside other text, which looks larger than it at the same size. */
+  --text-code: 0.875em;
 
   /* Small things and pictures; cards, bubbles and sheets; buttons and marks. */
   --round-small: 8px;
@@ -1242,8 +1246,9 @@ p.under {
   background: none;
 }
 
-.said[data-agents] .answer :is(p, li, td, th, blockquote) {
-  font-size: var(--text-dense);
+.said[data-agents] .answer {
+  --answer-text: var(--text-dense);
+  --answer-title: var(--text-head);
 }
 
 .said[data-agents] .acts {
@@ -3449,7 +3454,7 @@ a.sub:active {
   grid-area: 1 / 2;
 }
 
-.said p {
+.said > p {
   line-height: 1.4;
   white-space: pre-wrap;
 }
@@ -3544,92 +3549,45 @@ a.sub:active {
   text-underline-offset: 3px;
 }
 
-.rows .answer {
-  --semantic-typography-prose-primary-font-family: var(--face);
-  --semantic-typography-prose-secondary-font-family: var(--face);
+/* Elanor gives each thing in a text its size by these tokens, so set them rather than a size on some of the elements. */
+.answer {
+  --answer-text: var(--text-head);
+  --answer-title: var(--text-title);
+  --semantic-typography-prose-primary-font-size: var(--answer-text);
+  --semantic-typography-prose-primary-line-height: 1.5;
+  --semantic-typography-code-primary: var(--text-code) / 1.5 var(--mono);
+  --semantic-typography-code-secondary: var(--semantic-typography-code-primary);
 
   overflow-wrap: anywhere;
 }
 
-.rows .answer :is(p, li, td, th, blockquote) {
-  font-size: var(--text-head);
-  line-height: 1.5;
+/* Elanor's links go back to plain text of that size, also within bold or italic words. */
+:where(.answer a) {
+  font: inherit;
 }
 
-.rows .answer :is(h1, h2, h3, h4, h5, h6) {
-  font-size: var(--text-head);
+.answer :is(h1, h2, h3, h4, h5, h6) {
+  font-size: var(--answer-text);
   font-weight: 600;
   line-height: 1.35;
 }
 
-.rows .answer :is(h1, h2) {
-  font-size: var(--text-title);
+.answer :is(h1, h2) {
+  font-size: var(--answer-title);
   letter-spacing: -0.01em;
 }
 
-.rows .answer :not(pre) > code {
+.answer :not(pre) > code {
   padding: 1px 5px;
   border: 0;
   border-radius: var(--round-small);
   background: var(--fill);
-  font-family: var(--mono);
-  font-size: var(--text-dense);
+  font-size: var(--text-code);
 }
 
-.rows .answer :is(h1, h2, h3, h4) code {
+.answer :is(h1, h2, h3, h4) code {
   padding: 0;
   background: none;
-}
-
-.fold > summary {
-  min-block-size: 40px;
-}
-
-.tracks {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  font-size: var(--text-dense);
-  list-style: none;
-}
-
-.tracks li {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.tracks li::before {
-  flex: none;
-  inline-size: 7px;
-  block-size: 7px;
-  translate: 0 -1px;
-  border-radius: var(--round-full);
-  background: var(--semantic-color-text-positive);
-  content: "";
-}
-
-.tracks li[data-state="next"]::before,
-.tracks li[data-state="ended"]::before {
-  background: var(--quiet);
-}
-
-.tracks li > :not(.gist) {
-  flex: none;
-}
-
-.tracks a {
-  color: inherit;
-  text-underline-offset: 3px;
-}
-
-.rows .answer {
-  --semantic-typography-prose-primary-font-family: var(--face);
-  --semantic-typography-prose-secondary-font-family: var(--face);
-
-  overflow-wrap: anywhere;
 }
 
 .fold > summary {
@@ -6559,7 +6517,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   }
 }
 
-.said blockquote {
+.said > blockquote {
   margin: 0 0 8px;
   padding-inline-start: 10px;
   border-inline-start: 2px solid var(--semantic-color-border-primary);
