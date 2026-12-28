@@ -124,7 +124,7 @@ The newest turn opens. New rows and size changes follow the end while the reader
 
 ### When it ends
 
-Near the end, the work folds and the page tries to keep the answer at the same height. Away from the end, the newest turn stays open until the reader returns. A failed run can show “The run ended:” and “Try again”. A stopped one can have a partial answer and withdrawn bubbles. An agent that replies only `NO_REPLY` contributes no visible answer. The history is not erased by archiving.
+Near the end, the work folds and the page tries to keep the answer at the same height. Away from the end, the newest turn stays open until the reader returns. A failed run can show “The run ended:” and “Try again”. A stopped one can have a partial answer and withdrawn bubbles. An agent that replies only `NO_REPLY` contributes no visible answer. One that says only an emoji reacts: the emoji sits on the corner of the message it answers, between steps or at the end, and there is no answer below. After news or a child’s report it stays an ordinary answer. The history is not erased by archiving.
 
 Source: `web/chat.tsx`, `web/hooks.ts` (`useTimeline`, `useSeen`), `web/kept.ts`, `web/settled.ts`, `src/timeline-view.ts`, `src/agent.ts`.
 
