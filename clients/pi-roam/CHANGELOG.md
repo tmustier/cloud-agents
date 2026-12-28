@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Email approvals show the letter and use the page’s wording. An incomplete draft links to the chat instead of offering Approve.
+
 ### Added
 
 - Each approval shows its deadline, accepts an optional reason for refusing and stays usable while another is being decided.

@@ -15,7 +15,7 @@
 | PI-13 | kept | `look` syncs archive state, not names or pins. Pi pins and Worker pins have different lifetimes and effects. |
 | PI-14 | fixed | `messages.ts` now says “Configured for” rather than claiming a live connection. Settings has `ErrorLine` for failed refreshes; no global outage banner. |
 | PI-15 | kept | `choiceFor` maps to Pi’s available provider models. Pi cannot select a model absent from its own catalogue. |
-| PI-16 | fixed | `approvals.tsx` gives each call its own `useAction`, reason, named controls and local deadline. `test/waits.test.tsx` holds one decision while refusing a second with the same key, checks error placement, and checks German, expired and read-only cards. |
+| PI-16 | fixed | `approvals.tsx` gives each call its own `useAction`, reason, named controls and local deadline. `test/waits.test.tsx` holds one decision while refusing a second with the same key, checks error placement, and checks German, expired and read-only cards. It also checks the mail preview and that an id or incomplete draft has “Open the chat” instead of “Approve”. |
 | PI-17 | kept | A session needs a Worker host before its first message for its socket and workspace. Deferring creation changes that contract. |
 | PI-18 | kept | The plugin renders `cloud.message`, not all durable tool results. Native files, comparisons, maps and portals would need new Pi renderers. |
 | PI-19 | fixed | `SessionList.look` reports a match error with its agent id and continues to later rows unless cancelled. |

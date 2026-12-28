@@ -35,7 +35,7 @@ it("keeps a reason and a pending decision with their own call even when another 
 	assert.ok(busy?.matches(":disabled") && free);
 	await page.user.type(free, " Please attach it ");
 	assert.equal(page.screen.getAllByRole("button", { name }).length, 1);
-	await page.user.click(page.screen.getByRole("button", { name: "Refuse with reason: send_email" }));
+	await page.user.click(page.screen.getByRole("button", { name: "Send back with this change: send_email" }));
 	first.reject(new Error("Call closed"));
 	await page.screen.findByText(/Call closed/);
 	assert.deepEqual(calls, [
@@ -50,7 +50,7 @@ it("keeps a reason and a pending decision with their own call even when another 
 it("localises the deadline, with no decision after expiry or without permission", async () => {
 	const page = await componentPage({ language: "de" });
 	page.render(<Approvals use={undefined} approvals={[approval]} />);
-	await page.screen.findByText(`Ohne Antwort bis ${moment(approval.until, "de")} wird die Anfrage abgelehnt.`);
+	await page.screen.findByText(`Bis ${moment(approval.until, "de")}`);
 	assert.equal(page.screen.queryByRole("button"), null);
 	page.render(<Approvals use={{ decide: async () => null }} approvals={[{ ...approval, until: Date.now() - 1 }]} />);
 	await page.screen.findByText("Abgelaufen");
@@ -87,4 +87,72 @@ it("undoes one chip while another ends, and leaves a replacement agent alone", a
 	show("new");
 	await waitFor(() => assert.deepEqual(calls, [{ agent: "new", id: "s" }]), { timeout: 8000 });
 	assert.ok(page.screen.getByRole("button", { name: "Stop watching app#12" }));
+});
+
+it("shows the prepared email, not the draft id, including addresses, attachments and link destinations", async () => {
+	const page = await componentPage({ viewport: { width: 410, height: 710, phone: false } });
+	const row = {
+		...approval,
+		tool: "gmail__send_draft",
+		arguments: JSON.stringify({
+			draftId: "hidden-456",
+			to: [{ name: "Alex", email: "alex@example.org" }],
+			cc: ["cc@example.org"],
+			bcc: ["bcc@example.org"],
+			subject: "Tomorrow",
+			attachments: ["report.pdf"],
+			body: '<p>Check <a href="https://example.org/details">here</a>.</p>',
+			open_url: "https://example.org/draft",
+		}),
+	};
+	page.render(<Approvals use={{ decide: async () => null }} approvals={[row]} />);
+	await page.screen.findByText("Send this email?");
+	for (const text of [
+		"Alex <alex@example.org>",
+		"cc@example.org",
+		"bcc@example.org",
+		"Tomorrow",
+		"report.pdf",
+		"Check here (https://example.org/details).",
+	])
+		assert.ok(page.screen.getByText(text));
+	assert.ok(page.screen.getByText(`Until ${moment(approval.until, "en")}`));
+	assert.ok(page.screen.getByPlaceholderText("Or say what to change"));
+	assert.equal(
+		page.screen.getByRole("link", { name: "Open the draft" }).getAttribute("href"),
+		"https://example.org/draft",
+	);
+	assert.equal(page.screen.queryByText(/hidden-456/), null);
+	assert.ok(page.screen.getByRole("button", { name: "Approve: gmail__send_draft" }));
+	assert.equal(document.documentElement.scrollWidth, document.documentElement.clientWidth);
+});
+it("offers the chat and refusal, never approval, for an id alone or a partial draft", async () => {
+	const page = await componentPage();
+	const calls: object[] = [];
+	const use = {
+		decide: async (input: object) => {
+			calls.push(input);
+			return null;
+		},
+	};
+	const rows = [
+		{ draftId: "1" },
+		{ draft_id: "2", to: "alex@example.org" },
+		{ draft_id: "3", to: [], body: "Hello" },
+		{ draft_id: "4", to: "alex@example.org", body: "<p></p>" },
+	].map((args, index) => ({
+		...approval,
+		taskId: String(index),
+		tool: "gmail__send_draft",
+		arguments: JSON.stringify(args),
+	}));
+	page.render(<Approvals use={use} approvals={rows} url="https://worker.example" />);
+	const chats = await page.screen.findAllByRole("link", { name: "Open the chat" });
+	assert.equal(chats.length, 4);
+	assert.ok(chats.every((link) => link.getAttribute("href") === "https://worker.example/a/a"));
+	assert.equal(page.screen.queryByRole("button", { name: /Approve/ }), null);
+	const [no] = page.screen.getAllByRole("button", { name: "Don’t: gmail__send_draft" });
+	assert.ok(no);
+	await page.user.click(no);
+	assert.deepEqual(calls, [{ key: "k", agentId: "a", taskId: "0", allow: false }]);
 });

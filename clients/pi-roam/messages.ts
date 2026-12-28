@@ -8,6 +8,13 @@ function sentence(none: string, parts: readonly (readonly [number, string])[]): 
 	return said === "" ? none : said.slice(0, 1).toUpperCase() + said.slice(1);
 }
 
+const GERMAN_HEADER = new Map([
+	["From", "Von"],
+	["To", "An"],
+	["Subject", "Betreff"],
+	["Attached", "Anhänge"],
+]);
+
 export const messages = cloudPlugin.messages({
 	en: {
 		kindTitle: "Cloud agents",
@@ -47,11 +54,16 @@ export const messages = cloudPlugin.messages({
 		desktopLocal: "This session has no cloud desktop.",
 		keyboard: "Keyboard",
 		approve: "Approve",
-		refuse: "Refuse",
+		refuse: "Don’t",
+		sendEmail: "Send this email?",
+		missingDraft: "Pi can’t show this draft.",
+		openChat: "Open the chat",
+		openDraft: "Open the draft",
+		field: (name: string) => name,
 		waiting: "Waits for your approval",
-		refusalReason: "Reason for refusing (optional)",
-		refuseWithReason: "Refuse with reason",
-		refusedBy: (until: number) => `Refused if you don’t answer by ${moment(until, "en")}`,
+		refusalReason: "Or say what to change",
+		refuseWithReason: "Send back with this change",
+		until: (until: number) => `Until ${moment(until, "en")}`,
 		expired: "Expired",
 		stopping: (name: string) => `Stopping: ${name}`,
 		undo: "Undo",
@@ -145,10 +157,15 @@ export const messages = cloudPlugin.messages({
 		keyboard: "Tastatur",
 		approve: "Freigeben",
 		refuse: "Ablehnen",
+		sendEmail: "Diese E-Mail senden?",
+		missingDraft: "Pi kann diesen Entwurf nicht anzeigen.",
+		openChat: "Chat öffnen",
+		openDraft: "Entwurf öffnen",
+		field: (name: string) => GERMAN_HEADER.get(name) ?? name,
 		waiting: "Wartet auf deine Freigabe",
-		refusalReason: "Grund für die Ablehnung (optional)",
-		refuseWithReason: "Mit Grund ablehnen",
-		refusedBy: (until: number) => `Ohne Antwort bis ${moment(until, "de")} wird die Anfrage abgelehnt.`,
+		refusalReason: "Oder sag, was sich ändern soll",
+		refuseWithReason: "Mit dieser Änderung zurückgeben",
+		until: (until: number) => `Bis ${moment(until, "de")}`,
 		expired: "Abgelaufen",
 		stopping: (name: string) => `Wird beendet: ${name}`,
 		undo: "Rückgängig",

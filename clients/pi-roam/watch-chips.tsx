@@ -19,7 +19,7 @@ import type { ScheduleRow } from "./schedule-label.ts";
 import styles from "./watch-chips.module.css";
 import { watchLabel } from "./watch-label.ts";
 
-const READ = ["agents", "approvals"] as const;
+const READ = ["agents", "approvals", "url"] as const;
 
 /** What a cloud session's agent waits for, under its message box: approvals, news and schedules. */
 export function WaitsBelow({ where }: ComposerButtonProps) {
@@ -39,7 +39,7 @@ function OfAgent({ agent, pi, thing, use }: Cloud) {
 	const approvals = held?.data.approvals.filter((one) => one.agentId === agent) ?? [];
 	return (
 		<>
-			{approvals.length > 0 && <Approvals use={use} approvals={approvals} />}
+			{approvals.length > 0 && <Approvals use={use} approvals={approvals} url={held?.data.url} />}
 			<WatchChips agent={agent} watches={row?.watches} schedules={row?.schedules} use={use} />
 		</>
 	);
