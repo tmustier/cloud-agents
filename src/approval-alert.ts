@@ -82,7 +82,7 @@ export async function sendDueAlert(
       JSON.stringify({
         event: "approval_alert_failed",
         agentId: call.agentId,
-        error: String(error),
+        error: error instanceof Error ? error.name : typeof error,
       }),
     );
   }

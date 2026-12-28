@@ -4456,7 +4456,7 @@ export class Agent extends DurableObject<Env> {
       text: text.slice(0, MAX_JUDGED),
       at: Date.now(),
       owed: owed || asked?.owed === true,
-      byOwner: byOwner || asked?.byOwner === true,
+      byOwner: byOwner || (asked?.ended === undefined && asked?.byOwner === true),
       ...(before !== undefined && { before }),
     });
     if (byOwner) {

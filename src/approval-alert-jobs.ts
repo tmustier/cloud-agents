@@ -22,11 +22,11 @@ export class ApprovalAlertJobs extends LifecycleCapability {
     return this.arm();
   }
 
-  async arm(): Promise<void> {
+  async arm(newRequest = false): Promise<void> {
     const now = Date.now();
-    const next = nextAlert(this.#sql, now);
+    const next = newRequest ? now : nextAlert(this.#sql, now);
     const jobs = this.lifecycle.jobs;
-    if (next !== undefined && (jobs.get(ALERT)?.time ?? Infinity) > next) {
+    if (next !== undefined && (newRequest || (jobs.get(ALERT)?.time ?? Infinity) > next)) {
       await jobs.push({ id: ALERT, fn: ALERT, time: Math.max(now, next), singleflight: true });
     }
   }

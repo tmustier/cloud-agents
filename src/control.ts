@@ -1102,7 +1102,7 @@ export class Control extends DurableObject<Env> {
       now,
     ).rowsWritten;
     this.#syncAgentApprovalCount(agentId);
-    await this.#approvalAlerts.arm();
+    await this.#approvalAlerts.arm(inserted > 0);
     if (inserted > 0) {
       return undefined;
     }
