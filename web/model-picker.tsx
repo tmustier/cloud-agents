@@ -1,11 +1,16 @@
-import { Dropdown, SearchableDropdown, SegmentedControl } from "@earendil-works/elanor-react";
+import { Dropdown, SegmentedControl } from "@earendil-works/elanor-react";
+import { AutoAwesomeIcon } from "@earendil-works/elanor-icons-react/auto-awesome";
+import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
 import { listedProviders, rankedModels } from "pi-roam-plugins/providers/model-list.ts";
 import type { ListedModel } from "pi-roam-plugins/providers/model-list.ts";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { modelName } from "../clients/pi-roam/model-name.ts";
-import { FAMILIES, providerIn } from "./model-families.ts";
-import { PlanLeft, PlansRead } from "./plan-limits.tsx";
 import { ChevronIcon } from "./icons.tsx";
+import { recentChoices } from "./last-choice.ts";
+import { byAge, FAMILIES, providerIn } from "./model-families.ts";
+import { PlanLeft, PlansRead } from "./plan-limits.tsx";
+import { Picker, PickList, useClosePicker } from "./picker.tsx";
+import type { PickGroup, PickRow } from "./picker.tsx";
 import type { ModelOption, Speed } from "../src/protocol.ts";
 
 export type Choice = { model: string; thinking: string; speed: Speed };
@@ -14,10 +19,18 @@ export function fittingSpeed(model: ModelOption | undefined, speed: string | und
   return model?.speeds?.find((one) => one === speed) ?? "standard";
 }
 
+const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
+
 const SHORT = new Map([
   ["minimal", "min"],
   ["medium", "med"],
+  ["xhigh", "x-high"],
 ]);
+const wordOf = (mode: string) => SHORT.get(mode) ?? mode;
+const modeOf = ({ thinking, speed }: Choice) =>
+  [thinking, ...(speed === "standard" ? [] : [speed])]
+    .map((mode) => capital(wordOf(mode)))
+    .join(" · ");
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** `level`, or the nearest one below it that `model` takes. */
@@ -29,122 +42,168 @@ export function fittingLevel(model: ModelOption | undefined, level: string): str
   return below.findLast((one) => model.thinking.includes(one)) ?? model.thinking[0] ?? level;
 }
 
-/** The providers of `models`, in the order the list of models has them. */
-export function providersOf(
-  models: ReadonlyArray<ModelOption>,
-): Array<{ provider: string; label: string }> {
-  return listedProviders(rowsOf(models)).map(({ provider, providerLabel }) => ({
-    provider,
-    label: FAMILIES.get(provider) ?? providerLabel,
-  }));
-}
-
-/** Pi's pickers of a model and its thinking level. */
-export function ModelPicker({
-  models,
-  value,
-  onChange,
-  levelsInRow = false,
-}: {
+type Picks = {
   models: ReadonlyArray<ModelOption>;
   value: Choice;
   onChange: (choice: Choice) => void;
-  /** Shows every thinking level, one press away, where there is room for them. */
-  levelsInRow?: boolean;
+};
+
+/** Picks a model, its thinking level and, where it has several, its speed. */
+export function ModelPicker({
+  inCard = false,
+  ...picks
+}: Picks & {
+  /** Fills lines of a card (`.setup`), with every level and speed one press away. */
+  inCard?: boolean;
 }) {
-  const [query, setQuery] = useState("");
-  const popup = useRef<HTMLDivElement>(null);
-  const groups = useMemo(() => listedProviders(rowsOf(models)), [models]);
-  const all = useMemo(() => groups.flatMap((group) => group.models), [groups]);
-  const ranked = useMemo(() => rankedModels(groups, query), [groups, query]);
+  const { models, value } = picks;
   const chosen = models.find((model) => model.id === value.model);
-  const levels = chosen?.thinking ?? [];
-  const speeds = chosen?.speeds ?? [];
-  const showRow = levelsInRow && !levels.includes("persistent");
   return (
     <>
-      <SearchableDropdown.Root
-        items={all}
-        filteredItems={ranked ?? all}
-        value={all.find((model) => model.info.model === value.model) ?? null}
-        itemToStringLabel={(model: ListedModel) => model.info.name}
-        autoHighlight
-        onInputValueChange={setQuery}
-        onValueChange={(next: ListedModel | null) => {
-          const model = models.find((one) => one.id === next?.info.model);
-          if (model !== undefined && model.id !== value.model) {
-            onChange({
-              model: model.id,
-              thinking: fittingLevel(model, value.thinking),
-              speed: fittingSpeed(model, value.speed),
-            });
-          }
-        }}
+      <Picker
+        label="Model"
+        title="Model"
+        className={inCard ? "setup-line" : undefined}
+        opener={
+          <>
+            {inCard && <AutoAwesomeIcon />}
+            <span className="gist">{chosen?.name ?? modelName(value.model)}</span>
+            {inCard ? <UnfoldMoreIcon /> : <ChevronIcon />}
+          </>
+        }
       >
-        <SearchableDropdown.Trigger
-          aria-label="Model"
-          variant="ghost"
-          density="compact"
-          className="pick"
-        >
-          <span className="gist">{chosen?.name ?? modelName(value.model)}</span>
-          <ChevronIcon />
-        </SearchableDropdown.Trigger>
-        <SearchableDropdown.Portal>
-          <SearchableDropdown.Positioner>
-            <SearchableDropdown.Popup
-              ref={popup}
-              aria-label="Choose a model"
-              // A focused search raises a phone's keyboard over the list.
-              initialFocus={window.matchMedia("(pointer: coarse)").matches ? popup : undefined}
-            >
-              <SearchableDropdown.InputGroup>
-                <SearchableDropdown.Input aria-label="Search models" placeholder="Search models" />
-              </SearchableDropdown.InputGroup>
-              <SearchableDropdown.Empty>No model matches.</SearchableDropdown.Empty>
-              <PlansRead>
-                <SearchableDropdown.List aria-label="Models">
-                  {ranked === undefined
-                    ? groups.map((group) => (
-                        <SearchableDropdown.Group key={group.provider}>
-                          <SearchableDropdown.GroupLabel>
-                            {FAMILIES.get(group.provider) ?? group.providerLabel}
-                            <PlanLeft provider={group.provider} />
-                          </SearchableDropdown.GroupLabel>
-                          {group.models.map((model) => (
-                            <ModelRow key={model.key} model={model} />
-                          ))}
-                        </SearchableDropdown.Group>
-                      ))
-                    : ranked.map((model) => (
-                        <ModelRow key={model.key} model={model} isAmongOthers />
-                      ))}
-                </SearchableDropdown.List>
-              </PlansRead>
-            </SearchableDropdown.Popup>
-          </SearchableDropdown.Positioner>
-        </SearchableDropdown.Portal>
-      </SearchableDropdown.Root>
-      {levels.length > 1 && showRow && (
-        <SegmentedControl.Root
-          aria-label="Thinking level"
-          className="levels"
-          value={[value.thinking]}
-          onValueChange={([next]) => {
-            if (next !== undefined && next !== value.thinking) {
-              onChange({ ...value, thinking: next });
-            }
-          }}
-        >
-          {levels.map((level) => (
-            <SegmentedControl.Item key={level} value={level}>
-              {SHORT.get(level) ?? level}
-            </SegmentedControl.Item>
-          ))}
-        </SegmentedControl.Root>
-      )}
-      {levels.length > 1 && !showRow && (
-        <ModePicker
+        <PlansRead>
+          <Models {...picks} />
+        </PlansRead>
+      </Picker>
+      <Modes {...picks} chosen={chosen} as={inCard ? Row : Menu} />
+    </>
+  );
+}
+
+type ModelRow = PickRow & { choice: Choice };
+
+/** The models picked last and the newest of each provider; all of one provider's once its name is pressed. */
+function Models({ models, value, onChange }: Picks) {
+  const close = useClosePicker();
+  const [query, setQuery] = useState("");
+  const [only, setOnly] = useState<string>();
+  const providers = useMemo(
+    () =>
+      listedProviders(rowsOf(models)).map((group) => {
+        const { newest, older } = byAge(group.models, ({ info }) => info.name);
+        const family = FAMILIES.get(group.provider) ?? group.providerLabel;
+        return { ...group, family, newest, older, models: [...newest, ...older] };
+      }),
+    [models],
+  );
+  const [recent] = useState(() => [
+    value,
+    ...recentChoices(models).filter(({ model }) => model !== value.model),
+  ]);
+  const rowOf = ({ info }: ListedModel, note?: string): ModelRow => {
+    const model = models.find((one) => one.id === info.model);
+    return {
+      key: info.model,
+      label: info.name,
+      ...(note !== undefined && { note }),
+      choice: {
+        model: info.model,
+        thinking: fittingLevel(model, value.thinking),
+        speed: fittingSpeed(model, value.speed),
+      },
+    };
+  };
+  const familyOf = (id: string) => providers.find(({ provider }) => provider === id)?.family;
+  const groups = (): Array<PickGroup<ModelRow>> => {
+    const ranked = rankedModels(providers, query);
+    if (ranked !== undefined) {
+      return [{ rows: ranked.map((model) => rowOf(model, familyOf(model.provider))) }];
+    }
+    const shown = providers.find(({ provider }) => provider === only);
+    if (shown !== undefined) {
+      const { provider, family, newest, older } = shown;
+      return [
+        {
+          label: family,
+          aside: <PlanLeft provider={provider} />,
+          rows: newest.map((model) => rowOf(model)),
+        },
+        ...(older.length === 0 ? [] : [{ label: "Older", rows: older.map((one) => rowOf(one)) }]),
+      ];
+    }
+    const isRecent = ({ info }: ListedModel) =>
+      recent.length > 1 && recent.some(({ model }) => model === info.model);
+    return [
+      ...(recent.length > 1
+        ? [
+            {
+              label: "Recent",
+              rows: recent.map((choice) => ({
+                key: choice.model,
+                label:
+                  models.find((one) => one.id === choice.model)?.name ?? modelName(choice.model),
+                note: modeOf(choice),
+                choice,
+              })),
+            },
+          ]
+        : []),
+      ...providers.map(({ provider, family, newest }) => ({
+        label: family,
+        aside: <PlanLeft provider={provider} />,
+        rows: newest.flatMap((model) => (isRecent(model) ? [] : rowOf(model))),
+      })),
+    ].filter(({ rows }) => rows.length > 0);
+  };
+  return (
+    <PickList
+      search="Search models"
+      query={query}
+      onQuery={setQuery}
+      groups={groups()}
+      value={value.model}
+      onPick={({ choice }) => {
+        if (choice.model !== value.model) {
+          onChange(choice);
+        }
+        close();
+      }}
+      above={
+        providers.length > 1 &&
+        query === "" && (
+          <div className="picker-tabs" role="group" aria-label="Whose models">
+            {providers.map(({ provider, family }) => (
+              <button
+                key={provider}
+                type="button"
+                aria-pressed={provider === only}
+                onClick={() => setOnly(provider === only ? undefined : provider)}
+              >
+                {family}
+              </button>
+            ))}
+          </div>
+        )
+      }
+      empty="No model matches."
+    />
+  );
+}
+
+/** The thinking level and the speed of what is picked, where there is more than one. */
+function Modes({
+  chosen,
+  value,
+  onChange,
+  as: Pick,
+}: Picks & { chosen: ModelOption | undefined; as: typeof Row | typeof Menu }) {
+  const levels = chosen?.thinking ?? [];
+  const speeds = chosen?.speeds ?? [];
+  return (
+    <>
+      {levels.length > 1 && (
+        <Pick
           label="Thinking level"
           options={levels}
           value={value.thinking}
@@ -152,7 +211,7 @@ export function ModelPicker({
         />
       )}
       {speeds.length > 1 && (
-        <ModePicker
+        <Pick
           label="Speed"
           options={speeds}
           value={value.speed}
@@ -163,17 +222,40 @@ export function ModelPicker({
   );
 }
 
-function ModePicker<T extends string>({
-  label,
-  options,
-  value,
-  choose,
-}: {
+type Mode<T extends string> = {
   label: string;
   options: ReadonlyArray<T>;
   value: T;
   choose: (next: T) => void;
-}) {
+};
+
+function Row<T extends string>({ label, options, value, choose }: Mode<T>) {
+  return (
+    <SegmentedControl.Root
+      aria-label={label}
+      className="levels"
+      value={[value]}
+      onValueChange={([next]) => {
+        const found = options.find((option) => option === next);
+        if (found !== undefined && found !== value) {
+          choose(found);
+        }
+      }}
+    >
+      {options.map((option) => (
+        <SegmentedControl.Item
+          key={option}
+          value={option}
+          title={option === "persistent" ? "Uses more quota" : undefined}
+        >
+          {capital(wordOf(option))}
+        </SegmentedControl.Item>
+      ))}
+    </SegmentedControl.Root>
+  );
+}
+
+function Menu<T extends string>({ label, options, value, choose }: Mode<T>) {
   return (
     <Dropdown.Root
       value={value}
@@ -185,7 +267,7 @@ function ModePicker<T extends string>({
       }}
     >
       <Dropdown.Trigger aria-label={label} variant="ghost" density="compact" className="pick level">
-        {SHORT.get(value) ?? value}
+        {capital(wordOf(value))}
         <ChevronIcon />
       </Dropdown.Trigger>
       <Dropdown.Portal>
@@ -194,7 +276,7 @@ function ModePicker<T extends string>({
             <Dropdown.List aria-label={label}>
               {options.map((option) => (
                 <Dropdown.Item key={option} value={option}>
-                  <Dropdown.ItemText>{option}</Dropdown.ItemText>
+                  <Dropdown.ItemText>{capital(option)}</Dropdown.ItemText>
                   {option === "persistent" && <span className="quiet">Uses more quota</span>}
                   <Dropdown.ItemIndicator />
                 </Dropdown.Item>
@@ -204,22 +286,6 @@ function ModePicker<T extends string>({
         </Dropdown.Positioner>
       </Dropdown.Portal>
     </Dropdown.Root>
-  );
-}
-
-/** `isAmongOthers` says whose the model is, where no heading does. */
-function ModelRow({
-  model,
-  isAmongOthers = false,
-}: {
-  model: ListedModel;
-  isAmongOthers?: boolean;
-}) {
-  return (
-    <SearchableDropdown.Item value={model}>
-      {model.info.name} {isAmongOthers && <span className="quiet">{model.providerLabel}</span>}
-      <SearchableDropdown.ItemIndicator />
-    </SearchableDropdown.Item>
   );
 }
 

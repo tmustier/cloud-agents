@@ -1,4 +1,5 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
+import { AutoAwesomeIcon } from "@earendil-works/elanor-icons-react/auto-awesome";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { taskMessageId } from "../src/protocol.ts";
@@ -12,12 +13,11 @@ import { BackIcon } from "./icons.tsx";
 import { storedPlaces, storePlaces } from "./kept.ts";
 import { liveCall } from "./live-call.ts";
 import { MessageBox } from "./message-box.tsx";
-import { providerIn } from "./model-families.ts";
 import type { Sent } from "./message-box.tsx";
-import { choiceOf, lastChoice, rememberChoice } from "./last-choice.ts";
-import { ModelPicker, providersOf } from "./model-picker.tsx";
+import { lastChoice, rememberChoice } from "./last-choice.ts";
+import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
-import { nameOf, NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
+import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
 
 /** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
@@ -46,43 +46,14 @@ function rememberPlace(place: Place): void {
   }
 }
 
-// agent-default (not a user rule): 2026-12-28 — how many projects are one press away; the rest are behind "Other…".
-const NEAR = 5;
-
-/** The projects to offer first: those with the newest agents, and `picked` wherever it ranks. */
-function nearPlaces(
-  places: ReadonlyArray<Place>,
-  picked: Place,
-  agents: ReadonlyArray<AgentRow>,
-): Array<Place> {
+/** `places` with the projects of the newest agents first. */
+function byUse(places: ReadonlyArray<Place>, agents: ReadonlyArray<AgentRow>): Array<Place> {
   const order = [...new Set(agents.flatMap(({ project }) => project?.id ?? []))];
   const rank = (place: Place) => {
     const at = order.indexOf(placeKey(place));
-    return at === -1 ? order.length : at;
+    return place.kind === "none" ? -1 : at === -1 ? order.length : at;
   };
-  const near = places
-    .filter(({ kind }) => kind === "project")
-    .toSorted((a, b) => rank(a) - rank(b))
-    .slice(0, NEAR);
-  const isNear = [NOWHERE, ...near].some((one) => placeKey(one) === placeKey(picked));
-  return isNear ? near : [picked, ...near.slice(0, NEAR - 1)];
-}
-
-/** One of a few answers to press. */
-function Chip({
-  isPicked,
-  onPick,
-  children,
-}: {
-  isPicked: boolean;
-  onPick: () => void;
-  children: string;
-}) {
-  return (
-    <button type="button" className="step" aria-pressed={isPicked} onClick={onPick}>
-      <span className="gist">{children}</span>
-    </button>
-  );
+  return places.toSorted((a, b) => rank(a) - rank(b));
 }
 
 /** The place `asked` names: a project's id, or `none`. Undefined while the places load, or when it names none of them. */
@@ -143,8 +114,8 @@ export function NewAgent({
     () =>
       projects === undefined || repositories === undefined
         ? undefined
-        : placesOf(projects, repositories),
-    [projects, repositories],
+        : byUse(placesOf(projects, repositories), agents),
+    [projects, repositories, agents],
   );
   // The device knows the place picked last only by its mark, so its name waits for the lists.
   const [hasLast] = useState(() => namesIn(localStorage).some((name) => LAST_PLACE.test(name)));
@@ -161,7 +132,6 @@ export function NewAgent({
     setPicks(next);
     rememberPlace(next);
   };
-  const providers = useMemo(() => providersOf(models?.models ?? []), [models]);
   const pickChoice = (all: Models, next: Choice) => {
     setPicked(next);
     rememberChoice(all, next);
@@ -208,7 +178,7 @@ export function NewAgent({
         >
           <BackIcon />
         </button>
-        <h1>New agent</h1>
+        <h1 className="shown">New agent</h1>
       </header>
       <div className="scroll start">
         {models?.models.length === 0 && (
@@ -219,58 +189,33 @@ export function NewAgent({
             </button>
           </p>
         )}
-        <fieldset>
-          <legend>Project</legend>
-          {places !== undefined &&
-            nearPlaces(places, place, agents).map((one) => (
-              <Chip
-                key={placeKey(one)}
-                isPicked={placeKey(one) === placeKey(place)}
-                onPick={() => pickPlace(one)}
-              >
-                {nameOf(one)}
-              </Chip>
-            ))}
-          <Chip isPicked={!isFinding && place.kind === "none"} onPick={() => pickPlace(NOWHERE)}>
-            {nameOf(NOWHERE)}
-          </Chip>
+        <div className="setup" role="group" aria-label="Where it works, and with what">
           <ProjectPicker
-            label="Other…"
+            className="setup-line"
             places={places}
             value={place}
+            isFinding={isFinding}
+            onNamed={() => actions.current?.focus()}
             onChange={pickPlace}
             onAdded={(project) => {
               setProjects([...(projects ?? []), project]);
               pickPlace({ kind: "project", id: project.id, name: project.name });
             }}
           />
-        </fieldset>
-        {choice !== undefined && models !== undefined && (
-          <fieldset>
-            <legend>Model</legend>
-            {providers.length > 1 &&
-              providers.map(({ provider, label }) => (
-                <Chip
-                  key={provider}
-                  isPicked={providerIn(choice.model) === provider}
-                  onPick={() => {
-                    if (providerIn(choice.model) !== provider) {
-                      pickChoice(models, choiceOf(models, provider, choice));
-                    }
-                  }}
-                >
-                  {label}
-                </Chip>
-              ))}
-            <div className="exactly">
-              <ModelPicker
-                models={models.models}
-                value={choice}
-                onChange={(next) => pickChoice(models, next)}
-              />
-            </div>
-          </fieldset>
-        )}
+          {choice === undefined || models === undefined ? (
+            <span className="setup-line">
+              <AutoAwesomeIcon />
+              <span className="quiet">…</span>
+            </span>
+          ) : (
+            <ModelPicker
+              inCard
+              models={models.models}
+              value={choice}
+              onChange={(next) => pickChoice(models, next)}
+            />
+          )}
+        </div>
       </div>
       <MessageBox
         draft="new"

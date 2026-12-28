@@ -1,18 +1,23 @@
-import { Button, Input, SearchableDropdown } from "@earendil-works/elanor-react";
-import { useMemo, useRef, useState } from "react";
+import { Button, Input } from "@earendil-works/elanor-react";
+import { AddIcon } from "@earendil-works/elanor-icons-react/add";
+import { CodeIcon } from "@earendil-works/elanor-icons-react/code";
+import { FolderIcon } from "@earendil-works/elanor-icons-react/folder";
+import { FolderOffIcon } from "@earendil-works/elanor-icons-react/folder-off";
+import { UnfoldMoreIcon } from "@earendil-works/elanor-icons-react/unfold-more";
+import { useState } from "react";
+import { flushSync } from "react-dom";
 import { api } from "./api.ts";
 import type { ProjectRow } from "./api.ts";
 import { useAction } from "./hooks.ts";
-import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
+import { matches, Picker, PickList, useClosePicker } from "./picker.tsx";
+import type { PickRow } from "./picker.tsx";
 
 /** Where a new agent starts: in a project, in a repository that becomes one, or in neither. */
 export type Place =
   | { kind: "none" }
   | { kind: "project"; id: string; name: string; repo?: string | undefined }
   | { kind: "repository"; repo: string };
-
-type Row = { key: string; label: string; note?: string; place: Place | undefined };
 
 export const NOWHERE: Place = { kind: "none" };
 
@@ -44,110 +49,145 @@ export const nameOf = (place: Place): string =>
       ? place.name
       : (place.repo.split("/").at(-1) ?? place.repo);
 
-function rowOf(place: Place): Row {
-  if (place.kind === "repository") {
-    return { key: `r ${place.repo}`, label: place.repo, note: "Repository", place };
-  }
-  return {
-    key: `p ${placeKey(place)}`,
-    label: nameOf(place),
-    ...(place.kind === "project" && place.repo !== undefined && { note: place.repo }),
-    place,
-  };
-}
+type PlaceRow = PickRow & { place: Place };
 
-const NEW: Row = { key: "new", label: "New project…", place: undefined };
+function rowOf(place: Place): PlaceRow {
+  switch (place.kind) {
+    case "none":
+      return { key: "none", label: nameOf(place), icon: <FolderOffIcon />, place };
+    case "project":
+      return {
+        key: `p ${place.id}`,
+        label: place.name,
+        ...(place.repo !== undefined && { note: place.repo }),
+        icon: <FolderIcon />,
+        place,
+      };
+    case "repository":
+      return { key: `r ${place.repo}`, label: place.repo, icon: <CodeIcon />, place };
+  }
+}
 
 /** Picks where a new agent starts, and makes a project to start it in. */
 export function ProjectPicker({
   places,
   value,
-  isFinding = false,
-  label,
+  isFinding,
+  className,
   onChange,
   onAdded,
+  onNamed,
 }: {
+  /** In the order to offer them. */
   places: ReadonlyArray<Place> | undefined;
   value: Place;
   /** The one picked last is not known by name yet. */
-  isFinding?: boolean;
-  /** Said on the button instead of what is picked. */
-  label?: string;
+  isFinding: boolean;
+  className: string;
   onChange: (place: Place) => void;
   /** A project was made here, and is to be picked. */
   onAdded: (project: ProjectRow) => void;
+  /** The question for a new project's name has gone. */
+  onNamed: () => void;
 }) {
-  const popup = useRef<HTMLDivElement>(null);
-  const [isNaming, setNaming] = useState(false);
-  const rows = useMemo(() => [...(places ?? [NOWHERE]).map(rowOf), NEW], [places]);
+  const [naming, setNaming] = useState<string>();
   return (
     <>
-      <SearchableDropdown.Root
-        items={rows}
-        value={rows.find((row) => row.key === rowOf(value).key) ?? null}
-        itemToStringLabel={(row: Row) => `${row.label} ${row.note ?? ""}`}
-        autoHighlight
-        onValueChange={(next: Row | null) => {
-          if (next?.place === undefined) {
-            setNaming(next !== null);
-          } else {
-            onChange(next.place);
-          }
-        }}
+      <Picker
+        label="Project"
+        title="Project"
+        className={className}
+        opener={
+          <>
+            {value.kind === "none" ? <FolderOffIcon /> : <FolderIcon />}
+            <span className="gist">{isFinding ? "…" : nameOf(value)}</span>
+            <UnfoldMoreIcon />
+          </>
+        }
+        aside={<NewButton name="" onName={setNaming} />}
       >
-        <SearchableDropdown.Trigger
-          aria-label="Project"
-          variant="ghost"
-          density="compact"
-          className="pick"
-        >
-          <span className="gist">{label ?? (isFinding ? "…" : nameOf(value))}</span>
-          <ChevronIcon />
-        </SearchableDropdown.Trigger>
-        <SearchableDropdown.Portal>
-          <SearchableDropdown.Positioner>
-            <SearchableDropdown.Popup
-              ref={popup}
-              aria-label="Choose a project"
-              // A focused search raises a phone's keyboard over the list.
-              initialFocus={window.matchMedia("(pointer: coarse)").matches ? popup : undefined}
-            >
-              <SearchableDropdown.InputGroup>
-                <SearchableDropdown.Input
-                  aria-label="Search projects and repositories"
-                  placeholder="Search projects and repositories"
-                />
-              </SearchableDropdown.InputGroup>
-              <SearchableDropdown.Empty>
-                {places === undefined ? "Loading…" : "No project or repository matches."}
-              </SearchableDropdown.Empty>
-              <SearchableDropdown.List aria-label="Projects and repositories">
-                {(row: Row) => (
-                  <SearchableDropdown.Item key={row.key} value={row} className="place">
-                    <span>{row.label}</span>
-                    {row.note !== undefined && <span className="quiet">{row.note}</span>}
-                    <SearchableDropdown.ItemIndicator />
-                  </SearchableDropdown.Item>
-                )}
-              </SearchableDropdown.List>
-            </SearchableDropdown.Popup>
-          </SearchableDropdown.Positioner>
-        </SearchableDropdown.Portal>
-      </SearchableDropdown.Root>
-      {isNaming && <NewProject onAdded={onAdded} onClose={() => setNaming(false)} />}
+        <Places places={places} value={value} onPick={onChange} onName={setNaming} />
+      </Picker>
+      {naming !== undefined && (
+        <NewProject
+          named={naming}
+          onAdded={onAdded}
+          onClose={() => {
+            // The page behind a dialog takes no focus until that is gone.
+            flushSync(() => setNaming(undefined));
+            onNamed();
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/** Closes the picker and asks for a new project, called `name` until that is changed. */
+function NewButton({ name, onName }: { name: string; onName: (name: string) => void }) {
+  const close = useClosePicker();
+  return (
+    <button
+      type="button"
+      className="picker-new"
+      onClick={() => {
+        close();
+        onName(name);
+      }}
+    >
+      <AddIcon />
+      New project{name !== "" && ` “${name}”`}
+    </button>
+  );
+}
+
+function Places({
+  places,
+  value,
+  onPick,
+  onName,
+}: {
+  places: ReadonlyArray<Place> | undefined;
+  value: Place;
+  onPick: (place: Place) => void;
+  onName: (name: string) => void;
+}) {
+  const close = useClosePicker();
+  const [query, setQuery] = useState("");
+  const rows = (places ?? [NOWHERE])
+    .map(rowOf)
+    .filter(({ label, note }) => matches(query, `${label} ${note ?? ""}`));
+  const repositories = rows.filter(({ place }) => place.kind === "repository");
+  return (
+    <PickList
+      search="Search projects and repositories"
+      query={query}
+      onQuery={setQuery}
+      groups={[
+        { rows: rows.filter(({ place }) => place.kind !== "repository") },
+        ...(repositories.length === 0 ? [] : [{ label: "Repositories", rows: repositories }]),
+      ]}
+      value={rowOf(value).key}
+      onPick={({ place }) => {
+        onPick(place);
+        close();
+      }}
+      empty={places === undefined ? "Loading…" : <NewButton name={query.trim()} onName={onName} />}
+    />
   );
 }
 
 /** Asks for a name and makes a project of it, which has no repository until one is given in Settings. */
 function NewProject({
+  named,
   onAdded,
   onClose,
 }: {
+  named: string;
   onAdded: (project: ProjectRow) => void;
   onClose: () => void;
 }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(named);
   const action = useAction();
   return (
     <dialog

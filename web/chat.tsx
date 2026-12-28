@@ -648,12 +648,7 @@ export function Chat({
   const pickers = models !== undefined && (
     <>
       {isMine && (
-        <ModelPicker
-          models={models.models}
-          value={choice}
-          onChange={configure}
-          levelsInRow={narrow}
-        />
+        <ModelPicker models={models.models} value={choice} onChange={configure} inCard={narrow} />
       )}
       {!narrow && <Figures {...figures} />}
     </>
@@ -1088,7 +1083,7 @@ export function Chat({
                     </div>
                     {models !== undefined && live !== undefined && (
                       <>
-                        {isMine && <div className="picks">{pickers}</div>}
+                        {isMine && <div className="setup">{pickers}</div>}
                         <FigureCard {...figures} />
                       </>
                     )}

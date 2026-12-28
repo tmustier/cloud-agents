@@ -1799,11 +1799,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
 
   it("offers a new agent an empty box after one started, and what was left unsent and picked", async () => {
     const { page, until, press, write, send, shows, during } = await openPage();
-    const repository = `document.querySelector('.start fieldset [aria-pressed="true"]')?.textContent`;
+    const repository = `document.querySelector('.start [aria-label="Project"]')?.textContent`;
     const pick = async (name: string) => {
       await press('[aria-label="Project"]');
       await until(
-        `[...document.querySelectorAll("[role=option]")].some((one) => one.firstChild?.textContent === ${JSON.stringify(name)} && (one.click(), true))`,
+        `[...document.querySelectorAll("[role=option]")].some((one) => one.querySelector(".gist")?.textContent === ${JSON.stringify(name)} && (one.click(), true))`,
       );
     };
     const newAgentHas = (text: string, repo: string) =>
@@ -1902,7 +1902,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await shows("Tried 2 times");
       await press('.again [aria-label="Model"]');
       await until(
-        `[...document.querySelectorAll("[role=option]")].some((one) => one.firstChild?.textContent === "Claude Opus 5.6" && (one.click(), true))`,
+        `[...document.querySelectorAll("[role=option]")].some((one) => one.querySelector(".gist")?.textContent === "Claude Opus 5.6" && (one.click(), true))`,
       );
       await until(
         `document.querySelector('.again [aria-label="Model"]')?.textContent === "Claude Opus 5.6"`,
@@ -1914,11 +1914,65 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label^="All agents"]');
       await press('button[aria-label="New agent"]');
       await until(
-        `document.querySelector('.exactly [aria-label="Model"]')?.textContent === "Claude Opus 5.6"`,
+        `document.querySelector('.start [aria-label="Model"]')?.textContent === "Claude Opus 5.6"`,
       );
     });
     const said = await rows(`/agents/${id}/transcript`);
     expect(said.filter(({ role }) => role === "user")).toHaveLength(1);
+  });
+
+  it("fits what a new agent starts with above a phone's keyboard, and goes back to the box after a pick", async () => {
+    const { page, until, press, during } = await openPage("/new", { width: 390, height: 383 });
+    const choose = (name: string) =>
+      until(
+        `[...document.querySelectorAll("[role=option]")].some((one) => one.querySelector(".gist").textContent === ${JSON.stringify(name)} && (one.click(), true))`,
+      );
+    const has = (model: string, level: string) =>
+      until(
+        `document.querySelector('.start [aria-label="Model"]')?.textContent === ${JSON.stringify(model)} && document.querySelector(".start [data-pressed]")?.textContent === ${JSON.stringify(level)}`,
+      );
+    const isWriting = `${BOX}.contains(document.activeElement)`;
+    const focusBox = async () => {
+      await page.run(`${BOX}.focus()`);
+      await until(isWriting);
+    };
+    const open = async () => {
+      await focusBox();
+      await page.run(
+        `document.querySelector('.start [aria-label="Model"]').dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`,
+      );
+      await press('.start [aria-label="Model"]');
+      await until(`document.querySelector(".sheet.picker") !== null && !${isWriting}`);
+    };
+    await during(async () => {
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      const { value } = await page.run(`(() => {
+        const card = document.querySelector(".setup").getBoundingClientRect();
+        const bar = document.querySelector(".chat > .bar").getBoundingClientRect();
+        const field = document.querySelector(".field").getBoundingClientRect();
+        return bar.bottom <= card.top && card.bottom <= field.top;
+      })()`);
+      expect(value).toBe(true);
+
+      await open();
+      await choose("Claude Haiku 5.5");
+      await until(`document.querySelector(".sheet.picker") === null && ${isWriting}`);
+      await page.run(
+        `[...document.querySelectorAll(".start .levels > *")].find((one) => one.textContent === "High").click()`,
+      );
+      await has("Claude Haiku 5.5", "High");
+      await open();
+      await choose("Claude Fable 5.2");
+      await until(isWriting);
+      await page.run(
+        `[...document.querySelectorAll(".start .levels > *")].find((one) => one.textContent === "Low").click()`,
+      );
+      await has("Claude Fable 5.2", "Low");
+      await open();
+      await until(`document.querySelector(".picker")?.innerText.includes("Recent") === true`);
+      await choose("Claude Haiku 5.5");
+      await has("Claude Haiku 5.5", "High");
+    });
   });
 
   /** Has the page call a stand-in for Codex Live, to which `window.speak(id)` says a task named `id`. */

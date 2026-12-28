@@ -150,7 +150,7 @@ function ProjectForm({
       </label>
       <div className="starts-in">
         <span>New agents in it start in</span>
-        <RepositoryPicker repositories={repositories} value={repo} withOwner onChange={setRepo} />
+        <RepositoryPicker repositories={repositories} value={repo} onChange={setRepo} />
       </div>
       {shares && (
         <>
