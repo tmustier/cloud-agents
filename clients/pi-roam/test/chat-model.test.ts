@@ -386,3 +386,43 @@ it("shows a failure that repeats once, and whether the agent went on after it", 
 		{ ...row, text: "Rate limited. It resets in about 89 minutes.", times: 2, to: 3000, passed: false },
 	]);
 });
+
+it("puts an answer of one emoji on the message it answers", () => {
+	const spoke = (id: number, text: string): TimelineEntry => ({
+		id,
+		role: "assistant",
+		parts: [{ type: "text", text }],
+	});
+	const reacted = rowsOf([said(1, "user", "On the ferry"), spoke(2, "👍")], IDLE);
+	assert.deepEqual(
+		reacted.map((row) => row.kind === "message" && row.reactions),
+		[["👍"]],
+	);
+	const working: TimelineEntry = {
+		id: 2,
+		role: "assistant",
+		parts: [
+			{ type: "text", text: "👀" },
+			{ type: "tool_call", callId: "r", name: "bash", arguments: { command: "ls" } },
+		],
+	};
+	const both = rowsOf([said(1, "user", "Look"), working, spoke(3, "Found it")], IDLE);
+	assert.deepEqual(
+		both.map((row) => row.kind),
+		["message", "call", "answer"],
+	);
+	assert.ok(both[0]?.kind === "message" && both[0].reactions?.[0] === "👀");
+	const news: TimelineEntry = { ...said(2, "user", "Checks passed"), source: "webhook", author: "GitHub" };
+	assert.deepEqual(
+		rowsOf([said(1, "user", "Go"), news, spoke(3, "🎉")], IDLE).map((row) => row.kind),
+		["message", "event", "answer"],
+	);
+});
+
+it("waits for the end of an emoji's answer, as words may follow", () => {
+	const writing = (text: string) =>
+		rowsOf([said(1, "user", "Look")], { ...IDLE, busy: true, partial: [{ type: "text", text }] });
+	const [message, ...rest] = writing("👍");
+	assert.ok(message?.kind === "message" && message.reactions === undefined && rest.length === 0);
+	assert.equal(writing("👍 Done").at(-1)?.kind, "answer");
+});
