@@ -707,12 +707,14 @@ p.under {
   opacity: 0.7;
 }
 
-.group h2 button:not(:hover, :focus-visible)[aria-expanded="true"] svg {
-  opacity: 0;
-}
-
 .group h2 [aria-expanded="true"] svg {
   rotate: 90deg;
+}
+
+.group .marks {
+  display: flex;
+  gap: 6px;
+  margin-inline-start: auto;
 }
 
 .group .count {
@@ -723,7 +725,7 @@ p.under {
 .group .sweep {
   flex: none;
   min-block-size: 32px;
-  margin-inline: auto 4px;
+  margin-inline: auto 8px;
   padding: 0 12px;
   color: var(--quiet);
   font-size: var(--text-label);
@@ -5580,10 +5582,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   .next .notice {
     margin-inline: 16px;
   }
-
-  .list a {
-    min-block-size: 38px;
-  }
 }
 
 @media (width >= 1200px) {
@@ -6068,7 +6066,7 @@ img.logo {
   display: flex;
   gap: 5px;
   overflow-x: auto;
-  padding: 4px 16px 8px;
+  padding: 4px 20px 8px;
   scrollbar-width: none;
 }
 
@@ -6091,11 +6089,19 @@ img.logo {
   color: var(--on-accent);
 }
 
-.list a {
+/* The same columns in every row: the name, how many it started, the project and the mark. */
+.list .row {
+  grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr) auto;
+}
+
+.list .row > * {
+  grid-area: 1 / 1 / auto / -1;
+}
+
+.list .row > a {
   display: grid;
-  grid-template-columns: fit-content(calc(100% - 30px)) minmax(0, 1fr) auto;
+  grid-template-columns: subgrid;
   align-items: center;
-  column-gap: 12px;
   min-block-size: 48px;
   padding: 11px 20px;
 }
@@ -6107,6 +6113,8 @@ img.logo {
 /* A long name takes the room of its project. */
 .list .project {
   container-type: inline-size;
+  grid-column: 3;
+  margin-inline: 12px 4px;
   color: var(--quiet);
   font-size: var(--text-label);
   text-align: end;
@@ -6126,7 +6134,8 @@ img.logo {
 }
 
 .list a > :is(.sign, .state) {
-  grid-column: 3;
+  grid-column: 4;
+  justify-self: end;
 }
 
 .list .line {
@@ -6142,8 +6151,8 @@ img.logo {
   color: var(--quiet);
 }
 
-.list [data-starter] > a {
-  padding-inline-end: 64px;
+.list .row > .started {
+  grid-area: 1 / 2;
 }
 
 .started {
@@ -6151,10 +6160,9 @@ img.logo {
   display: flex;
   align-items: center;
   align-self: start;
-  justify-self: end;
   gap: 5px;
   min-block-size: 48px;
-  padding-inline: 12px;
+  padding-inline: 8px;
   color: var(--quiet);
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
@@ -6190,22 +6198,18 @@ img.logo {
   background: var(--semantic-color-text-warning);
 }
 
-.list ul ul a {
+.list ul ul .row > a {
   min-block-size: 44px;
   padding-block: 8px;
   padding-inline-start: 40px;
 }
 
-.list ul ul ul a {
+.list ul ul ul .row > a {
   padding-inline-start: 68px;
 }
 
 .list ul ul .name {
   font-size: var(--text-dense);
-}
-
-.list ul ul [data-starter] > a {
-  padding-inline-end: 64px;
 }
 
 .list-menu {
@@ -6345,11 +6349,19 @@ img.logo {
 .resting button {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-block-size: 36px;
-  padding-inline: 14px;
+  gap: 6px;
+  min-block-size: 44px;
+  padding-inline: 20px;
   color: var(--quiet);
-  font-size: var(--text-dense);
+  font-size: var(--text-label);
+}
+
+.resting.below button {
+  padding-inline-start: 40px;
+}
+
+.list ul ul .resting.below button {
+  padding-inline-start: 68px;
 }
 
 .resting button:first-child {

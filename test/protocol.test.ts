@@ -10,6 +10,7 @@ import {
   formatChildResultMessage,
   formatDeliveredMessage,
   formatFleetTree,
+  withoutFinished,
   formatSentFile,
   formatSentBefore,
   isMessageSource,
@@ -250,6 +251,28 @@ describe("protocol helpers", () => {
       "root-old",
       "cycle-1",
       "  cycle-2",
+    ]);
+  });
+
+  it("only counts the finished agents that others started", () => {
+    const rows = [
+      makeAgent({ id: "me", createdAt: 300 }),
+      makeAgent({ id: "mine", parentId: "me", createdAt: 310 }),
+      makeAgent({ id: "other", createdAt: 100 }),
+      makeAgent({ id: "over", parentId: "other", createdAt: 110 }),
+      makeAgent({ id: "over-too", parentId: "over", createdAt: 120 }),
+      makeAgent({ id: "kept", parentId: "other", createdAt: 130 }),
+      makeAgent({ id: "busy", parentId: "kept", createdAt: 140, status: "running" }),
+      makeAgent({ id: "written-to", parentId: "other", createdAt: 150, askedAt: 160 }),
+    ];
+    const shown = withoutFinished(formatFleetTree(rows), "me");
+    expect(shown.map(({ agent, finished }) => [agent.id, finished])).toEqual([
+      ["me", 0],
+      ["mine", 0],
+      ["other", 2],
+      ["kept", 0],
+      ["busy", 0],
+      ["written-to", 0],
     ]);
   });
 
