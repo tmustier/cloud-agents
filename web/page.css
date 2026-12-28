@@ -363,6 +363,17 @@ p.under {
   gap: 4px;
 }
 
+.again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.again .step {
+  margin-inline-end: 4px;
+}
+
 .tries {
   display: block;
   color: var(--quiet);

@@ -11,8 +11,8 @@ const WORD_MS = 30;
 /**
  * Stands in for Anthropic's Messages API. A message's lines such as `/bash {"command":"ls"}` are the tools the model
  * calls, one per turn; then it answers with what the last one returned. Without any, it repeats the message. The line
- * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit. After
- * `/quiet` it has nothing to say.
+ * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit, which
+ * `"after":90` says lasts that many seconds more. After `/quiet` it has nothing to say.
  */
 export async function answerModel(request: Request): Promise<Response> {
   const body: unknown = await request.json();
@@ -47,7 +47,7 @@ function refusalOf(messages: ReadonlyArray<unknown>): Response | undefined {
   if (line === undefined) {
     return undefined;
   }
-  const { times, status } = parseJsonObject(line);
+  const { times, status, after } = parseJsonObject(line);
   const before = refused.get(asked) ?? 0;
   if (typeof times !== "number" || before >= times) {
     return undefined;
@@ -62,7 +62,10 @@ function refusalOf(messages: ReadonlyArray<unknown>): Response | undefined {
       : { type: "invalid_request_error", message: "This request is not allowed." };
   return Response.json(
     { type: "error", error, request_id: `req_${before}` },
-    { status: Number(status) },
+    {
+      status: Number(status),
+      headers: typeof after === "number" ? { "retry-after": String(after) } : {},
+    },
   );
 }
 

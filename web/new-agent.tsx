@@ -4,7 +4,6 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
 import type { Models, ProjectRow } from "./api.ts";
-import type { ModelOption } from "../src/protocol.ts";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { namesIn } from "./draft.ts";
@@ -14,14 +13,12 @@ import { storedPlaces, storePlaces } from "./kept.ts";
 import { liveCall } from "./live-call.ts";
 import { MessageBox } from "./message-box.tsx";
 import type { Sent } from "./message-box.tsx";
-import { fittingLevel, fittingSpeed, ModelPicker, providersOf } from "./model-picker.tsx";
+import { choiceOf, lastChoice, rememberChoice } from "./last-choice.ts";
+import { ModelPicker, providersOf } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { nameOf, NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
 
-const LAST = "last-choice";
-/** The same for one provider, for coming back to it. */
-const lastOf = (provider: string) => `${LAST}/${provider}`;
 /** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
 const LAST_PLACE = /^last-(?:project|repository)\//;
 const lastMark = (key: string) => `last-project/${markOf(key)}`;
@@ -45,32 +42,6 @@ function rememberPlace(place: Place): void {
   }
   if (place.kind !== "none") {
     localStorage.setItem(lastMark(placeKey(place)), "");
-  }
-}
-
-/** What `words` name among `models`, or what is nearest to it, and `usual` when they name none. */
-function choiceIn(models: ReadonlyArray<ModelOption>, words: string | null, usual: Choice): Choice {
-  const [model, thinking, speed] = (words ?? "").split(" ");
-  const known =
-    models.find((one) => one.id === model) ??
-    models.find((one) => one.id === usual.model) ??
-    models[0];
-  return {
-    model: known?.id ?? usual.model,
-    speed: fittingSpeed(known, speed),
-    thinking: fittingLevel(known, thinking === undefined ? usual.thinking : thinking),
-  };
-}
-
-/** What was picked here last, while it is still offered. */
-const lastChoice = ({ default: usual, models }: Models): Choice =>
-  choiceIn(models, localStorage.getItem(LAST), { speed: "standard", ...usual });
-
-function rememberChoice(next: Choice, thinking: string, provider: string | undefined): void {
-  const words = `${next.model} ${thinking} ${next.speed}`;
-  localStorage.setItem(LAST, words);
-  if (provider !== undefined) {
-    localStorage.setItem(lastOf(provider), words);
   }
 }
 
@@ -193,8 +164,7 @@ export function NewAgent({
   const providerOf = (model: string) => models?.models.find((one) => one.id === model)?.provider;
   const pickChoice = (all: Models, next: Choice) => {
     setPicked(next);
-    const level = next.thinking === "persistent" ? lastChoice(all).thinking : next.thinking;
-    rememberChoice(next, level, providerOf(next.model));
+    rememberChoice(all, next);
   };
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
@@ -285,9 +255,7 @@ export function NewAgent({
                   isPicked={providerOf(choice.model) === provider}
                   onPick={() => {
                     if (providerOf(choice.model) !== provider) {
-                      const own = models.models.filter((one) => one.provider === provider);
-                      const kept = localStorage.getItem(lastOf(provider));
-                      pickChoice(models, choiceIn(own, kept, choice));
+                      pickChoice(models, choiceOf(models, provider, choice));
                     }
                   }}
                 >

@@ -327,6 +327,8 @@ export const api = {
     return answerOf<TimelineFile>(response);
   },
   abort: (id: string) => change(`/agents/${id}/abort`),
+  /** Asks the model again at once, after a failure or instead of waiting for the next try. */
+  retry: (id: string) => change(`/agents/${id}/retry`),
   stopTree: (id: string) => change(`/agents/${id}/stop`, { tree: true }),
   /** The conversation was seen up to entry `through`; 0 marks it as unread. */
   seen: (id: string, through: number) => change(`/agents/${id}/seen`, { through }),

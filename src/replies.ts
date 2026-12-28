@@ -60,7 +60,7 @@ const isNothing = (payload: ChildResultPayload, ids: ReadonlyArray<string>): boo
 /** Returns whether delivery needs another attempt. */
 export async function flushReplies(
   replies: Replies,
-  pending: ReadonlySet<string>,
+  pending: Pick<ReadonlySet<string>, "has">,
 ): Promise<boolean> {
   let retry = false;
   const attempted = new Set<string>();

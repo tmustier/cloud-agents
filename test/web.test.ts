@@ -153,6 +153,7 @@ describe("what the page may ask for", () => {
       "/agents/a1/settings",
       "/agents/a1/name",
       "/agents/a1/compact",
+      "/agents/a1/retry",
       "/agents/a1/watches",
       "/agents/a1/seen",
       "/agents/a1/pin",

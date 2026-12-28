@@ -38,7 +38,7 @@ describe("who reaches an agent", () => {
       expect(mayCall("view", "GET", action)).toBe(true);
       expect(mayCall("prompt", "GET", action)).toBe(true);
     }
-    for (const action of ["messages", "abort", "voice"]) {
+    for (const action of ["messages", "abort", "retry", "voice"]) {
       expect(mayCall("view", "POST", action)).toBe(false);
       expect(mayCall("prompt", "POST", action)).toBe(true);
       expect(mayCall("owner", "POST", action)).toBe(true);

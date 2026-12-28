@@ -1536,6 +1536,11 @@ async function answerApi(
         await agent.abort();
         return json({ aborted: true });
       }
+      if (request.method === "POST" && action === "retry") {
+        return (await agent.retry())
+          ? json({ ok: true })
+          : json({ error: "There is nothing to try again." }, 409);
+      }
       if (request.method === "POST" && action === "stop") {
         const body = await readOptionalJsonObject(request);
         const ids = body["tree"] === true ? await control.agentTree(owner, id) : [id];

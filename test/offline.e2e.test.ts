@@ -1042,6 +1042,28 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
   });
 
+  it("asks the model again at once instead of waiting, and tells the agent that asked only the answer", async () => {
+    const waits = 'Child task\n/refuse {"times":1,"status":429,"after":600}';
+    const parent = await start(`/agent_start ${JSON.stringify({ name: "Held up", task: waits })}`);
+    const child = await vi.waitUntil(
+      async () =>
+        (await rows("/agents")).find((row) => row["parentId"] === parent && "retry" in row)?.["id"],
+      WAIT,
+    );
+    const id = String(child);
+    await worker.api("POST", `/agents/${id}/messages`, { text: "Queued meanwhile" });
+    await worker.api("POST", `/agents/${id}/retry`);
+    await says(id, "assistant", "You said: ");
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ status: "idle" });
+    }, WAIT);
+    await says(id, "user", "Queued meanwhile");
+    await says(parent, "message (child_result:Held up)", "You said: Queued meanwhile");
+    const heard = JSON.stringify(await rows(`/agents/${parent}/transcript`));
+    expect(heard).not.toContain("abort");
+    await expect(worker.api("POST", `/agents/${id}/retry`)).rejects.toThrow("nothing to try again");
+  });
+
   const openPage = async (path = "/", size = { width: 1280, height: 800 }) => {
     const page = await openInChrome(`${worker.url}${path}`, size);
     const until = (expression: string) =>
@@ -1863,6 +1885,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
     });
+  });
+
+  it("tries again after a failure with the model picked beside it, which the next new agent starts with", async () => {
+    const id = await start('Try me\n/refuse {"times":2,"status":429,"after":90000}', {
+      model: "anthropic/claude-fable-5",
+    });
+    const { until, press, shows, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    const again = (text: string) =>
+      until(`(() => {
+        const button = document.querySelector(".again .step");
+        return button?.textContent === ${JSON.stringify(text)} && !button.disabled && (button.click(), true);
+      })()`);
+    await during(async () => {
+      await again("Try again");
+      await shows("Tried 2 times");
+      await press('.again [aria-label="Model"]');
+      await until(
+        `[...document.querySelectorAll("[role=option]")].some((one) => one.firstChild?.textContent === "Claude Opus 5.6" && (one.click(), true))`,
+      );
+      await until(
+        `document.querySelector('.again [aria-label="Model"]')?.textContent === "Claude Opus 5.6"`,
+      );
+      await again("Try again");
+      await shows("You said: Try me");
+      await until(`document.querySelector(".again") === null`);
+      expect(await listing(id)).toMatchObject({ model: "anthropic/claude-opus-5-6" });
+      await press('button[aria-label^="All agents"]');
+      await press('button[aria-label="New agent"]');
+      await until(
+        `document.querySelector('.exactly [aria-label="Model"]')?.textContent === "Claude Opus 5.6"`,
+      );
+    });
+    const said = await rows(`/agents/${id}/transcript`);
+    expect(said.filter(({ role }) => role === "user")).toHaveLength(1);
   });
 
   /** Has the page call a stand-in for Codex Live, to which `window.speak(id)` says a task named `id`. */

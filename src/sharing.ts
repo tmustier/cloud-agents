@@ -21,7 +21,7 @@ const READS: ReadonlySet<string | undefined> = new Set([
   "entries",
   "wait",
 ]);
-const PROMPTS: ReadonlySet<string | undefined> = new Set(["messages", "abort", "voice"]);
+const PROMPTS: ReadonlySet<string | undefined> = new Set(["messages", "abort", "retry", "voice"]);
 /** Listing an agent's files or opening voice starts containers, at its owner's cost, as a message does. */
 const PROMPTING_READS: ReadonlySet<string | undefined> = new Set(["files", "voice"]);
 

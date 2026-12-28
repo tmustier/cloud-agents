@@ -21,6 +21,7 @@ import {
   Harness,
   recordUsage,
   hook,
+  InboxDoc,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
@@ -484,6 +485,7 @@ export class Agent extends DurableObject<Env> {
   #networkChange = Promise.resolve();
   #aborting = Promise.resolve();
   #voiceMode: { language?: string; until: number } | undefined;
+  #isAskingAgain = false;
 
   constructor(
     ctx: DurableObjectState,
@@ -944,6 +946,9 @@ export class Agent extends DurableObject<Env> {
       }
       if (!columns.has("slack_thread_ts")) {
         this.ctx.storage.sql.exec("ALTER TABLE pending_replies ADD COLUMN slack_thread_ts TEXT");
+      }
+      if (!columns.has("continued_by")) {
+        this.ctx.storage.sql.exec("ALTER TABLE pending_replies ADD COLUMN continued_by TEXT");
       }
     });
   }
@@ -3317,6 +3322,100 @@ export class Agent extends DurableObject<Env> {
     this.sync.trigger();
   }
 
+  /**
+   * Asks the model again at once: after a run that failed, or instead of waiting for the next try. False when there is
+   * nothing to try again.
+   */
+  async retry(): Promise<boolean> {
+    const asking = this.#aborting.then(() => this.#askAgain());
+    this.#aborting = asking.then(
+      () => {},
+      () => {},
+    );
+    return asking;
+  }
+
+  async #askAgain(): Promise<boolean> {
+    const { pi, live } = await this.#live();
+    if (live?.run === undefined && live?.runFailure === undefined) {
+      return false;
+    }
+    if (live.run !== undefined && live.generation?.retry === undefined) {
+      return true;
+    }
+    const { kv } = this.ctx.storage;
+    await this.ctx.storage.delete("stopped");
+    const operationId = `retry:${crypto.randomUUID()}`;
+    this.#isAskingAgain = true;
+    try {
+      if (live.run === undefined) {
+        await this.harness.session().continue({ operationId });
+      } else {
+        // Pi has no way to end a wait early, so the run gives way to one that goes on from the same place.
+        const kept = await this.#keepQueued(pi);
+        await this.harness.abort();
+        await this.harness.session().continue({ operationId });
+        await this.#passReplies(live.run.inputs, operationId);
+        await this.#keepQueued(pi, kept);
+      }
+      const asked = kv.get<Asked>("asked") ?? kv.get<Asked>("failedAsked");
+      if (asked !== undefined) {
+        const { ended: _, ...again } = asked;
+        kv.put<Asked>("asked", { ...again, at: Date.now() });
+      }
+      kv.delete("outcome");
+      const owner = await this.#owner();
+      await this.#controlFor(owner)
+        .noteAsked(owner, this.#selfId(), kv.get<Array<Ask>>("asks") ?? [])
+        .catch(() => {});
+    } finally {
+      this.#isAskingAgain = false;
+      this.sync.trigger();
+    }
+    return true;
+  }
+
+  /** Has whoever waits for the answer to one of `inputs` get that of the run `operationId` starts. */
+  async #passReplies(inputs: ReadonlyArray<SubmissionId>, operationId: string): Promise<void> {
+    for (const input of inputs) {
+      const asked = await this.#submissions?.submission(input, BACKGROUND_CONTEXT);
+      if (asked?.requestId !== undefined) {
+        this.ctx.storage.sql.exec(
+          `UPDATE pending_replies SET continued_by = ?
+           WHERE delivered_at IS NULL AND coalesce(continued_by, operation_id) = ?`,
+          operationId,
+          asked.requestId,
+        );
+      }
+    }
+  }
+
+  /**
+   * Has the queued messages outlast an abort, and gives those that would not have; with these as `lent`, makes the ones
+   * still queued as they were.
+   */
+  async #keepQueued(
+    pi: Harness,
+    lent?: ReadonlySet<SubmissionId>,
+  ): Promise<ReadonlySet<SubmissionId>> {
+    const changed = new Set<SubmissionId>();
+    await pi.commit(async (tx) => {
+      changed.clear();
+      for (const item of (await tx.doc(InboxDoc, ROOT_CONVERSATION_ID)).items) {
+        if (item.mode === "write") {
+          continue;
+        }
+        if (lent?.has(item.id)) {
+          delete item.onAbort;
+        } else if (lent === undefined && item.onAbort === undefined) {
+          item.onAbort = "keep";
+          changed.add(item.id);
+        }
+      }
+    }, BACKGROUND_CONTEXT);
+    return changed;
+  }
+
   async stop(_reason?: string): Promise<string | undefined> {
     await this.ctx.storage.put("stopped", true);
     await this.#abortRun();
@@ -4310,6 +4409,7 @@ export class Agent extends DurableObject<Env> {
     if (end === "failed") {
       const outcome = { ...ended, needsAnswer: false, replies: [] };
       this.#keepOutcome(outcome, asked, record, true);
+      kv.put<Asked>("failedAsked", asked);
     }
     kv.delete("asked");
     return undefined;
@@ -4454,7 +4554,7 @@ export class Agent extends DurableObject<Env> {
   /** Answers in how many milliseconds to run again, if at all. */
   async #reconcile(): Promise<number | undefined> {
     const record = await this.ctx.storage.get<AgentRecord>("record");
-    if (record === undefined) {
+    if (record === undefined || this.#isAskingAgain) {
       return undefined;
     }
     const { provider, modelId } = parseModel(record.model);
@@ -4488,8 +4588,19 @@ export class Agent extends DurableObject<Env> {
     const control = this.#controlFor(record.owner);
 
     const { sql } = this.ctx.storage;
+    const answeredBy = (id: string) =>
+      sql
+        .exec<{ id: string }>(
+          "SELECT coalesce(continued_by, operation_id) AS id FROM pending_replies WHERE operation_id = ?",
+          id,
+        )
+        .toArray()[0]?.id ?? id;
     const submission = (id: string) =>
-      this.#submissions?.submissionByRequest(ROOT_CONVERSATION_ID, id, BACKGROUND_CONTEXT);
+      this.#submissions?.submissionByRequest(
+        ROOT_CONVERSATION_ID,
+        answeredBy(id),
+        BACKGROUND_CONTEXT,
+      );
     let needsRetry = await flushReplies(
       {
         outstanding: () =>
@@ -4500,7 +4611,7 @@ export class Agent extends DurableObject<Env> {
             )
             .toArray(),
         wait: async (operationId) => {
-          const result = await this.harness.wait(operationId, {
+          const result = await this.harness.wait(answeredBy(operationId), {
             signal: AbortSignal.timeout(5000),
           });
           if (result.reason === "not_found") {
@@ -4517,7 +4628,7 @@ export class Agent extends DurableObject<Env> {
         },
         answer: async (id) => {
           const input = await submission(id);
-          return input?.type === "input" ? input.answer : undefined;
+          return input?.type === "write" ? undefined : input?.answer;
         },
         signal: async (parent, task, key, payload) => {
           await exports.Agent.getByName(parent).signalChildResult(task, key, payload);
@@ -4555,7 +4666,7 @@ export class Agent extends DurableObject<Env> {
             }
           }),
       },
-      pendingOps,
+      { has: (id) => pendingOps.has(answeredBy(id)) },
     );
     if (ended && !needsRetry) {
       await this.#archiveIfAsked(record, how).catch(() => {

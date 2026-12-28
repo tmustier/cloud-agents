@@ -78,6 +78,7 @@ const AgentUsageDialog = lazy(() =>
   import("./agent-usage.tsx").then((m) => ({ default: m.AgentUsageDialog })),
 );
 import type { Sent } from "./message-box.tsx";
+import { rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
 import type { Choice } from "./model-picker.tsx";
 import { repliesAt, settledEntry } from "./settled.ts";
@@ -433,10 +434,13 @@ export function Chat({
   const thinking = live?.thinking ?? usual?.thinking ?? "";
   const choice: Choice = picked ?? { model, thinking, speed: live?.speed ?? "standard" };
   const configure = (next: Choice) => {
-    setPicked(next);
     void action.run(async () => {
+      setPicked(next);
       try {
         await api.settings(id, next);
+        if (models !== undefined && next.model !== model) {
+          rememberChoice(models, next);
+        }
       } finally {
         setPicked(undefined);
       }
@@ -607,6 +611,19 @@ export function Chat({
       }
     });
   };
+  const retry = async () => {
+    atEnd.current = true;
+    onLiveBusy?.(true);
+    const reply = onReply?.(id);
+    try {
+      await api.retry(id);
+      reply?.delivered();
+    } catch (error) {
+      reply?.failed();
+      onLiveBusy?.(reportedBusy);
+      throw error;
+    }
+  };
   const figures = {
     context: measured?.context,
     cached: measured?.cached,
@@ -675,6 +692,12 @@ export function Chat({
   const newestRow = rows.findLastIndex((row) => row.kind !== "made");
   const lastKind = rows[newestRow]?.kind;
   const isRetrying = busy && (live?.retry !== undefined || lastKind === "error");
+  const waitsToRetry = busy && live?.retry !== undefined;
+  const hasFailed = !busy && live?.failure !== undefined && live.failure.reason !== "aborted";
+  const canRetry =
+    access !== "view" &&
+    onTheirWay.length === 0 &&
+    (waitsToRetry || (hasFailed && live.failure?.reason !== "nothing_to_answer"));
   const showsWorking = busy && !isRetrying && lastKind !== "steps";
   const workingPresence = usePresence(showsWorking, WORKING_EXIT_MS);
   const workingLabel = useRetained(
@@ -864,14 +887,29 @@ export function Chat({
                 </div>
               </div>
             )}
-            {!busy &&
-              lastKind !== "error" &&
-              live?.failure !== undefined &&
-              live.failure.reason !== "aborted" && (
-                <p className="failed">
-                  The run ended: {live.failure.detail ?? live.failure.reason}
-                </p>
-              )}
+            {hasFailed && lastKind !== "error" && (
+              <p className="failed">
+                The run ended: {live.failure?.detail ?? live.failure?.reason}
+              </p>
+            )}
+            {canRetry && (
+              <div className="again">
+                <button
+                  type="button"
+                  className="step"
+                  disabled={action.pending}
+                  onClick={() => void action.run(retry)}
+                >
+                  {waitsToRetry ? "Try now" : "Try again"}
+                </button>
+                {isMine && models !== undefined && (
+                  <>
+                    <span className="quiet">with</span>
+                    <ModelPicker models={models.models} value={choice} onChange={configure} />
+                  </>
+                )}
+              </div>
+            )}
             {isMine && (
               <Awaited
                 {...awaited}
