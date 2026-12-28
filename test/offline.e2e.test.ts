@@ -40,6 +40,10 @@ function mail(to: string): string {
 
 const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ questions })}`;
 
+const tell = (message: string) => `/alert_owner ${JSON.stringify({ message })}`;
+const count = (calls: Array<JsonObject>, question: string) =>
+  calls.filter((call) => String(call["text"]).includes(question)).length;
+
 const question = (name: string) =>
   `[...document.querySelectorAll(".chat .question")].find((one) => one.ariaLabel === ${JSON.stringify(name)})`;
 
@@ -459,6 +463,142 @@ describe("the Worker and its page, without containers and with a stand-in model"
       return status;
     };
   }
+
+  const slackBot = (key: string) =>
+    worker.api("PUT", "/credentials/slack-bot", { type: "api_key", key });
+  const slackCalls = () => rows("/offline/slack");
+
+  async function requestCards() {
+    const body = JSON.stringify({
+      type: "event_callback",
+      event_id: randomUUID(),
+      event: {
+        type: "message",
+        channel_type: "im",
+        channel: "D0OWNER",
+        ts: "1.2",
+        user: "U0FFL1NE",
+        text: "!approvals",
+      },
+    });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const response = await fetch(`${worker.url}/slack/events`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-slack-request-timestamp": timestamp,
+        "x-slack-signature": await signSlackRequest("offline-slack", timestamp, body),
+      },
+      body,
+    });
+    expect(response.status).toBe(200);
+  }
+
+  it(
+    "retries an approval alert after a Worker restart, but not a withdrawn call",
+    { timeout: 150_000 },
+    async () => {
+      await slackButtons();
+      await slackBot("offline-busy");
+      try {
+        const id = await start(mail("alert-retry@example.com"));
+        const stopped = await start(mail("alert-stopped@example.com"));
+        const { key, taskId } = await asked(id);
+        const withdrawn = await approval(stopped);
+        const attempts = async (key: unknown) =>
+          (await slackCalls()).filter(
+            (call) =>
+              call["method"] === "postMessage" && JSON.stringify(call).includes(String(key)),
+          );
+        await vi.waitFor(async () => {
+          expect(await attempts(key)).toMatchObject([{ ok: false }]);
+          expect(await attempts(withdrawn)).toMatchObject([{ ok: false }]);
+        }, WAIT);
+        await worker.api("POST", `/agents/${stopped}/abort`);
+        await slackBot("offline-bot");
+        await worker.stop();
+        worker = await startOffline({ port: await freePort(), state });
+        // agent-default (not a user rule): 2026-12-28 — allow the one-minute retry to fire on the restarted Worker.
+        await vi.waitFor(async () => expect(await attempts(key)).toMatchObject([{ ok: true }]), {
+          timeout: 90_000,
+          interval: 1000,
+        });
+        expect(await attempts(withdrawn)).toHaveLength(0);
+        await worker.api("POST", `/approvals/${String(key)}`, {
+          agentId: id,
+          taskId,
+          allow: false,
+        });
+      } finally {
+        await worker.api("DELETE", "/credentials/slack-bot");
+      }
+    },
+  );
+
+  it("retires both Slack copies when an approval is decided on the page", async () => {
+    await slackButtons();
+    await slackBot("offline-bot");
+    try {
+      const id = await start(mail("both-copies@example.com"));
+      const { key, taskId } = await asked(id);
+      const copies = async () =>
+        (await slackCalls()).filter(
+          (call) => call["method"] === "postMessage" && JSON.stringify(call).includes(String(key)),
+        );
+      await vi.waitFor(async () => expect(await copies()).toHaveLength(1), WAIT);
+      await requestCards();
+      await vi.waitFor(async () => expect(await copies()).toHaveLength(2), WAIT);
+      const times = (await copies()).map(({ ts }) => ts);
+      await worker.api("POST", `/approvals/${String(key)}`, { agentId: id, taskId, allow: false });
+      await vi.waitFor(async () => {
+        const replaced = (await slackCalls()).filter(
+          (call) => call["method"] === "update" && times.includes(call["ts"]),
+        );
+        expect(sorted(replaced.map(({ ts }) => ts))).toEqual(sorted(times));
+        for (const card of replaced) {
+          expect(card["text"]).toContain("Refused");
+          expect(JSON.stringify(card)).not.toContain("approval_allow");
+        }
+      }, WAIT);
+    } finally {
+      await worker.api("DELETE", "/credentials/slack-bot");
+    }
+  });
+
+  it("alerts for a new question after a different direct alert and for a child the owner asked", async () => {
+    await slackButtons();
+    await slackBot("offline-bot");
+    try {
+      const same = "Shall I order tea?";
+      const next = "Shall I order coffee?";
+      const direct = "Buy the train ticket?";
+      const repeated = await start(`${ask({ question: same })}\n${tell(same)}`, { name: "Tea" });
+      const changed = await start(`${tell("The table is ready.")}\n${ask({ question: next })}`, {
+        name: "Coffee",
+      });
+      const parent = await start('/agent_start {"task":"Say cheese","wait":true}');
+      const child = await vi.waitUntil(
+        async () => (await rows("/agents")).find((row) => row["parentId"] === parent)?.["id"],
+        WAIT,
+      );
+      await says(String(child), "assistant", "Say cheese");
+      await worker.api("POST", `/agents/${String(child)}/messages`, {
+        text: ask({ question: direct }),
+      });
+      await vi.waitFor(async () => {
+        const calls = await slackCalls();
+        expect(count(calls, next)).toBe(1);
+        expect(count(calls, direct)).toBe(1);
+        expect(count(calls, same)).toBe(1);
+        expect(count(calls, "The table is ready.")).toBe(1);
+      }, WAIT);
+      await Promise.all(
+        [parent, repeated, changed].map((id) => worker.api("POST", `/agents/${id}/archive`)),
+      );
+    } finally {
+      await worker.api("DELETE", "/credentials/slack-bot");
+    }
+  });
 
   it("rejects a Slack answer after Archive and accepts that question again after Restore", async () => {
     const press = await slackButtons();
