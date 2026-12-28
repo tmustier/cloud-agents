@@ -50,9 +50,14 @@ export function parseDesktopChannel(value: string | undefined): DesktopChannel |
   return value === "stream" || value === "control" ? value : undefined;
 }
 
-// agent-default (not a user rule): 2026-12-27 — keep an idle sandbox alive this long after its agent goes quiet; Thomas
-// picked 15 minutes over 30, which cost about $3 a day of idle sandboxes for about 1.5 minutes saved on a late reply.
-const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-28 — Thomas chose Amp's rule for orbs: a machine stops 5 minutes after its
+// agent last worked, or 20 minutes after he last used it, whichever is later.
+const WORK_IDLE_MS = 5 * 60 * 1000;
+const SEEN_IDLE_MS = 20 * 60 * 1000;
+// agent-default (not a user rule): 2026-12-28 — how often a busy machine is looked at, so it stops soon after the work.
+const BUSY_LOOK_MS = 60 * 1000;
+// Cloudflare's own timer, for when the object is gone: it counts any message, a client's keepalive too.
+const INACTIVITY_TIMEOUT_MS = SEEN_IDLE_MS;
 // agent-default (not a user rule): 2026-12-08 — close the daemon connection after this long without tool calls so the DO can hibernate.
 const CONNECTION_IDLE_MS = 2 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-09 — 1 vCPU, 6 GiB, 12 GB disk; `lite` could not unpack and index the knowledge base.
@@ -322,6 +327,10 @@ export class Sandbox {
   #idle: ReturnType<typeof setTimeout> | undefined;
   /** Whether the container was started for a script and nothing else has used it since. */
   #onlyScripts = false;
+  #workedAt = 0;
+  #seenAt = 0;
+  #isRestPlanned = false;
+  readonly #awake: () => void;
 
   constructor(options: {
     container: Container;
@@ -355,7 +364,10 @@ export class Sandbox {
     project: ProjectOptions;
     /** Tells apart the sets of secrets the agent may have; "" is none. */
     secrets: () => Promise<string>;
+    /** Hears that the machine runs, so that `rest` is called later. */
+    awake?: () => void;
   }) {
+    this.#awake = options.awake ?? (() => {});
     this.#project = options.project;
     this.#keepAlive = options.keepAlive;
     this.#secrets = options.secrets;
@@ -398,7 +410,7 @@ export class Sandbox {
         );
       },
       onInput: () => {
-        this.noteActivity();
+        this.noteInteraction();
         this.#markUnsaved();
       },
       onQuiet: () => this.#saveUnsaved(),
@@ -700,6 +712,9 @@ export class Sandbox {
       `if [ -e ${folder}/exit ]; then cat ${folder}/exit; find ${SANDBOX_CWD}/ -newer ${folder}/started -print -quit; elif [ -e ${folder}/pid ]; then echo running; else echo gone; fi`,
     );
     const [first = "", changed = ""] = state.split("\n");
+    if (first === "running") {
+      this.noteActivity();
+    }
     if (first === "running" || first === "gone") {
       return first;
     }
@@ -1267,10 +1282,73 @@ export class Sandbox {
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
     this.noteActivity();
+    if (!this.#isRestPlanned) {
+      this.#isRestPlanned = true;
+      this.#awake();
+    }
   }
 
+  /** The agent, or a program it started, works in the machine. */
   noteActivity(): void {
+    this.#workedAt = Date.now();
     this.#profile.active(INACTIVITY_TIMEOUT_MS);
+  }
+
+  /** Its owner uses the machine, or talks to its agent. */
+  noteInteraction(): void {
+    this.#seenAt = Date.now();
+    this.noteActivity();
+  }
+
+  /** When the machine may stop if nothing happens before then. */
+  get restsAt(): number {
+    return Math.max(this.#workedAt + WORK_IDLE_MS, this.#seenAt + SEEN_IDLE_MS);
+  }
+
+  /**
+   * Stops the machine once nobody has worked on it or used it for a while, after saving it; when to call again, if
+   * ever. `isBusy` says that its agent works, which may be thinking between commands.
+   */
+  async rest(isBusy: boolean): Promise<number | undefined> {
+    if (!this.#container.running) {
+      this.#isRestPlanned = false;
+      return undefined;
+    }
+    const isInUse =
+      isBusy ||
+      this.#active > 0 ||
+      this.#waiting > 0 ||
+      this.#starting !== undefined ||
+      this.#restoring.get();
+    if (isInUse) {
+      this.noteActivity();
+      return Date.now() + BUSY_LOOK_MS;
+    }
+    if (Date.now() < this.restsAt) {
+      return this.restsAt;
+    }
+    await this.#profile.saveWithWarning(true);
+    if (this.dirty) {
+      await this.saveWorkspace().catch(() => {});
+    }
+    // Someone may have come meanwhile.
+    if (Date.now() < this.restsAt || this.#active > 0 || this.#starting !== undefined) {
+      return Math.max(this.restsAt, Date.now() + BUSY_LOOK_MS);
+    }
+    this.#epoch++;
+    this.terminal.end();
+    this.#disconnect();
+    const going = this.#container.destroy("nobody worked on it for a while");
+    this.#starting = going;
+    try {
+      await going;
+    } finally {
+      if (this.#starting === going) {
+        this.#starting = undefined;
+      }
+    }
+    this.#isRestPlanned = false;
+    return undefined;
   }
 
   /** Starts the machine ahead of the agent's first command, as its project may take a while to set up. */

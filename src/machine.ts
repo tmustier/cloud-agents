@@ -103,3 +103,18 @@ function closeReason(text: string): string {
 export function isDaemonToken(token: string): boolean {
   return /^[0-9a-f]{32}$/.test(token);
 }
+
+const PING_FRAME = 6;
+
+/** Whether a client's bytes for the daemon are nothing but its keepalive, which is no work. */
+export function isOnlyPings(data: ArrayBuffer): boolean {
+  const view = new DataView(data);
+  let at = 0;
+  while (at + 5 <= view.byteLength) {
+    if (view.getUint8(at + 4) !== PING_FRAME) {
+      return false;
+    }
+    at += 4 + view.getUint32(at);
+  }
+  return at > 0 && at === view.byteLength;
+}

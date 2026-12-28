@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDaemonToken, relayDaemon } from "../src/machine";
+import { isDaemonToken, isOnlyPings, relayDaemon } from "../src/machine";
 
 function setUp(output: ReadableStream<Uint8Array>) {
   const written: Array<string> = [];
@@ -88,4 +88,38 @@ it("takes only pi-env's own tokens, as one ends up in a shell command", () => {
   expect(isDaemonToken("0123456789abcdef0123456789abcdef")).toBe(true);
   expect(isDaemonToken("0123456789abcdef0123456789abcde;")).toBe(false);
   expect(isDaemonToken("0123456789abcdef0123456789abcdef\n")).toBe(false);
+});
+
+function frame(type: number, body: string): Uint8Array {
+  const json = new TextEncoder().encode(body);
+  const bytes = new Uint8Array(13 + json.length);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 9 + json.length);
+  view.setUint8(4, type);
+  view.setUint32(5, 0);
+  view.setUint32(9, json.length);
+  bytes.set(json, 13);
+  return bytes;
+}
+
+function joined(...frames: Array<Uint8Array>): ArrayBuffer {
+  const all = new Uint8Array(frames.reduce((sum, one) => sum + one.length, 0));
+  let at = 0;
+  for (const one of frames) {
+    all.set(one, at);
+    at += one.length;
+  }
+  return all.buffer;
+}
+
+describe("a client's keepalive", () => {
+  it("is told apart from requests, which are work", () => {
+    const ping = frame(6, "{}");
+    expect(isOnlyPings(joined(ping))).toBe(true);
+    expect(isOnlyPings(joined(ping, ping))).toBe(true);
+    expect(isOnlyPings(joined(frame(1, '{"op":"exec"}')))).toBe(false);
+    expect(isOnlyPings(joined(ping, frame(1, "{}")))).toBe(false);
+    expect(isOnlyPings(joined(ping.subarray(0, 8)))).toBe(false);
+    expect(isOnlyPings(new ArrayBuffer(0))).toBe(false);
+  });
 });

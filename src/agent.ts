@@ -216,7 +216,7 @@ import { bookJudgeSpent, countHistory, usageByModel } from "./usage";
 import type { AgentUsage } from "./usage";
 import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
-import { isDaemonToken, relayDaemon } from "./machine";
+import { isDaemonToken, isOnlyPings, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
 import { historyText } from "./antigravity/conversation";
@@ -425,6 +425,35 @@ class AgentSyncCapability extends LifecycleCapability {
   }
 }
 
+/** Stops the agent's sandbox once nobody has worked on it or used it for a while; see `Sandbox.rest`. */
+class SandboxRest extends LifecycleCapability {
+  readonly #rest: () => Promise<number | undefined>;
+  readonly #isAwake: () => boolean;
+
+  constructor(rest: () => Promise<number | undefined>, isAwake: () => boolean) {
+    super("cloud-agent-sandbox-rest");
+    this.#rest = rest;
+    this.#isAwake = isAwake;
+  }
+
+  override onStart(): void {
+    if (this.#isAwake()) {
+      this.trigger();
+    }
+  }
+
+  trigger(): void {
+    void this.lifecycleServices?.jobs
+      .push({ id: "sandbox-rest", fn: "rest", time: Date.now(), singleflight: true })
+      .catch(() => {});
+  }
+
+  async onJob(): Promise<LifecycleJobOutcome> {
+    const again = await this.#rest();
+    return again === undefined ? undefined : { rescheduleAt: again };
+  }
+}
+
 /**
  * Cloudflare ends a chain of calls between Workers and Durable Objects at 16. A run goes on after the call that started
  * it was answered, and its calls then continue the chain of whichever call reached the agent last: one from another
@@ -465,6 +494,7 @@ export class Agent extends DurableObject<Env> {
   readonly harness: PiHarness;
   readonly sync: AgentSyncCapability;
   readonly callChain: ShortCallChain;
+  readonly sandboxRest: SandboxRest;
   readonly schedules: Schedules;
   readonly portals: Portals;
   readonly lifecycle: Lifecycle<Env>;
@@ -501,7 +531,20 @@ export class Agent extends DurableObject<Env> {
       throw new Error("Agent Durable Object requires a bound container");
     }
     this.#retries = new ModelRetries(ctx.storage.kv);
+    this.sandboxRest = new SandboxRest(
+      async () => {
+        const isBusy =
+          (await this.#live()).live?.run !== undefined || (await this.#piSessionWorks());
+        const again = await this.sandbox.rest(isBusy);
+        if (!this.sandbox.running) {
+          this.sync.trigger();
+        }
+        return again;
+      },
+      () => this.sandbox.running,
+    );
     this.sandbox = new Sandbox({
+      awake: () => this.sandboxRest.trigger(),
       container,
       profile: {
         selected: () => ctx.storage.kv.get<ChromeProfile>("chromeProfile"),
@@ -908,7 +951,10 @@ export class Agent extends DurableObject<Env> {
       publish: () => this.portals.publish(),
     });
     this.portals = new Portals({
-      used: () => portalJobs.used(),
+      used: () => {
+        this.sandbox.noteInteraction();
+        return portalJobs.used();
+      },
       publishLater: () => portalJobs.publishLater(),
       isOn: env.PORTAL_DOMAIN !== "",
       kv: ctx.storage.kv,
@@ -929,6 +975,7 @@ export class Agent extends DurableObject<Env> {
       .use(this.harness)
       .use(this.sync)
       .use(this.callChain)
+      .use(this.sandboxRest)
       .use(this.schedules)
       .use(portalJobs);
     void ctx.blockConcurrencyWhile(async () => {
@@ -3130,6 +3177,7 @@ export class Agent extends DurableObject<Env> {
         isUser,
       );
       if (isUser) {
+        this.sandbox.noteInteraction();
         const left = settled?.left ?? [];
         kv.put<Array<Ask>>("asks", left);
         kv.put("lastAnswer", operationId);
@@ -3647,7 +3695,11 @@ export class Agent extends DurableObject<Env> {
     const { ended, receive, leave } = relayDaemon(server, () => this.sandbox.openDaemon(token));
     server.addEventListener("message", (event) => {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- with binaryType "arraybuffer" a frame is one of these.
-      receive(event.data as string | ArrayBuffer);
+      const data = event.data as string | ArrayBuffer;
+      if (typeof data !== "string" && !isOnlyPings(data)) {
+        this.sandbox.noteActivity();
+      }
+      receive(data);
     });
     server.addEventListener("close", leave);
     server.addEventListener("error", leave);
@@ -3711,7 +3763,7 @@ export class Agent extends DurableObject<Env> {
       return gateway;
     }
     const { 0: client, 1: server } = new WebSocketPair();
-    server.addEventListener("message", () => this.sandbox.noteActivity());
+    server.addEventListener("message", () => this.sandbox.noteInteraction());
     const joined = joinSockets(server, upstream);
     this.ctx.waitUntil(joined.then(() => this.sandbox.clientLeft()));
     return new Response(null, { status: 101, webSocket: client });

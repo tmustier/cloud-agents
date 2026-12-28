@@ -42,11 +42,13 @@ function setUp({
   route = "off",
   reuses = true,
   loadOwner = async () => "ada",
+  awake = () => {},
 }: {
   withProfile?: boolean;
   route?: NetworkRoute;
   reuses?: boolean;
   loadOwner?: () => Promise<string>;
+  awake?: () => void;
 } = {}) {
   const chosen = withProfile ? { name: "Work", id: "profile-id" } : undefined;
   let active: ChromeProfile | undefined;
@@ -200,6 +202,7 @@ function setUp({
     },
   };
   const sandbox = new Sandbox({
+    awake,
     container: fake<Container>(container),
     profile: {
       selected: () => active,
@@ -379,7 +382,7 @@ describe("workspace backups", () => {
     await vi.advanceTimersByTimeAsync(2 * 60_000);
     expect(state.profileSaves).toBe(7);
     await vi.advanceTimersByTimeAsync(17 * 60_000);
-    expect(state.profileSaves).toBe(14);
+    expect(state.profileSaves).toBe(16);
   });
 
   it("drops a deleted selection rather than saving an empty replacement or suppressing future snapshots", async () => {
@@ -468,6 +471,39 @@ describe("workspace backups", () => {
     const before = state.record?.r2Key;
     await sandbox.saveWorkspace(true);
     expect([r2.size, state.record?.r2Key]).toEqual([size, before]);
+  });
+
+  it("stops 5 minutes after its agent last worked, or 20 after its owner last used it", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    expect(await sandbox.rest(false)).toBe(Date.now() + 5 * 60_000);
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(await sandbox.rest(true)).toBe(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(await sandbox.rest(false)).toBe(Date.now() + 60_000);
+    expect(state.running).toBe(true);
+    sandbox.noteInteraction();
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(await sandbox.rest(false)).toBe(Date.now() + 14 * 60_000);
+    await vi.advanceTimersByTimeAsync(14 * 60_000);
+    state.files = "late";
+    state.unsaved = true;
+    expect(await sandbox.rest(false)).toBeUndefined();
+    expect(state.running).toBe(false);
+    expect(state.record?.r2Key).toBeDefined();
+    expect(await sandbox.rest(false)).toBeUndefined();
+  });
+
+  it("asks to be looked at once for each time it starts", async () => {
+    let woken = 0;
+    const { sandbox } = setUp({ awake: () => void woken++ });
+    await sandbox.ready();
+    await sandbox.startDesktop();
+    expect(woken).toBe(1);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(await sandbox.rest(false)).toBeUndefined();
+    await sandbox.ready();
+    expect(woken).toBe(2);
   });
 
   it("saves files while a portal is in use, and the machine once it is quiet", async () => {
