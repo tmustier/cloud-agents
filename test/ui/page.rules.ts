@@ -52,6 +52,9 @@ const fingerPress = registerCustomAction(
         ),
         ...[...document.querySelectorAll("svg path")].map((one) => one.getAttribute("d")),
         ...[...document.querySelectorAll("iframe")].map((one) => one.src),
+        ...[...document.querySelectorAll<HTMLImageElement>(".slippy-tiles img")].map(
+          (tile) => tile.src,
+        ),
         ...[...document.querySelectorAll<HTMLInputElement>("input, textarea")].map(
           (one) => one.value,
         ),

@@ -3046,6 +3046,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector(".map-sheet") !== null && document.querySelector(".place-detail") === null`,
         );
+        const tileZoom = `Number(document.querySelector('.map-sheet .slippy-tiles img')?.src.split('/').at(-3))`;
+        const { value: zoom } = await page.run(`(() => {
+          const before = ${tileZoom};
+          document.querySelector('.map-sheet [aria-label="Zoom out"]').click();
+          return before;
+        })()`);
+        await until(`${tileZoom} === ${zoom} - 1`);
         // Mock geolocation on the loaded page, turn on live user location, and verify the blue dot and live distance.
         await page.run(`(() => {
           Object.defineProperty(navigator, "geolocation", {
