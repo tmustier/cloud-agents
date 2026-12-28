@@ -1753,6 +1753,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("shows what is scheduled, and ends it with a press that can be taken back", async () => {
+    const id = await start(
+      [
+        '/schedule {"action":"add","every_minutes":600,"name":"Water the plants","message":"Look"}',
+        '/schedule {"action":"add","every_minutes":2,"message":"Look"}',
+      ].join("\n"),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
+    }, WAIT);
+    const { press, shows, during, until } = await openPage("/scheduled");
+    const plants = `[...document.querySelectorAll(".job-line")].find((line) => line.innerText.startsWith("Water the plants"))`;
+    const endPlants = () =>
+      until(
+        `(() => { const line = ${plants}; if (line === undefined) return false; line.open = true; const end = [...line.querySelectorAll(".buttons button")].find((button) => button.innerText === "End"); end?.click(); return end !== undefined; })()`,
+      );
+    await during(async () => {
+      await shows("Water the plants");
+      await shows("Every 10 hours");
+      const lines = `document.querySelectorAll(".job-line").length`;
+      await until(`(globalThis.linesBefore = ${lines}) > 0`);
+      await press(".scheduled h2 button");
+      await until(`${lines} > globalThis.linesBefore`);
+      await endPlants();
+      await until(`${plants} === undefined`);
+      await press(".toast button");
+      await until(`${plants} !== undefined`);
+      await endPlants();
+      await vi.waitFor(async () => {
+        expect((await listing(id))?.["schedules"]).toHaveLength(1);
+      }, WAIT);
+    });
+  });
+
   it("shows how far a plan is, and closes a question without an answer", async () => {
     const plan = JSON.stringify({ steps: ["Boil the water", "Pour it", "Drink"], done: 1 });
     const id = await start(`/plan ${plan}\n${drinkQuestion("What to drink?")}`);

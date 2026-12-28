@@ -6,7 +6,7 @@ An agent can start another conversation to do part of its work. The child has it
 
 ## The simple case
 
-In the preview, “Offline mode” has a count of five and says “Try Samsung Internet: Asks whether to go on without a device”. Expanding the count exposes individual links. Reading the parent is not reading that child.
+In the [phone preview](../pictures/current/active-children.png), “Offline mode” has **2** beside it. One child asks whether to go on without Samsung Internet. Another is working. Expanding the two shows them and a separate “3 finished” fold. Reading the parent does not answer the child’s question.
 
 ## The interaction, event by event
 
@@ -16,7 +16,7 @@ The turn that started a child records the call. Once the list knows the new agen
 
 ### Ending at once
 
-Expanding the list or either chat fold is local. A requested child without a known row is a bare name. The list’s count includes descendants at all depths; the expanded links are nested. A wide child conversation links back to its parent; the phone sheet says “Started by”.
+Expanding the list or either chat fold is local. A requested child without a known row is a bare name. The count includes descendants at all depths still working, awaiting approval, needing the owner, unread, pinned, put off, contacted directly or keeping a watch or schedule. A branch containing such a child stays visible when expanded. The rest have a separate “finished” fold. With no children in play, the row has no count button. The chat still has the earlier calls. A wide child conversation links back to its parent; the phone sheet says “Started by”.
 
 ### Becoming a run
 
@@ -86,7 +86,7 @@ Source: `web/agent-list.tsx`, `web/chat-rows.tsx`, `web/chat.tsx`, `web/started.
 
 **Other devices and members.** Reordering follows the family’s state, not which device saw it first.
 
-**Notifications and unread.** A question to a parent and a request for the owner are different. An approval still names the asking child.
+**Notifications and unread.** Reading the parent through the end also marks answers below it read, except for conversations the owner addressed directly (`writeSeenBelow`). A child’s explicit question or approval still needs the owner. An approval names the asking child.
 
 **Slack, the command line and Pi.** The fleet tree and Pi need not use the page’s section order.
 

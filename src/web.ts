@@ -1,7 +1,7 @@
 import type { PortalPlace } from "./portals";
 
 const PAGE =
-  /^\/(?:$|new$|standing$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|portal\/\d{1,5}))?$)/;
+  /^\/(?:$|new$|scheduled$|standing$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|portal\/\d{1,5}))?$)/;
 const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js)$/;
 const PORTAL = /^\/portal\/([\w-]{1,100})\/(\d{1,5})$/;
 const API = "/api";

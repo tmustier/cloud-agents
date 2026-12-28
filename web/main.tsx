@@ -33,12 +33,12 @@ import { useSwipeBack } from "./swipe-back.ts";
 
 const loadChat = () => import("./chat.tsx");
 const loadNewAgent = () => import("./new-agent.tsx");
-const loadStanding = () => import("./standing-view.tsx");
+const loadScheduled = () => import("./scheduled-view.tsx");
 const loadSettings = () => import("./settings.tsx");
 const loadUsage = () => import("./usage.tsx");
 const Chat = lazy(() => loadChat().then((m) => ({ default: m.Chat })));
 const NewAgent = lazy(() => loadNewAgent().then((m) => ({ default: m.NewAgent })));
-const StandingView = lazy(() => loadStanding().then((m) => ({ default: m.StandingView })));
+const ScheduledView = lazy(() => loadScheduled().then((m) => ({ default: m.ScheduledView })));
 const Settings = lazy(() => loadSettings().then((m) => ({ default: m.Settings })));
 const Usage = lazy(() => loadUsage().then((m) => ({ default: m.Usage })));
 
@@ -46,8 +46,8 @@ if (location.pathname.startsWith("/a/")) {
   void loadChat();
 } else if (location.pathname === "/new") {
   void loadNewAgent();
-} else if (location.pathname === "/standing") {
-  void loadStanding();
+} else if (location.pathname === "/scheduled") {
+  void loadScheduled();
 } else if (location.pathname === "/settings") {
   void loadSettings();
 } else if (location.pathname === "/usage") {
@@ -149,14 +149,14 @@ function Page() {
   useEffect(() => {
     document.title =
       name ??
-      (route.standing
-        ? "Standing"
+      (route.scheduled
+        ? "Scheduled"
         : route.usage
           ? "Usage"
           : route.settings
             ? "Settings"
             : "Agents");
-  }, [name, route.standing, route.usage, route.settings]);
+  }, [name, route.scheduled, route.usage, route.settings]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       void loadChat();
@@ -172,7 +172,7 @@ function Page() {
     agents !== undefined && problem === undefined,
   );
   const isInside =
-    route.id !== undefined || route.fresh || route.standing || route.usage || route.settings;
+    route.id !== undefined || route.fresh || route.scheduled || route.usage || route.settings;
   const main = useRef<HTMLElement>(null);
   useSwipeBack(
     main,
@@ -194,7 +194,7 @@ function Page() {
         problem={problem}
         selected={route.id}
         refresh={refresh}
-        onPrefetchStanding={() => void loadStanding()}
+        onPrefetchScheduled={() => void loadScheduled()}
         onPrefetchUsage={() => void loadUsage()}
         onPrefetchSettings={() => void loadSettings()}
       />
@@ -216,9 +216,9 @@ function Page() {
             onLiveBusy={onLiveBusy}
           />
         </Suspense>
-      ) : route.standing ? (
-        <Suspense fallback={<LoadingView title="Standing" />}>
-          <StandingView agents={agents ?? []} refresh={refresh} />
+      ) : route.scheduled ? (
+        <Suspense fallback={<LoadingView title="Scheduled" />}>
+          <ScheduledView agents={agents ?? []} refresh={refresh} />
         </Suspense>
       ) : route.usage ? (
         <Suspense fallback={<LoadingView title="Usage" />}>

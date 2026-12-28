@@ -42,7 +42,7 @@ export type Route = {
   /** The port of the portal shown. */
   portal?: number;
   fresh: boolean;
-  standing: boolean;
+  scheduled: boolean;
   usage: boolean;
   settings: boolean;
   /** The part of the settings that shows, by the end of its address. */
@@ -184,7 +184,8 @@ export function useRoute(): Route {
     changes: found?.[2] === "changes",
     desktop: found?.[2] === "desktop",
     fresh,
-    standing: path === "/standing",
+    // The page was called Standing until 28 December 2026.
+    scheduled: path === "/scheduled" || path === "/standing",
     usage: path === "/usage",
     settings: settings !== null,
     ...(settings?.[1] !== undefined && { settingsPart: settings[1] }),

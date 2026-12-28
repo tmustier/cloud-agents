@@ -2635,6 +2635,11 @@ export class Agent extends DurableObject<Env> {
           required: ["action"],
           properties: {
             action: { type: "string", enum: ["add", "list", "stop"] },
+            name: {
+              type: "string",
+              description:
+                'For a job your owner would want to know of: what they would call it, such as "Read replies to letters". At most 40 characters. Leave it out for a check on work of your own, such as a test that runs, which their list then folds away.',
+            },
             message: {
               type: "string",
               description:

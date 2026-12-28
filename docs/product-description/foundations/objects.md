@@ -37,7 +37,7 @@ The agent, its current run and its machine have different lifetimes. A conversat
 
 | Object | Starts with | What ends or changes it |
 | --- | --- | --- |
-| Project | A named project or a repository used for new work | Removing a project does not delete its conversations. Moving a member can move its whole family and change sharing. |
+| Project | A named project or a repository used for new work | Removing a project does not delete its conversations. Moving an agent can move its whole family and change sharing. |
 | Agent and conversation | A start on the page, Slack, CLI, Pi or by another agent. Pi can open an empty one. | Archive puts it out of the way. Restore or a message can make it active. Compaction changes model context, not visible history. |
 | Entry | A message, result, event or marker in the ordered conversation | Work folding and loading earlier entries change visibility, not the original identity. |
 | Run | Work accepted at rest, a wake or a retry | Answer, failure or interruption. A turn as a reader sees it is not necessarily one run. |
@@ -50,6 +50,16 @@ The agent, its current run and its machine have different lifetimes. A conversat
 | File | A person attaches it or an agent sends it | Removing a chip removes a reference from the draft. A sent attachment and a local working file have separate stores. |
 | Draft | Writing in the new-agent box or an existing conversation | Sent or cleared. Pending sends are kept apart during delivery. Another writer has their own draft. |
 | Sandbox | A task needs a machine | It can sleep or be replaced. A backup can be deleted after a week in the archive, independently of the conversation. |
+
+## When the machine goes away
+
+The sandbox can stop while the conversation stays open. The ordinary idle check is a minute after the last work, or five minutes if a program such as a server was left waiting. A recent interaction with the machine or a message to the agent keeps it around for at least 20 minutes under this idle policy. Work in progress and CPU use can postpone the check. A deliberate Stop or the platform replacing a machine is different.
+
+The usual sandbox has four virtual CPUs, 3 GiB memory and 10 GB disk. A project that outgrew it can start with 6 GiB and 12 GB instead, for a week from the recorded need. The owner does not pick that size in New agent.
+
+Working files are backed up periodically, normally every ten minutes while working, and when saving on stop. An unchanged portable backup can be reused. This is not a disk image of every running process. Git-ignored tool caches can be omitted. A project with setup and a recognised locked npm or pnpm install can rebuild ignored dependencies rather than storing them in the portable copy. A runner works on the paired machine’s own files. [Archive](../chat/archiving.md) explains the separate clock for deleting old sandbox backups.
+
+Source: `src/sandbox.ts` (`rest`, `outgrew`, `isStillBig`, `saveWorkspace`), `src/workspace-pack.ts`, `test/workspace-pack.test.ts`.
 
 ## Parents and children
 
