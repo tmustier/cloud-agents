@@ -39,6 +39,7 @@ vi.mock("../web/api.ts", () => ({
   },
 }));
 
+const { api } = await import("../web/api.ts");
 const drafts = await import("../web/draft.ts");
 const { markOf } = await import("../web/device.ts");
 
@@ -171,6 +172,23 @@ describe("a draft on the page", () => {
     drafts.storeDraft("a", ["typing meanwhile"]);
     expect(await late).toBeUndefined();
     expect(drafts.storedDraft("a")).toEqual(["typing meanwhile"]);
+  });
+
+  it("opens the chosen draft even if focus or a receipt refreshes the box during the read", async () => {
+    worker.draft = { message: ["From desk"], revision: crypto.randomUUID(), count: 1 };
+    vi.spyOn(api, "draft").mockImplementationOnce(async () => {
+      await drafts.newerDraft("a", () => false);
+      return worker.draft;
+    });
+    expect(await drafts.newerDraft("a", () => true, true)).toEqual(["From desk"]);
+    expect(drafts.storedDraft("a")).toEqual(["From desk"]);
+  });
+
+  it("can refresh again after a failed switch", async () => {
+    vi.spyOn(api, "draft").mockRejectedValueOnce(new Error("offline"));
+    await expect(drafts.newerDraft("a", () => true, true)).rejects.toThrow("offline");
+    worker.draft = { message: ["From desk"], revision: crypto.randomUUID(), count: 1 };
+    expect(await drafts.newerDraft("a")).toEqual(["From desk"]);
   });
 
   it("advances the edit base when a save finishes after more typing", async () => {
