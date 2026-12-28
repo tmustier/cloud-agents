@@ -2013,8 +2013,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
       sendsDraft: true,
       draftRevision: left,
     });
+    expect(await edit(base, left, "left")).toMatchObject({ count: 1 });
     expect(await read()).toMatchObject({ message: ["right"], count: 1 });
     expect(await edit(right, crypto.randomUUID(), "")).toMatchObject({ count: 0 });
+  });
+
+  it("keeps only the last unsent draft under every ordering of two edits per device and late retries", async () => {
+    let serial = 0;
+    const edit = (base: string, text: string) => ({
+      base,
+      revision: `00000000-0000-4000-8000-${String(++serial).padStart(12, "0")}`,
+      message: text ? [text] : [],
+    });
+    const shared = edit("", "Plan");
+    const phone = edit(shared.revision, "On the train");
+    const cleared = edit(phone.revision, "");
+    const desk = edit(shared.revision, "In the office");
+    const latest = edit(desk.revision, "In the office tomorrow");
+    const orders = [
+      [phone, cleared, desk, latest],
+      [phone, desk, cleared, latest],
+      [phone, desk, latest, cleared],
+      [desk, latest, phone, cleared],
+      [desk, phone, latest, cleared],
+      [desk, phone, cleared, latest],
+    ];
+    for (const [index, order] of orders.entries()) {
+      const path = `/drafts/retry-${index}`;
+      const writes = [shared, ...order];
+      for (const write of writes) {
+        await worker.api("POST", path, write);
+      }
+      for (const retry of writes) {
+        expect((await worker.api("POST", path, retry)).json).toEqual({ count: 1 });
+      }
+      expect((await worker.api("GET", `${path}?revision=`)).json).toEqual({
+        count: 1,
+        revision: latest.revision,
+        message: latest.message,
+      });
+    }
   });
 
   it("switches between competing drafts on two devices with opposite clock skew", async () => {

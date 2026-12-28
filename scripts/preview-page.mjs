@@ -1791,6 +1791,7 @@ const PUSH_KEY =
   "BEKmMBt8nvarhTdd3F0K3OaGebK7Bpa5KhKvks79DALfeZdQsRofrrU_vO5LS_uo4Zl_XZ8jc6WiQBXJx0tU_t0";
 let notified = false;
 const drafts = new Map();
+const savedEdits = new Set();
 
 async function answer(method, path, body, query) {
   const [kind, id, action] = path.split("/").filter(Boolean);
@@ -1836,11 +1837,15 @@ async function answer(method, path, body, query) {
   if (kind === "drafts") {
     const versions = drafts.get(id) ?? new Map();
     if (method === "POST") {
-      versions.delete(body.base);
-      if (body.message.length) {
-        versions.set(body.revision, body.message);
+      const edit = `${id}/${body.revision}`;
+      if (!savedEdits.has(edit)) {
+        savedEdits.add(edit);
+        versions.delete(body.base);
+        if (body.message.length) {
+          versions.set(body.revision, body.message);
+        }
+        drafts.set(id, versions);
       }
-      drafts.set(id, versions);
       return { count: versions.size };
     }
     const current = query.get("revision") ?? "";
