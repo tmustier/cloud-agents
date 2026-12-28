@@ -461,10 +461,15 @@ function workspaceAnswer(method, kind, id, body, query) {
   if (method === "DELETE") {
     return Object.assign(member, { disabled: true });
   }
+  const { keepDisabled, email, ...details } = body;
+  const saved = member ?? { displayName: body.owner, role: "member", email: null };
   if (member === undefined) {
-    workspace.members.push({ displayName: body.owner, role: "member", email: null, ...body });
+    workspace.members.push(saved);
   }
-  return Object.assign(member ?? {}, body, { disabled: false, email: body.email || null });
+  return Object.assign(saved, details, {
+    disabled: keepDisabled === true && saved.disabled === true,
+    email: email === undefined ? saved.email : email.trim().toLowerCase() || null,
+  });
 }
 
 let approvals = [
