@@ -43,6 +43,13 @@ const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ ques
 const question = (name: string) =>
   `[...document.querySelectorAll(".chat .question")].find((one) => one.ariaLabel === ${JSON.stringify(name)})`;
 
+/**
+ * `expression` once Done, which starts folded, is open: an agent whose answer was read goes there, sooner or later
+ * depending on when the Worker hears that it was read.
+ */
+const withDoneOpen = (expression: string) =>
+  `(document.querySelector('[data-section="done"] [aria-expanded="false"]')?.click(), new Promise((resolve) => setTimeout(() => resolve(${expression}), 50)))`;
+
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
@@ -1287,9 +1294,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const isShown = `[...document.querySelectorAll('[data-agent="${id}"]')].length > 0`;
     await press(".chat", '[aria-label="Archive"]');
     await until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);
-    await until(`location.pathname !== "/a/${id}" && !(${isShown})`);
+    await until(withDoneOpen(`location.pathname !== "/a/${id}" && !(${isShown})`));
     await press(".toast", "button");
-    await until(isShown);
+    await until(withDoneOpen(isShown));
     expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".list", `[data-agent="${id}"]`);
     await until(`location.pathname === "/a/${id}"`);
@@ -1872,12 +1879,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await send("Start from the page");
       await shows("You said: Start from the page");
+      const firstChat = `a[href="${String((await page.run("location.pathname")).value)}"]`;
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
 
       await pick("ada/engine");
       await write("Half written");
-      await press('a[href^="/a/"]');
+      await until(withDoneOpen(`document.querySelector('${firstChat}') !== null`));
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
@@ -1889,17 +1898,17 @@ describe("the Worker and its page, without containers and with a stand-in model"
             ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
             : ask(input, init);
       })()`);
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "No project");
 
       await worker.api("POST", "/projects", { name: "Garden" });
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await pick("Garden");
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "Garden");
@@ -1920,7 +1929,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${garden}.click()`);
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
-      await press('a[href^="/a/"]');
+      await press(firstChat);
       await shows("You said: Start from the page");
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');
