@@ -84,7 +84,7 @@ Consecutive calls and thoughts share a line. A single finished step can appear a
 
 ### Folding
 
-Each message, report or event begins a visible section. The first loaded entry may be only part of one. These boundaries are not run IDs: a watchdog or steer can break up one run. The last consecutive block of answers usually stays visible; earlier prose and steps lie under a fold. A section ending in calls or thoughts folds all its work rather than treating an interim sentence as its final answer. The things it made are gathered just below the fold. “Run: Stopped” remains as its own timestamped event; a partial answer may still be present.
+Each message, report or event begins a visible section. The first loaded entry may be only part of one. These boundaries are not run IDs: a watchdog or steer can break up one run. The text parts of the final reply usually stay visible; earlier prose and steps lie under a fold. A section ending in calls, thoughts, a failed reply or an empty reply folds the work rather than presenting a progress sentence as the answer. A final provider error stays visible outside that fold. The things it made are gathered just below the fold. “Run: Stopped” remains as its own timestamped event; a partial answer may still be present.
 
 “Worked for” measures from the waking entry to the last answer timestamp when a second or more separates them. It includes waiting time. A shorter or untimed section summarises actions instead, e.g. “Ran 2 commands”. A failure count is appended for failed calls. The outside line opens the work; each nested call or thought can open separately.
 

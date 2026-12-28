@@ -23,4 +23,4 @@
 | INS-19 | fixed | The stop event carries its actor (member, owner, agent id or Slack). A stop of an idle agent that ended no run is not fabricated as an interrupted turn. `Agent.#abortAndRecord`, timeline and shared client model. |
 | INS-20 | gone | No Ship command injects repository instructions. |
 | INS-21 | gone | `withDoing` supplies a short description to bash and `stepOf` prefers it when present. A raw command can still be the fallback. |
-| INS-22 | left | `#lastSaid` takes the newest nonempty answer, independently of the entry that settled the turn. Without a final text this may be progress; the failure record remains distinct. |
+| INS-22 | fixed | `lastSaid` checks the latest assistant message, not the latest nonempty text. `test/last-said.test.ts` checks the judge, alert text, shared list/CLI line and chat fold. A failed phone preview kept the provider error visible and the progress text inside “Ran a command”. |
