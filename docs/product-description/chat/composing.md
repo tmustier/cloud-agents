@@ -12,7 +12,7 @@ The box holds plain text and *chips*. A chip is a small token that stands in the
 
 Whatever is in the box is a *draft*. It is kept per agent, in the tab at once and on the Worker 0.7 s after the last change, so it survives a reload and follows the owner to another device. There is one draft per agent and one for the new-agent screen.
 
-The box grows from one line to 12 lines (or 40 % of the window's height if that is less), then scrolls inside itself.
+Once the words no longer fit on one line beside the buttons, the text takes the full width and the controls move underneath. The box grows to 12 lines (or 40 % of the window's height if that is less), then scrolls inside itself. Shorten the text to fit beside the controls and they return to one line (`web/roomy.ts`).
 
 ## The simple case
 

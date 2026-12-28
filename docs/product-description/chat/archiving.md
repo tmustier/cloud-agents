@@ -24,7 +24,7 @@ With no work or resources to end, one press is enough. Otherwise the sheet says 
 
 ### Becoming a change
 
-A choice starts a five-second countdown on this page. The rows move immediately; the Worker still has the old state. Undo returns the rows, not necessarily the screen the owner left. Hiding the page can dispatch the change before the time runs out. On receipt the Worker checks ownership, work in progress and what the page expected to end. A new watch, schedule or portal the page did not account for can cause a refusal. An ordinary Archive cannot silently become a Stop if work has since begun.
+A choice starts a five-second countdown on this page. The rows move immediately; the Worker still has the old state. Undo returns the rows, not necessarily the screen the owner left. Restore while a single family is still counting down cancels that archive. For a batch, the page commits the batch first and then restores the named family, leaving the others archived. Bringing an agent back while Later is counting down cancels Later. Hiding the page can dispatch the change before the time runs out. On receipt the Worker checks ownership, work in progress and what the page expected to end. A new watch, schedule or portal the page did not account for can cause a refusal. An ordinary Archive cannot silently become a Stop if work has since begun.
 
 ### While the agent works
 

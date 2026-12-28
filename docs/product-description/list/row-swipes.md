@@ -31,7 +31,7 @@ The tray closes when an action is picked. A pending row dims and reports busy; a
 
 ### When it ends
 
-The list refreshes. A successful action can move the family into a folded section. “Restore” is different from Undo: restoring a committed archive does not recreate discontinued watches or schedules.
+The list refreshes. A successful action can move the family into a folded section. Restore during the hold cancels a single pending archive. After the Worker accepts an archive, Restore brings the agent back but does not recreate discontinued watches or schedules.
 
 ```mermaid
 stateDiagram-v2
