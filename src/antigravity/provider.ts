@@ -55,7 +55,10 @@ const TOGETHER_MS = 300;
 const INPUT_MS = 2000;
 
 export type AntigravityHost = {
-  machine: Pick<BridgeMachine, "bridge" | "opened" | "ended" | "stopTurn" | "signInAgain">;
+  machine: Pick<
+    BridgeMachine,
+    "bridge" | "opened" | "ended" | "stopTurn" | "signInAgain" | "failed" | "failure"
+  >;
   models: () => ReadonlyArray<Model<string>>;
   /** Hears what the CLI offers, which only a session of it says. */
   offered: (options: ReadonlyArray<BridgeOption>) => void;
@@ -387,9 +390,26 @@ async function post(
     );
     first ??= last.from;
   }
-  const turn = last?.turn ?? here?.turn;
+  let turn = last?.turn ?? here?.turn;
   if (turn === undefined || first === undefined) {
     throw new Final("There is nothing here for the Antigravity CLI to answer.");
+  }
+  // Asked again after a failure the chat has shown: the turn is over, and its events would only say so again.
+  const shown = host.machine.failure ?? 0;
+  for (;;) {
+    const over = (await bridge.events(first, options?.signal, 0)).find(
+      (event) =>
+        event.type === "end" &&
+        event.turn === turn &&
+        event.seq <= shown &&
+        (event.stop === "error" || event.stop === "refused") &&
+        event.interrupted !== true,
+    );
+    if (over === undefined) {
+      break;
+    }
+    last = await goOn(String(over.seq), "Your last turn failed before it was done.");
+    ({ turn } = last);
   }
   let seq = first;
   if (last !== undefined) {
@@ -519,6 +539,7 @@ async function answer(
     if (event.code === AUTH_REQUIRED) {
       host.machine.signInAgain();
     }
+    host.machine.failed(event.seq);
     throw new Final(whyEnded(event));
   }
 }

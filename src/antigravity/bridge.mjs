@@ -615,6 +615,7 @@ function finish(run) {
     stop: run.cancelled ? "cancelled" : stop,
     ...(error !== undefined && { error }),
     ...(code !== undefined && { code }),
+    ...(stop === "error" && run.sent === 0 && { unheard: true }),
     ...(total && { usage: total }),
     ...(run.used !== undefined && { used: run.used }),
     ...(size !== undefined && { size }),
@@ -1026,16 +1027,32 @@ function turnRequest(body) {
   };
 }
 
+// The Agent Client Protocol's `auth_required`.
+const AUTH_REQUIRED = -32_000;
+const SAID = new Set(["text", "thought", "tool", "call"]);
+
+/** Whether `turn` failed before agy took its prompt, which has to be sent again to be heard. */
+function isUnheard(turn) {
+  const of = events.filter((event) => event.turn === turn);
+  const end = of.findLast((event) => event.type === "end");
+  return (
+    end?.stop === "error" &&
+    (end.unheard === true || end.code === AUTH_REQUIRED) &&
+    !of.some((event) => SAID.has(event.type))
+  );
+}
+
 async function postTurn(body) {
   const request = turnRequest(body);
   while (running?.cancelled) {
     await running.ended;
   }
   const known = state.turns[request.id];
-  if (known) {
+  if (known && !isUnheard(known.turn)) {
     return known;
   }
-  const entry = { turn: running ? running.turn : request.id, from: events.length };
+  const own = known ? `${request.id}~${events.length}` : request.id;
+  const entry = { turn: running ? running.turn : own, from: events.length };
   state.turns[request.id] = entry;
   state.tools = request.tools;
   saveState();

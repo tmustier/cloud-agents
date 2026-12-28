@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
@@ -66,6 +66,7 @@ async function agent(
   const ran: Array<string> = [];
   let offered: ReadonlyArray<BridgeOption> = [];
   let signIns = 0;
+  let failure: number | undefined;
 
   const client = () => {
     const to = running;
@@ -119,6 +120,13 @@ async function agent(
         stopTurn,
         signInAgain: () => {
           signIns++;
+          running?.child.kill();
+        },
+        failed: (seq) => {
+          failure = seq;
+        },
+        get failure() {
+          return failure;
         },
       },
       models: () => planModels({ models: [{ id: "deep", name: "Deep" }] }),
@@ -299,6 +307,10 @@ async function agent(
     cutOff: (isOff: boolean) => {
       isCutOff = isOff;
     },
+    tryAgain: async () =>
+      (await conversation.submit({ type: "continue" }, BACKGROUND_CONTEXT)).wait(
+        BACKGROUND_CONTEXT,
+      ),
     say: async (script: Array<JsonObject> | string) =>
       (await submit(script)).wait(BACKGROUND_CONTEXT),
     prompts: () =>
@@ -652,6 +664,44 @@ describe("the Antigravity CLI as an agent's model", () => {
     expect((await say("Again")).status).toBe("done");
     expect((await seen()).at(-1)).toBe("You said: Again");
     expect(prompts().map((prompt) => prompt.at(-1))).toEqual([JSON.stringify(failed), "Again"]);
+  });
+
+  it.each(["tried again", "sent something new"])(
+    "hears all it was told while signed out, once its owner is signed in and has %s",
+    async (then) => {
+      const dir = folder();
+      const { say, seen, prompts, tryAgain } = await agent(dir);
+      await say("First");
+      writeFileSync(join(dir, "signed-out"), "");
+      expect((await say("The flight is booked")).status).toBe("unanswered");
+      await say("No bags");
+      await tryAgain();
+      expect((await seen()).at(-1)).toMatch(/^error: Not signed in to Antigravity\./);
+      const before = prompts().length;
+      rmSync(join(dir, "signed-out"));
+      const result = await (then === "tried again" ? tryAgain() : say("Hello?"));
+      expect(result.status).toBe("done");
+      expect(
+        prompts()
+          .slice(before)
+          .map((prompt) => prompt.at(-1)),
+      ).toEqual(["The flight is booked", "No bags", ...(then === "tried again" ? [] : ["Hello?"])]);
+      const answered = (await seen()).slice(-1 - Number(then !== "tried again")).join();
+      expect(answered).toContain("You said: ");
+    },
+  );
+
+  it("goes on after a failure the chat has shown, each time it is tried again", async () => {
+    const { say, seen, prompts, tryAgain } = await agent();
+    const overloaded = { fail: { code: -32_603, message: "503 overloaded" } };
+    await say([call("send", "a"), { text: "Hm." }, overloaded]);
+    expect((await seen()).at(-1)).toContain("503 overloaded");
+    for (const _ of [1, 2]) {
+      expect((await tryAgain()).status).toBe("done");
+      expect((await seen()).at(-1)).toMatch(/^You said: .*Go on from there\.$/);
+      await say([overloaded]);
+    }
+    expect(prompts()).toHaveLength(5);
   });
 
   it("is told what another model did, and shows that one no tool that is only for its steps", async () => {

@@ -12,7 +12,8 @@ const DIR = process.env["STAND_IN_DIR"] ?? process.cwd();
 const SEES_FILE =
   process.env["SSH_CONNECTION"] !== undefined ||
   !existsSync(join(process.env["XDG_RUNTIME_DIR"] ?? "/nowhere", "bus"));
-const IS_SIGNED_IN = process.env["STAND_IN_AUTH"] !== "none" && SEES_FILE;
+const isSignedIn = () =>
+  process.env["STAND_IN_AUTH"] !== "none" && SEES_FILE && !existsSync(join(DIR, "signed-out"));
 const ANSWERS_STEER_AT_ONCE = process.env["STAND_IN_STEER"] === "early";
 const CAN_RESUME = process.env["STAND_IN_NO_RESUME"] !== "1";
 const SESSIONS_FILE = join(DIR, "sessions.json");
@@ -229,6 +230,10 @@ async function runTurn(run) {
 
 function prompt(id, params) {
   record("session/prompt", params);
+  if (!isSignedIn()) {
+    send({ id, error: { code: -32_000, message: "Authentication required" } });
+    return;
+  }
   const steps = stepsOf(params.prompt);
   if (turn === null) {
     turn = {
@@ -252,7 +257,7 @@ function prompt(id, params) {
 
 function open(method, id, params) {
   record(method, params);
-  if (!IS_SIGNED_IN) {
+  if (!isSignedIn()) {
     send({ id, error: { code: -32_000, message: "Authentication required" } });
     return;
   }

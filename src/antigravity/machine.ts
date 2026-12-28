@@ -51,6 +51,8 @@ export type KeptBridge = {
   version: string;
   /** The turn that was asked for and has not been seen to end. */
   open?: string;
+  /** The event that ended the last turn whose failure the chat shows. */
+  failure?: number;
   /** The CLI has to take its owner's sign-in anew. */
   isStale?: boolean;
 };
@@ -140,7 +142,12 @@ export class BridgeMachine {
   }
 
   async #start(before: KeptBridge | undefined, version: string): Promise<Bridge> {
-    const next: KeptBridge = { token: randomHex(24), epoch: randomHex(4), version };
+    const next: KeptBridge = {
+      token: randomHex(24),
+      epoch: randomHex(4),
+      version,
+      ...(before?.failure !== undefined && { failure: before.failure }),
+    };
     const isReplaced = before?.isStale === true || before?.version !== version;
     this.#signInTicket = crypto.randomUUID();
     let said: string;
@@ -175,6 +182,14 @@ export class BridgeMachine {
   /** Has the next turn start the CLI again with the sign-in its owner has by then. */
   signInAgain(): void {
     this.#change({ isStale: true });
+  }
+
+  failed(seq: number): void {
+    this.#change({ failure: seq });
+  }
+
+  get failure(): number | undefined {
+    return this.#host.kept.get()?.failure;
   }
 
   get openTurn(): string | undefined {
