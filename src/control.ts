@@ -42,6 +42,7 @@ import { Landings } from "./landings";
 import { quietFamilies } from "./quiet";
 import type { Ask } from "./asks";
 import {
+  withOldBackups,
   writeAsked,
   writeLater,
   writeReport,
@@ -224,6 +225,7 @@ export class Control extends DurableObject<Env> {
   readonly #askedChatGpt = new Map<string, number>();
   #locks = new Map<string, Promise<unknown>>();
   #quietCheckedAt = 0;
+  #isDeletingBackups = false;
   readonly connectors: Connectors;
   readonly lifecycle: Lifecycle<Env>;
   readonly #watches: GitHubWatches;
@@ -381,6 +383,7 @@ export class Control extends DurableObject<Env> {
       ensureColumn(this.ctx.storage.sql, "agents", "seen_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "asked_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "agents", "project", "TEXT");
+      ensureColumn(this.ctx.storage.sql, "agents", "backups_deleted_at", "INTEGER");
       if (this.ctx.storage.kv.get("repositoriesAdopted") !== true) {
         try {
           this.ctx.storage.transactionSync(() => this.#projects.adoptRepositories());
@@ -2021,6 +2024,30 @@ export class Control extends DurableObject<Env> {
     return archived;
   }
 
+  async #deleteOldBackups(owner: string): Promise<void> {
+    if (this.#isDeletingBackups) {
+      return;
+    }
+    this.#isDeletingBackups = true;
+    try {
+      for (const id of withOldBackups(this.ctx.storage.sql, owner, Date.now())) {
+        if (await exports.Agent.getByName(id).deleteBackups()) {
+          this.ctx.storage.sql.exec(
+            "UPDATE agents SET backups_deleted_at = ? WHERE owner = ? AND id = ?",
+            Date.now(),
+            owner,
+            id,
+          );
+        }
+      }
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(JSON.stringify({ event: "backups_not_deleted", error: formatError(error) }));
+    } finally {
+      this.#isDeletingBackups = false;
+    }
+  }
+
   /** Own agents (checking for quiet ones periodically) and pending approvals in one call. */
   async pageList(
     owner: string,
@@ -2028,6 +2055,7 @@ export class Control extends DurableObject<Env> {
   ): Promise<{ agents: Array<AgentRecord>; approvals: Array<ApprovalRecord> }> {
     if (Date.now() - this.#quietCheckedAt >= QUIET_CHECK_MS) {
       await this.archiveQuiet(owner);
+      this.ctx.waitUntil(this.#deleteOldBackups(owner));
     }
     const agents = this.listAgents(owner, includeArchived);
     const approvals = agents.some((agent) => agent.pendingApprovals > 0)

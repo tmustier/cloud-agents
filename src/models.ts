@@ -8,7 +8,8 @@ import { planModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
 import { ANTIGRAVITY_SIGN_IN } from "./antigravity/sign-in";
 import { providerWithLimitReasons } from "./chatgpt-limits.ts";
-import type { JsonObject } from "@earendil-works/pi-durable";
+import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
+import type { CompactionSettings, JsonObject } from "@earendil-works/pi-durable";
 import type { AgentSettings, CredentialSummary, ModelOption, Speed } from "./protocol";
 
 export const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
@@ -36,13 +37,54 @@ function overEvents<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> 
   };
 }
 
+/**
+ * `provider`, whose prompt cache lasts an hour rather than 5 minutes. Writing it costs 2 times the input price rather
+ * than 1.25, but an agent often goes on later than that: once a long command ends, or something wakes it.
+ */
+function cachedForAnHour<TApi extends Api>(provider: Provider<TApi>): Provider<TApi> {
+  return {
+    ...provider,
+    streamSimple: (model, context, options) =>
+      provider.streamSimple(model, context, {
+        ...options,
+        cacheRetention: options?.cacheRetention ?? "long",
+      }),
+  };
+}
+
 export function modelProviders(): Array<Provider> {
   return [
-    anthropicProvider(),
+    cachedForAnHour(anthropicProvider()),
     providerWithLimitReasons(overEvents(openaiCodexProvider())),
     openrouterProvider(),
     opencodeGoProvider(),
   ];
+}
+
+// agent-default (not a user rule): 2026-12-28 — Thomas proposed 500k and left the choice between that and 400k to the agent.
+const COMPACT_AT = 500_000;
+
+type Sized = Pick<Model<Api>, "provider" | "id" | "contextWindow">;
+
+/** Where a conversation on `model` is compacted, if that is well before its window is full. The Antigravity CLI compacts its own. */
+function compactsAt({ provider, contextWindow }: Sized): number | undefined {
+  return provider !== ANTIGRAVITY_SIGN_IN.provider &&
+    contextWindow - COMPACT_AT > DEFAULT_COMPACTION_POLICY.reserveTokens
+    ? COMPACT_AT
+    : undefined;
+}
+
+export function compactionSettings(models: ReadonlyArray<Sized>): CompactionSettings {
+  return {
+    modelOverrides: Object.fromEntries(
+      models.flatMap((model) => {
+        const limit = compactsAt(model);
+        return limit === undefined
+          ? []
+          : [[`${model.provider}/${model.id}`, { reserveTokens: model.contextWindow - limit }]];
+      }),
+    ),
+  };
 }
 
 /** A provider a person can sign in to, and how (`GET /logins`). */
@@ -78,6 +120,7 @@ const optionOf = (provider: string, model: Model<Api>): ModelOption => ({
   ],
   speeds: speedsOf(model),
   contextWindow: model.contextWindow,
+  compactsAt: compactsAt(model),
 });
 
 /** The models of the providers in `signedIn`, and of the owner's Antigravity `plan` if they are signed in to that. */

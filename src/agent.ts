@@ -153,6 +153,7 @@ import type { PlanLimits } from "./plan-limits";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
+  compactionSettings,
   DEFAULT_MODEL,
   DEFAULT_THINKING,
   LEVELS,
@@ -601,7 +602,13 @@ export class Agent extends DurableObject<Env> {
       kb: env.KB,
       files: env.FILES,
       loadWorkspace: () => this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace"),
-      saveWorkspaceRecord: (record) => this.ctx.storage.put("workspace", record),
+      saveWorkspaceRecord: async (record) => {
+        if (record === undefined) {
+          await this.ctx.storage.delete("workspace");
+        } else {
+          await this.ctx.storage.put("workspace", record);
+        }
+      },
       saveChanges: (changes) => this.#saveChanges(changes),
       loadAllowedDomains: async () =>
         (await this.ctx.storage.get<AgentRecord>("record"))?.allowedDomains,
@@ -883,7 +890,11 @@ export class Agent extends DurableObject<Env> {
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
         this.#models.setProvider(this.#antigravityProvider(images));
-        for (const provider of modelProviders()) {
+        const providers = modelProviders();
+        const compaction = compactionSettings(
+          providers.flatMap((provider) => provider.getModels()),
+        );
+        for (const provider of providers) {
           this.#models.setProvider(
             providerWithHeaders(
               providerWithImages(
@@ -906,6 +917,7 @@ export class Agent extends DurableObject<Env> {
           registry: this.registry,
           env: () => this.#executionEnv(),
           settings: () => ({
+            compaction,
             retry: this.#retries.policy(Date.now()),
             afterFailedRun: this.#afterFailedRun.policy(),
           }),
@@ -2709,7 +2721,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "agent_archive",
-        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. Nothing is deleted, and a message brings one back. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
+        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. A message brings one back; the files in its sandbox are deleted after a week in the archive, its conversation never. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
         parameters: {
           type: "object",
           properties: {
@@ -3521,6 +3533,10 @@ export class Agent extends DurableObject<Env> {
 
   pauseSchedule(id: string, isPaused: boolean): Promise<boolean> {
     return this.schedules.pause(id, isPaused);
+  }
+
+  deleteBackups(): Promise<boolean> {
+    return this.sandbox.deleteBackups();
   }
 
   async closePortals(port?: number): Promise<number> {
