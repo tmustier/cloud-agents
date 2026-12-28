@@ -1574,7 +1574,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const notice = document.querySelector(".list .notice")?.getBoundingClientRect();
         return notice !== undefined && notice.top >= document.querySelector(".list .bar").getBoundingClientRect().bottom && notice.bottom <= innerHeight && listScroll.scrollTop >= 480;
       })()`;
-      expect((await page.run(visible)).value).toBe(true);
+      await until(visible);
       await page.run(`listScroll.scrollTop = listScroll.scrollHeight`);
       expect((await page.run(visible)).value).toBe(true);
       await page.run(`window.fail = false`);
