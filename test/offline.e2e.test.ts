@@ -2425,11 +2425,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       const { page, until } = await openPage(`/a/${id}`);
       await until(
-        `/^Waiting for the tide\\s+0:(0[5-9]|1\\d)$/.test(document.querySelector(".fold > summary:has(.working)")?.innerText.trim() ?? "")`,
+        `/^Waiting for the tide\\s+0:(0[5-9]|1\\d)$/.test(document.querySelector(".fold > summary:has(.busy)")?.innerText.trim() ?? "")`,
       );
       await until(`document.querySelector(".tail")?.innerText === "begun"`);
       expect((await listing(id))?.["activity"]).toBe("Waiting for the tide");
-      await until(`document.querySelector(".fold > summary .working") === null`);
+      await until(`document.querySelector(".fold > summary .busy") === null`);
       await page.close();
     });
   });
@@ -3242,6 +3242,31 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.type("Short again");
       await until(isBeside);
       await until(isWhole);
+    });
+  });
+
+  it("fits a new agent above a phone's keyboard that opens and closes without a word to the page", async () => {
+    const { page, until, during } = await openPage("/new", { width: 402, height: 874 });
+    const leaves = (height: number) =>
+      page.run(
+        `Object.defineProperty(visualViewport, "height", { configurable: true, value: ${height} })`,
+      );
+    const endsBy = (from: number, to: number) =>
+      until(`(() => {
+        const card = document.querySelector(".setup").getBoundingClientRect();
+        const field = document.querySelector(".field").getBoundingClientRect();
+        return card.bottom <= field.top && field.bottom > ${from} && field.bottom <= ${to};
+      })()`);
+    await during(async () => {
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await page.run(`${BOX}.focus()`);
+      await leaves(741);
+      await endsBy(488, 741);
+      await leaves(488);
+      await endsBy(400, 488);
+      await page.run(`${BOX}.blur()`);
+      await leaves(874);
+      await endsBy(741, 874);
     });
   });
 

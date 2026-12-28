@@ -35,6 +35,14 @@ import { moveOf } from "../clients/pi-roam/whose-move.ts";
 import { receiptOf, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
+import {
+  Loading,
+  NappingCloud,
+  BusyCloud,
+  PulledCloud,
+  SunnyCloud,
+  useAllClear,
+} from "./cloud.tsx";
 import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
@@ -201,6 +209,7 @@ export function AgentList({
   approvals: incomingApprovals,
   problem,
   selected,
+  isInSight,
   refresh,
   onPrefetchScheduled,
   onPrefetchUsage,
@@ -210,6 +219,8 @@ export function AgentList({
   approvals: Approvals;
   problem: Problem | undefined;
   selected: string | undefined;
+  /** Whether nothing lies over it, as a chat does on a phone. */
+  isInSight: boolean;
   refresh: () => Promise<void>;
   onPrefetchScheduled?: () => void;
   onPrefetchUsage?: () => void;
@@ -329,6 +340,15 @@ export function AgentList({
   const dragNew = useDragNew(swipes.scroller, pressNew);
   const filterKey = project === undefined ? "all" : (project.id ?? "none");
   const approvalsKey = `${cards.waiting.map(({ agentId, taskId, key }) => `${agentId}/${taskId}/${key}`).join(",")}#${cards.problem?.text ?? ""}`;
+  const asking = sections
+    .filter(({ name }) => name === "pinned" || name === "needsYou")
+    .flatMap(({ nodes }) => nodes)
+    .filter((node) => needsOwner(node, now)).length;
+  const isAllClear = useAllClear(agents === undefined ? undefined : asking, isInSight);
+  const isAnyWorking = agents?.some(
+    ({ status, access, archivedAt }) =>
+      status === "running" && access === undefined && archivedAt === undefined,
+  );
   const hasFilters = projects.length > 1;
   const filters = <Projects projects={projects} picked={project} onPick={setPicked} />;
   return (
@@ -366,6 +386,7 @@ export function AgentList({
           )}
         </div>
       </header>
+      <PulledCloud scroller={swipes.scroller} />
       <div className="scroll" ref={swipes.scroller}>
         {!swipes.narrow && hasFilters && filters}
         {problem !== undefined && (
@@ -373,7 +394,11 @@ export function AgentList({
             <Notice problem={problem} />
           </div>
         )}
-        {agents === undefined && problem === undefined && <p className="quiet pad">Loading…</p>}
+        {agents === undefined && problem === undefined && (
+          <div className="pad">
+            <Loading />
+          </div>
+        )}
         {agents?.length === 0 && <p className="quiet pad">No agents yet. Start one with +.</p>}
         <FlipScope
           scroller={swipes.scroller}
@@ -419,7 +444,9 @@ export function AgentList({
             ))}
           </SwipedContext>
         </FlipScope>
+        {isAnyWorking !== undefined && !isAllClear && <NappingCloud isAsleep={!isAnyWorking} />}
       </div>
+      {isAllClear && <SunnyCloud />}
       {swipes.narrow && swipes.context.swiped === undefined && (
         <HoldNew label={startLabel} recent={projects} onPress={pressNew} />
       )}
@@ -1039,6 +1066,7 @@ export function MarkSign({ mark, goesOn = false }: { mark: ShownMark; goesOn?: b
       aria-label={goesOn ? `${MARK_WORDS[mark]}, ${MARK_WORDS.waiting}` : MARK_WORDS[mark]}
     >
       {mark === "done" && <DoneIcon />}
+      {mark === "working" && <BusyCloud />}
     </span>
   );
 }

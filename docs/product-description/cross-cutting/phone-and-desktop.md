@@ -103,7 +103,7 @@ Source: `web/main.tsx`, `web/page.css`, `web/chat.tsx`, `web/drag-new.ts`, `web/
 
 **Phone and desktop.** Bottom insets protect the composer, list, sheet, changed files, portal, Settings and Usage. A device with no inset adds none.
 
-**Keyboard and assistive technology.** Fine hover exposes row icons. Some titles such as full timestamps remain easier to discover with a mouse. Reduced motion stops the work glimmer.
+**Keyboard and assistive technology.** Fine hover exposes row icons. Some titles such as full timestamps remain easier to discover with a mouse. Reduced motion stops the small cloud that marks work and loading.
 
 ## Edge cases
 

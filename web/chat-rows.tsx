@@ -1,3 +1,4 @@
+import { Loading, BusyCloud } from "./cloud.tsx";
 import { withSpokenQuote } from "./voice-call.ts";
 import { ReadAloud } from "./read-aloud.tsx";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
@@ -359,7 +360,7 @@ function MadeRow({ agent, made }: { agent: string; made: Made }) {
       />
       {views.map(({ file, kind }) =>
         kind === "map" ? (
-          <Suspense key={file.id} fallback={<p className="quiet">Loading map…</p>}>
+          <Suspense key={file.id} fallback={<Loading what="map" />}>
             <MapView
               id={file.id}
               name={file.name}
@@ -937,9 +938,7 @@ function StepsRow({
         title={
           going && now !== undefined ? (
             <>
-              {running?.kind !== "call" || running.status !== "parked" ? (
-                <span className="working" aria-hidden="true" />
-              ) : null}{" "}
+              {running?.kind !== "call" || running.status !== "parked" ? <BusyCloud /> : null}{" "}
               {now.kind === "call" ? <CallWords call={now} /> : "Thinking…"}
             </>
           ) : (

@@ -717,6 +717,7 @@
       }
 
       .spec-box {
+        overflow-wrap: anywhere;
         padding: 8px 10px;
         border-radius: 8px;
         background: rgba(16, 185, 129, 0.08);
@@ -747,7 +748,7 @@
         <div class="brand">
           <h1>cloud-agents</h1>
           <span class="subtitle"
-            >Interactive Boxes &amp; Lines Architecture ↔ Linked Statechart (9 TLA+ specs)</span
+            >Architecture, state transitions and their checks</span
           >
         </div>
         <div class="controls">
@@ -941,11 +942,10 @@
             "Supports !ls, !approvals, !status, !stop [--tree], and !steer.",
           ],
           security:
-            "Thread ownership is enforced in Directory so another user cannot hijack an existing thread's agent.",
-          spec: {
-            name: "specs/SlackBridge.tla",
-            stats: "19 states / 6 distinct · 0 errors",
-            invariants: ["AtMostOneAgentPerThread", "DuplicateEventIdempotent"],
+            "Directory claims a new thread for one owner before the agent starts. Replies to a job alert do not start an agent.",
+          checks: {
+            files: "test/slack-bridge.test.ts",
+            description: "Two owners or two posts in one new thread. The offline Worker also checks Slack retries against the replies received.",
           },
         },
         {
@@ -991,14 +991,9 @@
           ],
           security:
             "Holds zero user API keys, zero OAuth grants, and zero agent transcripts—only routing & hashed auth.",
-          spec: {
-            name: "specs/TenantIsolation.tla",
-            stats: "23,926 states / 3,798 distinct · 0 errors",
-            invariants: [
-              "NoCrossTenantAccess",
-              "DisabledUsersHaveNoActiveTokens",
-              "OAuthDeliveredToInitiator",
-            ],
+          checks: {
+            files: "test/sharing-transitions.test.ts",
+            description: "Reopen the objects after a move, restore an archived branch and consume a sign-in callback once.",
           },
         },
         {
@@ -1016,17 +1011,16 @@
           summary:
             "Isolated per-owner control plane. Holds that user's LLM/GitHub/connector credentials, MCP OAuth grants, agent fleet index, approvals, R2 file metadata, egress logs, and paired runners.",
           responsibilities: [
-            "Primary owner stays on 'control' (zero-downtime); team members get 'owner:<id>'.",
+            "The primary owner uses control. Each team member has a separate owner:&lt;id&gt; object.",
             "Serialises rotating OAuth refresh per connector under a per-key lock.",
             "Renders fleet tree without waking idle Agent DOs.",
             "Stores bounded sandbox egress log ring buffer (egress_logs).",
           ],
           security:
-            "All credentials and OAuth tokens stay here; Agent DOs and sandboxes never see GitHub, Slack bot, or MCP tokens.",
-          spec: {
-            name: "specs/ApprovalDelivery.tla + OAuthRefresh.tla",
-            stats: "10 + 953 distinct states · 0 errors",
-            invariants: ["EventuallyDelivered (liveness)", "NoDoubleRefreshSpend"],
+            "Platform logins stay here. Egress adds GitHub, Slack and connector tokens to eligible requests.",
+          checks: {
+            files: "test/approval-delivery.test.ts · test/connector-refresh.test.ts",
+            description: "Lose an approval acknowledgement or return two 401s at once. Check what ran and what reached each caller.",
           },
         },
         {
@@ -1051,10 +1045,9 @@
           ],
           security:
             "Resolves owner dynamically from persisted AgentRecord; child agents cannot widen a parent's egress allowlist.",
-          spec: {
-            name: "specs/AgentOrchestration.tla (wait + async)",
-            stats: "15 + 18 distinct states · 0 errors",
-            invariants: ["NoDuplicateChildSpawn", "ReplyEventuallyDelivered"],
+          checks: {
+            files: "specs/AgentOrchestration.tla",
+            description: "One child and one answer per settled operation, even after a retry. Progress assumes a successful delivery eventually completes.",
           },
         },
         {
@@ -1077,15 +1070,10 @@
             "Revoking a runner severs daemon and agent sockets immediately.",
           ],
           security:
-            "Scoped strictly to <owner>:<runnerId>; authenticated by hashed rnr_... token verified in Directory + Control.",
-          spec: {
-            name: "specs/RunnerBridge.tla",
-            stats: "74 states / 20 distinct · 0 errors",
-            invariants: [
-              "NoSessionSurvivesDisconnect",
-              "SessionEpochMatchesDaemon",
-              "RevokedRunnerCannotConnect",
-            ],
+            "Scoped to &lt;owner&gt;:&lt;runnerId&gt;; authenticated by hashed rnr_... token verified in Directory + Control.",
+          checks: {
+            files: "test/runner-bridge.test.ts",
+            description: "Reconnect, then deliver the previous socket’s close or error callback. Check sessions and outstanding requests.",
           },
         },
         {
@@ -1103,16 +1091,15 @@
           summary:
             "Per-agent Linux container spoken to over pi-env stdio. Checkpoints /workspace to R2 tar+zstd + Cloudflare snapshotContainer on idle/stop; streams KB snapshot from R2.",
           responsibilities: [
-            "Serialises #start() with #epoch fencing so stop() never leaks containers.",
+            "Serialises starts and destruction. A new tool waits for a departing machine to shut down.",
             "Restores containerSnapshot when image matches; auto-falls back to R2 archive.",
             "Intercepts ALL outbound HTTP & HTTPS through stateless Egress.",
             "Sets enableInternet: false when allowedDomains is configured.",
           ],
           security: "No GitHub token, no LLM key, no MCP tokens inside container.",
-          spec: {
-            name: "specs/SandboxLifecycle.tla + WorkspacePersistence.tla",
-            stats: "202 + 36 distinct states · 0 errors",
-            invariants: ["NoLeakedContainerAfterStop", "WorkspaceSurvivesSnapshotExpiry"],
+          checks: {
+            files: "specs/SandboxLifecycle.tla · test/sandbox.test.ts",
+            description: "Idle deadlines survive restarts. A return during backup interrupts shutdown. Separate tests exercise overlapping saves, snapshot expiry and recovery from R2.",
           },
         },
         {
@@ -1340,7 +1327,7 @@
           title: "Agent Run Lifecycle",
           domain: "agent",
           nodes: ["agent", "cli"],
-          spec: "AgentOrchestration.tla",
+          check: "watchdog-stop.test.ts",
           states: [
             { id: "ag-idle", name: "idle", sub: "Hibernated in SQLite" },
             { id: "ag-running", name: "running", sub: "LLM + tool rounds" },
@@ -1375,12 +1362,12 @@
           title: "Approval Delivery",
           domain: "control",
           nodes: ["control", "agent", "slack"],
-          spec: "ApprovalDelivery.tla",
+          check: "approval-delivery.test.ts",
           states: [
             { id: "ap-pending", name: "pending", sub: "Card sent to Slack DM/thread" },
             { id: "ap-decided", name: "decided (undelivered)", sub: "Saved in Control SQLite" },
             { id: "ap-delivered", name: "delivered", sub: "delivered_at stamped" },
-            { id: "ap-expired", name: "expired (24h)", sub: "Auto-refused" },
+            { id: "ap-expired", name: "expired (24h)", sub: "No decision in time" },
           ],
           transitions: [
             {
@@ -1391,7 +1378,7 @@
             },
             {
               id: "tr-ap-retry",
-              text: "decided -> delivered : Agent.decide() signal + wake-time recovery",
+              text: "decided -> delivered : Pi takes the decision, Agent confirms receipt to Control",
               nodes: ["control", "agent"],
               edges: ["e-ctrl-agent"],
             },
@@ -1402,7 +1389,7 @@
           title: "Sandbox & Workspace Persistence",
           domain: "exec",
           nodes: ["sandbox", "r2", "agent"],
-          spec: "SandboxLifecycle + WorkspacePersistence",
+          check: "SandboxLifecycle.tla",
           states: [
             { id: "sb-cold", name: "stopped", sub: "R2 backup + snapshotId" },
             { id: "sb-starting", name: "starting (epoch N)", sub: "Intercepts + restore" },
@@ -1424,7 +1411,7 @@
             },
             {
               id: "tr-sb-stop",
-              text: "running -> stopped : saveWorkspace() → epoch++ → await #starting → destroy",
+              text: "idle -> stopped : save, recheck activity, then destroy",
               nodes: ["sandbox", "r2"],
               edges: ["e-agent-r2"],
             },
@@ -1435,7 +1422,7 @@
           title: "Outbound Mac/Rex Runner",
           domain: "exec",
           nodes: ["runner-do", "mac-runner", "agent"],
-          spec: "RunnerBridge.tla",
+          check: "runner-bridge.test.ts",
           states: [
             { id: "rn-offline", name: "offline", sub: "Returns 503 on /session" },
             { id: "rn-online", name: "online (epoch E)", sub: "Hibernated daemon WS" },
@@ -1468,7 +1455,7 @@
           title: "Egress Policy & OAuth Refresh",
           domain: "egress",
           nodes: ["egress", "control", "external"],
-          spec: "OAuthRefresh.tla",
+          check: "connector-refresh.test.ts",
           states: [
             { id: "eg-eval", name: "policy check", sub: "allowedDomains + protocol" },
             { id: "eg-block", name: "403 blocked", sub: "Logged to egress_logs" },
@@ -1484,7 +1471,7 @@
             },
             {
               id: "tr-eg-401",
-              text: "MCP 401 -> Control.refreshConnectorBearer(staleToken) -> retry read",
+              text: "MCP 401 -> refresh or reuse the current login -> retry once",
               nodes: ["agent", "egress", "control", "external"],
               edges: ["e-agent-egress", "e-egress-ctrl", "e-egress-ext"],
             },
@@ -1495,7 +1482,7 @@
           title: "Multi-User Tenant Isolation",
           domain: "tenant",
           nodes: ["directory", "worker", "control"],
-          spec: "TenantIsolation.tla",
+          check: "sharing-transitions.test.ts",
           states: [
             { id: "tn-unauth", name: "unauthenticated", sub: "401 unless valid token" },
             { id: "tn-active", name: "owner scoped", sub: "Routed to own Control DO" },
@@ -1522,7 +1509,7 @@
           title: "Parent/Child & Slack Replies",
           domain: "agent",
           nodes: ["agent", "r2", "slack"],
-          spec: "AgentOrchestration + SlackBridge",
+          check: "AgentOrchestration.tla",
           states: [
             { id: "or-spawn", name: "spawned (idempotent)", sub: "Unique (owner, requestId)" },
             { id: "or-pending", name: "pending_reply", sub: "Saved in child SQLite" },
@@ -1867,7 +1854,7 @@
               <span class="dot" style="background:${d.color}"></span>
               ${r.title}
             </span>
-            <span class="sc-region-tag mono">${r.spec}</span>
+            <span class="sc-region-tag mono">${r.check}</span>
           `;
           head.addEventListener("click", () => {
             state.flowId = "";
@@ -2051,8 +2038,8 @@
             </div>
             <div class="security-box"><strong>Trust &amp; Isolation:</strong> ${n.security}</div>
             ${
-              n.spec
-                ? `<div class="spec-box"><strong>TLA+ Spec:</strong> <span class="mono">${n.spec.name}</span><br/>${n.spec.stats}<br/>Invariants: <span class="mono">${n.spec.invariants.join(", ")}</span></div>`
+              n.checks
+                ? `<div class="spec-box"><strong>Checks:</strong> <span class="mono">${n.checks.files}</span><br/>${n.checks.description}</div>`
                 : ""
             }
             <div class="ins-section">
@@ -2085,7 +2072,7 @@
                 ? `<p class="ins-desc">State <code class="mono">${st.name}</code>: ${st.sub}</p>`
                 : tr
                   ? `<p class="ins-desc">Transition: <code class="mono">${tr.text}</code></p>`
-                  : `<p class="ins-desc">Orthogonal statechart region verified by <code class="mono">${r.spec}</code>.</p>`
+                  : `<p class="ins-desc">Related check: <code class="mono">${r.check}</code>.</p>`
             }
             <div class="ins-section">
               <h3>Mapped Architecture Boxes</h3>
@@ -2115,16 +2102,16 @@
             Every layer shares one color across both views. Click any box on the left, any state or transition on the right, or pick one of the 6 guided flows in the toolbar to watch both diagrams highlight in lockstep.
           </p>
           <div class="ins-section">
-            <h3>Core Security Invariants</h3>
+            <h3>Trust and recovery</h3>
             <ul class="ins-list">
-              <li><strong>Zero secrets in Agent DOs or Sandboxes:</strong> API keys, OAuth tokens, and GitHub tokens live strictly in per-owner Control DOs and are injected only inside stateless Egress.</li>
+              <li><strong>Sign-ins:</strong> Control holds the platform credentials that Egress adds to requests. Owners can also put a secret in a sandbox’s environment or have one typed into its browser.</li>
               <li><strong>Per-owner isolation:</strong> Directory hashes tokens and maps each user to their own Control DO (<code>control</code> or <code>owner:&lt;id&gt;</code>) and paired Runner DOs (<code>&lt;owner&gt;:&lt;runnerId&gt;</code>).</li>
-              <li><strong>Verified state machines:</strong> All 9 TLA+ specs in <code>specs/</code> pass in <code>everystate</code> (including temporal liveness for approval &amp; child reply delivery).</li>
+              <li><strong>Two TLA+ models:</strong> Idle shutdown and child replies. Tests compare observed transitions with each model. These diagrams describe more than the models check.</li>
             </ul>
           </div>
           <div class="spec-box">
-            <strong>9 TLA+ Specs Checked:</strong><br/>
-            <span class="mono">OAuthRefresh · SandboxLifecycle · ApprovalDelivery · AgentOrchestration (wait &amp; async) · WorkspacePersistence · SlackBridge · TenantIsolation · RunnerBridge</span>
+            <strong>Run the state checks:</strong> <code>npm run test:state</code><br/>
+            Includes approval retries, runner reconnects, Slack posts, schedules and draft conflicts. See <code>specs/README.md</code> for assumptions and offline Worker traces.
           </div>
         `;
       }

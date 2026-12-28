@@ -2,6 +2,7 @@ import "./workspace.css";
 import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import { PROFILES_DISABLED } from "../src/profile-archive.ts";
+import { Loading } from "./cloud.tsx";
 import { api } from "./api.ts";
 import type { ProfileRow } from "./api.ts";
 import { useAction, useRead } from "./hooks.ts";
@@ -112,7 +113,7 @@ export function ProfileDialog({
           <>
             <Notice problem={loadProblem} />
             {(profiles === undefined || current === undefined) && loadProblem === undefined && (
-              <p className="quiet">Loading…</p>
+              <Loading />
             )}
             {profiles !== undefined && current !== undefined && (
               <Choices

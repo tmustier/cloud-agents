@@ -1,6 +1,7 @@
 import { Button, Input } from "@earendil-works/elanor-react";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { Loading } from "./cloud.tsx";
 import { useAction } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { ChevronIcon, NewIcon } from "./icons.tsx";
@@ -44,7 +45,7 @@ export function Unread({ of }: { of: Read<unknown> }) {
   return (
     <>
       <Notice problem={of.problem} />
-      {of.value === undefined && of.problem === undefined && <p className="quiet">Loading…</p>}
+      {of.value === undefined && of.problem === undefined && <Loading />}
     </>
   );
 }

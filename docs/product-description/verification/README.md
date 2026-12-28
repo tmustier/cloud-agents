@@ -7,7 +7,7 @@ The [description](../README.md) is about the app on 28 December 2026. The [verdi
 | Surface | Evidence and limits |
 | --- | --- |
 | Code, formatting and types | `npm run check`; `npm test` (875 tests in 106 files); `npm run check:clients` (69 tests). Includes row state, quiet periods, approvals, question meaning, settled-end receipts, send ordering, archive scope, projects, secrets, member status, Pi sessions and CLI behaviour. |
-| Small state models | `npm run check:specs` checked nine configurations of eight TLA+ models. [Approval delivery](../../../specs/ApprovalDelivery.tla) now includes stopping the task, withdrawing the call, consistent decisions and eventual delivery or stop. These models abstract the implementation. They do not establish that the deployed system is free of races. |
+| State checks | `npm run test:state` explores the sandbox and child-delivery models, checks recorded transitions against them and exercises competing events in the code. The offline Worker supplies additional child traces. See [scope and assumptions](../../../specs/README.md). |
 | Invented lists and conversations | `node scripts/preview-page.mjs 4193`. Phone and wide layouts, including 402×780, 390×844, 1024×768 and 1440×900. The preview is useful for layout, not evidence of delivery. For example, a previous preview’s timer finished a stopped run; that fixture now stops too. |
 | Random interaction | `npm run test:ui` (737 actions at 402×780) and `npm run test:ui -- 120 1424 850` (604 at 1424×850) reported no broken rules on `71e0f83`. [Page rules](../../../test/ui/page.rules.ts) include visible choices matching submitted answers, similar rows lining up, press feedback and clearance for the last row. These are samples, not exhaustive paths. |
 | Local Worker | `npm run test:offline` runs [the actual Worker and page](../../../test/offline.e2e.test.ts) with a stand-in model, disposable local state, simulated providers and browser windows. All 80 tests passed on `71e0f83`. Individual cases below can be selected with `-t`. `npm run dev:offline` opens the same kind of Worker for manual inspection. |
@@ -35,6 +35,16 @@ The next group changed the treatment of six original reports and H-29. The [new 
 - **H-29:** accept a manual compaction, fail it later, restart the Worker and open on a phone. Its saved failure is visible until superseded. A retry can succeed. **INS-22:** the last tool step and its progress cannot substitute for an empty or failed reply. See [the answer-boundary tests](../../../test/last-said.test.ts).
 
 **Release checks.** The combined build at `84a0e62` includes the concurrent phone text layout and Restore changes. Production-mode builds before and after merging the new offline runner (`ba9816c`) matched across all 346 output files. `9950d0c` changes the two new tests to restart that same prebuilt Worker. After testing the busy Archive by its commitment rather than racing Dismiss, the prebuilt Worker passed 89 of 89 offline cases (`aa1b74f`). Separating four independent portal startup outcomes kept each within the standard test deadline (`1e1185f`); `npm run check`, 910 unit tests, 69 Pi tests and nine model configurations passed. `test:ui` tried 724 actions at 402×780 and 570 at 1424×850 without a broken rule. The combined live suite passed 28 tests, with the same five missing GitHub cases.
+
+The first follow-up reached production in [154e554](https://github.com/tmustier/cloud-agents/commit/154e5546d91bf6ca1c6eeddc6d01085459e7487a), with the profile-loading repair, updated runtime and reactions. [Workers Builds](https://github.com/tmustier/cloud-agents/runs/162100449729) finished on 28 December at 23:02 UTC.
+
+### Second group: a second writer, a failed refresh and the right Slack thread
+
+- **CO-11:** two devices edit one draft with clocks two days apart. Both survive, sending one keeps the other, and repeating an acknowledged edit does not revive it. A first integrated run reached 95/96: a receipt or window focus during Open draft could silently cancel the switch. The regression interleaves the two reads; the explicit choice now wins. See [draft tests](../../../test/drafts.test.ts) and the two-device Worker test.
+- **L28/W-12:** lose a refresh deep in the list, see the same stale-data warning until a successful read, and replay an older repository result after a close or merge. See [the Worker tests](../../../test/offline.e2e.test.ts) and [repository transitions](../../../test/landing.test.ts).
+- **S18:** a reply to a job alert has no agent to prompt. A reply to a cost alert belongs to the investigator already named in the thread. A fresh Slack message still starts an agent.
+
+`5c97d66` passed checks, 947 unit tests, 74 client tests, 96 offline tests and eight model configurations. This integration also includes the separate workspace persistence fix: [the sandbox tests](../../../test/sandbox.test.ts) exercise the storage implementation itself; [SandboxLifecycle](../../../specs/SandboxLifecycle.tla) checks the remaining model.
 
 ## Paths worth repeating
 
