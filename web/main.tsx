@@ -48,7 +48,7 @@ if (location.pathname.startsWith("/a/")) {
   void loadNewAgent();
 } else if (location.pathname === "/scheduled") {
   void loadScheduled();
-} else if (location.pathname === "/settings") {
+} else if (location.pathname.startsWith("/settings")) {
   void loadSettings();
 } else if (location.pathname === "/usage") {
   void loadUsage();
@@ -178,11 +178,9 @@ function Page() {
     main,
     route.id !== undefined && (route.changes || route.desktop || route.portal !== undefined)
       ? `/a/${route.id}`
-      : route.settingsPart !== undefined
-        ? "/settings"
-        : isInside
-          ? "/"
-          : undefined,
+      : isInside
+        ? "/"
+        : undefined,
   );
   return (
     <main ref={main} data-inside={isInside ? "" : undefined}>

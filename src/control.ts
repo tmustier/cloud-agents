@@ -1010,10 +1010,7 @@ export class Control extends DurableObject<Env> {
   async disconnectConnector(id: string): Promise<{ removed: boolean }> {
     await this.lifecycle.start();
     const owner = this.#owner();
-    const registered = this.connectors.mcp.listServers().some((row) => row.id === id);
-    if (registered) {
-      await this.connectors.mcp.removeServer(id);
-    }
+    const registered = await this.connectors.disconnect(id);
     const stored = this.secret(owner, `connector:${id}`) !== undefined;
     this.deleteCredential(owner, `connector:${id}`);
     const { rowsWritten } = this.ctx.storage.sql.exec(

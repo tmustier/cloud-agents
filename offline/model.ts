@@ -73,7 +73,7 @@ function refusalOf(messages: ReadonlyArray<unknown>): Response | undefined {
   );
 }
 
-/** What a model that watches an agent finds: stuck after the same call five times, hung on `sleep 600`. */
+/** What a model that watches an agent finds: stuck after the same call five times, hung on a `sleep 600` that would leave late.txt. */
 function observed(messages: ReadonlyArray<unknown>): Turn | undefined {
   const [asked] = messages.flatMap(blocks).map(textOf);
   const activity = /<activity>\n([\s\S]*)\n<\/activity>/.exec(asked ?? "")?.[1];
@@ -81,7 +81,7 @@ function observed(messages: ReadonlyArray<unknown>): Turn | undefined {
     return undefined;
   }
   const [, live = ""] = activity.split("Tools running right now");
-  if (live.includes("sleep 600")) {
+  if (live.includes("sleep 600 && touch late.txt")) {
     return { text: "HUNG: it only sleeps, go on without it" };
   }
   const calls = activity.match(/^Agent ran tool .*$/gm) ?? [];

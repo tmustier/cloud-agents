@@ -147,6 +147,10 @@ main[data-inside] > .chat {
   background: var(--semantic-color-background-canvas);
 }
 
+.drag-strip {
+  display: none;
+}
+
 main[data-inside] > .agent {
   display: grid;
   position: relative;
@@ -5360,6 +5364,20 @@ button.number {
     overflow: hidden;
   }
 
+  .drag-strip {
+    position: absolute;
+    display: block;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: 20px;
+    overflow: clip;
+  }
+
+  .drag-strip > div {
+    block-size: 100%;
+    inline-size: 100vw;
+  }
+
   main[data-peek="list"] > .list,
   html[data-nav="forward"][data-from-list] main[data-inside] > .list {
     position: absolute;
@@ -5482,7 +5500,7 @@ button.number {
   position: absolute;
   z-index: 10;
   inset: 0;
-  background: color-mix(in srgb, var(--semantic-color-background-canvas) 84%, transparent);
+  background: color-mix(in srgb, var(--semantic-color-background-canvas) 95%, transparent);
   opacity: 0;
   pointer-events: none;
   touch-action: none;
@@ -5498,40 +5516,108 @@ button.number {
 .hold-new ul {
   position: absolute;
   z-index: 11;
-  inset: auto 0 calc(76px + env(safe-area-inset-bottom)) auto;
+  inset: auto 0 calc(8px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column-reverse;
-  align-items: flex-end;
-  max-inline-size: 100%;
-  max-block-size: calc(100% - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  padding: 8px 16px 8px 24px;
+  max-block-size: calc(100% - 112px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 8px 16px;
   overflow: hidden auto;
   overscroll-behavior: contain;
   pointer-events: none;
   scrollbar-width: none;
 }
 
+/* The first row is level with the +, and its name stands beside it. */
 .hold-new li {
+  position: relative;
+  display: flex;
   flex: none;
-  max-inline-size: 100%;
+  justify-content: flex-end;
   padding: 2px 0;
 }
 
+.hold-new li:first-child {
+  padding: 5px 68px 5px 0;
+}
+
 .hold-new li button {
-  max-inline-size: 100%;
+  flex: none;
+  max-inline-size: 180px;
   min-block-size: 46px;
-  padding: 0 18px;
+  padding: 0 16px;
   overflow: hidden;
   border-radius: var(--round-full);
   background: linear-gradient(var(--fill), var(--fill)), var(--semantic-color-background-canvas);
   box-shadow: var(--semantic-shadow-popup);
   color: var(--semantic-color-text-primary);
+  font-size: 15px;
   font-weight: 500;
   pointer-events: auto;
   text-overflow: ellipsis;
   transform-origin: right;
-  transition: scale 100ms;
+  transition:
+    scale 100ms,
+    opacity 120ms;
   white-space: nowrap;
+}
+
+.hold-new li:first-child button {
+  max-inline-size: 112px;
+}
+
+/* In one column over all rows, however long their names, so that a thumb finds them without looking. */
+.hold-new li [data-way] {
+  position: absolute;
+  inset-inline-end: 188px;
+  display: grid;
+  place-items: center;
+  inline-size: 46px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: center;
+}
+
+.hold-new li [data-way="call"] {
+  inset-inline-end: 244px;
+}
+
+.hold-new [data-way] svg {
+  inline-size: 21px;
+  block-size: 21px;
+}
+
+.hold-new :is([data-near], [data-stays] li) [data-way] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.hold-new .picked {
+  position: absolute;
+  z-index: 11;
+  inset: calc(20px + env(safe-area-inset-top)) 20px auto;
+  display: grid;
+  gap: 4px;
+  color: var(--quiet);
+  pointer-events: none;
+}
+
+.hold-new .picked span {
+  font-size: var(--text-dense);
+}
+
+.hold-new .picked b {
+  color: var(--semantic-color-text-primary);
+  font-size: var(--text-title);
+}
+
+/* iOS opens its menu of pictures where this is. */
+.hold-new input[type="file"] {
+  position: fixed;
+  inline-size: 1px;
+  block-size: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .hold-new li button:is([data-over], :active) {
@@ -5541,15 +5627,15 @@ button.number {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hold-new li button {
+  .hold-new li button:not([data-way]) {
     animation: rise-to-thumb 180ms ease-out backwards;
   }
 
-  .hold-new li:nth-child(2) button {
+  .hold-new li:nth-child(2) button:not([data-way]) {
     animation-delay: 15ms;
   }
 
-  .hold-new li:nth-child(n + 3) button {
+  .hold-new li:nth-child(n + 3) button:not([data-way]) {
     animation-delay: 30ms;
   }
 }
@@ -5768,20 +5854,12 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   .settings-index {
     position: sticky;
     inset-block-start: 16px;
+    display: flex;
+    flex-direction: column;
     gap: 12px;
   }
 
-  .settings-index > .settings-card {
-    overflow: visible;
-    border-radius: 0;
-    background: none;
-  }
-
-  .settings-index > .settings-card > * {
-    border: 0;
-  }
-
-  .settings-index > .settings-card + .settings-card {
+  .settings-index > div + div {
     padding-block-start: 12px;
     border-block-start: var(--line);
   }
@@ -5801,14 +5879,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   .settings-index .item-head > svg:first-child {
     inline-size: 20px;
     block-size: 20px;
-  }
-
-  .settings-index .item-head > svg:last-child {
-    display: none;
-  }
-
-  .settings > .settings-index > .quiet {
-    padding-inline: 10px;
   }
 
   .box,
@@ -6066,19 +6136,77 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   padding-block-end: calc(40px + env(safe-area-inset-bottom));
 }
 
-.settings-index,
+.settings-parts,
 .settings-part {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 16px;
   min-inline-size: 0;
+}
+
+.settings-parts {
+  gap: 44px;
+}
+
+.settings-part {
+  scroll-margin-block-start: 16px;
+}
+
+.settings-part > h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 4px;
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: 28px;
+}
+
+.settings-strip {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  align-self: stretch;
+  align-items: center;
+  min-inline-size: 0;
+  margin-inline: 8px -12px;
+  padding-inline: 8px 40px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  pointer-events: auto;
+  mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 28px), transparent);
+}
+
+.settings-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-strip a {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-block-size: 44px;
+  padding-inline: 12px;
+  border-radius: var(--round-full);
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.settings-strip a[aria-current] {
+  background: var(--fill);
+  color: var(--semantic-color-text-primary);
+  font-weight: 600;
 }
 
 .settings-part > button {
   align-self: flex-start;
 }
 
-.settings > * > .quiet,
+.settings-parts > .quiet,
+.settings-part > .quiet,
 .settings-group > .quiet {
   padding-inline: 16px;
   font-size: var(--text-dense);
@@ -6090,7 +6218,8 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   gap: 8px;
 }
 
-.settings-group > h2 {
+.settings-group > h3 {
+  margin: 0;
   padding-inline: 16px;
   color: var(--quiet);
   font-size: var(--text-dense);

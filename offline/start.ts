@@ -20,7 +20,12 @@ export type OfflineWorker = {
 };
 
 /** Runs the Worker and its page here without containers, signed in to the stand-ins in this folder. */
-export async function startOffline(of: { port: number; state: string }): Promise<OfflineWorker> {
+export async function startOffline(of: {
+  port: number;
+  state: string;
+  /** Whether a saved file reloads the page and the Worker. */
+  watches?: boolean;
+}): Promise<OfflineWorker> {
   const url = `http://localhost:${of.port}`;
   const token = "offline";
   if (await isTaken(of.port)) {
@@ -38,7 +43,12 @@ export async function startOffline(of: { port: number; state: string }): Promise
     ]),
     {
       cwd: ROOT,
-      env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state },
+      env: {
+        ...process.env,
+        VITEST: "",
+        OFFLINE_STATE: of.state,
+        OFFLINE_WATCH: of.watches === true ? "on" : "off",
+      },
       stdio: "inherit",
       detached: true,
     },
@@ -118,7 +128,11 @@ function isTaken(port: number): Promise<boolean> {
 }
 
 if (import.meta.main) {
-  const { url, token } = await startOffline({ port: PORT, state: ".cloudflare/offline" });
+  const { url, token } = await startOffline({
+    port: PORT,
+    state: ".cloudflare/offline",
+    watches: true,
+  });
   console.log(`
 The page:    ${url}
 The CLI:     CLOUD_AGENTS_URL=${url} CLOUD_AGENTS_TOKEN=${token} node cli/cloud-agents.ts ls
