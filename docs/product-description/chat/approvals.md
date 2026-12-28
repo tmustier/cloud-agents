@@ -2,7 +2,7 @@
 
 ## Summary
 
-An approval belongs to **one call**, not to an agent, a draft or the idea of sending something. The difference from [a question](next-steps.md) is that here the call has already been prepared. “Approve” lets the service try it; “Don’t” refuses it. Sending a correction in the chat does **not** change it. To change a recipient, for example, type the change **on the card** and send it back instead. The owner of the agent decides, even if another person wrote to it.
+An approval belongs to **one call**, not to an agent, a draft or the idea of sending something. The difference from [a question](next-steps.md) is that here the call has already been prepared. “Approve” lets the service try it; “Don’t” refuses it. Sending a correction in the chat does **not** change it. To change a recipient, for example, type the change **[on the card](../pictures/current/email-change.png)** and send it back instead. The owner of the agent decides, even if another person wrote to it.
 
 Source: `src/approvals.ts`, `src/agent.ts` (`approvalExtension`, `#callConnector`), `web/approvals.tsx`.
 

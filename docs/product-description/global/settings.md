@@ -10,7 +10,7 @@ Source: `web/agent-list.tsx`, `web/settings.tsx`, `web/settings-parts.ts`, `web/
 
 ## The simple case
 
-An admin opens Members → “Who can open new agents” and selects “Workspace can prompt”. The default has not changed yet. The warning names the **owner** of each future agent, not necessarily the admin: workspace members can ask that agent to read the owner’s other agents and run commands with the owner’s sign-ins, connections and secrets at the owner’s cost. “Cancel” restores the saved choice. “Save” changes the starting point for future agents, not existing ones.
+An admin opens Members → “Who can open new agents” and selects “Workspace can prompt”. The [draft choice and warning](../pictures/current/workspace-sharing.png) are visible. The default has not changed yet. The warning names the **owner** of each future agent, not necessarily the admin: workspace members can ask that agent to read the owner’s other agents and run commands with the owner’s sign-ins, connections and secrets at the owner’s cost. “Cancel” restores the saved choice. “Save” changes the starting point for future agents, not existing ones.
 
 Source: `web/settings-workspace.tsx`, `web/workspace.ts`.
 
@@ -104,7 +104,7 @@ Source: `web/settings-projects.tsx`.
 
 `/settings/members` shows names, “(you)”, email or “No email on file”, and “Admin” or “Disabled” where applicable. Only admins can expand these rows to edit name, sign-in email and role, or choose “Add member”. The ID is set at creation. The deployment owner remains an admin. Adding an email does not grant entry through Cloudflare Access by itself.
 
-“Disable” asks again. Editing a disabled member leaves them disabled; “Enable” lets them in. Under “Who can open new agents”, members see the default and admins can change it as described above. Project and explicit choices take precedence.
+“Disable” asks again. Editing a disabled member [leaves them disabled](../pictures/current/disabled-member.png); “Enable” lets them in. Under “Who can open new agents”, members see the default and admins can change it as described above. Project and explicit choices take precedence.
 
 Source: `web/settings-workspace.tsx`, `src/members.ts`, `src/index.ts`.
 

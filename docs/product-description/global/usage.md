@@ -44,7 +44,7 @@ Choosing another range clears the previous figures, day span, project and expand
 
 ### When it ends
 
-Without a Cloudflare key, the note directs the reader to Settings → Platform keys → Add key with the choice “Cloudflare costs” (`cloudflare-analytics`) and permission “Account Analytics Read”. If any dataset fails, the month’s bill estimate is withheld. Other figures can include earlier successful readings. Matching errors share one explanation. Correcting the key makes the next analytics read eligible immediately.
+Without a Cloudflare key, [the note](../pictures/current/missing-costs.png) directs the reader to Settings → Platform keys → Add key with the choice “Cloudflare costs” (`cloudflare-analytics`) and permission “Account Analytics Read”. If any dataset fails, the month’s bill estimate is withheld. Other figures can include earlier successful readings. Matching errors share one explanation. Correcting the key makes the next analytics read eligible immediately.
 
 Source: `web/usage.tsx`, `web/hooks.ts`, `src/control.ts`, `src/cloudflare-costs.ts`.
 

@@ -23,7 +23,7 @@ Less than half the left tray snaps shut unless it was a flick over 0.5 px/ms. Ri
 - “Read” records the last known answer, not future ones. “Unread” is not offered for archived or running agents or before a known answer. A right swipe acts on release.
 - “Pin” and “Unpin” change the named agent. “Restore” brings an archived agent back.
 - “Later” on an active head offers preset times, “Pick a time” or “It has something new”. “Show” brings back a manually deferred family.
-- “Archive” on working agents offers “Stop it and archive” or “Let it work, hide it until it has news”. On eligible agents it goes directly to the brief undo period. Archive and Later take effect on screen before the request is committed.
+- “Archive” on working agents offers “Stop it and archive” or “Let it work, hide it until it has news”. When a watch, schedule or portal would end, the sheet explains the loss even at rest. Otherwise an idle agent goes straight to the brief undo period. Archive and Later take effect on screen before the request is committed.
 
 ### While the agent works
 

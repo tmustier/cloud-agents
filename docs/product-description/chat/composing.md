@@ -256,7 +256,7 @@ Read from code; the emulated phone has no on-screen keyboard, so none of this wa
 - Pressing anything inside the rounded field that is not the text (the "+", Send, Stop, the padding) does not take the caret out of the text, so the keyboard stays up after a send (seen in emulation: the caret was still in the box after pressing Send).
 - Opening the new-agent screen from a press focuses a hidden stand-in field during the press so that the keyboard opens, and the real box takes the caret over when the screen has slid in; the stand-in gives up after 2 s. Opening a chat does not open the keyboard.
 - Enter on the on-screen keyboard is a new line. The only way to send is the Send button.
-- The box has no swipe-back: a swipe that starts on the box does not go back to the list ([navigation](../foundations/navigation.md)).
+- A right swipe can go back from an unfocused box, but not from the box being edited ([navigation](../foundations/navigation.md)).
 
 Source: `web/main.tsx` (`followKeyboard`), `web/keyboard.ts`, `web/hooks.ts` (`go`), `Composer.InputGroup` and `Composer.Prompt` in `elanor-react` (`40dvh`).
 
