@@ -1,3 +1,5 @@
+import { DRAG_SURFACE } from "./haptics.ts";
+
 // agent-default (not a user rule): 2026-12-26 — how far a finger moves before it is clear which way it goes.
 const SLOP = 10;
 // agent-default (not a user rule): 2026-12-28 — over how long before it lets go a finger's speed is taken.
@@ -107,7 +109,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
         }
         isSwiping = true;
       }
-      if (event.cancelable) {
+      if (event.cancelable && elementOf(event.target)?.closest(DRAG_SURFACE) === null) {
         event.preventDefault();
       }
       swipes.move(from.what, by);

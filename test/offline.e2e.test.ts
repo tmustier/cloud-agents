@@ -2927,6 +2927,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
             touches: type === "touchend" ? [] : [at],
           }));
         };
+        let ticks = 0;
+        navigator.vibrate = () => (ticks += 1) > 0;
         touch("touchstart", 0, 0);
         const path = ${JSON.stringify(path)};
         for (const [by, down] of path) {
@@ -2937,7 +2939,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const over = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2);
         touch("touchend", ...path.at(-1));
         const { pointerEvents, visibility } = getComputedStyle(document.querySelector(".list"));
-        return pointerEvents + " " + visibility + (over.closest(".chat") === null ? ", + over the chat" : "");
+        return pointerEvents + " " + visibility + (over.closest(".chat") === null ? ", + over the chat" : "") + ", " + ticks + " ticks";
       })()`);
     const open = async () => {
       await phone.page.run("history.forward()");
@@ -2961,7 +2963,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         ],
       ] satisfies Array<[string, number, Array<[number, number]>]>) {
         await open();
-        expect(await swipe(selector, x, path)).toEqual({ value: "auto visible" });
+        expect(await swipe(selector, x, path)).toEqual({ value: "auto visible, 1 ticks" });
         await phone.until(`location.pathname === "/" && document.querySelector(".chat") === null`);
       }
       await open();

@@ -1,7 +1,13 @@
+import { hapticDrag } from "ios-haptics";
+
 // agent-default (not a user rule): 2026-12-28 — how long Android vibrates for a tap.
 const TAP_MS = 10;
 
 const touch = window.matchMedia("(pointer: coarse)");
+/** What `ticksDrags` was given. */
+export const DRAG_SURFACE = ".drag-strip > div";
+const canVibrate = "vibrate" in navigator;
+const hasSwitch = "switch" in HTMLInputElement.prototype;
 
 /**
  * A `ref` that lets a phone tick when its button is tapped.
@@ -16,12 +22,12 @@ export function ticks(button: HTMLButtonElement | null): (() => void) | undefine
   if (button === null || !touch.matches || (button.type === "submit" && button.form !== null)) {
     return undefined;
   }
-  if ("vibrate" in navigator) {
+  if (canVibrate) {
     const vibrate = () => navigator.vibrate(TAP_MS);
     button.addEventListener("click", vibrate);
     return () => button.removeEventListener("click", vibrate);
   }
-  if (!("switch" in HTMLInputElement.prototype)) {
+  if (!hasSwitch) {
     return undefined;
   }
   const knob = document.createElement("input");
@@ -56,10 +62,10 @@ export type HeldTicks = { readonly tick: () => void; readonly stop: () => void }
  * waits until it stirs: https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/CheckboxSwitch.cpp
  */
 export function ticksWhileHeld(button: HTMLButtonElement): HeldTicks {
-  if ("vibrate" in navigator) {
+  if (canVibrate) {
     return { tick: () => navigator.vibrate(TAP_MS), stop: () => {} };
   }
-  if (!touch.matches || !("switch" in HTMLInputElement.prototype)) {
+  if (!touch.matches || !hasSwitch) {
     return { tick: () => {}, stop: () => {} };
   }
   const knob = document.createElement("input");
@@ -106,4 +112,28 @@ export function ticksWhileHeld(button: HTMLButtonElement): HeldTicks {
     },
     stop: () => knob.remove(),
   };
+}
+
+/** Whether a drag ticks only when it starts on what `ticksDrags` was given, as on iOS. */
+export const needsDragStrip = touch.matches && hasSwitch && !canVibrate;
+
+/**
+ * A `ref` for what lies over the place where a drag that ticks starts. On iOS it holds a switch that the finger is
+ * on all along, so a drag that starts there scrolls nothing, and one shorter than about a quarter of a second does
+ * not tick.
+ */
+export function ticksDrags(surface: HTMLElement | null): (() => void) | undefined {
+  return surface === null ? undefined : hapticDrag(surface).destroy;
+}
+
+/** Ticks while a finger drags that went down on `target`. */
+export function tickDrag(target: Element): void {
+  if (canVibrate) {
+    navigator.vibrate(TAP_MS);
+    return;
+  }
+  const surface = target.closest<HTMLElement>(DRAG_SURFACE);
+  if (surface !== null) {
+    hapticDrag(surface).trigger();
+  }
 }

@@ -30,6 +30,7 @@ import {
 import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { archivePlan, lossOf, stopLabel } from "./archive.ts";
+import { needsDragStrip, ticksDrags } from "./haptics.ts";
 import type { ReplyHandle } from "./hooks.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
@@ -1125,6 +1126,11 @@ export function Chat({
               : problem
           }
         />
+        {needsDragStrip && (
+          <div className="drag-strip" aria-hidden="true">
+            <div ref={ticksDrags} />
+          </div>
+        )}
         <div className="dock">
           {toEndPresence.mounted && (
             <button
