@@ -249,9 +249,7 @@ const LIST_MS = 1000;
 
 async function deliverDecision(
   control: ReturnType<typeof controlForOwner>,
-  { agentId, taskId, key }: DecidedApproval,
-  allow: boolean,
-  reason?: string,
+  { agentId, taskId, key, decision: { allow, reason } }: DecidedApproval,
 ) {
   const result = await exports.Agent.getByName(agentId).decide(taskId, key, allow, reason);
   if (result === "closed" || result === "not_found") {
@@ -263,7 +261,6 @@ async function deliverDecision(
   if (result !== "delivered" && result !== "duplicate") {
     throw new Error("The agent could not take this decision.");
   }
-  await control.markApprovalDelivered(agentId, taskId, key);
   return result;
 }
 
@@ -826,7 +823,7 @@ async function answerApi(
         if ("conflict" in approval) {
           return json({ error: approval.conflict }, 409);
         }
-        const delivered = await deliverDecision(control, approval, body["allow"], reason);
+        const delivered = await deliverDecision(control, approval);
         return typeof delivered === "string"
           ? json({ ...approval, delivered })
           : json({ error: delivered.conflict }, 409);
@@ -1634,7 +1631,7 @@ async function answerApi(
             409,
           );
         const warnings: Array<string> = [];
-        if (stops === true || (ends !== undefined && ends.length > 0)) {
+        if (stops === true || ends !== undefined) {
           const plan = await control.archivePlan(owner, id);
           if (ends !== undefined && addedSince(ends, plan.ends)) {
             return changed();
@@ -2082,12 +2079,7 @@ async function handleSlackInteractions(
     if ("conflict" in approval) {
       throw new Error(approval.conflict);
     }
-    const delivered = await deliverDecision(
-      control,
-      approval,
-      allow,
-      allow ? undefined : "Refused from Slack",
-    );
+    const delivered = await deliverDecision(control, approval);
     if (typeof delivered !== "string") {
       throw new Error(delivered.conflict);
     }

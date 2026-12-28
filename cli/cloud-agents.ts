@@ -881,7 +881,7 @@ async function main(argv: Array<string>): Promise<void> {
       const {
         options,
         words: [id, ...words],
-      } = messageArgs(rest, ["--queue", "--wait", "--steer"]);
+      } = messageArgs(rest, ["--queue", "--wait", "--steer"], ["--request-id"]);
       const requestId = option(options, "--request-id") ?? randomUUID();
       const queue = flag(options, "--queue");
       if (flag(options, "--steer") && queue) {
@@ -1441,7 +1441,7 @@ function loadConfig(): Config {
   return { url: parsed["url"], token: parsed["token"] };
 }
 
-function messageArgs(args: Array<string>, flags: Array<string>) {
+function messageArgs(args: Array<string>, flags: Array<string>, sendOptions?: Array<string>) {
   let at = 0;
   while (args[at]?.startsWith("--")) {
     const name = need(args[at]);
@@ -1457,7 +1457,16 @@ function messageArgs(args: Array<string>, flags: Array<string>) {
       at += 2;
     }
   }
-  return { options: args.slice(0, at), words: args.slice(at) };
+  const words = args.slice(at);
+  if (sendOptions !== undefined) {
+    const misplaced = words.find((word) => flags.includes(word) || sendOptions.includes(word));
+    if (misplaced !== undefined) {
+      throw new Error(
+        `Put ${misplaced} before the agent id, or put -- before the agent id to send it as text.`,
+      );
+    }
+  }
+  return { options: args.slice(0, at), words };
 }
 
 function checkOptions(options: Array<string>) {

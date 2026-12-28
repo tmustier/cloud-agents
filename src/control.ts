@@ -130,6 +130,7 @@ registerLazyOAuthFlows();
 export type { ApprovalDecision };
 
 export type DecidedApproval = {
+  decision: ApprovalDecision;
   agentId: string;
   taskId: string;
   key: string;
@@ -1104,6 +1105,17 @@ export class Control extends DurableObject<Env> {
   }
 
   approvals(pendingOnly: boolean): Array<ApprovalRecord> {
+    return this.#approvalRows(pendingOnly ? "pending" : "history");
+  }
+
+  #approvalRows(kind: "pending" | "history" | "undelivered"): Array<ApprovalRecord> {
+    const query = {
+      pending:
+        "WHERE decision IS NULL AND withdrawn_at IS NULL AND until > ? ORDER BY created_at DESC",
+      undelivered:
+        "WHERE decision IS NOT NULL AND delivered_at IS NULL AND withdrawn_at IS NULL AND until > ?",
+      history: "WHERE ? IS NOT NULL ORDER BY created_at DESC LIMIT 100",
+    };
     return this.ctx.storage.sql
       .exec<{
         key: string;
@@ -1119,10 +1131,7 @@ export class Control extends DurableObject<Env> {
         withdrawn_at: number | null;
         owner: string | null;
         requester: string | null;
-      }>(
-        `SELECT * FROM approvals ${pendingOnly ? "WHERE decision IS NULL AND withdrawn_at IS NULL AND until > ?" : "WHERE ? IS NOT NULL"} ORDER BY created_at DESC LIMIT 100`,
-        Date.now(),
-      )
+      }>(`SELECT * FROM approvals ${query[kind]}`, Date.now())
       .toArray()
       .map((row) => {
         const owner = this.#owner();
@@ -1188,15 +1197,12 @@ export class Control extends DurableObject<Env> {
   #decide(prefix: string, allow: boolean, reason?: string, of?: AskingCall): DecidedApproval {
     const now = Date.now();
     const { agentId, taskId, key, tool, argumentsJson, draftJson, decision } = approvalToDecide(
-      { pending: this.approvals(true), recent: this.approvals(false) },
+      { pending: this.approvals(true), recent: this.#approvalRows("undelivered") },
       { prefix, allow, of: of ?? this.#onlyCall(prefix) },
       now,
     );
+    const made = decision ?? { allow, at: now, ...(reason && { reason }) };
     if (decision === undefined) {
-      const made: ApprovalDecision = { allow, at: now };
-      if (reason) {
-        made.reason = reason;
-      }
       this.ctx.storage.sql.exec(
         "UPDATE approvals SET decision = ? WHERE agent_id = ? AND task_id = ? AND key = ?",
         JSON.stringify(made),
@@ -1207,6 +1213,7 @@ export class Control extends DurableObject<Env> {
       this.#syncAgentApprovalCount(agentId);
     }
     return {
+      decision: made,
       agentId,
       taskId,
       key,

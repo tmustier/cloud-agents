@@ -37,6 +37,10 @@ it("stops reading options at the task or agent and rejects empty messages", () =
   expect(
     run(["send", "--request-id", "same", "--", "agent", "--queue", "--force"]).stdout,
   ).toContain('"text":"--queue --force","steer":true,"id":"cli:same"');
+  const misplaced = run(["send", "agent", "hi", "--wait"]);
+  expect(misplaced.stderr).toContain("before the agent id");
+  expect(misplaced.stdout).toBe("");
+  expect(run(["send", "--", "agent", "hi", "--wait"]).stdout).toContain('"text":"hi --wait"');
   expect(run(["send", "agent"]).status).toBe(1);
   expect(run(["send", "--queue", "agent", "-"], {}, "hello").stdout).toContain(
     '"text":"hello","steer":false',

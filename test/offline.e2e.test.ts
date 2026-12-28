@@ -192,6 +192,66 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await rows("/approvals")).toEqual([]);
   });
 
+  it("keeps one delivered decision when two approval buttons are pressed together", async () => {
+    const id = await start(mail("twice@example.com"));
+    const { taskId, key } = await asked(id);
+    const decide = () =>
+      worker.api("POST", `/approvals/${String(key)}`, { allow: true, agentId: id, taskId });
+    const results = await Promise.allSettled([decide(), decide()]);
+    expect(results.some((result) => result.status === "fulfilled")).toBe(true);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        expect(String(result.reason)).toContain("No pending approval");
+      }
+    }
+    await says(id, "assistant", "twice@example.com");
+    const row = (await rows("/approvals?all=1")).find((one) => one["agentId"] === id);
+    expect(row?.["deliveredAt"]).toBeTypeOf("number");
+    expect(row?.["withdrawnAt"]).toBeUndefined();
+  });
+
+  it("does not abort a newer turn when catching up with an earlier send", async () => {
+    const id = await start("First turn");
+    await says(id, "assistant", "You said: First turn");
+    await worker.api("POST", `/agents/${id}/messages`, {
+      id: "second",
+      text: mail("second@example.com"),
+    });
+    await approval(id);
+    await worker.api("POST", `/agents/${id}/abort`, { onlyPending: ["first"] });
+    expect(await agent(id)).toMatchObject({ status: "waiting_approval", pendingApprovals: 1 });
+    await worker.api("POST", `/agents/${id}/abort`, { onlyPending: ["second"] });
+    await vi.waitFor(
+      async () => expect(await agent(id)).toMatchObject({ pendingApprovals: 0 }),
+      WAIT,
+    );
+  });
+
+  it("keeps an idle agent’s question and line through a family stop", async () => {
+    const id = await start(ask({ question: "Which day?" }));
+    await vi.waitFor(
+      async () =>
+        expect(await listing(id)).toMatchObject({
+          status: "idle",
+          needsYou: "question",
+          asks: [{}],
+        }),
+      WAIT,
+    );
+    const before = await listing(id);
+    await worker.api("POST", `/agents/${id}/stop`, { tree: true });
+    await vi.waitFor(
+      async () =>
+        expect(await listing(id)).toMatchObject({
+          status: "stopped",
+          needsYou: "question",
+          asks: before?.["asks"],
+          activity: before?.["activity"],
+        }),
+      WAIT,
+    );
+  });
+
   it("withdraws only the stopped call, even when another task asks for the same approval", async () => {
     const task = mail("stopped@example.com");
     const id = await start(task);
@@ -982,7 +1042,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       const here = { target: "runner:watched", cwd };
       const hung = await start('/bash {"command":"echo begun; sleep 600 && touch late.txt"}', here);
       await says(hung, "tool error", "begun");
-      await says(hung, "assistant", "wut interrupted you: you had been blocked");
+      await says(hung, "assistant", "The watchdog interrupted you: you had been blocked");
       const same = '/bash {"command":"sleep 0.4; echo again"}';
       const loops = await start(Array.from({ length: 60 }, () => same).join("\n"), here);
       await says(loops, "assistant", "it makes the same call again and again");
