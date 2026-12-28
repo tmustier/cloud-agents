@@ -19,6 +19,7 @@ import {
 import type { PortalPlace, PortalRow } from "../src/portals.ts";
 import { assetAnswer, webRefusal, webRequest } from "../src/web.ts";
 
+const withoutDomain = (path: string) => webRequest(new URL(`https://agents.example${path}`), false);
 const AGENT = "0f9b6a52-7c1e-4d5e-9f3b-2a4c6e8d0b1f";
 const HOST = `${AGENT}-3000.portals.example`;
 const PLACE = { agent: AGENT, port: 3000 };
@@ -319,13 +320,11 @@ describe("portals on the page", () => {
     expect(policy()).toMatch(/frame-src 'self'$/);
   });
 
-  it("answers nothing about them without a domain", () => {
-    for (const path of ["/portal/a1/3000", "/a/a1/portal/3000", "/api/agents/a1/portals"]) {
-      const url = new URL(`https://agents.example${path}`);
-      expect(webRequest(url, true)).toBeDefined();
-      expect(webRequest(url, false)).toBeUndefined();
-    }
-    expect(webRequest(new URL("https://agents.example/a/a1"), false)).toEqual({ kind: "page" });
+  it("keeps a way back on a portal link even without a domain, with the API off", () => {
+    expect(withoutDomain("/a/a1/portal/3000")).toEqual({ kind: "page" });
+    expect(withoutDomain("/portal/a1/3000")).toMatchObject({ kind: "portal" });
+    expect(withoutDomain("/api/agents/a1/portals")).toBeUndefined();
+    expect(withoutDomain("/a/a1")).toEqual({ kind: "page" });
   });
 
   it("must be on a registered domain of their own", () => {

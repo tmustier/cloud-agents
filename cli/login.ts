@@ -36,6 +36,9 @@ export async function login(ask: Ask, provider: string, method: string | undefin
     if (isJsonObject(asked)) {
       const options = Array.isArray(asked["options"]) ? asked["options"].filter(isJsonObject) : [];
       const choices = options.map((option) => text(option["id"])).join(", ");
+      if (!process.stdin.isTTY) {
+        throw new Error("Run login in a terminal to answer the provider’s prompt");
+      }
       const lines = createInterface({ input: process.stdin, output: process.stderr });
       const answer = await lines.question(
         `${text(asked["message"]) ?? ""}${choices === "" ? "" : ` (${choices})`} `,

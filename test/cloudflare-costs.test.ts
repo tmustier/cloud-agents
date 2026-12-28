@@ -164,6 +164,22 @@ it("reads again only the latest days once a dataset was read, and keeps what fai
   expect(report.readAt).toBe(later);
 });
 
+it("groups matching analytics failures and allows a new key to retry immediately", async () => {
+  const book = ledger();
+  await book.read(
+    async () => {
+      throw new Error("bad key");
+    },
+    "acct",
+    AGENTS,
+    NOW,
+  );
+  expect(book.report("ada", [], NOW).problem?.match(/bad key/g)).toHaveLength(1);
+  expect(book.readAt()).toBe(NOW);
+  book.invalidate();
+  expect(book.readAt()).toBeUndefined();
+});
+
 it("splits a window whose answer fills the rows it may have", async () => {
   const book = ledger();
   const asked: Array<AnalyticsQuery> = [];

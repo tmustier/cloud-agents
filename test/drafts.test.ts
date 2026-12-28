@@ -74,7 +74,7 @@ describe("a draft on the page", () => {
 
   it("is left to the Worker while it is sent, which forgets it with the message", async () => {
     drafts.storeDraft("a", ["Yes"]);
-    const settle = drafts.keepWhileSent("a", ["Yes"]);
+    const settle = drafts.keepWhileSent("a", ["Yes"], "first");
     drafts.storeDraft("a", []);
     const release = await drafts.holdDraft("a");
     await vi.runAllTimersAsync();
@@ -89,7 +89,7 @@ describe("a draft on the page", () => {
 
   it("comes back before what was written meanwhile, in the box that is open by then", async () => {
     drafts.storeDraft("a", ["Yes"]);
-    const settle = drafts.keepWhileSent("a", ["Yes"]);
+    const settle = drafts.keepWhileSent("a", ["Yes"], "first");
     drafts.storeDraft("a", []);
     drafts.storeDraft("a", ["more"]);
     const taken: Array<unknown> = [];
@@ -109,6 +109,19 @@ describe("a draft on the page", () => {
       JSON.stringify({ message: ["more"], at: 5, isSaved: false, leaving: ["Yes"] }),
     );
     expect(drafts.storedDraft("a")).toEqual(["Yes", "\n\n", "more"]);
+  });
+
+  it("matches interrupted sends by key on reload, including repeated text", () => {
+    const pending = [
+      { message: ["Yes"], key: "first" },
+      { message: ["Yes"], key: "second" },
+    ];
+    kept.set("draft/a", JSON.stringify({ message: [], pending, at: 1, isSaved: false }));
+    expect(drafts.recoverDraft("a", new Set(["first"]))).toEqual({
+      message: ["Yes"],
+      retry: "second",
+    });
+    expect(drafts.storedDraft("a")).toEqual(["Yes"]);
   });
 
   it("gives way to a newer one written elsewhere", async () => {

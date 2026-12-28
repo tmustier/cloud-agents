@@ -1,0 +1,106 @@
+# Questions and next steps
+
+## Summary
+
+An agent can put a specific decision to its owner. This makes a **question**, with a place to answer it in the chat, and a reason for it to stay in Needs you. An agent can also simply write a question. In that case a second model may suggest replies; reading the answer clears the flag even if the owner does nothing else. Neither kind of question approves a waiting tool. See [Approvals](approvals.md).
+
+| Where it came from | What you see | What one press does |
+| --- | --- | --- |
+| The agent’s `ask_owner`, one question | A card below the work, sometimes with a reason, choices, their consequences and “agent pick” | One choice answers, with five seconds to undo. “Something else…” starts a written answer instead. |
+| Several questions | One group. Each has its own choices or a text field | Select or clear a choice. “Take the agent’s picks” fills unanswered questions with recommendations, if any. It does **not** send. |
+| The small model’s reading of an answer | A short row above the message box. The words are suggestions, not necessarily the agent’s | An arrow with “Yes” or “No” sends at once. Any other suggestion goes into the message box to edit or send. |
+| Finished work on a tracked branch | Archive can appear above the box | The same action as Archive in the header. See [Archiving](archiving.md). |
+
+There are no reply buttons in the list. A list row can say what is being asked; open the chat to answer. Ship, Review and Next are no longer actions here.
+
+Source: `web/questions.tsx`, `web/next-steps.tsx`, `web/chat.tsx`, `web/settled.ts`, `web/page.css` (`.dock`, `.next-wrap`), `src/outcome.ts`.
+
+## The simple case
+
+“Open a pull request for the rain alerts?” The agent recommends “Open it” and says what this would do. To say “Open it tomorrow”, press “Something else…” and type that. Typing the exact words of an option does not select it or clear what you were writing. Even the character after “Open it” matters. Press Send. The answer briefly replaces the card, with Undo. When it goes through, the message carries both the question and the words “→ Open it tomorrow”. The reply is not the opening of the pull request: the agent still has to do that.
+
+[Writing a different answer](../pictures/current/own-words.png) · [Changing a choice in a group](../pictures/current/changing-a-pick.png). Preview, 402 × 780.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open: agent asks
+    Open --> Editing: type or choose among several questions
+    Editing --> Editing: change answer or take picks
+    Open --> Held: pick on lone question, or Skip
+    Editing --> Held: Send or Skip all
+    Held --> Editing: Undo
+    Held --> Sending: time runs out or page hidden
+    Sending --> Open: failed, still open
+    Sending --> Open: batch partly answered, others remain
+    Sending --> Closed: received or no longer open
+    Open --> Closed: owner writes, agent withdraws or run aborted
+    Editing --> Closed: withdrawn or replaced
+    Closed --> Open: new question, new identity
+```
+
+### Starting
+
+The agent can ask while still working. It sends the whole set every time: at most ten questions, with no options or two to five each. An empty set withdraws them. A question repeated exactly keeps its identity even if other questions have come and gone. A change in its wording, reason, choices, effects or recommendation makes it a **new** question. A pending answer to the earlier one cannot decide the new one.
+
+The first opening of a chat tries to place a question or approval in view. On a long card scroll down for the remaining choices and controls. A question stays open across reading, wakes and other work. Its answers are for the owner of the agent, not another member who can write to it. A child working solely for its parent is directed to put questions to that parent instead.
+
+Source: `src/asks.ts` (`readAsks`), `src/agent.ts` (`ask_owner`, `#report`), `src/outcome.ts` (`attentionOf`), `web/chat.tsx`.
+
+### Ending at once
+
+Skip closes without waking the agent. In a group it says “Skip all”; this includes questions a person has picked but not sent. The agent learns of the skip with the owner’s next message. Undo before expiry puts the choices back. Changing to an empty text field removes the previous choice from the count. Blank or space-only answers do not count.
+
+### Becoming a run
+
+“Send 2 of 3” submits precisely the two named questions, in question order. The message names the ones still open. A return key in a filled answer field submits the selected answers as well. The page holds the press, then sends it with a unique message ID. An answer greater than 4,000 characters is rejected by the service. If even one of the named questions has already closed, the batch fails rather than silently sending only some of it. Simultaneous answers are settled in order. An owner’s ordinary message supersedes the open set; a member’s message does not.
+
+Source: `web/questions.tsx`, `web/held.tsx`, `web/list-motion.ts`, `src/index.ts` (`messages`, `skip`), `src/agent.ts` (`deliver`, `#settleInOrder`, `skipAsks`), `src/asks.ts` (`settle`, `skip`).
+
+### While the agent works
+
+Answering is sending a message, not an interruption of a tool call. The agent can read it when the run allows. A still-open card can coexist with a live stream or an approval. A second question does not answer the first one. When the owner answers, the list can show the agent going back to work before the next read from the Worker. An approval takes priority over an open question.
+
+### When it ends
+
+If there is no explicit question, the small model’s suggestions can arrive after the answer. They require a live, settled conversation, its last entry in view and the same entry number in the list. Writing in the box hides that row, not the question card. Erasing the draft can reveal it again. Sending a suggested Yes or No hides sending actions for that answer at once. The press names the outcome that offered it. If a different question has arrived, even another Yes/No question, the Worker refuses the old press. An edited draft instead belongs to the person writing it. On failure they can return with an error. Unlike an explicit question the model’s guess that the owner is needed is not a durable request to decide something. Reading clears that guess.
+
+Source: `web/settled.ts`, `web/next-steps.tsx`, `src/outcome.ts` (`judge`, `attentionOf`), `src/agent.ts` (`#judgeRun`).
+
+## Variants
+
+| | Set before | Changed during |
+| --- | --- | --- |
+| Device | Same questions on a phone and a wide page. On the phone, moving to the list hides them. | Resizing does not send a reply. The keyboard leaves less room to see a long group. |
+| Agent | Explicit questions can arrive before the end. Suggestions follow an answer. | The agent can replace or withdraw the set while you are composing. |
+| Access | Only the owner sees the question controls. | Decisions use the current access and question IDs, not the age of the page. |
+| Keys | Numbers select on the first unanswered question, including its numbered “Something else…”. Enter sends selections, Z undoes the newest held action. | In a field the keys type. Enter on a focused button belongs to that button. |
+
+Source: `web/shortcuts.ts`, `web/palette.tsx`, `web/questions.tsx`, `src/sharing.ts`.
+
+## Cancel and interrupt
+
+| Interrupt | What happens |
+| --- | --- |
+| Stop | Aborting a run clears its questions. A submitted answer may already be a queued message. A late answer cannot reopen a cleared question. |
+| Ordinary message | From the owner it supersedes the open questions on acceptance. It is not a decision about a [gated call](approvals.md). |
+| Back, another chat or palette | Leaving a chat can lose unsent choices or words. The countdown is page-wide. Undo also has a keyboard shortcut. |
+| Run ends, fails, or another question arrives | A normal answer does not settle a question. The agent can explicitly replace the set. A failure can coexist with a question. |
+| A schedule, watch or child wakes it | A wake is not an answer. If the agent now has enough, it can withdraw the question. |
+| Reload, lock, hide, quit | Hiding dispatches holds early. A reload discards local editing. A hard kill can lose a press before dispatch. Pending server questions return with the list. |
+| No network, lost stream, sign-out | No new suggested replies while the chat is cut off. A failed answer can show a problem; a lost response may follow an accepted answer. Reopen to check. |
+| Another device or member | No shared draft of a card answer. Of two owner answers to the same question, one can be accepted. The other device can still show the old card until refreshed. |
+| Archive, move, restore | A move or rename does not answer a question. Stop-and-archive can end the run. Archived questions remain recorded but have no answer controls. Restore makes them available again without sending a message. |
+| Resize or cancelled touch | No change to the agent without a completed press. |
+
+## Interactions with other systems
+
+- **Storage.** Questions and accepted messages live with the agent. The list has a copy of open questions. Unsent choices are in the mounted card; the message-box draft is separate.
+- **Notifications and unread.** A read, open question is actionable. A guess from the last answer alone is not enough to keep a read chat in Needs you. A question notification is not proof a person read it.
+- **Slack, Pi and CLI.** The question is also available as text; see [Slack](../interfaces/slack.md), [Pi](../interfaces/pi-plugin.md) and [CLI](../interfaces/cli.md) for which replies are tied to a particular question.
+- **Accessibility.** Each group is labelled with its question, choices report whether they are pressed, and the text field names the question it answers. A held choice is a status with an Undo button. Assistance from an actual screen reader was not tested.
+
+## Edge cases and verification
+
+`test/asks.test.ts` covers reissue, revised consequences, stale or repeated IDs, partial answers and skips. The offline Worker exercises grouped picks, changing to words, keyboard shortcuts, an owner writing instead, concurrent answers and a shared agent. `test/ui/page.rules.ts` checks that a text answer cannot coexist with a silently selected option or an enabled empty Send. See [verdicts](../verdicts/approvals.md).

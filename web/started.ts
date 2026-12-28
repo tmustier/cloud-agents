@@ -1,3 +1,6 @@
+import { signOf } from "../clients/pi-roam/agent-groups.ts";
+import type { Mark } from "../clients/pi-roam/agent-groups.ts";
+import type { AgentNode } from "../clients/pi-roam/agent-tree.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 
 /** What the agents below one are up to, in a few words. */
@@ -14,3 +17,17 @@ export function startedWords(below: ReadonlyArray<AgentRow>): string {
     ...(asking === 0 ? [] : [`${asking} ${asking === 1 ? "asks" : "ask"} you`]),
   ].join(" · ");
 }
+
+const FIRST: ReadonlyArray<Mark> = [
+  "needsYou",
+  "failed",
+  "working",
+  "retrying",
+  "waiting",
+  "unread",
+  "done",
+  "none",
+];
+
+export const childOrder = (a: AgentNode, b: AgentNode) =>
+  FIRST.indexOf(signOf(a)) - FIRST.indexOf(signOf(b));

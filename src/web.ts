@@ -1,7 +1,7 @@
 import type { PortalPlace } from "./portals";
 
 const PAGE =
-  /^\/(?:$|new$|standing$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|portal\/\d{1,5}))?$)/;
+  /^\/(?:$|new$|scheduled$|standing$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|portal\/\d{1,5}))?$)/;
 const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js)$/;
 const PORTAL = /^\/portal\/([\w-]{1,100})\/(\d{1,5})$/;
 const API = "/api";
@@ -66,9 +66,6 @@ export type WebRequest =
 
 /** What of the browser's page `url` asks for; undefined for the token API. */
 export function webRequest(url: URL, hasPortals = false): WebRequest | undefined {
-  if (!hasPortals && /\/portals?(?:\/|$)/.test(url.pathname)) {
-    return undefined;
-  }
   if (PAGE.test(url.pathname)) {
     return { kind: "page" };
   }
@@ -80,6 +77,9 @@ export function webRequest(url: URL, hasPortals = false): WebRequest | undefined
     const path = url.searchParams.get("to");
     const place = { agent, port: Number(port) };
     return path === null ? { kind: "portal", place } : { kind: "portal", place, path };
+  }
+  if (!hasPortals && /\/portals(?:\/|$)/.test(url.pathname)) {
+    return undefined;
   }
   if (url.pathname.startsWith(`${API}/`)) {
     const inner = new URL(url);

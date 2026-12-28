@@ -91,6 +91,7 @@ const kindOf = (path: string) => webRequest(new URL(`https://agents.example${pat
 
 it("keeps the page's addresses apart from those of the token API", () => {
   expect(kindOf("/standing")).toBe("page");
+  expect(kindOf("/scheduled")).toBe("page");
   expect(kindOf("/usage")).toBe("page");
   expect(kindOf("/settings")).toBe("page");
   expect(kindOf("/settings/secrets")).toBe("page");
@@ -294,7 +295,7 @@ it("sends a comment on a changed line with the line it is about", () => {
   };
   expect(toSend([chip, "Then push.", { ...chip, on: "`b.ts` line 3" }])).toEqual({
     files: [],
-    text: "On `web/a.ts` line 12:\n> const a = 1;\n\nRename it.\n\nThen push.\n\nOn `b.ts` line 3:\n> const a = 1;\n\nRename it.",
+    text: "On `web/a.ts` line 12:\n```\nconst a = 1;\n```\n\nRename it.\n\nThen push.\n\nOn `b.ts` line 3:\n```\nconst a = 1;\n```\n\nRename it.",
   });
 });
 

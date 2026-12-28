@@ -41,17 +41,25 @@ import type { BranchHead } from "./landing";
 import { Landings } from "./landings";
 import { quietFamilies } from "./quiet";
 import type { Ask } from "./asks";
+import { addedSince, archiveEnds } from "./archive";
 import {
   withOldBackups,
   writeAsked,
   writeLater,
   writeReport,
+  writeRestored,
   writeSeen,
   writeSeenBelow,
   writeStep,
 } from "./agent-rows";
 import { writeEgress } from "./egress-rows";
-import { agentPage, deliverToOwner, slackPerson, tellOwner } from "./owner-message";
+import {
+  agentPage,
+  deliverToOwner,
+  slackPerson,
+  tellOwner,
+  transientSlackError,
+} from "./owner-message";
 import type { Notified } from "./owner-message";
 import type { Delivery } from "./owner-message";
 import { ProjectSnapshots } from "./project-snapshots";
@@ -122,6 +130,7 @@ registerLazyOAuthFlows();
 export type { ApprovalDecision };
 
 export type DecidedApproval = {
+  decision: ApprovalDecision;
   agentId: string;
   taskId: string;
   key: string;
@@ -404,6 +413,7 @@ export class Control extends DurableObject<Env> {
 				owner TEXT, requester TEXT,
 				PRIMARY KEY (agent_id, task_id, key))`);
       ensureColumn(this.ctx.storage.sql, "approvals", "delivered_at", "INTEGER");
+      ensureColumn(this.ctx.storage.sql, "approvals", "withdrawn_at", "INTEGER");
       ensureColumn(this.ctx.storage.sql, "approvals", "owner", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "requester", "TEXT");
       ensureColumn(this.ctx.storage.sql, "approvals", "draft", "TEXT");
@@ -455,6 +465,9 @@ export class Control extends DurableObject<Env> {
 
   putCredential(owner: string, provider: string, credential: Credential): void {
     this.#write(owner, provider, credential);
+    if (provider === CLOUDFLARE_KEY) {
+      this.#cloudflare.invalidate();
+    }
     this.#forgetLimits(owner, provider);
   }
 
@@ -1075,7 +1088,7 @@ export class Control extends DurableObject<Env> {
     }
     const existing = this.ctx.storage.sql
       .exec<{ decision: string | null }>(
-        "SELECT decision FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ?",
+        "SELECT decision FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ? AND withdrawn_at IS NULL",
         agentId,
         ask.taskId,
         ask.key,
@@ -1111,6 +1124,17 @@ export class Control extends DurableObject<Env> {
   }
 
   approvals(pendingOnly: boolean): Array<ApprovalRecord> {
+    return this.#approvalRows(pendingOnly ? "pending" : "history");
+  }
+
+  #approvalRows(kind: "pending" | "history" | "undelivered"): Array<ApprovalRecord> {
+    const query = {
+      pending:
+        "WHERE decision IS NULL AND withdrawn_at IS NULL AND until > ? ORDER BY created_at DESC",
+      undelivered:
+        "WHERE decision IS NOT NULL AND delivered_at IS NULL AND withdrawn_at IS NULL AND until > ?",
+      history: "WHERE ? IS NOT NULL ORDER BY created_at DESC LIMIT 100",
+    };
     return this.ctx.storage.sql
       .exec<{
         key: string;
@@ -1123,12 +1147,10 @@ export class Control extends DurableObject<Env> {
         created_at: number;
         decision: string | null;
         delivered_at: number | null;
+        withdrawn_at: number | null;
         owner: string | null;
         requester: string | null;
-      }>(
-        `SELECT * FROM approvals ${pendingOnly ? "WHERE decision IS NULL AND until > ?" : "WHERE ? IS NOT NULL"} ORDER BY created_at DESC LIMIT 100`,
-        Date.now(),
-      )
+      }>(`SELECT * FROM approvals ${query[kind]}`, Date.now())
       .toArray()
       .map((row) => {
         const owner = this.#owner();
@@ -1152,6 +1174,9 @@ export class Control extends DurableObject<Env> {
             record.decision = decision;
           }
         }
+        if (row.withdrawn_at !== null) {
+          record.withdrawnAt = row.withdrawn_at;
+        }
         if (row.delivered_at !== null) {
           record.deliveredAt = row.delivered_at;
         }
@@ -1172,18 +1197,31 @@ export class Control extends DurableObject<Env> {
     return onlyCall(asked, key);
   }
 
-  decide(prefix: string, allow: boolean, reason?: string, of?: AskingCall): DecidedApproval {
+  decide(
+    prefix: string,
+    allow: boolean,
+    reason?: string,
+    of?: AskingCall,
+  ): DecidedApproval | { conflict: string } {
+    try {
+      return this.#decide(prefix, allow, reason, of);
+    } catch (error) {
+      if (error instanceof Error && error.name === "ApprovalConflict") {
+        return { conflict: error.message };
+      }
+      throw error;
+    }
+  }
+
+  #decide(prefix: string, allow: boolean, reason?: string, of?: AskingCall): DecidedApproval {
     const now = Date.now();
     const { agentId, taskId, key, tool, argumentsJson, draftJson, decision } = approvalToDecide(
-      { pending: this.approvals(true), recent: this.approvals(false) },
+      { pending: this.approvals(true), recent: this.#approvalRows("undelivered") },
       { prefix, allow, of: of ?? this.#onlyCall(prefix) },
       now,
     );
+    const made = decision ?? { allow, at: now, ...(reason && { reason }) };
     if (decision === undefined) {
-      const made: ApprovalDecision = { allow, at: now };
-      if (reason) {
-        made.reason = reason;
-      }
       this.ctx.storage.sql.exec(
         "UPDATE approvals SET decision = ? WHERE agent_id = ? AND task_id = ? AND key = ?",
         JSON.stringify(made),
@@ -1194,6 +1232,7 @@ export class Control extends DurableObject<Env> {
       this.#syncAgentApprovalCount(agentId);
     }
     return {
+      decision: made,
       agentId,
       taskId,
       key,
@@ -1289,18 +1328,9 @@ export class Control extends DurableObject<Env> {
       .toArray()[0];
   }
 
-  /** Keeps `draft` unless a newer one is kept already; an empty one is forgotten. */
+  /** Keeps `draft` unless a newer one is kept already; an empty one dates the clearing. */
   keepDraft(key: string, draft: { message: string; at: number }): void {
     const { sql } = this.ctx.storage;
-    if (draft.message === "[]") {
-      sql.exec(
-        "DELETE FROM drafts WHERE owner = ? AND key = ? AND at <= ?",
-        this.#owner(),
-        key,
-        draft.at,
-      );
-      return;
-    }
     sql.exec(
       `INSERT INTO drafts (owner, key, message, at) VALUES (?, ?, ?, ?)
        ON CONFLICT (owner, key) DO UPDATE SET message = excluded.message, at = excluded.at
@@ -1314,7 +1344,11 @@ export class Control extends DurableObject<Env> {
 
   /** Forgets the draft for `key`, which was sent. */
   dropDraft(key: string): void {
-    this.ctx.storage.sql.exec("DELETE FROM drafts WHERE owner = ? AND key = ?", this.#owner(), key);
+    this.ctx.storage.sql.exec(
+      "UPDATE drafts SET message = '[]', at = at + 1 WHERE owner = ? AND key = ?",
+      this.#owner(),
+      key,
+    );
   }
 
   /** The key browsers subscribe with, made the first time one asks. */
@@ -1345,6 +1379,9 @@ export class Control extends DurableObject<Env> {
     until: number | undefined,
     tellsIt: boolean,
   ): Promise<Delivery> {
+    if (!tellsIt && !this.hasPushDevice(device.endpoint)) {
+      return { kind: "unavailable", why: "Notifications are off for this device" };
+    }
     this.ctx.storage.sql.exec(
       `INSERT INTO push_devices (owner, endpoint, p256dh, auth, created_at, until) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (owner, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, until = excluded.until`,
@@ -1466,6 +1503,11 @@ export class Control extends DurableObject<Env> {
     const name = this.agent(this.#owner(), agentId)?.name ?? agentId;
     const view = viewOf(ask);
     const blocks = buildApprovalBlocks({
+      url: agentPage({
+        domain: this.env.DOMAIN,
+        isPrimary: this.#owner() === this.env.OWNER,
+        agentId,
+      }),
       agentName: name,
       agentId,
       taskId: ask.taskId,
@@ -1488,7 +1530,8 @@ export class Control extends DurableObject<Env> {
   }
 
   #alert(agentId: string, text: string, isAsking: boolean, onSent?: () => void): Promise<Delivery> {
-    const agentName = this.agent(this.#owner(), agentId)?.name ?? agentId;
+    const agent = this.agent(this.#owner(), agentId);
+    const agentName = agent?.name ?? agentId;
     const url = agentPage({
       domain: this.env.DOMAIN,
       isPrimary: this.#owner() === this.env.OWNER,
@@ -1503,7 +1546,11 @@ export class Control extends DurableObject<Env> {
     });
     return this.#messageOwner(
       agentId,
-      { text: `${agentName}: ${text}`, blocks, words: pushedWords(text) },
+      {
+        text: `${agentName}: ${text}`,
+        blocks,
+        words: pushedWords(text, isAsking && agent?.status !== "failed" ? "outcome" : "message"),
+      },
       onSent,
     );
   }
@@ -1582,39 +1629,76 @@ export class Control extends DurableObject<Env> {
     if (botToken === undefined) {
       return false;
     }
-    if (blocksJson !== undefined) {
-      const parsed: unknown = JSON.parse(blocksJson);
-      const blocks: Array<SlackBlock> = Array.isArray(parsed) ? parsed.filter(isJsonObject) : [];
-      const result = await slackPostMessage({ botToken, channel, threadTs, text, blocks });
+    const parsed: unknown = blocksJson === undefined ? undefined : JSON.parse(blocksJson);
+    const blocks = Array.isArray(parsed) ? parsed.filter(isJsonObject) : undefined;
+    for (const chunk of blocks ? [text] : chunkSlackText(text)) {
+      const result = await slackPostMessage({
+        botToken,
+        channel,
+        threadTs,
+        text: chunk,
+        ...(blocks && { blocks }),
+      });
       if (!result.ok) {
-        throw new Error(`Slack chat.postMessage failed: ${result.error ?? "unknown"}`);
-      }
-      return true;
-    }
-    for (const chunk of chunkSlackText(text)) {
-      const result = await slackPostMessage({ botToken, channel, threadTs, text: chunk });
-      if (!result.ok) {
+        if (result.error && !transientSlackError(result.error)) {
+          return false;
+        }
         throw new Error(`Slack chat.postMessage failed: ${result.error ?? "unknown"}`);
       }
     }
     return true;
   }
 
-  #syncAgentApprovalCount(agentId: string): void {
+  /** A stopped tool cannot act on a later decision, even if a new run asks for the same arguments. */
+  withdrawApprovals(agentId: string, tasks: ReadonlyArray<string>, status: AgentRunState): void {
+    let changed = false;
+    for (const taskId of tasks) {
+      const result = this.ctx.storage.sql.exec(
+        `UPDATE approvals SET withdrawn_at = ? WHERE agent_id = ? AND task_id = ?
+         AND decision IS NULL AND withdrawn_at IS NULL AND until > ?`,
+        Date.now(),
+        agentId,
+        taskId,
+        Date.now(),
+      );
+      if (result.rowsWritten > 0) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.#syncAgentApprovalCount(agentId, status);
+    }
+  }
+
+  /** True when the call already picked up a decision on wake, before the signal reached it. */
+  closeUndelivered(agentId: string, taskId: string, key: string): boolean {
+    return (
+      this.ctx.storage.sql.exec(
+        `UPDATE approvals SET withdrawn_at = ? WHERE agent_id = ? AND task_id = ? AND key = ? AND delivered_at IS NULL`,
+        Date.now(),
+        agentId,
+        taskId,
+        key,
+      ).rowsWritten === 0
+    );
+  }
+
+  #syncAgentApprovalCount(agentId: string, status: AgentRunState = "running"): void {
     const row = this.ctx.storage.sql
       .exec<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND until > ?",
+        "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL AND until > ?",
         agentId,
         Date.now(),
       )
       .toArray()[0];
     const count = row?.count ?? 0;
     this.ctx.storage.sql.exec(
-      "UPDATE agents SET needs_at = CASE WHEN ? > COALESCE(pending_approvals, 0) THEN ? ELSE needs_at END, pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN 'running' ELSE status END, updated_at = ? WHERE id = ?",
+      "UPDATE agents SET needs_at = CASE WHEN ? > COALESCE(pending_approvals, 0) THEN ? ELSE needs_at END, pending_approvals = ?, status = CASE WHEN ? > 0 THEN 'waiting_approval' WHEN status = 'waiting_approval' THEN ? ELSE status END, updated_at = ? WHERE id = ?",
       count,
       Date.now(),
       count,
       count,
+      status,
       Date.now(),
       agentId,
     );
@@ -1739,15 +1823,16 @@ export class Control extends DurableObject<Env> {
     return { record, created, usesSandboxSettings };
   }
 
-  reportAgentState(owner: string, id: string, report: AgentFleetReport): void {
-    const pendingRow = this.ctx.storage.sql
-      .exec<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM approvals WHERE agent_id = ? AND decision IS NULL AND until > ?",
+  /** Returns the tasks still asking, for the agent to check against Pi's task records. */
+  reportAgentState(owner: string, id: string, report: AgentFleetReport): Array<string> {
+    const waiting = this.ctx.storage.sql
+      .exec<{ task_id: string }>(
+        "SELECT task_id FROM approvals WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL AND until > ?",
         id,
         Date.now(),
       )
-      .toArray()[0];
-    const pendingApprovals = Math.max(report.pendingApprovals, pendingRow?.count ?? 0);
+      .toArray();
+    const pendingApprovals = Math.max(report.pendingApprovals, waiting.length);
     const status: AgentRunState =
       pendingApprovals > 0 && report.status !== "stopped" ? "waiting_approval" : report.status;
     writeReport(
@@ -1779,6 +1864,7 @@ export class Control extends DurableObject<Env> {
       ...(report.limits !== undefined && { anthropic: report.limits }),
       ...report.plans,
     });
+    return waiting.map((row) => row.task_id);
   }
 
   /** What `owner`'s agents used, and what the Cloudflare account cost once the owner has given a key to read it. */
@@ -1831,7 +1917,13 @@ export class Control extends DurableObject<Env> {
         ),
         Date.now(),
       )
-      .then(() => this.#tellCloudflareJump(Date.now()))
+      .then(async () => {
+        if (this.secret(this.#owner(), CLOUDFLARE_KEY) !== key) {
+          this.#cloudflare.invalidate();
+          return;
+        }
+        await this.#tellCloudflareJump(Date.now());
+      })
       .finally(() => {
         this.#readingCloudflare = undefined;
       });
@@ -2205,18 +2297,27 @@ export class Control extends DurableObject<Env> {
     return tree;
   }
 
-  /** Archives `rootId` and every agent below it, or none of them while one is busy. */
-  /** `rootId` and the agents below it that are at work. */
-  busyIn(owner: string, rootId: string): Array<AgentRecord> {
-    const tree = new Set(this.agentTree(owner, rootId));
-    return this.listAgents(owner, true).filter(
-      (agent) => tree.has(agent.id) && isAgentBusy(agent.status),
-    );
+  /** What an archive of this family would stop, from the last reports. */
+  archivePlan(owner: string, rootId: string) {
+    const all = this.listAgents(owner, true);
+    const byId = new Map(all.map((agent) => [agent.id, agent]));
+    const family = collectDescendants(all, rootId).flatMap((id) => byId.get(id) ?? []);
+    const members = family.map(({ id, name, status, pendingApprovals }) => ({
+      id,
+      name,
+      busy: isAgentBusy(status) || pendingApprovals > 0,
+    }));
+    return { members, ends: archiveEnds(family) };
   }
 
-  archiveAgentTree(owner: string, rootId: string): ArchiveResult {
-    const tree = new Set(this.agentTree(owner, rootId));
-    const busy = this.busyIn(owner, rootId);
+  /** Archives `rootId` and every agent below it, or none of them while one is busy. */
+  archiveAgentTree(owner: string, rootId: string, expected?: ReadonlyArray<string>): ArchiveResult {
+    const { members, ends } = this.archivePlan(owner, rootId);
+    if (expected !== undefined && addedSince(expected, ends)) {
+      return { archived: [], busy: [], changed: true };
+    }
+    const tree = members.map(({ id }) => id);
+    const busy = members.filter((member) => member.busy);
     if (busy.length > 0) {
       return { archived: [], busy: busy.map((agent) => agent.name) };
     }
@@ -2233,8 +2334,12 @@ export class Control extends DurableObject<Env> {
   }
 
   /** Archives an agent and every agent below it, and ends what would wake them. */
-  async archive(owner: string, rootId: string): Promise<ArchiveResult> {
-    const result = this.archiveAgentTree(owner, rootId);
+  async archive(
+    owner: string,
+    rootId: string,
+    expected?: ReadonlyArray<string>,
+  ): Promise<ArchiveResult> {
+    const result = this.archiveAgentTree(owner, rootId, expected);
     for (const id of result.archived) {
       await this.unwatch(id);
       if (this.agent(owner, id)?.schedules !== undefined) {
@@ -2271,12 +2376,9 @@ export class Control extends DurableObject<Env> {
   }
 
   restoreAgents(owner: string, ids: ReadonlyArray<string>): void {
+    const now = Date.now();
     for (const id of ids) {
-      this.ctx.storage.sql.exec(
-        "UPDATE agents SET archived_at = NULL, later = NULL WHERE owner = ? AND id = ?",
-        owner,
-        id,
-      );
+      writeRestored(this.ctx.storage.sql, owner, id, now);
     }
   }
 
@@ -2898,7 +3000,7 @@ export class Control extends DurableObject<Env> {
   }
 }
 
-export type ArchiveResult = { archived: Array<string>; busy: Array<string> };
+export type ArchiveResult = { archived: Array<string>; busy: Array<string>; changed?: true };
 type Waiting = { waiting: Array<string> };
 
 type AgentSqlRow = {

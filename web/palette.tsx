@@ -29,6 +29,12 @@ const REST_MS = 150;
 
 const palette = SearchDialog.createHandle();
 
+export function closeSearch(): void {
+  if (palette.isOpen) {
+    palette.close();
+  }
+}
+
 const OPEN: Keys = { key: "k", mod: true };
 
 /** The shortcuts of Amp's web app. */
@@ -66,7 +72,7 @@ const ALWAYS: ReadonlyArray<Command> = [
   { name: "next", label: "Next agent in the list", run: () => step(1) },
   { name: "previous", label: "Previous agent in the list", run: () => step(-1) },
   { name: "keys", label: "Show all keys", run: () => showKeys(true) },
-  { name: "standing", label: "Standing: schedules and watches", run: () => go("/standing") },
+  { name: "scheduled", label: "Scheduled: what runs by itself", run: () => go("/scheduled") },
   { name: "all-usage", label: "Usage of all agents", run: () => go("/usage") },
   {
     name: "settings",
@@ -125,6 +131,13 @@ function toRun(event: KeyboardEvent): (() => void) | undefined {
     const keys = KEYS.get(name);
     return keys !== undefined && isPressed(event, keys);
   });
+  if (
+    held?.name === "new" &&
+    (focus === "dialog" ||
+      (focus === "message" && document.querySelector(".box .send[data-queue]") !== null))
+  ) {
+    return undefined;
+  }
   const single = mayPress(focus)
     ? singleKeyOf(
         event,

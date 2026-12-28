@@ -2,6 +2,7 @@ import { Button } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { go, useAction } from "./hooks.ts";
+import { closeSearch } from "./palette.tsx";
 import { Notice } from "./notice.tsx";
 
 /** Whether this device is told, and if it can't be, why. */
@@ -149,7 +150,10 @@ export function useNotificationPresses(): void {
       const path =
         typeof data === "object" && data !== null && "open" in data ? data.open : undefined;
       if (typeof path === "string" && /^\/(?:a\/[\w-]+)?$/.test(path)) {
-        go(path);
+        closeSearch();
+        if (location.pathname !== path) {
+          go(path);
+        }
       }
     };
     navigator.serviceWorker.addEventListener("message", heard);

@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
-import { back } from "./hooks.ts";
+import { backTo } from "./hooks.ts";
 import { BackIcon, CloseIcon } from "./icons.tsx";
 
 /** What an agent's work can be seen as beside its chat. */
@@ -28,7 +28,7 @@ export function PanelHead({
         type="button"
         className="icon"
         aria-label="Back to the chat"
-        onClick={() => back(`/a/${agent}`)}
+        onClick={() => backTo(`/a/${agent}`)}
       >
         <BackIcon />
       </button>

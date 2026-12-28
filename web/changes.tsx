@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PanelHead } from "./panel.tsx";
 import type { AgentChanges, ChangedFile } from "../src/changes.ts";
 import { ago } from "./agent-list.tsx";
 import { api } from "./api.ts";
 import { Diff } from "./diff.tsx";
-import { useAction } from "./hooks.ts";
+import type { CommentDraft } from "./diff.tsx";
+import { problemOf, useShown } from "./hooks.ts";
+import type { Problem } from "./hooks.ts";
 import type { LineComment } from "./line-comment.ts";
 import { Notice } from "./notice.tsx";
 
@@ -12,45 +14,68 @@ import { Notice } from "./notice.tsx";
 const OPEN_CHARS = 8000;
 
 const EMPTY = {
-  live: "It hasn't changed any files.",
-  saved: "It hasn't changed any files.",
-  none: "Nothing recorded yet. Changes are recorded after its next run.",
+  live: "No changed files in this agent’s workspace.",
+  saved: "No changed files in this agent’s workspace.",
+  none: "No changes recorded from a sandbox yet.",
   runner: "This agent works on one of your own machines, so its files are there.",
 };
 
-// agent-default (not a user rule): 2026-12-27 — recent diffs cached in memory so revisiting a chat doesn't re-run sandbox diff scripts.
+// agent-default (not a user rule): 2026-12-27 — recent diffs kept in memory while a new reading arrives.
 const MAX_CACHED_CHANGES = 20;
-const changesCache = new Map<string, { when: string; changes: AgentChanges }>();
+const changesCache = new Map<string, AgentChanges>();
 
 /** Read once `isWanted`, and then again whenever `when` changes. */
 export function useChanges(id: string, when: string, isWanted: boolean) {
-  const [loaded, setLoaded] = useState<{ id: string; changes: AgentChanges }>();
-  const { problem, run } = useAction();
-  const refresh = useCallback(
-    () =>
-      run(async () => {
-        const next = await api.changes(id);
+  const [loaded, setLoaded] = useState(() => changesCache.get(id));
+  const [settled, setSettled] = useState<{ request: object; problem?: Problem }>();
+  const [drafts] = useState(() => new Map<string, CommentDraft>());
+  const [attempt, retry] = useState(0);
+  const request = useMemo(() => ({ id, when, isWanted, attempt }), [id, when, isWanted, attempt]);
+  const refresh = () => retry((n) => n + 1);
+  useShown(() => {
+    if (isWanted) {
+      refresh();
+    }
+  });
+  useEffect(() => {
+    if (!isWanted) {
+      return undefined;
+    }
+    let active = true;
+    void api.changes(id).then(
+      (next) => {
+        if (!active) {
+          return;
+        }
         changesCache.delete(id);
-        changesCache.set(id, { when, changes: next });
+        changesCache.set(id, next);
         if (changesCache.size > MAX_CACHED_CHANGES) {
           const oldest = changesCache.keys().next().value;
           if (oldest !== undefined) {
             changesCache.delete(oldest);
           }
         }
-        setLoaded({ id, changes: next });
-      }),
-    [id, when, run],
-  );
-  useEffect(() => {
-    const entry = changesCache.get(id);
-    if (!isWanted || (entry !== undefined && entry.when === when)) {
-      return;
-    }
-    void refresh();
-  }, [id, when, isWanted, refresh]);
-  const changes = loaded?.id === id ? loaded.changes : changesCache.get(id)?.changes;
-  return { changes, problem };
+        setLoaded(next);
+        setSettled({ request });
+      },
+      (error: unknown) => {
+        if (active) {
+          setSettled({ request, problem: problemOf(error) });
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [id, isWanted, request]);
+  const pending = settled?.request !== request;
+  return {
+    changes: loaded,
+    problem: pending ? undefined : settled?.problem,
+    pending,
+    refresh,
+    drafts,
+  };
 }
 
 function filesOf(changes: AgentChanges | undefined): Array<ChangedFile> {
@@ -79,21 +104,30 @@ export function changedCount(changes: AgentChanges | undefined): number {
 /** How much the agent changed, and the way to see it. */
 export function Changes({
   id,
+  name,
   read,
   onComment,
 }: {
   id: string;
+  name: string | undefined;
   read: ReturnType<typeof useChanges>;
   /** Told which file, seen from the agent's folder, and which of its lines. */
-  onComment: (path: string, comment: LineComment) => void;
+  onComment: ((path: string, comment: LineComment) => void) | undefined;
 }) {
-  const { changes, problem } = read;
+  const { changes, problem, pending, refresh, drafts } = read;
+  const age = changes && "capturedAt" in changes ? ago(changes.capturedAt) : undefined;
   return (
     <section className="changes" aria-label="Changes">
-      <PanelHead agent={id} title="Changes">
-        {changes?.state === "saved" && (
-          <span className="quiet">as of {ago(changes.capturedAt)} ago</span>
+      <PanelHead agent={id} title={name ? `Changes · ${name}` : "Changes"}>
+        {age !== undefined && (
+          <span className="quiet">
+            {changes?.state === "saved" ? "Saved" : "Read"} {age}
+            {age === "now" ? "" : " ago"}
+          </span>
         )}
+        <button type="button" className="plain" disabled={pending} onClick={refresh}>
+          {pending ? "Reading…" : "Refresh"}
+        </button>
       </PanelHead>
       <div className="scroll files">
         <Notice problem={problem} />
@@ -115,13 +149,17 @@ export function Changes({
                 <File
                   key={file.path}
                   file={file}
-                  onComment={(comment) => onComment(inFolder(repo.path, file.path), comment)}
+                  drafts={drafts}
+                  path={inFolder(repo.path, file.path)}
+                  onComment={onComment}
                 />
               ))}
             </div>
           ))}
         {changes !== undefined && "more" in changes && changes.more > 0 && (
-          <p className="quiet">{changes.more} more changed files are not shown.</p>
+          <p className="quiet">
+            {changes.more} more changed {changes.more === 1 ? "file is" : "files are"} not shown.
+          </p>
         )}
       </div>
     </section>
@@ -140,16 +178,23 @@ function noDiff(file: ChangedFile): string {
 
 function File({
   file,
+  drafts,
+  path,
   onComment,
 }: {
   file: ChangedFile;
-  onComment: (comment: LineComment) => void;
+  drafts: Map<string, CommentDraft>;
+  path: string;
+  onComment: ((path: string, comment: LineComment) => void) | undefined;
 }) {
   const [open, setOpen] = useState(file.patch !== undefined && file.patch.length <= OPEN_CHARS);
   return (
     <details className="file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
-        <span className="path">{file.path}</span>
+        <span className="path">
+          {file.from !== undefined && `${file.from} → `}
+          {file.path}
+        </span>
         {file.status !== "modified" && (
           <span className="quiet">{file.status === "added" ? "new" : file.status}</span>
         )}
@@ -160,7 +205,20 @@ function File({
         (file.patch === undefined ? (
           <p className="quiet pad">{noDiff(file)}</p>
         ) : (
-          <Diff patch={file.patch} onComment={onComment} />
+          <Diff
+            patch={file.patch}
+            {...(onComment !== undefined && {
+              onComment: (line: LineComment) => onComment(path, line),
+              draft: drafts.get(path),
+              onDraft: (draft: CommentDraft | undefined) => {
+                if (draft === undefined) {
+                  drafts.delete(path);
+                } else {
+                  drafts.set(path, draft);
+                }
+              },
+            })}
+          />
         ))}
     </details>
   );

@@ -3,6 +3,7 @@ import type { UserRecord, UserRole } from "./auth.ts";
 import type { Sql } from "./sql.ts";
 
 export type UpsertUserInput = {
+  keepDisabled?: true;
   owner: string;
   displayName?: string;
   /** Empty to remove it. */
@@ -66,7 +67,7 @@ export class Members {
       .map(toUserRecord);
   }
 
-  /** Adds a user, or changes the one there and enables it again. What `input` leaves out stays. */
+  /** Adds a user, or changes the one there and enables it again unless keepDisabled. What `input` leaves out stays. */
   upsert(input: UpsertUserInput): UserRecord {
     const owner = normalizeOwnerId(input.owner);
     const existing = this.user(owner);
@@ -97,7 +98,7 @@ export class Members {
          display_name = excluded.display_name,
          slack_user_id = excluded.slack_user_id,
          role = excluded.role,
-         disabled_at = NULL,
+         disabled_at = ?,
          email = excluded.email`,
       owner,
       displayName,
@@ -105,6 +106,7 @@ export class Members {
       role,
       existing?.createdAt ?? Date.now(),
       email,
+      input.keepDisabled ? (existing?.disabledAt ?? null) : null,
     );
     const saved = this.user(owner);
     if (saved === undefined) {

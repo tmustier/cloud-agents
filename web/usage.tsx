@@ -60,7 +60,7 @@ const amountText = (usage: ModelUsage, measure: Measure): string =>
 export function Usage({ agents }: { agents: ReadonlyArray<AgentRow> }) {
   const [range, setRange] = useState("7");
   const [measure, setMeasure] = useState<Measure>("cost");
-  const { value: report, problem } = useRead(useCallback(() => api.usage(Number(range)), [range]));
+
   return (
     <section className="chat" aria-label="Usage">
       <header className="bar">
@@ -72,7 +72,7 @@ export function Usage({ agents }: { agents: ReadonlyArray<AgentRow> }) {
         >
           <BackIcon />
         </button>
-        <h1>Usage</h1>
+        <h1 className="shown">Usage</h1>
       </header>
       <div className="scroll">
         <div className="rows usage">
@@ -90,14 +90,34 @@ export function Usage({ agents }: { agents: ReadonlyArray<AgentRow> }) {
               onChange={setRange}
             />
           </div>
-          <Notice problem={problem} />
-          {report === undefined && problem === undefined && <p className="quiet">Loading…</p>}
-          {report !== undefined && (
-            <Report key={report.days.length} report={report} measure={measure} agents={agents} />
-          )}
+          <RangeReport key={range} days={Number(range)} agents={agents} measure={measure} />
         </div>
       </div>
     </section>
+  );
+}
+
+function RangeReport({
+  days,
+  agents,
+  measure,
+}: {
+  days: number;
+  agents: ReadonlyArray<AgentRow>;
+  measure: Measure;
+}) {
+  const { value: report, problem, refresh } = useRead(useCallback(() => api.usage(days), [days]));
+  return (
+    <>
+      <Notice problem={problem} />
+      {problem !== undefined && (
+        <button type="button" className="plain" onClick={() => void refresh()}>
+          Try again
+        </button>
+      )}
+      {report === undefined && problem === undefined && <p className="quiet">Loading…</p>}
+      {report !== undefined && <Report report={report} measure={measure} agents={agents} />}
+    </>
   );
 }
 
@@ -179,7 +199,8 @@ function Report({
         <span className="quiet">
           {report.cloudflare !== undefined && (
             <>
-              {costText(spentOnModels)} on models, <span className="swatch" />
+              {costText(spentOnModels)} on models,{" "}
+              {measure === "cost" && <span className="swatch" />}
               {costText(total.cost - spentOnModels)} on Cloudflare.{" "}
             </>
           )}
@@ -304,7 +325,9 @@ function CloudflareNote({ costs }: { costs: CloudflareCosts | undefined }) {
   if (costs === undefined) {
     return (
       <p className="quiet">
-        Cloudflare’s costs are left out until Control has a key to read them; the README says how.
+        Cloudflare costs are not included. In Settings → Platform keys → Add key, choose Cloudflare
+        costs and enter an Account Analytics Read token. A cost jump can start an agent to
+        investigate and fix waste.
       </p>
     );
   }
@@ -312,9 +335,12 @@ function CloudflareNote({ costs }: { costs: CloudflareCosts | undefined }) {
     <>
       <p className="quiet">
         Cloudflare’s costs are for the whole account, as its analytics count them, in days of UTC.
-        {costs.readAt !== undefined && ` Read ${ago(costs.readAt)} ago.`} Its bill for this month so
-        far comes to about {costText(costs.month.charge)}: the $5 plan, and what went past the usage
-        the plan includes.
+        {costs.readAt !== undefined &&
+          ` Last checked: ${ago(costs.readAt) === "now" ? "now" : `${ago(costs.readAt)} ago`}.`}
+        {costs.problem === undefined
+          ? ` This month so far: about ${costText(costs.month.charge)}, including the $5 plan and usage beyond its allowances.`
+          : " Costs may be incomplete or out of date."}{" "}
+        A cost jump can start an agent to investigate and fix waste.
       </p>
       {costs.problem !== undefined && (
         <p className="quiet">Some figures could not be read: {costs.problem}</p>

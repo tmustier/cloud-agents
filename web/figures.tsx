@@ -16,9 +16,9 @@ function FigureList({ context, size, cached, spent }: FigureValues) {
         {size !== undefined &&
           ` of ${countText(size)} tokens (${percentText(shareOf({ context, size }))})`}
       </dd>
-      <dt>Read from cache</dt>
+      <dt>Last request cached</dt>
       <dd>{percentText(cached)}</dd>
-      <dt>Cost so far</dt>
+      <dt>Model cost</dt>
       <dd>{costText(spent)}</dd>
     </dl>
   );
@@ -33,8 +33,8 @@ export function FigureCard(values: FigureValues) {
       "Context",
       `${context === undefined ? "–" : countText(context)}${size === undefined ? "" : ` of ${countText(size)} tokens (${percentText(share)})`}`,
     ],
-    ["Read from cache", percentText(cached)],
-    ["Cost so far", costText(spent)],
+    ["Last request cached", percentText(cached)],
+    ["Model cost", costText(spent)],
   ];
   return (
     <button
@@ -71,13 +71,13 @@ export function Figures(values: FigureValues) {
         className="figures"
         aria-label={`Context ${percent} full, cost ${costText(spent)}`}
       >
-        <Meter.Root aria-hidden className="meter only-wide" semantic={semantic} value={share * 100}>
+        <Meter.Root aria-hidden className="meter" semantic={semantic} value={share * 100}>
           <Meter.Track>
             <Meter.Indicator />
           </Meter.Track>
         </Meter.Root>
         <span>{contextText(values)}</span>
-        <span className="only-wide">{rate} cached</span>
+        <span>{rate} cached</span>
         <span>{costText(spent)}</span>
       </Popover.Trigger>
       <Popover.Portal>

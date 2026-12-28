@@ -282,8 +282,11 @@ export class Schedules extends LifecycleCapability {
 const messageId = (id: string) => `schedule:${id}`;
 
 function publicPart(kept: Kept): Schedule {
-  const { id, time, message, script, nextAt, last, runs, isPaused, maxMinutes } = kept;
+  const { id, name, time, message, script, nextAt, last, runs, isPaused, maxMinutes } = kept;
   const schedule: Schedule = { id, time, message, nextAt };
+  if (name !== undefined) {
+    schedule.name = name;
+  }
   if (script !== undefined) {
     schedule.script = script;
     schedule.maxMinutes = maxMinutes;

@@ -29,7 +29,8 @@ import {
 } from "./connector-policy";
 import { ConnectorProxyPool } from "./connectors";
 import { readAskingCall, viewOf } from "./approvals";
-import { readAnswers } from "./asks";
+import { QUESTION_CLOSED, readAnswers } from "./asks";
+import { addedSince } from "./archive";
 import { fileAnswer, noSuchPart, partOf } from "./downloads";
 import { routeWebhook } from "./webhook-routing";
 import { answerGitHub } from "./github-events";
@@ -40,7 +41,14 @@ import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./p
 import { formatFleetTree, isMessageSource } from "./protocol";
 import { answerSecrets } from "./secrets-api";
 import type { AgentRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
-import { answerPortal, isPort, isPortalHost, portalEntrance, portalSettings } from "./portals";
+import {
+  answerPortal,
+  isPort,
+  isPortalHost,
+  notePage,
+  portalEntrance,
+  portalSettings,
+} from "./portals";
 import { parseTestCopy } from "./test-copy";
 import { formatAgentTarget, parseAgentTarget, runnerDoName, networkRoute } from "./runner-protocol";
 import { parseDesktopChannel } from "./sandbox";
@@ -55,11 +63,12 @@ import {
   slackRespondToInteraction,
   verifySlackSignature,
 } from "./slack";
+import { agentPage } from "./owner-message";
 import type { SlackAnswer } from "./slack";
 import { accessTo, forMember, mayCall, parseSharing } from "./sharing";
 import type { AgentAccess } from "./sharing";
 import { isDraftKey, parseDraft } from "./drafts";
-import type { SpawnAgentInput, SpawnAgentResult } from "./control";
+import type { DecidedApproval, SpawnAgentInput, SpawnAgentResult } from "./control";
 import { parsePushDevice } from "./web-push";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { isLivePage, livePageAnswer } from "./live-page";
@@ -209,7 +218,13 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
     const agent = await controlForOwner(owner, env.OWNER).agent(owner, web.place.agent);
     const opened = await portalEntrance(agent, web.place.port, web.path, env);
     return opened === undefined
-      ? json({ error: "this portal is closed" }, 404)
+      ? notePage(
+          404,
+          env.PORTAL_DOMAIN
+            ? "There’s no portal open here for this account."
+            : "Portals aren’t set up here.",
+          { label: "All agents", href: "/" },
+        )
       : new Response(null, {
           status: 303,
           headers: { location: opened.url, "cache-control": "no-store" },
@@ -231,6 +246,23 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
 
 // agent-default (not a user rule): 2026-12-27 — a page never waits longer than this for the initial state it brings.
 const LIST_MS = 1000;
+
+async function deliverDecision(
+  control: ReturnType<typeof controlForOwner>,
+  { agentId, taskId, key, decision: { allow, reason } }: DecidedApproval,
+) {
+  const result = await exports.Agent.getByName(agentId).decide(taskId, key, allow, reason);
+  if (result === "closed" || result === "not_found") {
+    if (await control.closeUndelivered(agentId, taskId, key)) {
+      return "duplicate";
+    }
+    return { conflict: "This call ended before the decision reached it." };
+  }
+  if (result !== "delivered" && result !== "duplicate") {
+    throw new Error("The agent could not take this decision.");
+  }
+  return result;
+}
 
 function formatApprovals(rows: ReadonlyArray<ApprovalRecord>) {
   return rows.map(({ argumentsJson, draftJson, ...rest }) => ({
@@ -479,6 +511,9 @@ async function answerApi(
         const role =
           body["role"] === "admin" ? "admin" : body["role"] === "member" ? "member" : undefined;
         const input: Parameters<typeof directory.upsertUser>[0] = { owner: body["owner"] };
+        if (body["keepDisabled"] === true) {
+          input.keepDisabled = true;
+        }
         if (typeof body["displayName"] === "string") {
           input.displayName = body["displayName"];
         }
@@ -785,14 +820,13 @@ async function answerApi(
           return json({ error: of.message }, 400);
         }
         const approval = await control.decide(keyPrefix, body["allow"], reason, of);
-        const delivered = await exports.Agent.getByName(approval.agentId).decide(
-          approval.taskId,
-          approval.key,
-          body["allow"],
-          reason,
-        );
-        await control.markApprovalDelivered(approval.agentId, approval.taskId, approval.key);
-        return json({ ...approval, delivered });
+        if ("conflict" in approval) {
+          return json({ error: approval.conflict }, 409);
+        }
+        const delivered = await deliverDecision(control, approval);
+        return typeof delivered === "string"
+          ? json({ ...approval, delivered })
+          : json({ error: delivered.conflict }, 409);
       }
     }
     if (parts[0] === "models" && request.method === "GET" && parts.length === 1) {
@@ -1236,7 +1270,13 @@ async function answerApi(
         }
       }
       if (request.method === "GET" && action === undefined) {
-        return json(await agent.status());
+        return json({
+          ...(await agent.status()),
+          status: agentRecord.status,
+          pendingApprovals: agentRecord.pendingApprovals,
+          needsYou: agentRecord.needsYou,
+          archivedAt: agentRecord.archivedAt,
+        });
       }
       if (request.method === "GET" && action === "transcript") {
         return json(await agent.transcript());
@@ -1332,6 +1372,31 @@ async function answerApi(
       if (request.method === "POST" && action === "messages") {
         const body = await readJsonObject(request);
         const answers = readAnswers(body?.["answers"]);
+        if (body?.["answers"] !== undefined && answers === undefined) {
+          return json({ error: "Each answer needs a question and some text." }, 400);
+        }
+        const suggestedFor = body?.["suggestedFor"];
+        if (
+          suggestedFor !== undefined &&
+          (typeof suggestedFor !== "number" ||
+            !Number.isSafeInteger(suggestedFor) ||
+            suggestedFor < 1 ||
+            answers !== undefined)
+        ) {
+          return json({ error: "A suggested reply needs the entry it answers." }, 400);
+        }
+        if (
+          (answers !== undefined || suggestedFor !== undefined) &&
+          !mayCall(reached.access, "POST", "answer")
+        ) {
+          return json({ error: "Only the owner can answer these questions." }, 403);
+        }
+        if (
+          (answers !== undefined || suggestedFor !== undefined) &&
+          agentRecord.archivedAt !== undefined
+        ) {
+          return json({ error: QUESTION_CLOSED }, 409);
+        }
         const text = answers === undefined ? body?.["text"] : "";
         if (body === undefined || typeof text !== "string") {
           return json({ error: "text or answers is required" }, 400);
@@ -1353,6 +1418,7 @@ async function answerApi(
           source,
           text,
           ...(answers !== undefined && { answers }),
+          ...(suggestedFor !== undefined && { suggestedFor }),
           steer: body["steer"] === true,
           keepOnAbort: body["keepOnAbort"] === true,
         };
@@ -1380,7 +1446,15 @@ async function answerApi(
             id,
           );
         }
-        const receipt = await agent.deliver(envelope);
+        let receipt;
+        try {
+          receipt = await agent.deliver(envelope);
+        } catch (error) {
+          if (formatError(error) === QUESTION_CLOSED) {
+            return json({ error: QUESTION_CLOSED }, 409);
+          }
+          throw error;
+        }
         if (body["sendsDraft"] === true) {
           await control.dropDraft(id);
         }
@@ -1510,6 +1584,9 @@ async function answerApi(
           : json({ error: "open or close is required: the port of a portal" }, 400);
       }
       if (request.method === "POST" && action === "skip") {
+        if (agentRecord.archivedAt !== undefined) {
+          return json({ error: QUESTION_CLOSED }, 409);
+        }
         const { ids } = await readOptionalJsonObject(request);
         if (!Array.isArray(ids) || !ids.every((one) => typeof one === "string")) {
           return json({ error: "ids is required: the questions to close" }, 400);
@@ -1523,7 +1600,14 @@ async function answerApi(
           : json({ error: "This conversation is still too short to compact." }, 409);
       }
       if (request.method === "POST" && action === "abort") {
-        await agent.abort();
+        const { onlyPending } = await readOptionalJsonObject(request);
+        if (
+          onlyPending !== undefined &&
+          (!Array.isArray(onlyPending) || !onlyPending.every((id) => typeof id === "string"))
+        ) {
+          return json({ error: "Expected message IDs." }, 400);
+        }
+        await agent.abort(owner, onlyPending);
         return json({ aborted: true });
       }
       if (request.method === "POST" && action === "retry") {
@@ -1533,25 +1617,68 @@ async function answerApi(
       }
       if (request.method === "POST" && action === "stop") {
         const body = await readOptionalJsonObject(request);
-        const ids = body["tree"] === true ? await control.agentTree(owner, id) : [id];
+        const plan = body["tree"] === true ? await control.archivePlan(owner, id) : undefined;
+        const ids = plan?.members.map((member) => member.id) ?? [id];
         const warnings: Array<string> = [];
         for (const targetId of ids) {
-          const warning = await exports.Agent.getByName(targetId).stop(`stopped by ${owner}`);
+          const warning = await exports.Agent.getByName(targetId).stop(owner);
           if (warning) {
-            warnings.push(`${targetId}: ${warning}`);
+            const name = plan?.members.find((member) => member.id === targetId)?.name ?? targetId;
+            warnings.push(`${name}: ${warning}`);
           }
         }
-        return json({ stopped: ids, warnings: warnings.length ? warnings : undefined });
+        return json({
+          stopped: ids,
+          ends: plan?.ends,
+          warnings: warnings.length ? warnings : undefined,
+        });
       }
       if (request.method === "POST" && action === "archive") {
-        const { stops } = await readOptionalJsonObject(request);
-        for (const busy of stops === true ? await control.busyIn(owner, id) : []) {
-          await exports.Agent.getByName(busy.id).stop(`archived by ${owner}`);
+        const { stops, ends } = await readOptionalJsonObject(request);
+        if (
+          ends !== undefined &&
+          (!Array.isArray(ends) || !ends.every((one) => typeof one === "string"))
+        ) {
+          return json({ error: "Expected a list of what would end." }, 400);
         }
-        const result = await control.archive(owner, id);
+        const changed = () =>
+          json(
+            { error: "A new schedule, watch or portal appeared. Check it before archiving." },
+            409,
+          );
+        const stillBusy = (names: ReadonlyArray<string>) =>
+          json(
+            {
+              error: `Couldn’t archive. Still working or waiting for approval: ${names.join(", ")}.`,
+            },
+            409,
+          );
+        const warnings: Array<string> = [];
+        if (stops === true || ends !== undefined) {
+          const plan = await control.archivePlan(owner, id);
+          if (ends !== undefined && addedSince(ends, plan.ends)) {
+            return changed();
+          }
+          for (const member of plan.members) {
+            if (!member.busy && !(await exports.Agent.getByName(member.id).isWorking())) {
+              continue;
+            }
+            if (stops !== true) {
+              return stillBusy([member.name]);
+            }
+            const warning = await exports.Agent.getByName(member.id).stop(owner);
+            if (warning) {
+              warnings.push(`${member.name}: ${warning}`);
+            }
+          }
+        }
+        const result = await control.archive(owner, id, ends);
+        if (result.changed) {
+          return changed();
+        }
         return result.busy.length > 0
-          ? json({ error: `still running: ${result.busy.join(", ")}` }, 409)
-          : json({ archived: result.archived });
+          ? stillBusy(result.busy)
+          : json({ archived: result.archived, warnings });
       }
       if (request.method === "POST" && action === "restore") {
         const ids = await control.agentTree(owner, id);
@@ -1757,21 +1884,38 @@ async function handleSlackEvents(
   if (threadOwner !== undefined && threadOwner !== principal.owner) {
     return json({ ok: true });
   }
-  const work = dispatchSlackMessage(principal.owner, env.OWNER, event);
+  const work = dispatchSlackMessage(principal.owner, env, event);
   ctx.waitUntil(work);
   return json({ ok: true });
 }
 
 async function dispatchSlackMessage(
   owner: string,
-  defaultOwner: string,
+  env: Env,
   event: Extract<ReturnType<typeof parseSlackEventPayload>, { kind: "message" }>,
 ): Promise<void> {
+  const defaultOwner = env.OWNER;
   const control = controlForOwner(owner, defaultOwner);
   const command = parseSlackCommand(event.text);
   const reply = (text: string, blocksJson?: string) =>
     control.postSlackReply(owner, event.channel, event.threadTs, text, blocksJson).catch(() => {});
 
+  if (event.hasFiles) {
+    await reply(
+      "I can’t read files here. Send the message and files on the page instead. Nothing was sent to an agent.",
+    );
+    return;
+  }
+  if ((command.kind === "fleet" || command.kind === "approvals") && !event.isDm) {
+    await reply("Send that command in a direct message to see your list privately.");
+    return;
+  }
+  if (command.kind === "unknown") {
+    await reply(
+      "Unknown command. Try `!ls`, `!status`, `!approvals`, `!stop`, `!steer text` or `!queue text`.",
+    );
+    return;
+  }
   if (command.kind === "fleet") {
     const rows = await control.listAgents(owner);
     const lines = formatFleetTree(rows)
@@ -1799,8 +1943,13 @@ async function dispatchSlackMessage(
         taskId: item.taskId,
         view: viewOf(item),
         key: item.key,
+        url: agentPage({
+          domain: env.DOMAIN,
+          isPrimary: owner === defaultOwner,
+          agentId: item.agentId,
+        }),
       });
-      await reply(viewOf(item).title, JSON.stringify(blocks));
+      await reply(slackEscape(viewOf(item).title), JSON.stringify(blocks));
     }
     return;
   }
@@ -1815,7 +1964,7 @@ async function dispatchSlackMessage(
     await reply(
       bound === undefined
         ? "This thread's agent is gone."
-        : `*${slackEscape(bound.name)}*\n${slackEscape(moveLine(moveOf(bound)))}`,
+        : `*${slackEscape(bound.name)}*${bound.archivedAt === undefined ? "" : " (archived)"}\n${slackEscape(moveLine(moveOf(bound)))}`,
     );
     return;
   }
@@ -1827,7 +1976,7 @@ async function dispatchSlackMessage(
     }
     const ids = command.tree ? await control.agentTree(owner, boundAgentId) : [boundAgentId];
     for (const targetId of ids) {
-      await exports.Agent.getByName(targetId).stop("stopped from Slack");
+      await exports.Agent.getByName(targetId).stop("Slack");
     }
     await reply(
       `Stopped ${ids.length} agent(s): ${ids.map((i) => `\`${i.slice(0, 8)}\``).join(", ")}`,
@@ -1836,9 +1985,10 @@ async function dispatchSlackMessage(
   }
 
   const slackTarget = { channel: event.channel, threadTs: event.threadTs };
+  const messageId = `slack:${event.messageTs}`;
   if (boundAgentId !== undefined) {
     await exports.Agent.getByName(boundAgentId).deliver({
-      id: `slack:${event.messageTs}`,
+      id: messageId,
       owner,
       requester: owner,
       author: `slack:${event.user}`,
@@ -1860,7 +2010,7 @@ async function dispatchSlackMessage(
   });
   await control.bindSlackThread(event.channel, event.threadTs, owner, record.id);
   await getDirectory().bindSlackThreadOwner(event.channel, event.threadTs, owner);
-  await exports.Agent.getByName(record.id).start(record, { slack: slackTarget });
+  await exports.Agent.getByName(record.id).start(record, { slack: slackTarget }, { messageId });
   if (created) {
     await reply(
       `Started agent \`${record.id.slice(0, 8)}\` (${record.model}). I'll reply here when done.`,
@@ -1949,13 +2099,13 @@ async function handleSlackInteractions(
       allow ? undefined : "Refused from Slack",
       action.of,
     );
-    const delivered = await exports.Agent.getByName(approval.agentId).decide(
-      approval.taskId,
-      approval.key,
-      allow,
-      allow ? undefined : "Refused from Slack",
-    );
-    await control.markApprovalDelivered(approval.agentId, approval.taskId, approval.key);
+    if ("conflict" in approval) {
+      throw new Error(approval.conflict);
+    }
+    const delivered = await deliverDecision(control, approval);
+    if (typeof delivered !== "string") {
+      throw new Error(delivered.conflict);
+    }
     const agentRecord = await control.agent(owner, approval.agentId);
     if (action.responseUrl !== undefined) {
       const resolvedBlocks = buildApprovalResolvedBlocks({
@@ -1979,7 +2129,8 @@ async function handleSlackInteractions(
       ctx.waitUntil(
         slackRespondToInteraction({
           responseUrl: action.responseUrl,
-          text: `Could not apply decision: ${message}`,
+          text: slackEscape(`Could not apply decision: ${message}`),
+          isBeside: true,
         }).catch(() => {}),
       );
     }

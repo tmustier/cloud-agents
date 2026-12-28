@@ -13,6 +13,8 @@ export type ScheduleResult = "woke" | "quiet" | "failed" | "skipped";
 
 export type Schedule = {
   id: string;
+  /** What its owner sees it called. */
+  name?: string;
   time: ScheduleTime;
   /** What the agent is told when it is woken. */
   message: string;
@@ -33,7 +35,7 @@ export type Schedule = {
   isPaused?: boolean;
 };
 
-export type NewSchedule = Pick<Schedule, "time" | "message" | "script" | "nextAt"> & {
+export type NewSchedule = Pick<Schedule, "name" | "time" | "message" | "script" | "nextAt"> & {
   maxMinutes: number;
 };
 
@@ -43,6 +45,8 @@ const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const MINUTE_MS = 60_000;
 // agent-default (not a user rule): 2026-12-23 — unless the agent asks for another limit.
 const SCRIPT_MINUTES = 10;
+// agent-default (not a user rule): 2026-12-28 — a line on a phone.
+const MAX_NAME = 40;
 
 /** Reads a schedule from a tool call. Throws an Error saying what is wrong. */
 export function parseNewSchedule(args: JsonObject, timeZone: string, now: number): NewSchedule {
@@ -62,6 +66,13 @@ export function parseNewSchedule(args: JsonObject, timeZone: string, now: number
     nextAt,
     maxMinutes: within(limit, "script_minutes", 24 * 60),
   };
+  const name = typeof args["name"] === "string" ? args["name"].trim() : "";
+  if (name.length > MAX_NAME) {
+    throw new Error(`name has at most ${MAX_NAME} characters`);
+  }
+  if (name !== "") {
+    schedule.name = name;
+  }
   const { script } = args;
   if (typeof script === "string" && script.trim() !== "") {
     schedule.script = script;
@@ -134,12 +145,12 @@ export function describeTime(time: ScheduleTime): string {
 
 /** One line for the agent's own list. */
 export function describeSchedule(schedule: Schedule): string {
-  const { id, time, message, script, nextAt, last, isPaused } = schedule;
+  const { id, name, time, message, script, nextAt, last, isPaused } = schedule;
   const next =
     isPaused === true ? "paused by your owner" : `next ${new Date(nextAt).toISOString()}`;
   const ran =
     last === undefined ? "" : `; last ${new Date(last.at).toISOString()} (${last.result})`;
-  return `${id}: ${describeTime(time)}${script === undefined ? "" : ", with a script"}; ${next}${ran}\n  ${message}`;
+  return `${id}: ${name === undefined ? "" : `"${name}", `}${describeTime(time)}${script === undefined ? "" : ", with a script"}; ${next}${ran}\n  ${message}`;
 }
 
 /** Whether a finished script has something for the agent. */

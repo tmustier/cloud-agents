@@ -155,7 +155,14 @@ export function PlatformKeys({
           <Item name="Add key" isAdd>
             {(close) => (
               <NewKey
-                taken={new Set(credentials.value?.map(({ provider }) => provider))}
+                taken={
+                  new Set([
+                    GITHUB,
+                    OWN,
+                    ...(signIns.value ?? []).map(({ provider }) => provider),
+                    ...(credentials.value ?? []).map(({ provider }) => provider),
+                  ])
+                }
                 refresh={refresh}
                 onSaved={close}
               />
@@ -189,7 +196,7 @@ function NewKey({
       : !NAME.test(name)
         ? "Use letters, digits, dots and hyphens."
         : taken.has(name)
-          ? "There is a key of that name."
+          ? "That name is already in use. Check Models, Connections or Platform keys."
           : undefined;
   return (
     <SaveForm

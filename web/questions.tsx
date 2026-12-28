@@ -1,5 +1,5 @@
 import { Button } from "@earendil-works/elanor-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { AgentAsk, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { asksLine } from "../clients/pi-roam/whose-move.ts";
 import { api } from "./api.ts";
@@ -12,7 +12,8 @@ import { useOffered } from "./offered.ts";
 const HOLD_MS = 5000;
 const EXIT_MS = 200;
 
-const NONE: ReadonlyMap<string, string> = new Map();
+type Reply = { text: string; own: boolean };
+const NONE: ReadonlyMap<string, Reply> = new Map();
 
 /**
  * An agent's open questions, each with its options and which one it would take. A lone question is answered by one
@@ -32,12 +33,14 @@ export function Questions({
   const asks = (agent.asks ?? []).filter(({ id }) => !sent.has(id));
   const key = asks.map(({ id }) => id).join(" ");
   const held = presses.get(key);
-  const answersOf = (of: ReadonlyMap<string, string>) =>
+  const answersOf = (of: ReadonlyMap<string, Reply>) =>
     asks.flatMap(({ id }) => {
-      const text = of.get(id)?.trim() ?? "";
+      const text = of.get(id)?.text.trim() ?? "";
       return text === "" ? [] : [{ id, text }];
     });
-  const answer = (of: ReadonlyMap<string, string>) => {
+  const forget = (ids: ReadonlyArray<string>) =>
+    setPicked((before) => new Map([...before].filter(([id]) => !ids.includes(id))));
+  const answer = (of: ReadonlyMap<string, Reply>) => {
     const answers = answersOf(of);
     const once = crypto.randomUUID();
     press(key, {
@@ -46,7 +49,7 @@ export function Questions({
       answers: { agentId: agent.id, ids: answers.map(({ id }) => id), at: Date.now() },
       send: async () => {
         await api.answer(agent.id, answers, once);
-        setPicked(NONE);
+        forget(answers.map(({ id }) => id));
         await onAnswered();
       },
     });
@@ -59,17 +62,24 @@ export function Questions({
       answers: { agentId: agent.id, ids, at: Date.now() },
       send: async () => {
         await api.skip(agent.id, ids);
-        setPicked(NONE);
+        forget(ids);
         await onAnswered();
       },
     });
   };
   const pick = (id: string, text: string) => {
-    const next = new Map([...picked, [id, picked.get(id) === text ? "" : text]]);
+    const reply = { text, own: false };
     if (asks.length === 1) {
-      answer(new Map([[id, text]]));
+      answer(new Map([[id, reply]]));
     } else {
-      setPicked(next);
+      const updated = new Map(picked);
+      const current = updated.get(id);
+      if (current?.text === text && !current.own) {
+        updated.delete(id);
+      } else {
+        updated.set(id, reply);
+      }
+      setPicked(updated);
     }
   };
   const ready = answersOf(picked).length;
@@ -100,19 +110,33 @@ export function Questions({
   const exit = usePresence(!isOver, EXIT_MS);
   const leaving = isOver && exit.mounted ? lastHeld : undefined;
   useHeightMorph(shell, isHeld);
-  const next = asks.find(({ id }) => (picked.get(id) ?? "") === "");
+  const write = (id: string, text: string) =>
+    setPicked(new Map([...picked, [id, { text, own: true }]]));
+  const isBlank = (id: string) => (picked.get(id)?.text.trim() ?? "") === "";
+  const next = asks.length === 1 ? asks[0] : asks.find(({ id }) => isBlank(id));
   const isAnswerable = !isOver && held === undefined;
   useOffered(
     isAnswerable
       ? [
-          ...(next?.options ?? []).map(({ label }, index) => ({
-            name: `answer-${index + 1}`,
-            label: `Answer: ${label}`,
-            run: () => {
-              pick(next?.id ?? "", label);
-              section.current?.scrollIntoView({ block: "nearest" });
-            },
-          })),
+          ...(next === undefined
+            ? []
+            : next.options.map(({ label }, index) => ({
+                name: `answer-${index + 1}`,
+                label: `Answer: ${label}`,
+                run: () => {
+                  pick(next.id, label);
+                  section.current?.scrollIntoView({ block: "nearest" });
+                },
+              }))),
+          ...(next !== undefined && next.options.length > 0 && picked.get(next.id)?.own !== true
+            ? [
+                {
+                  name: `answer-${next.options.length + 1}`,
+                  label: "Answer in your own words",
+                  run: () => write(next.id, ""),
+                },
+              ]
+            : []),
           ...(ready > 0
             ? [{ name: "send-answers", label: "Send the answers", run: () => answer(picked) }]
             : []),
@@ -138,7 +162,9 @@ export function Questions({
     );
   }
   const picks = asks.flatMap((ask) =>
-    ask.pick === undefined ? [] : [[ask.id, ask.pick] as const],
+    ask.pick === undefined || !isBlank(ask.id)
+      ? []
+      : [[ask.id, { text: ask.pick, own: false }] as const],
   );
   return (
     <div ref={shell} className="card-morph" data-swapped={hasSwapped ? "" : undefined}>
@@ -155,9 +181,10 @@ export function Questions({
               key={ask.id}
               ask={ask}
               isOnly={asks.length === 1}
-              answer={picked.get(ask.id) ?? ""}
+              reply={picked.get(ask.id)}
+              hasKeys={ask.id === next?.id}
               onPick={(text) => pick(ask.id, text)}
-              onWrite={(text) => setPicked(new Map([...picked, [ask.id, text]]))}
+              onWrite={(text) => write(ask.id, text)}
               onSend={() => answer(picked)}
             />
           ))}
@@ -172,13 +199,11 @@ export function Questions({
                     : `Send ${ready} of ${asks.length}`}
               </Button>
             )}
-            {asks.length > 1 && picks.some(([id]) => (picked.get(id) ?? "") === "") && (
+            {asks.length > 1 && picks.length > 0 && (
               <Button
                 ref={ticks}
                 hierarchy="secondary"
-                onClick={() =>
-                  setPicked(new Map([...picks, ...[...picked].filter(([, text]) => text !== "")]))
-                }
+                onClick={() => setPicked(new Map([...picked, ...picks]))}
               >
                 Take the agent’s picks
               </Button>
@@ -196,19 +221,30 @@ export function Questions({
 function Question({
   ask: { question, why, options, pick },
   isOnly,
-  answer,
+  reply,
+  hasKeys,
   onPick,
   onWrite,
   onSend,
 }: {
   ask: AgentAsk;
   isOnly: boolean;
-  answer: string;
+  reply: Reply | undefined;
+  hasKeys: boolean;
   onPick: (text: string) => void;
   onWrite: (text: string) => void;
   onSend: () => void;
 }) {
-  const [writes, setWrites] = useState(options.length === 0);
+  const writes = options.length === 0 || reply?.own === true;
+  const answer = reply?.text ?? "";
+  const input = useRef<HTMLInputElement>(null);
+  const wasWriting = useRef(writes);
+  useLayoutEffect(() => {
+    if (writes && !wasWriting.current) {
+      input.current?.focus();
+    }
+    wasWriting.current = writes;
+  }, [writes]);
   return (
     <div className="question" role="group" aria-label={question}>
       <h3>{question}</h3>
@@ -220,14 +256,13 @@ function Question({
             ref={ticks}
             type="button"
             className="option"
-            aria-pressed={answer === label}
+            aria-pressed={!writes && answer === label}
             data-pick={label === pick ? "" : undefined}
-            onClick={() => {
-              setWrites(false);
-              onPick(label);
-            }}
+            onClick={() => onPick(label)}
           >
-            <kbd aria-hidden="true">{index + 1}</kbd>
+            <kbd aria-hidden="true">
+              {hasKeys ? index + 1 : !writes && answer === label ? "✓" : ""}
+            </kbd>
             <span>
               {label}
               {effect !== undefined && <span className="quiet">{effect}</span>}
@@ -236,13 +271,8 @@ function Question({
           </button>
         ))}
         {options.length > 0 && !writes && (
-          <button
-            ref={ticks}
-            type="button"
-            className="option other"
-            onClick={() => setWrites(true)}
-          >
-            <kbd aria-hidden="true">{options.length + 1}</kbd>
+          <button ref={ticks} type="button" className="option other" onClick={() => onWrite("")}>
+            <kbd aria-hidden="true">{hasKeys ? options.length + 1 : ""}</kbd>
             <span>Something else…</span>
           </button>
         )}
@@ -261,8 +291,8 @@ function Question({
             type="text"
             aria-label={`Your answer to: ${question}`}
             placeholder="In your words"
-            autoFocus={options.length > 0}
-            value={options.some(({ label }) => label === answer) ? "" : answer}
+            ref={input}
+            value={answer}
             onChange={(event) => onWrite(event.target.value)}
           />
           {isOnly && (

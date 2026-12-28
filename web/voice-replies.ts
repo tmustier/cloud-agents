@@ -45,7 +45,8 @@ export class VoiceReplies {
       this.#through = entry.id;
       if (entry.role === "user") {
         const key = entry.messageId;
-        this.#active = key === undefined ? undefined : this.#pending.get(key);
+        this.#active =
+          key === undefined || entry.source === "withdrawn" ? undefined : this.#pending.get(key);
         if (key) {
           this.#pending.delete(key);
         }

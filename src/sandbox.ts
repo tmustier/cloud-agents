@@ -1,3 +1,4 @@
+import { packWorkspace } from "./workspace-pack";
 import { SandboxProfile } from "./chrome-profile";
 import type { NetworkRoute } from "./runner-protocol";
 import type { ChromeProfile, ProfileAccess } from "./chrome-profile";
@@ -182,19 +183,16 @@ const SAVE_EVERY_MS = 10 * 60_000;
 // agent-default (not a user rule): 2026-12-24 — tries at restoring a backup before giving up.
 const RESTORE_TRIES = 3;
 
-// tar exits with 1 when a file changed while it read it, which is to be expected while an agent works.
-const PACK = `
-mkdir -p ${SANDBOX_CWD} && touch ${SAVED}.new || exit
-nice -n 10 tar -cf - -C ${SANDBOX_CWD} . | nice -n 10 zstd -q > ${ARCHIVE}
-codes=("\${PIPESTATUS[@]}")
-[ "\${codes[0]}" -le 1 ] && [ "\${codes[1]}" = 0 ] && stat -c %s ${ARCHIVE}`;
-
 const UNPACK = `
 set -o pipefail
 mkdir -p ${SANDBOX_CWD} && find ${SANDBOX_CWD}/ -mindepth 1 -delete && zstd -dc | tar -x -C ${SANDBOX_CWD}`;
 
 function backupKeys(folder: string): [string, string] {
   return [`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`];
+}
+
+function archiveSlot(key: string): number {
+  return key.endsWith("/workspace-2.tar.zst") ? 2 : 1;
 }
 
 function keyAfter(key: string | undefined, folder: string): string {
@@ -774,7 +772,7 @@ export class Sandbox {
     if (!this.#container.running || this.#restoring.get() || this.#active > 0) {
       return;
     }
-    const hasChanged = await this.#hasChanged();
+    const hasChanged = await this.#hasChanged((await this.#loadWorkspace())?.r2Key);
     if (!isQuiet) {
       if (hasChanged) {
         this.#markUnsaved();
@@ -1096,7 +1094,10 @@ export class Sandbox {
     const marks = this.#marks;
     const wasBusy = this.#active > 0;
     const existing = await this.#loadWorkspace();
-    if (isRoutine && existing !== undefined && !(await this.#hasChanged())) {
+    const checking = Date.now();
+    const reuse = existing?.r2Key !== undefined && !(await this.#hasChanged(existing.r2Key));
+    const checkMs = Date.now() - checking;
+    if (isRoutine && reuse) {
       const record = { ...existing, savedAt: begun };
       await this.#saveWorkspaceRecord(record);
       return record;
@@ -1110,25 +1111,18 @@ export class Sandbox {
       });
     }
     const packing = Date.now();
-    const owner = await this.#loadOwner();
-    const r2Key = keyAfter(existing?.r2Key, `workspaces/${owner}/${this.#agentId}`);
-    const size = await this.#archiveWorkspace();
-    const uploading = Date.now();
-    const proc = await this.#container.exec(["cat", ARCHIVE]);
-    if (proc.stdout === null) {
-      throw new Error("Container exec did not expose stdout");
-    }
-    // R2 needs the length up front. Streamed, as a workspace can be larger than the Worker's memory.
-    await this.#files.put(r2Key, proc.stdout.pipeThrough(new FixedLengthStream(size)), {
-      httpMetadata: { contentType: "application/zstd" },
-      customMetadata: { owner, agentId: this.#agentId },
-    });
-    await this.#read(`rm -f ${ARCHIVE}; mv ${SAVED}.new ${SAVED}`);
+    const {
+      record,
+      size,
+      uploading,
+    }: { record: WorkspaceSnapshotRecord; size: number; uploading: number } = reuse
+      ? {
+          record: { image, r2Key: existing.r2Key, previous: existing.previous, savedAt: packing },
+          size: 0,
+          uploading: packing,
+        }
+      : await this.#uploadWorkspace(image, packing, existing);
     const snapshotting = Date.now();
-    const record: WorkspaceSnapshotRecord = { image, r2Key, savedAt: packing };
-    if (existing?.r2Key !== undefined) {
-      record.previous = { r2Key: existing.r2Key, savedAt: existing.savedAt };
-    }
     // Routine backups go without: each snapshot is kept for 30 days.
     if (!isRoutine && !this.#profile.selected) {
       try {
@@ -1146,6 +1140,8 @@ export class Sandbox {
       event: "workspace_saved",
       agentId: this.#agentId,
       isRoutine,
+      reusedArchive: reuse,
+      checkMs,
       size,
       packMs: uploading - packing,
       uploadMs: snapshotting - uploading,
@@ -1156,12 +1152,43 @@ export class Sandbox {
     return record;
   }
 
-  /** Whether anything in `/workspace` was written, renamed or removed since the last backup began. */
-  async #hasChanged(): Promise<boolean> {
-    const found = await this.#read(
-      `if [ -e ${SAVED} ]; then find ${SANDBOX_CWD}/ -cnewer ${SAVED} -print -quit; else echo unknown; fi`,
+  async #uploadWorkspace(
+    image: string,
+    savedAt: number,
+    existing: WorkspaceSnapshotRecord | undefined,
+  ) {
+    const owner = await this.#loadOwner();
+    const r2Key = keyAfter(existing?.r2Key, `workspaces/${owner}/${this.#agentId}`);
+    const size = await this.#archiveWorkspace(archiveSlot(r2Key));
+    const uploading = Date.now();
+    const proc = await this.#container.exec(["cat", ARCHIVE]);
+    if (proc.stdout === null) {
+      throw new Error("Container exec did not expose stdout");
+    }
+    // R2 needs the length up front. Streamed, as a workspace can be larger than the Worker's memory.
+    await this.#files.put(r2Key, proc.stdout.pipeThrough(new FixedLengthStream(size)), {
+      httpMetadata: { contentType: "application/zstd" },
+      customMetadata: { owner, agentId: this.#agentId },
+    });
+    await this.#read(
+      `rm -f ${ARCHIVE} ${SAVED}; if [ -e ${SAVED}.new ]; then mv ${SAVED}.new ${SAVED}; fi`,
     );
-    return found.trim() !== "";
+    const record: WorkspaceSnapshotRecord = { image, r2Key, savedAt };
+    if (existing?.r2Key !== undefined) {
+      record.previous = { r2Key: existing.r2Key, savedAt: existing.savedAt };
+    }
+    return { record, size, uploading };
+  }
+
+  /** Whether anything in `/workspace` was written, renamed or removed since the last backup began. */
+  async #hasChanged(key: string | undefined): Promise<boolean> {
+    if (key === undefined) {
+      return true;
+    }
+    const found = await this.#read(
+      `if [ -e ${SAVED} ] && [ "$(cat ${SAVED})" = ${archiveSlot(key)} ]; then find ${SANDBOX_CWD}/ -cnewer ${SAVED} -print -quit || echo unknown; else echo unknown; fi`,
+    );
+    return found !== "";
   }
 
   /** Deletes the workspace's backups, and has the next container start without them; false while one runs. */
@@ -1210,8 +1237,15 @@ export class Sandbox {
   }
 
   /** Packs `/workspace` into a file in the container; its size. */
-  async #archiveWorkspace(): Promise<number> {
-    const proc = await this.#container.exec(["bash", "-c", PACK]);
+  async #archiveWorkspace(slot: number): Promise<number> {
+    const pack = packWorkspace(
+      SANDBOX_CWD,
+      SAVED,
+      ARCHIVE,
+      this.#project.get() !== undefined,
+      slot,
+    );
+    const proc = await this.#container.exec(["bash", "-c", pack]);
     const { stdout, stderr, exitCode } = await proc.output();
     if (exitCode !== 0) {
       await this.#read(`rm -f ${ARCHIVE}`);

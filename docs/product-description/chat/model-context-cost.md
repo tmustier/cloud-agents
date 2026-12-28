@@ -1,0 +1,122 @@
+# Model, context and cost
+
+## Summary
+
+Three percentages can appear in a chat. The ring in the bar is the **subscription left** in its tightest active window. The context meter is the **space used** in the measured request. “Last request cached” is the share of input read from cache. The ring is not a context dial. More room on one measure does not imply more on either of the others.
+
+Source: `web/plan-limits.tsx`, `web/figures.tsx`, `web/chat.tsx`.
+
+## The simple case
+
+On a phone press More. In the preview’s “Rain alerts” sheet, below the shortcuts are the model button, “Off”, “Low”, “Med”, “High”, then the card reporting “Context: 84K of 1M tokens (8%)”, “Last request cached: 93%” and “Model cost: $1.27”. Press a level to change it. Press the card itself to open “Tokens and cost”. These numbers are invented, not a bill.
+
+On a desktop the owner uses the controls under the message box. Pressing the figures opens a panel first; choose “By model and tool”. When present, the subscription ring also offers “Tokens and cost”.
+
+Source: `web/chat.tsx`, `web/model-picker.tsx`, `web/figures.tsx`, `web/plan-limits.tsx`.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    Current --> Choosing: open picker
+    Choosing --> Current: dismiss
+    Choosing --> Saving: pick
+    Saving --> Saving: next pick waits its turn
+    Saving --> Current: saved, follow live settings
+    Saving --> Notice: last save failed
+    Notice --> Saving: try another choice
+```
+
+### Starting
+
+“Model” opens “Search models”, recent choices when available, and provider groups with newer models first. There is a path into a provider’s older models. Known subscriptions show what is left. “Thinking level” and “Speed” appear when the model offers a choice. On desktop these are dropdowns; in the phone sheet rows of buttons can scroll horizontally. “Persistent” can use more quota.
+
+### Ending at once
+
+Closing a list without a pick changes nothing. A model change tries to keep the current thinking level; if unavailable it fits a lower supported one or takes the first offered. Unsupported speed becomes standard. No separate confirmation appears for that adjustment.
+
+### Becoming a run
+
+Choosing a model, level or speed submits the combination without sending a message. The choice shows immediately. Subsequent picks save in order, independently of loading earlier messages or using the menu. Sending a message does not wait for those requests, so a request already under way can still use the previous model.
+
+### While the agent works
+
+A new measured answer updates context and cache. Until then the token count and limit stay paired with the measured model if known, not the optimistic choice. The denominator is its compaction limit when one is set, otherwise its context window. A model advertised as supporting a million tokens can compact at 500,000 here: 250,000 tokens then reads as half full, not a quarter. The meter changes colour at 80% and 95%. A summary or reset makes the count unknown until measured again. A missing model window is not an unlimited window.
+
+The bar ring is for the owner and can be absent if there are no live plan windows. Press it for the provider, each window’s share left and reset time when used, “This chat” with its context percentage, and the link to the breakdown. Limits expire with time; opening this panel does not ask the provider to perform a new generation.
+
+### When it ends
+
+The controls return to the live setting after the last save; failure shows a notice. No extra message announces a change and ordinary answers don’t carry a visible model byline. A successful model switch also feeds recent choices on this device.
+
+“Compact the conversation” can show “Compacting the conversation…” even at rest. A short conversation can be refused. An accepted request is not a completion receipt. A completed summary sits after the material it summarises. At the end of a settled chat, trailing summaries no longer suppress suggestions for the preceding answer. A reset or intervening turn is different.
+
+Source: `web/chat.tsx`, `web/settled.ts`, `web/last-choice.ts`, `src/agent.ts`, `src/timeline-view.ts`.
+
+### Reading the cost breakdown
+
+“Model cost” is this agent’s recorded model cost at list prices. In the dialog, “Models + Cloudflare” adds the agent’s own infrastructure when known, with separate rows for each component. “Agents it started” is **additional**. “Cached over all requests” can differ from the latest request. The model table includes request counts. The tool table estimates returned tokens from characters, not a separate provider bill. [Usage](../global/usage.md) instead selects a period and groups descendants under their family head.
+
+Source: `web/agent-usage.tsx`, `web/usage-model.ts`, `src/usage.ts`.
+
+## Variants
+
+| Variant | Set before | Changed during |
+| --- | --- | --- |
+| Device | Narrow: More opens the sheet. Wide: controls in the footer. | Resize changes the layout, not the agent’s model. |
+| The agent's state | Working, at rest, failed, stopped: all the same; the pickers work. Needs you with an approval: the same (seen). Archived: the same; changing the model does not restore the agent. "Compact the conversation" is offered in every state but busy, including archived. | A run starting while the list is open changes nothing in it. A run ending updates the figures. |
+| Whose agent | Only the owner can configure. Members can read the breakdown. | The shared agent uses the owner’s plan. |
+| Kind of agent | A child starts on its parent's model unless the parent named another. A runner agent has the same pickers. Project and repository change nothing here. | No effect. |
+| Keys held | The model list is a combobox: typing filters, arrows move, Enter picks, Escape closes. No shortcut opens either picker or the dialog. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before it becomes a run (a picker or panel open, or the request on its way) | While the agent works |
+| --- | --- | --- |
+| Stop | Nothing to stop. A change that was sent stays. | Stopping the run does not undo a model change. Stopping an agent as a whole keeps its model. A compaction in progress during a stopped run: not determined. |
+| Sending another message meanwhile | The message box stays usable with a picker's request on its way. A message sent in that instant may be answered by either model; the page does not order the two requests. | A steer is read at the next step, which is also when a new model takes over. |
+| Going elsewhere in the page | An open list closes. A request on its way completes; if it fails, the chat that would show the notice is gone and nothing reports it. | No effect; the setting is the agent's, not the screen's. |
+| The agent finishes, asks or fails meanwhile | The open list does not change. The figures behind it update. | The change simply applies to the next run. |
+| An approval or another agent's question arrives | No effect. | No effect. |
+| The agent is woken by something else | A change made a moment before applies to that run's first request or its second; the owner cannot tell which. | No effect. |
+| Reload | An open list is gone. A request already sent is not lost; one not yet sent is. The page forgets its pick and shows what the Worker says. | No effect. |
+| The page is hidden or closed and shown again | The model list is not read again. The limits are read again when the list is next opened. "Tokens and cost", if open, reads again on return. | Figures catch up through the live link and the list. |
+| The network is lost | Pending values give way to the last live state on failure. | Figures can stay stale until reconnection. |
+| The sign-in runs out | The request fails with "You're signed out."; the page reloads itself to sign in. The pick is lost. | No effect. |
+| Second device or tab, or another member | The other device's pickers follow through the live link at once; "Model cost" follows within a list refresh. Two devices changing at once: the last request wins, and each shows its own pick until its live state arrives. A member cannot change either. | The same. |
+| The target changes underneath | Archived, restored, renamed, moved: no effect. The provider signed out elsewhere: the page's model list is read again only after a sign-in change *in this tab*, so a stale list can offer a model the Worker now refuses ("no such model"). | The same. |
+| The window changes | See Device. The on-screen keyboard opens only if the owner taps "Search models". | No effect. |
+
+After a failed change the owner is left in the chat with the old value showing and a notice that names no control.
+
+## Interactions with other systems
+
+**Access and sharing.** Changing the model, the thinking level and compacting are the owner's alone; the Worker refuses others with "only its owner can do this". A member's page asks for *its own* list of models, so the context window in a member's figures is found only if the member is signed in to the same provider; otherwise the figure is a bare count with no "of 1M" and an empty bar (read from code, not seen). The dialog shows a member the owner's costs, Cloudflare's included.
+
+**What is kept, and where.** The Worker keeps the agent’s model, thinking and speed. Pending choices live in this chat. Successful model switches feed device-local recent choices for future agents.
+
+**Parents and children.** Each agent has its own setting; changing a parent changes no child. "Agents it started" totals descendants separately from this agent.
+
+**Archived agents.** All of this works on an archived agent and none of it restores it.
+
+**Offline and reconnection.** See the table. The figures have no "as of".
+
+**Other devices and members.** See the table.
+
+**Notifications and unread.** No alert for a pick. A summary is a new entry for read tracking but does not displace suggestions by itself.
+
+**Slack, the command line and Pi.** Slack and the CLI show the model id per agent (`!ls`, `cloud-agents ls`) and the cost; neither shows context. Pi is told the choice for a session it shows. `agents_list` gives agents each other's "model" and "spend".
+
+**Phone and desktop.** See the simple case. The phone header no longer has a model subtitle.
+
+**Keyboard and assistive technology.** Search models accepts typing and arrow navigation. The figures button identifies context and cost. The sheet card’s accessible name begins “Tokens and cost by model and tool”.
+
+## Edge cases
+
+The picker can show a model that has stopped being available on another device. A member’s catalogue may not contain the owner’s model, leaving the denominator unknown. Changing devices during an in-flight save does not transfer the queue of unsent picks. A delayed compaction failure may have no separate message after the initial request returns.
+
+## Open questions and verification
+
+Previewed phone controls, the desktop footer and the plan ring. With the first save held in Chrome, High then Low produced two requests in order. Late failures were checked in code; test/settled.test.ts checks summary and reset handling. No paid model call was made. See [verdicts](../verdicts/sharing.md).
+
+Verified against tmustier/cloud-agents commit `f8ff6e2`.

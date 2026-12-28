@@ -98,7 +98,7 @@ console.log(`
 ${started}
 
 The first time, in that page:
-  1. Settings (the cog) > Cloud agents > "Use the cloud-agents CLI's sign-in". It then says "Connected to ${worker.url}".
+  1. Settings (the cog) > Cloud agents > "Use the cloud-agents CLI's sign-in". It then says "Configured for ${worker.url}".
   2. Home (the Pi mark) > Anthropic > Anthropic API key > any text. Pi only lists that provider's models; the Worker's
      stand-in model answers.
 Then a session started with "Where it runs" on Cloud runs in the Worker here, and every agent there shows in Pi's list.

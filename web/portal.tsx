@@ -16,10 +16,12 @@ export function Portal({
   id,
   port,
   title,
+  shared,
 }: {
   id: string;
   port: number;
   title: string | undefined;
+  shared: boolean;
 }) {
   const { pending, problem, run } = useAction();
   const [opened, setOpened] = useState<{ url: string; address: string }>();
@@ -66,7 +68,11 @@ export function Portal({
       </PanelHead>
       <Notice problem={problem} />
       {!isOpen && (
-        <p className="quiet pad">This portal is closed. Ask the agent to open it again.</p>
+        <p className="quiet pad">
+          {shared
+            ? "Only the owner can open this portal."
+            : "No portal is open at this address. Check the link or ask the agent to open it."}
+        </p>
       )}
       {isOpen && opened !== undefined && (
         <iframe
