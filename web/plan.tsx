@@ -1,4 +1,5 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
+import { BusyCloud } from "./cloud.tsx";
 import { CheckedIcon } from "./icons.tsx";
 
 /** The steps of what the agent is doing, for as long as it is at it. */
@@ -27,7 +28,7 @@ export function PlanCard({ agent }: { agent: AgentRow }) {
               aria-current={state === "now" ? "step" : undefined}
               aria-label={state === "done" ? `${step}, done` : undefined}
             >
-              {state === "done" ? <CheckedIcon /> : <i />}
+              {state === "done" ? <CheckedIcon /> : state === "now" ? <BusyCloud /> : <i />}
               {step}
             </li>
           );

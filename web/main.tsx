@@ -19,7 +19,7 @@ import { AgentList } from "./agent-list.tsx";
 import type { Approvals } from "./approvals.tsx";
 import { useWithoutAway } from "./away.ts";
 import { tidyDevice } from "./device.ts";
-import { useOpening } from "./cloud.tsx";
+import { Loading, useOpening } from "./cloud.tsx";
 import { HeldPresses, useHeld } from "./held.tsx";
 import { LaterDialog } from "./later-dialog.tsx";
 import { applyLiveBusy, applyPendingAnswers } from "./list-motion.ts";
@@ -71,7 +71,9 @@ function LoadingView({ title }: { title: string }) {
         <h1>{title}</h1>
       </header>
       <div className="scroll">
-        <p className="quiet pad">Loading…</p>
+        <div className="pad">
+          <Loading />
+        </div>
       </div>
     </section>
   );

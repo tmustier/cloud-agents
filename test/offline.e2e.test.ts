@@ -2268,11 +2268,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       const { page, until } = await openPage(`/a/${id}`);
       await until(
-        `/^Waiting for the tide\\s+0:(0[5-9]|1\\d)$/.test(document.querySelector(".fold > summary:has(.working)")?.innerText.trim() ?? "")`,
+        `/^Waiting for the tide\\s+0:(0[5-9]|1\\d)$/.test(document.querySelector(".fold > summary:has(.busy)")?.innerText.trim() ?? "")`,
       );
       await until(`document.querySelector(".tail")?.innerText === "begun"`);
       expect((await listing(id))?.["activity"]).toBe("Waiting for the tide");
-      await until(`document.querySelector(".fold > summary .working") === null`);
+      await until(`document.querySelector(".fold > summary .busy") === null`);
       await page.close();
     });
   });
