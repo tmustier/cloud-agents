@@ -67,18 +67,21 @@ const INSTANCES = [
   "lite",
   "basic",
   "small",
+  "big",
   "standard-1",
   "standard-2",
   "standard-3",
   "standard-4",
 ] as const;
 export type SandboxInstance = (typeof INSTANCES)[number];
-// agent-default (not a user rule): 2026-12-28 — Thomas chose 1 vCPU, 3 GiB and 10 GB: most sandboxes peaked at 1.5 GiB
-// and 9 in 10 under 2.4 GiB. `lite` could not unpack and index the knowledge base.
+// agent-default (not a user rule): 2026-12-28 — Thomas chose 3 GiB and 10 GB, as most sandboxes peaked at 1.5 GiB and 9
+// in 10 under 2.4 GiB, and 2 vCPUs, as CPU is paid for only while it is used. `lite` could not unpack and index the
+// knowledge base.
 const INSTANCE: SandboxInstance = "small";
-const SMALL = { vcpu: 1, memoryMib: 3 * 1024, diskMb: 10_000 };
+const SMALL = { vcpu: 2, memoryMib: 3 * 1024, diskMb: 10_000 };
+const LARGE = { vcpu: 2, memoryMib: 6 * 1024, diskMb: 12_000 };
 /** What a project moves up to once its machine outgrew `small`. */
-const BIG: SandboxInstance = "standard-2";
+const BIG: SandboxInstance = "big";
 // agent-default (not a user rule): 2026-12-28 — Thomas chose 2.5 GiB; disk is moved up for at 8 of its 10 GB.
 const OUTGROWN_MEMORY = 2.5 * 2 ** 30;
 const OUTGROWN_DISK = 8e9;
@@ -90,7 +93,7 @@ const OUTGROWN_DISK = 8e9;
 export const OVERCOMMIT = "echo 1 > /proc/sys/vm/overcommit_memory 2>/dev/null; ";
 
 function sizeOf(instance: SandboxInstance): InstanceSize {
-  return instance === "small" ? SMALL : instance;
+  return instance === "small" ? SMALL : instance === "big" ? LARGE : instance;
 }
 
 /** Whether what ran on a machine would have been too much for `small`. */

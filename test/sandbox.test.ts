@@ -552,7 +552,7 @@ describe("workspace backups", () => {
       size: { isBig: async () => isBig, outgrew: async () => void (isBig = true) },
     });
     await sandbox.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 1, memoryMib: 3072, diskMb: 10_000 });
+    expect(state.instances.at(-1)).toEqual({ vcpu: 2, memoryMib: 3072, diskMb: 10_000 });
     expect(state.entrypoint).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
     state.usage = `peak ${2 * 2 ** 30}`;
     await sandbox.saveWorkspace();
@@ -562,7 +562,7 @@ describe("workspace backups", () => {
     expect(isBig).toBe(true);
     await sandbox.stop();
     await sandbox.ready();
-    expect(state.instances.at(-1)).toBe("standard-2");
+    expect(state.instances.at(-1)).toEqual({ vcpu: 2, memoryMib: 6144, diskMb: 12_000 });
   });
 
   it("saves files while a portal is in use, and the machine once it is quiet", async () => {
