@@ -241,7 +241,7 @@ async function main(argv: Array<string>): Promise<void> {
       if (verb === undefined) {
         for (const project of await projects()) {
           console.log(
-            `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}\t${String(project["agents"])} active ${project["agents"] === 1 ? "family" : "families"}`,
+            `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}\t${String(project["agents"])} ${project["agents"] === 1 ? "agent" : "agents"}`,
           );
         }
         return;

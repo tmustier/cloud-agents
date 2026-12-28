@@ -228,7 +228,7 @@ function Page() {
         </Suspense>
       ) : route.settings ? (
         <Suspense fallback={<LoadingView title="Settings" />}>
-          <Settings part={route.settingsPart} />
+          <Settings part={route.settingsPart} agents={agents} />
         </Suspense>
       ) : route.fresh || !narrow ? (
         <Suspense fallback={<LoadingView title="New agent" />}>

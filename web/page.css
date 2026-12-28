@@ -6934,6 +6934,12 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   overflow-wrap: anywhere;
 }
 
+.affected-agents ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
 .affected-agents summary {
   cursor: pointer;
 }
