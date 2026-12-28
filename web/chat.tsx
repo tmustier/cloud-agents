@@ -903,10 +903,7 @@ export function Chat({
                   {waitsToRetry ? "Try now" : "Try again"}
                 </button>
                 {isMine && models !== undefined && (
-                  <>
-                    <span className="quiet">with</span>
-                    <ModelPicker models={models.models} value={choice} onChange={configure} />
-                  </>
+                  <ModelPicker models={models.models} value={choice} onChange={configure} />
                 )}
               </div>
             )}
