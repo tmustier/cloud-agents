@@ -61,7 +61,9 @@ describe("reading a secret", () => {
     const use = proxy(["api.example.com"]);
     all.set({ name: "KEY", value: "first", use });
     const add = { createOnly: true, value: "second", use: { kind: "env" } };
-    expect(() => all.set(parseSecretChange("KEY", undefined, add))).toThrow("already exists");
+    expect(() => all.set(parseSecretChange("KEY", undefined, add))).toThrow(
+      "KEY already exists here. Open it to change its value.",
+    );
     expect(all.set(parseSecretChange("KEY", "me/shop", add)).use.kind).toBe("env");
     expect(all.set({ name: "KEY", value: "new" }).use).toEqual(use);
   });
