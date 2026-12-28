@@ -4859,6 +4859,16 @@ button.setup-line:is(:active, [data-popup-open]) {
     border-inline-start: var(--line);
   }
 
+  .setup-room > .setup > .profile-line {
+    grid-column: 1 / -1;
+  }
+
+  .setup-room > .setup > .profile-line::before {
+    inset: 0 12px auto 48px;
+    border: 0;
+    border-block-start: var(--line);
+  }
+
   .setup-room > .setup > .levels {
     margin: 0 8px 8px;
   }
@@ -5459,18 +5469,57 @@ button.number {
     overflow: hidden;
   }
 
-  .drag-strip {
-    position: absolute;
+  .drag-strip:not([hidden]) {
+    position: sticky;
+    z-index: 1;
     display: block;
-    inset-block: 0;
-    inset-inline-start: 0;
-    inline-size: 20px;
-    overflow: clip;
+    inset-block-start: 0;
+    block-size: 0;
   }
 
   .drag-strip > div {
+    position: absolute;
+    inset-block-start: calc(-1 * var(--over));
+    inset-inline-start: 0;
+    block-size: var(--shown, 0);
+    inline-size: 50vw;
+    overflow: clip;
+  }
+
+  .drag-surface {
     block-size: 100%;
     inline-size: 100vw;
+  }
+
+  :where(
+    .scroll:has(> .drag-strip)
+      > .rows
+      :is(
+        a,
+        button,
+        summary,
+        input,
+        select,
+        textarea,
+        label,
+        iframe,
+        audio,
+        video,
+        pre,
+        table,
+        [role="button"],
+        .slippy,
+        .strip,
+        .tabs,
+        .code,
+        .letter,
+        .map-pills,
+        .place-carousel,
+        .place-photos
+      )
+  ) {
+    position: relative;
+    z-index: 2;
   }
 
   main[data-peek="list"] > .list,

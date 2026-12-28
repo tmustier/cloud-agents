@@ -1,7 +1,7 @@
 import { DRAG_SURFACE } from "./haptics.ts";
 
 // agent-default (not a user rule): 2026-12-26 — how far a finger moves before it is clear which way it goes.
-const SLOP = 10;
+export const SLOP = 10;
 // agent-default (not a user rule): 2026-12-28 — over how long before it lets go a finger's speed is taken.
 const SPEED_MS = 50;
 
@@ -42,7 +42,8 @@ function hasParentElement(target: EventTarget | null): target is Node {
   return target !== null && "parentElement" in target;
 }
 
-function elementOf(target: EventTarget | null): Element | null {
+/** The element a touch is on, if it is on one. */
+export function elementOf(target: EventTarget | null): Element | null {
   if (isElement(target)) {
     return target;
   }

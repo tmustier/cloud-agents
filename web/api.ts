@@ -147,6 +147,9 @@ export type Workspace = {
   members: Array<Member>;
 };
 
+/** A saved Chrome profile (`GET /profiles`). */
+export type ProfileRow = { name: string };
+
 /** A project of the reader's, with how many agents they started are in it (`GET /projects`). */
 export type ProjectRow = AgentProject & { agents: number };
 
@@ -294,6 +297,8 @@ export const api = {
     /** A project's id. Without `repo` the agent starts in the project's repository. */
     project?: string;
     repo?: string;
+    /** Saved Chrome profile name for a sandbox. */
+    profile?: string;
     /** The Worker forgets the draft for a new agent when it takes this. */
     sendsDraft: boolean;
   }) => write<{ id: string }>("/agents", of),
@@ -382,6 +387,13 @@ export const api = {
   changeProject: (id: string, of: ProjectChange) => change(`/projects/${id}`, of, "PUT"),
   /** Its agents stay, in no project. */
   removeProject: (id: string) => remove(`/projects/${id}`),
+  profiles: () => read<Array<ProfileRow>>("/profiles"),
+  createProfile: (name: string) => write<ProfileRow>("/profiles", { name }),
+  deleteProfile: (name: string) => remove(`/profiles/${encodeURIComponent(name)}`),
+  agentProfile: (id: string) => read<{ profile: string | null }>(`/agents/${id}/profile`),
+  setAgentProfile: (id: string, profile: string | null) =>
+    write<{ profile: string | null }>(`/agents/${id}/profile`, { profile }, TIMEOUT_MS, "PUT"),
+  stopSandbox: (id: string) => write<{ ok: true; warning?: string }>(`/agents/${id}/stop-sandbox`),
   /** Puts an agent and the agents it started in a project, or in none with null. */
   move: (id: string, project: string | null) => change(`/agents/${id}/project`, { project }),
   /** Shares an agent, and those it started, with the workspace. */

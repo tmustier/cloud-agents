@@ -40,7 +40,10 @@ import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
 import { parseUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
-import type { SandboxEvent, SandboxUsage, WakeReason } from "./sandbox-usage";
+import type { SandboxEvent, WakeReason } from "./sandbox-usage";
+import { larger, needs, SIZES } from "./sandbox-size";
+import type { Size, Upgrade } from "./sandbox-size";
+import { allocationUsd } from "./cloudflare-costs";
 
 export const SANDBOX_CWD = "/workspace";
 
@@ -67,6 +70,7 @@ type InstanceSize = NonNullable<Parameters<Container["start"]>[0]>["instance"];
 const INSTANCES = [
   "lite",
   "basic",
+  "compact",
   "small",
   "big",
   "standard-1",
@@ -75,18 +79,7 @@ const INSTANCES = [
   "standard-4",
 ] as const;
 export type SandboxInstance = (typeof INSTANCES)[number];
-// agent-default (not a user rule): 2026-12-28 — Thomas chose 3 GiB and 10 GB, as most sandboxes peaked at 1.5 GiB and 9
-// in 10 under 2.4 GiB. 4 vCPUs, as CPU is paid for only while it is used: on 3 GiB, installs and unit tests took half
-// as long as on 2 and cost slightly less, and 8 did no better than 4. `lite` could not unpack and index the knowledge
-// base.
-const INSTANCE: SandboxInstance = "small";
-const SMALL = { vcpu: 4, memoryMib: 3 * 1024, diskMb: 10_000 };
-const LARGE = { vcpu: 4, memoryMib: 6 * 1024, diskMb: 12_000 };
-/** What a project moves up to once its machine outgrew `small`. */
-const BIG: SandboxInstance = "big";
-// agent-default (not a user rule): 2026-12-28 — Thomas chose 2.5 GiB; disk is moved up for at 8 of its 10 GB.
-const OUTGROWN_MEMORY = 2.5 * 2 ** 30;
-const OUTGROWN_DISK = 8e9;
+const INSTANCE = "compact";
 
 /**
  * The kernel's default refuses to reserve more than the machine has, which tools that reserve address space up front,
@@ -94,22 +87,12 @@ const OUTGROWN_DISK = 8e9;
  */
 export const OVERCOMMIT = "echo 1 > /proc/sys/vm/overcommit_memory 2>/dev/null; ";
 
+function adaptive(instance: SandboxInstance): instance is Size {
+  return instance in SIZES;
+}
+
 function sizeOf(instance: SandboxInstance): InstanceSize {
-  return instance === "small" ? SMALL : instance === "big" ? LARGE : instance;
-}
-
-/** Whether what ran on a machine would have been too much for `small`. */
-export function outgrew(usage: SandboxUsage): boolean {
-  return usage.peakAnon > OUTGROWN_MEMORY || usage.oomKills > 0 || usage.diskUsed > OUTGROWN_DISK;
-}
-
-// agent-default (not a user rule): 2026-12-28 — Thomas chose a week: a project goes back to `small` after a week in
-// which none of its machines would have outgrown it.
-export const OUTGROWN_FOR_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** Whether a machine outgrew `small` at `at`, an epoch time, recently enough to start big. */
-export function isStillBig(at: unknown, now = Date.now()): boolean {
-  return typeof at === "number" && now - at < OUTGROWN_FOR_MS;
+  return adaptive(instance) ? SIZES[instance] : instance;
 }
 
 /** The instance type `SANDBOX_INSTANCE` names; the live Worker's when it names none. */
@@ -354,13 +337,14 @@ function replacedNotice(saved: WorkspaceSnapshotRecord | undefined, hasPrograms:
 type NextFolder = { get: () => string | undefined; take: (folder: string) => void };
 
 export type SandboxActivity = {
+  startedAt?: number;
   workedAt: number;
   seenAt: number;
   cpu: { at: number; used: number } | undefined;
   instance: SandboxInstance;
 };
 
-type SizeMemory = { isBig: () => Promise<boolean>; outgrew: () => Promise<void> };
+type SizeMemory = { preferred: () => Promise<Size>; remember: (size: Upgrade) => Promise<void> };
 
 /**
  * Prints `working` while a command or scheduled script runs, otherwise `programs` while something the agent started
@@ -448,6 +432,7 @@ export class Sandbox {
   readonly #size: SizeMemory;
   /** The size of the machine that runs, or last ran. */
   #running: SandboxInstance;
+  #startedAt: number | undefined;
 
   constructor(options: {
     container: Container;
@@ -486,7 +471,7 @@ export class Sandbox {
     /** Arms the durable idle check before starting a machine. */
     awake: () => Promise<void>;
     activity: { get: () => SandboxActivity | undefined; put: (activity: SandboxActivity) => void };
-    /** Whether this agent's machines, or its project's, outgrew `small`. */
+    /** What this agent or its project needed over the past week. */
     size?: SizeMemory;
   }) {
     this.#awake = options.awake;
@@ -494,11 +479,12 @@ export class Sandbox {
     const activity = options.activity.get();
     this.#seenAt = activity?.seenAt ?? 0;
     if (options.container.running && activity) {
+      this.#startedAt = activity.startedAt;
       this.#workedAt = activity.workedAt;
       this.#cpu = activity.cpu;
     }
     this.#record = options.record ?? (() => {});
-    this.#size = options.size ?? { isBig: async () => false, outgrew: async () => {} };
+    this.#size = options.size ?? { preferred: async () => INSTANCE, remember: async () => {} };
     this.#running = options.container.running && activity ? activity.instance : options.instance;
     this.#project = options.project;
     this.#keepAlive = options.keepAlive;
@@ -1070,12 +1056,35 @@ export class Sandbox {
     this.#active = 0;
   }
 
+  #allocation() {
+    const startedAt = this.#startedAt;
+    if (startedAt === undefined || !adaptive(this.#running)) {
+      return {};
+    }
+    return {
+      startedAt,
+      allocationUsd: allocationUsd(SIZES[this.#running], Date.now() - startedAt),
+    };
+  }
+
   async #logUsage(): Promise<void> {
     try {
       const usage = parseUsage(await this.#read(READ_USAGE));
-      this.#record({ event: "sandbox_usage", instance: this.#running, ...usage });
-      if (this.#instance === "small" && outgrew(usage)) {
-        await this.#size.outgrew();
+      const instance = this.#running;
+      const need = adaptive(instance) ? needs(instance, usage) : undefined;
+      const sample: SandboxEvent = {
+        event: "sandbox_usage",
+        instance,
+        ...usage,
+        ...this.#allocation(),
+      };
+      if (need && adaptive(instance) && larger(need.size, instance) !== instance) {
+        sample.moveTo = need.size;
+        sample.causes = need.causes;
+      }
+      this.#record(sample);
+      if (need) {
+        await this.#size.remember(need.size);
       }
     } catch (error) {
       // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
@@ -1313,10 +1322,9 @@ export class Sandbox {
           "-c",
           `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} exec sleep infinity`,
         ];
-        this.#running =
-          this.#instance === "small" && (await this.#size.isBig().catch(() => false))
-            ? BIG
-            : this.#instance;
+        this.#running = adaptive(this.#instance)
+          ? larger(this.#instance, await this.#size.preferred())
+          : this.#instance;
         const saved = await this.#loadWorkspace();
         const nextFolder = this.#nextFolder.get();
         await this.#awake();
@@ -1324,6 +1332,7 @@ export class Sandbox {
           return;
         }
         this.#cpu = undefined;
+        this.#startedAt = Date.now();
         this.noteActivity();
         this.#restoring.set(true);
         // A snapshot has the workspace where it was.
@@ -1426,6 +1435,7 @@ export class Sandbox {
         await this.#launch(isKeeping);
         this.#record({
           event: "sandbox_started",
+          startedAt: this.#startedAt,
           instance: this.#running,
           reason,
           from: restoredFromSnapshot ? "snapshot" : snapshot !== undefined ? "setup" : "image",
@@ -1484,6 +1494,7 @@ export class Sandbox {
 
   #rememberActivity(): void {
     this.#keepActivity({
+      startedAt: this.#startedAt,
       workedAt: this.#workedAt,
       seenAt: this.#seenAt,
       cpu: this.#cpu,
@@ -1598,7 +1609,12 @@ export class Sandbox {
       }
       if (this.#container.running) {
         await this.#container.destroy(reason);
-        this.#record({ event: "sandbox_stopped", instance: this.#running, why });
+        this.#record({
+          event: "sandbox_stopped",
+          instance: this.#running,
+          ...this.#allocation(),
+          why,
+        });
         this.#cpu = undefined;
       }
     })();
