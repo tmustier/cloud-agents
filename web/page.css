@@ -5400,6 +5400,18 @@ button.number {
 
 .hold-new .new {
   z-index: 11;
+  overflow: clip;
+  touch-action: none;
+}
+
+.tick-held {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  left: -84px;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0.01;
   touch-action: none;
 }
 
