@@ -7,7 +7,7 @@
 | SH-3 | fixed | Chat requires a list row before granting owner controls or a composer. A missing row is not interpreted as private ownership. Archived shares without a row remain read-only by address. |
 | SH-4 | left | Owner sharing remains in sharingLabel in More. A persistent marker on every list or chat is a product choice. |
 | SH-5 | fixed | The wide prompt placeholder identifies the owner’s sign-ins and budget, the footer names the model, and ReadOnly includes the model. No new chat banner. |
-| SH-6 | fixed | Agent.abort(person) protects other authors’ queued cloud.message inputs during the abort, preserving files and authors, then restores normal withdrawal semantics. Shared runner case in offline.e2e.test.ts. |
+| SH-6 | fixed | Stop withdraws ordinary input visibly instead of leaving another author’s words queued on an idle agent. Names, text and file links survive in the transcript. The shared offline test covers the member, owner and Slack; none replay on Resume. |
 | SH-7 | duplicate | AP-18: owner-only approval, member waiting feedback. Coordinated with the header workstream. |
 | SH-8 | fixed | PROMPT_WARNING now leads with the ability to read other agents and names accounts, secrets and cost. Workspace default gets the same scope before Save. |
 | SH-9 | left | ProjectMove states the destination sharing; Control.moveAgent applies it to the family. Preserving one-off exceptions would change project semantics. |

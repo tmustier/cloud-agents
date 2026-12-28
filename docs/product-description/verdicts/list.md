@@ -18,7 +18,7 @@
 | L16 | gone | A held Archive can be undone before commitment, including a swipe action (web/away.ts). |
 | L17 | fixed | Read follows the first unread descendant when the head has none, instead of making the head unread (useRowSwipes). |
 | L18 | left | A child report can wake a top-level parent with an owed run. Changing report semantics affects notifications beyond the list (src/agent.ts deliver). |
-| L19 | left | Separate from L1: stopping idle members can clear activity and questions through Agent.stop and reconciliation. Family-stop integration needs to check preservation of existing outcomes. |
+| L19 | fixed | An idle family member keeps its recorded question, status line and actionable mark when stopped. `attentionOf` and the offline family-stop regression verify the distinction from interrupting active work. |
 | L20 | left | Folded headings aggregate winning marks; a child working behind a stronger need can remain hidden. Done is a section, not an extra icon (Marks, web/page.css). |
 | L21 | gone | Projects are filters, not moving groups. Their recent-use order is held while hovered or selected (Projects). |
 | L22 | gone | Child attention text spans the row and wraps to two lines. The old columns no longer squeeze it (web/page.css). |
