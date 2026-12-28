@@ -73,7 +73,7 @@ function setUp({
     packFails: false,
     unpackFails: false,
     hasChanged: true,
-    whileUploading: () => {},
+    whileUploading: (): void | Promise<void> => {},
     notices: new Array<string>(),
     project: undefined as Project | undefined,
     kept: undefined as ProjectSnapshot | undefined,
@@ -222,7 +222,7 @@ function setUp({
       return text === undefined ? null : { body: new Blob([text]).stream() };
     },
     put: async (key: string, body: ReadableStream) => {
-      state.whileUploading();
+      await state.whileUploading();
       r2.set(key, await new Response(body).text());
     },
   };
@@ -309,6 +309,19 @@ function setUp({
       return next;
     },
   };
+}
+
+async function uploading({ sandbox, state }: ReturnType<typeof setUp>, isRoutine = false) {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  state.whileUploading = () => {
+    state.whileUploading = () => {};
+    started.resolve();
+    return release.promise;
+  };
+  const backup = sandbox.saveWorkspace(isRoutine);
+  await started.promise;
+  return { backup, release };
 }
 
 describe("workspace backups", () => {
@@ -723,6 +736,93 @@ describe("workspace backups", () => {
     await sandbox.saveVisits(true);
     await sandbox.saveVisits(false);
     expect(state.record).toBe(saved);
+  });
+
+  it.each(["stop", "rest", "checkpoint"] as const)(
+    "%s only shares an in-flight backup that includes its edits",
+    async (save) => {
+      for (const isRoutine of [false, true]) {
+        for (const changed of [true, false]) {
+          const machine = setUp();
+          const { sandbox, state, r2 } = machine;
+          await sandbox.ready();
+          state.files = "one";
+          const { backup, release } = await uploading(machine, isRoutine);
+          if (changed) {
+            state.files = "two";
+            sandbox.noteWork();
+          }
+          vi.setSystemTime(sandbox.restsAt);
+          const second = sandbox[save]();
+          release.resolve();
+          await Promise.all([backup, second]);
+          const expected = changed ? "two" : "one";
+          expect(r2.get(state.record?.r2Key ?? ""), JSON.stringify({ isRoutine, changed })).toBe(
+            expected,
+          );
+          expect(r2.size).toBe(changed || isRoutine ? 2 : 1);
+          expect(sandbox.dirty).toBe(false);
+          if (save !== "checkpoint") {
+            expect(sandbox.running).toBe(false);
+            await sandbox.ready();
+            expect(state.files).toBe(expected);
+            expect(state.notices).toEqual([]);
+          }
+        }
+      }
+    },
+  );
+
+  it("takes a fresh backup on stop even if the older upload failed", async () => {
+    const machine = setUp();
+    const { sandbox, state, restart } = machine;
+    await sandbox.ready();
+    state.files = "one";
+    const { backup, release } = await uploading(machine);
+    state.files = "two";
+    sandbox.noteWork();
+    const stop = sandbox.stop();
+    release.reject(new Error("upload failed"));
+    await expect(backup).rejects.toThrow("upload failed");
+    await stop;
+    await (await restart()).ready();
+    expect(state.files).toBe("two");
+  });
+
+  it.each([true, false])(
+    "remembers a write during upload across object restarts (last save fails: %s)",
+    async (fails) => {
+      const machine = setUp();
+      const { sandbox, state, restart } = machine;
+      await sandbox.ready();
+      state.files = "one";
+      const { backup, release } = await uploading(machine);
+      state.files = "two";
+      sandbox.noteWork();
+      release.resolve();
+      await backup;
+      const reopened = await restart();
+      expect(reopened.dirty).toBe(true);
+      state.packFails = fails;
+      await reopened.stop();
+      expect(state.unsaved).toBe(fails);
+      await (await restart()).ready();
+      expect(state.files).toBe(fails ? "one" : "two");
+      expect(state.notices.some((notice) => notice.includes("later changes are gone"))).toBe(fails);
+    },
+  );
+
+  it("keeps the warning if the workspace changes during a forced stop's last upload", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    state.files = "before";
+    state.whileUploading = () => {
+      state.files = "after";
+      sandbox.noteWork();
+    };
+    await sandbox.stop();
+    await sandbox.ready();
+    expect(state.notices).toEqual([expect.stringContaining("later changes are gone")]);
   });
 
   it("still counts changes made during a backup as unsaved", async () => {

@@ -427,7 +427,9 @@ export class Sandbox {
   #waiting = 0;
   #epoch = 0;
   #starting: Promise<void> | undefined;
-  #saving: { isRoutine: boolean; work: Promise<WorkspaceSnapshotRecord | undefined> } | undefined;
+  #saving:
+    | { isRoutine: boolean; marks: number; work: Promise<WorkspaceSnapshotRecord | undefined> }
+    | undefined;
   #routine: ReturnType<typeof setTimeout> | undefined;
   /** Counts what may have changed files, to notice changes made during a backup. */
   #marks = 0;
@@ -951,6 +953,9 @@ export class Sandbox {
             return;
           }
           this.#active = Math.max(0, this.#active - 1);
+          if (this.#saving !== undefined) {
+            this.#markUnsaved();
+          }
           this.#touch();
         },
       );
@@ -968,8 +973,8 @@ export class Sandbox {
    */
   async saveWorkspace(isRoutine = false): Promise<WorkspaceSnapshotRecord | undefined> {
     while (this.#saving !== undefined) {
-      const { isRoutine: isPartial, work } = this.#saving;
-      if (isRoutine || !isPartial) {
+      const { isRoutine: isPartial, marks, work } = this.#saving;
+      if (isRoutine || (!isPartial && marks === this.#marks)) {
         return work;
       }
       await work.catch(() => {});
@@ -977,7 +982,7 @@ export class Sandbox {
     if (!this.#container.running) {
       return undefined;
     }
-    const saving = { isRoutine, work: this.#doSaveWorkspace(isRoutine) };
+    const saving = { isRoutine, marks: this.#marks, work: this.#doSaveWorkspace(isRoutine) };
     this.#saving = saving;
     try {
       return await saving.work;
@@ -1047,7 +1052,7 @@ export class Sandbox {
 
   async stop(): Promise<string | undefined> {
     const warning = this.#restoring.get() ? undefined : await this.#profile.saveWithWarning(true);
-    const saved = await this.saveWorkspace().catch(() => {});
+    await this.saveWorkspace().catch(() => {});
     this.#epoch++;
     this.terminal.end();
     this.#disconnect();
@@ -1058,9 +1063,6 @@ export class Sandbox {
     if (this.#container.running) {
       await this.#container.destroy("stopped by owner");
       this.#record({ event: "sandbox_stopped", instance: this.#running, why: "asked" });
-    }
-    if (saved !== undefined) {
-      this.#unsaved.set(false);
     }
     return warning;
   }
