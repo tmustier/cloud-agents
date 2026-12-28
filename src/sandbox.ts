@@ -193,8 +193,12 @@ const UNPACK = `
 set -o pipefail
 mkdir -p ${SANDBOX_CWD} && find ${SANDBOX_CWD}/ -mindepth 1 -delete && zstd -dc | tar -x -C ${SANDBOX_CWD}`;
 
+function backupKeys(folder: string): [string, string] {
+  return [`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`];
+}
+
 function keyAfter(key: string | undefined, folder: string): string {
-  const [first, second] = [`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`];
+  const [first, second] = backupKeys(folder);
   return key === first ? second : first;
 }
 
@@ -350,7 +354,7 @@ export class Sandbox {
   readonly #kb: R2Bucket;
   readonly #files: R2Bucket;
   readonly #loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
-  readonly #saveWorkspaceRecord: (record: WorkspaceSnapshotRecord) => Promise<void>;
+  readonly #saveWorkspaceRecord: (record: WorkspaceSnapshotRecord | undefined) => Promise<void>;
   readonly #saveChanges: (changes: WorkspaceChanges) => Promise<void>;
   readonly #loadAllowedDomains: () => Promise<ReadonlyArray<string> | undefined>;
   readonly terminal: SandboxTerminal;
@@ -411,7 +415,7 @@ export class Sandbox {
     kb: R2Bucket;
     files: R2Bucket;
     loadWorkspace: () => Promise<WorkspaceSnapshotRecord | undefined>;
-    saveWorkspaceRecord: (record: WorkspaceSnapshotRecord) => Promise<void>;
+    saveWorkspaceRecord: (record: WorkspaceSnapshotRecord | undefined) => Promise<void>;
     saveChanges: (changes: WorkspaceChanges) => Promise<void>;
     loadAllowedDomains?: () => Promise<ReadonlyArray<string> | undefined>;
     keepAlive: () => Promise<void>;
@@ -1119,6 +1123,24 @@ export class Sandbox {
       `if [ -e ${SAVED} ]; then find ${SANDBOX_CWD}/ -cnewer ${SAVED} -print -quit; else echo unknown; fi`,
     );
     return found.trim() !== "";
+  }
+
+  /** Deletes the workspace's backups, and has the next container start without them; false while one runs. */
+  async deleteBackups(): Promise<boolean> {
+    if (this.#container.running || this.#starting !== undefined) {
+      return false;
+    }
+    const saved = await this.#loadWorkspace();
+    const folder = `workspaces/${await this.#loadOwner()}/${this.#agentId}`;
+    await this.#saveWorkspaceRecord(undefined);
+    this.#unsaved.set(false);
+    await this.#files.delete(backupKeys(folder));
+    if (saved !== undefined) {
+      this.#tellAgent(
+        `The files you had in ${SANDBOX_CWD} were deleted, as you had been archived for a while. What you pushed or sent is still there.`,
+      );
+    }
+    return true;
   }
 
   /** Has the next container start with the backup before the latest, which then takes that one's place. */

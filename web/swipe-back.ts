@@ -15,6 +15,26 @@ const CARRY_MS = 200;
 const NOT_FROM =
   ".field:focus-within, .desktop .screen, .slippy, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
 
+/** The screen a finger moves, until it is back in its place or gone. */
+let moving: HTMLElement | undefined;
+let waiting: (() => void) | undefined;
+
+function settled(): void {
+  const run = waiting;
+  moving = undefined;
+  waiting = undefined;
+  run?.();
+}
+
+/** Runs `run` now, or once the swipe under way has settled: another screen in its place would end the swipe there. */
+export function afterSwipe(run: () => void): void {
+  if (moving?.isConnected === true) {
+    waiting = run;
+  } else {
+    run();
+  }
+}
+
 /**
  * On a phone, lets a swipe to the right take the screen that shows with it and go back to `to`: the list shows
  * under a chat that is leaving, and takes presses from the moment the finger lets go. Undefined `to` is the list
@@ -37,9 +57,9 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
     const settle = (screen: HTMLElement, leaves: boolean, ms: number) => {
       screen.style.transition = `translate ${ms}ms ease-out`;
       screen.style.translate = leaves ? "100% 0" : "0 0";
-      settling = { timer: setTimeout(() => settled(screen), ms), leaves };
+      settling = { timer: setTimeout(() => finish(screen), ms), leaves };
     };
-    const settled = (screen: HTMLElement | null) => {
+    const finish = (screen: HTMLElement | null) => {
       if (settling === undefined) {
         return;
       }
@@ -50,10 +70,11 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
         back(to, false);
       } else {
         rest(screen);
+        settled();
       }
     };
     const pressed = new AbortController();
-    element.addEventListener("pointerdown", () => settling?.leaves === true && settled(null), {
+    element.addEventListener("pointerdown", () => settling?.leaves === true && finish(null), {
       capture: true,
       signal: pressed.signal,
     });
@@ -70,6 +91,7 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
       move: ({ screen }, by) => {
         clearTimeout(settling?.timer);
         settling = undefined;
+        moving = screen;
         element.dataset["peek"] = to === "/" ? "list" : "";
         screen.style.transition = "none";
         screen.style.translate = `${Math.max(by, 0)}px 0`;
@@ -89,6 +111,7 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
       pressed.abort();
       clearTimeout(settling?.timer);
       rest(shown());
+      settled();
     };
   }, [main, to, narrow]);
 }

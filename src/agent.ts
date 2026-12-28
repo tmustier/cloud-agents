@@ -67,7 +67,7 @@ import { planText, readPlan } from "./plan";
 import type { Plan } from "./plan";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
-import { draftIn, gmailDraft } from "./ask-view.ts";
+import { draftIn, gmailDraft, isSaidByCard } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { pictureAnswer } from "./downloads";
 import { parseMapView } from "./map-view";
@@ -121,6 +121,7 @@ import { controlNameForOwner, searchNameForOwner } from "./auth";
 import { addedConnectorsText } from "./connector-policy";
 import type { CatalogTool } from "./connector-policy";
 import { questionText, yesTo } from "./connector-question";
+import type { QuestionText } from "./connector-question";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
@@ -139,7 +140,7 @@ import {
 } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
 import { secretsText } from "./secrets";
-import { OUTSIDE_TEXT, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
+import { CARD_IS_THE_APPROVAL, OUTSIDE_TEXT, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
 import { voiceSectionText } from "./speech-protocol";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
@@ -153,6 +154,7 @@ import type { PlanLimits } from "./plan-limits";
 import { AfterFailedRun, ModelRetries, whyRetrying } from "./model-retry";
 import type { SelectedModel } from "./models";
 import {
+  compactionSettings,
   DEFAULT_MODEL,
   DEFAULT_THINKING,
   LEVELS,
@@ -167,7 +169,7 @@ import {
 import { flushReplies } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { removeTurnLimits } from "./turn-limit";
-import { formatError, isJsonObject } from "./parse";
+import { formatError, isJsonObject, parseJsonObject } from "./parse";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
 import type { SessionPage } from "./sessions";
@@ -338,7 +340,9 @@ Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \
 
 ${machineParagraph}
 
-Connectors: you can access any MCP connectors your owner has connected (such as Linear, Notion, Granola, Monaco and Superhuman). Their tools are not loaded by default: call tool_search (for example "linear issues" or "superhuman draft") to load the ones you need. In Linear, Notion and Granola you can read and make changes without asking, when the task calls for it. Monaco is read-only. In Superhuman you can read and write drafts freely; sending an email and other actions that reach people wait for your owner's approval. Superhuman may hold several of their email accounts: when it matters which, list them with its list_accounts and name the account in each call, or it uses the default one. The call pauses until they answer, and you get their decision as the tool result. Ask only for what the task needs, and show them the exact text you want to send. Your owner connects more themselves, under Connections in the page's Settings: Gmail, Google Calendar and Drive, about 150 other services, and any MCP server by its address; new agents then have them.
+Connectors: you can access any MCP connectors your owner has connected (such as Linear, Notion, Granola, Monaco and Superhuman). Their tools are not loaded by default: call tool_search (for example "linear issues" or "superhuman draft") to load the ones you need. In Linear, Notion and Granola you can read and make changes without asking, when the task calls for it. Monaco is read-only. In Superhuman you can read and write drafts freely; sending an email and other actions that reach people wait for your owner's approval. Superhuman may hold several of their email accounts: when it matters which, list them with its list_accounts and name the account in each call, or it uses the default one. Your owner connects more themselves, under Connections in the page's Settings: Gmail, Google Calendar and Drive, about 150 other services, and any MCP server by its address; new agents then have them.
+
+Approvals: ${CARD_IS_THE_APPROVAL}
 
 When you hit a small tool, UI or workflow snag that need not interrupt the task, record it once with papercut and continue. Omit secrets, private or customer content, raw messages and command output. Handle blockers normally instead.
 
@@ -601,7 +605,13 @@ export class Agent extends DurableObject<Env> {
       kb: env.KB,
       files: env.FILES,
       loadWorkspace: () => this.ctx.storage.get<WorkspaceSnapshotRecord>("workspace"),
-      saveWorkspaceRecord: (record) => this.ctx.storage.put("workspace", record),
+      saveWorkspaceRecord: async (record) => {
+        if (record === undefined) {
+          await this.ctx.storage.delete("workspace");
+        } else {
+          await this.ctx.storage.put("workspace", record);
+        }
+      },
       saveChanges: (changes) => this.#saveChanges(changes),
       loadAllowedDomains: async () =>
         (await this.ctx.storage.get<AgentRecord>("record"))?.allowedDomains,
@@ -883,7 +893,11 @@ export class Agent extends DurableObject<Env> {
           return (await pi.snapshot(AgentDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT))?.model;
         };
         this.#models.setProvider(this.#antigravityProvider(images));
-        for (const provider of modelProviders()) {
+        const providers = modelProviders();
+        const compaction = compactionSettings(
+          providers.flatMap((provider) => provider.getModels()),
+        );
+        for (const provider of providers) {
           this.#models.setProvider(
             providerWithHeaders(
               providerWithImages(
@@ -906,6 +920,7 @@ export class Agent extends DurableObject<Env> {
           registry: this.registry,
           env: () => this.#executionEnv(),
           settings: () => ({
+            compaction,
             retry: this.#retries.policy(Date.now()),
             afterFailedRun: this.#afterFailedRun.policy(),
           }),
@@ -2314,7 +2329,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "ask_owner",
         description:
-          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
+          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. A call that shows them an approval card, such as sending an email, needs no question first. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
         parameters: {
           type: "object",
           required: ["questions"],
@@ -2709,7 +2724,7 @@ export class Agent extends DurableObject<Env> {
       },
       {
         name: "agent_archive",
-        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. Nothing is deleted, and a message brings one back. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
+        description: `Put finished cloud agents away: they and the agents they started leave your owner's list. A message brings one back; the files in its sandbox are deleted after a week in the archive, its conversation never. Leave out \`ids\` to archive yourself once this turn has ended, unless it fails, asks your owner something or gets another message. ${WHEN_TO_ARCHIVE} An agent that is still at work or waits for a watch or a schedule, or has one such below it, is not archived: one that waits is not finished. Stop its watches and schedules first if they are to end.`,
         parameters: {
           type: "object",
           properties: {
@@ -3521,6 +3536,10 @@ export class Agent extends DurableObject<Env> {
 
   pauseSchedule(id: string, isPaused: boolean): Promise<boolean> {
     return this.schedules.pause(id, isPaused);
+  }
+
+  deleteBackups(): Promise<boolean> {
+    return this.sandbox.deleteBackups();
   }
 
   async closePortals(port?: number): Promise<number> {
@@ -4439,6 +4458,9 @@ export class Agent extends DurableObject<Env> {
       return notRun(UNANSWERED);
     }
     let decision: { allow: boolean; reason?: string | undefined } | undefined = state?.value;
+    if (decision === undefined && (await this.#isApproved(tool, args, question, api.taskId))) {
+      decision = { allow: true };
+    }
     if (decision === undefined) {
       const until = await api.memo(`approvals.until.${key}`, api.now() + APPROVAL_WAIT_MS, context);
       const record = await this.ctx.storage.get<AgentRecord>("record");
@@ -4465,6 +4487,29 @@ export class Agent extends DurableObject<Env> {
     return "question" in outcome
       ? notRun(`${tool.connector} asked again after your owner said yes, so it may not have run.`)
       : { output: outcome.content, isError: outcome.isError };
+  }
+
+  /** Whether the owner's yes to this call, before it ran, was to all that its server asks now. */
+  async #isApproved(
+    tool: CatalogTool,
+    args: JsonObject,
+    question: QuestionText,
+    taskId: TaskId,
+  ): Promise<boolean> {
+    if (tool.gate !== "approve") {
+      return false;
+    }
+    const key = await digest(toolName(tool), JSON.stringify(args));
+    const control = await this.#control();
+    const card = await control.approvedCard(this.#selfId(), String(taskId), key);
+    return (
+      card !== undefined &&
+      isSaidByCard(
+        question.message,
+        args,
+        card.draftJson === undefined ? undefined : parseJsonObject(card.draftJson),
+      )
+    );
   }
 
   /** The draft that a call of `tool` names by its number, as the same service last returned it to this agent. */

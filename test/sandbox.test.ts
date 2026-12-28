@@ -208,6 +208,11 @@ function setUp({
     },
   };
   const files = {
+    delete: async (keys: Array<string>) => {
+      for (const key of keys) {
+        r2.delete(key);
+      }
+    },
     get: async (key: string) => {
       const text = r2.get(key);
       return text === undefined ? null : { body: new Blob([text]).stream() };
@@ -427,6 +432,26 @@ describe("workspace backups", () => {
     await sandbox.ready();
     expect(state.files).toBe("one");
     expect(state.record).toMatchObject({ r2Key: FIRST, previous: { r2Key: SECOND } });
+  });
+
+  it("deletes both backups while no machine runs, and starts over afterwards", async () => {
+    const { sandbox, state, r2 } = setUp();
+    await sandbox.ready();
+    state.files = "one";
+    await sandbox.saveWorkspace();
+    await sandbox.saveWorkspace();
+    expect(await sandbox.deleteBackups()).toBe(false);
+    expect(r2.size).toBe(2);
+
+    await sandbox.stop();
+    expect(await sandbox.deleteBackups()).toBe(true);
+    expect(r2.size).toBe(0);
+    expect(state.record).toBeUndefined();
+    expect(state.notices.at(-1)).toContain("were deleted");
+
+    await sandbox.ready();
+    expect(state.files).toBe("");
+    expect(state.problems.at(-1)).toBeUndefined();
   });
 
   it("stops, and leaves the backup alone, when the files can't be restored", async () => {
