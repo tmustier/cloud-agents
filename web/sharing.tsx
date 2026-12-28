@@ -131,10 +131,10 @@ export function ShareDialog({
 }
 
 /** What stands in place of the message box for a member who may only read. */
-export function ReadOnly({ owner }: { owner: string }) {
+export function ReadOnly({ owner, model }: { owner: string; model: string | undefined }) {
   return (
     <p className="read-only" role="note">
-      Read-only. This is {owner}’s agent, shared with the workspace to read.
+      Read-only. {owner}’s agent{model && ` · ${model}`}
     </p>
   );
 }

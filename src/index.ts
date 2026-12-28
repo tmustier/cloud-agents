@@ -499,6 +499,9 @@ async function answerApi(
         const role =
           body["role"] === "admin" ? "admin" : body["role"] === "member" ? "member" : undefined;
         const input: Parameters<typeof directory.upsertUser>[0] = { owner: body["owner"] };
+        if (body["keepDisabled"] === true) {
+          input.keepDisabled = true;
+        }
         if (typeof body["displayName"] === "string") {
           input.displayName = body["displayName"];
         }
@@ -1556,7 +1559,7 @@ async function answerApi(
           : json({ error: "This conversation is still too short to compact." }, 409);
       }
       if (request.method === "POST" && action === "abort") {
-        await agent.abort();
+        await agent.abort(owner);
         return json({ aborted: true });
       }
       if (request.method === "POST" && action === "retry") {

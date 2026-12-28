@@ -293,7 +293,7 @@ it("sends a comment on a changed line with the line it is about", () => {
   };
   expect(toSend([chip, "Then push.", { ...chip, on: "`b.ts` line 3" }])).toEqual({
     files: [],
-    text: "On `web/a.ts` line 12:\n> const a = 1;\n\nRename it.\n\nThen push.\n\nOn `b.ts` line 3:\n> const a = 1;\n\nRename it.",
+    text: "On `web/a.ts` line 12:\n```\nconst a = 1;\n```\n\nRename it.\n\nThen push.\n\nOn `b.ts` line 3:\n```\nconst a = 1;\n```\n\nRename it.",
   });
 });
 

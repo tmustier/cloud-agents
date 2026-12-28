@@ -808,6 +808,20 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await bob("GET", `/agents/${id}/transcript`)).status).toBe(404);
     expect((await bob("GET", `/files/${fileId}?agent=${id}`)).status).toBe(404);
 
+    await onRunner("shared-stop", async (cwd) => {
+      const running = await start('/bash {"command":"touch begun.txt; sleep 600"}', {
+        target: "runner:shared-stop",
+        cwd,
+      });
+      await vi.waitUntil(() => existsSync(join(cwd, "begun.txt")), WAIT);
+      await admin("POST", `/agents/${running}/sharing`, { sharing: "prompt" });
+      await bob("POST", `/agents/${running}/messages`, { text: "Keep Bob’s words" });
+      await admin("POST", `/agents/${running}/messages`, { text: "Withdraw my words" });
+      await admin("POST", `/agents/${running}/abort`);
+      await admin("POST", `/agents/${running}/messages`, { text: "Resume" });
+      await says(running, "user", "Keep Bob’s words");
+      await admin("POST", `/agents/${running}/sharing`, { sharing: "private" });
+    });
     await admin("PUT", "/workspace", { sharing: "view" });
     try {
       const parent = await start('/agent_start {"task":"Say cheese","wait":true}');

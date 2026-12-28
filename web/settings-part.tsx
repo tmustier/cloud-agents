@@ -1,5 +1,5 @@
 import { Button, Input } from "@earendil-works/elanor-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useAction } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
@@ -64,9 +64,31 @@ export function Act({
 }) {
   const action = useAction();
   const [isAsking, setAsking] = useState(false);
+  const buttons = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!isAsking) {
+      return undefined;
+    }
+    const leave = (event: PointerEvent) => {
+      if (buttons.current !== null && !event.composedPath().includes(buttons.current)) {
+        setAsking(false);
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAsking(false);
+      }
+    };
+    document.addEventListener("pointerdown", leave);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", leave);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [isAsking]);
   if (isAsking) {
     return (
-      <>
+      <span ref={buttons} className="does">
         <Button
           hierarchy="secondary"
 
@@ -79,7 +101,7 @@ export function Act({
           Keep
         </button>
         <Notice problem={action.problem} />
-      </>
+      </span>
     );
   }
   return (

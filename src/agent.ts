@@ -3574,49 +3574,61 @@ export class Agent extends DurableObject<Env> {
     return result;
   }
 
-  async #abortRun(): Promise<void> {
-    const aborting = this.#live().then(async ({ pi, live }) => {
-      const { withdrawn } = await this.harness.abort();
-      if (live?.run === undefined && withdrawn.length === 0) {
-        return;
+  async #abortAndRecord(pi: Harness, wasRunning: boolean): Promise<void> {
+    const { withdrawn } = await this.harness.abort();
+    if (!wasRunning && withdrawn.length === 0) {
+      return;
+    }
+    const conversation = await pi.root(BACKGROUND_CONTEXT);
+    if (wasRunning) {
+      await conversation.submit(
+        { type: "write", entry: { kind: "cloud.stopped", data: { at: Date.now() } } },
+        BACKGROUND_CONTEXT,
+      );
+    }
+    for (const { entry, input } of withdrawn) {
+      if (
+        entry?.kind !== "cloud.message" ||
+        !isJsonObject(entry.data) ||
+        entry.data["source"] !== "user"
+      ) {
+        continue;
       }
-      const conversation = await pi.root(BACKGROUND_CONTEXT);
-      if (live?.run !== undefined) {
-        await conversation.submit(
-          { type: "write", entry: { kind: "cloud.stopped", data: { at: Date.now() } } },
-          BACKGROUND_CONTEXT,
-        );
-      }
-      for (const { entry, input } of withdrawn) {
-        if (
-          entry?.kind !== "cloud.message" ||
-          !isJsonObject(entry.data) ||
-          entry.data["source"] !== "user"
-        ) {
-          continue;
+      const text =
+        typeof input === "string"
+          ? input
+          : input.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
+      await conversation.submit(
+        {
+          type: "write",
+          entry: { kind: "cloud.withdrawn", data: { ...entry.data, text, at: Date.now() } },
+        },
+        BACKGROUND_CONTEXT,
+      );
+    }
+  }
+
+  async #abortRun(person?: string): Promise<void> {
+    const aborting = this.#aborting.then(async () => {
+      const { pi, live } = await this.#live();
+      const kept = person === undefined ? undefined : await this.#keepQueued(pi, undefined, person);
+      try {
+        await this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined));
+      } finally {
+        if (kept !== undefined && kept.size > 0) {
+          await this.#keepQueued(pi, kept);
         }
-        const text =
-          typeof input === "string"
-            ? input
-            : input.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
-        await conversation.submit(
-          {
-            type: "write",
-            entry: { kind: "cloud.withdrawn", data: { ...entry.data, text, at: Date.now() } },
-          },
-          BACKGROUND_CONTEXT,
-        );
       }
     });
     this.#aborting = aborting.then(
       () => {},
       () => {},
     );
-    await this.#antigravity.stopWith(aborting);
+    await aborting;
   }
 
-  async abort(): Promise<void> {
-    await this.#abortRun();
+  async abort(person: string): Promise<void> {
+    await this.#abortRun(person);
     this.sync.trigger();
     const record = this.ctx.storage.kv.get<AgentRecord>("record");
     if (record !== undefined) {
@@ -3699,6 +3711,7 @@ export class Agent extends DurableObject<Env> {
   async #keepQueued(
     pi: Harness,
     lent?: ReadonlySet<SubmissionId>,
+    exceptAuthor?: string,
   ): Promise<ReadonlySet<SubmissionId>> {
     const changed = new Set<SubmissionId>();
     await pi.commit(async (tx) => {
@@ -3706,6 +3719,17 @@ export class Agent extends DurableObject<Env> {
       for (const item of (await tx.doc(InboxDoc, ROOT_CONVERSATION_ID)).items) {
         if (item.mode === "write") {
           continue;
+        }
+        if (exceptAuthor !== undefined) {
+          const data = item.entry?.data;
+          if (
+            item.entry?.kind !== "cloud.message" ||
+            !isJsonObject(data) ||
+            data["source"] !== "user" ||
+            data["author"] === exceptAuthor
+          ) {
+            continue;
+          }
         }
         if (lent?.has(item.id)) {
           delete item.onAbort;

@@ -65,4 +65,4 @@ export const SHARING_CHOICES: ReadonlyArray<{ sharing: Sharing; label: string; a
 
 /** What Amp says before it lets a workspace prompt a thread, and what "as you" reaches here. */
 export const PROMPT_WARNING =
-  "Everyone in the workspace will be able to read this thread and ask the agent to run commands and tools as you, at your cost. As you means with your sign-ins, connections and secrets, and it can read your other agents.";
+  "Everyone in the workspace can ask shared agents to read your other agents and run commands with your sign-ins, connections and secrets, at your cost.";

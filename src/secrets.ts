@@ -42,6 +42,7 @@ export type SecretSummary = {
 };
 
 export type SecretChange = {
+  createOnly?: true;
   name: string;
   repo?: string;
   /** Left out, the secret keeps its value. */
@@ -183,12 +184,18 @@ export function parseSecretChange(
   if (!isJsonObject(body)) {
     throw new Error("expected a JSON object");
   }
-  const { value, use, ...others } = body;
+  const { value, use, createOnly, ...others } = body;
   const [other] = Object.keys(others);
   if (other !== undefined) {
     throw new Error(`${other} is not part of a secret; its repository goes in ?repo=owner/name`);
   }
   const change: SecretChange = { name };
+  if (createOnly !== undefined) {
+    if (createOnly !== true) {
+      throw new Error("createOnly must be true");
+    }
+    change.createOnly = true;
+  }
   if (repo !== undefined) {
     change.repo = repo;
   }
