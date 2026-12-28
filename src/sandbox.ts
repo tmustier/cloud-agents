@@ -75,11 +75,12 @@ const INSTANCES = [
 ] as const;
 export type SandboxInstance = (typeof INSTANCES)[number];
 // agent-default (not a user rule): 2026-12-28 — Thomas chose 3 GiB and 10 GB, as most sandboxes peaked at 1.5 GiB and 9
-// in 10 under 2.4 GiB, and 2 vCPUs, as CPU is paid for only while it is used. `lite` could not unpack and index the
-// knowledge base.
+// in 10 under 2.4 GiB. 4 vCPUs, as CPU is paid for only while it is used: on 3 GiB, installs and unit tests took half
+// as long as on 2 and cost slightly less, and 8 did no better than 4. `lite` could not unpack and index the knowledge
+// base.
 const INSTANCE: SandboxInstance = "small";
-const SMALL = { vcpu: 2, memoryMib: 3 * 1024, diskMb: 10_000 };
-const LARGE = { vcpu: 2, memoryMib: 6 * 1024, diskMb: 12_000 };
+const SMALL = { vcpu: 4, memoryMib: 3 * 1024, diskMb: 10_000 };
+const LARGE = { vcpu: 4, memoryMib: 6 * 1024, diskMb: 12_000 };
 /** What a project moves up to once its machine outgrew `small`. */
 const BIG: SandboxInstance = "big";
 // agent-default (not a user rule): 2026-12-28 — Thomas chose 2.5 GiB; disk is moved up for at 8 of its 10 GB.
