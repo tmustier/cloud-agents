@@ -3,7 +3,7 @@ FROM --platform=linux/amd64 node:24-trixie-slim@sha256:b44e0a7ec392495ac86efbc9d
 FROM --platform=linux/amd64 debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
- && apt-get install -y --no-install-recommends bash ca-certificates curl ffmpeg file git jq procps python3 python3-pip ripgrep zstd \
+ && apt-get install -y --no-install-recommends bash ca-certificates curl ffmpeg file git jq procps python3 python3-pip ripgrep squashfs-tools zstd \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules

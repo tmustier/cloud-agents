@@ -155,7 +155,7 @@ fi`;
 const TERMINAL_SECRETS = `if AGENT_SECRETS=$(${FETCH_SECRETS}); then eval "$AGENT_SECRETS"; else echo "Your secrets could not be loaded, so this terminal has none." >&2; fi
 export AGENT_SECRETS=1`;
 
-/** The knowledge base snapshot every new sandbox loads. */
+/** The knowledge base snapshot every sandbox mounts: a squashfs image of the store with its search index. */
 export { KB_OBJECT };
 
 export type EgressBinding = (init: { props: EgressProps }) => Fetcher;
@@ -260,7 +260,32 @@ export type TypingRequest = { site: string; wholeCard: boolean; ticket?: string 
 /** The port of the gateway that container/desktop/desktop starts. */
 const DESKTOP_PORT = 7420;
 
-const KB_OBJECT = "kb-store.tar.zst";
+const KB_OBJECT = "kb-store.sqfs";
+const KB = "/opt/kb";
+const KB_LOCK = `exec 9>${KB}.lock && flock 9`;
+const KB_MOUNT = `{ mountpoint -q ${KB}/store || mount -t squashfs -o loop,ro ${KB}/image.sqfs ${KB}/store; }`;
+/** Succeeds when the image with etag `$1` is in place, mounting it if this start lost the mount. */
+const KB_REUSE = `${KB_LOCK}
+[ "$(cat ${KB}/image.etag 2>/dev/null)" = "$1" ] && ${KB_MOUNT} && rm -f ${KB}/.failed`;
+/**
+ * Writes the image of etag $1 and size $2 from stdin and mounts it at /opt/kb/store, where the published index was
+ * built, since kb keys it by that path. The index cache holds a link to it, as kb also writes a lock there.
+ * A replaced image stays open to whatever still reads it.
+ */
+const KB_REPLACE = `${KB_LOCK}
+set -e
+trap 'rm -f ${KB}/next.sqfs' EXIT
+mkdir -p ${KB}/store /opt/kb-index
+rm -f ${KB}/.failed ${KB}/image.etag
+cat > ${KB}/next.sqfs
+[ "$(stat -c %s ${KB}/next.sqfs)" = "$2" ] || { echo "image cut short" >&2; exit 1; }
+! mountpoint -q ${KB}/store || umount -l ${KB}/store
+mv -f ${KB}/next.sqfs ${KB}/image.sqfs
+${KB_MOUNT}
+ln -sfn store/REVISION ${KB}/REVISION
+rm -f /opt/kb-index/index-*
+ln -s ${KB}/store/.kb-index/index-*.sqlite /opt/kb-index/
+echo "$1" > ${KB}/image.etag`;
 
 type ConnectionPayload = Parameters<Connection["request"]>[1];
 
@@ -1352,7 +1377,7 @@ export class Sandbox {
           void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
         const kb = this.#loadKb().then(
-          () => Date.now() - begun,
+          (bytes) => (bytes === undefined ? undefined : { ms: Date.now() - begun, bytes }),
           () => undefined,
         );
         const project =
@@ -1362,13 +1387,14 @@ export class Sandbox {
                 () => Date.now() - begun,
                 () => undefined,
               );
-        void Promise.all([project, kb]).then(([projectMs, kbMs]) =>
+        void Promise.all([project, kb]).then(([projectMs, kbLoad]) =>
           this.#record({
             event: "sandbox_ready",
             instance: this.#running,
             reason,
             projectMs,
-            kbMs,
+            kbMs: kbLoad?.ms,
+            kbBytes: kbLoad?.bytes,
           }),
         );
         if (!isForScript) {
@@ -1696,32 +1722,42 @@ export class Sandbox {
     throw new Error(problem);
   }
 
-  async #loadKb(): Promise<void> {
-    const check = await this.#container.exec(["sh", "-c", "test -e /opt/kb/.ready"]);
-    if ((await check.exitCode) === 0) {
-      return;
+  /** The bytes it downloaded, none when the machine had the published image; undefined if it failed. */
+  async #loadKb(): Promise<number | undefined> {
+    const published = await this.#kb.head(KB_OBJECT);
+    if (published === null) {
+      await this.#failKb("no snapshot published");
+      return undefined;
+    }
+    const reuse = await this.#container.exec(["sh", "-c", KB_REUSE, "kb", published.etag]);
+    if ((await reuse.exitCode) === 0) {
+      return 0;
     }
     const object = await this.#kb.get(KB_OBJECT);
     if (object === null) {
-      const proc = await this.#container.exec(["sh", "-c", failKbScript("no snapshot published")]);
-      await proc.exitCode;
-      return;
+      await this.#failKb("no snapshot published");
+      return undefined;
     }
-    const unpack = [
-      "set -e",
-      "rm -rf /opt/kb && mkdir -p /opt/kb/store",
-      "zstd -dc | tar -x -C /opt/kb/store",
-      "mv /opt/kb/store/REVISION /opt/kb/REVISION",
-      "touch /opt/kb/.ready",
-      "HIA_INDEX_CACHE=/opt/kb-index python3 -I /opt/kb/store/scripts/kb/kb find warm up >/dev/null 2>&1 || true",
-    ].join("\n");
-    const process = await this.#container.exec(
-      ["sh", "-c", `(${unpack}) || ${failKbScript("unpack failed")}`],
-      {
-        stdin: object.body,
-      },
+    const replace = await this.#container.exec(
+      ["sh", "-c", KB_REPLACE, "kb", object.etag, String(object.size)],
+      { stdin: object.body },
     );
-    await process.exitCode;
+    if ((await replace.exitCode) !== 0) {
+      await this.#failKb("loading it failed");
+      return undefined;
+    }
+    return object.size;
+  }
+
+  async #failKb(reason: string): Promise<void> {
+    const proc = await this.#container.exec([
+      "sh",
+      "-c",
+      `mkdir -p ${KB} && echo "$1" > ${KB}/.failed`,
+      "kb",
+      reason,
+    ]);
+    await proc.exitCode;
   }
 
   async #open(epoch: number, token: string, events: TransportEvents): Promise<Transport> {
@@ -1757,10 +1793,6 @@ export class Sandbox {
       },
     };
   }
-}
-
-function failKbScript(reason: string): string {
-  return `mkdir -p /opt/kb && echo '${reason}' > /opt/kb/.failed`;
 }
 
 async function pump(
