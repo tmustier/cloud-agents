@@ -1442,7 +1442,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await vi.waitFor(async () => {
         expect(await listing(second)).toMatchObject({ status: "idle" });
       }, WAIT);
-      await until(`document.querySelector('.chat [aria-label="Archive"]') !== null`);
+      // At work, Archive asks whether to stop it.
+      await until(`document.querySelector(".field .stop") === null`);
+      await page.run("new Promise((resolve) => setTimeout(resolve, 300))");
       await key("e");
       await until(`location.pathname.startsWith("/a/") && location.pathname !== "/a/${second}"`);
       await until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);

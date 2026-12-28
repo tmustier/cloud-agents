@@ -45,10 +45,10 @@ function rowsNow() {
   return { rows, at: rows.findIndex((row) => row.getAttribute("aria-current") === "page") };
 }
 
-/** Where to go once the agent on screen is out of the way: the one after it in the list, else the one before. */
+/** Where to go once the agent on screen is out of the way: the one after it in the list, else the one before, or the first when it stands in a folded group. */
 export function pathAfter(): string {
   const { rows, at } = rowsNow();
-  const next = at === -1 ? undefined : (rows[at + 1] ?? rows[at - 1]);
+  const next = at === -1 ? rows[0] : (rows[at + 1] ?? rows[at - 1]);
   return next?.getAttribute("href") ?? "/";
 }
 
