@@ -45,7 +45,7 @@ export type Route = {
   scheduled: boolean;
   usage: boolean;
   settings: boolean;
-  /** The part of the settings that shows, by the end of its address. */
+  /** The part of the settings to open at, by the end of its address. */
   settingsPart?: string;
   /** Where `/new?project=` starts the agent: a project's id, or `none`. */
   project?: string;
@@ -111,10 +111,10 @@ function tell(towards: "forward" | "back", isShown = false, fromList = false): v
   }, NAV_MS);
 }
 
-export function go(path: string, replace = false): void {
+export function go(path: string, replace = false, writes = true): void {
   const before = location.pathname;
   const next = new URL(path, location.href).pathname;
-  if (next === "/new") {
+  if (next === "/new" && writes) {
     holdKeyboard();
   }
   if (replace) {

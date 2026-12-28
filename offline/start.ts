@@ -88,7 +88,11 @@ function develop(of: { port: number; state: string }) {
     ]),
     {
       cwd: ROOT,
-      env: { ...process.env, VITEST: "", OFFLINE_STATE: of.state },
+      env: {
+        ...process.env,
+        VITEST: "",
+        OFFLINE_STATE: of.state,
+      },
       stdio: "inherit",
       detached: true,
     },
@@ -133,7 +137,10 @@ function isTaken(port: number): Promise<boolean> {
 }
 
 if (import.meta.main) {
-  const { url, token } = await startOffline({ port: PORT, state: ".cloudflare/offline" });
+  const { url, token } = await startOffline({
+    port: PORT,
+    state: ".cloudflare/offline",
+  });
   console.log(`
 The page:    ${url}
 The CLI:     CLOUD_AGENTS_URL=${url} CLOUD_AGENTS_TOKEN=${token} node cli/cloud-agents.ts ls

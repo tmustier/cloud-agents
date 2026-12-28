@@ -1,5 +1,5 @@
 // Runs the offline tests side by side, each run with a Worker, a Chrome and data of its own, and taking the next test
-// that none has: npm run test:offline:fast -- [runs]
+// that none has: npm run test:offline, or with what `vp test run` takes for some of them in one run, such as -- -t "email".
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -8,17 +8,21 @@ import { join } from "node:path";
 import process from "node:process";
 import { buildOffline } from "../offline/built.ts";
 
-const runs = Number(process.argv[2] ?? availableParallelism());
+const some = process.argv.slice(2);
+const runs = some.length > 0 ? 1 : Number(process.env["OFFLINE_RUNS"] ?? availableParallelism());
 const from = performance.now();
 const seconds = () => Math.round((performance.now() - from) / 1000);
 const taken = mkdtempSync(join(tmpdir(), "offline-taken-"));
 process.once("exit", () => rmSync(taken, { recursive: true, force: true }));
+for (const ending of ["SIGINT", "SIGTERM"]) {
+  process.once(ending, () => process.exit(1));
+}
 const build = await buildOffline();
 const ends = await Promise.all(
   Array.from({ length: runs }, async () => {
     const run = spawn(
       join(import.meta.dirname, "../node_modules/.bin/vp"),
-      ["test", "run", "--test-timeout=60000", "--hook-timeout=240000"],
+      ["test", "run", "--test-timeout=60000", "--hook-timeout=240000", ...some],
       {
         cwd: join(import.meta.dirname, ".."),
         env: {

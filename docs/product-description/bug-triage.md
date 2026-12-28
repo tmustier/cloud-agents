@@ -6,13 +6,15 @@ The original review counted headings. **425 were findings; 44 were state-machine
 
 | Population | Entries | Fixed | Gone | Duplicate | Left |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 26 December findings | 425 | 178 | 64 | 34 | 149 |
+| 26 December findings | 425 | 179 | 63 | 34 | 149 |
 | Of those, high or partly high | 56 | 39 | 6 | 6 | 5 |
 | Of those, medium | 194 | 80 | 28 | 17 | 69 |
-| Of those, low | 175 | 59 | 30 | 11 | 75 |
-| Additional findings in this pass | 23 | 22 | 0 | 0 | 1 |
+| Of those, low | 175 | 60 | 29 | 11 | 75 |
+| Additional findings in this pass | 25 | 24 | 0 | 0 | 1 |
 
 **Fixed** means a change in this review addresses the stated problem. **Gone** means the premise no longer held on recheck, often because the product changed independently. **Duplicate** directs the reader to the deciding finding, which itself can be left open. **Left** includes partial repairs, feature requests and conscious trade-offs as well as defects. Counts are of reports, not code changes or distinct bugs. The severity rows take the highest original label within each heading, not a new assessment of today’s harm (S22’s individual points all say low). Some high reports cover several effects; AP-17 has a high part alongside 55 high headings. S10 still describes stale copies of Slack cards even though S11 resolves the clipped text and link.
+
+[All 149 recommendations](remaining.md): 22 reports worth fixing next, 121 to leave for now and six that reduce to three choices about alerts and sharing.
 
 ## What remains most important
 
@@ -55,7 +57,7 @@ The left link retains the original wording, steps and severity, including histor
 | [list](raw/list.md) | 30 | 12 | 10 | 3 | 5 | [list](verdicts/list.md) |
 | [phone-and-desktop](raw/phone-and-desktop.md) | 31 | 13 | 5 | 5 | 8 | [phone-and-desktop](verdicts/phone-and-desktop.md) |
 | [pi](raw/pi.md) | 29 | 6 | 0 | 1 | 22 | [pi](verdicts/pi.md) |
-| [settings](raw/settings.md) | 28 | 13 | 4 | 0 | 11 | [settings](verdicts/settings.md) |
+| [settings](raw/settings.md) | 28 | 14 | 3 | 0 | 11 | [settings](verdicts/settings.md) |
 | [sharing](raw/sharing.md) | 37 | 15 | 5 | 5 | 12 | [archive](verdicts/archive.md) · [sharing](verdicts/sharing.md) |
 | [slack](raw/slack.md) | 22 | 10 | 0 | 2 | 10 | [slack](verdicts/slack.md) |
 | [start](raw/start.md) | 23 | 11 | 4 | 1 | 7 | [start](verdicts/start.md) |
@@ -69,11 +71,12 @@ The left link retains the original wording, steps and severity, including histor
 | AP-20, AP-21, NS-12, NS-13, NS-14, NS-15, NS-16 | [approvals](verdicts/approvals.md) |
 | AR-17 | [archive](verdicts/archive.md) |
 | CLI-26, CLI-27 | [cli](verdicts/cli.md) |
-| SE-19, CO-15 | [composing](verdicts/composing.md) |
+| SE-19, SE-20, CO-15 | [composing](verdicts/composing.md) |
 | G-31 | [global](verdicts/global.md) |
 | H-29 | [header](verdicts/header.md) |
 | L31, L32 | [list](verdicts/list.md) |
 | S-29, S-30 | [settings](verdicts/settings.md) |
+| S23 | [slack](verdicts/slack.md) |
 | ST24, ST25, ST26 | [start](verdicts/start.md) |
 | TR-29, TR-30 | [transcript](verdicts/transcript.md) |
 
@@ -99,7 +102,7 @@ The [original pilot](https://github.com/tmustier/cloud-agents/blob/6ac2e7d/docs/
 | B-14 | Partly fixed. A failed list read can show its age. Scrolling can leave that message out of view. | L28. |
 | B-15 | Kept. Matching stream and list is intentional. A trailing compaction summary need not invalidate the previous answer. | `repliesAt`, NS-11. |
 | B-16 | Fixed for the two page controls. Only the count-bearing menu item stops descendants. Slack has no light Stop. | H-5, L1, S8. |
-| B-17 | Changed. Waiting, Working, Held up, Standing and approval are different things. Not every client names them alike. | [Glossary](glossary.md), W-2. |
+| B-17 | Changed. Waiting, Working, Held up, Scheduled and approval are different things. Not every client names them alike. | [Glossary](glossary.md), W-2. |
 | B-18 | Left. Client verbs and action vocabulary still differ. | AP-19, CLI-13, W-27. |
 | B-19 | Changed. The old state filter is gone. A Back count still counts other agents, not the families needing attention. | L8, H-28. |
 | B-20 | Fixed on the page. Warn before losing work; Undo prevents the loss. The decision is not deferred until Restore. | AR-1, W-8, L29. |

@@ -18,8 +18,7 @@
     "check:specs": "everystate specs/OAuthRefresh.tla && everystate specs/SandboxLifecycle.tla && everystate specs/ApprovalDelivery.tla && everystate specs/AgentOrchestration.tla && everystate -config specs/AgentOrchestrationAsync.cfg specs/AgentOrchestration.tla && everystate specs/WorkspacePersistence.tla && everystate specs/SlackBridge.tla && everystate specs/TenantIsolation.tla && everystate specs/RunnerBridge.tla",
     "check:clients": "cmp src/timeline.ts clients/pi-roam/timeline.ts && cd clients/pi-roam && npm run check && npm test",
     "test": "vp test run",
-    "test:offline": "SUITE=offline vp test run --test-timeout=60000 --hook-timeout=240000",
-    "test:offline:fast": "node scripts/test-offline.mjs",
+    "test:offline": "node scripts/test-offline.mjs",
     "test:ui": "node scripts/test-ui.mjs",
     "test:e2e": "SUITE=agent vp test run --test-timeout=900000 --hook-timeout=900000 --reporter=verbose",
     "test:e2e:smoke": "npm run test:e2e -- --tagsFilter smoke"
@@ -40,6 +39,7 @@
     "@modelcontextprotocol/client": "^2.4.0",
     "agents": "^0.38.0",
     "aws4fetch": "^1.0.20",
+    "ios-haptics": "^3.4.0",
     "jose": "^6.3.1",
     "libphonenumber-js": "^1.13.19",
     "marked": "18.3.0",

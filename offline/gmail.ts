@@ -24,7 +24,7 @@ const TOOLS: Array<JsonObject> = [
 
 /** The first token given is spent at once, so that the next call has to renew it. */
 let renewed = 0;
-/** How often it asked whether to send, which each question carries, as Google's do. */
+/** The questions whether to send that still wait for their answer; each takes one, as Google's do. */
 const asked = new Set<string>();
 
 /** Stands in for Google's Gmail server, which lists its tools to anyone, and for the sign-in of `offline-app`. */

@@ -41,7 +41,7 @@ An unbound thread gets a top-level agent on the default model. A bound thread ge
 
 A successful press replaces that card with the request and “Approved” or “Refused” by the Slack user. A failed press answers beside it, leaving the arguments intact. The buttons name the agent and task as well as the key. Another copy can still look actionable after a decision, withdrawal or expiry. The Worker checks the call again on every press.
 
-**Questions.** A direct alert can have buttons for open questions. A suggested option is highlighted. Pressing sends that answer to the agent and reports “You answered: …” beside the alert, leaving the other buttons. An old choice can be refused. A question with no options takes a written reply. The alert says “reply in this message's thread to answer it” and can link to the page. It is a separate thread even when the agent already has one.
+**Questions.** A direct alert can have buttons for open questions. A suggested option is highlighted. Pressing sends that answer to the agent and reports “You answered: …” beside the alert, leaving the other buttons. A button cannot restore an archived conversation. If the question is still open after Restore, the same button works again. An ordinary written reply can restore the agent directly. A question with no options takes a written reply. The alert says “reply in this message's thread to answer it” and can link to the page. It is a separate thread even when the agent already has one.
 
 Source: `src/control.ts` (`#notify`, `#alert`, `#messageOwner`), `src/owner-message.ts` (`agentPage`, `tellOwner`), `src/slack.ts` (`buildApprovalBlocks`, `buildAlertBlocks`), `src/index.ts` (`handleSlackInteractions`, `answerFromSlack`).
 

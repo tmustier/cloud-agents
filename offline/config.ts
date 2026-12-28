@@ -14,6 +14,8 @@ export function pluginOptions({ command, mode }: { command: string; mode: string
   }
   return {
     config: withoutContainers,
+    // Servers that start side by side would all find the same port free.
+    inspectorPort: false,
     persistState: { path: process.env["OFFLINE_STATE"] || ".cloudflare/offline" },
   };
 }

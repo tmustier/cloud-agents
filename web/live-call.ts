@@ -44,6 +44,7 @@ function micAnalyser(signal: AbortSignal) {
 class LiveCall {
   #call: Call | undefined;
   #box: Box | undefined;
+  #unheard: Problem | undefined;
   #place: string | undefined;
   #next: string | undefined;
   readonly #listeners = new Set<() => void>();
@@ -65,6 +66,11 @@ class LiveCall {
 
   use(box: Box) {
     this.#box = box;
+    const unheard = this.#unheard;
+    if (unheard !== undefined) {
+      this.#unheard = undefined;
+      box.report(unheard);
+    }
   }
 
   /** The page is about to show the chat `place`, where the call goes on. */
@@ -85,6 +91,21 @@ class LiveCall {
     this.#call?.replies.read(entries);
   }
 
+  /** Starts a call from a screen without a message box, to go on in that of `place`, which is about to show. */
+  startIn(place: string) {
+    this.#box = undefined;
+    this.follow(place);
+    void this.start();
+  }
+
+  #report(problem: Problem) {
+    if (this.#box === undefined) {
+      this.#unheard = problem;
+    } else {
+      this.#box.report(problem);
+    }
+  }
+
   async start() {
     if (this.#call) {
       return;
@@ -100,6 +121,7 @@ class LiveCall {
     };
     this.#call = call;
     this.#tell();
+    this.#unheard = undefined;
     this.#box?.report(undefined);
     window.addEventListener("pagehide", this.hangUp, { signal });
     try {
@@ -112,7 +134,7 @@ class LiveCall {
             }
             await this.#box.task(text, (key) => call.replies.watch(key, reply, lifetime));
           } catch (error) {
-            this.#box?.report({
+            this.#report({
               ...problemOf(error),
               text: `Couldn’t confirm delivery of “${text}”: ${problemOf(error).text}`,
             });
@@ -126,7 +148,7 @@ class LiveCall {
       });
     } catch (error) {
       if (!signal.aborted) {
-        this.#box?.report(problemOf(error));
+        this.#report(problemOf(error));
       }
     } finally {
       if (this.#call === call) {

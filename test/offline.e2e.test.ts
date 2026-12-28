@@ -21,7 +21,6 @@ import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { wav } from "../web/record.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
 import { closeChrome, openInChrome } from "./chrome.ts";
-import { offlineServers } from "./offline-servers.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 /** Where test runs side by side leave a folder for each test they take: scripts/test-offline.mjs names one for all. */
@@ -101,14 +100,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
     return json["id"];
   };
+  /** Waits until the transcript of `id` has `text`, and shows all of it if that never comes. */
   const says = (id: string, role: string, text: string) =>
     vi.waitFor(async () => {
       const lines = await rows(`/agents/${id}/transcript`);
-      expect(lines).toContainEqual({
-        role,
-        text: expect.stringContaining(text),
-        at: expect.any(Number),
-      });
+      if (!lines.some((line) => line["role"] === role && String(line["text"]).includes(text))) {
+        const said = lines.map((line) => `${String(line["role"])}: ${String(line["text"])}`);
+        throw new Error(`No ${role} said ${JSON.stringify(text)} in:\n${said.join("\n")}`);
+      }
     }, WAIT);
   const approval = (agentId: string) =>
     vi.waitUntil(
@@ -213,8 +212,22 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const no = await approval(refused);
     const port = Number(new URL(worker.url).port);
     await worker.stop();
-    expect(offlineServers(port)).toEqual([]);
-    worker = await startOffline({ port, state, build });
+    await expect(fetch(worker.url)).rejects.toThrow();
+    // They wake while their connector is still signing in again.
+    const headers = { authorization: `Bearer ${worker.token}` };
+    const look = (id: string) =>
+      fetch(`${worker.url}/agents/${id}/transcript`, { headers }).then(
+        async (response) => response.text(),
+        () => "not up yet",
+      );
+    const waking = new AbortController();
+    const looks = (async () => {
+      while (!waking.signal.aborted) {
+        await Promise.all([look(allowed), look(refused), setTimeout(100)]);
+      }
+    })();
+    worker = await startOffline({ port, state, build }).finally(() => waking.abort());
+    await looks;
     await worker.api("POST", `/approvals/${String(yes)}`, { allow: true });
     await worker.api("POST", `/approvals/${String(no)}`, { allow: false, reason: "not today" });
     await says(allowed, "assistant", "It returned: Sent email 1 to yes@example.com");
@@ -437,13 +450,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(JSON.stringify(tools)).not.toContain("add_account");
   });
 
-  it("lets a key alone, as older clients send it, decide only the one call that ever had it", async () => {
+  async function slackButtons() {
     const secret = "offline-slack";
     await worker.api("PUT", "/credentials/slack-signing-secret", { type: "api_key", key: secret });
     const { json: me } = await worker.api("GET", "/whoami");
     const owner = isJsonObject(me) ? String(me["owner"]) : "";
     await worker.api("POST", "/users", { owner, slackUserId: "U0FFL1NE" });
-    const press = async (key: unknown, action = "approval_allow") => {
+    return async (key: unknown, action = "approval_allow") => {
       const payload = JSON.stringify({
         type: "block_actions",
         user: { id: "U0FFL1NE" },
@@ -462,7 +475,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
       return status;
     };
+  }
 
+  it("rejects a Slack answer after Archive and accepts that question again after Restore", async () => {
+    const press = await slackButtons();
+    const id = await start(
+      ask({ question: "Release?", options: [{ label: "Yes" }, { label: "No" }] }),
+    );
+    await vi.waitFor(
+      async () => expect(await agent(id)).toMatchObject({ status: "idle", needsYou: "question" }),
+      WAIT,
+    );
+    const questions = (await agent(id))?.["asks"];
+    const [question] = Array.isArray(questions) ? questions : [];
+    const askId = isJsonObject(question) ? question["id"] : undefined;
+    expect(askId).toBeTypeOf("string");
+    const answer = () => press(`${id}/${String(askId)}/Yes`, "ask_answer_0");
+    await worker.api("POST", `/agents/${id}/archive`);
+    expect(await answer()).toBe(409);
+    const archived = (await rows("/agents?all=1")).find((row) => row["id"] === id);
+    expect(archived?.["archivedAt"]).toBeTypeOf("number");
+    await worker.api("POST", `/agents/${id}/restore`);
+    expect(await answer()).toBe(200);
+    await says(id, "user", "Yes");
+  });
+
+  it("lets a key alone, as older clients send it, decide only the one call that ever had it", async () => {
+    const press = await slackButtons();
     const alone = await start(mail("alone@example.com"));
     expect(await press(await approval(alone))).toBe(200);
     await says(alone, "assistant", "to alone@example.com");
@@ -1138,10 +1177,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     try {
       const part = async (label: string) => {
         await until(
-          `(() => { const back = document.querySelector('button[aria-label="All settings"]'); back?.click(); return back === null; })()`,
-        );
-        await until(
-          `(() => { const link = [...document.querySelectorAll('.settings-index a')].find((one) => one.querySelector('.what')?.textContent === ${JSON.stringify(label)}); link?.click(); return link !== undefined; })()`,
+          `(() => { const link = [...document.querySelectorAll('.settings-strip a')].find((one) => one.textContent === ${JSON.stringify(label)}); link?.click(); return link?.ariaCurrent === 'page'; })()`,
         );
       };
       const open = (item: string) =>
@@ -1298,6 +1334,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     return { page, until, press, write, send, shows, during };
   };
+
+  it("shows a single retry when Settings cannot load, keeps Voice and recovers the requested part", async () => {
+    const { page, press, until, shows, during } = await openPage("/", { width: 402, height: 780 });
+    await during(async () => {
+      await until(`document.querySelector('.list .bar') !== null`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) => String(input).startsWith("/api/")
+          ? Promise.reject(new TypeError("unavailable")) : ask(input, init);
+        window.recover = () => { window.fetch = ask; };
+        history.pushState({}, "", "/settings/projects");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      })()`);
+      await until(
+        `document.querySelector('.chat .notice') !== null && !document.querySelector('.settings')?.innerText.includes('Loading…')`,
+      );
+      expect((await page.run(`document.querySelectorAll('.chat [role=alert]').length`)).value).toBe(
+        1,
+      );
+      await until(
+        `document.querySelector('.chat .notice button')?.getBoundingClientRect().top >= document.querySelector('.chat .bar').getBoundingClientRect().bottom`,
+      );
+      await shows("Play a sample");
+      await page.run("window.recover()");
+      await press(".chat .notice button");
+      await shows("New project");
+      await until(
+        `document.querySelector('.settings-strip [aria-current]')?.innerText === 'Projects' && document.querySelector('.chat .notice') === null`,
+      );
+    });
+  });
 
   it("ties a one-press suggested reply to the answer that offered it", async () => {
     const id = await start("Shall I merge it?");
@@ -1978,11 +2045,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect(
         (await page.run(`document.querySelector(".live-page").contentDocument === null`)).value,
       ).toBe(true);
-      // Chrome drops a press on a frame it hasn't drawn yet.
-      await vi.waitFor(async () => {
+      // A press before the frame listens is lost, and a second pick takes the place of the first.
+      await vi.waitUntil(async () => {
         await page.pressAt(".live-page", 100);
         const { value } = await page.run(`document.querySelector(".field")?.innerText`);
-        expect(value).toContain("Picked, origin null");
+        return String(value).includes("Picked, origin null");
       }, WAIT);
       await press(".field .send");
       await until(`document.querySelector(".live-page").clientHeight === 500`);
@@ -2413,6 +2480,35 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await touch("pointermove", plus, -14);
       await touch("pointerup", plus, -14);
       await until(`location.pathname === "/new" && location.search === ""`);
+
+      await back();
+      const way = (name: string) => `${item}.parentElement.querySelector('[data-way="${name}"]')`;
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointermove", way("screenshot"));
+      await until(`${way("screenshot")}.dataset.over === ""`);
+      await touch("pointerup", way("screenshot"));
+      await until(`document.querySelector(".hold-new [data-stays]") !== null`);
+      await page.run(`(() => {
+        const input = document.querySelector('.hold-new input[type="file"]');
+        const picked = new DataTransfer();
+        picked.items.add(new File(["a picture"], "IMG_7.svg", { type: "image/svg+xml" }));
+        input.files = picked.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await until(`location.search.startsWith("?project=")`);
+      await until(`${BOX}?.textContent.includes("IMG_7.svg") === true`);
+
+      await page.run(
+        "navigator.mediaDevices.getUserMedia = () => new Promise(() => {}); history.back()",
+      );
+      await until(`location.pathname === "/" && ${isShut}`);
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointermove", way("call"));
+      await touch("pointerup", way("call"));
+      await until(`location.search.startsWith("?project=")`);
+      await until(`document.querySelector(".chat")?.innerText.includes("Hang up") === true`);
     });
   });
 
@@ -2923,6 +3019,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
             touches: type === "touchend" ? [] : [at],
           }));
         };
+        let ticks = 0;
+        navigator.vibrate = () => (ticks += 1) > 0;
         touch("touchstart", 0, 0);
         const path = ${JSON.stringify(path)};
         for (const [by, down] of path) {
@@ -2933,7 +3031,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const over = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2);
         touch("touchend", ...path.at(-1));
         const { pointerEvents, visibility } = getComputedStyle(document.querySelector(".list"));
-        return pointerEvents + " " + visibility + (over.closest(".chat") === null ? ", + over the chat" : "");
+        return pointerEvents + " " + visibility + (over.closest(".chat") === null ? ", + over the chat" : "") + ", " + ticks + " ticks";
       })()`);
     const open = async () => {
       await phone.page.run("history.forward()");
@@ -2957,7 +3055,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         ],
       ] satisfies Array<[string, number, Array<[number, number]>]>) {
         await open();
-        expect(await swipe(selector, x, path)).toEqual({ value: "auto visible" });
+        expect(await swipe(selector, x, path)).toEqual({ value: "auto visible, 1 ticks" });
         await phone.until(`location.pathname === "/" && document.querySelector(".chat") === null`);
       }
       await open();

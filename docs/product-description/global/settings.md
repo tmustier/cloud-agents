@@ -4,7 +4,7 @@
 
 Open “Settings and more” (⋯) in the list, then “Settings”. The index has three groups: Models, Connections, Secrets and Your details; Projects and Members; Voice and Platform keys. “Signed in as” and the reader’s display name follow the groups. GitHub is under **Connections**. Keys for cloud-agents itself are under **Platform keys**. A credential for the agents’ work belongs under **Secrets**.
 
-Below 860 px, `/settings` shows the index and a press opens one part in its place. The heading changes to the part’s name. The back arrow is “All settings” within a part and “All agents” on the index. On a wider screen the agent list stays beside Settings. A sticky index marks the current part beside its rows. `/settings` starts on Models there. Each part has its own address, such as `/settings/secrets`.
+The eight parts are on one scrolling page. Below 860 px the index runs across the top, with “All agents” to go back. On a wider screen the agent list stays beside Settings and the index is a sticky column. It marks the part being read. Press a name to scroll there without changing the address or closing an open form. A direct link such as `/settings/secrets` opens at that part.
 
 Source: `web/agent-list.tsx`, `web/settings.tsx`, `web/settings-parts.ts`, `web/page.css`.
 
@@ -18,8 +18,8 @@ Source: `web/settings-workspace.tsx`, `web/workspace.ts`.
 
 ```mermaid
 stateDiagram-v2
-    Index --> Part: choose a section
-    Part --> Index: back on phone
+    Index --> Part: scroll or choose a section
+    Part --> Part: read another section
     Part --> Rows: data available
     Part --> Notice: read failed
     Notice --> Part: foreground or reconnect
@@ -35,7 +35,7 @@ stateDiagram-v2
 
 ### Starting
 
-Settings requests the lists for the index together. Counts appear as each is known, only when positive. Models counts signed-in providers. Connections counts listed connections, including unfinished ones, plus GitHub if it has a token. Members counts active people, even though disabled people are still listed inside. Secrets, Projects and Platform keys count their entries. Voice and Your details have no counts. A missing number can therefore mean zero or not yet known.
+Settings requests the lists for the index together. On the wide index counts appear as each is known, only when positive. The phone strip has names, not counts. Models counts signed-in providers. Connections counts listed connections, including unfinished ones, plus GitHub if it has a token. Members counts active people, even though disabled people are still listed inside. Secrets, Projects and Platform keys count their entries. Voice and Your details have no counts. A missing number can therefore mean zero or not yet known.
 
 ### Ending at once
 
@@ -47,7 +47,7 @@ No chat run starts. Most forms submit with “Save”, “Add” or “Create”
 
 ### While the agent works
 
-The saving button is disabled, not the whole screen. Errors appear with the still-open form. Switching parts replaces the rows, closes their editors and starts the new part at the top. A part that has not loaded can show “Loading…” or a notice; it does not show all the other parts’ errors.
+The saving button is disabled, not the whole screen. Errors appear with the still-open form. Switching parts keeps the editors mounted. A part that has not loaded can show “Loading…” or its own notice. If all online parts fail alike on opening, one notice offers “Try again” or “Sign in” and the local Voice settings remain. If the data was already there, a failed refresh keeps it and the edits.
 
 ### When it ends
 
@@ -61,7 +61,7 @@ Source: `web/settings.tsx`, `web/settings-part.tsx`, `web/hooks.ts`.
 
 `/settings/models` shows providers with plan names where applicable. An unconfigured row says “Sign in” or “Add key”. An existing one says “Signed in” or “API key”; open it for the date, the available ways to change it, and “Sign out” or “Remove key”. Switching to a paid-by-use API key replaces the subscription sign-in for that provider.
 
-“Asking the provider…” can lead to a code to copy and enter in a new tab, a link followed by a code or return address to paste here, or a provider question. “Use a link instead” and “Use a code instead” switch methods when offered. The page checks a waiting sign-in every two seconds when it needs no input here. A failed attempt offers “Try again”. Switching methods, folding this row or leaving Models ends that attempt; the provider tab may still be open. Opening a *different* provider row need not close this one.
+“Asking the provider…” can lead to a code to copy and enter in a new tab, a link followed by a code or return address to paste here, or a provider question. “Use a link instead” and “Use a code instead” switch methods when offered. The page checks a waiting sign-in every two seconds when it needs no input here. A failed attempt offers “Try again”. Switching methods, folding this row or leaving Settings ends that attempt; the provider tab may still be open. Opening a *different* provider row need not close this one.
 
 Source: `web/settings-models.tsx`, `src/logins.ts`.
 
@@ -126,7 +126,7 @@ Source: `web/settings-keys.tsx`.
 
 | Variant | Set before | Changed during |
 | --- | --- | --- |
-| Device | Below 860 px: index or one part. Wide: agent list, index and selected part. | A named route keeps its part on resize. At bare `/settings`, narrowing replaces Models with the index. |
+| Device | Below 860 px: horizontal index above all parts. Wide: agent list and vertical index beside them. | The index changes position; the parts stay on the page. |
 | The agent's state | No effect on the screen. A working agent gets a new or replaced secret at its next step; a removed sign-in, key or connection fails it at its next use, in its own chat. | Same. |
 | Whose agent | Everything here is the reader's own. Another member's agent that the reader prompts runs with its owner's sign-ins, connections and secrets, not the reader's. | Changing the workspace default affects future agents; a project change can affect existing agents; described in [chat/sharing.md](../chat/sharing.md). |
 | Kind of agent | Repository scope follows the starting repository, not project membership. | Changing projects does not change which repository supplied the secrets. |
@@ -142,13 +142,13 @@ Admin and member differ in Members: non-admins can read the directory and the de
 | --- | --- | --- |
 | Stop | No run to stop. Fold a row or press “Keep” on a confirmation. | A sent write cannot be recalled. Folding a pending model sign-in cancels the attempt, not its external tab. |
 | Sending another message meanwhile | Not possible from this screen. | Same. |
-| Going elsewhere in the page | Changing parts or leaving Settings loses unfinished forms. Opening a sibling row usually keeps them. | A sent write can finish off screen. An unfinished connection may still offer “Sign in” on return. |
+| Going elsewhere in the page | Leaving Settings loses unfinished forms. Scrolling, choosing another part or opening a sibling row usually keeps them. | A sent write can finish off screen. An unfinished connection may still offer “Sign in” on return. |
 | The agent finishes, asks or fails meanwhile | No effect here. Wide: the list beside it updates. Narrow: nothing shows. | Same. |
 | An approval or another agent's question arrives | Wide: the card appears above the list. Narrow: nothing shows until the owner goes back. | Same. |
 | The agent is woken by something else | No effect. | No effect. |
 | Reload | Everything typed is lost; all parts read again. | The request may or may not have arrived; the parts show the truth after reading. A model sign-in started before the reload is still alive on the Worker for up to 20 minutes but the page has forgotten it; pressing "Sign in" starts a new one and ends the old. |
 | The page is hidden or closed and shown again | Every part is read again; open forms and typed text stay, and rows can change under them (a row whose form is open and which has gone takes the form with it). This is the path back from a provider's tab. | A code sign-in keeps being asked about while the tab is visible; browsers slow or stop that timer in a hidden tab, so the panel may catch up only on return (inference; not timed). |
-| The network is lost | No change until a read or write. | Sections report failures separately; reconnecting refreshes them, not unsent edits. |
+| The network is lost | No change until a read or write. | Individual failures appear by the affected section; a common outage has one notice. Reconnecting refreshes reads, not unsent edits. |
 | The sign-in runs out | The page reloads itself to sign in again unless the cursor is in a text field at that moment; a form whose field has lost focus, or whose focus is on the role drop-down or a button, is lost in the reload. | The request fails with the sign-in notice and a "Sign in" button, which reloads. |
 | Second device or tab, or another member | Rows changed elsewhere appear when this tab is next shown. Two tabs replacing the same value: the last one wins, silently. | Starting the same provider's model sign-in elsewhere ends this one: "This sign-in is over. Start it again." An admin disabling the reader ends the reader's access at their next request. |
 | The target changes underneath | A key, secret, project or member removed elsewhere: its row and any form under it go at the next read. | A save on something just removed: the Worker's own refusal ("no such secret", "no such project") or, for keys and members, it is created again. |
@@ -164,7 +164,7 @@ Admin and member differ in Members: non-admins can read the directory and the de
 
 **Archived agents.** No effect.
 
-**Offline and reconnection.** Each part fails by itself with its own notice and reads again when the page is shown again or comes back online. Nothing is queued.
+**Offline and reconnection.** The parts read again on return or reconnect. A common error has one retry. A single part can fail independently. No write is queued.
 
 **Other devices and members.** See the table. A change by an admin to a member's role takes effect at that member's next read of Members.
 
@@ -172,7 +172,7 @@ Admin and member differ in Members: non-admins can read the directory and the de
 
 **Slack, the command line and Pi.** CLI alternatives include `login`, `creds key`, `connectors add`, `secrets set`, `users add` and `workspace sharing`. The web edit of a disabled person differs from adding that ID again via CLI.
 
-**Phone and desktop.** On a phone the part replaces the index; on desktop the selected link remains marked beside it.
+**Phone and desktop.** The phone strip moves the current part into view; on desktop the selected link remains marked beside the content.
 
 **Keyboard and assistive technology.** The index is a named navigation region with real links and a current-page marker. Expandable row buttons report their open state. Errors are alerts.
 
@@ -182,6 +182,6 @@ A change on another device is not a lock on an open form. The last replacement c
 
 ## Open questions and verification
 
-The redesigned navigation, labels and merged safeguards were checked in code. Storage tests cover duplicate secrets and disabled members. Provider sign-ins, cross-device behavior and the redesigned screens were not exercised in this documentation pass. See [verdicts](../verdicts/settings.md).
+The redesigned navigation, labels and merged safeguards were checked in code. Storage tests cover duplicate secrets and disabled members. Checked the scrolling page in Chrome: opening a project form, switching sections, blocking reads, retrying, and keeping the unsaved project name. A live provider sign-in and simultaneous changes on two devices were not tested. See [verdicts](../verdicts/settings.md).
 
-Verified against tmustier/cloud-agents commits `41dd55b` (released redesign) and `8ab340e` (merged fixes).
+Verified against tmustier/cloud-agents commits `41dd55b` (released redesign), `8ab340e` (merged fixes), `cf1f38e` (scrolling page) and `1111d7b` (shared retry).

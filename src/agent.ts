@@ -120,7 +120,7 @@ import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
 import { addedConnectorsText } from "./connector-policy";
-import type { CatalogTool } from "./connector-policy";
+import type { CatalogTool, Connector } from "./connector-policy";
 import { questionText, yesTo } from "./connector-question";
 import type { QuestionText } from "./connector-question";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
@@ -247,6 +247,8 @@ import { parseTerminalSize } from "./terminal";
 export const PI_SESSION_NAME = "Pi session";
 const SIGN_IN_NAME = "Antigravity sign-in";
 
+// agent-default (not a user rule): 2026-12-28 — waits after each failed try to read the connectors' tools.
+const CATALOG_RETRY_MS = [250, 1000, 3000];
 // agent-default (not a user rule): 2026-12-09 — max wait when a parent parks on wait:true for a child operation.
 const CHILD_WAIT_MS = 24 * 60 * 60 * 1000;
 // agent-default (not a user rule): 2026-12-09 — retry delay when delivering a settled child result hits a transient RPC error.
@@ -734,8 +736,7 @@ export class Agent extends DurableObject<Env> {
           ),
         );
         const control = this.#controlFor(owner);
-        const catalog = await control.connectorCatalog().catch(() => []);
-        const connectors = await control.connectorList().catch(() => [...CONNECTORS]);
+        const [catalog, connectors] = await this.#connectorTools(owner);
         for (const extension of connectorExtensions(
           connectors,
           catalog,
@@ -1164,6 +1165,23 @@ export class Agent extends DurableObject<Env> {
 
   #controlFor(owner: string) {
     return exports.Control.getByName(controlNameForOwner(owner, this.env.OWNER));
+  }
+
+  /** The connectors and what they offer. A release restarts Control too, so it may not answer at once. */
+  async #connectorTools(owner: string): Promise<[Array<CatalogTool>, Array<Connector>]> {
+    for (const wait of CATALOG_RETRY_MS) {
+      try {
+        const control = this.#controlFor(owner);
+        return [await control.connectorCatalog(), await control.connectorList()];
+      } catch (error) {
+        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+        console.log(
+          JSON.stringify({ event: "connector_catalog_failed", error: formatError(error) }),
+        );
+        await scheduler.wait(wait);
+      }
+    }
+    return [[], [...CONNECTORS]];
   }
 
   #portalAddress(port: number): string {
@@ -3157,19 +3175,6 @@ export class Agent extends DurableObject<Env> {
     return { operationId: receipt.operationId };
   }
 
-  /** Starts the machine while the model reads a message, as its answer usually begins with a command. */
-  #warmSandbox(): void {
-    if (this.#runnerTarget !== undefined || this.sandbox.running) {
-      return;
-    }
-    this.ctx.waitUntil(
-      this.sandbox.prepare().catch((error: unknown) => {
-        // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-        console.log(JSON.stringify({ event: "warm_failed", error: formatError(error) }));
-      }),
-    );
-  }
-
   /** Has the machine get ready while the agent reads its task. */
   #takeProject(project: Project | undefined): void {
     if (project === undefined) {
@@ -3375,7 +3380,6 @@ export class Agent extends DurableObject<Env> {
       operationId,
     });
     if (receipt.accepted) {
-      this.#warmSandbox();
       const isUser = envelope.source === "user";
       const record = await this.ctx.storage.get<AgentRecord>("record");
       this.#runAsked(

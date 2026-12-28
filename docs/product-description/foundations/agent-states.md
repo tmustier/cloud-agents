@@ -42,7 +42,7 @@ Source: `src/outcome.ts` (`attentionOf`, `unsureVerdict`, `quietOutcome`), `src/
 
 A live family and its archived relatives are formed separately. Inside each tree an approval or question wins over failure, then active work or retry, then unread news, then a finite wait. A missed schedule can require the owner’s attention independently. An open branch is not itself a question. The responsible descendant can be named where a line about the head would be misleading.
 
-**Where the row goes** is a further choice. Archived and Shared with you have their own places. A deferral can take precedence over Pin. Pinned takes precedence over the ordinary Needs you, Ready, Working, Waiting and Done sections. A distant one-off can be in Later. A quiet repeating job can live only in Standing. Done does not require a branch or even code. A family opened from Ready or Working can keep its place while it is being read, without a lasting need being invented. Leaving settles placement. [Precise ordering and folds](../list/list.md).
+**Where the row goes** is a further choice. Archived and Shared with you have their own places. A deferral can take precedence over Pin. Pinned takes precedence over the ordinary Needs you, Ready, Working, Waiting and Done sections. A distant one-off can be in Later. A quiet repeating job can live only in Scheduled. Done does not require a branch or even code. A family opened from Ready or Working can keep its place while it is being read, without a lasting need being invented. Leaving settles placement. [Precise ordering and folds](../list/list.md).
 
 ## The same states, place by place
 
@@ -50,7 +50,7 @@ A live family and its archived relatives are formed separately. Inside each tree
 | --- | --- | --- |
 | List | Family, winning mark, waiting or attention text, related children. Approval decisions can be inline. | A question preview is not a Yes/No action. Rows are not individual run receipts. |
 | Chat | Current agent’s stream, question cards, approvals, steps, results, stop and withdrawal history. | A queued steer has not necessarily been read. |
-| Standing | Repeated jobs and Worker watches, latest receipt and controls. | It is not the history of every occurrence. |
+| Scheduled | One row per job, including one-offs, with the latest receipt and controls. Worker watches appear too. | It is not the history of every occurrence. |
 | Slack | The thread’s own responses, commands and alerts. | A thread is not automatically subscribed to future page or scheduled turns. |
 | CLI | The agent’s move, live status and approval operations. | Reading command output is not a page read receipt. |
 | Pi | Session state, work, cloud placement and controls in its own UI. | Opening the session is not evidence its last answer was visible; Pi’s inbox is not the Worker’s fleet. |

@@ -18,7 +18,7 @@ At 390 px, tap a row to open chat. More opens a sheet with the full name, the ag
 | 860–1199 px | A 300 px list and a right-hand screen. Changes, Desktop or a portal takes the place of the chat, not the list. At `/` the right side is New agent. |
 | From 1200 px | The right-hand area can split into two equal panes, chat and work. The list keeps its width. |
 
-The list + opens New agent. On a phone, hold or slide from the bottom-right + for [a project choice](../pictures/current/plus-projects.png). A row swipe hides it, and the last row scrolls clear of it. On a wide screen the header + can be dragged onto a project filter. On wide screens Search is a trigger above the filters. On a phone the sheet can include Later, Desktop and Changes followed by model settings, usage, topics and agent actions. On a wide page Desktop can be in the header, changed files in More and model settings below the box. The wide menu aligns to its trigger in browsers supporting CSS anchor positioning.
+The list + opens New agent. On a phone, hold or slide from the bottom-right + for [projects, screenshots and calls](../start/new-agent.md). A row swipe hides it, and the last row scrolls clear of it. On a wide screen the header + can be dragged onto a project filter. On wide screens Search is a trigger above the filters. On a phone the sheet can include Later, Desktop and Changes followed by model settings, usage, topics and agent actions. On a wide page Desktop can be in the header, changed files in More and model settings below the box. The wide menu aligns to its trigger in browsers supporting CSS anchor positioning.
 
 ### Ending at once
 
@@ -26,7 +26,7 @@ Swipe right from the chat, even the edge, an unfocused message box or a wide cod
 
 ### Becoming a run
 
-A short, fast flick can go back; moving the finger back towards the starting point can cancel a long one. The page adds 200 ms of the release velocity to the drag and compares that distance to 30% of the width. The list can take a press at release, before the departing chat finishes sliding away. The + stays under the chat. History may lead to an earlier page, with the list or the current agent as fallback. A wide list click from chat normally replaces the current chat entry; Search links normally add one.
+A short, fast flick can go back; moving the finger back towards the starting point can cancel a long one. The page adds 200 ms of the release velocity to the drag and compares that distance to 30% of the width. A supporting phone can tick when the drag passes the threshold in either direction or when a flick commits. Android can vibrate across the chat. On iOS this uses a narrow strip at the left edge and a quick flick may be silent. The feel on a physical phone was not verified. The list can take a press at release, before the departing chat finishes sliding away. The + stays under the chat. History may lead to an earlier page, with the list or the current agent as fallback. A wide list click from chat normally replaces the current chat entry; Search links normally add one.
 
 With a fine pointer Enter sends and Shift+Enter writes another line. With a coarse primary pointer plain Enter writes a line and the modified submit shortcut or Send submits. A temporary input can focus during a touch on + so that focus passes to the real composer with the keyboard open. The page uses the visible viewport for available height.
 
