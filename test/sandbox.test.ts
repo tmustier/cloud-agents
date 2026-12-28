@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
-import { Sandbox, sandboxInstance } from "../src/sandbox";
+import { OUTGROWN_FOR_MS, Sandbox, isStillBig, sandboxInstance } from "../src/sandbox";
 import type { SandboxInstance } from "../src/sandbox";
 import type { Project } from "../src/project";
 import type { ProjectSnapshot } from "../src/project-snapshots";
@@ -537,6 +537,7 @@ describe("workspace backups", () => {
     });
     await sandbox.ready();
     expect(state.instances.at(-1)).toEqual({ vcpu: 1, memoryMib: 3072, diskMb: 10_000 });
+    expect(state.entrypoint).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
     state.usage = `peak ${2 * 2 ** 30}`;
     await sandbox.saveWorkspace();
     expect(isBig).toBe(false);
@@ -950,4 +951,12 @@ it("starts the instance type the Worker names, or the live Worker's", () => {
   expect(sandboxInstance("basic")).toBe("basic");
   expect(sandboxInstance(undefined)).toBe("small");
   expect(sandboxInstance("huge")).toBe("small");
+});
+
+it("starts a project big for a week after one of its machines outgrew small", () => {
+  const now = Date.now();
+  expect(isStillBig(now - 1000, now)).toBe(true);
+  expect(isStillBig(now - OUTGROWN_FOR_MS, now)).toBe(false);
+  expect(isStillBig(true, now)).toBe(false);
+  expect(isStillBig(undefined, now)).toBe(false);
 });

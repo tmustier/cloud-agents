@@ -224,7 +224,7 @@ import type { AgentTarget, NetworkRoute } from "./runner-protocol";
 import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, isOnlyPings, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
-import { SANDBOX_CWD, Sandbox, sandboxInstance } from "./sandbox";
+import { SANDBOX_CWD, Sandbox, isStillBig, sandboxInstance } from "./sandbox";
 import { historyText } from "./antigravity/conversation";
 import { BridgeMachine } from "./antigravity/machine";
 import type { KeptBridge } from "./antigravity/machine";
@@ -556,12 +556,12 @@ export class Agent extends DurableObject<Env> {
         isBig: async () => {
           const project = ctx.storage.kv.get<Project>("project");
           return (
-            ctx.storage.kv.get<boolean>("bigSandbox") === true ||
+            isStillBig(ctx.storage.kv.get<number>("bigSandbox")) ||
             (project !== undefined && (await (await this.#control()).outgrewSandbox(project.repo)))
           );
         },
         outgrew: async () => {
-          ctx.storage.kv.put("bigSandbox", true);
+          ctx.storage.kv.put("bigSandbox", Date.now());
           const project = ctx.storage.kv.get<Project>("project");
           if (project !== undefined) {
             await (await this.#control()).noteOutgrownSandbox(project.repo);
