@@ -1,5 +1,5 @@
 import { SegmentedControl } from "@earendil-works/elanor-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { modelName } from "../clients/pi-roam/model-name.ts";
 import type { CloudflareCosts, CloudflareProduct } from "../src/cloudflare-costs.ts";
@@ -363,6 +363,8 @@ function Days({
   span: Span | undefined;
   onPress: (day: string) => void;
 }) {
+  const [inspecting, inspect] = useState<string>();
+  const dragged = useRef(false);
   const used = new Map(sharesOf(rows, ({ day }) => day, measure).map((one) => [one.key, one]));
   const onCloudflare = new Map(
     sharesOf(
@@ -374,8 +376,34 @@ function Days({
   const most = Math.max(...[...used.values()].map((one) => amountOf(one, measure)), 0);
   const heightOf = (amount: number) => `${most === 0 ? 0 : (amount / most) * 100}%`;
   return (
-    <div>
-      <div className="days" role="group" aria-label="By day">
+    <div className="daily">
+      {inspecting !== undefined && <div className="day-detail">{inspecting}</div>}
+      <div
+        className="days"
+        role="group"
+        aria-label="By day"
+        data-base-ui-swipe-ignore=""
+        onPointerDown={(event) => {
+          dragged.current = false;
+          if (event.pointerType === "touch") {
+            inspect(
+              document.elementFromPoint(event.clientX, event.clientY)?.closest("button")?.title,
+            );
+          }
+        }}
+        onPointerMove={(event) => {
+          if (inspecting === undefined || event.pointerType !== "touch") {
+            return;
+          }
+          const button = document.elementFromPoint(event.clientX, event.clientY)?.closest("button");
+          if (button && event.currentTarget.contains(button) && button.title !== inspecting) {
+            dragged.current = true;
+            inspect(button.title);
+          }
+        }}
+        onPointerCancel={() => inspect(undefined)}
+        onPointerUp={() => inspect(undefined)}
+      >
         {days.map((day) => {
           const usage = used.get(day) ?? NO_USAGE;
           const cloudflare = measure === "cost" ? (onCloudflare.get(day) ?? 0) : 0;
@@ -387,7 +415,12 @@ function Days({
               title={label}
               aria-label={label}
               aria-pressed={span !== undefined && day >= span.from && day <= span.to}
-              onClick={() => onPress(day)}
+              data-inspecting={inspecting === label ? "" : undefined}
+              onClick={(event) => {
+                if (event.detail === 0 || !dragged.current) {
+                  onPress(day);
+                }
+              }}
             >
               <span className="column" style={{ blockSize: heightOf(amountOf(usage, measure)) }}>
                 <span
