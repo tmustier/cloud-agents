@@ -120,7 +120,7 @@ import { projectText, repoRefusal } from "./project";
 import type { Project } from "./project";
 import { parseVisitsQuery, SITE_NAMES } from "./site-visits";
 import { parseFailureId } from "./worker-failures";
-import { callText, Watchdog } from "./watchdog";
+import { callText, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
@@ -532,7 +532,6 @@ export class Agent extends DurableObject<Env> {
   readonly #afterFailedRun = new AfterFailedRun();
   #networkChange = Promise.resolve();
   #settlingInput = Promise.resolve();
-  #aborting = Promise.resolve();
   #voiceMode: { language?: string; until: number } | undefined;
   #isAskingAgain = false;
 
@@ -985,7 +984,10 @@ export class Agent extends DurableObject<Env> {
         entriesFrom: (min) => this.#entriesFrom(min),
         entriesBack: () => this.#entriesBack(),
         ask: (context, signal) => this.#askObserver(context, signal),
-        note: (text) => this.#noteFromWatchdog(text),
+        note: async (text, first) => {
+          const root = await (await this.harness.pi()).root(BACKGROUND_CONTEXT);
+          return noteFromWatchdog(root, first, await this.#owner(), text);
+        },
         stop: async (calls) => {
           const pi = await this.harness.pi();
           await Promise.all(calls.map((id) => pi.abortTask(id, BACKGROUND_CONTEXT)));
@@ -3376,6 +3378,7 @@ export class Agent extends DurableObject<Env> {
     return spawnInputOf(record);
   }
 
+  // Pi queues inputs admitted while it aborts a run, but starts no run for them until the next input.
   async #settleInOrder<T>(work: () => Promise<T>): Promise<T> {
     const before = this.#settlingInput;
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -3396,8 +3399,6 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #submit(sent: MessageEnvelope): Promise<{ operationId: string; accepted: boolean }> {
-    // Pi queues an input that arrives while it aborts a run, and starts no run with it before the next input.
-    await this.#aborting;
     const { kv } = this.ctx.storage;
     const byOwner = sent.source === "user" && sent.requester === sent.owner;
     const open = byOwner ? (kv.get<Array<Ask>>("asks") ?? []) : [];
@@ -3418,7 +3419,6 @@ export class Agent extends DurableObject<Env> {
     const skipped = byOwner ? kv.get<string>("skipped") : undefined;
     const text = [settled?.text ?? sent.text, skipped].filter(Boolean).join("\n\n");
     const envelope = { ...sent, text };
-    await this.ctx.storage.delete("stopped");
     const entryData: JsonObject = {
       owner: envelope.owner,
       requester: envelope.requester,
@@ -3449,6 +3449,7 @@ export class Agent extends DurableObject<Env> {
       operationId,
     });
     if (receipt.accepted) {
+      kv.delete("stopped");
       const isUser = envelope.source === "user";
       const record = await this.ctx.storage.get<AgentRecord>("record");
       this.#runAsked(
@@ -3766,25 +3767,18 @@ export class Agent extends DurableObject<Env> {
   }
 
   async #abortRun(by: string, onlyPending?: ReadonlyArray<string>): Promise<void> {
-    const aborting = this.#aborting.then(async () => {
-      if (
-        onlyPending !== undefined &&
-        !(await this.harness.pending()).some(({ operationId }) => onlyPending.includes(operationId))
-      ) {
-        return;
-      }
-      const { pi, live } = await this.#live();
-      await this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined, by));
-    });
-    this.#aborting = aborting.then(
-      () => {},
-      () => {},
-    );
-    await aborting;
+    if (
+      onlyPending !== undefined &&
+      !(await this.harness.pending()).some(({ operationId }) => onlyPending.includes(operationId))
+    ) {
+      return;
+    }
+    const { pi, live } = await this.#live();
+    await this.#antigravity.stopWith(this.#abortAndRecord(pi, live?.run !== undefined, by));
   }
 
   async abort(person: string, onlyPending?: ReadonlyArray<string>): Promise<void> {
-    await this.#abortRun(person, onlyPending);
+    await this.#settleInOrder(() => this.#abortRun(person, onlyPending));
     this.sync.trigger();
     const record = this.ctx.storage.kv.get<AgentRecord>("record");
     if (record !== undefined) {
@@ -3796,13 +3790,8 @@ export class Agent extends DurableObject<Env> {
    * Asks the model again at once: after a run that failed, or instead of waiting for the next try. False when there is
    * nothing to try again.
    */
-  async retry(): Promise<boolean> {
-    const asking = this.#aborting.then(() => this.#askAgain());
-    this.#aborting = asking.then(
-      () => {},
-      () => {},
-    );
-    return asking;
+  retry(): Promise<boolean> {
+    return this.#settleInOrder(() => this.#askAgain());
   }
 
   async #askAgain(): Promise<boolean> {
@@ -3887,13 +3876,16 @@ export class Agent extends DurableObject<Env> {
   }
 
   async stop(by: string): Promise<string | undefined> {
-    await this.ctx.storage.put("stopped", true);
-    await this.#abortRun(by);
-    await this.#runnerTarget?.stop();
-    await this.schedules.remove();
-    await this.portals.close();
-    const warning = await this.sandbox.stop();
-    await this.#controlFor(await this.#owner()).unwatch(this.#selfId());
+    const warning = await this.#settleInOrder(async () => {
+      this.ctx.storage.kv.put("stopped", true);
+      await this.#abortRun(by);
+      await this.#runnerTarget?.stop();
+      await this.schedules.remove();
+      await this.portals.close();
+      const stopped = await this.sandbox.stop();
+      await this.#controlFor(await this.#owner()).unwatch(this.#selfId());
+      return stopped;
+    });
     await this.#reconcile();
     return warning;
   }
@@ -4780,28 +4772,6 @@ export class Agent extends DurableObject<Env> {
       throw new Error(message.errorMessage ?? message.stopReason);
     }
     return answerText(message);
-  }
-
-  async #noteFromWatchdog(text: string): Promise<void> {
-    const envelope: MessageEnvelope = {
-      owner: await this.#owner(),
-      requester: "watchdog",
-      author: "Watchdog",
-      source: "watchdog",
-      text,
-    };
-    const { owner, requester, author, source } = envelope;
-    try {
-      await this.harness.submit(formatDeliveredMessage(envelope), {
-        whenBusy: "steer",
-        whenIdle: "reject",
-        entry: { kind: "cloud.message", data: { owner, requester, author, source } },
-      });
-    } catch (error) {
-      if (!isJsonObject(error) || error["name"] !== "ConversationIdle") {
-        throw error;
-      }
-    }
   }
 
   /** The model that says what `answer` came to: its maker's small one, or for the Antigravity CLI, which is no model to ask, the watchdog's. */

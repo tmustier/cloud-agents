@@ -1,5 +1,8 @@
 import type { AssistantMessage, Context, Message, ToolCall } from "@earendil-works/pi-ai";
-import type { EntryRecord } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { LiveDoc } from "@earendil-works/pi-durable";
+import type { Conversation, EntryRecord } from "@earendil-works/pi-durable";
+import { formatDeliveredMessage } from "./protocol.ts";
 import { isJsonObject } from "./parse.ts";
 
 /** The watchdog of `/wut` in tmustier/vibes (`extensions/wut.ts`): its questions, notes, timings and limits are the same. */
@@ -70,6 +73,35 @@ export type Work<Id> = {
 
 type Entry = Pick<EntryRecord, "id" | "kind" | "data" | "model">;
 
+/** A note can steer only the run it was written for, before Pi withdraws its queue on abort. */
+export async function noteFromWatchdog(
+  root: Conversation,
+  first: number,
+  owner: string,
+  text: string,
+): Promise<boolean> {
+  const data = { owner, requester: "watchdog", author: "Watchdog", source: "watchdog" } as const;
+  return root.commit(async (tx) => {
+    const { run } = await tx.doc(LiveDoc, root.id);
+    // Pi keeps the run live until its tools return, but abort already withdrew the queue.
+    if (
+      run?.first !== first ||
+      run.afterRun !== undefined ||
+      (await tx.task(run.taskId))?.abortRequested !== false
+    ) {
+      return false;
+    }
+    await root.admit(tx, {
+      type: "input",
+      requestId: crypto.randomUUID(),
+      content: formatDeliveredMessage({ ...data, text }),
+      whenBusy: "steer",
+      entry: { kind: "cloud.message", data },
+    });
+    return true;
+  }, BACKGROUND_CONTEXT);
+}
+
 export type Watchable<Id> = {
   kept: { get: () => Watched | undefined; put: (watched: Watched) => void };
   /** Undefined while the agent rests or only waits. */
@@ -80,7 +112,7 @@ export type Watchable<Id> = {
   entriesBack: () => AsyncIterable<Entry>;
   ask: (context: Context, signal: AbortSignal) => Promise<string>;
   /** Tells the agent `text` at its next step, unless its run is over. */
-  note: (text: string) => Promise<void>;
+  note: (text: string, first: number) => Promise<boolean>;
   stop: (calls: ReadonlyArray<Id>) => Promise<void>;
   onError: (error: unknown) => void;
 };
@@ -185,18 +217,21 @@ export class Watchdog<Id extends string | number> {
     if (isHung) {
       this.#agent.kept.put({ ...watched, actedAt: now, interrupted: true });
       const longest = now - Math.min(...blocking.map(({ startedAt }) => startedAt));
-      await this.#agent.note(
+      const admitted = await this.#agent.note(
         stoppedNote(
           blocking.map(({ call }) => call),
           longest,
           reason,
         ),
+        work.first,
       );
-      await this.#agent.stop(blocking.map(({ id }) => id));
+      if (admitted) {
+        await this.#agent.stop(blocking.map(({ id }) => id));
+      }
       return;
     }
     this.#agent.kept.put({ ...watched, actedAt: now, nudges: watched.nudges + 1 });
-    await this.#agent.note(nudge(reason));
+    await this.#agent.note(nudge(reason), work.first);
   }
 
   /** Reads on to the newest entry, and starts afresh at a new message or run. */
