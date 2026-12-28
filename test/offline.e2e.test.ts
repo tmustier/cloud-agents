@@ -1249,6 +1249,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return { page, until, press, write, send, shows, during };
   };
 
+  it("keeps a question for Restore without offering a one-press reply from the archive", async () => {
+    const id = await start(
+      ask({ question: "Release?", options: [{ label: "Yes" }, { label: "No" }] }),
+    );
+    await vi.waitFor(
+      async () => expect(await listing(id)).toMatchObject({ status: "idle", needsYou: "question" }),
+      WAIT,
+    );
+    await worker.api("POST", `/agents/${id}/archive`);
+    const { page, until, press, during } = await openPage(`/a/${id}`);
+    await during(async () => {
+      const restore = 'button[aria-label="Restore"]';
+      await until(`document.querySelector('${restore}') !== null`);
+      expect((await page.run('document.querySelector(".chat .question") === null')).value).toBe(
+        true,
+      );
+      await press(restore);
+      await until(`document.querySelector(".chat .question")?.innerText.includes("Release?")`);
+    });
+  });
+
   it("shows the note under a finished file when the tool is folded", async () => {
     const id = await start(
       '/send_file {"content":"First test","name":"results.txt","note":"All three checks passed."}',

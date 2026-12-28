@@ -974,7 +974,7 @@ export function Chat({
             </LiveAnswersContext>
             {agent !== undefined && <PlanCard agent={agent} />}
             <ApprovalCards approvals={asked} />
-            {agent !== undefined && (
+            {agent !== undefined && !archived && (
               <Questions
                 agent={rawAsks === undefined ? agent : { ...agent, asks: rawAsks }}
                 onAnswered={refresh}
@@ -1188,7 +1188,7 @@ export function Chat({
               }}
               placeholder={
                 archived && isMine
-                  ? "Message to restore this agent…"
+                  ? "Send to restore"
                   : waitingForApproval
                     ? isMine
                       ? "After you decide…"
