@@ -223,6 +223,10 @@ async function main(argv: Array<string>): Promise<void> {
       console.log(`New agents: ${String(workspace["sharing"])}`);
       const members = Array.isArray(workspace["members"]) ? workspace["members"] : [];
       for (const member of members.filter(isJsonObject)) {
+        if (member["role"] === undefined) {
+          console.log(String(member["displayName"]));
+          continue;
+        }
         console.log(
           `${String(member["owner"])}\t[${member["disabled"] === true ? "disabled" : "active"} ${String(member["role"])}]\t${String(member["displayName"])}\temail=${String(member["email"] ?? "-")}`,
         );
@@ -237,7 +241,7 @@ async function main(argv: Array<string>): Promise<void> {
       if (verb === undefined) {
         for (const project of await projects()) {
           console.log(
-            `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}\t${String(project["agents"])} agent${project["agents"] === 1 ? "" : "s"}`,
+            `${String(project["name"])}\t${String(project["repo"] ?? "-")}\t${String(project["sharing"] ?? "as the workspace")}\t${String(project["agents"])} active ${project["agents"] === 1 ? "family" : "families"}`,
           );
         }
         return;
@@ -478,9 +482,10 @@ async function main(argv: Array<string>): Promise<void> {
         return;
       }
       for (const c of await apiArray("GET", "/connectors")) {
+        const failure = typeof c["error"] === "string" ? `\t${c["error"]}` : "";
         const authSuffix = typeof c["authUrl"] === "string" ? `\tsign in: ${c["authUrl"]}` : "";
         console.log(
-          `${String(c["id"])}\t${String(c["state"])}\t${String(c["offered"])}/${String(c["tools"])} tools offered, ${String(c["approval"])} need approval${authSuffix}`,
+          `${String(c["id"])}\t${String(c["state"])}\t${String(c["offered"])}/${String(c["tools"])} tools offered, ${String(c["approval"])} need approval${failure}${authSuffix}`,
         );
       }
       return;

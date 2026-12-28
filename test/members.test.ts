@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { pagePrincipal } from "../src/access.ts";
-import { Members } from "../src/members.ts";
+import { Members, visibleMembers } from "../src/members.ts";
 import { nodeSql } from "./node-sql.ts";
 
 const members = () => new Members(nodeSql(), "ada");
@@ -13,6 +13,25 @@ describe("the workspace's members", () => {
       role: "admin",
       email: "ada@example.com",
     });
+  });
+
+  it("limits the directory to active names unless the reader is an admin", () => {
+    const all = members();
+    all.upsert({ owner: "bob", email: "bob@example.com", role: "admin" });
+    all.upsert({ owner: "cy", displayName: "Cy", email: "cy@example.com" });
+    all.upsert({ owner: "dan" });
+    all.disable("dan", 1);
+    expect(visibleMembers(all.list(), "member", "ada")).toEqual([
+      { owner: "ada", displayName: "ada" },
+      { owner: "bob", displayName: "bob" },
+      { owner: "cy", displayName: "Cy" },
+    ]);
+    expect(visibleMembers(all.list(), "admin", "ada")).toMatchObject([
+      { owner: "ada", primary: true, role: "admin" },
+      { owner: "bob", primary: false, role: "admin", email: "bob@example.com" },
+      { owner: "cy", email: "cy@example.com" },
+      { owner: "dan", disabled: true },
+    ]);
   });
 
   it("have an email in lower case, which a change of something else keeps", () => {

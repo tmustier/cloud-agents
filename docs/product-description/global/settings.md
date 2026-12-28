@@ -74,9 +74,9 @@ Other rows show the app, account if named, and access (“Read only”, “Asks 
 - “Add app” opens the directory. Depending on the service, sign in, enter an API key or supply app details. Normal browser sign-in takes over this tab. Success returns to Connections and can show “*Service* is connected. New agents can use it.” A home-screen app can take a separate browser path.
 - “Add MCP server” asks for the name, HTTPS address, description, authentication and access. A key-based server is registered before its key is set. A failure to **start** OAuth removes the new registration and leaves the form with its error. Leaving after reaching the provider can instead leave a row waiting for sign-in.
 
-“Connecting…” is checked again every two seconds. “Couldn’t connect” is not a progress indicator. Open the row for “Try again” or the key field. “Remove” on an unfinished connection acts immediately.
+“Connecting…” is checked again every two seconds. Open “Couldn’t connect” to see what went wrong and what to try next. For example, a refusal suggests checking the API key and permissions or signing in with an account that has access. A timeout or rate limit suggests trying later. If the cause is unclear, the row says so. The page and `cloud-agents connectors` use the same explanation without quoting the provider’s response. The row offers “Try again” or the key field. “Remove” on an unfinished connection acts immediately.
 
-Source: `web/settings-connections.tsx`, `web/settings-keys.tsx`, `web/connector-rows.ts`, `web/connector-forms.tsx`, `src/index.ts`.
+Source: `web/settings-connections.tsx`, `web/settings-keys.tsx`, `web/connector-rows.ts`, `web/connector-forms.tsx`, `src/connector-policy.ts`, `src/connectors.ts`, `src/index.ts`.
 
 ### Secrets
 
@@ -96,13 +96,15 @@ Source: `web/settings-details.tsx`, `src/addresses.ts`.
 
 ### Projects
 
-`/settings/projects` lists names, repository and sharing where applicable, and agent counts. Open a row to edit it. “Remove” warns “Its agents stay, in no project.” “New project” appears once the list loads and submits with “Create”. Changing a project’s sharing can affect existing agents, unlike the workspace default. See [Projects](../chat/projects.md).
+`/settings/projects` lists names, repository and sharing where applicable, and family counts. Each unarchived top-level agent counts once, including pinned ones. Open a row to edit it. “Remove” names the project and explains that agents move to No project and keep their current access. The count opens a list of affected agents, including children and archived agents. An explicit change of sharing shows the same breakdown before Save. “New project” appears once the list loads and submits with “Create”. Changing a project’s sharing can affect existing agents, unlike the workspace default. See [Projects](../chat/projects.md).
 
 Source: `web/settings-projects.tsx`.
 
 ### Members
 
-`/settings/members` shows names, “(you)”, email or “No email on file”, and “Admin” or “Disabled” where applicable. Only admins can expand these rows to edit name, sign-in email and role, or choose “Add member”. The ID is set at creation. The deployment owner remains an admin. Adding an email does not grant entry through Cloudflare Access by itself.
+`/settings/members` lists active names and marks your own with “(you)”. Admins also see disabled accounts, “Admin” or “Disabled” where applicable, and the email or “No email on file”. The same distinction applies to `cloud-agents workspace`. The Worker sends ordinary members only the ID and display name of each active person, both on first opening the page and on subsequent reads.
+
+Admins can expand a row to edit the name, sign-in email and role, or choose “Add member”. The ID is set at creation. The deployment owner’s row has no role selector or “Disable”. Another admin choosing “Member” for themselves sees “You’ll lose admin access. Another admin can restore it.” The change takes effect on Save. Adding an email does not grant entry through Cloudflare Access by itself.
 
 “Disable” asks again. Editing a disabled member [leaves them disabled](../pictures/current/disabled-member.png); “Enable” lets them in. Under “Who can open new agents”, members see the default and admins can change it as described above. Project and explicit choices take precedence.
 
@@ -183,5 +185,7 @@ A change on another device is not a lock on an open form. The last replacement c
 ## Open questions and verification
 
 The redesigned navigation, labels and merged safeguards were checked in code. Storage tests cover duplicate secrets and disabled members. Checked the scrolling page in Chrome: opening a project form, switching sections, blocking reads, retrying, and keeping the unsaved project name. A live provider sign-in and simultaneous changes on two devices were not tested. See [verdicts](../verdicts/settings.md).
+
+Checked the directory and expanded connection error in Chrome preview and the CLI. Offline Worker tests exercise a refused connection and the directory before and after an admin changes role (`69274cf`).
 
 Verified against tmustier/cloud-agents commits `41dd55b` (released redesign), `8ab340e` (merged fixes), `cf1f38e` (scrolling page) and `1111d7b` (shared retry).

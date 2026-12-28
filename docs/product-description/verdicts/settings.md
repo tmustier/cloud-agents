@@ -21,10 +21,10 @@
 | S-17 | kept | SaveForm standardizes submit controls, but stored switches and Enable apply immediately, ordinary edits submit, and risky actions ask again. These are distinct operations. |
 | S-18 | fixed | Act disarms on Escape, Keep or an outside pointer press. Fold the row to abandon an ordinary inline form; Escape is not a global form shortcut. |
 | S-19 | fixed | Gone on `71e0f83`, back when Settings became one scrolling page. Blocking the reads produced eight alerts. Now there is one common retry, local Voice remains and the requested section returns. New project waits for data. Offline regression and checked cached edits in Chrome (`1111d7b`). |
-| S-20 | left | stateOf no longer adds a period to Connecting… and offers Try again. Failed rows still lack a provider reason in ConnectorStatusRow. |
+| S-20 | fixed | The expanded row and CLI give a cause and next step, not the raw provider message. connectionFailure covers access, app setup, endpoint, availability, rate limit, timeout, network and unknown errors. Offline HTTP 403 checked at connect and on reread. |
 | S-21 | fixed | Members shows No email on file, without inferring whether the signed-in reader can sign in. |
-| S-22 | left | /workspace returns the member directory including email and disabled state. Redefining visibility is an access-policy change. |
-| S-23 | left | Members protects the primary admin in storage. The Members screen cannot distinguish that row from another admin; self-demotion of other admins remains possible. |
+| S-22 | fixed | visibleMembers returns active IDs and names to members, including in HTML bootstrap. Admins get email and disabled entries. Offline tests compare both roles, the owner and a demoted admin. Checked the page and CLI in preview. |
+| S-23 | fixed | The deployment owner has no Disable or Role control. The API rejects disabling them and keeps their role. Another admin selecting Member for themselves gets a warning before Save. Checked the controls in Chrome and the role changes offline. |
 | S-24 | gone | Settings and Usage are entries in Settings and more, not two competing icons. On wide layouts the list remains available; no separate close button. |
 | S-25 | kept | Removed the Cloudflare chart swatch in Tokens. Account-wide allocation, judge rows, current project grouping and tap-to-select day amounts remain; usage-model.ts and Days. |
 | S-26 | kept | useRead refreshes on foreground and reconnect. Usage remains a snapshot while continuously visible, rather than polling for bill changes. |

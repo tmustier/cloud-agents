@@ -16,6 +16,7 @@ import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/valida
 import { DurableObjectOAuthClientProvider } from "agents";
 import { MCPClientManager } from "agents/mcp/client";
 import {
+  connectionFailure,
   connectorById,
   gate,
   isRead,
@@ -186,6 +187,14 @@ export class Connectors {
 
   /** Register and connect one connector. Returns a sign-in link when the server requires OAuth. */
   async connect(connector: Connector, bearer?: string): Promise<ConnectResult> {
+    try {
+      return await this.#connect(connector, bearer);
+    } catch (error) {
+      return { state: "failed", error: connectionFailure(formatError(error), connector.auth) };
+    }
+  }
+
+  async #connect(connector: Connector, bearer?: string): Promise<ConnectResult> {
     if (this.mcp.listServers().some((row) => row.id === connector.id)) {
       await this.mcp.removeServer(connector.id);
     }
@@ -208,8 +217,8 @@ export class Connectors {
     if (settled.state === "authenticating" && settled.authUrl) {
       result.authUrl = settled.authUrl;
     }
-    if (settled.state === "failed" && settled.error) {
-      result.error = settled.error;
+    if (settled.state === "failed") {
+      result.error = connectionFailure(settled.error, connector.auth);
     }
     return result;
   }
@@ -230,7 +239,7 @@ export class Connectors {
     }
     const authUrl = this.mcp.listServers().find(({ id }) => id === connector.id)?.auth_url;
     if (!authUrl) {
-      throw new Error(`${connector.id} gave no sign-in: ${problem}`);
+      throw new Error(problem);
     }
     return authUrl;
   }
@@ -259,7 +268,12 @@ export class Connectors {
         offered: gates.filter((g) => g !== undefined).length,
         approval: gates.filter((g) => g === "approve").length,
       };
-      if (row?.auth_url) {
+      if (statusRow.state === "failed") {
+        statusRow.error = connectionFailure(
+          this.mcp.mcpConnections[connector.id]?.connectionError,
+          connector.auth,
+        );
+      } else if (row?.auth_url) {
         statusRow.authUrl = row.auth_url;
       }
       return statusRow;

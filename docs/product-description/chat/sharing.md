@@ -52,6 +52,7 @@ Source: `src/index.ts`, `src/sharing.ts`, `src/agent.ts`, `web/chat.tsx`, `test/
 | --- | --- | --- |
 | Conversation | Read-only note naming the owner and, when known, model; no quote-to-composer or editable live answer | Message box for the owner’s agent. On wide screens its placeholder mentions the owner’s sign-ins and budget, and the footer names the model. |
 | More | Changes and cost breakdown, no owner settings | Same; the phone sheet explains whose sign-ins and money pay for the work. |
+| Project | The agent’s repository can appear, but the owner’s project name and ID are absent from the shared row, phone sheet and search. | Same, even for another admin. |
 | Changes | Expand files, select and copy code | Also add a comment to the member’s message. |
 | List | Owner’s name and a shared row, not the owner’s approval buttons | Same, even when this member prompted. |
 
@@ -117,4 +118,4 @@ A child inherits its parent’s access. At the top level an explicit choice wins
 
 Previewed read-only Changes, the sharing menu and sheet. Worker access and queue behavior are exercised over the API, not through simultaneous real member browsers. Per-member answer notifications and archived-share discovery remain unresolved. See [verdicts](../verdicts/sharing.md).
 
-Verified against tmustier/cloud-agents commit `f8ff6e2`.
+Verified against tmustier/cloud-agents commits `f8ff6e2` and `69274cf` (shared rows in API and initial page data).

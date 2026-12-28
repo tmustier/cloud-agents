@@ -17,6 +17,7 @@ import {
   timingSafeEqualStrings,
 } from "./auth";
 import type { AuthPrincipal } from "./auth";
+import { visibleMembers } from "./members";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
@@ -321,13 +322,7 @@ async function bootFor(
       workspace: {
         me: { owner, role },
         sharing: info.sharing,
-        members: info.members.map((member) => ({
-          owner: member.owner,
-          displayName: member.displayName,
-          role: member.role,
-          email: member.email ?? null,
-          disabled: member.disabledAt !== undefined,
-        })),
+        members: visibleMembers(info.members, role, env.OWNER),
       },
       ...(chatId !== undefined && snapshot !== undefined && { chat: { id: chatId, snapshot } }),
     });
@@ -413,6 +408,16 @@ async function answerApi(
         slackUserId: user?.slackUserId ?? null,
       });
     }
+    if (
+      request.method === "GET" &&
+      parts[0] === "projects" &&
+      parts.length === 3 &&
+      parts[1] !== undefined &&
+      parts[2] === "agents"
+    ) {
+      const affected = await control.affectedAgents(parts[1]);
+      return affected === undefined ? json({ error: "no such project" }, 404) : json(affected);
+    }
     if (parts[0] === "projects" && parts.length <= 2) {
       const id = parts[1];
       if (request.method === "GET" && id === undefined) {
@@ -488,13 +493,7 @@ async function answerApi(
         return json({
           me: { owner, role: principal.role },
           sharing: await directory.defaultSharing(),
-          members: members.map((member) => ({
-            owner: member.owner,
-            displayName: member.displayName,
-            role: member.role,
-            email: member.email ?? null,
-            disabled: member.disabledAt !== undefined,
-          })),
+          members: visibleMembers(members, principal.role, env.OWNER),
         });
       }
     }
@@ -536,6 +535,9 @@ async function answerApi(
       }
       const targetOwner = parts[1];
       if (request.method === "DELETE" && parts.length === 2 && targetOwner !== undefined) {
+        if (targetOwner === env.OWNER) {
+          return json({ error: "Cannot disable the primary deployment owner" }, 400);
+        }
         return json(await directory.disableUser(targetOwner));
       }
     }

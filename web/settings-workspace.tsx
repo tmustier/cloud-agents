@@ -1,7 +1,6 @@
 import "./workspace.css";
 import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
-import type { ReactNode } from "react";
 import { api } from "./api.ts";
 import type { Member, Workspace } from "./api.ts";
 import { useAction } from "./hooks.ts";
@@ -34,22 +33,24 @@ export function Members({ workspace: read }: { workspace: Read<Workspace> }) {
                     ? `${member.displayName} (you)`
                     : member.displayName
                 }
-                detail={member.email ?? "No email on file"}
-                value={member.disabled ? "Disabled" : member.role === "admin" ? "Admin" : undefined}
+                detail={isAdmin ? (member.email ?? "No email on file") : undefined}
+                value={
+                  !isAdmin
+                    ? undefined
+                    : member.disabled
+                      ? "Disabled"
+                      : member.role === "admin"
+                        ? "Admin"
+                        : undefined
+                }
               >
                 {isAdmin
                   ? (close) => (
                       <MemberForm
                         member={member}
+                        isMe={member.owner === workspace.me.owner}
                         refresh={refresh}
                         onSaved={close}
-                        beside={
-                          <Access
-                            member={member}
-                            isMe={member.owner === workspace.me.owner}
-                            refresh={refresh}
-                          />
-                        }
                       />
                     )
                   : undefined}
@@ -84,6 +85,9 @@ function Access({
   isMe: boolean;
   refresh: () => Promise<void>;
 }) {
+  if (member.primary || isMe) {
+    return null;
+  }
   if (member.disabled) {
     return (
       <Act
@@ -96,16 +100,14 @@ function Access({
     );
   }
   return (
-    !isMe && (
-      <Act
-        label="Disable"
-        isRisky
-        run={async () => {
-          await api.disableMember(member.owner);
-          await refresh();
-        }}
-      />
-    )
+    <Act
+      label="Disable"
+      isRisky
+      run={async () => {
+        await api.disableMember(member.owner);
+        await refresh();
+      }}
+    />
   );
 }
 
@@ -181,18 +183,18 @@ function MemberForm({
   taken = new Set(),
   refresh,
   onSaved,
-  beside,
+  isMe = false,
 }: {
   member?: Member;
   taken?: ReadonlySet<string>;
   refresh: () => Promise<void>;
   onSaved: () => void;
-  beside?: ReactNode;
+  isMe?: boolean;
 }) {
   const [owner, setOwner] = useState(member?.owner ?? "");
   const [displayName, setDisplayName] = useState(member?.displayName ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
-  const [role, setRole] = useState<Member["role"]>(member?.role ?? "member");
+  const [role, setRole] = useState<Workspace["me"]["role"]>(member?.role ?? "member");
   const id = owner.trim().toLowerCase();
   const why = !ID.test(id)
     ? "Up to 32 lower-case letters, digits, dots and hyphens."
@@ -216,7 +218,7 @@ function MemberForm({
         await refresh();
       }}
       onSaved={onSaved}
-      beside={beside}
+      beside={member !== undefined && <Access member={member} isMe={isMe} refresh={refresh} />}
     >
       {member === undefined && (
         <label>
@@ -254,16 +256,23 @@ function MemberForm({
       {email.trim() !== (member?.email ?? "") && (
         <p className="quiet">Also add it to this page’s Access policy in Cloudflare.</p>
       )}
-      <label>
-        <span>Role</span>
-        <select
-          value={role}
-          onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "member")}
-        >
-          <option value="member">Member</option>
-          <option value="admin">Admin</option>
-        </select>
-      </label>
+      {!member?.primary && (
+        <label>
+          <span>Role</span>
+          <select
+            value={role}
+            onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "member")}
+          >
+            <option value="member">Member</option>
+            <option value="admin">Admin</option>
+          </select>
+        </label>
+      )}
+      {isMe && role === "member" && (
+        <p className="warning" role="alert">
+          You’ll lose admin access. Another admin can restore it.
+        </p>
+      )}
       {owner !== "" && why !== undefined && <p className="quiet">{why}</p>}
     </SaveForm>
   );

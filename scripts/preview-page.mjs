@@ -415,8 +415,12 @@ function workspaceAnswer(method, kind, id, body, query) {
     return {
       projects: projects.map((project) => ({
         ...project,
-        agents: agents.filter((one) => one.project?.id === project.id && one.parentId === undefined)
-          .length,
+        agents: agents.filter(
+          (one) =>
+            one.project?.id === project.id &&
+            one.parentId === undefined &&
+            one.archivedAt === undefined,
+        ).length,
       })),
     };
   }
@@ -452,7 +456,13 @@ function workspaceAnswer(method, kind, id, body, query) {
   }
   if (kind === "workspace") {
     Object.assign(workspace, method === "PUT" && { sharing: body.sharing });
-    return workspace;
+    const members =
+      workspace.me.role === "admin"
+        ? workspace.members.map((member) => ({ ...member, primary: member.owner === "ada" }))
+        : workspace.members
+            .filter((member) => !member.disabled)
+            .map(({ owner, displayName }) => ({ owner, displayName }));
+    return { ...workspace, members };
   }
   if (kind !== "users") {
     return undefined;
@@ -1813,6 +1823,19 @@ async function answer(method, path, body, query) {
   }
   if (kind === "repositories") {
     return [APP, SITE].map((repo) => ({ repo, private: false }));
+  }
+  if (method === "GET" && kind === "projects" && action === "agents") {
+    return agents.flatMap((one) =>
+      one.project?.id === id
+        ? [
+            {
+              name: one.name,
+              child: one.parentId !== undefined,
+              archived: one.archivedAt !== undefined,
+            },
+          ]
+        : [],
+    );
   }
   const ofWorkspace = workspaceAnswer(method, kind, id, body, query);
   if (ofWorkspace !== undefined) {

@@ -28,7 +28,11 @@ The move does not restart a run. The next list read can change the project shown
 
 ### When it ends
 
-Settings lists projects by name including empty ones. Its count is non-archived heads, not all children. “Repository” changes only the default checkout. Explicit sharing changes apply to current agents too; “Workspace default” applies to future starts while leaving existing grants alone. “Remove” has a confirmation and leaves agents in no project with their existing repositories. This is different from using Move to reset sharing.
+Settings lists projects by name, including empty ones. “3 families” means three unarchived top-level agents, even if some are pinned. The CLI calls this “3 active families”. The main list counts just the families in that group, so a pinned family shown separately can make its number smaller. “Repository” changes only the default checkout.
+
+An explicit sharing change applies to current agents too. “Workspace default” applies to future starts while leaving existing grants alone. Before saving an explicit change, open the count to see which agents it affects. For example, “5 agents · 3 active families” can include a child and an archived agent alongside three unarchived heads.
+
+“Remove” names the project and offers the same expandable count. Children and archived agents are marked by name. An empty project says it has no agents. The names are read when the warning opens; a failed read offers “Try again”. “Keep” backs out. “Remove?” detaches all agents in the project at confirmation time. They keep their repositories and existing access, unlike a Move to No project. Recreating a project with the same name does not put them back.
 
 ```mermaid
 stateDiagram-v2
@@ -74,13 +78,13 @@ Source: `web/project-move.tsx`, `web/chat.tsx`, `web/settings-projects.tsx`, `we
 
 ## Interactions with other systems
 
-**Access and sharing.** Project settings and agent settings are separate. Changing destination can override a previously private child.
+**Access and sharing.** A project belongs to its owner. Sharing its agents gives other members, including admins, access to those agents but not to the project, its ID or its name. The agent’s repository is separate and can still appear. See [Sharing](sharing.md). Changing destination can override a previously private child.
 
 **What is kept, and where.** The Worker keeps project IDs, names, repository defaults and optional sharing. Names are trimmed, internal spaces collapsed, unique ignoring case and 1–60 characters long.
 
 **Parents and children.** “Whole family” includes agents above the selected chat, not just those it started.
 
-**Archived agents.** Archived heads are excluded from the Settings count, not necessarily from membership changes.
+**Archived agents.** Archived heads are excluded from the Settings family count. Archived agents are included in removal and explicit sharing changes.
 
 **Offline and reconnection.** A failed move displays a notice; moving is not queued for offline delivery.
 
@@ -100,6 +104,6 @@ The numeric count can be zero while an archived family still belongs. “No proj
 
 ## Open questions and verification
 
-Observed creation in Chrome preview. Read the whole-family move, default sharing, removal and repository rules in source and project tests. Did not test a live multi-member permission change.
+Observed creation in Chrome preview. The offline browser test opens the removal and sharing counts for a family with a child. The storage test also checks an archived agent. Read the whole-family move, default sharing, removal and repository rules in source and project tests. Did not test a live multi-member permission change.
 
 Verified against tmustier/cloud-agents commit `5985339`.

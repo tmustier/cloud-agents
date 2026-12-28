@@ -19,7 +19,7 @@ import type { ApprovalAsk, ApprovalDecision, ApprovalRecord, AskingCall } from "
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
 import { APPS } from "./connector-directory";
-import { readOwnApp } from "./connector-policy";
+import { connectionFailure, readOwnApp } from "./connector-policy";
 import type { ConnectResult, OwnApp } from "./connector-policy";
 import type { CatalogTool, Connector } from "./connectors";
 import type { EgressLogEntry } from "./egress-policy";
@@ -311,7 +311,7 @@ export class Control extends DurableObject<Env> {
           connectedPage(
             result.authSuccess
               ? `${result.serverId} is connected.`
-              : `${result.serverId} could not be connected: ${result.authError ?? "unknown error"}`,
+              : `${result.serverId} could not be connected: ${connectionFailure(result.authError, "oauth")}`,
             env.DOMAIN,
           ),
           {
@@ -2353,6 +2353,10 @@ export class Control extends DurableObject<Env> {
   /** This owner's projects by name, each with how many agents no other agent started are in it. */
   projects(): Array<AgentProject & { agents: number }> {
     return this.#projects.all();
+  }
+
+  affectedAgents(id: string) {
+    return this.#projects.affected(id);
   }
 
   project(id: string): AgentProject | undefined {
