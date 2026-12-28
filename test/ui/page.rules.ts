@@ -69,7 +69,7 @@ const fingerPress = registerCustomAction(
           clientY: atY,
         }),
       );
-    const isPlus = button.matches(".list .drags");
+    const isPlus = button.matches(".list .drags, .hold-new .new[aria-expanded=false]");
     const isMoot = button.matches(MOOT);
     const before = shown();
     const labelBefore = button.textContent;
@@ -105,7 +105,8 @@ const fingerPress = registerCustomAction(
       label,
       isHeard: changed || shown() !== before,
       isMoot,
-      plusLedTo: isPlus ? location.pathname : null,
+      // A busy page can take so long over a press that it was one that holds.
+      plusLedTo: isPlus && button.ariaExpanded !== "true" ? location.pathname : null,
     };
   },
 );
@@ -131,7 +132,7 @@ const pressable = extract(({ document, window }) => {
             width,
             height,
             label: (one.getAttribute("aria-label") ?? one.innerText).slice(0, 40),
-            isPlus: one.matches(".list .drags"),
+            isPlus: one.matches(".list .drags, .hold-new .new[aria-expanded=false]"),
           },
         ]
       : [];
@@ -149,7 +150,7 @@ const SLIDES = [
   { x: 9, y: 12 },
   { x: -14, y: 6 },
 ];
-/** The + can be dragged, so it has to tell a slide from a drag. A slide anywhere else is a scroll. */
+/** Sliding from the + shows the projects, so it has to tell that from a press that slid. A slide anywhere else is a scroll. */
 const STILL = SLIDES.slice(0, 1);
 
 const presses: ActionGenerator<ActionTemplate> = actions(() =>
@@ -297,7 +298,7 @@ const outOfLine = extract(({ document }) => {
 export const similarRowsLineUp = always(() => outOfLine.current.length === 0);
 
 const plusOverRow = extract(({ document }) => {
-  const plus = document.querySelector(".list > button.new");
+  const plus = document.querySelector(".list .hold-new > button.new");
   const list = document.querySelector(".list > .scroll");
   if (plus === null || list === null || document.querySelector("main[data-inside]") !== null) {
     return false;

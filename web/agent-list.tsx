@@ -39,6 +39,7 @@ import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
 import { ticks } from "./haptics.ts";
+import { HoldNew } from "./hold-new.tsx";
 import { useDragNew } from "./drag-new.ts";
 import { go, newIn, problemOf, useNarrow, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -324,7 +325,7 @@ export function AgentList({
   const start = project === undefined ? "/new" : newIn(project.id);
   const startLabel = project?.id === undefined ? "New agent" : `New agent in ${project.name}`;
   const alreadyHere = location.pathname + location.search === start;
-  const dragNew = useDragNew(swipes.scroller, () => {
+  const pressNew = () => {
     const box = document.querySelector<HTMLElement>(
       '.chat[aria-label="New agent"] [role="textbox"]',
     );
@@ -333,7 +334,8 @@ export function AgentList({
     } else {
       go(start);
     }
-  });
+  };
+  const dragNew = useDragNew(swipes.scroller, pressNew);
   const filterKey = project === undefined ? "all" : (project.id ?? "none");
   const approvalsKey = `${cards.waiting.map(({ agentId, taskId, key }) => `${agentId}/${taskId}/${key}`).join(",")}#${cards.problem?.text ?? ""}`;
   const scrollToTop = () => {
@@ -444,9 +446,7 @@ export function AgentList({
         </FlipScope>
       </div>
       {swipes.narrow && swipes.context.swiped === undefined && (
-        <button type="button" className="new drags" aria-label={startLabel} {...dragNew}>
-          <NewIcon />
-        </button>
+        <HoldNew label={startLabel} recent={projects} onPress={pressNew} />
       )}
     </section>
   );
