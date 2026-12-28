@@ -1270,19 +1270,20 @@ export class Sandbox {
 
   async #start(epoch: number, reason: WakeReason): Promise<void> {
     const isForScript = reason === "script";
-    if (!isForScript) {
-      this.#lastScript = undefined;
-    } else if (
-      this.#lastScript !== undefined ||
-      (!this.#container.running && this.#transition === undefined)
-    ) {
-      this.#lastScript = Symbol("script");
-    }
     while (this.#transition !== undefined) {
       await this.#transition;
     }
     if (epoch !== this.#epoch) {
       throw new Error("Sandbox was stopped while starting");
+    }
+    if (!isForScript) {
+      this.#lastScript = undefined;
+    } else if (
+      this.#lastScript !== undefined ||
+      !this.#container.running ||
+      this.#restoring.get()
+    ) {
+      this.#lastScript = Symbol("script");
     }
     // A container still marked as being restored was cut off at it, for example by a deploy.
     if (!this.#container.running || this.#restoring.get()) {
