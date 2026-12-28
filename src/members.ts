@@ -2,6 +2,36 @@ import { normalizeEmail, normalizeOwnerId } from "./auth.ts";
 import type { UserRecord, UserRole } from "./auth.ts";
 import type { Sql } from "./sql.ts";
 
+export type WorkspaceMember = {
+  owner: string;
+  displayName: string;
+  role?: UserRole;
+  email?: string | null;
+  disabled?: boolean;
+  primary?: boolean;
+};
+
+/** Directory rows for the page bootstrap and the workspace API. */
+export function visibleMembers(
+  users: ReadonlyArray<UserRecord>,
+  role: UserRole,
+  primary: string,
+): Array<WorkspaceMember> {
+  if (role !== "admin") {
+    return users.flatMap(({ owner, displayName, disabledAt }) =>
+      disabledAt === undefined ? [{ owner, displayName }] : [],
+    );
+  }
+  return users.map((member) => ({
+    owner: member.owner,
+    displayName: member.displayName,
+    role: member.role,
+    email: member.email ?? null,
+    disabled: member.disabledAt !== undefined,
+    primary: member.owner === primary,
+  }));
+}
+
 export type UpsertUserInput = {
   keepDisabled?: true;
   owner: string;

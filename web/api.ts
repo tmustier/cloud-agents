@@ -1,3 +1,4 @@
+import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { AgentChanges } from "../src/changes.ts";
@@ -132,13 +133,7 @@ const remove = (path: string): Promise<void> => change(path, {}, "DELETE");
 /** Who the page's login is (`GET /whoami`). */
 export type Person = { owner: string; role: "admin" | "member"; displayName: string };
 
-export type Member = {
-  owner: string;
-  displayName: string;
-  role: "admin" | "member";
-  email: string | null;
-  disabled: boolean;
-};
+export type { Member };
 
 /** Who is signed in, the members, and how a new agent is shared (`GET /workspace`). */
 export type Workspace = {
@@ -391,7 +386,7 @@ export const api = {
     owner: string;
     displayName?: string;
     email?: string;
-    role?: Member["role"];
+    role?: Person["role"];
     keepDisabled?: true;
   }) => change("/users", of),
   disableMember: (owner: string) => remove(`/users/${encodeURIComponent(owner)}`),

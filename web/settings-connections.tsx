@@ -191,19 +191,22 @@ export function Connections({
                   onClose={close}
                 />
               ) : (
-                <Unfinished
-                  row={row}
-                  connect={(key) =>
-                    connect(
-                      { id: row.id, service: serviceOf(row) },
-                      key === undefined ? {} : { key },
-                    )
-                  }
-                  remove={async () => {
-                    await api.disconnect(row.id);
-                    await refresh();
-                  }}
-                />
+                <>
+                  {row.error !== undefined && <p className="quiet">{row.error}</p>}
+                  <Unfinished
+                    row={row}
+                    connect={(key) =>
+                      connect(
+                        { id: row.id, service: serviceOf(row) },
+                        key === undefined ? {} : { key },
+                      )
+                    }
+                    remove={async () => {
+                      await api.disconnect(row.id);
+                      await refresh();
+                    }}
+                  />
+                </>
               )
             }
           </Item>

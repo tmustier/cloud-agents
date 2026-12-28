@@ -304,6 +304,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("POST", `/agents/${id}/archive`);
   });
 
+  it("explains a failed connection on the next read without forwarding the provider response", async () => {
+    await worker.api("PUT", "/connectors/refused", {
+      url: "https://refused.example.test/mcp",
+      auth: "bearer",
+    });
+    try {
+      const { json } = await worker.api("POST", "/connectors/refused", { key: "private-key" });
+      const failed = { state: "failed", error: expect.stringContaining("API key") };
+      expect(json).toMatchObject(failed);
+      const row = (await rows("/connectors")).find((one) => one["id"] === "refused");
+      expect(row).toMatchObject(failed);
+      expect(JSON.stringify([json, row])).not.toMatch(/private-key|raw-provider-body/);
+    } finally {
+      await worker.api("DELETE", "/connectors/refused");
+    }
+  });
+
   it("gives agents an MCP server their owner added, which asks before it changes anything", async () => {
     const url = "https://mcp.mail.superhuman.com/mcp";
     await expect(worker.api("PUT", "/connectors/superhuman", { url })).rejects.toThrow("built in");
@@ -843,14 +860,34 @@ describe("the Worker and its page, without containers and with a stand-in model"
       body: JSON.stringify({ owner: "cy", email: "bob@example.com" }),
     });
     expect(taken.status).toBe(400);
-    expect((await bob("GET", "/workspace")).json).toMatchObject({
+    await admin("POST", "/users", { owner: "former", email: "former@example.com" });
+    await admin("DELETE", "/users/former");
+    const directory = {
       me: { owner: "bob", role: "member" },
       sharing: "private",
       members: [
-        { owner: "offline", role: "admin" },
-        { owner: "bob", displayName: "Bob", email: "bob@example.com", disabled: false },
+        { owner: "offline", displayName: "offline" },
+        { owner: "bob", displayName: "Bob" },
       ],
+    };
+    expect((await bob("GET", "/workspace")).json).toEqual(directory);
+    expect((await bob("GET", "/users")).status).toBe(403);
+    const admins = [
+      { owner: "offline", primary: true, role: "admin" },
+      { owner: "bob", primary: false, email: "bob@example.com" },
+      { owner: "former", disabled: true, email: "former@example.com" },
+    ];
+    expect((await admin("GET", "/workspace")).json).toMatchObject({ members: admins });
+    await admin("POST", "/users", { owner: "bob", role: "admin" });
+    expect((await bob("PUT", "/workspace", { sharing: "private" })).json).toMatchObject({
+      members: admins,
     });
+    expect((await bob("DELETE", "/users/offline")).status).toBe(400);
+    expect((await bob("POST", "/users", { owner: "offline", role: "member" })).json).toMatchObject({
+      role: "admin",
+    });
+    await bob("POST", "/users", { owner: "bob", role: "member" });
+    expect((await bob("GET", "/workspace")).json).toEqual(directory);
     expect((await bob("PUT", "/workspace", { sharing: "prompt" })).status).toBe(403);
     expect((await bob("POST", "/users", { owner: "cy" })).status).toBe(403);
 
@@ -1016,6 +1053,33 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(isJsonObject(shared) && shared["changedAgents"]).toHaveLength(2);
     expect(await seen()).toEqual(sorted([first, below]));
     expect((await bob("POST", `/agents/${first}/project`, { project: null })).status).toBe(403);
+    const checkShared = async () => {
+      const sharedRows = await sees();
+      expect(sharedRows).toHaveLength(2);
+      for (const row of sharedRows) {
+        expect(row).not.toHaveProperty("project");
+      }
+      const { json: list } = await bob("GET", "/list");
+      expect(isJsonObject(list) && list["agents"]).toEqual(sharedRows);
+      expect((await bob("GET", "/projects")).json).toEqual({ projects: [] });
+      expect((await bob("GET", `/agents/${first}`)).json).not.toHaveProperty("project");
+      const opened = await new Promise<IncomingMessage>((resolve, reject) => {
+        const headers = { authorization: `Bearer ${token}`, "sec-fetch-mode": "navigate" };
+        request(worker.url, { headers }, resolve).on("error", reject).end();
+      });
+      const boot =
+        /<script type="application\/json" id="boot">(.*?)<\/script>/s.exec(
+          await text(opened),
+        )?.[1] ?? "";
+      const page: unknown = JSON.parse(boot);
+      expect(isJsonObject(page) && page["agents"]).toEqual(sharedRows);
+      expect(boot).not.toContain(tripId);
+      return isJsonObject(page) ? page["workspace"] : undefined;
+    };
+    expect(await checkShared()).toEqual(directory);
+    await admin("POST", "/users", { owner: "bob", role: "admin" });
+    expect(await checkShared()).toMatchObject({ members: admins });
+    await admin("POST", "/users", { owner: "bob", role: "member" });
     const second = await start("Book the car", { project: tripId });
     expect(await seen()).toEqual(sorted([first, below, second]));
 

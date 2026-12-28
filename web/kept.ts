@@ -24,10 +24,10 @@ const WARM_MS = 4000;
 // agent-default (not a user rule): 2026-12-27 — how long HTML bootstrap data counts as fresh on mount.
 const BOOT_FRESH_MS = 3000;
 
-const AGENTS = "agents/1";
+const AGENTS = "agents/2";
 const APPROVALS = "approvals/1";
 const MODELS = "models/1";
-const WORKSPACE = "workspace/1";
+const WORKSPACE = "workspace/2";
 const PLACES = "places/1";
 const CHAT_INDEX = "chats/1";
 const CHAT_PREFIX = "chat/";
@@ -142,6 +142,10 @@ function ensureBoot(): void {
   bootRead = true;
   if (typeof localStorage !== "undefined") {
     localStorage.removeItem(OUTLIVED);
+  }
+  if (hasSessionStorage()) {
+    sessionStorage.removeItem("agents/1");
+    sessionStorage.removeItem("workspace/1");
   }
   const element = document.querySelector("#boot");
   if (element === null) {

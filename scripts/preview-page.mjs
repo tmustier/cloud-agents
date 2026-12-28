@@ -452,7 +452,13 @@ function workspaceAnswer(method, kind, id, body, query) {
   }
   if (kind === "workspace") {
     Object.assign(workspace, method === "PUT" && { sharing: body.sharing });
-    return workspace;
+    const members =
+      workspace.me.role === "admin"
+        ? workspace.members.map((member) => ({ ...member, primary: member.owner === "ada" }))
+        : workspace.members
+            .filter((member) => !member.disabled)
+            .map(({ owner, displayName }) => ({ owner, displayName }));
+    return { ...workspace, members };
   }
   if (kind !== "users") {
     return undefined;
