@@ -31,9 +31,9 @@ const fingerPress = registerCustomAction(
   "FingerPress",
   async (document, window, x: number, y: number, dx: number, dy: number, label: string) => {
     const PRESSABLE = "button, a[href], summary, [role=option], [role=menuitem]";
-    // A device's files, microphone and voice, which a test browser has none of, and what may be where it leads already.
+    // A device's files, microphone, voice and place, which a test browser has none of, and what may be where it leads already.
     const MOOT =
-      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .call, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Fit all places'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label^='Read a']";
+      ":disabled, [aria-disabled=true], [aria-pressed=true], [aria-current=page], [aria-selected=true], [inert] *, .call, [aria-label='Attach files'], [aria-label='Download'], [aria-label='Fit all places'], [aria-label='Show my location'], [aria-label='Dictate message'], [aria-label='Record voice message'], [aria-label^='Read a']";
     // agent-default (not a user rule): 2026-12-28 — how far a finger slides before a browser makes no click of it.
     const TAP_PX = 10;
     const target = document.elementFromPoint(x, y);
@@ -51,6 +51,7 @@ const fingerPress = registerCustomAction(
             `${one.getAttribute("aria-expanded")} ${one.getAttribute("aria-pressed")} ${one.hasAttribute("open")} ${Math.round(one.scrollTop)} ${Math.round(one.scrollLeft)}`,
         ),
         ...[...document.querySelectorAll("svg path")].map((one) => one.getAttribute("d")),
+        ...[...document.querySelectorAll("iframe")].map((one) => one.src),
         ...[...document.querySelectorAll<HTMLInputElement>("input, textarea")].map(
           (one) => one.value,
         ),
@@ -131,7 +132,10 @@ const pressable = extract(({ document, window }) => {
             y,
             width,
             height,
-            label: (one.getAttribute("aria-label") ?? one.innerText).slice(0, 40),
+            label: (one.getAttribute("aria-label") ?? (one.innerText || one.className)).slice(
+              0,
+              40,
+            ),
             isPlus: one.matches(".list .drags, .hold-new .new[aria-expanded=false]"),
           },
         ]
@@ -224,10 +228,25 @@ const sticksOut = extract(({ document }) =>
         return [];
       }
       const edge = scroller.getBoundingClientRect().right + 1;
-      const widest = [...scroller.querySelectorAll("*")].findLast(
-        (one) => one.getBoundingClientRect().right > edge,
+      const isCutOff = (one: Element) => {
+        for (let up = one.parentElement; up !== null && up !== scroller; up = up.parentElement) {
+          if (getComputedStyle(up).overflowX !== "visible") {
+            return true;
+          }
+        }
+        return false;
+      };
+      const wide = [...scroller.querySelectorAll("*")].filter(
+        (one) =>
+          (one.getBoundingClientRect().right > edge ||
+            (one.scrollWidth > one.clientWidth + 1 &&
+              getComputedStyle(one).overflowX === "visible")) &&
+          !isCutOff(one),
       );
-      return [`${scroller.className}: ${widest?.outerHTML.slice(0, 120)}`];
+      const by = wide.at(-1) ?? scroller;
+      return [
+        `${scroller.className}, ${scroller.scrollWidth} px in ${scroller.clientWidth}: ${by.outerHTML.slice(0, 160)}`,
+      ];
     },
   ),
 );

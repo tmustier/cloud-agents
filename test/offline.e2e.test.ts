@@ -207,7 +207,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(json).toMatchObject({ entries: timeline?.entries });
   });
 
-  it("asks before it sends an email, also when the Worker restarts meanwhile", async () => {
+  it("asks before it sends an email, also when the Worker restarts meanwhile and the mail server is slow to come back", async () => {
     const allowed = await start(mail("yes@example.com"));
     const refused = await start(mail("no@example.com"));
     const yes = await approval(allowed);
@@ -1658,6 +1658,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await until(withDoneOpen(`${row} !== null && (${row}.click(), true)`));
     await until(`location.pathname === "/a/${id}"`);
     await press(".chat", '[aria-label="Archive"]');
+    await until(`location.pathname !== "/a/${id}"`);
+    await page.run(
+      `history.pushState(null, "", "/a/${id}"); dispatchEvent(new PopStateEvent("popstate"))`,
+    );
+    await press(".chat", '[aria-label="Restore"]');
+    await until(
+      `document.querySelector(".toast") === null && document.querySelector('.chat [aria-label="Archive"]') !== null`,
+    );
+    // Longer than an archive can be taken back.
+    await setTimeout(6000);
+    expect(await listing(id)).not.toHaveProperty("archivedAt");
+    await press(".chat", '[aria-label="Archive"]');
     await press(".toast", '[aria-label="Dismiss"]');
     expect((await page.run(`document.querySelector(".toast") === null`)).value).toBe(true);
     await vi.waitFor(async () => expect(await listing(id)).toBeUndefined(), WAIT);
@@ -2637,6 +2649,43 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     const said = await rows(`/agents/${id}/transcript`);
     expect(said.filter(({ role }) => role === "user")).toHaveLength(1);
+  });
+
+  it("gives text of several lines the whole message box, and keeps the setup of a new agent in sight above it", async () => {
+    const { page, until, during } = await openPage("/new", { width: 390, height: 383 });
+    const setsUp = `document.querySelector('.start [aria-label="Model"]') !== null`;
+    const isWhole = `(() => {
+      const card = document.querySelector(".setup").getBoundingClientRect();
+      const bar = document.querySelector(".chat > .bar").getBoundingClientRect();
+      const field = document.querySelector(".field").getBoundingClientRect();
+      return bar.bottom <= card.top && card.bottom <= field.top && field.bottom <= innerHeight;
+    })()`;
+    const isBeside = `(() => {
+      const text = ${BOX}.getBoundingClientRect();
+      const attach = document.querySelector('.field [aria-label="Attach files"]').getBoundingClientRect();
+      return attach.right <= text.left && text.top < attach.bottom;
+    })()`;
+    const isAbove = `(() => {
+      const text = ${BOX}.closest('[role="presentation"]').getBoundingClientRect();
+      const field = document.querySelector(".field").getBoundingClientRect();
+      const attach = document.querySelector('.field [aria-label="Attach files"]').getBoundingClientRect();
+      return text.bottom <= attach.top && text.width > field.width - 20;
+    })()`;
+    await during(async () => {
+      await until(setsUp);
+      await page.run(`${BOX}.focus()`);
+      await page.type("A short task");
+      await until(isBeside);
+      await page.type(" that goes on for longer than one line has room for");
+      await until(isAbove);
+      await until(isWhole);
+      await page.type(" and on".repeat(100));
+      await until(isWhole);
+      await page.run(`(document.execCommand("selectAll"), document.execCommand("delete"))`);
+      await page.type("Short again");
+      await until(isBeside);
+      await until(isWhole);
+    });
   });
 
   it("fits what a new agent starts with above a phone's keyboard, and goes back to the box after a pick", async () => {

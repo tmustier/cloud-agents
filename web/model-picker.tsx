@@ -71,6 +71,9 @@ export function ModelPicker({
             {chosen !== undefined && (
               <span className={inCard ? "from" : "from only-wide"}>{chosen.provider}</span>
             )}
+            {inCard && chosen !== undefined && chosen.thinking.length > 1 && (
+              <span className="from mode">{modeOf(value)}</span>
+            )}
             {inCard ? <UnfoldMoreIcon /> : <ChevronIcon />}
           </>
         }

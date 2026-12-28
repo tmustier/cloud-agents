@@ -1448,7 +1448,11 @@ const WRITES = {
   },
   portals: (one, { open, close }) => {
     if (open !== undefined) {
-      return { url: `/portal-app/${open}`, address: `https://${one.id}-${open}.portals.example/` };
+      // Like the Worker's, each address is a new one, or the page would not load the app again.
+      return {
+        url: `/portal-app/${open}?ticket=${randomUUID()}`,
+        address: `https://${one.id}-${open}.portals.example/`,
+      };
     }
     Object.assign(one, { portals: one.portals?.filter(({ port }) => port !== close) });
     return undefined;

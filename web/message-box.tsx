@@ -28,6 +28,7 @@ import type { Problem } from "./hooks.ts";
 import { KeysView } from "./keys.tsx";
 import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";
+import { useRoomy } from "./roomy.ts";
 import { keyNames } from "./shortcuts.ts";
 import { Suggestions } from "./suggestions.tsx";
 import type { Command } from "./suggestions.tsx";
@@ -252,6 +253,7 @@ export function MessageBox({
   const sendDisabled = pending || text === "" || waiting;
   const canQueue = queue !== undefined && !sendDisabled;
   const field = useRef<HTMLDivElement>(null);
+  useRoomy(field);
   const [menuOpen, setMenuOpen] = useState(false);
   const [holding, setHolding] = useState(false);
   const hold = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number }>(undefined);

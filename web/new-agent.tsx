@@ -251,32 +251,39 @@ export function NewAgent({
         )}
         <Notice problem={problem} retry={() => retry(attempt + 1)} />
         {missing && <p>Choose a project or No project before starting.</p>}
-        <div inert={busy} className="setup" role="group" aria-label="Where it works, and with what">
-          <ProjectPicker
-            className="setup-line"
-            places={places}
-            value={place}
-            isFinding={isFinding}
-            onNamed={() => actions.current?.focus()}
-            onChange={pickPlace}
-            onAdded={(project) => {
-              setProjects([...(projects ?? []), project]);
-              pickPlace({ kind: "project", id: project.id, name: project.name });
-            }}
-          />
-          {choice === undefined || models === undefined ? (
-            <span className="setup-line">
-              <AutoAwesomeIcon />
-              <span className="quiet">…</span>
-            </span>
-          ) : (
-            <ModelPicker
-              inCard
-              models={models.models}
-              value={choice}
-              onChange={(next) => pickChoice(models, next)}
+        <div className="setup-room">
+          <div
+            inert={busy}
+            className="setup"
+            role="group"
+            aria-label="Where it works, and with what"
+          >
+            <ProjectPicker
+              className="setup-line"
+              places={places}
+              value={place}
+              isFinding={isFinding}
+              onNamed={() => actions.current?.focus()}
+              onChange={pickPlace}
+              onAdded={(project) => {
+                setProjects([...(projects ?? []), project]);
+                pickPlace({ kind: "project", id: project.id, name: project.name });
+              }}
             />
-          )}
+            {choice === undefined || models === undefined ? (
+              <span className="setup-line">
+                <AutoAwesomeIcon />
+                <span className="quiet">…</span>
+              </span>
+            ) : (
+              <ModelPicker
+                inCard
+                models={models.models}
+                value={choice}
+                onChange={(next) => pickChoice(models, next)}
+              />
+            )}
+          </div>
         </div>
       </div>
       <MessageBox
