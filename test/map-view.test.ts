@@ -6,6 +6,8 @@ import {
   sniffImageType,
 } from "../src/map-media.ts";
 import {
+  distanceMeters,
+  formatDistance,
   googleMapsHref,
   isMapView,
   MAP_VIEW_TYPE,
@@ -210,6 +212,16 @@ describe("map view schema", () => {
         lng: 151.2116,
       }),
     ).toBe("https://www.google.com/maps/search/?api=1&query=Hidden%20Spot%20-33.87820%2C151.21160");
+  });
+
+  it("computes and formats haversine distances cleanly", () => {
+    const d = distanceMeters({ lat: -33.8698, lng: 151.2244 }, { lat: -33.8707, lng: 151.2254 });
+    expect(d).toBeGreaterThan(100);
+    expect(d).toBeLessThan(180);
+    expect(formatDistance(136)).toBe("140 m");
+    expect(formatDistance(1420)).toBe("1.4 km");
+    expect(formatDistance(14_600)).toBe("15 km");
+    expect(formatDistance(-5)).toBe("");
   });
 
   it("infers itinerary mode and route when days or place days are given", () => {

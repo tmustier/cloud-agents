@@ -9,6 +9,7 @@ const MIN_ZOOM = 2;
 const MAX_ZOOM = 18;
 // agent-default (not a user rule): 2026-12-27 — comfortable neighbourhood zoom for a single place.
 const SINGLE_ZOOM = 15.2;
+const EARTH_CIRCUMFERENCE_M = 40_075_016.686;
 
 const MAX_LAT = 85.05112878;
 
@@ -46,6 +47,7 @@ function fitCamera(
   points: ReadonlyArray<{ lat: number; lng: number }>,
   width: number,
   height: number,
+  expanded: boolean,
 ): Camera {
   const [first] = points;
   if (first === undefined) {
@@ -76,8 +78,12 @@ function fitCamera(
   const lng = (minLng + maxLng) / 2;
   const padLeft = Math.max(40, Math.min(72, width * 0.14));
   const padRight = Math.max(68, Math.min(96, width * 0.22));
-  const padTop = Math.max(54, Math.min(82, height * 0.22));
-  const padBottom = Math.max(42, Math.min(68, height * 0.18));
+  const padTop = expanded
+    ? Math.max(116, Math.min(156, height * 0.22))
+    : Math.max(54, Math.min(82, height * 0.22));
+  const padBottom = expanded
+    ? Math.max(210, Math.min(280, height * 0.34))
+    : Math.max(42, Math.min(68, height * 0.18));
   const availW = Math.max(80, width - padLeft - padRight);
   const availH = Math.max(80, height - padTop - padBottom);
   const topLeft = project(maxLat, minLng, 0);
@@ -147,6 +153,19 @@ export type MapPinItem = {
   color: string;
 };
 
+export type UserLocation = {
+  lat: number;
+  lng: number;
+  accuracy?: number;
+};
+
+export type CenterTarget = {
+  lat: number;
+  lng: number;
+  zoom?: number;
+  seq: number;
+};
+
 type RouteSegment = {
   key: string;
   color: string;
@@ -156,18 +175,27 @@ type RouteSegment = {
 export function SlippyMap({
   pins,
   anchor,
+  userLocation,
+  locating = false,
+  locationNote,
   selectedId,
   pickedIds,
   routes,
   fitKey,
   focusTrigger,
+  centerTarget,
   interactivePan,
   expanded,
   onSelect,
+  onOpenDetail,
   onExpand,
+  onLocate,
 }: {
   pins: ReadonlyArray<MapPinItem>;
   anchor?: MapAnchor;
+  userLocation?: UserLocation;
+  locating?: boolean;
+  locationNote?: string;
   selectedId: string | undefined;
   pickedIds: ReadonlySet<string>;
   routes: ReadonlyArray<RouteSegment>;
@@ -175,11 +203,15 @@ export function SlippyMap({
   fitKey: string;
   /** Increments when the user explicitly selects a card so the map pans to it. */
   focusTrigger: number;
+  /** Explicit camera recenter target (e.g. when tapping "My location"). */
+  centerTarget?: CenterTarget;
   /** True when 1-finger touch drag should pan the map (full-screen sheet). */
   interactivePan: boolean;
   expanded: boolean;
   onSelect: (id: string) => void;
+  onOpenDetail?: (id: string) => void;
   onExpand?: () => void;
+  onLocate?: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const theme = useMapTheme();
@@ -193,25 +225,31 @@ export function SlippyMap({
   }, [pins, anchor]);
 
   const fitted = useMemo(
-    () => fitCamera(allPoints, size.width, size.height),
-    [allPoints, size.width, size.height],
+    () => fitCamera(allPoints, size.width, size.height, expanded),
+    [allPoints, size.width, size.height, expanded],
   );
   const focusedPlace =
     focusTrigger > 0 && selectedId !== undefined
       ? pins.find(({ place }) => place.id === selectedId)?.place
       : undefined;
-  const cameraKey = `${fitKey}:${focusTrigger}:${focusedPlace?.id ?? ""}`;
-  const baseCamera = useMemo<Camera>(
-    () =>
-      focusedPlace === undefined
-        ? fitted
-        : {
-            lat: focusedPlace.lat,
-            lng: focusedPlace.lng,
-            zoom: Math.max(fitted.zoom, Math.min(15.2, fitted.zoom + 0.5)),
-          },
-    [focusedPlace, fitted],
-  );
+  const cameraKey = `${fitKey}:${focusTrigger}:${focusedPlace?.id ?? ""}:${centerTarget?.seq ?? 0}`;
+  const baseCamera = useMemo<Camera>(() => {
+    if (centerTarget !== undefined && centerTarget.seq > focusTrigger) {
+      return {
+        lat: centerTarget.lat,
+        lng: centerTarget.lng,
+        zoom: centerTarget.zoom ?? Math.max(fitted.zoom, SINGLE_ZOOM),
+      };
+    }
+    if (focusedPlace !== undefined) {
+      return {
+        lat: focusedPlace.lat,
+        lng: focusedPlace.lng,
+        zoom: Math.max(fitted.zoom, Math.min(15.2, fitted.zoom + 0.5)),
+      };
+    }
+    return fitted;
+  }, [centerTarget, focusTrigger, focusedPlace, fitted]);
 
   const [manual, setManual] = useState<{ key: string; camera: Camera }>();
   const camera = manual?.key === cameraKey ? manual.camera : baseCamera;
@@ -249,6 +287,7 @@ export function SlippyMap({
   }, [fitted, setCamera]);
 
   const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const tapStart = useRef<{ x: number; y: number; time: number }>(undefined);
   const gesture = useRef<{
     startCenter: { x: number; y: number };
     startDist: number;
@@ -286,6 +325,9 @@ export function SlippyMap({
     if (isInside(event.target, "button")) {
       return;
     }
+    if (!expanded && onExpand !== undefined) {
+      tapStart.current = { x: event.clientX, y: event.clientY, time: Date.now() };
+    }
     const isTouch = event.pointerType === "touch";
     if (isTouch && !interactivePan && pointers.current.size === 0) {
       return;
@@ -314,6 +356,12 @@ export function SlippyMap({
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (
+      tapStart.current !== undefined &&
+      Math.hypot(event.clientX - tapStart.current.x, event.clientY - tapStart.current.y) > 8
+    ) {
+      tapStart.current = undefined;
+    }
     if (!pointers.current.has(event.pointerId) || gesture.current === undefined) {
       return;
     }
@@ -347,22 +395,36 @@ export function SlippyMap({
     }
   };
 
-  const endPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!pointers.current.has(event.pointerId)) {
-      return;
+  const endPointer = (event: ReactPointerEvent<HTMLDivElement>, cancelled = false) => {
+    const start = tapStart.current;
+    tapStart.current = undefined;
+    const wasTap =
+      !cancelled &&
+      !expanded &&
+      onExpand !== undefined &&
+      start !== undefined &&
+      !isInside(event.target, "button") &&
+      Date.now() - start.time < 400 &&
+      Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 8 &&
+      !(gesture.current?.moved ?? false);
+
+    if (pointers.current.has(event.pointerId)) {
+      pointers.current.delete(event.pointerId);
+      const remaining = [...pointers.current.values()];
+      if (remaining.length === 1 && remaining[0] !== undefined) {
+        gesture.current = {
+          startCenter: { x: remaining[0].x, y: remaining[0].y },
+          startDist: 0,
+          startCamera: camera,
+          moved: true,
+        };
+      } else if (remaining.length === 0) {
+        gesture.current = undefined;
+        setDragging(false);
+      }
     }
-    pointers.current.delete(event.pointerId);
-    const remaining = [...pointers.current.values()];
-    if (remaining.length === 1 && remaining[0] !== undefined) {
-      gesture.current = {
-        startCenter: { x: remaining[0].x, y: remaining[0].y },
-        startDist: 0,
-        startCamera: camera,
-        moved: true,
-      };
-    } else if (remaining.length === 0) {
-      gesture.current = undefined;
-      setDragging(false);
+    if (wasTap) {
+      onExpand();
     }
   };
 
@@ -420,17 +482,29 @@ export function SlippyMap({
   const selectedScreen =
     selectedPin === undefined ? undefined : toScreen(selectedPin.place.lat, selectedPin.place.lng);
 
+  const userScreen =
+    userLocation === undefined ? undefined : toScreen(userLocation.lat, userLocation.lng);
+  const userAccuracyPx = useMemo(() => {
+    if (userLocation?.accuracy === undefined || userLocation.accuracy <= 0) {
+      return 34;
+    }
+    const cosLat = Math.max(0.1, Math.cos((clampLat(userLocation.lat) * Math.PI) / 180));
+    const metersPerPx = (EARTH_CIRCUMFERENCE_M * cosLat) / (TILE * 2 ** camera.zoom);
+    return Math.max(24, Math.min(180, (userLocation.accuracy / metersPerPx) * 2));
+  }, [userLocation, camera.zoom]);
+
   return (
     <div
       ref={box}
       className="slippy"
       data-theme={theme}
       data-pan={interactivePan ? "free" : "inline"}
+      data-expanded={expanded ? "" : undefined}
       data-dragging={dragging ? "" : undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={endPointer}
-      onPointerCancel={endPointer}
+      onPointerUp={(event) => endPointer(event, false)}
+      onPointerCancel={(event) => endPointer(event, true)}
       onWheel={onWheel}
       onDoubleClick={(event) => {
         if (isInside(event.target, "button")) {
@@ -506,6 +580,22 @@ export function SlippyMap({
             );
           })()}
 
+        {userScreen !== undefined && (
+          <div
+            className="pin-user"
+            aria-label="Your location"
+            title="Your location"
+            style={{ transform: `translate(${userScreen.x}px, ${userScreen.y}px)` }}
+          >
+            <span
+              className="pin-user-ring"
+              style={{ width: userAccuracyPx, height: userAccuracyPx }}
+              aria-hidden="true"
+            />
+            <span className="pin-user-dot" aria-hidden="true" />
+          </div>
+        )}
+
         {pins.map(({ place, number, color }) => {
           const pos = toScreen(place.lat, place.lng);
           const isSelected = place.id === selectedId;
@@ -523,7 +613,13 @@ export function SlippyMap({
                 transform: `translate(${pos.x}px, ${pos.y}px)`,
                 ["--pin-color" as string]: color,
               }}
-              onClick={() => onSelect(place.id)}
+              onClick={() => {
+                if (isSelected && onOpenDetail !== undefined) {
+                  onOpenDetail(place.id);
+                } else {
+                  onSelect(place.id);
+                }
+              }}
             >
               <span className="map-pin-badge">{number}</span>
               {isPicked && (
@@ -541,17 +637,25 @@ export function SlippyMap({
           selectedScreen.x < size.width + 40 &&
           selectedScreen.y > -20 &&
           selectedScreen.y < size.height + 20 && (
-            <div
+            <button
+              type="button"
               className="pin-callout"
+              aria-label={`View details for ${selectedPin.place.name}`}
               style={{
                 transform: `translate(${Math.max(106, Math.min(size.width - 154, selectedScreen.x))}px, ${Math.max(42, selectedScreen.y - 26)}px)`,
               }}
+              onClick={() => onOpenDetail?.(selectedPin.place.id)}
             >
               <strong>{selectedPin.place.name}</strong>
               {selectedPin.place.distance !== undefined && (
                 <span>{selectedPin.place.distance}</span>
               )}
-            </div>
+              {onOpenDetail !== undefined && (
+                <span className="pin-callout-more" aria-hidden="true">
+                  ›
+                </span>
+              )}
+            </button>
           )}
       </div>
 
@@ -578,6 +682,30 @@ export function SlippyMap({
               <polyline points="9 21 3 21 3 15" />
               <line x1="21" y1="3" x2="14" y2="10" />
               <line x1="3" y1="21" x2="10" y2="14" />
+            </svg>
+          </button>
+        )}
+        {onLocate !== undefined && (
+          <button
+            type="button"
+            className="map-ctrl"
+            data-active={userLocation !== undefined ? "" : undefined}
+            data-locating={locating ? "" : undefined}
+            aria-label="Show my location"
+            title="My location"
+            onClick={onLocate}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill={userLocation !== undefined ? "currentColor" : "none"}
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <polygon points="3 11 22 2 13 21 11 13 3 11" />
             </svg>
           </button>
         )}
@@ -609,6 +737,12 @@ export function SlippyMap({
           </svg>
         </button>
       </div>
+
+      {locationNote !== undefined && (
+        <div className="slippy-toast" role="status">
+          {locationNote}
+        </div>
+      )}
 
       <span className="slippy-attr">© Esri</span>
     </div>

@@ -1607,7 +1607,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       });
       await says(id, "assistant", "Skipped photo URLs:");
 
-      const { until, press, shows, during } = await openPage(`/a/${id}`);
+      const { page, until, press, shows, during } = await openPage(`/a/${id}`);
       await during(async () => {
         await until(`document.querySelectorAll(".map-view-superseded").length === 1`);
         await until(
@@ -1626,8 +1626,37 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `document.querySelector(".field")?.innerText.includes("Book: O'denbar UMAMI (Potts Point)") === true`,
         );
-        await press(`.map-view:not(.map-view-superseded) .map-expand-btn`);
-        await until(`document.querySelector(".map-sheet") !== null`);
+        // Tap a place card's details chevron to open the full Place Detail screen.
+        await press(`.map-view:not(.map-view-superseded) .place-open-btn`);
+        await until(
+          `document.querySelector(".place-detail h2")?.textContent === "O'denbar UMAMI" && document.querySelector(".place-detail-photo img")?.naturalWidth > 0`,
+        );
+        // Step to the next option inside the detail screen, then return to the full-screen map.
+        await press(`.place-detail [aria-label="Next place"]`);
+        await until(`document.querySelector(".place-detail h2")?.textContent === "Kiln"`);
+        await press(`.place-detail .map-expand-btn`);
+        await until(
+          `document.querySelector(".map-sheet") !== null && document.querySelector(".place-detail") === null`,
+        );
+        // Mock geolocation on the loaded page, turn on live user location, and verify the blue dot and live distance.
+        await page.run(`(() => {
+          Object.defineProperty(navigator, "geolocation", {
+            configurable: true,
+            value: {
+              watchPosition(ok) {
+                ok({ coords: { latitude: -33.8698, longitude: 151.2244, accuracy: 25 } });
+                return 1;
+              },
+              clearWatch() {},
+            },
+          });
+          return true;
+        })()`);
+        await press(`.map-sheet [aria-label="Show my location"]`);
+        await until(`document.querySelector(".map-sheet .pin-user") !== null`);
+        await until(
+          `document.querySelector(".map-sheet .place-meta")?.textContent?.includes("away") === true`,
+        );
         await press(`.map-sheet .map-done-btn`);
         await until(`document.querySelector(".map-sheet") === null`);
         await press(".field .send");

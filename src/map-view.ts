@@ -401,6 +401,34 @@ export function googleMapsHref(
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
+/** Great-circle distance in meters between two WGS84 coordinates. */
+export function distanceMeters(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLng = (b.lng - a.lng) * rad;
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h = sinLat * sinLat + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * sinLng * sinLng;
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
+}
+
+/** Human-friendly distance label from meters (e.g. "180 m", "1.4 km"). */
+export function formatDistance(meters: number): string {
+  if (!Number.isFinite(meters) || meters < 0) {
+    return "";
+  }
+  if (meters < 1000) {
+    return `${Math.max(10, Math.round(meters / 10) * 10)} m`;
+  }
+  if (meters < 10_000) {
+    return `${(meters / 1000).toFixed(1)} km`;
+  }
+  return `${Math.round(meters / 1000)} km`;
+}
+
 /** Formats the reader's picked places from a map view as plain text for the message box. */
 export function mapAnswerText(spec: MapViewSpec, pickedIds: ReadonlyArray<string>): string {
   const byId = new Map(spec.places.map((place) => [place.id, place]));

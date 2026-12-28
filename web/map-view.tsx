@@ -1,11 +1,18 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { googleMapsHref, mapAnswerText, parseMapView } from "../src/map-view.ts";
-import type { MapCategory, MapViewSpec } from "../src/map-view.ts";
+import {
+  distanceMeters,
+  formatDistance,
+  googleMapsHref,
+  mapAnswerText,
+  parseMapView,
+} from "../src/map-view.ts";
+import type { MapCategory, MapPlace, MapViewSpec } from "../src/map-view.ts";
 import { fileUrl } from "./api.ts";
 import { LiveAnswersContext } from "./live-page.tsx";
 import { open as openPicture } from "./pictures.tsx";
 import { pinColor, SlippyMap } from "./slippy-map.tsx";
+import type { CenterTarget, UserLocation } from "./slippy-map.tsx";
 
 const CATEGORY_LABELS: Readonly<Record<MapCategory, string>> = {
   food: "Dining",
@@ -19,6 +26,11 @@ const CATEGORY_LABELS: Readonly<Record<MapCategory, string>> = {
   other: "Place",
 };
 
+// agent-default (not a user rule): 2026-12-28 — brief status pill when location cannot be read.
+const LOCATION_TOAST_MS = 3500;
+// agent-default (not a user rule): 2026-12-28 — wait for carousel scroll-snap to settle before syncing pin.
+const CAROUSEL_SYNC_MS = 90;
+
 function isElement(value: EventTarget | null): value is Element {
   return value !== null && "closest" in value && typeof value.closest === "function";
 }
@@ -27,12 +39,103 @@ function isInside(target: EventTarget | null, selector: string): boolean {
   return isElement(target) && target.closest(selector) !== null;
 }
 
+function hostOf(raw: string): string {
+  try {
+    return new URL(raw).hostname.replace(/^www\./, "");
+  } catch {
+    return raw;
+  }
+}
+
 function restoredPicked(state: unknown): Array<string> {
   if (typeof state !== "object" || state === null || !("picked" in state)) {
     return [];
   }
   const raw = state.picked;
   return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : [];
+}
+
+function useUserLocation(onCenter: (coords: UserLocation) => void) {
+  const [location, setLocation] = useState<UserLocation>();
+  const [locating, setLocating] = useState(false);
+  const [note, setNote] = useState<string>();
+  const watchId = useRef<number | undefined>(undefined);
+  const shouldCenter = useRef(false);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onCenterRef = useRef(onCenter);
+
+  useEffect(() => {
+    onCenterRef.current = onCenter;
+  }, [onCenter]);
+
+  const showNote = useCallback((message: string) => {
+    setNote(message);
+    if (toastTimer.current !== undefined) {
+      clearTimeout(toastTimer.current);
+    }
+    toastTimer.current = setTimeout(() => setNote(undefined), LOCATION_TOAST_MS);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (watchId.current !== undefined && typeof navigator !== "undefined") {
+        navigator.geolocation?.clearWatch(watchId.current);
+      }
+      if (toastTimer.current !== undefined) {
+        clearTimeout(toastTimer.current);
+      }
+    };
+  }, []);
+
+  const locate = useCallback(() => {
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      showNote("Location is unavailable in this browser.");
+      return;
+    }
+    if (location !== undefined && watchId.current !== undefined) {
+      onCenterRef.current(location);
+      return;
+    }
+    shouldCenter.current = true;
+    setLocating(true);
+    setNote(undefined);
+    if (watchId.current !== undefined) {
+      navigator.geolocation.clearWatch(watchId.current);
+    }
+    watchId.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const next: UserLocation = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          ...(Number.isFinite(pos.coords.accuracy) && { accuracy: pos.coords.accuracy }),
+        };
+        setLocation(next);
+        setLocating(false);
+        if (shouldCenter.current) {
+          shouldCenter.current = false;
+          onCenterRef.current(next);
+        }
+      },
+      (err) => {
+        setLocating(false);
+        shouldCenter.current = false;
+        if (watchId.current !== undefined) {
+          navigator.geolocation.clearWatch(watchId.current);
+          watchId.current = undefined;
+        }
+        const message =
+          err.code === 1
+            ? "Location permission denied."
+            : err.code === 3
+              ? "Location timed out."
+              : "Could not find your location.";
+        showNote(message);
+      },
+      { enableHighAccuracy: true, maximumAge: 30_000, timeout: 12_000 },
+    );
+  }, [location, showNote]);
+
+  return { location, locating, note, locate };
 }
 
 /** A native interactive map, places explorer, or day-by-day itinerary rendered in the conversation. */
@@ -55,13 +158,39 @@ export function MapView({
   const [activeTag, setActiveTag] = useState<string>("all");
   const [view, setView] = useState<"map" | "list">("map");
   const [expanded, setExpanded] = useState(false);
+  const [detailId, setDetailId] = useState<string>();
   const [showOlder, setShowOlder] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [focusTrigger, setFocusTrigger] = useState(0);
+  const [centerTarget, setCenterTarget] = useState<CenterTarget>();
   const [picked, setPicked] = useState<Array<string>>([]);
   const [wasSent, setWasSent] = useState(false);
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const sheetCardRefs = useRef(new Map<string, HTMLElement>());
+  const syncTimers = useRef<{
+    inline?: ReturnType<typeof setTimeout>;
+    sheet?: ReturnType<typeof setTimeout>;
+  }>({});
+  const seqRef = useRef(0);
+
+  const centerOnLocation = useCallback((coords: UserLocation) => {
+    seqRef.current += 1;
+    setCenterTarget({ lat: coords.lat, lng: coords.lng, seq: seqRef.current });
+  }, []);
+
+  const userLoc = useUserLocation(centerOnLocation);
+
+  useEffect(() => {
+    const timers = syncTimers.current;
+    return () => {
+      if (timers.inline !== undefined) {
+        clearTimeout(timers.inline);
+      }
+      if (timers.sheet !== undefined) {
+        clearTimeout(timers.sheet);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,18 +236,26 @@ export function MapView({
     return leave;
   }, [answers, id]);
 
+  const sheetOpen = expanded || detailId !== undefined;
+
   useEffect(() => {
-    if (!expanded) {
+    if (!sheetOpen) {
       return undefined;
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key !== "Escape") {
+        return;
+      }
+      if (detailId !== undefined && expanded) {
+        setDetailId(undefined);
+      } else {
+        setDetailId(undefined);
         setExpanded(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [expanded]);
+  }, [sheetOpen, detailId, expanded]);
 
   const togglePick = useCallback(
     (placeId: string) => {
@@ -241,6 +378,17 @@ export function MapView({
 
   const pickedSet = useMemo(() => new Set(picked), [picked]);
 
+  const liveDistanceFor = useCallback(
+    (place: Pick<MapPlace, "lat" | "lng">): string | undefined => {
+      if (userLoc.location === undefined) {
+        return undefined;
+      }
+      const label = formatDistance(distanceMeters(userLoc.location, place));
+      return label === "" ? undefined : `${label} away`;
+    },
+    [userLoc.location],
+  );
+
   const selectFromPin = useCallback((placeId: string, inSheet: boolean) => {
     setSelectedId(placeId);
     const refs = inSheet ? sheetCardRefs.current : cardRefs.current;
@@ -251,9 +399,55 @@ export function MapView({
     });
   }, []);
 
-  const selectFromCard = useCallback((placeId: string) => {
+  const focusPlace = useCallback((placeId: string) => {
+    seqRef.current += 1;
     setSelectedId(placeId);
-    setFocusTrigger((n) => n + 1);
+    setFocusTrigger(seqRef.current);
+  }, []);
+
+  const openDetail = useCallback(
+    (placeId: string) => {
+      focusPlace(placeId);
+      setDetailId(placeId);
+    },
+    [focusPlace],
+  );
+
+  const closeSheet = useCallback(() => {
+    setDetailId(undefined);
+    setExpanded(false);
+  }, []);
+
+  const backToMap = useCallback(() => {
+    setDetailId(undefined);
+    setExpanded(true);
+    setView("map");
+  }, []);
+
+  const onCarouselScroll = useCallback((container: HTMLDivElement, inSheet: boolean) => {
+    const key = inSheet ? "sheet" : "inline";
+    const existing = syncTimers.current[key];
+    if (existing !== undefined) {
+      clearTimeout(existing);
+    }
+    syncTimers.current[key] = setTimeout(() => {
+      const refs = inSheet ? sheetCardRefs.current : cardRefs.current;
+      const boxRect = container.getBoundingClientRect();
+      const center = boxRect.left + boxRect.width / 2;
+      let closestId: string | undefined;
+      let best = Number.POSITIVE_INFINITY;
+      for (const [placeId, card] of refs) {
+        const rect = card.getBoundingClientRect();
+        const dist = Math.abs(rect.left + rect.width / 2 - center);
+        if (dist < best) {
+          best = dist;
+          closestId = placeId;
+        }
+      }
+      if (closestId !== undefined) {
+        setSelectedId((now) => (now === closestId ? now : closestId));
+      }
+    }, CAROUSEL_SYNC_MS);
   }, []);
 
   if (problem !== undefined) {
@@ -301,9 +495,13 @@ export function MapView({
   }
 
   const activeDayObj = spec.days?.find((day) => day.id === activeDay);
-  const fitKey = `${activeDay}:${activeTag}:${expanded ? "fs" : "in"}`;
+  const fitKey = `${activeDay}:${activeTag}:${sheetOpen ? "fs" : "in"}`;
   const canPick = answers !== undefined;
   const pickVerb = spec.pickPrompt ?? "Pick";
+
+  const detailIndex =
+    detailId === undefined ? -1 : pins.findIndex(({ place }) => place.id === detailId);
+  const detailItem = detailIndex >= 0 ? pins[detailIndex] : undefined;
 
   const renderFilters = () => (
     <>
@@ -384,12 +582,105 @@ export function MapView({
     </>
   );
 
-  const renderCard = (item: (typeof pins)[number], inSheet: boolean, isTimeline: boolean) => {
+  const renderCard = (
+    item: (typeof pins)[number],
+    inSheet: boolean,
+    variant: "inline" | "compact" | "timeline",
+  ) => {
     const { place, number, color } = item;
     const isSelected = place.id === effectiveSelectedId;
     const isPicked = pickedSet.has(place.id);
-    const meta = [place.area, place.distance, place.hours].filter(Boolean).join(" · ");
+    const liveDist = liveDistanceFor(place);
+    const meta = [place.area, liveDist ?? place.distance, place.hours].filter(Boolean).join(" · ");
     const slot = [place.time, place.duration].filter(Boolean).join(" · ");
+    const firstPhoto = place.photos?.[0];
+
+    if (variant === "compact") {
+      return (
+        <article
+          key={place.id}
+          ref={(node) => {
+            const refs = inSheet ? sheetCardRefs.current : cardRefs.current;
+            if (node === null) {
+              refs.delete(place.id);
+            } else {
+              refs.set(place.id, node);
+            }
+          }}
+          className="place-card place-card-compact"
+          data-selected={isSelected ? "" : undefined}
+          data-picked={isPicked ? "" : undefined}
+          onClick={(event) => {
+            if (isInside(event.target, "a, button")) {
+              return;
+            }
+            openDetail(place.id);
+          }}
+        >
+          {firstPhoto !== undefined && (
+            <div className="place-thumb" aria-hidden="true">
+              <img
+                src={fileUrl(firstPhoto.fileId, shared)}
+                alt={firstPhoto.caption ?? place.name}
+                loading="lazy"
+              />
+            </div>
+          )}
+          <div className="place-compact-body">
+            <div className="place-top">
+              <span className="place-num" style={{ background: color }}>
+                {number}
+              </span>
+              <div className="place-titles">
+                <h3 className="place-name">{place.name}</h3>
+                <div className="place-sub">
+                  {slot !== "" && <span className="place-slot">{slot}</span>}
+                  <span>{CATEGORY_LABELS[place.category]}</span>
+                  {place.price !== undefined && <span>{place.price}</span>}
+                  {place.rating !== undefined && <span>{place.rating}</span>}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="place-open-btn"
+                aria-label={`Details for ${place.name}`}
+                onClick={() => openDetail(place.id)}
+              >
+                ›
+              </button>
+            </div>
+            {meta !== "" && <p className="place-meta quiet">{meta}</p>}
+            {place.status !== undefined && (
+              <p className="place-status" data-tone={place.statusTone ?? "neutral"}>
+                {place.status}
+              </p>
+            )}
+            <div className="place-actions">
+              {canPick && (
+                <button
+                  type="button"
+                  className="place-act place-act-pick"
+                  aria-pressed={isPicked}
+                  onClick={() => togglePick(place.id)}
+                >
+                  {isPicked ? "✓ Picked" : pickVerb}
+                </button>
+              )}
+              <a
+                className="place-act"
+                href={googleMapsHref(place)}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Open ${place.name} in Google Maps`}
+              >
+                Maps
+              </a>
+            </div>
+          </div>
+        </article>
+      );
+    }
+
     return (
       <article
         key={place.id}
@@ -401,14 +692,14 @@ export function MapView({
             refs.set(place.id, node);
           }
         }}
-        className={isTimeline ? "place-card place-card-row" : "place-card"}
+        className={variant === "timeline" ? "place-card place-card-row" : "place-card"}
         data-selected={isSelected ? "" : undefined}
         data-picked={isPicked ? "" : undefined}
         onClick={(event) => {
           if (isInside(event.target, "a, button")) {
             return;
           }
-          selectFromCard(place.id);
+          openDetail(place.id);
         }}
       >
         {place.photos !== undefined && place.photos.length > 0 && (
@@ -444,7 +735,18 @@ export function MapView({
                 {place.rating !== undefined && <span>{place.rating}</span>}
               </div>
             </div>
-            {place.booked && <span className="place-booked">Booked</span>}
+            {place.booked ? (
+              <span className="place-booked">Booked</span>
+            ) : (
+              <button
+                type="button"
+                className="place-open-btn"
+                aria-label={`Details for ${place.name}`}
+                onClick={() => openDetail(place.id)}
+              >
+                ›
+              </button>
+            )}
           </div>
 
           {meta !== "" && <p className="place-meta quiet">{meta}</p>}
@@ -490,12 +792,12 @@ export function MapView({
                 Call
               </a>
             )}
-            {isTimeline && (
+            {variant === "timeline" && (
               <button
                 type="button"
                 className="place-act"
                 onClick={() => {
-                  selectFromCard(place.id);
+                  focusPlace(place.id);
                   setView("map");
                 }}
               >
@@ -551,7 +853,7 @@ export function MapView({
                 {item.place.travel !== undefined && (
                   <div className="timeline-travel quiet">↓ {item.place.travel}</div>
                 )}
-                {renderCard(item, inSheet, true)}
+                {renderCard(item, inSheet, "timeline")}
               </div>
             ))}
           </div>
@@ -560,11 +862,224 @@ export function MapView({
     );
   };
 
+  const renderDetail = (item: (typeof pins)[number]) => {
+    const { place, number, color } = item;
+    const isPicked = pickedSet.has(place.id);
+    const liveDist = liveDistanceFor(place);
+    const dayObj =
+      place.day === undefined ? undefined : spec.days?.find((day) => day.id === place.day);
+    const slot = [dayObj?.label ?? place.day, place.time, place.duration]
+      .filter(Boolean)
+      .join(" · ");
+    const prevPin = detailIndex > 0 ? pins[detailIndex - 1] : undefined;
+    const nextPin =
+      detailIndex >= 0 && detailIndex < pins.length - 1 ? pins[detailIndex + 1] : undefined;
+
+    return (
+      <aside className="place-detail" aria-label={place.name}>
+        <header className="place-detail-bar">
+          <button type="button" className="map-expand-btn" onClick={backToMap}>
+            ← Map
+          </button>
+          <div className="place-detail-nav">
+            {pins.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  className="map-close-btn"
+                  aria-label="Previous place"
+                  disabled={prevPin === undefined}
+                  onClick={() => prevPin !== undefined && openDetail(prevPin.place.id)}
+                >
+                  ‹
+                </button>
+                <span className="quiet place-detail-count">
+                  {detailIndex + 1} / {pins.length}
+                </span>
+                <button
+                  type="button"
+                  className="map-close-btn"
+                  aria-label="Next place"
+                  disabled={nextPin === undefined}
+                  onClick={() => nextPin !== undefined && openDetail(nextPin.place.id)}
+                >
+                  ›
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="map-close-btn"
+              aria-label="Close place details"
+              onClick={closeSheet}
+            >
+              ×
+            </button>
+          </div>
+        </header>
+
+        <div className="place-detail-scroll">
+          {place.photos !== undefined && place.photos.length > 0 && (
+            <div className="place-detail-gallery" data-pictures="">
+              {place.photos.map((photo, index) => (
+                <figure key={photo.fileId} className="place-detail-figure">
+                  <button
+                    type="button"
+                    className="place-detail-photo"
+                    aria-haspopup="dialog"
+                    onClick={openPicture}
+                  >
+                    <img
+                      src={fileUrl(photo.fileId, shared)}
+                      alt={photo.caption ?? `${place.name} photo ${index + 1}`}
+                    />
+                    {place.photos !== undefined && place.photos.length > 1 && (
+                      <span className="place-detail-photo-count">
+                        {index + 1} / {place.photos.length}
+                      </span>
+                    )}
+                  </button>
+                  {photo.caption !== undefined && (
+                    <figcaption className="quiet">{photo.caption}</figcaption>
+                  )}
+                </figure>
+              ))}
+            </div>
+          )}
+
+          <div className="place-detail-content">
+            <div className="place-detail-head">
+              <span className="place-num" style={{ background: color }}>
+                {number}
+              </span>
+              <div className="place-detail-titles">
+                <h2>{place.name}</h2>
+                <div className="place-sub">
+                  <span>{CATEGORY_LABELS[place.category]}</span>
+                  {place.price !== undefined && <span>{place.price}</span>}
+                  {place.rating !== undefined && <span>{place.rating}</span>}
+                  {place.area !== undefined && <span>{place.area}</span>}
+                </div>
+              </div>
+              {place.booked && <span className="place-booked">Booked</span>}
+            </div>
+
+            {slot !== "" && <p className="place-detail-slot">{slot}</p>}
+            {place.status !== undefined && (
+              <p className="place-detail-status" data-tone={place.statusTone ?? "neutral"}>
+                {place.status}
+              </p>
+            )}
+            {place.note !== undefined && <p className="place-detail-note">{place.note}</p>}
+
+            <dl className="place-detail-facts">
+              {(liveDist !== undefined || place.distance !== undefined) && (
+                <div>
+                  <dt>Distance</dt>
+                  <dd>
+                    {[liveDist, place.distance].filter(Boolean).join(" · ")}
+                    {spec.anchor !== undefined &&
+                    place.distance !== undefined &&
+                    liveDist === undefined
+                      ? ` from ${spec.anchor.name}`
+                      : ""}
+                  </dd>
+                </div>
+              )}
+              {place.address !== undefined && (
+                <div>
+                  <dt>Address</dt>
+                  <dd>
+                    <a href={googleMapsHref(place)} target="_blank" rel="noreferrer">
+                      {place.address}
+                    </a>
+                  </dd>
+                </div>
+              )}
+              {place.hours !== undefined && (
+                <div>
+                  <dt>Hours</dt>
+                  <dd>{place.hours}</dd>
+                </div>
+              )}
+              {place.travel !== undefined && (
+                <div>
+                  <dt>Getting there</dt>
+                  <dd>{place.travel}</dd>
+                </div>
+              )}
+              {place.phone !== undefined && (
+                <div>
+                  <dt>Phone</dt>
+                  <dd>
+                    <a href={`tel:${place.phone.replaceAll(/\s+/g, "")}`}>{place.phone}</a>
+                  </dd>
+                </div>
+              )}
+              {place.url !== undefined && (
+                <div>
+                  <dt>Website</dt>
+                  <dd>
+                    <a href={place.url} target="_blank" rel="noreferrer">
+                      {hostOf(place.url)}
+                    </a>
+                  </dd>
+                </div>
+              )}
+            </dl>
+
+            {place.tags !== undefined && place.tags.length > 0 && (
+              <div className="place-detail-tags">
+                {place.tags.map((tag) => (
+                  <span key={tag} className="place-tag">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <footer className="place-detail-foot">
+          {canPick && (
+            <button
+              type="button"
+              className="place-act place-act-pick place-detail-primary"
+              aria-pressed={isPicked}
+              onClick={() => togglePick(place.id)}
+            >
+              {isPicked ? "✓ Picked" : pickVerb}
+            </button>
+          )}
+          <a
+            className="place-act"
+            href={googleMapsHref(place)}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Open ${place.name} in Google Maps`}
+          >
+            Google Maps
+          </a>
+          {place.bookingUrl !== undefined && (
+            <a className="place-act" href={place.bookingUrl} target="_blank" rel="noreferrer">
+              Book
+            </a>
+          )}
+          {place.phone !== undefined && (
+            <a className="place-act" href={`tel:${place.phone.replaceAll(/\s+/g, "")}`}>
+              Call
+            </a>
+          )}
+        </footer>
+      </aside>
+    );
+  };
+
   const pickedNames = picked
     .map((pid) => spec.places.find((place) => place.id === pid)?.name)
     .filter((one): one is string => one !== undefined);
 
-  const renderBody = (inSheet: boolean) => (
+  const renderInlineBody = () => (
     <>
       {renderFilters()}
       {view === "map" ? (
@@ -572,22 +1087,33 @@ export function MapView({
           <SlippyMap
             pins={pins}
             anchor={spec.anchor}
+            userLocation={userLoc.location}
+            locating={userLoc.locating}
+            locationNote={userLoc.note}
             selectedId={effectiveSelectedId}
             pickedIds={pickedSet}
             routes={routes}
             fitKey={fitKey}
             focusTrigger={focusTrigger}
-            interactivePan={inSheet}
-            expanded={inSheet}
-            onSelect={(placeId) => selectFromPin(placeId, inSheet)}
-            onExpand={inSheet ? undefined : () => setExpanded(true)}
+            centerTarget={centerTarget}
+            interactivePan={false}
+            expanded={false}
+            onSelect={(placeId) => selectFromPin(placeId, false)}
+            onOpenDetail={openDetail}
+            onExpand={() => setExpanded(true)}
+            onLocate={userLoc.locate}
           />
-          <div className="place-carousel" role="region" aria-label="Places">
-            {pins.map((item) => renderCard(item, inSheet, false))}
+          <div
+            className="place-carousel"
+            role="region"
+            aria-label="Places"
+            onScroll={(event) => onCarouselScroll(event.currentTarget, false)}
+          >
+            {pins.map((item) => renderCard(item, false, "inline"))}
           </div>
         </>
       ) : (
-        renderTimeline(inSheet)
+        renderTimeline(false)
       )}
     </>
   );
@@ -636,7 +1162,7 @@ export function MapView({
           </div>
         </header>
 
-        {renderBody(false)}
+        {renderInlineBody()}
 
         {picked.length > 0 && (
           <footer className="map-picked-bar">
@@ -653,59 +1179,151 @@ export function MapView({
         )}
       </section>
 
-      {expanded &&
+      {sheetOpen &&
         createPortal(
-          <div className="map-sheet" role="dialog" aria-modal="true" aria-label={spec.title}>
-            <header className="map-sheet-bar">
-              <div className="map-head-text">
-                <h2>{spec.title}</h2>
-                {spec.subtitle !== undefined && <p className="quiet">{spec.subtitle}</p>}
-              </div>
-              <div className="map-head-acts">
-                <div className="map-seg" role="group" aria-label="View mode">
-                  <button
-                    type="button"
-                    aria-pressed={view === "map"}
-                    onClick={() => setView("map")}
-                  >
-                    Map
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={view === "list"}
-                    onClick={() => setView("list")}
-                  >
-                    {spec.mode === "itinerary" ? "Plan" : "List"}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="map-close-btn"
-                  aria-label="Close full-screen map"
-                  onClick={() => setExpanded(false)}
-                >
-                  ×
-                </button>
-              </div>
-            </header>
-            <div className="map-sheet-body" data-view={view}>
-              {renderBody(true)}
+          <div
+            className="map-sheet"
+            data-view={view}
+            data-detail={detailItem !== undefined ? "" : undefined}
+            role="dialog"
+            aria-modal="true"
+            aria-label={detailItem?.place.name ?? spec.title}
+          >
+            <div className="map-sheet-stage">
+              {view === "map" ? (
+                <>
+                  <div className="map-sheet-canvas">
+                    <SlippyMap
+                      pins={pins}
+                      anchor={spec.anchor}
+                      userLocation={userLoc.location}
+                      locating={userLoc.locating}
+                      locationNote={userLoc.note}
+                      selectedId={effectiveSelectedId}
+                      pickedIds={pickedSet}
+                      routes={routes}
+                      fitKey={fitKey}
+                      focusTrigger={focusTrigger}
+                      centerTarget={centerTarget}
+                      interactivePan={true}
+                      expanded={true}
+                      onSelect={(placeId) => {
+                        selectFromPin(placeId, true);
+                        if (detailItem !== undefined) {
+                          setDetailId(placeId);
+                        }
+                      }}
+                      onOpenDetail={openDetail}
+                      onLocate={userLoc.locate}
+                    />
+                  </div>
+                  <header className="map-sheet-float-top">
+                    <div className="map-sheet-bar-float">
+                      <div className="map-head-text">
+                        <h2>{spec.title}</h2>
+                        {spec.subtitle !== undefined && <p className="quiet">{spec.subtitle}</p>}
+                      </div>
+                      <div className="map-head-acts">
+                        <div className="map-seg" role="group" aria-label="View mode">
+                          <button type="button" aria-pressed={true} onClick={() => setView("map")}>
+                            Map
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={false}
+                            onClick={() => setView("list")}
+                          >
+                            {spec.mode === "itinerary" ? "Plan" : "List"}
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="map-close-btn"
+                          aria-label="Close full-screen map"
+                          onClick={closeSheet}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                    {renderFilters()}
+                  </header>
+                  <div className="map-sheet-float-bottom">
+                    <div
+                      className="place-carousel place-carousel-sheet"
+                      role="region"
+                      aria-label="Places"
+                      onScroll={(event) => onCarouselScroll(event.currentTarget, true)}
+                    >
+                      {pins.map((item) => renderCard(item, true, "compact"))}
+                    </div>
+                    {picked.length > 0 && (
+                      <footer className="map-sheet-foot">
+                        <span className="map-sheet-picked">
+                          <strong>{picked.length} picked:</strong> {pickedNames.join(", ")}
+                        </span>
+                        <div className="map-sheet-foot-acts">
+                          <button type="button" className="map-clear-btn" onClick={clearPicked}>
+                            Clear
+                          </button>
+                          <button type="button" className="map-done-btn" onClick={closeSheet}>
+                            Done
+                          </button>
+                        </div>
+                      </footer>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <header className="map-sheet-bar">
+                    <div className="map-head-text">
+                      <h2>{spec.title}</h2>
+                      {spec.subtitle !== undefined && <p className="quiet">{spec.subtitle}</p>}
+                    </div>
+                    <div className="map-head-acts">
+                      <div className="map-seg" role="group" aria-label="View mode">
+                        <button type="button" aria-pressed={false} onClick={() => setView("map")}>
+                          Map
+                        </button>
+                        <button type="button" aria-pressed={true} onClick={() => setView("list")}>
+                          {spec.mode === "itinerary" ? "Plan" : "List"}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="map-close-btn"
+                        aria-label="Close full-screen map"
+                        onClick={closeSheet}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </header>
+                  <div className="map-sheet-body" data-view={view}>
+                    {renderFilters()}
+                    {renderTimeline(true)}
+                  </div>
+                  {picked.length > 0 && (
+                    <footer className="map-sheet-foot">
+                      <span className="map-sheet-picked">
+                        <strong>{picked.length} picked:</strong> {pickedNames.join(", ")}
+                      </span>
+                      <div className="map-sheet-foot-acts">
+                        <button type="button" className="map-clear-btn" onClick={clearPicked}>
+                          Clear
+                        </button>
+                        <button type="button" className="map-done-btn" onClick={closeSheet}>
+                          Done
+                        </button>
+                      </div>
+                    </footer>
+                  )}
+                </>
+              )}
             </div>
-            {picked.length > 0 && (
-              <footer className="map-sheet-foot">
-                <span className="map-sheet-picked">
-                  <strong>{picked.length} picked:</strong> {pickedNames.join(", ")}
-                </span>
-                <div className="map-sheet-foot-acts">
-                  <button type="button" className="map-clear-btn" onClick={clearPicked}>
-                    Clear
-                  </button>
-                  <button type="button" className="map-done-btn" onClick={() => setExpanded(false)}>
-                    Done
-                  </button>
-                </div>
-              </footer>
-            )}
+
+            {detailItem !== undefined && renderDetail(detailItem)}
           </div>,
           document.body,
         )}
