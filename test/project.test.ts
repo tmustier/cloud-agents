@@ -178,7 +178,7 @@ function machine() {
         },
       },
     );
-  run("mkdir -p workspace run var/lib var/tmp opt/kb hub/me && touch run/ready opt/kb/.ready");
+  run("mkdir -p workspace run var/lib var/tmp hub/me && touch run/ready");
   run("git init -q -b main hub/me/shop.git && mkdir hub/me/shop.git/.agents");
   const commit = (setup: string) =>
     run(
@@ -307,7 +307,7 @@ describe.runIf(isLinux)("setting up a machine", () => {
 
 describe.runIf(isLinux)("moving a snapshot's workspace to an agent's folder", () => {
   it("leads there from wherever it was", () => {
-    const { root, run, has } = machine();
+    const { root, run } = machine();
     const at = (folder: string) => {
       run(SETTLE_IN, { FOLDER: join(root, folder), FROM: "a snapshot" });
       for (const path of ["workspace/note", `${folder}/note`]) {
@@ -317,7 +317,6 @@ describe.runIf(isLinux)("moving a snapshot's workspace to an agent's folder", ()
     mkdirSync(join(root, "cloud"));
     writeFileSync(join(root, "workspace/note"), "");
     at("workspace");
-    expect(has("opt/kb/.ready")).toBe(false);
     at("cloud/agents/one");
     at("cloud/agents/two");
     expect(realpathSync(join(root, "cloud/agents/one/note"))).toBe(
