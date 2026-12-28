@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { createServer } from "node:net";
@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { buildOffline } from "../offline/built.ts";
 import { startOffline } from "../offline/start.ts";
 import type { OfflineWorker } from "../offline/start.ts";
 import { isJsonObject } from "../src/parse.ts";
@@ -19,12 +20,13 @@ import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { wav } from "../web/record.ts";
 import { chatGptSignIn } from "./chatgpt.ts";
-import { openInChrome } from "./chrome.ts";
-import { offlineServers } from "./offline-servers.ts";
+import { closeChrome, openInChrome } from "./chrome.ts";
 
 const ROOT = join(import.meta.dirname, "..");
+/** Where test runs side by side leave a folder for each test they take: scripts/test-offline.mjs names one for all. */
+const TAKEN = process.env["OFFLINE_TAKEN"];
 // agent-default (not a user rule): 2026-12-26
-const WAIT = { timeout: 30_000, interval: 200 };
+const WAIT = { timeout: 30_000, interval: 40 };
 /** A folder for pictures of the page. */
 const PICTURES = process.env["PICTURES"];
 const BOX = "document.querySelector('[role=textbox]')";
@@ -43,13 +45,16 @@ const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ ques
 const question = (name: string) =>
   `[...document.querySelectorAll(".chat .question")].find((one) => one.ariaLabel === ${JSON.stringify(name)})`;
 
+/** Ends the selector of a thing to press: a person can't press the copy of a row or heading that fades out of the list. */
+const LIVE = ":not([inert] *)";
+
 /**
  * `expression` once Done, which starts folded, is open: an agent whose answer was read goes there, sooner or later
  * depending on when the Worker hears that it was read.
  */
 const withDoneOpen = (expression: string) =>
   `(() => {
-    const closed = document.querySelector('.group[data-section="done"] .head h2 button[aria-expanded="false"]');
+    const closed = document.querySelector('.group[data-section="done"] .head h2 button[aria-expanded="false"]${LIVE}');
     if (closed === null) return ${expression};
     closed.click();
     return false;
@@ -79,6 +84,7 @@ const drinkQuestion = (question: string) =>
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
   const state = join(folder, "state");
+  let build: string;
   let worker: OfflineWorker;
 
   const rows = async (path: string): Promise<Array<JsonObject>> => {
@@ -114,12 +120,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
     return (await rows("/approvals")).find((row) => row["agentId"] === agentId) ?? {};
   };
 
+  beforeEach(async ({ skip, task }) => {
+    if (TAKEN !== undefined) {
+      const name = createHash("sha256").update(task.name).digest("hex");
+      // Undefined when another run made the folder before.
+      const isMine = mkdirSync(join(TAKEN, name), { recursive: true }) !== undefined;
+      skip(!isMine, "Another run has it");
+    }
+    // What a test leaves unsent is there on every device of the owner, so also in the next test's page.
+    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
+  });
+
   beforeAll(async () => {
     vi.stubEnv("CLOUD_AGENTS_OWNER", "offline");
-    worker = await startOffline({ port: await freePort(), state });
+    build = process.env["OFFLINE_BUILD"] ?? (await buildOffline());
+    worker = await startOffline({ port: await freePort(), state, build });
   });
 
   afterAll(async () => {
+    await closeChrome();
     await worker.stop();
     rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   });
@@ -162,7 +181,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   });
 
   it("streams an answer as it is written, and serves the same entries afterwards", async () => {
-    const id = await start("A task with many words. ".repeat(30));
+    const id = await start("Slowly, a task with many words. ".repeat(20));
     const response = await fetch(`${worker.url}/agents/${id}/stream`, {
       headers: { authorization: `Bearer ${worker.token}` },
     });
@@ -188,14 +207,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(json).toMatchObject({ entries: timeline?.entries });
   });
 
-  it("asks before it sends an email, also when the Worker restarts meanwhile", async () => {
+  it("asks before it sends an email, also when the Worker restarts meanwhile and the mail server is slow to come back", async () => {
     const allowed = await start(mail("yes@example.com"));
     const refused = await start(mail("no@example.com"));
     const yes = await approval(allowed);
     const no = await approval(refused);
     const port = Number(new URL(worker.url).port);
     await worker.stop();
-    expect(offlineServers(port)).toEqual([]);
+    await expect(fetch(worker.url)).rejects.toThrow();
     // They wake while their connector is still signing in again.
     const headers = { authorization: `Bearer ${worker.token}` };
     const look = (id: string) =>
@@ -209,7 +228,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await Promise.all([look(allowed), look(refused), setTimeout(100)]);
       }
     })();
-    worker = await startOffline({ port, state }).finally(() => waking.abort());
+    worker = await startOffline({ port, state, build }).finally(() => waking.abort());
     await looks;
     await worker.api("POST", `/approvals/${String(yes)}`, { allow: true });
     await worker.api("POST", `/approvals/${String(no)}`, { allow: false, reason: "not today" });
@@ -514,7 +533,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitUntil(async () => (await rows(`/agents/${id}/schedules`)).length === 0, {
       // agent-default (not a user rule): 2026-12-26
       timeout: 90_000,
-      interval: 1000,
+      interval: 100,
     });
     await says(id, "assistant", "Time for tea");
   });
@@ -1289,7 +1308,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const until = (expression: string) =>
       vi.waitUntil(async () => (await page.run(expression)).value === true, WAIT);
     const press = (selector: string) => {
-      const button = `document.querySelector(${JSON.stringify(selector)})`;
+      const button = `document.querySelector(${JSON.stringify(selector + LIVE)})`;
       return until(
         `${button} !== null && ${button}.disabled !== true && (${button}.click(), true)`,
       );
@@ -1515,12 +1534,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       worker.api("POST", `/agents/${id}/messages`, {
         answers: [{ id: isJsonObject(left) ? left["id"] : "", text }],
       });
-    await answers("Tide");
+    await answers("Tide, slowly");
     const immediate = await listing(id);
     expect(immediate).toMatchObject({ status: "running" });
     expect(immediate).not.toHaveProperty("asks");
     expect(immediate).not.toHaveProperty("needsYou");
-    await says(id, "user", "Which name?\n→ Tide");
+    await says(id, "user", "Which name?\n→ Tide, slowly");
     await expect(answers("Moon")).rejects.toThrow("not open any more");
     await vi.waitFor(async () => {
       expect(await listing(id)).not.toHaveProperty("asks");
@@ -1548,7 +1567,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       expect(await listing(third)).toMatchObject({ needsYou: "question", activity: "Keep going?" });
     }, WAIT);
-    await worker.api("POST", `/agents/${third}/messages`, { text: "Never mind" });
+    await worker.api("POST", `/agents/${third}/messages`, { text: "Never mind, slowly" });
     const afterText = await listing(third);
     expect(afterText).toMatchObject({ status: "running" });
     expect(afterText).not.toHaveProperty("asks");
@@ -1585,7 +1604,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const row = `.row:has([data-agent="${id}"])`;
     const press = (selector: string, text = "") =>
       until(
-        `(() => { const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find((one) => one.innerText.includes(${JSON.stringify(text)})); button?.click(); return button !== undefined; })()`,
+        `(() => { const button = [...document.querySelectorAll(${JSON.stringify(selector + LIVE)})].find((one) => one.innerText.includes(${JSON.stringify(text)})); button?.click(); return button !== undefined; })()`,
       );
     const isIn = (section: string) =>
       until(`document.querySelector('[data-section="${section}"] ${row}') !== null`);
@@ -1626,7 +1645,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { page, until } = await openPage(`/a/${id}`);
     const press = (scope: string, selector: string) =>
       until(
-        `(() => { const button = document.querySelector(${JSON.stringify(`${scope} ${selector}`)}); button?.click(); return button !== null; })()`,
+        `(() => { const button = document.querySelector(${JSON.stringify(`${scope} ${selector}${LIVE}`)}); button?.click(); return button !== null; })()`,
       );
     const isShown = `[...document.querySelectorAll('[data-agent="${id}"]')].length > 0`;
     await press(".chat", '[aria-label="Archive"]');
@@ -1635,8 +1654,21 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await press(".toast", "button");
     await until(withDoneOpen(isShown));
     expect(await listing(id)).not.toHaveProperty("archivedAt");
-    await press(".list", `[data-agent="${id}"]`);
+    const row = `document.querySelector('.list [data-agent="${id}"]${LIVE}')`;
+    await until(withDoneOpen(`${row} !== null && (${row}.click(), true)`));
     await until(`location.pathname === "/a/${id}"`);
+    await press(".chat", '[aria-label="Archive"]');
+    await until(`location.pathname !== "/a/${id}"`);
+    await page.run(
+      `history.pushState(null, "", "/a/${id}"); dispatchEvent(new PopStateEvent("popstate"))`,
+    );
+    await press(".chat", '[aria-label="Restore"]');
+    await until(
+      `document.querySelector(".toast") === null && document.querySelector('.chat [aria-label="Archive"]') !== null`,
+    );
+    // Longer than an archive can be taken back.
+    await setTimeout(6000);
+    expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".chat", '[aria-label="Archive"]');
     await press(".toast", '[aria-label="Dismiss"]');
     expect((await page.run(`document.querySelector(".toast") === null`)).value).toBe(true);
@@ -1940,7 +1972,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
   it("says in words what a command does, how long it has run, and what it printed last", async () => {
     await onRunner("clock", async (cwd) => {
       const id = await start(
-        '/bash {"command":"echo begun; sleep 12; echo over","doing":"Waiting for the tide"}',
+        '/bash {"command":"echo begun; sleep 7; echo over","doing":"Waiting for the tide"}',
         { target: "runner:clock", cwd },
       );
       const { page, until } = await openPage(`/a/${id}`);
@@ -2391,6 +2423,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await shows("You said: Start from the page");
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');
+        ${garden}.scrollIntoView({ block: "center", behavior: "instant" });
         const from = plus.getBoundingClientRect();
         const to = ${garden}.getBoundingClientRect();
         const at = (x, y) => ({ clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, bubbles: true });
