@@ -51,6 +51,13 @@ const ask = (...questions: Array<object>) => `/ask_owner ${JSON.stringify({ ques
 const question = (name: string) =>
   `[...document.querySelectorAll(".chat .question")].find((one) => one.ariaLabel === ${JSON.stringify(name)})`;
 
+/**
+ * `expression` once Done, which starts folded, is open: an agent whose answer was read goes there, sooner or later
+ * depending on when the Worker hears that it was read.
+ */
+const withDoneOpen = (expression: string) =>
+  `(document.querySelector('[data-section="done"] [aria-expanded="false"]')?.click(), new Promise((resolve) => setTimeout(() => resolve(${expression}), 50)))`;
+
 /** A thing in a part of the settings, as an expression for the page. */
 const within = (part: string, item: string) =>
   `[...document.querySelectorAll('section[aria-label="${part}"] [role=group]')].find((one) => one.ariaLabel === ${JSON.stringify(item)})`;
@@ -254,7 +261,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     };
     const back = await signIn(await setUp("gmail", {}, { app, returns: true }));
     expect(back.status).toBe(303);
-    expect(back.headers.get("location")).toBe(`${worker.url}/settings?connected=gmail`);
+    expect(back.headers.get("location")).toBe(`${worker.url}/settings/connections?connected=gmail`);
 
     const work = { account: "Work" };
     expect(await setUp("gmail-work", work, {})).toMatchObject({ needsApp: { hasOther: true } });
@@ -278,6 +285,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const send =
       '/tool_search {"query":"gmail sends an email"}\n/gmail__send_message {"draftId":"r-1"}';
     const [sent, kept] = [await start(send), await start(send)];
+    const once = await start(send.replaceAll(/gmail(?= |__)/g, "gmail-work"));
     const decide = async (agentId: string, decision: JsonObject) => {
       const { key, taskId = "" } = await asked(agentId);
       await worker.api("POST", `/approvals/${String(key)}`, { agentId, taskId, ...decision });
@@ -302,6 +310,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(sent, "assistant", "Gmail did send_message");
     await decide(kept, { allow: false, reason: "not yet" });
     await says(kept, "assistant", "not yet");
+    expect((await asked(once))["draft"]).not.toHaveProperty("question");
+    await decide(once, { allow: true });
+    await says(once, "assistant", "Gmail did send_message");
 
     await worker.api("PUT", "/connectors/gmail", { access: "read" });
     const { json: tools } = await worker.api("GET", "/connectors/tools");
@@ -964,11 +975,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.type(text);
     };
     try {
-      await shows("Uses an API key, paid by use,");
+      const part = async (label: string) => {
+        await until(
+          `(() => { const back = document.querySelector('button[aria-label="All settings"]'); back?.click(); return back === null; })()`,
+        );
+        await until(
+          `(() => { const link = [...document.querySelectorAll('.settings-index a')].find((one) => one.querySelector('.what')?.textContent === ${JSON.stringify(label)}); link?.click(); return link !== undefined; })()`,
+        );
+      };
+      const open = (item: string) =>
+        until(
+          `(() => { const row = ${item}?.querySelector('.item-head'); if (row?.getAttribute('aria-expanded') === 'false') row.click(); return row?.getAttribute('aria-expanded') === 'true'; })()`,
+        );
+      await part("Models");
+      await shows("API key");
       await page.run(
         `(() => { window.signInsStarted = 0; const send = window.fetch; window.fetch = (...of) => { if (String(of[0]).endsWith("/api/logins") && of[1]?.method === "POST") window.signInsStarted++; return send(...of); }; })()`,
       );
-      const claude = within("Models", "Anthropic (Claude Pro/Max)");
+      const claude = within("Models", "Anthropic");
+      await open(claude);
       await press(claude, "Sign in");
       await shows("Open claude.ai");
       expect((await page.run("window.signInsStarted")).value).toBe(1);
@@ -979,22 +1004,23 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await fill("Paste the code", "code#another-sign-in");
       await press(claude, "Continue");
       await shows("OAuth state mismatch");
-      await press(claude, "Close");
 
-      await press(within("GitHub and other keys", "GitHub"), "Set a token");
+      await part("Connections");
+      await open(within("Connections", "GitHub"));
       await fill("GitHub token", "ghp_offline");
       await press("document", "Save");
-      await shows("Token set on");
+      await shows("Connected");
       expect(await rows("/credentials")).toContainEqual(
         expect.objectContaining({ provider: "github", type: "api_key" }),
       );
 
-      await press(`document.querySelector('section[aria-label="Secrets"]')`, "Add a secret");
+      await part("Secrets");
+      await open(within("New secret", "Add secret"));
       await fill("Name", "STRIPE_KEY");
       await fill("Value", "sk_offline");
       await fill("Hosts", "api.stripe.com/v1");
       await press("document", "Save");
-      await shows("Added to HTTPS requests to api.stripe.com/v1/");
+      await shows("api.stripe.com/v1/");
       expect(await rows("/secrets")).toEqual([
         expect.objectContaining({
           name: "STRIPE_KEY",
@@ -1005,10 +1031,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
           },
         }),
       ]);
-      const stripe = within("Secrets", "STRIPE_KEY");
+      const stripe = within("All repositories", "STRIPE_KEY");
+      await open(stripe);
       await press(stripe, "Remove");
       await press(stripe, "Remove?");
-      await shows("No secrets yet.");
+      await until(`${stripe} === undefined || ${stripe} === null`);
       expect(await rows("/secrets")).toEqual([]);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "settings-phone.png"), await page.picture());
@@ -1277,9 +1304,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const isShown = `[...document.querySelectorAll('[data-agent="${id}"]')].length > 0`;
     await press(".chat", '[aria-label="Archive"]');
     await until(`document.querySelector(".toast")?.innerText.startsWith("Archived")`);
-    await until(`location.pathname !== "/a/${id}" && !(${isShown})`);
+    await until(withDoneOpen(`location.pathname !== "/a/${id}" && !(${isShown})`));
     await press(".toast", "button");
-    await until(isShown);
+    await until(withDoneOpen(isShown));
     expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".list", `[data-agent="${id}"]`);
     await until(`location.pathname === "/a/${id}"`);
@@ -1850,10 +1877,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
       until(
         `location.pathname === "/new" && ${BOX}?.textContent === ${JSON.stringify(text)} && ${repository} === ${JSON.stringify(repo)}`,
       );
-    const openAny = async () => {
-      await press('a[href^="/a/"]');
-      await until(`location.pathname.startsWith("/a/") && ${BOX} !== null`);
-    };
     await during(async () => {
       await shows("Claude Opus");
       // Offline has no GitHub, so the page is given the list that the Worker would have answered with.
@@ -1866,12 +1889,15 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await send("Start from the page");
       await shows("You said: Start from the page");
+      const firstChat = `a[href="${String((await page.run("location.pathname")).value)}"]`;
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
 
       await pick("ada/engine");
       await write("Half written");
-      await openAny();
+      await until(withDoneOpen(`document.querySelector('${firstChat}') !== null`));
+      await press(firstChat);
+      await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "engine");
 
@@ -1882,15 +1908,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
             ? Promise.resolve(Response.json([{ repo: "ada/another", private: false }]))
             : ask(input, init);
       })()`);
-      await openAny();
+      await press(firstChat);
+      await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "No project");
 
       await worker.api("POST", "/projects", { name: "Garden" });
-      await openAny();
+      await press(firstChat);
+      await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await pick("Garden");
-      await openAny();
+      await press(firstChat);
+      await shows("You said: Start from the page");
       await press('button[aria-label="New agent"]');
       await newAgentHas("Half written", "Garden");
       await send(" in the garden");
@@ -1910,7 +1939,8 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`${garden}.click()`);
       await press('button[aria-label="New agent"]');
       await newAgentHas("", "No project");
-      await openAny();
+      await press(firstChat);
+      await shows("You said: Start from the page");
       await page.run(`(() => {
         const plus = document.querySelector('.bar button[aria-label="New agent"]');
         const from = plus.getBoundingClientRect();
@@ -1927,6 +1957,154 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await newAgentHas("", "No project");
     });
+  });
+
+  it("starts a new agent in a project that a thumb slides to from a phone's +", async () => {
+    const { json: allotment } = await worker.api("POST", "/projects", { name: "Allotment" });
+    const project = isJsonObject(allotment) ? allotment["id"] : undefined;
+    await start("Potatoes", project === undefined ? {} : { project });
+    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
+    const plus = `document.querySelector(".hold-new .new")`;
+    const item = `[...document.querySelectorAll(".hold-new [role=menuitem]")].find((one) => one.innerText === "Allotment")`;
+    const touch = (kind: string, on: string, by = 0) =>
+      page.run(`(() => {
+        const { x, y, width, height } = ${on}.getBoundingClientRect();
+        ${plus}.dispatchEvent(new PointerEvent(${JSON.stringify(kind)}, {
+          clientX: x + width / 2, clientY: y + height / 2 + ${by}, pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, bubbles: true,
+        }));
+      })()`);
+    const isShut = `${plus}.ariaExpanded === "false" && document.querySelector(".hold-new [role=menu]") === null`;
+    const back = async () => {
+      await page.run("history.back()");
+      await until(`location.pathname === "/" && ${isShut}`);
+    };
+    await during(async () => {
+      await until(
+        `[...document.querySelectorAll(".list a[data-agent], .list .row")].some((one) => one.innerText.includes("Potatoes"))`,
+      );
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointermove", item);
+      await until(`${item}.dataset.over === ""`);
+      await touch("pointerup", item);
+      await until(`location.search.startsWith("?project=") && ${isShut}`);
+      await until(
+        `document.querySelector('[aria-label="Project"]')?.innerText.includes("Allotment") === true`,
+      );
+
+      await back();
+      await touch("pointerdown", plus);
+      await until(`${item} !== undefined`);
+      await touch("pointerup", plus);
+      expect((await page.run(`${item} !== undefined && location.pathname === "/"`)).value).toBe(
+        true,
+      );
+      await page.run(`${item}.click()`);
+      await until(`location.search.startsWith("?project=")`);
+
+      await back();
+      await touch("pointerdown", plus);
+      await touch("pointermove", plus, -60);
+      await until(`${item} !== undefined`);
+      await touch("pointerup", plus, -700);
+      await until(`location.pathname === "/" && ${isShut}`);
+
+      await touch("pointerdown", plus);
+      await touch("pointermove", plus, -14);
+      await touch("pointerup", plus, -14);
+      await until(`location.pathname === "/new" && location.search === ""`);
+    });
+  });
+
+  it("stays in the list when a new agent was swiped away before it started, and says there if it didn't", async () => {
+    const { page, until, press, write, send, shows, during } = await openPage("/", {
+      width: 390,
+      height: 844,
+    });
+    /** Has the finger at `x` do `type`; the swipe back starts in the space over the box. */
+    const finger = (type: string, x: number) =>
+      page.run(`(() => {
+        window.held ??= document.querySelector(".chat .scroll");
+        const touch = new Touch({ identifier: 1, target: window.held, clientX: ${x}, clientY: 400 });
+        const touches = ${type === "touchend"} ? [] : [touch];
+        window.held.dispatchEvent(new TouchEvent(${JSON.stringify(type)}, { touches, changedTouches: [touch], bubbles: true, cancelable: true }));
+        if (${type === "touchend"}) window.held = undefined;
+      })()`);
+    const drag = async () => {
+      await finger("touchstart", 60);
+      await finger("touchmove", 120);
+      await finger("touchmove", 300);
+    };
+    const isList = `location.pathname === "/" && document.querySelector(".chat") === null`;
+    /** Lets the start that waits go on, or fail, and waits until the page is done with it. */
+    const goOn = async (how: "answer" | "refuse") => {
+      await until("window.starts.length === 1");
+      await page.run(`window.starts.shift()(${JSON.stringify(how)})`);
+      await setTimeout(1500);
+    };
+    await during(async () => {
+      await until(`document.querySelector('button[aria-label="New agent"]') !== null`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.starts = [];
+        window.fetch = async (input, init) => {
+          if (String(input) !== "/api/agents" || init?.method !== "POST") return ask(input, init);
+          const how = await new Promise((resolve) => window.starts.push(resolve));
+          return how === "answer" ? ask(input, init) : Response.json({ error: "No room." }, { status: 503 });
+        };
+      })()`);
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Left behind");
+      await drag();
+      await finger("touchend", 300);
+      await until(isList);
+
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === ""`);
+      await write("Next one");
+      await goOn("answer");
+      expect((await page.run("location.pathname")).value).toBe("/new");
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("Next one");
+      await press('button[aria-label="Back"]');
+      await until(isList);
+      await shows("Left behind");
+
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === "Next one"`);
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await press('button[aria-label="Send"]');
+      await drag();
+      await goOn("answer");
+      expect((await page.run("location.pathname")).value).toBe("/new");
+      await finger("touchend", 300);
+      await until(isList);
+      await setTimeout(500);
+      expect((await page.run(isList)).value).toBe(true);
+
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Shown after all");
+      await drag();
+      await goOn("answer");
+      await finger("touchmove", 65);
+      await finger("touchend", 65);
+      await until(`location.pathname.startsWith("/a/")`);
+      await shows("You said: Shown after all");
+      await press(".chat .bar .only-narrow");
+      await until(isList);
+
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await send("Refused");
+      await press('button[aria-label="Back"]');
+      await until(isList);
+      await goOn("refuse");
+      await shows("The new agent didn’t start: No room.");
+      await press('button[aria-label="New agent"]');
+      await until(`${BOX}?.textContent === "Refused"`);
+    });
+    await worker.api("POST", "/drafts/new", { message: [], at: Date.now() });
   });
 
   it("tries again after a failure with the model picked beside it, which the next new agent starts with", async () => {
@@ -2325,6 +2503,71 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await second.press('.tools [aria-label="Archive"]');
       await second.until(`location.pathname === "/"`);
+    });
+  });
+
+  it("goes back from a chat with a swipe from anywhere on it, and takes presses on the list at once", async () => {
+    const id = await start(`Hello\n\n\`\`\`\n${"wide ".repeat(60)}\n\`\`\``);
+    await says(id, "assistant", "wide");
+    const phone = await openPage("/", { width: 390, height: 844 });
+    /** Slides a finger from `x` on what `selector` finds along `path`, 16 ms a step, and lets go. */
+    const swipe = (selector: string, x: number, path: Array<[number, number]>) =>
+      phone.page.run(`(async () => {
+        const target = document.querySelector(${JSON.stringify(selector)});
+        const touch = (type, by, down) => {
+          const at = new Touch({ identifier: 1, target, clientX: ${x} + by, clientY: 400 + down });
+          target.dispatchEvent(new TouchEvent(type, {
+            bubbles: true, cancelable: true, changedTouches: [at],
+            touches: type === "touchend" ? [] : [at],
+          }));
+        };
+        touch("touchstart", 0, 0);
+        const path = ${JSON.stringify(path)};
+        for (const [by, down] of path) {
+          await new Promise((resolve) => setTimeout(resolve, 16));
+          touch("touchmove", by, down);
+        }
+        const plus = document.querySelector(".new").getBoundingClientRect();
+        const over = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2);
+        touch("touchend", ...path.at(-1));
+        const { pointerEvents, visibility } = getComputedStyle(document.querySelector(".list"));
+        return pointerEvents + " " + visibility + (over.closest(".chat") === null ? ", + over the chat" : "");
+      })()`);
+    const open = async () => {
+      await phone.page.run("history.forward()");
+      await phone.until(`document.querySelector(".chat pre") !== null`);
+    };
+    const across: Array<[number, number]> = [30, 80, 130, 180].map((by) => [by, 0]);
+    await phone.during(async () => {
+      await phone.press(`a[data-agent="${id}"]`);
+      for (const [selector, x, path] of [
+        [".chat .rows", 4, across],
+        [".chat pre code", 150, across],
+        [".chat .field", 150, across],
+        [".chat .rows", 150, across.map(([by]) => [by, -by * 0.8])],
+        [
+          ".chat .rows",
+          150,
+          [
+            [20, 0],
+            [45, 0],
+          ],
+        ],
+      ] satisfies Array<[string, number, Array<[number, number]>]>) {
+        await open();
+        expect(await swipe(selector, x, path)).toEqual({ value: "auto visible" });
+        await phone.until(`location.pathname === "/" && document.querySelector(".chat") === null`);
+      }
+      await open();
+      for (const path of [
+        across.map(([by]) => [by * 0.5, -by]),
+        [...across, [120, 0], [50, 0]],
+      ] satisfies Array<Array<[number, number]>>) {
+        await swipe(".chat .rows", 150, path);
+        await phone.until(
+          `document.querySelector("main").dataset.peek === undefined && location.pathname === "/a/${id}"`,
+        );
+      }
     });
   });
 

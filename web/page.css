@@ -793,10 +793,6 @@ p.under {
   pointer-events: none;
 }
 
-.new.drags[data-dragging] {
-  position: absolute;
-}
-
 :root[data-dragging-new],
 :root[data-dragging-new] * {
   cursor: grabbing;
@@ -2829,6 +2825,18 @@ a.sub:active {
   text-underline-offset: 3px;
 }
 
+.approval .to-change {
+  field-sizing: content;
+  min-block-size: 44px;
+  max-block-size: 8lh;
+  padding: 10px 12px;
+  border: var(--line);
+  border-radius: var(--round-card);
+  background: transparent;
+  font-size: var(--text-body);
+  resize: none;
+}
+
 .approval dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -4211,39 +4219,6 @@ a.sub:active {
   }
 }
 
-.voice-settings {
-  display: grid;
-  gap: 14px;
-  margin-block-start: 8px;
-}
-.voice-setting {
-  display: grid;
-  gap: 6px;
-  font-size: var(--text-dense);
-}
-.voice-setting > span {
-  color: var(--quiet);
-}
-.voice-setting-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.voice-setting select {
-  flex: 1;
-  min-inline-size: 0;
-  padding: 6px 10px;
-  border-radius: var(--round-small);
-  border: var(--line);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-}
-.voice-setting input[type="range"] {
-  inline-size: 100%;
-  accent-color: var(--accent);
-}
-
 .field {
   --composer-padding: 7px;
   --composer-prompt-padding: 8px;
@@ -4277,6 +4252,32 @@ a.sub:active {
 .field > button::before {
   inline-size: 100%;
   block-size: 100%;
+}
+
+:where(button:has(> .tick)) {
+  position: relative;
+}
+
+.tick {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.field > button > .tick {
+  inset: -4px;
+}
+
+:disabled > .tick {
+  display: none;
+}
+
+.tick > input {
+  position: absolute;
+  visibility: hidden;
 }
 
 .field > button::after,
@@ -5268,6 +5269,7 @@ button.number {
 
   .list {
     position: relative;
+    isolation: isolate;
   }
 
   main {
@@ -5289,6 +5291,15 @@ button.number {
     z-index: 1;
     background: var(--semantic-color-background-canvas);
     box-shadow: -12px 0 32px rgb(0 0 0 / 0.25);
+    will-change: translate;
+  }
+
+  main[data-peek="list"] > .list {
+    pointer-events: auto;
+  }
+
+  main > :is(.agent, .chat) {
+    touch-action: pan-y;
   }
 
   .chat .scroll,
@@ -5362,6 +5373,114 @@ button.number {
 .new:active {
   scale: 0.94;
   background: var(--semantic-color-background-fill-primary-active);
+}
+
+.hold-new .new {
+  z-index: 11;
+  overflow: clip;
+  touch-action: none;
+}
+
+.tick-held {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  left: -84px;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0.01;
+  touch-action: none;
+}
+
+.hold-new .new svg {
+  transition: rotate 180ms ease-out;
+}
+
+.hold-new[data-open] .new svg {
+  rotate: 45deg;
+}
+
+.hold-new .veil {
+  position: absolute;
+  z-index: 10;
+  inset: 0;
+  background: color-mix(in srgb, var(--semantic-color-background-canvas) 84%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  transition: opacity 160ms;
+}
+
+.hold-new[data-open] .veil {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* The padding leaves room for shadows, which a box that scrolls cuts off. */
+.hold-new ul {
+  position: absolute;
+  z-index: 11;
+  inset: auto 0 calc(76px + env(safe-area-inset-bottom)) auto;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  max-inline-size: 100%;
+  max-block-size: calc(100% - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 8px 16px 8px 24px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  pointer-events: none;
+  scrollbar-width: none;
+}
+
+.hold-new li {
+  flex: none;
+  max-inline-size: 100%;
+  padding: 2px 0;
+}
+
+.hold-new li button {
+  max-inline-size: 100%;
+  min-block-size: 46px;
+  padding: 0 18px;
+  overflow: hidden;
+  border-radius: var(--round-full);
+  background: linear-gradient(var(--fill), var(--fill)), var(--semantic-color-background-canvas);
+  box-shadow: var(--semantic-shadow-popup);
+  color: var(--semantic-color-text-primary);
+  font-weight: 500;
+  pointer-events: auto;
+  text-overflow: ellipsis;
+  transform-origin: right;
+  transition: scale 100ms;
+  white-space: nowrap;
+}
+
+.hold-new li button:is([data-over], :active) {
+  background: var(--accent);
+  color: var(--on-accent);
+  scale: 1.05;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hold-new li button {
+    animation: rise-to-thumb 180ms ease-out backwards;
+  }
+
+  .hold-new li:nth-child(2) button {
+    animation-delay: 15ms;
+  }
+
+  .hold-new li:nth-child(n + 3) button {
+    animation-delay: 30ms;
+  }
+}
+
+@keyframes rise-to-thumb {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
 }
 
 .scrim {
@@ -5516,7 +5635,7 @@ dialog button[data-hierarchy]:not([data-icon-button]) {
   padding-inline: 16px;
 }
 
-.chat button[data-hierarchy="secondary"]:not([data-icon-button]),
+.chat :is(a, button)[data-hierarchy="secondary"]:not([data-icon-button]),
 .list button[data-hierarchy="secondary"]:not([data-icon-button]),
 .changes button[data-hierarchy="secondary"]:not([data-icon-button]),
 .notify button[data-hierarchy="secondary"]:not([data-icon-button]),
@@ -5558,6 +5677,60 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 
   .only-narrow {
     display: none;
+  }
+
+  .settings {
+    display: grid;
+    grid-template-columns: 208px minmax(0, 1fr);
+    align-items: start;
+    gap: 32px;
+    max-inline-size: 880px;
+  }
+
+  .settings-index {
+    position: sticky;
+    inset-block-start: 16px;
+    gap: 12px;
+  }
+
+  .settings-index > .settings-card {
+    overflow: visible;
+    border-radius: 0;
+    background: none;
+  }
+
+  .settings-index > .settings-card > * {
+    border: 0;
+  }
+
+  .settings-index > .settings-card + .settings-card {
+    padding-block-start: 12px;
+    border-block-start: var(--line);
+  }
+
+  .settings-index .item-head {
+    min-block-size: 40px;
+    padding: 6px 10px;
+    border-radius: var(--round-small);
+    font-size: var(--text-dense);
+  }
+
+  .settings-index .item-head[aria-current] {
+    background: var(--fill);
+    font-weight: 600;
+  }
+
+  .settings-index .item-head > svg:first-child {
+    inline-size: 20px;
+    block-size: 20px;
+  }
+
+  .settings-index .item-head > svg:last-child {
+    display: none;
+  }
+
+  .settings > .settings-index > .quiet {
+    padding-inline: 10px;
   }
 
   .box,
@@ -5809,48 +5982,176 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 }
 
 .settings {
-  gap: 28px;
+  gap: 24px;
+  padding-block-end: calc(40px + env(safe-area-inset-bottom));
 }
 
-.part {
+.settings-index,
+.settings-part {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 24px;
+  min-inline-size: 0;
 }
 
-.part > h2 {
-  font-size: var(--text-head);
-  font-weight: 600;
-  line-height: 24px;
+.settings-part > button {
+  align-self: flex-start;
 }
 
-.part > .quiet,
-.item .what .quiet,
-.fields .quiet {
+.settings > * > .quiet,
+.settings-group > .quiet {
+  padding-inline: 16px;
   font-size: var(--text-dense);
 }
 
-.part .place > h3 {
-  margin: 14px 0 0;
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-group > h2 {
+  padding-inline: 16px;
   color: var(--quiet);
-  font-size: var(--text-label);
+  font-size: var(--text-dense);
   font-weight: 600;
-  line-height: 18px;
+  line-height: 20px;
 }
 
-.item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-block: 12px 4px;
-  border-block-end: var(--line);
+.settings-card {
+  overflow: hidden;
+  border-radius: var(--round-card);
+  background: color-mix(in srgb, var(--fill) 55%, var(--semantic-color-background-canvas));
 }
 
-.item .what,
-.item .what .quiet {
+.settings-card > * + * {
+  border-block-start: var(--line);
+}
+
+.settings-card button[data-hierarchy="secondary"]:not([data-icon-button]),
+.settings-card a[data-hierarchy="secondary"]:not([data-icon-button]) {
+  --button-fill: var(--semantic-color-background-canvas);
+}
+
+.settings-card :is(.choice, .service) strong {
+  font-weight: inherit;
+}
+
+.item-head {
   display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 52px;
+  padding: 10px 16px;
+  color: inherit;
+  font-size: var(--text-body);
+  line-height: 22px;
+  text-align: start;
+  text-decoration: none;
+}
+
+:is(a, button).item-head:active {
+  background: var(--pressed);
+}
+
+@media (hover: hover) {
+  :is(a, button).item-head:hover {
+    background: var(--pressed);
+  }
+}
+
+.item-head > svg:not(.logo) {
+  flex: none;
+}
+
+.item-head > .what {
+  display: flex;
+  flex: 1;
   flex-direction: column;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+.item-head > .what > .quiet {
+  font-size: var(--text-dense);
+  line-height: 20px;
+}
+
+.item-head > .value {
+  flex: none;
+  max-inline-size: 50%;
+  font-size: var(--text-dense);
+  text-align: end;
+}
+
+.item-head > .value:not(.quiet) {
+  font-weight: 600;
+}
+
+.item-head > .value + svg,
+.item-head > .what + svg {
+  inline-size: 18px;
+  block-size: 18px;
+  margin-inline: -4px -6px;
+  color: var(--quiet);
+  transition: rotate var(--semantic-transition-movement-press);
+}
+
+.item-head[aria-expanded="true"] > svg:last-child {
+  rotate: 90deg;
+}
+
+[data-add] > .item-head[aria-expanded="true"] > svg {
+  rotate: 45deg;
+}
+
+[data-add] > .item-head > svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.item-head > select {
+  flex: none;
+  max-inline-size: 60%;
+}
+
+.item-head.slider {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.slider > input {
+  flex-basis: 100%;
+  block-size: 28px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.item-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 4px 16px 16px;
+}
+
+.settings-card > .item-body {
+  padding-block: 8px;
+}
+
+.item-body > .quiet {
+  font-size: var(--text-dense);
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  inline-size: 100%;
+  min-block-size: 44px;
 }
 
 .does {
@@ -5869,33 +6170,36 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   font-weight: 600;
 }
 
-.does .notice {
+.does .plain[data-risky] {
+  color: var(--semantic-color-text-negative);
+}
+
+.does .notice,
+.does > .quiet {
   flex-basis: 100%;
-  margin: 0 0 8px 10px;
+}
+
+.does > .quiet {
+  font-size: var(--text-dense);
 }
 
 .fields {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
-  margin-block: 6px 12px;
-  padding: 12px;
-  border-radius: var(--round-card);
-  background: var(--fill);
+  align-self: stretch;
+  gap: 12px;
 }
 
-.fields .fields {
-  align-self: stretch;
-  margin: 0;
-  padding: 0;
+.fields .quiet {
+  font-size: var(--text-dense);
 }
 
 .fields > p:not(.quiet) {
   font-size: var(--text-dense);
 }
 
-.fields label {
+.fields label:not(.switch) {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -5921,6 +6225,20 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
 /* A smaller text makes a phone zoom in on the field. */
 .fields input {
   font-size: var(--text-body);
+}
+
+.settings :is(input:not([type="range"], [type="radio"]), select),
+.settings .pick {
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 12px;
+  border: var(--line);
+  border-radius: var(--round-small);
+  background-color: var(--semantic-color-background-canvas);
+}
+
+.settings .item-head > select {
+  inline-size: auto;
 }
 
 .fields .typed {
@@ -5962,12 +6280,11 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   flex: none;
 }
 
-.directory .service > button {
-  background: var(--semantic-color-background-canvas);
-}
-
-.item > .service + .does {
-  margin-inline-start: 34px;
+.directory .what > .quiet {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .logo {
@@ -5995,6 +6312,10 @@ img.logo {
   margin: 4px 0;
   padding: 0;
   list-style: none;
+}
+
+.directory li > .fields {
+  margin-block: 12px;
 }
 
 .directory li > .quiet {
@@ -6029,13 +6350,6 @@ img.logo {
 
 .how-to .plain {
   margin: 0 0 -8px -10px;
-  color: inherit;
-  font-weight: 600;
-}
-
-.part > .add {
-  align-self: flex-start;
-  margin-inline-start: -10px;
   color: inherit;
   font-weight: 600;
 }
@@ -6514,7 +6828,7 @@ img.logo {
 @media (pointer: coarse) {
   :is(.questions, .job) .buttons button,
   .own-words button,
-  .part button[data-hierarchy],
+  .settings button[data-hierarchy],
   .resting button,
   .sub {
     min-block-size: 44px;

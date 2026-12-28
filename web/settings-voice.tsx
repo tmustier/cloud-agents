@@ -4,7 +4,7 @@ import { api } from "./api.ts";
 import { problemOf } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
-import { Part } from "./settings-part.tsx";
+import { Group } from "./settings-part.tsx";
 import { LANGUAGES, loadVoicePrefs, saveVoicePrefs, VOICES } from "./voice/prefs.ts";
 import type { VoicePrefs } from "./voice/prefs.ts";
 
@@ -68,34 +68,21 @@ export function VoiceSettings() {
   };
 
   return (
-    <Part
-      title="Voice"
-      about="Tap the phone in a chat for live voice with any model; press and hold it to use Codex Live instead."
-    >
+    <>
       <Notice problem={problem} />
-      <div className="voice-settings">
-        <label className="voice-setting">
-          <span>Voice</span>
-          <div className="voice-setting-row">
-            <select value={prefs.voice} onChange={(event) => update({ voice: event.target.value })}>
-              {VOICES.map((voice) => (
-                <option key={voice.id} value={voice.id}>
-                  {voice.label}
-                </option>
-              ))}
-            </select>
-            <Button
-              density="compact"
-              hierarchy="secondary"
-              disabled={testing}
-              onClick={() => void playSample()}
-            >
-              {testing ? "Playing…" : "Test"}
-            </Button>
-          </div>
+      <Group label="Voice" note="Tap the phone in a chat to talk, or hold it for Codex Live.">
+        <label className="item-head">
+          <span className="what">Voice</span>
+          <select value={prefs.voice} onChange={(event) => update({ voice: event.target.value })}>
+            {VOICES.map((voice) => (
+              <option key={voice.id} value={voice.id}>
+                {voice.label}
+              </option>
+            ))}
+          </select>
         </label>
-        <label className="voice-setting">
-          <span>Language</span>
+        <label className="item-head">
+          <span className="what">Language</span>
           <select
             value={prefs.language}
             onChange={(event) => update({ language: event.target.value })}
@@ -107,29 +94,52 @@ export function VoiceSettings() {
             ))}
           </select>
         </label>
-        <label className="voice-setting">
-          <span>Speed ({prefs.speed.toFixed(2)}×)</span>
-          <input
-            type="range"
-            min="0.7"
-            max="1.5"
-            step="0.05"
-            value={prefs.speed}
-            onChange={(event) => update({ speed: Number(event.target.value) })}
-          />
-        </label>
-        <label className="voice-setting">
-          <span>Pause before sending ({prefs.pause.toFixed(1)} s)</span>
-          <input
-            type="range"
-            min="0.4"
-            max="1.6"
-            step="0.1"
-            value={prefs.pause}
-            onChange={(event) => update({ pause: Number(event.target.value) })}
-          />
-        </label>
-      </div>
-    </Part>
+        <Slider
+          name="Speed"
+          shown={`${prefs.speed.toFixed(2)}×`}
+          value={prefs.speed}
+          min={0.7}
+          max={1.5}
+          step={0.05}
+          onChange={(speed) => update({ speed })}
+        />
+        <Slider
+          name="Pause before sending"
+          shown={`${prefs.pause.toFixed(1)} s`}
+          value={prefs.pause}
+          min={0.4}
+          max={1.6}
+          step={0.1}
+          onChange={(pause) => update({ pause })}
+        />
+      </Group>
+      <Button hierarchy="secondary" disabled={testing} onClick={() => void playSample()}>
+        {testing ? "Playing…" : "Play a sample"}
+      </Button>
+    </>
+  );
+}
+
+function Slider({
+  name,
+  shown,
+  onChange,
+  ...range
+}: {
+  name: string;
+  /** The value with its unit. */
+  shown: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="item-head slider">
+      <span className="what">{name}</span>
+      <span className="value quiet">{shown}</span>
+      <input type="range" {...range} onChange={(event) => onChange(Number(event.target.value))} />
+    </label>
   );
 }

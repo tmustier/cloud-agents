@@ -1,34 +1,31 @@
 // agent-default (not a user rule): 2026-12-26 — how far a finger moves before it is clear which way it goes.
 const SLOP = 10;
-// agent-default (not a user rule): 2026-12-26 — how much more sideways than up or down a swipe has to start.
-const SIDEWAYS = 1.5;
-// agent-default (not a user rule): 2026-12-26 — pixels per millisecond from which a short swipe counts as meant.
-const FLICK = 0.5;
-// agent-default (not a user rule): 2026-12-26 — the screen's edges belong to the browser's own way back and forward.
-const EDGE = 24;
+// agent-default (not a user rule): 2026-12-28 — over how long before it lets go a finger's speed is taken.
+const SPEED_MS = 50;
 
 export type Swipes<T> = {
+  /** How far from the screen's sides a swipe has to start, where the browser has its own way back and forward. */
+  edge?: number;
+  /** How much more sideways than up or down a swipe has to start. */
+  sideways?: number;
   /** What a touch on `target` would move, or undefined for nothing. */
   start: (target: Element) => T | undefined;
   /** Whether `what` goes that way: `by` is below zero towards the left. */
   goes: (what: T, by: number) => boolean;
   move: (what: T, by: number) => void;
-  /** `isFlick` when the finger was fast enough for a short swipe to count. */
-  end: (what: T, by: number, isFlick: boolean) => void;
+  /** `speed` is that of the finger as it let go, in pixels per millisecond, below zero towards the left. */
+  end: (what: T, by: number, speed: number) => void;
 };
 
-/** Whether a touch on `target` first scrolls something sideways, such as a block of code or a row of pills. */
-export function scrollsSideways(target: Element, within: Element): boolean {
+/** Whether a swipe to the right on `target` first scrolls something back, such as a block of code or a row of pills. */
+export function scrollsBack(target: Element, within: Element): boolean {
   for (
     let element: Element | null = target;
     element !== null && element !== within;
     element = element.parentElement
   ) {
     const { overflowX } = getComputedStyle(element);
-    if (
-      (overflowX === "auto" || overflowX === "scroll") &&
-      element.scrollWidth > element.clientWidth
-    ) {
+    if (element.scrollLeft >= 1 && (overflowX === "auto" || overflowX === "scroll")) {
       return true;
     }
   }
@@ -50,9 +47,11 @@ function elementOf(target: EventTarget | null): Element | null {
   return hasParentElement(target) ? target.parentElement : null;
 }
 
-/** Follows one finger's sideways swipes on `element`, leaving scrolling and the screen's edges alone. */
+/** Follows one finger's sideways swipes on `element`, leaving scrolling alone. */
 export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => void {
-  let from: { x: number; y: number; at: number; what: T } | undefined;
+  const { edge = 0, sideways = 1 } = swipes;
+  let from: { x: number; y: number; what: T } | undefined;
+  let trail: Array<{ x: number; at: number }> = [];
   let isSwiping = false;
   const ended = new AbortController();
   const listen = <K extends "touchstart" | "touchmove" | "touchend" | "touchcancel">(
@@ -66,7 +65,7 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
     (event) => {
       const touch = event.touches[0];
       if (from !== undefined && isSwiping) {
-        swipes.end(from.what, 0, false);
+        swipes.end(from.what, 0, 0);
       }
       from = undefined;
       isSwiping = false;
@@ -74,12 +73,13 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
       if (event.touches.length !== 1 || touch === undefined || target === null) {
         return;
       }
-      if (touch.clientX < EDGE || touch.clientX > window.innerWidth - EDGE) {
+      if (touch.clientX < edge || touch.clientX > window.innerWidth - edge) {
         return;
       }
       const what = swipes.start(target);
       if (what !== undefined) {
-        from = { x: touch.clientX, y: touch.clientY, at: Date.now(), what };
+        from = { x: touch.clientX, y: touch.clientY, what };
+        trail = [{ x: touch.clientX, at: event.timeStamp }];
       }
     },
     true,
@@ -91,13 +91,17 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
       if (from === undefined || touch === undefined) {
         return;
       }
+      trail = [
+        ...trail.filter(({ at }) => event.timeStamp - at < SPEED_MS),
+        { x: touch.clientX, at: event.timeStamp },
+      ];
       const by = touch.clientX - from.x;
       const down = touch.clientY - from.y;
       if (!isSwiping) {
         if (Math.abs(by) < SLOP && Math.abs(down) < SLOP) {
           return;
         }
-        if (Math.abs(by) < Math.abs(down) * SIDEWAYS || !swipes.goes(from.what, by)) {
+        if (Math.abs(by) < Math.abs(down) * sideways || !swipes.goes(from.what, by)) {
           from = undefined;
           return;
         }
@@ -113,8 +117,13 @@ export function followSwipes<T>(element: HTMLElement, swipes: Swipes<T>): () => 
   const end = (event: TouchEvent) => {
     const touch = event.changedTouches[0];
     if (from !== undefined && isSwiping) {
-      const by = event.type === "touchcancel" || touch === undefined ? 0 : touch.clientX - from.x;
-      swipes.end(from.what, by, Math.abs(by) / Math.max(Date.now() - from.at, 1) > FLICK);
+      const isLetGo = event.type === "touchend" && touch !== undefined;
+      const since = trail.find(({ at }) => event.timeStamp - at < SPEED_MS);
+      const speed =
+        isLetGo && since !== undefined
+          ? (touch.clientX - since.x) / Math.max(event.timeStamp - since.at, 1)
+          : 0;
+      swipes.end(from.what, isLetGo ? touch.clientX - from.x : 0, speed);
     }
     from = undefined;
     isSwiping = false;

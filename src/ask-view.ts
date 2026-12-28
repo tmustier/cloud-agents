@@ -86,6 +86,39 @@ function repeats(message: string, body: string | undefined): boolean {
   return body !== undefined && body !== "" && flat(message).includes(flat(body));
 }
 
+const GMAIL_NOTE = /\s*\*Note: This preview shows full links for your review\.[^*]*\*\s*$/;
+
+const listed = (value: string): string => value.split(/[,;]/).map(flat).toSorted().join(",");
+
+/**
+ * Whether a service's question only says again what the card for `args` and `draft` said, so that a yes to the card answers
+ * it too. Gmail puts headings above the text. A reply's subject is not in its arguments, but follows from the message
+ * they name.
+ */
+export function isSaidByCard(message: string, args: JsonObject, draft?: JsonObject): boolean {
+  const letter = { ...draft, ...args };
+  const parts = /^([\s\S]*?)^Body:[^\S\n]*\n([\s\S]*)$/m.exec(message);
+  const [, headings, text] = parts ?? [];
+  if (headings === undefined || text === undefined || letter["body"] === undefined) {
+    return false;
+  }
+  const lines = headings.split("\n").filter((line) => line.trim() !== "");
+  return (
+    lines.some((line) => line.startsWith("To:")) &&
+    flat(text.replace(GMAIL_NOTE, "")) === flat(plain(words(letter["body"]))) &&
+    lines.every((line) => {
+      const [, name = "", value = ""] = /^(From|To|Cc|Bcc|Subject):(.*)$/.exec(line) ?? [];
+      const said = letter[name.toLowerCase()];
+      if (name === "Subject") {
+        return said === undefined
+          ? args["messageId"] !== undefined
+          : flat(value) === flat(words(said));
+      }
+      return name !== "" && said !== undefined && listed(value) === listed(words(said));
+    })
+  );
+}
+
 /** `view` as plain lines, for where there is no page. */
 export function askLines({ fields, body, warning }: AskView): string {
   return [

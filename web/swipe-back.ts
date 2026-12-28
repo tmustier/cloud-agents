@@ -1,21 +1,44 @@
 import { useEffect } from "react";
 import type { RefObject } from "react";
 import { back, useNarrow } from "./hooks.ts";
-import { followSwipes, scrollsSideways } from "./swipe.ts";
+import { followSwipes, scrollsBack } from "./swipe.ts";
 
-// agent-default (not a user rule): 2026-12-26 — how long a screen takes to settle after the finger lets go.
-const SETTLE_MS = 180;
-// agent-default (not a user rule): 2026-12-26 — the share of the screen's width from which a swipe goes back.
-const FAR = 0.35;
-// agent-default (not a user rule): 2026-12-26 — how far a quick swipe has to go at least.
-const FLICKED = 40;
+// agent-default (not a user rule): 2026-12-28 — how long a screen takes at most to settle after the finger lets go.
+const SETTLE_MS = 140;
+// agent-default (not a user rule): 2026-12-28 — how fast a screen leaves at least, in pixels per millisecond.
+const LEAVE_SPEED = 2.5;
+// agent-default (not a user rule): 2026-12-28 — the share of the screen's width from which a swipe goes back.
+const FAR = 0.3;
+// agent-default (not a user rule): 2026-12-28 — how much further a finger's speed carries the screen it lets go of.
+const CARRY_MS = 200;
 
 const NOT_FROM =
-  ".field, .desktop .screen, .slippy, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
+  ".field:focus-within, .desktop .screen, .slippy, [role='dialog'], input, textarea, [data-base-ui-swipe-ignore]";
+
+/** The screen a finger moves, until it is back in its place or gone. */
+let moving: HTMLElement | undefined;
+let waiting: (() => void) | undefined;
+
+function settled(): void {
+  const run = waiting;
+  moving = undefined;
+  waiting = undefined;
+  run?.();
+}
+
+/** Runs `run` now, or once the swipe under way has settled: another screen in its place would end the swipe there. */
+export function afterSwipe(run: () => void): void {
+  if (moving?.isConnected === true) {
+    waiting = run;
+  } else {
+    run();
+  }
+}
 
 /**
  * On a phone, lets a swipe to the right take the screen that shows with it and go back to `to`: the list shows
- * under a chat that is leaving. Undefined `to` is the list itself, which has nowhere to go back to.
+ * under a chat that is leaving, and takes presses from the moment the finger lets go. Undefined `to` is the list
+ * itself, which has nowhere to go back to.
  */
 export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | undefined): void {
   const narrow = useNarrow();
@@ -25,11 +48,36 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
       return undefined;
     }
     const shown = () => element.querySelector<HTMLElement>(":scope > .agent, :scope > .chat");
-    const rest = (screen: HTMLElement) => {
-      screen.style.transition = "";
-      screen.style.translate = "";
+    const rest = (screen: HTMLElement | null) => {
+      screen?.style.removeProperty("transition");
+      screen?.style.removeProperty("translate");
+      delete element.dataset["peek"];
     };
-    let settling: ReturnType<typeof setTimeout> | undefined;
+    let settling: { timer: ReturnType<typeof setTimeout>; leaves: boolean } | undefined;
+    const settle = (screen: HTMLElement, leaves: boolean, ms: number) => {
+      screen.style.transition = `translate ${ms}ms ease-out`;
+      screen.style.translate = leaves ? "100% 0" : "0 0";
+      settling = { timer: setTimeout(() => finish(screen), ms), leaves };
+    };
+    const finish = (screen: HTMLElement | null) => {
+      if (settling === undefined) {
+        return;
+      }
+      const { timer, leaves } = settling;
+      clearTimeout(timer);
+      settling = undefined;
+      if (leaves) {
+        back(to, false);
+      } else {
+        rest(screen);
+        settled();
+      }
+    };
+    const pressed = new AbortController();
+    element.addEventListener("pointerdown", () => settling?.leaves === true && finish(null), {
+      capture: true,
+      signal: pressed.signal,
+    });
     const stop = followSwipes<{ screen: HTMLElement; target: Element }>(element, {
       start: (target) => {
         const screen = shown();
@@ -39,35 +87,31 @@ export function useSwipeBack(main: RefObject<HTMLElement | null>, to: string | u
           getSelection()?.isCollapsed !== false;
         return isFree && screen !== null ? { screen, target } : undefined;
       },
-      goes: ({ screen, target }, by) => by > 0 && !scrollsSideways(target, screen),
+      goes: ({ screen, target }, by) => by > 0 && !scrollsBack(target, screen),
       move: ({ screen }, by) => {
-        clearTimeout(settling);
+        clearTimeout(settling?.timer);
+        settling = undefined;
+        moving = screen;
         element.dataset["peek"] = to === "/" ? "list" : "";
         screen.style.transition = "none";
         screen.style.translate = `${Math.max(by, 0)}px 0`;
       },
-      end: ({ screen }, by, isFlick) => {
-        const leaves = by > screen.clientWidth * FAR || (isFlick && by > FLICKED);
-        screen.style.transition = `translate ${SETTLE_MS}ms ease-out`;
-        screen.style.translate = leaves ? "100% 0" : "0 0";
-        settling = setTimeout(() => {
-          if (leaves) {
-            back(to, false);
-          } else {
-            rest(screen);
-            delete element.dataset["peek"];
-          }
-        }, SETTLE_MS);
+      end: ({ screen }, by, speed) => {
+        const width = screen.clientWidth;
+        if (by + speed * CARRY_MS > width * FAR) {
+          const ms = (width - by) / Math.max(speed, LEAVE_SPEED);
+          settle(screen, true, Math.min(Math.max(ms, 0), SETTLE_MS));
+        } else {
+          settle(screen, false, SETTLE_MS);
+        }
       },
     });
     return () => {
       stop();
-      clearTimeout(settling);
-      const screen = shown();
-      if (screen !== null) {
-        rest(screen);
-      }
-      delete element.dataset["peek"];
+      pressed.abort();
+      clearTimeout(settling?.timer);
+      rest(shown());
+      settled();
     };
   }, [main, to, narrow]);
 }

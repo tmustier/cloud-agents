@@ -67,7 +67,7 @@ import { planText, readPlan } from "./plan";
 import type { Plan } from "./plan";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
-import { draftIn, gmailDraft } from "./ask-view.ts";
+import { draftIn, gmailDraft, isSaidByCard } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { pictureAnswer } from "./downloads";
 import { parseMapView } from "./map-view";
@@ -121,6 +121,7 @@ import { controlNameForOwner, searchNameForOwner } from "./auth";
 import { addedConnectorsText } from "./connector-policy";
 import type { CatalogTool } from "./connector-policy";
 import { questionText, yesTo } from "./connector-question";
+import type { QuestionText } from "./connector-question";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
@@ -139,7 +140,7 @@ import {
 } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
 import { secretsText } from "./secrets";
-import { OUTSIDE_TEXT, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
+import { CARD_IS_THE_APPROVAL, OUTSIDE_TEXT, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
 import { voiceSectionText } from "./speech-protocol";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
@@ -168,7 +169,7 @@ import {
 import { flushReplies } from "./replies";
 import type { PendingReplyRow } from "./replies";
 import { removeTurnLimits } from "./turn-limit";
-import { formatError, isJsonObject } from "./parse";
+import { formatError, isJsonObject, parseJsonObject } from "./parse";
 import { asTable, MAX_ROWS, SESSIONS_SCHEMA } from "./session-query";
 import { rowsOf } from "./sessions";
 import type { SessionPage } from "./sessions";
@@ -334,12 +335,14 @@ function buildPreamble(owner: string, target: AgentTarget, folder: string, cwd?:
 
 Your sandbox has a desktop with Chrome, which your owner can watch and use too. \`agent-browser\` in bash drives that Chrome: \`agent-browser open <url>\`, \`snapshot -i\` for the page's elements, \`click @e2\`, \`fill @e3 "text"\`, \`screenshot <absolute path>\` (then look at the file with read), and \`--help\` for the rest. The \`desktop\` command starts the desktop for other programs with a window. \`cua-driver\` in bash sees and works all of the desktop, other programs and Chrome's own windows included. The desktop is yours to act on, so give each call \`"target":{"kind":"desktop","display_id":"primary"}\` and one \`"session"\` name: \`cua-driver call get_desktop_state '{"session":"s"}' --screenshot-out-file <absolute path>\` takes a picture (look at it with read) and lists the windows; then \`click\` with \`"x"\` and \`"y"\` in that picture, \`type_text\` with \`"text"\`, \`press_key\` with \`"key":"ctrl+l"\`, \`scroll\` and \`drag\` act there, and \`cua-driver call --text get_guide '{"topic":"overview"}'\` explains the rest. Inside a web page, agent-browser is quicker and surer. owner_details has your owner's addresses, phone number and email address for forms. A payment card among your secrets is typed into the page by type_secret; without one, your owner can add a card or pay in the desktop. Where you can't get any further yourself, such as at a sign-in you have no login for, they can take over in the desktop: tell them what is needed. Chrome uses only the sign-ins in its own profile, not the platform's GitHub credentials.
 
-Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The store loads when the sandbox starts, so the first call may wait a minute; \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`;
+Knowledge base: \`kb\` in bash searches the saved knowledge base snapshot. Run \`kb --help\` once, then for example \`kb find context engineering\` and \`kb show <path>\`. The store loads when the sandbox starts, so the first call may wait some seconds; \`cat /opt/kb/REVISION\` says how current it is. Images and recordings (\`kb media\`) are not available here. Cite paths and post IDs from originals; descriptions and tags are model-written finding aids, not evidence.`;
   return `You are a cloud agent working for ${owner}. You run on Cloudflare and keep working when nobody is watching, so finish the task end to end and report what you did, what you checked, and anything left open.
 
 ${machineParagraph}
 
-Connectors: you can access any MCP connectors your owner has connected (such as Linear, Notion, Granola, Monaco and Superhuman). Their tools are not loaded by default: call tool_search (for example "linear issues" or "superhuman draft") to load the ones you need. In Linear, Notion and Granola you can read and make changes without asking, when the task calls for it. Monaco is read-only. In Superhuman you can read and write drafts freely; sending an email and other actions that reach people wait for your owner's approval. Superhuman may hold several of their email accounts: when it matters which, list them with its list_accounts and name the account in each call, or it uses the default one. The call pauses until they answer, and you get their decision as the tool result. Ask only for what the task needs, and show them the exact text you want to send. Your owner connects more themselves, under Connections in the page's Settings: Gmail, Google Calendar and Drive, about 150 other services, and any MCP server by its address; new agents then have them.
+Connectors: you can access any MCP connectors your owner has connected (such as Linear, Notion, Granola, Monaco and Superhuman). Their tools are not loaded by default: call tool_search (for example "linear issues" or "superhuman draft") to load the ones you need. In Linear, Notion and Granola you can read and make changes without asking, when the task calls for it. Monaco is read-only. In Superhuman you can read and write drafts freely; sending an email and other actions that reach people wait for your owner's approval. Superhuman may hold several of their email accounts: when it matters which, list them with its list_accounts and name the account in each call, or it uses the default one. Your owner connects more themselves, under Connections in the page's Settings: Gmail, Google Calendar and Drive, about 150 other services, and any MCP server by its address; new agents then have them.
+
+Approvals: ${CARD_IS_THE_APPROVAL}
 
 When you hit a small tool, UI or workflow snag that need not interrupt the task, record it once with papercut and continue. Omit secrets, private or customer content, raw messages and command output. Handle blockers normally instead.
 
@@ -1719,7 +1722,7 @@ export class Agent extends DurableObject<Env> {
       return {
         problem:
           typed.length === 0
-            ? `Your owner has set no secret that is typed into pages. They add one under Secrets in the page's Settings, as "Typed into pages".`
+            ? `Your owner has set no secret that is typed into pages. They add one under Secrets in the page's Settings, as "Payment card" or "Text for web forms".`
             : `${typing.secret} is no secret that is typed into pages. Those are: ${typed.map(({ name }) => name).join(", ")}.`,
       };
     }
@@ -2326,7 +2329,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "ask_owner",
         description:
-          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
+          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. A call that shows them an approval card, such as sending an email, needs no question first. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
         parameters: {
           type: "object",
           required: ["questions"],
@@ -4455,6 +4458,9 @@ export class Agent extends DurableObject<Env> {
       return notRun(UNANSWERED);
     }
     let decision: { allow: boolean; reason?: string | undefined } | undefined = state?.value;
+    if (decision === undefined && (await this.#isApproved(tool, args, question, api.taskId))) {
+      decision = { allow: true };
+    }
     if (decision === undefined) {
       const until = await api.memo(`approvals.until.${key}`, api.now() + APPROVAL_WAIT_MS, context);
       const record = await this.ctx.storage.get<AgentRecord>("record");
@@ -4481,6 +4487,29 @@ export class Agent extends DurableObject<Env> {
     return "question" in outcome
       ? notRun(`${tool.connector} asked again after your owner said yes, so it may not have run.`)
       : { output: outcome.content, isError: outcome.isError };
+  }
+
+  /** Whether the owner's yes to this call, before it ran, was to all that its server asks now. */
+  async #isApproved(
+    tool: CatalogTool,
+    args: JsonObject,
+    question: QuestionText,
+    taskId: TaskId,
+  ): Promise<boolean> {
+    if (tool.gate !== "approve") {
+      return false;
+    }
+    const key = await digest(toolName(tool), JSON.stringify(args));
+    const control = await this.#control();
+    const card = await control.approvedCard(this.#selfId(), String(taskId), key);
+    return (
+      card !== undefined &&
+      isSaidByCard(
+        question.message,
+        args,
+        card.draftJson === undefined ? undefined : parseJsonObject(card.draftJson),
+      )
+    );
   }
 
   /** The draft that a call of `tool` names by its number, as the same service last returned it to this agent. */

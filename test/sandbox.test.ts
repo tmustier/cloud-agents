@@ -256,7 +256,7 @@ function setUp({
       state.routingOff.push(props.routingOff);
       return fake<Fetcher>({});
     },
-    kb: fake<R2Bucket>({ get: async () => null }),
+    kb: fake<R2Bucket>({ head: async () => null, get: async () => null }),
     files: fake<R2Bucket>(files),
     loadWorkspace: async () => state.record,
     saveWorkspaceRecord: async (record) => {
@@ -599,9 +599,14 @@ describe("workspace backups", () => {
     await sandbox.saveVisits(false);
     expect([...r2.values()]).toContain("one");
     expect(state.record?.containerSnapshotId).toBeUndefined();
+    const portable = state.record;
+    state.uploadFails = true;
     state.hasChanged = false;
     await sandbox.saveVisits(true);
     expect(state.record?.containerSnapshotId).toBe("snapshot");
+    expect(state.record?.r2Key).toBe(portable?.r2Key);
+    expect(state.record?.previous).toEqual(portable?.previous);
+    state.uploadFails = false;
     state.hasChanged = true;
     state.files = "between";
     await sandbox.saveVisits(false);

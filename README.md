@@ -56,7 +56,7 @@ Press and hold the phone button in a chat (or tap it on **New agent**) to start 
 
 ### Credentials
 
-Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Settings, or with `cloud-agents login anthropic` / `login openai-codex`. Store API keys and the GitHub token there too, or with `cloud-agents creds key <name>` and `creds github`.
+Cloud agents need sign-ins of their own: refresh tokens rotate, so sharing Pi's would sign one side out. Sign in on the page under Settings → Models, or with `cloud-agents login anthropic` / `login openai-codex`. Store API keys there too and the GitHub token under Settings → Connections, or with `cloud-agents creds key <name>` and `creds github`.
 
 A Google AI plan works through Antigravity: sign in under Settings → Models, then pick an `antigravity/…` model. Such an agent is Google's own `agy` CLI in the sandbox, with our tools, as Google's terms ask; `docs/antigravity/README.md` says how. Its sign-in file is in the sandbox while it runs, so the agent can read it. Agents on a runner can't use it.
 
@@ -77,7 +77,7 @@ cloud-agents secrets
 
 - **`--host`**: `Egress` adds it to HTTPS requests to those hosts, outside the sandbox. The agent sees only a placeholder. Prefer this. A host that echoes request headers would show it to the agent.
 - **`--env`**: the value itself is in the sandbox, so the agent and everything it runs can read and send it. Only for tools that must hold the value.
-- **`--card`, `--typed`**: for web forms: a payment card, or one line of text such as a passport number. The agent calls `type_secret` with the site and what it is for; pass `--approve` (or toggle "Ask first" in Settings) to require your approval before each call (off by default). The value then goes from `Control` through `Egress` to the page in the sandbox's Chrome: a card through Chrome's own autofill, text into the field with the cursor. The fields show as dots, and the value is struck out of what the agent's tools print from then on (except on Antigravity, whose own sandbox tools reach Google's model directly without passing through Worker-side output redaction). This keeps the value out of transcripts, screenshots and the model. It does not stop an agent that a web page has talked into misbehaving: Chrome runs in its sandbox, where it could read the form. A card with a low limit bounds what that could cost.
+- **`--card`, `--typed`**: for web forms: a payment card, or one line of text such as a passport number. The agent calls `type_secret` with the site and what it is for; pass `--approve` (or switch on "Ask me each time" in Settings → Secrets) to require your approval before each call (off by default). The value then goes from `Control` through `Egress` to the page in the sandbox's Chrome: a card through Chrome's own autofill, text into the field with the cursor. The fields show as dots, and the value is struck out of what the agent's tools print from then on (except on Antigravity, whose own sandbox tools reach Google's model directly without passing through Worker-side output redaction). This keeps the value out of transcripts, screenshots and the model. It does not stop an agent that a web page has talked into misbehaving: Chrome runs in its sandbox, where it could read the form. A card with a low limit bounds what that could cost.
 
 ### Querying transcripts
 
@@ -150,11 +150,11 @@ Copy `.env.example` to `.env` and fill it in; it says what each setting is for. 
 - **Reading failures** (`worker_failures`). Make an account API token with only "Workers Observability Read" and store it as `cloudflare-observability`.
 - **Cloudflare costs on Usage.** Make an account API token with only "Account Analytics Read" and store it as `cloudflare-analytics`. With it, when a day's costs jump (a product costing three times its usual and at least $3, or a whole day costing $10 or more at list price, that once a week while it lasts), Control starts an agent to find out why and to merge and release what is safe to fix, and messages you in Slack with a link to it. Every agent's requests to Cloudflare's GraphQL analytics (`api.cloudflare.com/client/v4/graphql`) get that key added by `Egress`, so they can look into costs too; it can only read.
 - **What sandboxes need.** Each sandbox start logs `sandbox_started` (what started it, and how long the start, restoring its backup and setting up took), and each backup logs `sandbox_usage` (the most memory its programs held apart from the file cache, the disk used, and memory kills). Both, and each stop, are also kept for good in the `sandbox_events` table that `cloud-agents sql` and `sessions_sql` read. `node scripts/sandbox-usage.mjs [days]` sums them up from Workers Logs, which keeps 7 days, for choosing a sandbox's size and how long an idle one stays up (`src/sandbox.ts`: 60 seconds after its last command, 5 minutes while a program the agent started waits, longer while one keeps a tenth of the CPU busy, and at least 20 minutes after its owner last used it). Sandboxes start at 4 vCPUs, 3 GiB and 10 GB; an agent, and its repository's next agents, move up to 4 vCPUs, 6 GiB and 12 GB once one peaked above 2.5 GiB, ran out of memory or filled 8 GB, and back down after a week in which none did.
-- **Knowledge base.** Set `KB_REPO_DIR`, then run `scripts/publish-kb.sh`, or `scripts/install-kb-publisher.sh` to publish it hourly from a Mac. New sandboxes get it as `kb`.
+- **Knowledge base.** A [scheduled job](#scheduled-jobs) with `"knowledgeBase": "<file>"` publishes that file when it succeeds; `container-jobs/pack-kb <clone> <file>` makes it from a clone of the knowledge base repository: a squashfs image of its searchable part with the search index built in. Sandboxes get it as `kb`: each start mounts the published image, downloading it only when it changed (`sandbox_ready` logs how long that took).
 - **Standing instructions.** `SHARED_INSTRUCTIONS_URL` for everyone, then your own with `cloud-agents instructions push <file>` or `scripts/install-instructions-publisher.sh <file>`. New agents get them; running ones keep what they had.
 - **Email alerts** on out-of-memory sandboxes and Worker errors: `scripts/alerts.sh <email>...`.
 
-Store keys on the page under Settings, or with `cloud-agents creds key <name>`.
+Store keys on the page under Settings → Platform keys, or with `cloud-agents creds key <name>`.
 
 ## Checks and tests
 
@@ -207,7 +207,6 @@ So new code must read what the previous release stored, and work with the previo
 - `marked-cjk-friendly` is held at 0.1.3 because 0.1.4 breaks bold and italics in `@earendil-works/elanor-markdown` 0.3.0.
 - `@earendil-works/pi-roam` has an exact version because `vite.config.ts` uses source files it does not export. Try a Pi session after upgrading it (`npm run dev:pi`).
 - `clients/pi-roam/timeline.ts` is a copy of `src/timeline.ts`, as Pi Roam plugins can't import files outside their folder; `npm run check:clients` fails when they differ.
-- `container/changes.py` is unused since `src/changes.py` took its place. Delete it with the next change to the sandbox image: any change in `container/` builds the image anew.
 - Unrequested defaults are marked `agent-default` in the code: `rg agent-default`.
 
 ## License

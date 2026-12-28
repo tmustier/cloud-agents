@@ -1,6 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { askView, gmailDraft } from "../src/ask-view.ts";
+import { askView, gmailDraft, isSaidByCard } from "../src/ask-view.ts";
 import { questionIn, questionText, wantsToAsk, yesTo } from "../src/connector-question.ts";
 
 const asks = (requestedSchema: JsonObject, message = "Send it?") => ({
@@ -19,6 +19,12 @@ const question = (requestedSchema: JsonObject) => {
 
 const choice = (...values: Array<string>) =>
   yesTo(question({ properties: { c: { enum: values } }, required: ["c"] }))?.inputResponses;
+
+const preview = (
+  text: string,
+  headings = "To: b＠example.\u2060com, a＠example.\u2060com  \n\nSubject: Hi – you  ",
+) =>
+  `${headings}\n\nBody:  \n${text}\n\n*Note: This preview shows full links for your review. The email will use clickable text.*`;
 
 describe("a question by a connector's server", () => {
   it("is told apart from an answer", () => {
@@ -98,5 +104,39 @@ describe("a question by a connector's server", () => {
     const unseen = askView("gmail__send_message", { draftId: "r-1" }, { question: asked });
     expect(unseen.body).toBe(asked.message);
     expect(unseen.fields[0]).toEqual({ name: "DraftId", value: "r-1" });
+  });
+
+  describe("after the owner approved the call", () => {
+    const letter = {
+      to: ["a@example.com", "b@example.com"],
+      subject: "Hi – you",
+      body: "Hello\n\n+44 1",
+    };
+    it("needs no second yes to the same email", () => {
+      expect(isSaidByCard(preview("Hello\n\n\\+44 1"), letter)).toBe(true);
+      expect(isSaidByCard(preview("Hello\n\n\\+44 1"), { draftId: "r-1" }, letter)).toBe(true);
+    });
+
+    it("needs one to anything the card did not show", () => {
+      const same = "Hello\n\n+44 1";
+      expect(isSaidByCard(preview(`${same}\n\nMy signature`), letter)).toBe(false);
+      expect(isSaidByCard(preview(same, "To: c＠example.com\n\nSubject: Hi – you"), letter)).toBe(
+        false,
+      );
+      expect(isSaidByCard(preview(same, "Subject: Hi – you"), letter)).toBe(false);
+      expect(
+        isSaidByCard(preview(same, "To: a@example.com, b@example.com\nSubject: Yo"), letter),
+      ).toBe(false);
+      expect(isSaidByCard(`They are outside your company.\n${preview(same)}`, letter)).toBe(false);
+      expect(isSaidByCard(preview(same), { draftId: "r-1" })).toBe(false);
+      expect(isSaidByCard("Send it?", letter)).toBe(false);
+    });
+
+    it("takes a reply's subject from the message it answers, but not its recipients", () => {
+      const reply = { messageId: "m-1", to: ["a@example.com"], body: "Yes" };
+      const asked = preview("Yes", "To: a@example.com\n\nSubject: Re: Hi");
+      expect(isSaidByCard(asked, reply)).toBe(true);
+      expect(isSaidByCard(asked, { messageId: "m-1", body: "Yes" })).toBe(false);
+    });
   });
 });

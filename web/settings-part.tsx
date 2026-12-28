@@ -2,51 +2,109 @@ import { Button, Input } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { useAction } from "./hooks.ts";
+import type { Problem } from "./hooks.ts";
+import { ChevronIcon, NewIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 
 const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
 
 export const dayOf = (at: number): string => day.format(at);
 
-/** One part of the settings, under its heading. */
-export function Part({
+/** Something of the settings that was read, and the way to read it again. */
+export type Read<T> = {
+  value: T | undefined;
+  problem: Problem | undefined;
+  refresh: () => Promise<void>;
+};
+
+/** Rows that belong together, on one card. */
+export function Group({
   title,
-  about,
+  label = title,
+  note,
   children,
 }: {
-  title: string;
-  about?: ReactNode;
+  title?: string;
+  /** What it is called when no title shows. */
+  label?: string | undefined;
+  note?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <section className="part" aria-label={title}>
-      <h2>{title}</h2>
-      {about !== undefined && <p className="quiet">{about}</p>}
-      {children}
+    <section className="settings-group" aria-label={label}>
+      {title !== undefined && <h2>{title}</h2>}
+      <div className="settings-card">{children}</div>
+      {note !== undefined && <p className="quiet">{note}</p>}
     </section>
   );
 }
 
-/** A thing that is set or not, the buttons that change it, and below them the form one of them opened. */
+/** What stands in place of rows until they are read, or when they can't be. */
+export function Unread({ of }: { of: Read<unknown> }) {
+  return (
+    <>
+      <Notice problem={of.problem} />
+      {of.value === undefined && of.problem === undefined && <p className="quiet">Loading…</p>}
+    </>
+  );
+}
+
+/** One row. Pressed, it shows below it what can be changed. */
 export function Item({
   name,
-  state,
-  acts,
+  detail,
+  value,
+  isToDo = false,
+  icon,
+  isAdd = false,
+  isOpen,
+  onToggle,
+  below,
   children,
 }: {
-  name: ReactNode;
-  state?: ReactNode;
-  acts?: ReactNode;
-  children?: ReactNode;
+  name: string;
+  detail?: string | undefined;
+  /** How it stands, in a word or two at the end of the row. */
+  value?: string | undefined;
+  /** Whether `value` is something to do yet, such as to sign in. */
+  isToDo?: boolean;
+  icon?: ReactNode;
+  /** Adds one more of what the card lists. */
+  isAdd?: boolean;
+  /** Set by a parent that opens it itself. */
+  isOpen?: boolean;
+  onToggle?: () => void;
+  /** Shows whether it is open or not. */
+  below?: ReactNode;
+  children?: (close: () => void) => ReactNode;
 }) {
+  const [isOpened, setOpened] = useState(false);
+  const shows = isOpen ?? isOpened;
+  const toggle = onToggle ?? (() => setOpened(!shows));
+  const inside = (
+    <>
+      {isAdd ? <NewIcon /> : icon}
+      <span className="what">
+        <span>{name}</span>
+        {detail !== undefined && <span className="quiet">{detail}</span>}
+      </span>
+      {value !== undefined && <span className={isToDo ? "value" : "value quiet"}>{value}</span>}
+    </>
+  );
   return (
-    <div className="item" role="group" aria-label={typeof name === "string" ? name : undefined}>
-      <div className="what">
-        <strong>{name}</strong>
-        {state !== undefined && <span className="quiet">{state}</span>}
-      </div>
-      {acts !== undefined && <div className="does">{acts}</div>}
-      {children}
+    <div className="item" role="group" aria-label={name} data-add={isAdd ? "" : undefined}>
+      {children === undefined ? (
+        <div className="item-head">{inside}</div>
+      ) : (
+        <button type="button" className="item-head" aria-expanded={shows} onClick={toggle}>
+          {inside}
+          {!isAdd && <ChevronIcon />}
+        </button>
+      )}
+      {below !== undefined && below !== false && <div className="item-body">{below}</div>}
+      {shows && children !== undefined && (
+        <div className="item-body">{children(() => (shows ? toggle() : undefined))}</div>
+      )}
     </div>
   );
 }
@@ -56,20 +114,23 @@ export function Act({
   label,
   run,
   isRisky = false,
+  warning,
 }: {
   label: string;
   run: () => Promise<void>;
   /** Asks once more before it runs. */
   isRisky?: boolean;
+  /** What to know before saying yes to a risky one. */
+  warning?: string;
 }) {
   const action = useAction();
   const [isAsking, setAsking] = useState(false);
   if (isAsking) {
     return (
       <>
+        {warning !== undefined && <p className="quiet">{warning}</p>}
         <Button
           hierarchy="secondary"
-
           disabled={action.pending}
           onClick={() => void action.run(run).then(() => setAsking(false))}
         >
@@ -87,6 +148,7 @@ export function Act({
       <button
         type="button"
         className="plain"
+        data-risky={isRisky ? "" : undefined}
         disabled={action.pending}
         onClick={() => (isRisky ? setAsking(true) : void action.run(run))}
       >
@@ -97,27 +159,64 @@ export function Act({
   );
 }
 
-/** A field for a value that is stored and never shown again. */
-export function ValueForm({
-  label,
-  placeholder,
+/** Fields and the button that saves them, with whatever else can be done beside it. */
+export function SaveForm({
+  label = "Save",
+  isReady,
   save,
-  onClose,
+  onSaved,
+  beside,
+  children,
 }: {
-  label: string;
-  placeholder?: string;
-  save: (value: string) => Promise<void>;
-  onClose: () => void;
+  label?: string;
+  isReady: boolean;
+  save: () => Promise<void>;
+  onSaved: () => void;
+  beside?: ReactNode;
+  children: ReactNode;
 }) {
   const action = useAction();
-  const [value, setValue] = useState("");
   return (
     <form
       className="fields"
       onSubmit={(event) => {
         event.preventDefault();
-        void action.run(() => save(value.trim())).then((saved) => saved && onClose());
+        void action.run(save).then((isSaved) => isSaved && onSaved());
       }}
+    >
+      {children}
+      <Notice problem={action.problem} />
+      <div className="does">
+        <Button type="submit" disabled={action.pending || !isReady}>
+          {label}
+        </Button>
+        {beside}
+      </div>
+    </form>
+  );
+}
+
+/** A field for a value that is stored and never shown again. */
+export function ValueForm({
+  label,
+  placeholder,
+  save,
+  onSaved,
+  beside,
+}: {
+  label: string;
+  placeholder?: string;
+  save: (value: string) => Promise<void>;
+  onSaved: () => void;
+  beside?: ReactNode;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <SaveForm
+      isReady={value.trim() !== ""}
+      save={() => save(value.trim())}
+      onSaved={onSaved}
+      beside={beside}
     >
       <label>
         <span>{label}</span>
@@ -129,18 +228,8 @@ export function ValueForm({
           placeholder={placeholder}
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          autoFocus
         />
       </label>
-      <Notice problem={action.problem} />
-      <div className="does">
-        <Button type="submit" disabled={action.pending || value.trim() === ""}>
-          Save
-        </Button>
-        <button type="button" className="plain" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </form>
+    </SaveForm>
   );
 }

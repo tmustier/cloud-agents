@@ -1,3 +1,4 @@
+import { packWorkspace } from "./workspace-pack";
 import { SandboxProfile } from "./chrome-profile";
 import type { NetworkRoute } from "./runner-protocol";
 import type { ChromeProfile, ProfileAccess } from "./chrome-profile";
@@ -155,8 +156,8 @@ fi`;
 const TERMINAL_SECRETS = `if AGENT_SECRETS=$(${FETCH_SECRETS}); then eval "$AGENT_SECRETS"; else echo "Your secrets could not be loaded, so this terminal has none." >&2; fi
 export AGENT_SECRETS=1`;
 
-/** The knowledge base snapshot every new sandbox loads. */
-export { KB_OBJECT };
+/** The knowledge base snapshot every sandbox mounts: a squashfs image of the store with its search index. */
+export { KB_OBJECT, KB_TARBALL };
 
 export type EgressBinding = (init: { props: EgressProps }) => Fetcher;
 
@@ -182,19 +183,16 @@ const SAVE_EVERY_MS = 10 * 60_000;
 // agent-default (not a user rule): 2026-12-24 — tries at restoring a backup before giving up.
 const RESTORE_TRIES = 3;
 
-// tar exits with 1 when a file changed while it read it, which is to be expected while an agent works.
-const PACK = `
-mkdir -p ${SANDBOX_CWD} && touch ${SAVED}.new || exit
-nice -n 10 tar -cf - -C ${SANDBOX_CWD} . | nice -n 10 zstd -q > ${ARCHIVE}
-codes=("\${PIPESTATUS[@]}")
-[ "\${codes[0]}" -le 1 ] && [ "\${codes[1]}" = 0 ] && stat -c %s ${ARCHIVE}`;
-
 const UNPACK = `
 set -o pipefail
 mkdir -p ${SANDBOX_CWD} && find ${SANDBOX_CWD}/ -mindepth 1 -delete && zstd -dc | tar -x -C ${SANDBOX_CWD}`;
 
 function backupKeys(folder: string): [string, string] {
   return [`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`];
+}
+
+function archiveSlot(key: string): number {
+  return key.endsWith("/workspace-2.tar.zst") ? 2 : 1;
 }
 
 function keyAfter(key: string | undefined, folder: string): string {
@@ -260,7 +258,46 @@ export type TypingRequest = { site: string; wholeCard: boolean; ticket?: string 
 /** The port of the gateway that container/desktop/desktop starts. */
 const DESKTOP_PORT = 7420;
 
-const KB_OBJECT = "kb-store.tar.zst";
+const KB_OBJECT = "kb-store.sqfs";
+const KB = "/opt/kb";
+const KB_LOCK = `exec 9>${KB}.lock && flock 9`;
+const KB_MOUNT = `{ mountpoint -q ${KB}/store || mount -t squashfs -o loop,ro ${KB}/image.sqfs ${KB}/store; }`;
+/** Succeeds when what was published with etag `$1` is in place, mounting the image if this start lost the mount. */
+const KB_REUSE = `${KB_LOCK}
+[ "$(cat ${KB}/image.etag 2>/dev/null)" = "$1" ] && { [ -e ${KB}/store/REVISION ] || ${KB_MOUNT}; } && rm -f ${KB}/.failed`;
+/**
+ * Writes the image of etag $1 and size $2 from stdin and mounts it at /opt/kb/store, where the published index was
+ * built, since kb keys it by that path. The index cache holds a link to it, as kb also writes a lock there.
+ * A replaced image stays open to whatever still reads it.
+ */
+const KB_REPLACE = `${KB_LOCK}
+set -e
+trap 'rm -f ${KB}/next.sqfs' EXIT
+mountpoint -q ${KB}/store || rm -rf ${KB}/store
+mkdir -p ${KB}/store /opt/kb-index
+rm -f ${KB}/.failed ${KB}/image.etag
+cat > ${KB}/next.sqfs
+[ "$(stat -c %s ${KB}/next.sqfs)" = "$2" ] || { echo "image cut short" >&2; exit 1; }
+! mountpoint -q ${KB}/store || umount -l ${KB}/store
+mv -f ${KB}/next.sqfs ${KB}/image.sqfs
+${KB_MOUNT}
+ln -sfn store/REVISION ${KB}/REVISION
+rm -f /opt/kb-index/index-*
+ln -s ${KB}/store/.kb-index/index-*.sqlite /opt/kb-index/
+echo "$1" > ${KB}/image.etag`;
+/** What jobs published before images, which each machine unpacks and indexes itself, until an image is published. */
+const KB_TARBALL = "kb-store.tar.zst";
+const KB_UNPACK = `${KB_LOCK}
+set -e
+rm -rf ${KB}/unpack /opt/kb-index/index-* ${KB}/.failed ${KB}/image.etag
+mkdir -p ${KB}/unpack /opt/kb-index
+zstd -dc | tar -x -C ${KB}/unpack
+! mountpoint -q ${KB}/store || umount -l ${KB}/store
+rm -rf ${KB}/store
+mv ${KB}/unpack ${KB}/store
+ln -sfn store/REVISION ${KB}/REVISION
+HIA_INDEX_CACHE=/opt/kb-index python3 -I ${KB}/store/scripts/kb/kb find warm up >/dev/null 2>&1 || true
+echo "$1" > ${KB}/image.etag`;
 
 type ConnectionPayload = Parameters<Connection["request"]>[1];
 
@@ -735,7 +772,7 @@ export class Sandbox {
     if (!this.#container.running || this.#restoring.get() || this.#active > 0) {
       return;
     }
-    const hasChanged = await this.#hasChanged();
+    const hasChanged = await this.#hasChanged((await this.#loadWorkspace())?.r2Key);
     if (!isQuiet) {
       if (hasChanged) {
         this.#markUnsaved();
@@ -1057,7 +1094,10 @@ export class Sandbox {
     const marks = this.#marks;
     const wasBusy = this.#active > 0;
     const existing = await this.#loadWorkspace();
-    if (isRoutine && existing !== undefined && !(await this.#hasChanged())) {
+    const checking = Date.now();
+    const reuse = existing?.r2Key !== undefined && !(await this.#hasChanged(existing.r2Key));
+    const checkMs = Date.now() - checking;
+    if (isRoutine && reuse) {
       const record = { ...existing, savedAt: begun };
       await this.#saveWorkspaceRecord(record);
       return record;
@@ -1071,25 +1111,18 @@ export class Sandbox {
       });
     }
     const packing = Date.now();
-    const owner = await this.#loadOwner();
-    const r2Key = keyAfter(existing?.r2Key, `workspaces/${owner}/${this.#agentId}`);
-    const size = await this.#archiveWorkspace();
-    const uploading = Date.now();
-    const proc = await this.#container.exec(["cat", ARCHIVE]);
-    if (proc.stdout === null) {
-      throw new Error("Container exec did not expose stdout");
-    }
-    // R2 needs the length up front. Streamed, as a workspace can be larger than the Worker's memory.
-    await this.#files.put(r2Key, proc.stdout.pipeThrough(new FixedLengthStream(size)), {
-      httpMetadata: { contentType: "application/zstd" },
-      customMetadata: { owner, agentId: this.#agentId },
-    });
-    await this.#read(`rm -f ${ARCHIVE}; mv ${SAVED}.new ${SAVED}`);
+    const {
+      record,
+      size,
+      uploading,
+    }: { record: WorkspaceSnapshotRecord; size: number; uploading: number } = reuse
+      ? {
+          record: { image, r2Key: existing.r2Key, previous: existing.previous, savedAt: packing },
+          size: 0,
+          uploading: packing,
+        }
+      : await this.#uploadWorkspace(image, packing, existing);
     const snapshotting = Date.now();
-    const record: WorkspaceSnapshotRecord = { image, r2Key, savedAt: packing };
-    if (existing?.r2Key !== undefined) {
-      record.previous = { r2Key: existing.r2Key, savedAt: existing.savedAt };
-    }
     // Routine backups go without: each snapshot is kept for 30 days.
     if (!isRoutine && !this.#profile.selected) {
       try {
@@ -1107,6 +1140,8 @@ export class Sandbox {
       event: "workspace_saved",
       agentId: this.#agentId,
       isRoutine,
+      reusedArchive: reuse,
+      checkMs,
       size,
       packMs: uploading - packing,
       uploadMs: snapshotting - uploading,
@@ -1117,12 +1152,43 @@ export class Sandbox {
     return record;
   }
 
-  /** Whether anything in `/workspace` was written, renamed or removed since the last backup began. */
-  async #hasChanged(): Promise<boolean> {
-    const found = await this.#read(
-      `if [ -e ${SAVED} ]; then find ${SANDBOX_CWD}/ -cnewer ${SAVED} -print -quit; else echo unknown; fi`,
+  async #uploadWorkspace(
+    image: string,
+    savedAt: number,
+    existing: WorkspaceSnapshotRecord | undefined,
+  ) {
+    const owner = await this.#loadOwner();
+    const r2Key = keyAfter(existing?.r2Key, `workspaces/${owner}/${this.#agentId}`);
+    const size = await this.#archiveWorkspace(archiveSlot(r2Key));
+    const uploading = Date.now();
+    const proc = await this.#container.exec(["cat", ARCHIVE]);
+    if (proc.stdout === null) {
+      throw new Error("Container exec did not expose stdout");
+    }
+    // R2 needs the length up front. Streamed, as a workspace can be larger than the Worker's memory.
+    await this.#files.put(r2Key, proc.stdout.pipeThrough(new FixedLengthStream(size)), {
+      httpMetadata: { contentType: "application/zstd" },
+      customMetadata: { owner, agentId: this.#agentId },
+    });
+    await this.#read(
+      `rm -f ${ARCHIVE} ${SAVED}; if [ -e ${SAVED}.new ]; then mv ${SAVED}.new ${SAVED}; fi`,
     );
-    return found.trim() !== "";
+    const record: WorkspaceSnapshotRecord = { image, r2Key, savedAt };
+    if (existing?.r2Key !== undefined) {
+      record.previous = { r2Key: existing.r2Key, savedAt: existing.savedAt };
+    }
+    return { record, size, uploading };
+  }
+
+  /** Whether anything in `/workspace` was written, renamed or removed since the last backup began. */
+  async #hasChanged(key: string | undefined): Promise<boolean> {
+    if (key === undefined) {
+      return true;
+    }
+    const found = await this.#read(
+      `if [ -e ${SAVED} ] && [ "$(cat ${SAVED})" = ${archiveSlot(key)} ]; then find ${SANDBOX_CWD}/ -cnewer ${SAVED} -print -quit || echo unknown; else echo unknown; fi`,
+    );
+    return found !== "";
   }
 
   /** Deletes the workspace's backups, and has the next container start without them; false while one runs. */
@@ -1171,8 +1237,15 @@ export class Sandbox {
   }
 
   /** Packs `/workspace` into a file in the container; its size. */
-  async #archiveWorkspace(): Promise<number> {
-    const proc = await this.#container.exec(["bash", "-c", PACK]);
+  async #archiveWorkspace(slot: number): Promise<number> {
+    const pack = packWorkspace(
+      SANDBOX_CWD,
+      SAVED,
+      ARCHIVE,
+      this.#project.get() !== undefined,
+      slot,
+    );
+    const proc = await this.#container.exec(["bash", "-c", pack]);
     const { stdout, stderr, exitCode } = await proc.output();
     if (exitCode !== 0) {
       await this.#read(`rm -f ${ARCHIVE}`);
@@ -1352,7 +1425,7 @@ export class Sandbox {
           void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
         const kb = this.#loadKb().then(
-          () => Date.now() - begun,
+          (bytes) => (bytes === undefined ? undefined : { ms: Date.now() - begun, bytes }),
           () => undefined,
         );
         const project =
@@ -1362,13 +1435,14 @@ export class Sandbox {
                 () => Date.now() - begun,
                 () => undefined,
               );
-        void Promise.all([project, kb]).then(([projectMs, kbMs]) =>
+        void Promise.all([project, kb]).then(([projectMs, kbLoad]) =>
           this.#record({
             event: "sandbox_ready",
             instance: this.#running,
             reason,
             projectMs,
-            kbMs,
+            kbMs: kbLoad?.ms,
+            kbBytes: kbLoad?.bytes,
           }),
         );
         if (!isForScript) {
@@ -1696,32 +1770,49 @@ export class Sandbox {
     throw new Error(problem);
   }
 
-  async #loadKb(): Promise<void> {
-    const check = await this.#container.exec(["sh", "-c", "test -e /opt/kb/.ready"]);
-    if ((await check.exitCode) === 0) {
-      return;
+  /** The bytes it downloaded, none when the machine had what was published; undefined if it failed. */
+  async #loadKb(): Promise<number | undefined> {
+    const published = (await this.#kb.head(KB_OBJECT)) ?? (await this.#kb.head(KB_TARBALL));
+    if (published === null) {
+      await this.#failKb("no snapshot published");
+      return undefined;
     }
-    const object = await this.#kb.get(KB_OBJECT);
+    const reuse = await this.#container.exec(["sh", "-c", KB_REUSE, "kb", published.etag]);
+    if ((await reuse.exitCode) === 0) {
+      return 0;
+    }
+    const object = await this.#kb.get(published.key);
     if (object === null) {
-      const proc = await this.#container.exec(["sh", "-c", failKbScript("no snapshot published")]);
-      await proc.exitCode;
-      return;
+      await this.#failKb("no snapshot published");
+      return undefined;
     }
-    const unpack = [
-      "set -e",
-      "rm -rf /opt/kb && mkdir -p /opt/kb/store",
-      "zstd -dc | tar -x -C /opt/kb/store",
-      "mv /opt/kb/store/REVISION /opt/kb/REVISION",
-      "touch /opt/kb/.ready",
-      "HIA_INDEX_CACHE=/opt/kb-index python3 -I /opt/kb/store/scripts/kb/kb find warm up >/dev/null 2>&1 || true",
-    ].join("\n");
-    const process = await this.#container.exec(
-      ["sh", "-c", `(${unpack}) || ${failKbScript("unpack failed")}`],
-      {
-        stdin: object.body,
-      },
+    const load = await this.#container.exec(
+      [
+        "sh",
+        "-c",
+        object.key === KB_OBJECT ? KB_REPLACE : KB_UNPACK,
+        "kb",
+        object.etag,
+        String(object.size),
+      ],
+      { stdin: object.body },
     );
-    await process.exitCode;
+    if ((await load.exitCode) !== 0) {
+      await this.#failKb("loading it failed");
+      return undefined;
+    }
+    return object.size;
+  }
+
+  async #failKb(reason: string): Promise<void> {
+    const proc = await this.#container.exec([
+      "sh",
+      "-c",
+      `mkdir -p ${KB} && echo "$1" > ${KB}/.failed`,
+      "kb",
+      reason,
+    ]);
+    await proc.exitCode;
   }
 
   async #open(epoch: number, token: string, events: TransportEvents): Promise<Transport> {
@@ -1757,10 +1848,6 @@ export class Sandbox {
       },
     };
   }
-}
-
-function failKbScript(reason: string): string {
-  return `mkdir -p /opt/kb && echo '${reason}' > /opt/kb/.failed`;
 }
 
 async function pump(

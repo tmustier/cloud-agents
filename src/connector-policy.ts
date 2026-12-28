@@ -246,7 +246,7 @@ export function withAccess(connector: Connector, access: unknown): Connector {
 const AGENT_MAY: Readonly<Record<Connector["access"], string>> = {
   read: "You can only read there.",
   write: "You can read freely; a change waits for your owner's approval.",
-  open: "You can read and make changes without asking. When its server wants your owner to confirm a call, as Gmail does before it sends, they are shown it and the call pauses until they answer.",
+  open: "You can read and make changes without asking. When its server wants your owner to confirm a call, as Gmail does before it sends, they are shown it as an approval card and the call pauses until they answer.",
 };
 
 /** What an agent is told of the servers its owner added; undefined for none. */
