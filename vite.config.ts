@@ -39,6 +39,8 @@ export default defineConfig((run) => ({
     ],
   },
   ssr: { optimizeDeps: inDependencies },
+  // Tests run the code as it was when they began: a file saved meanwhile would reload the page or restart the Worker.
+  ...(process.env["OFFLINE_WATCH"] === "off" && { server: { watch: null, hmr: false } }),
   plugins: process.env["VITEST"] ? [] : [cloudflare(pluginOptions(run))],
   fmt: {
     ignorePatterns: [".cloudflare/**", ".wrangler/**", "clients/**", "container/**", "docs/**"],

@@ -15,7 +15,15 @@ import {
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
 import { DurableObjectOAuthClientProvider } from "agents";
 import { MCPClientManager } from "agents/mcp/client";
-import { connectorById, gate, isRead, normalizeCallResult, toolName } from "./connector-policy";
+import {
+  connectorById,
+  gate,
+  isRead,
+  normalizeCallResult,
+  offeredTools,
+  toolName,
+} from "./connector-policy";
+import type { KeptTools } from "./connector-policy";
 import type {
   CallResult,
   CatalogTool,
@@ -139,11 +147,14 @@ function toMcpTools(rawTools: ReadonlyArray<unknown>): Array<McpTool> {
   return tools;
 }
 
+const toolsKey = (id: string) => `connectorTools:${id}`;
+
 /**
  * Control-side connector registry: owns OAuth sign-in callbacks, token storage, refresh, and tool catalog discovery.
  */
 export class Connectors {
   readonly mcp: MCPClientManager;
+  readonly #storage: DurableObjectStorage;
   readonly #origin: () => string;
   /** The built-in connectors and those the owner added. */
   readonly #all: () => ReadonlyArray<Connector>;
@@ -154,6 +165,7 @@ export class Connectors {
     appOf: (connector: Connector) => OwnApp | undefined,
     all: () => ReadonlyArray<Connector>,
   ) {
+    this.#storage = storage;
     this.#origin = origin;
     this.#all = all;
     const lookup = (serverId: string): StaticClient | undefined => {
@@ -256,25 +268,49 @@ export class Connectors {
 
   async catalog(): Promise<Array<CatalogTool>> {
     await this.mcp.waitForConnections({ timeout: 10_000 });
-    const all = this.#all();
-    return toMcpTools(this.mcp.listTools()).flatMap((tool) => {
-      const connector = all.find(({ id }) => id === tool.serverId);
-      const g = connector && gate(connector, tool);
-      if (connector === undefined || g === undefined) {
-        return [];
+    const listed = toMcpTools(this.mcp.listTools());
+    return this.#all().flatMap((connector) =>
+      this.#offered(connector, listed).flatMap((tool) => {
+        const g = gate(connector, tool);
+        if (g === undefined) {
+          return [];
+        }
+        return [
+          {
+            connector: connector.id,
+            name: tool.name,
+            description: tool.description ?? "",
+            inputSchemaJson: JSON.stringify(tool.inputSchema),
+            gate: g,
+            read: isRead(connector, tool),
+          },
+        ];
+      }),
+    );
+  }
+
+  #offered({ id, url }: Connector, listed: ReadonlyArray<McpTool>): Array<McpTool> {
+    const { kv } = this.#storage;
+    const kept = kv.get<KeptTools>(toolsKey(id));
+    const state = this.mcp.mcpConnections[id]?.connectionState;
+    const tools = offeredTools({ id, url }, state, listed, kept);
+    if (state === "ready") {
+      const now: KeptTools = { url, tools };
+      if (JSON.stringify(now) !== JSON.stringify(kept)) {
+        kv.put(toolsKey(id), now);
       }
-      const read = isRead(connector, tool);
-      return [
-        {
-          connector: connector.id,
-          name: tool.name,
-          description: tool.description ?? "",
-          inputSchemaJson: JSON.stringify(tool.inputSchema),
-          gate: g,
-          read,
-        },
-      ];
-    });
+    }
+    return tools;
+  }
+
+  /** Ends a connector's sign-in, and what it offered with it. */
+  async disconnect(id: string): Promise<boolean> {
+    this.#storage.kv.delete(toolsKey(id));
+    const isRegistered = this.mcp.listServers().some((row) => row.id === id);
+    if (isRegistered) {
+      await this.mcp.removeServer(id);
+    }
+    return isRegistered;
   }
 
   /** Read a bearer token stored in MCPClientManager transport headers (for servers connected before Vault storage). */

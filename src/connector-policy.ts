@@ -285,6 +285,26 @@ export type McpTool = {
   serverId: string;
 };
 
+/** What a connector's server listed when it could last be asked. */
+export type KeptTools = { url: string; tools: Array<McpTool> };
+
+/**
+ * The tools a connector offers: those it lists now, or while it connects again or can't be reached, those it last did.
+ * An agent reads them once, as it wakes, and a call that waited for its owner fails if its tool is missing then.
+ */
+export function offeredTools(
+  { id, url }: Pick<Connector, "id" | "url">,
+  state: string | undefined,
+  listed: ReadonlyArray<McpTool>,
+  kept: KeptTools | undefined,
+): Array<McpTool> {
+  const now = listed.filter((tool) => tool.serverId === id);
+  if (state === "ready" || now.length > 0 || kept?.url !== url) {
+    return now;
+  }
+  return kept.tools;
+}
+
 export type Gate = "run" | "approve";
 
 export function isRead(connector: Connector, tool: Pick<McpTool, "name" | "annotations">): boolean {
