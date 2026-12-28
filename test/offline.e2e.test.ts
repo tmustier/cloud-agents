@@ -1053,7 +1053,32 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(isJsonObject(shared) && shared["changedAgents"]).toHaveLength(2);
     expect(await seen()).toEqual(sorted([first, below]));
     expect((await bob("POST", `/agents/${first}/project`, { project: null })).status).toBe(403);
+    const affected = `/projects/${tripId}/agents`;
+    expect((await admin("GET", affected)).json).toMatchObject([
+      { name: expect.any(String), child: false, archived: false },
+      { name: expect.any(String), child: true, archived: false },
+    ]);
+    const { press, shows, during, until } = await openPage("/settings/projects", {
+      width: 390,
+      height: 800,
+    });
+    await during(async () => {
+      const tripRow = '.settings .item[aria-label="Trip"]';
+      await press(`${tripRow} .item-head`);
+      await press(`${tripRow} [data-risky]`);
+      await shows("Everyone keeps the access they have now.");
+      await shows("2 agents · 1 active family");
+      await press(`${tripRow} summary`);
+      await until(
+        `document.querySelector('${tripRow} details[open]')?.innerText.includes('(child)')`,
+      );
+      await press(`${tripRow} .does .does .plain`);
+      await until(`document.querySelector('${tripRow} details') === null`);
+      await press(`${tripRow} input[value="private"]`);
+      await shows("2 agents · 1 active family");
+    });
     const checkShared = async () => {
+      expect((await bob("GET", affected)).status).toBe(404);
       const sharedRows = await sees();
       expect(sharedRows).toHaveLength(2);
       for (const row of sharedRows) {

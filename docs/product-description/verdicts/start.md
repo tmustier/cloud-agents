@@ -12,7 +12,7 @@
 | ST10 | fixed | MoveDialog explains whole-family movement, retained repositories, replacement sharing and destination access, rather than implying the setting follows the agent. |
 | ST11 | fixed | Destination text compares the normalized No project value to the initial choice before showing (web/project-move.tsx). |
 | ST12 | duplicate | H-21. The wide chat header does not label the repository. The list can show project and Move shows membership; no extra chat banner added (web/chat.tsx). |
-| ST13 | left | The project row shows the active head count and Remove now says “Its agents stay, in no project.” It still does not explain retained grants or offer Undo (web/settings-projects.tsx). |
+| ST13 | fixed | Remove names the project, explains No project and retained access, and expands the count into names including children and archived agents. Keep cancels before confirmation. No Undo offered. Chrome and offline sharing test. |
 | ST14 | fixed | Move now says each agent keeps its repository. Settings now calls the project default “Repository”; it does not change existing checkouts. |
 | ST15 | fixed | Alt+Shift+Enter in an owned projectless chat opens project=none. Alt+Enter reaches an available queue; it does not discard a draft to open New agent (web/chat.tsx, web/palette.tsx). |
 | ST16 | fixed | Missing-project, missing-GitHub-login and timeout notices use owner-facing language in web/api.ts and web/hooks.ts. |
@@ -20,7 +20,7 @@
 | ST18 | left | The wide root deliberately mounts New agent next to the list. A different idle screen is a product choice (web/main.tsx). |
 | ST19 | left | The page still lacks explicit runner, branch, initial name and network controls; adding CLI-level setup is a new flow. |
 | ST20 | gone | The project-heading + buttons are gone. A list + and a separately labelled attachment button remain (web/agent-list.tsx, web/message-box.tsx). |
-| ST21 | left | Contextual labels remain. The Settings number counts live heads; the family operation can affect more agents (src/agent-projects.ts). |
+| ST21 | fixed | Settings and CLI label the family count. Explicit sharing and removal read the total and active families together, with names on demand. AgentProjects.affected and the offline browser test cover children and project access; storage test covers archived heads. Context-specific command labels remain. |
 | ST22 | fixed | forMember omits the project ID and name for read and prompt shares. A project grant shares its agents, not the project. Offline checks cover the owner, a member and a second admin across /projects, /list, /agents?shared=1 and page bootstrap. |
 | ST23 | gone | The list and its approval data use a single refresh with one failure notice (useAgents). |
 | ST24 | fixed | New: a stale explicit project address could fall back to a different remembered project. It now requires an explicit place choice (NewAgent). |

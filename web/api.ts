@@ -21,7 +21,7 @@ import type {
 import type { Details, ShownDetails } from "../src/details.ts";
 import type { SecretSummary, SecretUse } from "../src/secrets.ts";
 import type { Sharing } from "../src/sharing.ts";
-import type { AgentProject, ProjectChange } from "../src/agent-projects.ts";
+import type { AffectedAgent, AgentProject, ProjectChange } from "../src/agent-projects.ts";
 import type { Limits } from "../src/plan-limits.ts";
 import type { Found } from "../src/said.ts";
 import type { AgentUsage, UsageReport } from "../src/usage.ts";
@@ -372,6 +372,7 @@ export const api = {
     write<Workspace>("/workspace", { sharing }, TIMEOUT_MS, "PUT"),
   projects: async (): Promise<Array<ProjectRow>> =>
     (await read<{ projects: Array<ProjectRow> }>("/projects")).projects,
+  affectedAgents: (id: string) => read<Array<AffectedAgent>>(`/projects/${id}/agents`),
   addProject: (of: ProjectChange & { name: string }) => write<AgentProject>("/projects", of),
   /** A `sharing` shares the agents in it so at once; null lets new ones follow the workspace. */
   changeProject: (id: string, of: ProjectChange) => change(`/projects/${id}`, of, "PUT"),

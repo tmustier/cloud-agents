@@ -406,6 +406,16 @@ async function answerApi(
         slackUserId: user?.slackUserId ?? null,
       });
     }
+    if (
+      request.method === "GET" &&
+      parts[0] === "projects" &&
+      parts.length === 3 &&
+      parts[1] !== undefined &&
+      parts[2] === "agents"
+    ) {
+      const affected = await control.affectedAgents(parts[1]);
+      return affected === undefined ? json({ error: "no such project" }, 404) : json(affected);
+    }
     if (parts[0] === "projects" && parts.length <= 2) {
       const id = parts[1];
       if (request.method === "GET" && id === undefined) {

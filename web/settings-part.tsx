@@ -121,7 +121,7 @@ export function Act({
   /** Asks once more before it runs. */
   isRisky?: boolean;
   /** What to know before saying yes to a risky one. */
-  warning?: string;
+  warning?: ReactNode;
 }) {
   const action = useAction();
   const [isAsking, setAsking] = useState(false);
@@ -150,7 +150,7 @@ export function Act({
   if (isAsking) {
     return (
       <div ref={buttons} className="does">
-        {warning !== undefined && <p className="quiet">{warning}</p>}
+        {warning !== undefined && <div className="quiet">{warning}</div>}
         <Button
           hierarchy="secondary"
           disabled={action.pending}

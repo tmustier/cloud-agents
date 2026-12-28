@@ -65,6 +65,30 @@ describe("projects", () => {
     expect(projects.ofRepo("ada/website").name).toBe("Our site");
   });
 
+  it("names every agent removal or sharing affects, not just active family heads", () => {
+    const { projects, sql, where } = setUp([
+      ["parent", null],
+      ["child", null, "parent"],
+      ["old", null],
+      ["other", null],
+    ]);
+    sql.exec("ALTER TABLE agents ADD COLUMN name TEXT");
+    sql.exec("UPDATE agents SET name = upper(id)");
+    sql.exec("UPDATE agents SET archived_at = 5 WHERE id = 'old'");
+    const trip = projects.add({ name: "Trip" });
+    expect(projects.affected(trip.id)).toEqual([]);
+    projects.put(["parent", "child", "old"], trip.id);
+    expect(projects.all()).toEqual([{ ...trip, agents: 1 }]);
+    expect(projects.affected(trip.id)).toEqual([
+      { name: "PARENT", archived: false, child: false },
+      { name: "CHILD", archived: false, child: true },
+      { name: "OLD", archived: true, child: false },
+    ]);
+    projects.remove(trip.id);
+    expect(projects.affected(trip.id)).toBeUndefined();
+    expect(where()).toEqual({ parent: null, child: null, old: null, other: null });
+  });
+
   it("hold the agents put in them and let them go when removed", () => {
     const { projects, where } = setUp([
       ["a", null],

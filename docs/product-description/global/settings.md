@@ -96,7 +96,7 @@ Source: `web/settings-details.tsx`, `src/addresses.ts`.
 
 ### Projects
 
-`/settings/projects` lists names, repository and sharing where applicable, and agent counts. Open a row to edit it. “Remove” warns “Its agents stay, in no project.” “New project” appears once the list loads and submits with “Create”. Changing a project’s sharing can affect existing agents, unlike the workspace default. See [Projects](../chat/projects.md).
+`/settings/projects` lists names, repository and sharing where applicable, and family counts. Each unarchived top-level agent counts once, including pinned ones. Open a row to edit it. “Remove” names the project and explains that agents move to No project and keep their current access. The count opens a list of affected agents, including children and archived agents. An explicit change of sharing shows the same breakdown before Save. “New project” appears once the list loads and submits with “Create”. Changing a project’s sharing can affect existing agents, unlike the workspace default. See [Projects](../chat/projects.md).
 
 Source: `web/settings-projects.tsx`.
 

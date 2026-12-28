@@ -6396,6 +6396,15 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   color: var(--semantic-color-text-negative);
 }
 
+.affected-agents {
+  margin-block-start: 8px;
+  overflow-wrap: anywhere;
+}
+
+.affected-agents summary {
+  cursor: pointer;
+}
+
 .does .notice,
 .does > .quiet {
   flex-basis: 100%;

@@ -2203,6 +2203,10 @@ export class Control extends DurableObject<Env> {
     return this.#projects.all();
   }
 
+  affectedAgents(id: string) {
+    return this.#projects.affected(id);
+  }
+
   project(id: string): AgentProject | undefined {
     return this.#projects.get(id);
   }
