@@ -8,7 +8,7 @@
 | PD-6 | duplicate | L7. Fine pointer and keyboard focus expose the same named buttons. |
 | PD-7 | gone | Show changed files is in wide More even with no changes. Opened the empty Changes pane alongside Notes in Chrome. |
 | PD-8 | left | Enter still follows the primary pointer, not keyboard attachment. No new persistent hint added to the composer (web/message-box.tsx). |
-| PD-9 | left | The 860 and 1200 px breakpoints deliberately allow list plus one pane before there is room for all three (web/page.css, web/hooks.ts). |
+| PD-9 | duplicate | W-16. The 860 and 1200 px breakpoints deliberately allow list plus one pane before there is room for all three (web/page.css, web/hooks.ts). |
 | PD-10 | fixed | Reset the sheet on widening. Opened Rain alerts More at 390, widened to 1024 and returned to 390; the sheet stayed closed. |
 | PD-11 | fixed | Layout changes clear a swiped tray and cancel a + drag, including its drop marker and animation frame (web/agent-list.tsx, web/drag-new.ts). |
 | PD-12 | duplicate | L6. Shared rows have no left or right action. |
@@ -17,7 +17,7 @@
 | PD-15 | fixed | Touch padding now targets decision buttons rather than the approval’s argument summary (web/page.css). |
 | PD-16 | left | Some touch targets, including project filters, remain visually below 44 px. Several buttons extend hit areas separately. A global density change is not implied by the old measurements. |
 | PD-17 | left | The wide list still reserves 300 px. Making it responsive trades room with the chat and work pane; no width preference was specified. |
-| PD-18 | left | Approval cards can still occupy substantial height. They are actionable tool decisions, not the removed list answer pills. Compacting them could obscure what is approved. |
+| PD-18 | duplicate | AP-7. Approval cards can still occupy substantial height. They are actionable tool decisions, not the removed list answer pills. Compacting them could obscure what is approved. |
 | PD-19 | left | A horizontally overflowing region keeps the gesture while a table that fits does not. This preserves direct horizontal scrolling (scrollsSideways). |
 | PD-20 | gone | Old unread-only filtering is gone. Marking a row read can still move it to another section, matching the new section model. |
 | PD-21 | fixed | Named CSS anchor follows More instead of the window edge; confirmed matching right edges at 860 in a 1440 px preview with Changes open. Unsupported browsers use the edge fallback. |

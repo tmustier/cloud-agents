@@ -16,7 +16,9 @@ On a phone the list opens first; from 860 px the right side of `/` is already �
 
 The card shows Project, Model and available thinking and speed choices. Project offers “No project”, existing projects with repository notes and then “Repositories” not already represented. Search tests every space-separated word against name and note, ignoring case. “New project” stays available and a search without results offers to make that name. Creating it here gives it no repository. The project is saved even if the owner never starts the task.
 
-A list tap and a drag are distinct: 8 px with a mouse or 28 px by touch starts dragging. Releasing on a project picks its address. Moving near the list edge after leaving the edges scrolls. Escape cancels an active drag. A touch that slides slightly but lifts in or near the button can still be a tap.
+On a phone a tap on the bottom-right + opens the form. Holding it for 260 ms or sliding up 28 px by touch reveals [project choices above the thumb](../pictures/current/plus-projects.png). Recent projects come first, followed by others known to this device and “No project”. Lift level with one to choose it. Lift on the + to leave the choices open for a tap. Press the cross, press outside or use Escape to close. With no known projects a tap still works. A row swipe hides the whole control.
+
+On a wide screen the + is in the bar. A list tap and a drag are distinct: 8 px with a mouse or 28 px by touch starts dragging. Releasing on a project picks its address. Moving near the list edge after leaving the edges scrolls. Escape cancels an active drag. A touch that slides slightly but lifts in or near the button can still be a tap.
 
 ### Ending at once
 
@@ -28,11 +30,13 @@ Send commits the displayed task, completed file IDs, model, thinking, speed and 
 
 ### While the agent works
 
+If the owner swipes back after Send, the new chat does not pull them out of the list. A start that finishes during a swipe waits to see whether the gesture completes; a cancelled swipe can still enter the new chat. A second + opens an empty box for a different task immediately. If the first start fails after leaving, a notice reports it and the old draft returns before any new words.
+
 The agent can already be running before its chat opens. The page refreshes the list after the start returns. The chat replaces the starting address only if the original form is still there at that address. Voice has its own path: the first spoken task starts the agent without consuming the written draft; later speech can follow it into chat.
 
 ### When it ends
 
-Success clears the submitted draft. Failure leaves it for another try. Repeating the same typed request in the same tab reuses its request ID even after reload; changing any submitted input starts a distinct request. A lost answer is not proof that the first agent was never made. The first name uses up to 60 characters of the task; a judged title can replace it while it still matches the automatic name.
+Success clears the submitted draft. Failure leaves it for another try. An unchanged retry can reuse its request ID. The tab keeps the pending key separately from a new draft. On reload, a matching accepted start removes the pending task from recovery. Changing a setting changes the request identity. A lost answer is not proof that the first agent was never made. The first name uses up to 60 characters of the task; a judged title can replace it while it still matches the automatic name.
 
 ```mermaid
 stateDiagram-v2
@@ -46,7 +50,7 @@ stateDiagram-v2
     Elsewhere --> Elsewhere: accepted in background
 ```
 
-Source: `web/new-agent.tsx`, `web/project-picker.tsx`, `web/last-choice.ts`, `web/model-picker.tsx`, `web/message-box.tsx`, `web/draft.ts`, `web/drag-new.ts`, `web/hooks.ts`, `src/control.ts`, `src/outcome.ts`, `test/offline.e2e.test.ts`.
+Source: `web/new-agent.tsx`, `web/project-picker.tsx`, `web/last-choice.ts`, `web/model-picker.tsx`, `web/message-box.tsx`, `web/draft.ts`, `web/drag-new.ts`, `web/hold-new.tsx`, `web/hooks.ts`, `src/control.ts`, `src/outcome.ts`, `test/offline.e2e.test.ts`.
 
 ## Variants
 
@@ -63,7 +67,7 @@ Source: `web/new-agent.tsx`, `web/project-picker.tsx`, `web/last-choice.ts`, `we
 | | Before it becomes a run | While the agent works |
 | --- | --- | --- |
 | Stop | No Stop for an unsubmitted task | Once listed, stop from the agent’s chat. |
-| Another message | Edit the draft | A second new-agent form waits for this start; chat supports follow-ups. |
+| Another message | Edit the draft | A second new-agent form can take another task; the old request cannot redirect it. |
 | Go elsewhere | A single draft follows the owner | A late answer does not take over another chat. |
 | Agent finishes, asks or fails | Other agents remain live | The new one can finish before opening. |
 | Another approval or question | No approval required just to type | An approval may surface in the list. |
@@ -97,6 +101,8 @@ Source: `web/new-agent.tsx`, `web/project-picker.tsx`, `web/last-choice.ts`, `we
 **Phone and desktop.** The phone keyboard may open before the composer mounts. The wide page keeps the list available.
 
 **Keyboard and assistive technology.** The start heading announces changes politely. Alt+Shift+Enter in an owned chat with no project opens the explicit no-project form.
+
+[Repository lookup unavailable with the keyboard open](../pictures/current/start-without-github.png): the retry sits in the notice so the settings still fit at 390 × 383.
 
 ## Edge cases
 

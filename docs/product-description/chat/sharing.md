@@ -38,7 +38,7 @@ The dialog closes on submit. The Worker changes this agent and all agents below 
 
 ### While the agent works
 
-Owner and member watch one conversation. A message sent now can steer the run or wait. Stop in the message box ends that run for everyone. The stopping person can get their own waiting text back; other writers’ queued messages stay in the queue, with their author and attachments, for the next run. This is different from stopping a whole family. A member cannot decide an owner approval or use the owner’s model controls.
+Owner and member watch one conversation. A message sent now can steer the run or wait. Stop in the message box ends that run for everyone. Unconsumed human messages, including another writer’s, are withdrawn. They remain in the transcript with author and attachments. They do not reappear in a different person’s editor or replay on the next run. A member waiting on a gated call sees who must decide; a message sent meanwhile says “Queued until the owner decides”. This is different from stopping a whole family. A member cannot decide an owner approval or use the owner’s model controls.
 
 ### When it ends
 
@@ -73,7 +73,7 @@ Source: `web/agent-list.tsx`, `web/chat.tsx`, `web/sharing.tsx`, `web/diff.tsx`.
 
 | Event | Before it becomes a run | While the agent works |
 | --- | --- | --- |
-| Stop | Cancel abandons an unsaved choice. | Stopping the run preserves other people’s queued inputs. |
+| Stop | Cancel abandons an unsaved choice. | Stopping the run records all unconsumed human messages as withdrawals. |
 | Sending another message meanwhile | The dialog is modal; nothing can be sent from this chat while it is open. | A second message from the member, or one from the owner, steers the same run. Each shows with its author's name on the other's screen. The model reads them in arrival order. |
 | Going elsewhere in the page | The dialog belongs to the chat: leaving closes it without saving. A member's unsent text is kept as their own draft for this agent. | The member can leave; they will not be told when it ends. |
 | The agent finishes, asks or fails meanwhile | No effect on the dialog. | Owner: unread, needs you, alert. Member: the row's line changes. |

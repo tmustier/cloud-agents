@@ -31,7 +31,7 @@ stateDiagram-v2
 
 ### Starting
 
-Press Send or use the [keyboard](composing.md#text-and-keys). A blank message, an upload, active recording or recording/model mismatch blocks submission. In an existing chat the page clears the editor, follows the end and shows a right-hand bubble with “Sending…”. The list may show work before the server has accepted it. The owner can type again immediately. The [new-agent screen](../start/new-agent.md) instead waits for the request to succeed before clearing.
+Press Send or use the [keyboard](composing.md#text-and-keys). A blank message, an upload, active recording or recording/model mismatch blocks submission. In the archive the box first says “Send to restore”; sending reactivates just the recipient. In an existing chat the page clears the editor, follows the end and shows a right-hand bubble with “Sending…”. The list may show work before the server has accepted it. The owner can type again immediately. The [new-agent screen](../start/new-agent.md) instead waits for the request to succeed before clearing.
 
 The queue option is available while busy or another send is on its way. Hold the arrow for 380 ms, right-click it, or use Alt+Enter on desktop. The shortcut queues directly. The menu item says “Queue after this run”. A move of more than 10 px before the hold takes cancels the hold. The menu can be dismissed without sending. Normal Send always asks to steer, including a quick second press before the page has seen the run start.
 
@@ -75,15 +75,15 @@ The square asks the Worker to abort this run. It does not stop child agents, rem
 
 ### Stop racing a send
 
-The page waits for its outstanding sends to this agent before requesting Stop. This avoids a delayed local request immediately starting it again. It also means a slow request delays Stop. Already delivered work can begin before Stop reaches it. Another device or a message still in transit after a timeout can start a new run. Stop is not cancellation of an HTTP request.
+Stop goes to the Worker immediately, even if this page still has a slow send outstanding. The page then checks the earlier sends by operation id. A late catch-up stops only if one of those is still pending. A new, unrelated run is not a reason to stop again. Already delivered work can begin before Stop reaches it. Another device or a message still in transit after a timeout can start a new run. Stop is not cancellation of an HTTP request.
 
 ### Stop while an approval waits
 
-The steer has not bypassed the approval. Stop ends the run. The person’s own unconsumed inputs are recorded as above. Another author’s inputs stay queued. [Approvals](approvals.md) describes what happens to the card and late decisions.
+The steer has not bypassed the approval. Stop ends the run. Unconsumed messages from the owner, another member or Slack are withdrawn and recorded with their author. Kept wakes are distinct. [A stopped run](../pictures/current/run-stopped.png) can show who stopped it. [Approvals](approvals.md) describes what happens to the card and late decisions.
 
 ### "Stop it and its agents" (stopping the agent)
 
-The menu’s family action is “Stop this agent and those it started”. It applies down the tree, including background schedules and watches, portals and running machines. See [header and menu](header-and-menu.md) and [wakes](watches-schedules-portals.md). Stopping from another tab, a client or a parent uses the same Worker-side withdrawal handling when it aborts the run.
+The menu says “Stop this agent”, “Stop it and its agent”, or gives the count below it. It applies down the tree, including background schedules and watches, portals and running machines. See [header and menu](header-and-menu.md) and [wakes](watches-schedules-portals.md). Stopping from another tab, a client or a parent uses the same Worker-side withdrawal handling when it aborts the run.
 
 Source: `src/agent.ts` (`#abortRun`, `abort`, `stop`), `src/index.ts`, `web/chat.tsx`, `web/message-box.tsx`, `web/page.css`.
 

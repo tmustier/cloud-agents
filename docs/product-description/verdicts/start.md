@@ -11,7 +11,7 @@
 | ST9 | left | Filters represent active families. Empty projects are accessible in the picker and Settings; adding all of them to the list would change the strip’s scope. |
 | ST10 | fixed | MoveDialog explains whole-family movement, retained repositories, replacement sharing and destination access, rather than implying the setting follows the agent. |
 | ST11 | fixed | Destination text compares the normalized No project value to the initial choice before showing (web/project-move.tsx). |
-| ST12 | left | The wide chat header does not label the repository. The list can show project and Move shows membership; no extra chat banner added (web/chat.tsx). |
+| ST12 | duplicate | H-21. The wide chat header does not label the repository. The list can show project and Move shows membership; no extra chat banner added (web/chat.tsx). |
 | ST13 | left | Settings shows the active head count and removal consequence outside confirmation. No separate project recovery or expanded confirmation added (web/settings-projects.tsx). |
 | ST14 | fixed | Move now says each agent keeps its repository. Settings already labels the checkout as the one new agents start in. |
 | ST15 | fixed | Alt+Shift+Enter in an owned projectless chat opens project=none. Alt+Enter reaches an available queue; it does not discard a draft to open New agent (web/chat.tsx, web/palette.tsx). |
@@ -25,3 +25,4 @@
 | ST23 | gone | The list and its approval data use a single refresh with one failure notice (useAgents). |
 | ST24 | fixed | New: a stale explicit project address could fall back to a different remembered project. It now requires an explicit place choice (NewAgent). |
 | ST25 | fixed | New: moving a child also moves ancestors and siblings, not just its descendants. MoveDialog now describes Control.moveAgent’s full family scope. |
+| ST26 | fixed | New: when a repository lookup failed, Retry and a repeated reason pushed the thinking choices under the phone keyboard. Moved Retry beside the reason and verified at 390 × 383 including the offline test. |
