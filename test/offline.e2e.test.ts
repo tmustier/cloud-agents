@@ -1301,6 +1301,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }
   };
 
+  const offered = async (where: JsonObject) => {
+    const id = await start("/offered schedule network_route", where);
+    await says(id, "assistant", "Offered: ");
+    const entries = await rows(`/agents/${id}/transcript`);
+    return String(entries.find(({ role }) => role === "assistant")?.["text"]);
+  };
+
+  it("offers only the scheduling and routing tools of the actual machine", async () => {
+    const sandbox = await offered({});
+    expect(sandbox).toContain('"name":"schedule"');
+    expect(sandbox).toContain('"name":"network_route"');
+    expect(sandbox).toContain('"script_minutes"');
+    await onRunner("tools", async (cwd) => {
+      const runner = await offered({ target: "runner:tools", cwd });
+      expect(runner).toContain('"name":"schedule"');
+      expect(runner).not.toContain('"name":"network_route"');
+      expect(runner).not.toMatch(/"script(_minutes)?"|your sandbox/);
+    });
+  });
+
   it("works on this machine through a runner", async () => {
     await onRunner("here", async (cwd) => {
       writeFileSync(join(cwd, "seed.txt"), "from the runner\n");

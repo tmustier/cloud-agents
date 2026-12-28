@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { imagesOf } from "../src/images";
 import { applyTimelineEvent, IDLE, readTimelineEvents } from "../src/timeline";
 import type { Timeline, TimelineEntry, TimelineEvent } from "../src/timeline";
-import { formatDeliveredMessage } from "../src/protocol";
+import { formatDeliveredMessage, withoutFileList } from "../src/protocol";
 import { TimelineFeed, toTimelineEntry } from "../src/timeline-view";
 
 type Source = Pick<EntryRecord, "kind" | "model" | "data"> & { id: number };
@@ -290,6 +290,12 @@ it("shows the files of a message, not what the model was told about them", () =>
     text: "Look at this",
     files,
   });
+  expect(text).not.toContain("your sandbox");
+  expect(
+    withoutFileList(
+      "Look at this\n\nAttached files (use read_file_ref with the fileId to inspect or save to your sandbox):\n- fileId=f1",
+    ),
+  ).toBe("Look at this");
   const entry = toTimelineEntry({
     id: 1,
     kind: "cloud.message",
