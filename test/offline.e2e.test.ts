@@ -3052,6 +3052,58 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("refuses to compact a short conversation without leaving a late failure", async () => {
+    const id = await start("Hello");
+    await says(id, "assistant", "You said: Hello");
+    await expect(worker.api("POST", `/agents/${id}/compact`)).rejects.toThrow(
+      /409: .*This conversation is still too short to compact/,
+    );
+    expect((await worker.api("GET", `/agents/${id}/snapshot`)).json).not.toHaveProperty(
+      "live.compactionFailure",
+    );
+  });
+
+  it("reports a late manual compaction failure across a restart and clears it on success", async () => {
+    const id = await start(
+      `Weather\n/refuse {"summary":true,"times":1,"status":400,"delay":3000}\n${"rain".repeat(30_000)}`,
+    );
+    const compact = () => worker.api("POST", `/agents/${id}/compact`);
+    const snapshot = async () => (await worker.api("GET", `/agents/${id}/snapshot`)).json;
+    await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+    await worker.api("POST", `/agents/${id}/messages`, { text: "And tomorrow?" });
+    await says(id, "assistant", "You said: And tomorrow?");
+    expect((await compact()).json).toEqual({ ok: true });
+    expect(await snapshot()).toMatchObject({ live: { compacting: true } });
+    await vi.waitFor(
+      async () => expect(await snapshot()).toMatchObject({ live: { compacting: false } }),
+      WAIT,
+    );
+    const port = Number(new URL(worker.url).port);
+    await worker.stop();
+    worker = await startOffline({ port, state });
+    const { page, during, shows, until } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    await during(async () => {
+      await shows("You said: And tomorrow?");
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "compaction.png"), await page.picture());
+      }
+      await until(
+        `document.querySelector(".chat .failed")?.innerText.includes("Couldn’t compact the conversation: This request is not allowed.")`,
+      );
+      expect(await listing(id)).toMatchObject({ status: "idle" });
+      await worker.api(
+        "PUT",
+        "/credentials/openai-codex",
+        await chatGptSignIn().read("openai-codex"),
+      );
+      await worker.api("POST", `/agents/${id}/settings`, { model: "openai-codex/gpt-6.3-astra" });
+      expect((await compact()).json).toEqual({ ok: true });
+      await shows("Compacted");
+      expect(await snapshot()).not.toHaveProperty("live.compactionFailure");
+      await until(`document.querySelector(".chat .failed") === null`);
+    });
+  });
+
   it("shows that a conversation is being compacted, and that it was", async () => {
     // One word, as the stand-in answers word by word.
     const long = "rain".repeat(30_000);
