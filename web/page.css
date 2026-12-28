@@ -4931,6 +4931,16 @@ button.setup-line:is(:active, [data-popup-open]) {
     border-inline-start: var(--line);
   }
 
+  .setup-room > .setup > .profile-line {
+    grid-column: 1 / -1;
+  }
+
+  .setup-room > .setup > .profile-line::before {
+    inset: 0 12px auto 48px;
+    border: 0;
+    border-block-start: var(--line);
+  }
+
   .setup-room > .setup > .levels {
     margin: 0 8px 8px;
   }

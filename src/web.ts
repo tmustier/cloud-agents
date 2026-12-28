@@ -14,24 +14,26 @@ const CALLS: ReadonlyMap<string, RegExp> = new Map([
   [
     "GET",
     new RegExp(
-      String.raw`^\/(?:list|models|limits|usage-report|search|repositories|projects|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|voice\/voices|agents|${AGENT}(?:\/(?:stream|snapshot|changes|files|usage|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
+      String.raw`^\/(?:list|models|limits|usage-report|search|repositories|projects|profiles|details|secrets|approvals|push|drafts\/[\w-]{1,100}|whoami|workspace|credentials|connectors(?:\/directory|\/${NAMED}\/accounts)?|logins(?:\/${NAMED})?|files\/[\w-]{1,100}|tiles\/(?:light|dark)\/\d{1,2}\/\d{1,7}\/\d{1,7}|voice\/voices|agents|${AGENT}(?:\/(?:stream|snapshot|changes|files|usage|profile|entries(?:\/\d+(?:\/images\/\d+)?)?))?)$`,
     ),
   ],
   [
     "POST",
     new RegExp(
-      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/accounts)?|projects|agents|${AGENT}\/(?:messages|settings|name|compact|skip|abort|retry|stop|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project))$`,
+      String.raw`^\/(?:voice\/(?:transcribe|call|sample)|files|drafts\/[\w-]{1,100}|push(?:\/remove)?|users|approvals\/[\da-f]{64}|logins(?:\/${NAMED})?|connectors\/${NAMED}(?:\/accounts)?|projects|profiles|agents|${AGENT}\/(?:messages|settings|name|compact|skip|abort|retry|stop|stop-sandbox|archive|restore|seen|pin|later|desktop|voice|watches|schedules|portals|sharing|project))$`,
     ),
   ],
   [
     "PUT",
     new RegExp(
-      String.raw`^\/(?:workspace|details|(?:credentials|secrets|connectors|projects)\/${NAMED})$`,
+      String.raw`^\/(?:workspace|details|(?:credentials|secrets|connectors|projects)\/${NAMED}|${AGENT}\/profile)$`,
     ),
   ],
   [
     "DELETE",
-    new RegExp(String.raw`^\/(?:credentials|secrets|connectors|logins|users|projects)\/${NAMED}$`),
+    new RegExp(
+      String.raw`^\/(?:credentials|secrets|connectors|logins|users|projects|profiles)\/${NAMED}$`,
+    ),
   ],
 ]);
 const SOCKETS = /^\/agents\/[\w-]{1,100}\/(?:desktop\/(?:stream|control)|voice\/room)$/;
