@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import type { AgentAsk, AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { asksLine } from "../clients/pi-roam/whose-move.ts";
 import { api } from "./api.ts";
+import { ticks } from "./haptics.ts";
 import { HeldPress, useHeightMorph, useHeld, usePresence } from "./held.tsx";
 import { Notice } from "./notice.tsx";
 import { useOffered } from "./offered.ts";
@@ -163,7 +164,7 @@ export function Questions({
           <Notice problem={problems.get(key)} />
           <div className="buttons">
             {asks.length > 1 && (
-              <Button disabled={ready === 0} onClick={() => answer(picked)}>
+              <Button ref={ticks} disabled={ready === 0} onClick={() => answer(picked)}>
                 {ready === 0
                   ? "Send"
                   : ready === asks.length
@@ -173,6 +174,7 @@ export function Questions({
             )}
             {asks.length > 1 && picks.some(([id]) => (picked.get(id) ?? "") === "") && (
               <Button
+                ref={ticks}
                 hierarchy="secondary"
                 onClick={() =>
                   setPicked(new Map([...picks, ...[...picked].filter(([, text]) => text !== "")]))
@@ -215,6 +217,7 @@ function Question({
         {options.map(({ label, effect }, index) => (
           <button
             key={label}
+            ref={ticks}
             type="button"
             className="option"
             aria-pressed={answer === label}
@@ -233,7 +236,12 @@ function Question({
           </button>
         ))}
         {options.length > 0 && !writes && (
-          <button type="button" className="option other" onClick={() => setWrites(true)}>
+          <button
+            ref={ticks}
+            type="button"
+            className="option other"
+            onClick={() => setWrites(true)}
+          >
             <kbd aria-hidden="true">{options.length + 1}</kbd>
             <span>Something else…</span>
           </button>
