@@ -53,15 +53,21 @@ export function parseUsage(output: string): SandboxUsage {
   };
 }
 
-export function logUsage(agentId: string, instance: string, output: string): SandboxUsage {
-  const usage = parseUsage(output);
-  // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-  console.log(JSON.stringify({ event: "sandbox_usage", agentId, instance, ...usage }));
-  return usage;
-}
+/** What is kept of a sandbox's life, to choose its size and how long it stays up by. */
+export type SandboxEvent =
+  | ({ event: "sandbox_started" } & SandboxStart)
+  | {
+      /** How long after a start its project was set up and the knowledge base loaded, which commands may wait for. */
+      event: "sandbox_ready";
+      instance: string;
+      reason: WakeReason;
+      projectMs: number | undefined;
+      kbMs: number | undefined;
+    }
+  | ({ event: "sandbox_usage"; instance: string } & SandboxUsage)
+  | { event: "sandbox_stopped"; instance: string; why: "idle" | "scripts" | "asked" };
 
 export type SandboxStart = {
-  agentId: string;
   instance: string;
   reason: WakeReason;
   /** What the machine started from: its own snapshot, a project's shared setup, or the bare image. */
@@ -71,19 +77,3 @@ export type SandboxStart = {
   restoreMs: number;
   launchMs: number;
 };
-
-export function logStart(start: SandboxStart): void {
-  // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-  console.log(JSON.stringify({ event: "sandbox_started", ...start }));
-}
-
-/** How long after a start its project was set up and the knowledge base loaded, which commands may wait for. */
-export function logReady(ready: {
-  agentId: string;
-  reason: WakeReason;
-  projectMs: number | undefined;
-  kbMs: number | undefined;
-}): void {
-  // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
-  console.log(JSON.stringify({ event: "sandbox_ready", ...ready }));
-}

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ChromeProfile } from "../src/chrome-profile";
 import type { NetworkRoute } from "../src/runner-protocol";
-import { Sandbox, sandboxInstance } from "../src/sandbox";
+import { OUTGROWN_FOR_MS, Sandbox, isStillBig, sandboxInstance } from "../src/sandbox";
 import type { SandboxInstance } from "../src/sandbox";
 import type { Project } from "../src/project";
 import type { ProjectSnapshot } from "../src/project-snapshots";
@@ -517,6 +517,22 @@ describe("workspace backups", () => {
     expect(await sandbox.rest()).toBeUndefined();
   });
 
+  it("stays up while a program it left running keeps the CPU busy", async () => {
+    const { sandbox, state } = setUp();
+    await sandbox.ready();
+    const worked = Date.now();
+    await vi.advanceTimersByTimeAsync(61_000);
+    state.left = "programs\ncpu 1000000";
+    expect(await sandbox.rest()).toBe(worked + 5 * 60_000);
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    state.left = "programs\ncpu 121000000";
+    expect(await sandbox.rest()).toBe(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    state.left = "programs\ncpu 122000000";
+    expect(await sandbox.rest()).toBeUndefined();
+    expect(state.running).toBe(false);
+  });
+
   it("asks to be looked at once for each time it starts", async () => {
     let woken = 0;
     const { sandbox } = setUp({ awake: () => void woken++ });
@@ -536,7 +552,8 @@ describe("workspace backups", () => {
       size: { isBig: async () => isBig, outgrew: async () => void (isBig = true) },
     });
     await sandbox.ready();
-    expect(state.instances.at(-1)).toEqual({ vcpu: 1, memoryMib: 3072, diskMb: 10_000 });
+    expect(state.instances.at(-1)).toEqual({ vcpu: 2, memoryMib: 3072, diskMb: 10_000 });
+    expect(state.entrypoint).toContain("echo 1 > /proc/sys/vm/overcommit_memory");
     state.usage = `peak ${2 * 2 ** 30}`;
     await sandbox.saveWorkspace();
     expect(isBig).toBe(false);
@@ -545,7 +562,7 @@ describe("workspace backups", () => {
     expect(isBig).toBe(true);
     await sandbox.stop();
     await sandbox.ready();
-    expect(state.instances.at(-1)).toBe("standard-2");
+    expect(state.instances.at(-1)).toEqual({ vcpu: 2, memoryMib: 6144, diskMb: 12_000 });
   });
 
   it("saves files while a portal is in use, and the machine once it is quiet", async () => {
@@ -950,4 +967,12 @@ it("starts the instance type the Worker names, or the live Worker's", () => {
   expect(sandboxInstance("basic")).toBe("basic");
   expect(sandboxInstance(undefined)).toBe("small");
   expect(sandboxInstance("huge")).toBe("small");
+});
+
+it("starts a project big for a week after one of its machines outgrew small", () => {
+  const now = Date.now();
+  expect(isStillBig(now - 1000, now)).toBe(true);
+  expect(isStillBig(now - OUTGROWN_FOR_MS, now)).toBe(false);
+  expect(isStillBig(true, now)).toBe(false);
+  expect(isStillBig(undefined, now)).toBe(false);
 });

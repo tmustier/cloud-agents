@@ -199,3 +199,21 @@ describe("the sessions database", () => {
     expect(() => parseQueryResult({ columns: ["a"], rows: [[{}]] })).toThrow("not a query result");
   });
 });
+
+it("keeps what happened to an agent's sandbox, to query beside what the agent did", () => {
+  const sql = nodeSql();
+  const store = new SessionStore(sql);
+  const usage = { peakAnon: 900, anon: 300, file: 5000, oomKills: 0, diskUsed: 4000 };
+  store.addSandboxEvent("a1", 10, { event: "sandbox_usage", instance: "small", ...usage });
+  store.addSandboxEvent("a1", 20, { event: "sandbox_stopped", instance: "small", why: "idle" });
+  const rows = sql
+    .exec(
+      `SELECT agent_id, at, event, instance, json_extract(details, '$.peakAnon') AS peak,
+         json_extract(details, '$.why') AS why FROM sandbox_events ORDER BY at`,
+    )
+    .toArray();
+  expect(rows).toEqual([
+    { agent_id: "a1", at: 10, event: "usage", instance: "small", peak: 900, why: null },
+    { agent_id: "a1", at: 20, event: "stopped", instance: "small", peak: null, why: "idle" },
+  ]);
+});

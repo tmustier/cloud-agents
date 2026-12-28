@@ -86,7 +86,7 @@ import {
 } from "./antigravity/sign-in";
 import { printedModels } from "./antigravity/models";
 import type { PlanModels } from "./antigravity/models";
-import { CA, ENVIRONMENT_HOST } from "./sandbox";
+import { CA, ENVIRONMENT_HOST, isStillBig } from "./sandbox";
 import { Logins } from "./logins";
 import type { LoginStep } from "./logins";
 import { DEFAULT_MODEL, DEFAULT_THINKING, modelOptions, modelProviders, signIns } from "./models";
@@ -2591,13 +2591,13 @@ export class Control extends DurableObject<Env> {
     return this.#projectSnapshots.keep(snapshot, generation);
   }
 
-  /** Whether a machine of an agent in `repo` was once too small, so that its agents start on a bigger one. */
+  /** Whether a machine of an agent in `repo` was too small this past week, so that its agents start on a bigger one. */
   outgrewSandbox(repo: string): boolean {
-    return this.ctx.storage.kv.get<boolean>(`bigSandbox:${repo}`) === true;
+    return isStillBig(this.ctx.storage.kv.get<number>(`bigSandbox:${repo}`));
   }
 
   noteOutgrownSandbox(repo: string): void {
-    this.ctx.storage.kv.put(`bigSandbox:${repo}`, true);
+    this.ctx.storage.kv.put(`bigSandbox:${repo}`, Date.now());
   }
 
   forgetProjectSnapshots(repo: string): number {

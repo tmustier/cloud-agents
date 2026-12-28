@@ -38,8 +38,8 @@ import type { Project } from "./project";
 import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
-import { logReady, logStart, logUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
-import type { SandboxUsage, WakeReason } from "./sandbox-usage";
+import { parseUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
+import type { SandboxEvent, SandboxUsage, WakeReason } from "./sandbox-usage";
 
 export const SANDBOX_CWD = "/workspace";
 
@@ -67,32 +67,47 @@ const INSTANCES = [
   "lite",
   "basic",
   "small",
+  "big",
   "standard-1",
   "standard-2",
   "standard-3",
   "standard-4",
 ] as const;
 export type SandboxInstance = (typeof INSTANCES)[number];
-// agent-default (not a user rule): 2026-12-28 — Thomas chose 1 vCPU, 3 GiB and 10 GB: most sandboxes peaked at 1.5 GiB
-// and 9 in 10 under 2.4 GiB. `lite` could not unpack and index the knowledge base.
+// agent-default (not a user rule): 2026-12-28 — Thomas chose 3 GiB and 10 GB, as most sandboxes peaked at 1.5 GiB and 9
+// in 10 under 2.4 GiB, and 2 vCPUs, as CPU is paid for only while it is used. `lite` could not unpack and index the
+// knowledge base.
 const INSTANCE: SandboxInstance = "small";
-const SMALL = { vcpu: 1, memoryMib: 3 * 1024, diskMb: 10_000 };
+const SMALL = { vcpu: 2, memoryMib: 3 * 1024, diskMb: 10_000 };
+const LARGE = { vcpu: 2, memoryMib: 6 * 1024, diskMb: 12_000 };
 /** What a project moves up to once its machine outgrew `small`. */
-const BIG: SandboxInstance = "standard-2";
+const BIG: SandboxInstance = "big";
 // agent-default (not a user rule): 2026-12-28 — Thomas chose 2.5 GiB; disk is moved up for at 8 of its 10 GB.
 const OUTGROWN_MEMORY = 2.5 * 2 ** 30;
 const OUTGROWN_DISK = 8e9;
 
+/**
+ * The kernel's default refuses to reserve more than the machine has, which tools that reserve address space up front,
+ * such as oxlint, do on a machine of 3 GiB. The machine is a VM of its own.
+ */
+export const OVERCOMMIT = "echo 1 > /proc/sys/vm/overcommit_memory 2>/dev/null; ";
+
 function sizeOf(instance: SandboxInstance): InstanceSize {
-  return instance === "small" ? SMALL : instance;
+  return instance === "small" ? SMALL : instance === "big" ? LARGE : instance;
 }
 
-/** Whether a machine of `instance` was too small for what ran on it. */
-export function outgrew(instance: SandboxInstance, usage: SandboxUsage): boolean {
-  return (
-    instance === "small" &&
-    (usage.peakAnon > OUTGROWN_MEMORY || usage.oomKills > 0 || usage.diskUsed > OUTGROWN_DISK)
-  );
+/** Whether what ran on a machine would have been too much for `small`. */
+export function outgrew(usage: SandboxUsage): boolean {
+  return usage.peakAnon > OUTGROWN_MEMORY || usage.oomKills > 0 || usage.diskUsed > OUTGROWN_DISK;
+}
+
+// agent-default (not a user rule): 2026-12-28 — Thomas chose a week: a project goes back to `small` after a week in
+// which none of its machines would have outgrown it.
+export const OUTGROWN_FOR_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Whether a machine outgrew `small` at `at`, an epoch time, recently enough to start big. */
+export function isStillBig(at: unknown, now = Date.now()): boolean {
+  return typeof at === "number" && now - at < OUTGROWN_FOR_MS;
 }
 
 /** The instance type `SANDBOX_INSTANCE` names; the live Worker's when it names none. */
@@ -300,12 +315,22 @@ type SizeMemory = { isBig: () => Promise<boolean>; outgrew: () => Promise<void> 
 
 /**
  * Prints `working` while a command or scheduled script runs, otherwise `programs` while something the agent started
- * runs by itself, such as Chrome or a server.
+ * runs by itself, such as Chrome or a server; then `cpu` and the machine's CPU time so far, in microseconds.
  */
 const READ_LEFT = [
   `for d in /run/commands/* /run/schedules/*; do [ -e "$d/pid" ] && [ ! -e "$d/exit" ] && kill -0 "$(cat "$d/pid")" 2>/dev/null && { echo working; exit 0; }; done`,
   `ps -eo ppid=,stat=,args= | awk '$1 == 1 && $2 !~ /^Z/ && $0 !~ /sandbox-ready/ { found = 1 } END { if (found) print "programs" }'`,
+  `sed -n 's/^usage_usec /cpu /p' /sys/fs/cgroup/cpu.stat`,
 ].join("\n");
+// agent-default (not a user rule): 2026-12-28 — programs that use a tenth of a vCPU, such as a test run left in the
+// background, are work; Chrome or a server waiting uses far less.
+const WORKING_CPU_SHARE = 0.1;
+
+/** The CPU time in microseconds that `READ_LEFT` printed, if it did. */
+export function cpuOf(left: string): number | undefined {
+  const match = /^cpu (\d+)$/m.exec(left);
+  return match?.[1] === undefined ? undefined : Number(match[1]);
+}
 
 /**
  * Per-agent Linux sandbox backed by the Durable Object's container and spoken to over `pi-env` stdio.
@@ -363,8 +388,11 @@ export class Sandbox {
   #onlyScripts = false;
   #workedAt = 0;
   #seenAt = 0;
+  /** The machine's CPU time, in microseconds, when `rest` last looked. */
+  #cpu: { at: number; used: number } | undefined;
   #isRestPlanned = false;
   readonly #awake: () => void;
+  readonly #record: (event: SandboxEvent) => void;
   readonly #size: SizeMemory;
   /** The size of the machine that runs, or last ran. */
   #running: SandboxInstance;
@@ -401,12 +429,15 @@ export class Sandbox {
     project: ProjectOptions;
     /** Tells apart the sets of secrets the agent may have; "" is none. */
     secrets: () => Promise<string>;
+    /** Keeps what happened to the machine. */
+    record?: (event: SandboxEvent) => void;
     /** Hears that the machine runs, so that `rest` is called later. */
     awake?: () => void;
     /** Whether this agent's machines, or its project's, outgrew `small`. */
     size?: SizeMemory;
   }) {
     this.#awake = options.awake ?? (() => {});
+    this.#record = options.record ?? (() => {});
     this.#size = options.size ?? { isBig: async () => false, outgrew: async () => {} };
     this.#running = options.instance;
     this.#project = options.project;
@@ -804,6 +835,7 @@ export class Sandbox {
     this.#starting = going;
     try {
       await going;
+      this.#record({ event: "sandbox_stopped", instance: this.#running, why: "scripts" });
     } finally {
       if (this.#starting === going) {
         this.#starting = undefined;
@@ -963,6 +995,7 @@ export class Sandbox {
     }
     if (this.#container.running) {
       await this.#container.destroy("stopped by owner");
+      this.#record({ event: "sandbox_stopped", instance: this.#running, why: "asked" });
     }
     if (saved !== undefined) {
       this.#unsaved.set(false);
@@ -993,8 +1026,9 @@ export class Sandbox {
 
   async #logUsage(): Promise<void> {
     try {
-      const usage = logUsage(this.#agentId, this.#running, await this.#read(READ_USAGE));
-      if (outgrew(this.#running, usage)) {
+      const usage = parseUsage(await this.#read(READ_USAGE));
+      this.#record({ event: "sandbox_usage", instance: this.#running, ...usage });
+      if (this.#instance === "small" && outgrew(usage)) {
         await this.#size.outgrew();
       }
     } catch (error) {
@@ -1174,7 +1208,7 @@ export class Sandbox {
         const entrypoint = [
           "sh",
           "-c",
-          `${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} exec sleep infinity`,
+          `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} exec sleep infinity`,
         ];
         this.#running =
           this.#instance === "small" && (await this.#size.isBig().catch(() => false))
@@ -1281,8 +1315,8 @@ export class Sandbox {
         const isKeeping = setups !== undefined && !this.#profile.selected;
         const launching = Date.now();
         await this.#launch(isKeeping);
-        logStart({
-          agentId: this.#agentId,
+        this.#record({
+          event: "sandbox_started",
           instance: this.#running,
           reason,
           from: restoredFromSnapshot ? "snapshot" : snapshot !== undefined ? "setup" : "image",
@@ -1306,7 +1340,13 @@ export class Sandbox {
                 () => undefined,
               );
         void Promise.all([project, kb]).then(([projectMs, kbMs]) =>
-          logReady({ agentId: this.#agentId, reason, projectMs, kbMs }),
+          this.#record({
+            event: "sandbox_ready",
+            instance: this.#running,
+            reason,
+            projectMs,
+            kbMs,
+          }),
         );
         if (!isForScript) {
           this.#markUnsaved();
@@ -1372,7 +1412,16 @@ export class Sandbox {
       return this.restsAt;
     }
     const left = await this.#read(READ_LEFT).catch(() => "working");
-    if (left.includes("working")) {
+    const used = cpuOf(left);
+    const before = this.#cpu;
+    this.#cpu = used === undefined ? undefined : { at: Date.now(), used };
+    const isBusyByItself =
+      left.includes("programs") &&
+      used !== undefined &&
+      before !== undefined &&
+      Date.now() > before.at &&
+      (used - before.used) / 1000 / (Date.now() - before.at) > WORKING_CPU_SHARE;
+    if (left.includes("working") || isBusyByItself) {
       this.noteActivity();
       return Date.now() + BUSY_LOOK_MS;
     }
@@ -1400,12 +1449,14 @@ export class Sandbox {
     this.#starting = going;
     try {
       await going;
+      this.#record({ event: "sandbox_stopped", instance: this.#running, why: "idle" });
     } finally {
       if (this.#starting === going) {
         this.#starting = undefined;
       }
     }
     this.#isRestPlanned = false;
+    this.#cpu = undefined;
     return undefined;
   }
 
