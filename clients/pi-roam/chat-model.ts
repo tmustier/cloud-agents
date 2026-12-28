@@ -51,6 +51,7 @@ export type Row =
 	  }
 	| {
 			readonly kind: "answer";
+			readonly interim?: boolean;
 			readonly key: string;
 			readonly text: string;
 			readonly writing: boolean;
@@ -172,7 +173,14 @@ export function rowsOf(
 ): Row[] {
 	const results = new Map<string, { result: Result; entry: TimelineEntry }>();
 	const called = new Set<string>();
+	const interim = new Set<number>();
+	let assistant: number | undefined;
 	for (const entry of entries) {
+		if (entry.role === "user") assistant = undefined;
+		if (entry.role === "assistant") {
+			if (assistant !== undefined) interim.add(assistant);
+			assistant = entry.id;
+		}
 		for (const part of entry.parts) {
 			if (part.type === "tool_result") results.set(part.callId, { result: part, entry });
 			else if (part.type === "tool_call") called.add(part.callId);
@@ -256,7 +264,10 @@ export function rowsOf(
 				return;
 			}
 			const row = spokenRow(key, part, false);
-			if (row !== undefined) rows.push(row.kind === "answer" ? { ...row, at: entry.at } : row);
+			if (row !== undefined)
+				rows.push(
+					row.kind === "answer" ? { ...row, at: entry.at, ...(interim.has(entry.id) && { interim: true }) } : row,
+				);
 		});
 		if (entry.error !== undefined) {
 			const text = errorText(entry.error);
@@ -353,19 +364,23 @@ function wakes(row: Row): boolean {
 function folded(rows: readonly Row[]): (Shown | Turn)[] {
 	const [first] = rows;
 	const from = first !== undefined && wakes(first) ? 1 : 0;
-	const answer = rows.findLastIndex((row) => row.kind === "answer");
-	const end = rows.at(-1);
-	const isQuiet = from === 1 && (end?.kind === "call" || end?.kind === "thought");
-	if (answer === -1 && !isQuiet) return withSteps(rows);
-	const last = isQuiet ? rows.length : answer;
-	const said = rows[last];
-	let to = last;
-	while (!isQuiet && to > from && rows[to - 1]?.kind === "answer") to--;
+	let to = rows.length;
+	while (to > from && (rows[to - 1]?.kind === "error" || rows[to - 1]?.kind === "marker")) to--;
+	const end = rows[to - 1];
+	const failed = rows[to]?.kind === "error";
+	const said = !failed && end?.kind === "answer" && !end.interim ? end : undefined;
+	if (said !== undefined) {
+		while (to > from) {
+			const part = rows[to - 1];
+			if (part?.kind !== "answer" || part.interim) break;
+			to--;
+		}
+	} else if (from === 0 && !failed && end?.kind !== "answer") return withSteps(rows);
 	const work = withSteps(rows.slice(from, to));
 	if (work.length === 0) return withSteps(rows);
 	const key = `turn-${first?.key}`;
 	const began = first !== undefined && "at" in first ? first.at : undefined;
-	const ended = said?.kind === "answer" ? said.at : undefined;
+	const ended = said?.at;
 	const ms = began === undefined || ended === undefined ? undefined : ended - began;
 	return [
 		...withSteps(rows.slice(0, from)),

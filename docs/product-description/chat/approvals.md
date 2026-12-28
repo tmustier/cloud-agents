@@ -112,7 +112,7 @@ Source: `web/held.tsx` (`sendAll`, `press`), `web/api.ts` (`changeForSure`), `we
 
 **Other devices and members.** The deadline belongs to the call. It isn’t reset by opening another page.
 
-**Notifications and unread.** The owner can be notified immediately, without waiting for the end-of-run assessment. Full push delivery suppresses the Slack fallback. Receiving the alert isn’t a decision.
+**Notifications and unread.** The owner can be notified immediately, without waiting for the end-of-run assessment. Full push delivery suppresses the Slack fallback. A transient failure of the available routes starts a retry after one minute. The wait doubles to an hour at most, only while that exact call is open. Acceptance stops retries; it isn’t a decision. The bot removes buttons from its tracked Slack copies on decision, withdrawal or expiry.
 
 **Slack, the command line and Pi.** See [Slack](../interfaces/slack.md), [CLI](../interfaces/cli.md), [Pi](../interfaces/pi-plugin.md). A legacy button naming only the full key can’t decide a call when more than one has ever had that key. The CLI can provide a reason with `refuse`.
 

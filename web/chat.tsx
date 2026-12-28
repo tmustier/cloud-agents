@@ -1062,6 +1062,11 @@ export function Chat({
                 </div>
               </div>
             )}
+            {!isCompacting && live?.compactionFailure !== undefined && (
+              <p className="failed" role="alert">
+                Couldn’t compact the conversation: {errorText(live.compactionFailure)}
+              </p>
+            )}
             {hasFailed && lastKind !== "error" && (
               <p className="failed">
                 The run ended:{" "}

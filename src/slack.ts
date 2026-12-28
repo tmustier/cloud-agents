@@ -407,15 +407,23 @@ export function buildApprovalBlocks(input: {
   ];
 }
 
-export function buildApprovalResolvedBlocks(input: {
-  agentName: string;
-  view: AskView;
-  allow: boolean;
-  actor: string;
-  reason?: string;
-}): Array<SlackBlock> {
-  const verdict = input.allow ? "Approved" : "Refused";
-  const reasonSuffix = input.reason ? ` (${input.reason})` : "";
+export type SlackResolution =
+  | { allow: boolean; actor?: string; reason?: string }
+  | { ended: "Withdrawn" | "Expired" };
+
+export function slackVerdict(input: SlackResolution): string {
+  return "ended" in input ? input.ended : input.allow ? "Approved" : "Refused";
+}
+
+export function buildApprovalResolvedBlocks(
+  input: {
+    agentName: string;
+    view: AskView;
+  } & SlackResolution,
+): Array<SlackBlock> {
+  const verdict = slackVerdict(input);
+  const by = "actor" in input && input.actor ? ` by <@${input.actor}>` : "";
+  const reasonSuffix = "reason" in input && input.reason ? ` (${slackEscape(input.reason)})` : "";
   return [
     {
       type: "section",
@@ -429,7 +437,7 @@ export function buildApprovalResolvedBlocks(input: {
       elements: [
         {
           type: "mrkdwn",
-          text: `*${verdict}* by <@${input.actor}>${reasonSuffix}`,
+          text: `*${verdict}*${by}${reasonSuffix}`,
         },
       ],
     },
@@ -479,11 +487,27 @@ export async function slackPostMessage(
   if (input.blocks !== undefined) {
     body.blocks = input.blocks;
   }
-  const response = await fetch("https://slack.com/api/chat.postMessage", {
+  return slackMessage("postMessage", input.botToken, body, input.signal);
+}
+
+export function slackUpdateMessage(
+  botToken: string,
+  body: { channel: string; ts: string; text: string; blocks: Array<SlackBlock> },
+): Promise<SlackPostResult> {
+  return slackMessage("update", botToken, body);
+}
+
+async function slackMessage(
+  method: "postMessage" | "update",
+  botToken: string,
+  body: SlackPostBody & { ts?: string },
+  signal?: AbortSignal,
+): Promise<SlackPostResult> {
+  const response = await fetch(`https://slack.com/api/chat.${method}`, {
     method: "POST",
-    signal: input.signal,
+    signal,
     headers: {
-      authorization: `Bearer ${input.botToken}`,
+      authorization: `Bearer ${botToken}`,
       "content-type": "application/json; charset=utf-8",
     },
     body: JSON.stringify(body),
