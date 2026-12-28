@@ -75,6 +75,14 @@
   box-shadow: var(--semantic-shadow-sticky);
 }
 
+.list .ghosts {
+  position: absolute;
+  z-index: 0;
+  inset: 0 0 auto;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .list [data-flip-ghost] {
   position: absolute;
   z-index: 0;

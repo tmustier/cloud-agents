@@ -45,6 +45,8 @@ type Held = {
   /** Sends once `ms` are over in which it can be taken back. With `about`, a line on the page says so meanwhile. */
   press: (key: string, of: ToPress) => void;
   undo: (key: string) => void;
+  /** Sends it now, without the rest of the time in which it could be taken back. */
+  sendNow: (key: string) => Promise<void>;
   report: (result: string | Problem) => void;
 };
 
@@ -312,8 +314,8 @@ export function HeldPresses({ children }: { children: React.ReactNode }) {
     [presses, sentAnswers],
   );
   const held = useMemo(
-    () => ({ presses, sent, answers, problems, press, undo, report }),
-    [presses, sent, answers, problems, press, undo, report],
+    () => ({ presses, sent, answers, problems, press, undo, sendNow: send, report }),
+    [presses, sent, answers, problems, press, undo, send, report],
   );
   const [newest] = [...presses].slice(-1);
   useOffered(

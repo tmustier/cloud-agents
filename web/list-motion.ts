@@ -420,7 +420,7 @@ export class FlipScope extends Component<FlipScopeProps> {
   private readonly spatialAnimations = new Map<Animation, HTMLElement>();
   private readonly movingAnimations = new WeakMap<HTMLElement, Animation>();
   private readonly glidingAnimations = new WeakMap<HTMLElement, Animation>();
-  private readonly ghosts = new Set<HTMLElement>();
+  private readonly ghostLayers = new Set<HTMLElement>();
   private readonly arrivalTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
 
   override componentWillUnmount(): void {
@@ -444,10 +444,10 @@ export class FlipScope extends Component<FlipScopeProps> {
 
   private clearSpatialAndGhosts(): void {
     this.cancelSpatialAnimations();
-    for (const ghost of this.ghosts) {
-      ghost.remove();
+    for (const layer of this.ghostLayers) {
+      layer.remove();
     }
-    this.ghosts.clear();
+    this.ghostLayers.clear();
   }
 
   private clearEffects(): void {
@@ -708,14 +708,21 @@ export class FlipScope extends Component<FlipScopeProps> {
     }
     const actualScrollDelta = scroller.scrollTop - snapshot.scrollTop;
 
+    const layer = document.createElement("div");
+    layer.className = "ghosts";
+    if (snapshot.ghosts.length > 0) {
+      // Rows that leave from below the new end of the list would else lengthen it, and bring up a scrollbar.
+      layer.style.height = `${scroller.scrollHeight}px`;
+      scroller.prepend(layer);
+      this.ghostLayers.add(layer);
+    }
     for (const spec of snapshot.ghosts) {
       const { clone } = spec;
       clone.style.top = `${spec.relTop + actualScrollDelta}px`;
       clone.style.left = `${spec.relLeft}px`;
       clone.style.width = `${spec.width}px`;
       clone.style.height = `${spec.height}px`;
-      scroller.prepend(clone);
-      this.ghosts.add(clone);
+      layer.append(clone);
       const animation = clone.animate(
         [
           { opacity: 1, transform: "scale(1)" },
@@ -724,8 +731,11 @@ export class FlipScope extends Component<FlipScopeProps> {
         { duration: 180, easing: EASE_OUT_CUBIC, fill: "forwards" },
       );
       this.track(animation, () => {
-        this.ghosts.delete(clone);
         clone.remove();
+        if (layer.childElementCount === 0) {
+          this.ghostLayers.delete(layer);
+          layer.remove();
+        }
       });
     }
 

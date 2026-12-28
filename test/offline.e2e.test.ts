@@ -188,7 +188,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(json).toMatchObject({ entries: timeline?.entries });
   });
 
-  it("asks before it sends an email, also when the Worker restarts meanwhile", async () => {
+  it("asks before it sends an email, also when the Worker restarts meanwhile and the mail server is slow to come back", async () => {
     const allowed = await start(mail("yes@example.com"));
     const refused = await start(mail("no@example.com"));
     const yes = await approval(allowed);
@@ -1637,6 +1637,18 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".list", `[data-agent="${id}"]`);
     await until(`location.pathname === "/a/${id}"`);
+    await press(".chat", '[aria-label="Archive"]');
+    await until(`location.pathname !== "/a/${id}"`);
+    await page.run(
+      `history.pushState(null, "", "/a/${id}"); dispatchEvent(new PopStateEvent("popstate"))`,
+    );
+    await press(".chat", '[aria-label="Restore"]');
+    await until(
+      `document.querySelector(".toast") === null && document.querySelector('.chat [aria-label="Archive"]') !== null`,
+    );
+    // Longer than an archive can be taken back.
+    await setTimeout(6000);
+    expect(await listing(id)).not.toHaveProperty("archivedAt");
     await press(".chat", '[aria-label="Archive"]');
     await press(".toast", '[aria-label="Dismiss"]');
     expect((await page.run(`document.querySelector(".toast") === null`)).value).toBe(true);

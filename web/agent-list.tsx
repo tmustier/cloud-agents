@@ -46,6 +46,7 @@ import type { Problem } from "./hooks.ts";
 import { ChevronIcon, DoneIcon, MoreIcon, NewIcon, SearchIcon } from "./icons.tsx";
 import { fetchAhead, warmStream } from "./kept.ts";
 import { dueWords } from "./later.ts";
+import { useBringBack } from "./away.ts";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import "./list-motion.css";
 import { FlipScope, InteractionGate } from "./list-motion.ts";
@@ -583,6 +584,7 @@ function Projects({
  */
 function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<void>) {
   const archive = useAskArchive(refresh);
+  const bringBack = useBringBack(agents);
   const scroller = useRef<HTMLDivElement>(null);
   const [swiped, setSwiped] = useState<Swiped>();
   const narrow = useNarrow();
@@ -642,13 +644,13 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
             ...(agent.archivedAt !== undefined || ancestorsOf(agents, agent.id).length > 0
               ? []
               : isPutOffIn(agents, agent)
-                ? [{ name: "later", label: "Show", run: () => api.later(agent.id, null) }]
+                ? [{ name: "later", label: "Show", run: () => bringBack.show(agent.id) }]
                 : [{ name: "later", label: "Later", ask: () => askLater(agent) }]),
             agent.pinned === true
               ? { name: "pin", label: "Unpin", run: () => api.pin(agent.id, false) }
               : { name: "pin", label: "Pin", run: () => api.pin(agent.id, true) },
             ...(agent.archivedAt !== undefined
-              ? [{ name: "archive", label: "Restore", run: () => api.restore(agent.id) }]
+              ? [{ name: "archive", label: "Restore", run: () => bringBack.restore(agent.id) }]
               : [
                   {
                     name: "archive",
@@ -674,7 +676,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
     };
     const justClosed = () => Date.now() - closedAt.current < CLOSED_MS;
     return { swiped, actsOf, markOf, act, justClosed, changes };
-  }, [agents, swiped, changes, refresh, archive, news]);
+  }, [agents, swiped, changes, refresh, archive, bringBack, news]);
   const latestContext = useRef(context);
   useEffect(() => {
     latestContext.current = context;
