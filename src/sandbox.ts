@@ -38,8 +38,8 @@ import type { Project } from "./project";
 import type { ProjectSetups, ProjectSnapshot } from "./project-snapshots";
 import type { ScriptEnd } from "./schedule";
 import { SandboxTerminal } from "./terminal";
-import { logReady, logStart, logUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
-import type { SandboxUsage, WakeReason } from "./sandbox-usage";
+import { parseUsage, READ_USAGE, SAMPLE_MEMORY } from "./sandbox-usage";
+import type { SandboxEvent, SandboxUsage, WakeReason } from "./sandbox-usage";
 
 export const SANDBOX_CWD = "/workspace";
 
@@ -392,6 +392,7 @@ export class Sandbox {
   #cpu: { at: number; used: number } | undefined;
   #isRestPlanned = false;
   readonly #awake: () => void;
+  readonly #record: (event: SandboxEvent) => void;
   readonly #size: SizeMemory;
   /** The size of the machine that runs, or last ran. */
   #running: SandboxInstance;
@@ -428,12 +429,15 @@ export class Sandbox {
     project: ProjectOptions;
     /** Tells apart the sets of secrets the agent may have; "" is none. */
     secrets: () => Promise<string>;
+    /** Keeps what happened to the machine. */
+    record?: (event: SandboxEvent) => void;
     /** Hears that the machine runs, so that `rest` is called later. */
     awake?: () => void;
     /** Whether this agent's machines, or its project's, outgrew `small`. */
     size?: SizeMemory;
   }) {
     this.#awake = options.awake ?? (() => {});
+    this.#record = options.record ?? (() => {});
     this.#size = options.size ?? { isBig: async () => false, outgrew: async () => {} };
     this.#running = options.instance;
     this.#project = options.project;
@@ -831,6 +835,7 @@ export class Sandbox {
     this.#starting = going;
     try {
       await going;
+      this.#record({ event: "sandbox_stopped", instance: this.#running, why: "scripts" });
     } finally {
       if (this.#starting === going) {
         this.#starting = undefined;
@@ -990,6 +995,7 @@ export class Sandbox {
     }
     if (this.#container.running) {
       await this.#container.destroy("stopped by owner");
+      this.#record({ event: "sandbox_stopped", instance: this.#running, why: "asked" });
     }
     if (saved !== undefined) {
       this.#unsaved.set(false);
@@ -1020,7 +1026,8 @@ export class Sandbox {
 
   async #logUsage(): Promise<void> {
     try {
-      const usage = logUsage(this.#agentId, this.#running, await this.#read(READ_USAGE));
+      const usage = parseUsage(await this.#read(READ_USAGE));
+      this.#record({ event: "sandbox_usage", instance: this.#running, ...usage });
       if (this.#instance === "small" && outgrew(usage)) {
         await this.#size.outgrew();
       }
@@ -1308,8 +1315,8 @@ export class Sandbox {
         const isKeeping = setups !== undefined && !this.#profile.selected;
         const launching = Date.now();
         await this.#launch(isKeeping);
-        logStart({
-          agentId: this.#agentId,
+        this.#record({
+          event: "sandbox_started",
           instance: this.#running,
           reason,
           from: restoredFromSnapshot ? "snapshot" : snapshot !== undefined ? "setup" : "image",
@@ -1333,7 +1340,13 @@ export class Sandbox {
                 () => undefined,
               );
         void Promise.all([project, kb]).then(([projectMs, kbMs]) =>
-          logReady({ agentId: this.#agentId, reason, projectMs, kbMs }),
+          this.#record({
+            event: "sandbox_ready",
+            instance: this.#running,
+            reason,
+            projectMs,
+            kbMs,
+          }),
         );
         if (!isForScript) {
           this.#markUnsaved();
@@ -1436,6 +1449,7 @@ export class Sandbox {
     this.#starting = going;
     try {
       await going;
+      this.#record({ event: "sandbox_stopped", instance: this.#running, why: "idle" });
     } finally {
       if (this.#starting === going) {
         this.#starting = undefined;

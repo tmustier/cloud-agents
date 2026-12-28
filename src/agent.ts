@@ -226,6 +226,7 @@ import { withLastingCommands } from "./lasting-commands";
 import { isDaemonToken, isOnlyPings, relayDaemon } from "./machine";
 import { joinSockets } from "./join-sockets";
 import { SANDBOX_CWD, Sandbox, isStillBig, sandboxInstance } from "./sandbox";
+import type { SandboxEvent } from "./sandbox-usage";
 import { historyText } from "./antigravity/conversation";
 import { BridgeMachine } from "./antigravity/machine";
 import type { KeptBridge } from "./antigravity/machine";
@@ -553,6 +554,7 @@ export class Agent extends DurableObject<Env> {
     );
     this.sandbox = new Sandbox({
       awake: () => this.sandboxRest.trigger(),
+      record: (event) => void this.#keepSandboxEvent(event),
       size: {
         isBig: async () => {
           const project = ctx.storage.kv.get<Project>("project");
@@ -3801,6 +3803,21 @@ export class Agent extends DurableObject<Env> {
       this.ctx.storage.kv.get<boolean>("piSession") === true &&
       (await this.harness.pi()).wake().active
     );
+  }
+
+  async #keepSandboxEvent(event: SandboxEvent): Promise<void> {
+    const at = Date.now();
+    const agentId = this.#selfId();
+    // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+    console.log(JSON.stringify({ agentId, ...event }));
+    try {
+      await exports.Sessions.getByName(await this.#owner()).keepSandboxEvent(agentId, at, event);
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
+      console.log(
+        JSON.stringify({ event: "sandbox_event_not_kept", agentId, error: formatError(error) }),
+      );
+    }
   }
 
   /** A session starts without a task, so its first message names it. */
