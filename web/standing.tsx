@@ -73,13 +73,42 @@ function Job({
   refresh: () => Promise<void>;
 }) {
   const now = useNow();
+  const receipt = receiptOf(row, now);
+  const { isPaused = false } = row;
+  return (
+    <details className="job" data-off={isOff([row], now) ? "" : undefined}>
+      <summary>
+        <span className="sign" aria-hidden="true" />
+        <span className="gist">
+          {row.name ?? scheduleLabel(row, "en")}
+          {row.name !== undefined && <span className="quiet"> · {scheduleLabel(row, "en")}</span>}
+          {(isPaused || receipt !== undefined) && (
+            <span className="quiet"> · {isPaused ? "paused" : receipt}</span>
+          )}
+        </span>
+        <ChevronIcon />
+      </summary>
+      <JobDetails agent={agent} row={row} refresh={refresh} />
+    </details>
+  );
+}
+
+/** What a schedule does, how it went, and what its owner can do about it. */
+export function JobDetails({
+  agent,
+  row,
+  refresh,
+}: {
+  agent: string;
+  row: ScheduleRow;
+  refresh: () => Promise<void>;
+}) {
+  const now = useNow();
   const { endSchedule } = useEndings(agent, refresh);
   const { pending, problem, run } = useAction();
   // What it last came to when it was told to run: another result, or a later one, is that run's.
   const [askedAt, setAskedAt] = useState<number>();
   const { id, message, script, last, runs, isPaused = false } = row;
-  const when = scheduleLabel(row, "en");
-  const isAmiss = isOff([row], now);
   const isRunning = askedAt !== undefined && (last?.at ?? 0) < askedAt;
   const receipt = receiptOf(row, now);
   const act = (what: "run" | "pause" | "resume") =>
@@ -92,17 +121,7 @@ function Job({
       await refresh();
     });
   return (
-    <details className="job" data-off={isAmiss ? "" : undefined}>
-      <summary>
-        <span className="sign" aria-hidden="true" />
-        <span className="gist">
-          {when}
-          {(isPaused || receipt !== undefined) && (
-            <span className="quiet"> · {isPaused ? "paused" : receipt}</span>
-          )}
-        </span>
-        <ChevronIcon />
-      </summary>
+    <>
       <dl>
         <div>
           <dt>Does</dt>
@@ -157,7 +176,7 @@ function Job({
           End
         </Button>
       </div>
-    </details>
+    </>
   );
 }
 

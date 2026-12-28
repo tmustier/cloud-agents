@@ -72,7 +72,7 @@ export function Usage({ agents }: { agents: ReadonlyArray<AgentRow> }) {
         >
           <BackIcon />
         </button>
-        <h1>Usage</h1>
+        <h1 className="shown">Usage</h1>
       </header>
       <div className="scroll">
         <div className="rows usage">

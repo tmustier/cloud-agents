@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import {
-  keep,
-  keepsSection,
-  missedIn,
-  projectsIn,
-  sectionsOf,
-  standingOf,
-  treesOf,
-} from "../web/sections.ts";
+import { keep, keepsSection, missedIn, projectsIn, sectionsOf, treesOf } from "../web/sections.ts";
 
 const DAY = 24 * 3_600_000;
 const NOW = 100 * DAY;
@@ -78,10 +70,9 @@ describe("the list's sections", () => {
       later: ["far"],
       archived: ["away"],
     });
-    expect(standingOf(agents, NOW).map(({ agent: { id } }) => id)).toEqual(["missed", "keeper"]);
   });
 
-  it("lists all active standing agents in standingOf even while running or unread, amiss first", () => {
+  it("keeps a standing agent in the list only while it runs, waits or missed a run", () => {
     const agents = [
       agent("quiet", { watches: [WORKER], askedAt: 10 }),
       agent("running", { status: "running", schedules: every(NOW + 1000), askedAt: 20 }),
@@ -90,11 +81,6 @@ describe("the list's sections", () => {
       agent("shared", { watches: [WORKER], access: "view" }),
       agent("oneShot", { schedules: once(NOW + 1000) }),
     ];
-    expect(standingOf(agents, NOW).map(({ agent: { id } }) => id)).toEqual([
-      "amiss",
-      "running",
-      "quiet",
-    ]);
     expect(namesOf(agents)).toEqual({
       needsYou: ["amiss"],
       working: ["running"],
@@ -123,7 +109,6 @@ describe("the list's sections", () => {
     });
     const parent = sectionsOf(agents, NOW)[0]?.nodes[2];
     expect(parent && missedIn(parent, NOW)?.agent.id).toBe("helper");
-    expect(standingOf(agents, NOW).map(({ agent: { id } }) => id)).toContain("resting");
   });
 
   it("sorts archived agents by archivedAt descending so recently archived ones come first", () => {

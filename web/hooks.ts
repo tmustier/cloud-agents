@@ -42,7 +42,7 @@ export type Route = {
   /** The port of the portal shown. */
   portal?: number;
   fresh: boolean;
-  standing: boolean;
+  scheduled: boolean;
   usage: boolean;
   settings: boolean;
   /** Where `/new?project=` starts the agent: a project's id, or `none`. */
@@ -181,7 +181,8 @@ export function useRoute(): Route {
     changes: found?.[2] === "changes",
     desktop: found?.[2] === "desktop",
     fresh,
-    standing: path === "/standing",
+    // The page was called Standing until 28 December 2026.
+    scheduled: path === "/scheduled" || path === "/standing",
     usage: path === "/usage",
     settings: path === "/settings",
     ...(project !== null && project !== "" && { project }),

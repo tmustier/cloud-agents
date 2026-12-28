@@ -1560,6 +1560,38 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("shows what is scheduled, and ends it with a press that can be taken back", async () => {
+    const id = await start(
+      [
+        '/schedule {"action":"add","every_minutes":600,"name":"Water the plants","message":"Look"}',
+        '/schedule {"action":"add","every_minutes":2,"message":"Look"}',
+      ].join("\n"),
+    );
+    await vi.waitFor(async () => {
+      expect(await listing(id)).toMatchObject({ schedules: [{ name: "Water the plants" }, {}] });
+    }, WAIT);
+    const { page, press, shows, during, until } = await openPage("/scheduled");
+    await during(async () => {
+      await shows("Water the plants");
+      await shows("Every 10 hours");
+      await shows("Short checks");
+      await until(`document.querySelectorAll(".job-line").length === 1`);
+      await press(".scheduled h2 button");
+      await until(`document.querySelectorAll(".job-line").length === 2`);
+      await press(".job-line summary");
+      await press(".job-line[open] > .buttons button:last-child");
+      await until(`document.querySelectorAll(".job-line").length === 1`);
+      await press(".toast button");
+      await until(`document.querySelectorAll(".job-line").length === 2`);
+      await press(".job-line summary");
+      await press(".job-line[open] > .buttons button:last-child");
+      await vi.waitFor(async () => {
+        expect((await listing(id))?.["schedules"]).toHaveLength(1);
+      }, WAIT);
+    });
+    await page.close();
+  });
+
   it("shows how far a plan is, and closes a question without an answer", async () => {
     const plan = JSON.stringify({ steps: ["Boil the water", "Pour it", "Drink"], done: 1 });
     const id = await start(`/plan ${plan}\n${drinkQuestion("What to drink?")}`);

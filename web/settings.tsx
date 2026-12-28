@@ -25,7 +25,7 @@ export function Settings() {
         >
           <BackIcon />
         </button>
-        <h1>Settings</h1>
+        <h1 className="shown">Settings</h1>
       </header>
       <div className="scroll">
         <div className="rows settings">
