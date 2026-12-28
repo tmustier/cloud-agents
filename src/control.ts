@@ -436,6 +436,8 @@ export class Control extends DurableObject<Env> {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS draft_versions (
         owner TEXT NOT NULL, key TEXT NOT NULL, revision TEXT NOT NULL, message TEXT NOT NULL,
         PRIMARY KEY (owner, key, revision))`);
+      this.ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS active_draft_versions
+        ON draft_versions (owner, key, revision) WHERE message <> '[]'`);
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS push_devices (
 				owner TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
 				created_at INTEGER NOT NULL, until INTEGER, PRIMARY KEY (owner, endpoint))`);
@@ -1392,11 +1394,12 @@ export class Control extends DurableObject<Env> {
     );
   }
 
-  /** Forgets the draft for `key`, which was sent. */
+  /** Forgets the text but remembers the revision so a retried save cannot restore it. */
   dropDraft(key: string, revision?: string): void {
     if (revision !== undefined) {
       this.ctx.storage.sql.exec(
-        "DELETE FROM draft_versions WHERE owner = ? AND key = ? AND revision = ?",
+        `UPDATE draft_versions SET message = '[]'
+         WHERE owner = ? AND key = ? AND revision = ? AND message <> '[]'`,
         this.#owner(),
         key,
         revision,
@@ -1428,7 +1431,7 @@ export class Control extends DurableObject<Env> {
   #draftCount(key: string) {
     return this.ctx.storage.sql
       .exec<{ n: number }>(
-        "SELECT count(*) AS n FROM draft_versions WHERE owner = ? AND key = ?",
+        "SELECT count(*) AS n FROM draft_versions WHERE owner = ? AND key = ? AND message <> '[]'",
         this.#owner(),
         key,
       )
@@ -1440,7 +1443,7 @@ export class Control extends DurableObject<Env> {
     this.#adoptDraft(key);
     const row = this.ctx.storage.sql
       .exec<{ message: string; revision: string }>(
-        `SELECT message, revision FROM draft_versions WHERE owner = ? AND key = ?
+        `SELECT message, revision FROM draft_versions WHERE owner = ? AND key = ? AND message <> '[]'
        ORDER BY revision ${next ? ">" : ">="} ? DESC, revision LIMIT 1`,
         this.#owner(),
         key,

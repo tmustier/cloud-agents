@@ -131,6 +131,33 @@ describe("a draft on the page", () => {
     expect(drafts.storedDraft("a")).toEqual(["Yes"]);
   });
 
+  it("reconciles sends from before a reload even when a new send beats the first receipts", () => {
+    for (const accepted of [false, true]) {
+      for (const stillSending of [false, true]) {
+        const key = `chat-${accepted}-${stillSending}`;
+        const pending = [{ message: ["Yes"], key: "first" }];
+        kept.set(`draft/${key}`, JSON.stringify({ message: [], pending, isSaved: true }));
+        drafts.storeDraft(key, ["Yes"]);
+        const settle = drafts.keepWhileSent(key, ["Yes"], "second");
+        drafts.storeDraft(key, []);
+        if (!stillSending) {
+          settle();
+        }
+        const recovered = drafts.recoverDraft(key, new Set(accepted ? ["first"] : []));
+        if (stillSending) {
+          expect(inTab(key)).toContain('"key":"second"');
+          settle();
+        }
+        expect(recovered).toEqual({
+          message: accepted ? [] : ["Yes"],
+          retry: accepted ? undefined : "first",
+        });
+        expect(drafts.storedDraft(key)).toEqual(accepted ? [] : ["Yes"]);
+        expect(drafts.recoverDraft(key, new Set())).toBeUndefined();
+      }
+    }
+  });
+
   it("takes a remote revision only while the local copy is clean, even across skewed clocks", async () => {
     drafts.storeDraft("a", ["old"]);
     worker.draft = { message: ["from the desk"], revision: crypto.randomUUID(), count: 1 };

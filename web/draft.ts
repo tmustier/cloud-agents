@@ -95,7 +95,7 @@ const SAVE_MS = 700;
 const MOST_AFTER_PAGE = 60_000;
 
 const PREFIX = "draft/";
-const flying = new Map<string, ReadonlyArray<Pending>>();
+const flying = new Map<string, Set<string>>();
 const due = new Map<string, ReturnType<typeof setTimeout>>();
 const saving = new Map<string, Promise<void>>();
 const held = new Map<string, number>();
@@ -118,7 +118,7 @@ function write(key: string, kept: Kept | undefined): void {
   }
 }
 
-const isFlying = (key: string) => (flying.get(key) ?? []).length > 0;
+const isFlying = (key: string) => flying.has(key);
 
 const counts = new Map<string, number>();
 const changes = new EventTarget();
@@ -240,28 +240,50 @@ export async function holdDraft(key: string): Promise<() => void> {
  * reload nor back in the box of one that only left the chat. Call what it returns when the send has ended.
  */
 export function keepWhileSent(key: string, message: Message, id: string): () => void {
-  const keep = (all: ReadonlyArray<Pending>) => {
-    flying.set(key, all);
-    const { leaving: _, pending: _pending, ...kept } = read(key) ?? { message: [], isSaved: true };
-    const isGone = all.length === 0 && kept.message.length === 0 && kept.isSaved;
-    write(key, isGone ? undefined : { ...kept, ...(all.length > 0 && { pending: all }) });
+  const active = flying.get(key) ?? new Set<string>();
+  active.add(id);
+  flying.set(key, active);
+  const { leaving: _, ...kept } = read(key) ?? { message: [], isSaved: true };
+  write(key, { ...kept, pending: [...(kept.pending ?? []), { key: id, message }] });
+  return () => {
+    active.delete(id);
+    if (active.size === 0) {
+      flying.delete(key);
+    }
+    const now = read(key);
+    if (now?.pending === undefined) {
+      return;
+    }
+    const { pending, ...rest } = now;
+    const left = pending.filter((one) => one.key !== id);
+    const isGone = left.length === 0 && rest.message.length === 0 && rest.isSaved;
+    write(key, isGone ? undefined : { ...rest, ...(left.length > 0 && { pending: left }) });
   };
-  keep([...(flying.get(key) ?? []), { key: id, message }]);
-  return () => keep((flying.get(key) ?? []).filter((one) => one.key !== id));
 }
 
-/** After a reload, offer only messages not accounted for in the transcript or queue. */
+/** After a reload, offer interrupted sends not accounted for in the transcript or queue. */
 export function recoverDraft(key: string, received: ReadonlySet<string>) {
   const kept = read(key);
-  if (kept?.pending === undefined || isFlying(key)) {
+  if (kept?.pending === undefined) {
     return undefined;
   }
-  const missing = kept.pending.filter((one) => !received.has(one.key));
+  const active = flying.get(key);
+  const pending = kept.pending.filter((one) => active?.has(one.key));
+  if (pending.length === kept.pending.length) {
+    return undefined;
+  }
+  const missing = kept.pending.filter((one) => !active?.has(one.key) && !received.has(one.key));
   const message = flat([
     ...missing.map((one) => one.message),
     ...(kept.message.length === 0 ? [] : [kept.message]),
   ]);
-  write(key, { message, revision: kept.revision ?? "", edit: crypto.randomUUID(), isSaved: false });
+  write(key, {
+    message,
+    revision: kept.revision ?? "",
+    edit: crypto.randomUUID(),
+    isSaved: false,
+    ...(pending.length > 0 && { pending }),
+  });
   saveSoon(key);
   return {
     message,
