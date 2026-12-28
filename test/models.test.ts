@@ -1,8 +1,12 @@
 import { zstdDecompressSync } from "node:zlib";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, normalizeContext } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { imageBlock } from "../src/message-images";
 import {
+  compactionSettings,
   DEFAULT_MODEL,
   DEFAULT_THINKING,
   modelOptions,
@@ -82,6 +86,68 @@ describe("models", () => {
     expect(asked).toEqual([
       { url: "https://chatgpt.com/backend-api/codex/responses", accept: "text/event-stream" },
     ]);
+  });
+
+  it("compacts at 500k tokens on models with bigger windows, and leaves the others to Pi", () => {
+    const { modelOverrides } = compactionSettings(
+      modelProviders().flatMap((provider) => provider.getModels()),
+    );
+    expect(modelOverrides?.[DEFAULT_MODEL]).toEqual({ reserveTokens: 500_000 });
+    expect(modelOverrides).not.toHaveProperty(["openai-codex/gpt-6.3-astra"]);
+    expect(modelOverrides).not.toHaveProperty(["openai-codex/gpt-6.2-sol"]);
+    const options = modelOptions(new Set(["anthropic", "openai-codex"]), {
+      models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", contextWindow: 1_048_576 }],
+    });
+    const limitOf = (id: string) => options.find((model) => model.id === id)?.compactsAt;
+    expect(limitOf(DEFAULT_MODEL)).toBe(500_000);
+    expect(limitOf("openai-codex/gpt-6.3-astra")).toBeUndefined();
+    expect(options.find(({ id }) => id === "antigravity/gemini-4-neon")).toMatchObject({
+      contextWindow: 1_048_576,
+      compactsAt: undefined,
+    });
+  });
+
+  it("starts a summary near 500k tokens of a 1M window, not before", async () => {
+    const faux = fauxProvider({
+      provider: "faux",
+      models: [{ id: "big", contextWindow: 1_000_000, maxTokens: 1000 }],
+    });
+    let summaries = 0;
+    const models = createModels();
+    models.setProvider({
+      ...faux.provider,
+      streamSimple: (model, context, options) => {
+        summaries += options?.cacheRetention === "none" ? 1 : 0;
+        return faux.provider.streamSimple(model, context, options);
+      },
+    });
+    const model = faux.getModel();
+    const pi = await Harness.open(
+      new MemoryStorage(),
+      {
+        models,
+        registry: createRegistry(),
+        settings: () => ({ compaction: compactionSettings([model]) }),
+      },
+      BACKGROUND_CONTEXT,
+    );
+    const conversation = await pi.root(BACKGROUND_CONTEXT, {
+      agent: { model: { provider: model.provider, modelId: model.id } },
+    });
+    faux.setResponses(Array.from({ length: 8 }, () => fauxAssistantMessage("ok")));
+    const say = async (tokens: number) => {
+      await conversation.submit(
+        { type: "input", content: "x".repeat(tokens * 4) },
+        BACKGROUND_CONTEXT,
+      );
+      await conversation.waitForIdle(BACKGROUND_CONTEXT);
+    };
+    await say(300_000);
+    await say(140_000);
+    expect(summaries).toBe(0);
+    await say(70_000);
+    expect(summaries).toBe(1);
+    await pi.close(BACKGROUND_CONTEXT);
   });
 
   it("offers acceleration and persistent effort only on the models that take them", () => {
