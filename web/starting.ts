@@ -2,7 +2,12 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 
 /** `requestId` is what the list will have the agent under, once the page has made it. */
-export type Start = { readonly row: AgentRow; readonly requestId?: string };
+export type Start = {
+  readonly row: AgentRow;
+  readonly requestId?: string;
+  /** Why it is not on its way yet, and by which key it can be taken back. */
+  readonly waits?: { readonly why: string; readonly key: string };
+};
 
 const PREFIX = "starting-";
 
@@ -40,7 +45,10 @@ function confirm(startingId: string, id: string): void {
 }
 
 /** Shows an agent in the list before the Worker has answered. */
-export function beginStart({ task, ...of }: Pick<AgentRow, "task" | "model" | "project" | "repo">) {
+export function beginStart(
+  { task, ...of }: Pick<AgentRow, "task" | "model" | "project" | "repo">,
+  key: string,
+) {
   const now = Date.now();
   const id = PREFIX + crypto.randomUUID();
   const row: AgentRow = {
@@ -58,6 +66,8 @@ export function beginStart({ task, ...of }: Pick<AgentRow, "task" | "model" | "p
   return {
     asked: (requestId: string) =>
       show(starts.map((one) => (one.row.id === id ? { ...one, requestId } : one))),
+    waits: (why: string) =>
+      show(starts.map((one) => (one.row.id === id ? { ...one, waits: { why, key } } : one))),
     confirm: (agent: string) => confirm(id, agent),
     fail: () => show(starts.filter((one) => one.row.id !== id)),
     /** The agent, once the Worker's answer or the list has named it. */
@@ -106,6 +116,10 @@ export function useWithStarting(
     [listed, starting],
   );
 }
+
+/** Why the agent under `id` waits to be started, if it does. */
+export const useStartWaits = (id: string): Start["waits"] =>
+  useSyncExternalStore(listen, () => starts.find(({ row }) => row.id === id)?.waits);
 
 /** Where the address of a chat that was still starting leads by now; undefined while it starts, and for any other chat. */
 export function useStartedPath(id: string | undefined): string | undefined {

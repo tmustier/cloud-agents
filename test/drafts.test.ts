@@ -218,7 +218,7 @@ describe("a draft on the page", () => {
   it("is taken off the device where an earlier release left it", () => {
     lasting.set("draft/b", JSON.stringify(["kept for good"]));
     drafts.adoptOldDrafts();
-    expect(lasting.size).toBe(0);
+    expect([...lasting.keys()]).toEqual(["unsent/draft/b"]);
     expect(inTab("b")).toContain('"message":["kept for good"]');
     expect(inTab("b")).toContain('"isSaved":false');
   });

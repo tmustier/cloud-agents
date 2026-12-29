@@ -77,7 +77,7 @@ import {
 } from "./sections.ts";
 import type { InProject, Kept, SectionName } from "./sections.ts";
 import { childOrder, startedWords } from "./started.ts";
-import { isStarting, rowIdOf } from "./starting.ts";
+import { isStarting, rowIdOf, useStartWaits } from "./starting.ts";
 import { followSwipes } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
 
@@ -1284,6 +1284,7 @@ function Row({
   isAway: boolean;
 }) {
   const { agent } = node;
+  const waits = useStartWaits(agent.id);
   const workspace = useWorkspace();
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
   const { state } = moveOf(agent);
@@ -1315,11 +1316,12 @@ function Row({
       ? undefined
       : familyOf(node).find(({ unread }) => unread === true);
   const parts = [
+    ...(waits === undefined ? [] : [waits.why]),
     ...(news === undefined ? [] : [`New from ${news.name}`]),
     ...(comesBack ? ["Back, as you asked"] : []),
     ...said,
   ];
-  const says = kind !== undefined || comesBack || news !== undefined;
+  const says = kind !== undefined || comesBack || news !== undefined || waits !== undefined;
   const title = [agent.name, agent.project?.name, whose, landed?.label, ...parts]
     .filter(Boolean)
     .join(" · ");
@@ -1338,7 +1340,7 @@ function Row({
           <time>{due === undefined ? "when new" : dueWords(due, now)}</time>
         </span>
       ) : isStarting(agent.id) ? (
-        <span className="state quiet">Sending…</span>
+        <span className="state quiet">{waits === undefined ? "Sending…" : "Waiting"}</span>
       ) : (
         <NodeSign node={node} now={now} />
       )}

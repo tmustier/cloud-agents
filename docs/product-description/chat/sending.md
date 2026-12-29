@@ -37,7 +37,7 @@ The queue option is available while busy or another send is on its way. Hold the
 
 ### Ending at once
 
-A rejected send puts the written parts back **before** any new draft, separated by a blank line. A notice reports the problem. “You're signed out.” offers “Sign in”. “You’re offline.” and “Can't reach the server.” distinguish a browser reporting offline from a failed connection. A timeout is not proof that the server refused the message. If the page has seen that exact message arrive, it need not put it back. Retrying unchanged reuses its key; editing creates a different message. There is no general automatic resend on reconnect.
+A rejected send puts the written parts back **before** any new draft, separated by a blank line. A notice reports the problem. A written message that gets no answer is not rejected: it keeps its place in the chat, says “Waiting for a connection” (or “Waiting until you sign in”) and goes out by itself, before those written after it. **Edit** takes it back into the box. It is on the device meanwhile, so closing the app does not lose it; it goes out while the app is open, not in the background. For what is not written in the box, such as a one-press reply, “You’re offline.” and “Can't reach the server.” still distinguish a browser reporting offline from a failed connection. A timeout is not proof that the server refused the message; each try carries the same id, so it arrives once. If the page has seen that exact message arrive, it need not put it back. Retrying unchanged reuses its key; editing creates a different message. There is no general automatic resend on reconnect.
 
 ### Becoming a run
 
@@ -115,9 +115,9 @@ Read access gives no box. Prompt access allows writing to the shared agent. A me
 | Agent finishes, asks or fails | Delivery can land at rest instead. | A follow-up may start. See [turn model](../foundations/turn-model.md). |
 | Another approval or question | No change to the text. | Answering one card is distinct from sending text. |
 | External wake | The owner’s message may meet a busy agent. | The transcript can split at a new message. |
-| Reload | Tab remembers pending IDs. It compares them with available entries and queue; missing parts return to the box. | Reads the latest conversation. |
+| Reload | A message on its way goes on being sent under its ID. Other pending parts, once compared with the entries and queue, return to the box. | Reads the latest conversation. |
 | Hide or close | Hiding preserves tab state. Closing can lose unsubmitted local changes. | Run continues. |
-| Network loss | A request can fail after acceptance. Check the chat before editing and resending. | Reconnecting does not stop work. |
+| Network loss | A written message waits and is tried again. One taken back with Edit may have arrived all the same. | Reconnecting does not stop work. |
 | Sign-in expires | Sign in to try again. | Previously accepted work continues. |
 | Other device or member | No ordering across devices. | All readers see the same queue and withdrawals. |
 | Target changes | A rename or move keeps the agent ID; sending can restore it. | A parent can stop it. Machine replacement is not message withdrawal. |

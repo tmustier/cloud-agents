@@ -1,9 +1,11 @@
-import { adoptOldDrafts, namesIn, saveDrafts } from "./draft.ts";
+import { adoptOldDrafts, adoptUnsentDrafts, saveDrafts } from "./draft.ts";
+import { isKept } from "./kept.ts";
+import { isUnsent, namesIn } from "./unsent.ts";
 
 /**
  * What the page keeps on a device for good holds nothing its person wrote or named: choices are kept under a mark
- * that tells nothing, such as which groups are folded. Drafts, the list and chats live on the Worker and, while a
- * tab is open, in that tab.
+ * that tells nothing, such as which groups are folded. The list and recent chats (`kept.ts`), and what the Worker does
+ * not have yet (`unsent.ts`), stay only until the sign-in ends.
  */
 const LASTING =
   /^(?:last-choice|beside|(?:folded|started|resting|last-project|last-repository)\/[\da-f]{8})$/;
@@ -19,9 +21,10 @@ export function markOf(text: string): string {
 
 /** Takes off the device what earlier releases left there, and gives the Worker the drafts it lacks: now, when the page is put away and when it is back. */
 export function tidyDevice(): void {
+  adoptUnsentDrafts();
   adoptOldDrafts();
   for (const name of namesIn(localStorage)) {
-    if (!LASTING.test(name)) {
+    if (!LASTING.test(name) && !isKept(name) && !isUnsent(name)) {
       localStorage.removeItem(name);
     }
   }

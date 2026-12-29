@@ -67,7 +67,7 @@ import {
 } from "./hooks.ts";
 import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
 import { draftRevision } from "./draft.ts";
-import type { MessageChip } from "./draft.ts";
+import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { providerIn } from "./model-families.ts";
 import { PlanRing } from "./plan-limits.tsx";
@@ -94,6 +94,7 @@ import { ChatSheet } from "./chat-sheet.tsx";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
+import { hold, sendHeld, takeBack } from "./outbox.ts";
 import { PanelContext, PanelHead } from "./panel.tsx";
 import type { PanelTab } from "./panel.tsx";
 import { pathAfter } from "./palette.tsx";
@@ -707,7 +708,7 @@ export function Chat({
   const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
   const post = (
-    { text, files, key, ready }: Sent,
+    { text, files, key, ready, written }: Sent,
     steer: boolean,
     sendsDraft: boolean,
     suggestedFor?: number,
@@ -715,18 +716,32 @@ export function Chat({
     atEnd.current = true;
     onLiveBusy?.(true);
     const reply = onReply?.(id);
-    return send(key, text, async () => {
+    const bodyNow = () => ({
+      text,
+      files,
+      steer,
+      id: key,
+      sendsDraft,
+      ...(sendsDraft && { draftRevision: draftRevision(id) }),
+      ...(suggestedFor !== undefined && { suggestedFor }),
+    });
+    const holdNow = (message: Message, body = bodyNow()) =>
+      hold({ kind: "message", key, agent: id, written: message, body });
+    const deliver = async (waits: (why: string) => void) => {
       try {
         await ready;
-        await api.send(id, {
-          text,
-          files,
-          steer,
-          id: key,
-          sendsDraft,
-          ...(sendsDraft && { draftRevision: draftRevision(id) }),
-          ...(suggestedFor !== undefined && { suggestedFor }),
-        });
+        const body = bodyNow();
+        const ask = () => api.send(id, body);
+        if (written === undefined) {
+          await ask();
+        } else {
+          holdNow(written, body);
+          await sendHeld(key, ask, (why) => {
+            waits(why);
+            reply?.failed();
+            onLiveBusy?.(undefined);
+          });
+        }
       } catch (error) {
         reply?.failed();
         onLiveBusy?.(reportedBusy);
@@ -737,7 +752,8 @@ export function Chat({
       } else {
         reply.delivered();
       }
-    });
+    };
+    return send(key, text, deliver, written === undefined ? undefined : holdNow(written));
   };
   const retry = async () => {
     atEnd.current = true;
@@ -1040,7 +1056,23 @@ export function Chat({
               ))}
             </AgentsContext>
             {onTheirWay.map((one) => (
-              <Said key={`sending-${one.key}`} text={one.text} note="Sending…" isLeaving />
+              <Said
+                key={`sending-${one.key}`}
+                text={one.text}
+                note={
+                  one.waits === undefined ? (
+                    "Sending…"
+                  ) : (
+                    <>
+                      {one.waits}{" "}
+                      <button type="button" className="link" onClick={() => takeBack(one.key)}>
+                        Edit
+                      </button>
+                    </>
+                  )
+                }
+                isLeaving
+              />
             ))}
             {isRetrying && (
               <Retrying

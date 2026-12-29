@@ -30,6 +30,7 @@ import type { Problem } from "./hooks.ts";
 import { KeysView } from "./keys.tsx";
 import type { LiveAnswers } from "./live-answers.ts";
 import { Notice } from "./notice.tsx";
+import { wasTakenBack } from "./outbox.ts";
 import { useRoomy } from "./roomy.ts";
 import { keyNames } from "./shortcuts.ts";
 import { Suggestions } from "./suggestions.tsx";
@@ -48,7 +49,7 @@ const HOLD_MS = 380;
 const HOLD_MOVE_PX = 10;
 const QUEUE_SHORTCUT = { key: "Enter", alt: true } as const;
 
-export type Sent = Written & { key: string; ready?: Promise<void> };
+export type Sent = Written & { key: string; ready?: Promise<void>; written?: Message };
 
 const chipsOf = (picked: ReadonlyArray<File>) =>
   picked.map((file) => ({
@@ -327,7 +328,7 @@ export function MessageBox({
     const held = holdDraft(draft);
     storeDraft(draft, []);
     try {
-      await deliver({ text, files, key, ready: held.then(() => {}) });
+      await deliver({ text, files, key, written, ready: held.then(() => {}) });
       settle();
     } catch (error) {
       if (latest.current?.has(key)) {
@@ -337,7 +338,7 @@ export function MessageBox({
       tried.current = { said, key };
       settle();
       returnToDraft(draft, written);
-      setFailed(problemOf(error));
+      setFailed(wasTakenBack(error) ? undefined : problemOf(error));
     } finally {
       const release = await held;
       release();

@@ -1,6 +1,7 @@
 import type { ComposerValue } from "@earendil-works/elanor-react";
 import type { TimelineFile } from "../src/timeline.ts";
 import { api } from "./api.ts";
+import { dropUnsent, leaveUnsentToTab, namesIn, putUnsent, unsentOf } from "./unsent.ts";
 
 /**
  * A chip in a message: an attached file, on its way until it has `file`, an answer quoted whole, a file the agent has, a
@@ -77,8 +78,8 @@ export const before = (written: Message, now: Message): Message =>
 type Pending = { message: Message; key: string };
 
 /**
- * A draft as this tab keeps it. The Worker has it too once `isSaved`, and it alone keeps it when the tab is gone:
- * nothing written stays on the device. `pending` holds messages on the way, `leaving` those from an older release.
+ * A draft as this tab keeps it. The Worker has it too once `isSaved`, and it alone keeps it when the tab is gone; until
+ * then the device does. `pending` holds messages on the way, `leaving` those from an older release.
  */
 type Kept = {
   message: Message;
@@ -95,6 +96,7 @@ const SAVE_MS = 700;
 const MOST_AFTER_PAGE = 60_000;
 
 const PREFIX = "draft/";
+const UNSENT = "draft/";
 const flying = new Map<string, Set<string>>();
 const due = new Map<string, ReturnType<typeof setTimeout>>();
 const saving = new Map<string, Promise<void>>();
@@ -115,6 +117,21 @@ function write(key: string, kept: Kept | undefined): void {
     sessionStorage.removeItem(PREFIX + key);
   } else {
     sessionStorage.setItem(PREFIX + key, JSON.stringify(kept));
+  }
+  if (kept === undefined || kept.isSaved) {
+    dropUnsent(UNSENT + key);
+  } else {
+    const { pending: _, ...draft } = kept;
+    putUnsent(UNSENT + key, draft);
+  }
+}
+
+/** Takes in the drafts that the last page here could not give the Worker. */
+export function adoptUnsentDrafts(): void {
+  for (const [key, kept] of unsentOf<Kept>(UNSENT)) {
+    if (read(key) === undefined) {
+      write(key, kept);
+    }
   }
 }
 
@@ -244,7 +261,8 @@ export function keepWhileSent(key: string, message: Message, id: string): () => 
   active.add(id);
   flying.set(key, active);
   const { leaving: _, ...kept } = read(key) ?? { message: [], isSaved: true };
-  write(key, { ...kept, pending: [...(kept.pending ?? []), { key: id, message }] });
+  const others = (kept.pending ?? []).filter((one) => one.key !== id);
+  write(key, { ...kept, pending: [...others, { key: id, message }] });
   return () => {
     active.delete(id);
     if (active.size === 0) {
@@ -367,11 +385,6 @@ export async function newerDraft(
   }
 }
 
-/** Every name `storage` has something under. */
-export function namesIn(storage: Storage): Array<string> {
-  return Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "");
-}
-
 const keysHere = (): Array<string> =>
   namesIn(sessionStorage).flatMap((name) =>
     name.startsWith(PREFIX) ? [name.slice(PREFIX.length)] : [],
@@ -379,6 +392,7 @@ const keysHere = (): Array<string> =>
 
 /** Forgets the drafts the Worker has. What it could not be given yet stays, for as long as this tab does. */
 export function forgetSavedDrafts(): void {
+  leaveUnsentToTab();
   counts.clear();
   reads.clear();
   for (const key of keysHere()) {

@@ -8,9 +8,9 @@ import type { Models, ProfileRow, ProjectRow } from "./api.ts";
 import { PeekingCloud } from "./cloud.tsx";
 import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
-import { draftRevision, namesIn } from "./draft.ts";
+import { draftRevision } from "./draft.ts";
 import { useHeld } from "./held.tsx";
-import { back, go, problemOf, toList, untilVisible, useNarrow } from "./hooks.ts";
+import { back, go, problemOf, toList, useNarrow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { Notice } from "./notice.tsx";
 import { BackIcon } from "./icons.tsx";
@@ -20,6 +20,7 @@ import { MessageBox } from "./message-box.tsx";
 import type { Sent } from "./message-box.tsx";
 import { lastChoice, rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
+import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
 import { ProfilePicker } from "./profile-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
@@ -27,6 +28,7 @@ import type { Place } from "./project-picker.tsx";
 import { sendInOrder } from "./sending.ts";
 import { beginStart } from "./starting.ts";
 import { afterSwipe } from "./swipe-back.ts";
+import { namesIn } from "./unsent.ts";
 
 /** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
 const LAST_PLACE = /^last-(?:project|repository)\//;
@@ -53,10 +55,6 @@ function rememberPlace(place: Place): void {
     localStorage.setItem(lastMark(placeKey(place)), "");
   }
 }
-
-/** Whether a request may have arrived all the same, as when a phone puts the page to sleep before the answer. */
-const isLost = (error: unknown): boolean =>
-  error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError");
 
 /** `places` with the projects of the newest agents first. */
 function byUse(places: ReadonlyArray<Place>, agents: ReadonlyArray<AgentRow>): Array<Place> {
@@ -212,7 +210,7 @@ export function NewAgent({
     });
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
-    { text, files, key, ready }: Sent,
+    { text, files, key, ready, written }: Sent,
     sendsDraft: boolean,
     started?: (id: string) => void,
   ) => {
@@ -233,18 +231,18 @@ export function NewAgent({
       ...(place.kind === "repository" && { repo: place.repo }),
       ...(profile !== undefined && { profile }),
     };
-    const shown = beginStart({
+    const row = {
       task: text,
       model: choice.model,
       ...(place.kind === "project" && { project: { id: place.id, name: place.name } }),
       ...(place.kind === "repository" && { repo: place.repo }),
-    });
+    };
+    const shown = beginStart(row, key);
     const isLeft = sendsDraft && leaves;
     if (isLeft) {
       toList();
     }
     const request = async () => {
-      await ready;
       let requestId = key;
       if (sendsDraft) {
         const bytes = new TextEncoder().encode(JSON.stringify(input));
@@ -254,19 +252,22 @@ export function NewAgent({
         requestId = `new:${key}:${signature}`;
       }
       shown.asked(requestId);
-      const of = {
+      const now = () => ({
         ...input,
         requestId,
         ...(sendsDraft && { draftRevision: draftRevision("new") }),
-      };
-      const { id } = await api.start(of).catch(async (error: unknown) => {
-        if (!isLeft || !isLost(error)) {
-          throw error;
-        }
-        await untilVisible();
-        return api.start(of);
       });
-      return id;
+      const holdNow = (body = now()) =>
+        isLeft && written !== undefined && hold({ kind: "start", key, written, body, row });
+      holdNow();
+      await ready;
+      const body = now();
+      const ask = () => api.start(body);
+      const started = holdNow(body) === false ? await ask() : await sendHeld(key, ask, shown.waits);
+      if (started === undefined) {
+        throw new Error("Another tab sent it.");
+      }
+      return started.id;
     };
     starting.current = request();
     try {
@@ -378,7 +379,7 @@ export function NewAgent({
               show(id, from);
             }
           } catch (error) {
-            if (screen.current === null || location.href !== from) {
+            if (!wasTakenBack(error) && (screen.current === null || location.href !== from)) {
               const { text, signedOut } = problemOf(error);
               report({
                 text: `The new agent didn’t start: ${text} What you wrote is back in New agent.`,

@@ -3540,6 +3540,116 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("opens without a connection as it last was, and sends what was written there once there is one again", async () => {
+    const id = await start("Remember the milk");
+    await says(id, "assistant", "You said: Remember the milk");
+    // One whose answer was read would go to Done, which is folded.
+    await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+    const { page, until, press, send, shows, during } = await openPage(`/a/${id}`, {
+      width: 390,
+      height: 844,
+    });
+    const port = Number(new URL(worker.url).port);
+    /** As a phone does with an app it has ended: only what is on the device is still there. */
+    const openAgain = async () => {
+      await page.run("sessionStorage.clear(); window.isOld = true; location.reload()");
+      await until("window.isOld === undefined && document.readyState === 'complete'");
+    };
+    await during(async () => {
+      await shows("You said: Remember the milk");
+      await press(".chat .bar .only-narrow");
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await press('button[aria-label="Back"]');
+      await until(`${rowNamed("Remember the milk")} !== undefined`);
+      await until(
+        `caches.open("page").then((cache) => cache.match("/")).then((found) => found !== undefined)`,
+      );
+      await until(`Object.keys(localStorage).some((name) => name === "kept/chat/${id}")`);
+      await until(`localStorage.getItem("kept/places/1") !== null`);
+      try {
+        await worker.stop();
+        await openAgain();
+        await until(`${rowNamed("Remember the milk")} !== undefined`);
+        await shows("Showing the saved list.");
+
+        await press(`a[data-agent="${id}"]`);
+        await shows("You said: Remember the milk");
+        await send("And the bread");
+        await shows("Waiting for a connection");
+        await send("And a typo");
+        await until(`document.querySelectorAll(".said[data-leaving]").length === 2`);
+        await until(
+          `[...document.querySelectorAll(".said[data-leaving]")].some((one) => one.innerText.includes("typo") && (one.querySelector("button").click(), true))`,
+        );
+        await until(`${BOX}.textContent === "And a typo"`);
+        await page.run(
+          `(${BOX}.focus(), document.execCommand("selectAll"), document.execCommand("delete"))`,
+        );
+        await page.type("Half a thought");
+
+        await press(".chat .bar .only-narrow");
+        await press('button[aria-label="New agent"]');
+        await send("Buy eggs");
+        await until(`${rowNamed("Buy eggs")}?.innerText.includes("Waiting for a connection")`);
+
+        await openAgain();
+        await until(`${rowNamed("Buy eggs")}?.innerText.includes("Waiting for a connection")`);
+        await page.run(`${rowNamed("Buy eggs")}.querySelector("a").click()`);
+        await until(
+          `[...document.querySelectorAll(".said button")].some((one) => one.textContent === "Edit" && (one.click(), true))`,
+        );
+        await until(`location.pathname === "/new" && ${BOX}?.textContent === "Buy eggs"`);
+        await press('button[aria-label="Send"]');
+        await until(`${rowNamed("Buy eggs")}?.innerText.includes("Waiting for a connection")`);
+        await press(`a[data-agent="${id}"]`);
+        await shows("And the bread");
+        await until(`${BOX}.textContent === "Half a thought"`);
+      } finally {
+        worker = await startOffline({ port, state, build });
+      }
+      await says(id, "assistant", "You said: And the bread");
+      await until(`document.querySelector(".said[data-leaving]") === null`);
+      await vi.waitFor(async () => {
+        expect((await rows("/agents")).filter(({ task }) => task === "Buy eggs")).toHaveLength(1);
+      }, WAIT);
+      const said = await rows(`/agents/${id}/transcript`);
+      expect(
+        said.filter(({ role, text }) => role === "user" && String(text).includes("bread")),
+      ).toHaveLength(1);
+      expect(said.some(({ text }) => String(text).includes("typo"))).toBe(false);
+      await until(`!Object.keys(localStorage).some((name) => name.startsWith("unsent/"))`);
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("Half a thought");
+    });
+  });
+
+  it("opens the newest page after a release, all of which was on the device before", async () => {
+    const { page, until, during } = await openPage("/");
+    const kept = `caches.open("page").then((cache) => cache.match("/")).then((found) => found?.text())`;
+    await during(async () => {
+      await until(`${kept}.then((html) => html !== undefined)`);
+      await page.run(`(async () => {
+        const cache = await caches.open("page");
+        const html = await ${kept};
+        const headers = { "content-type": "text/html" };
+        const old = html
+          .replaceAll(/index-[\\w-]+\\.js/g, "index-older.js")
+          .replace("</title>", " of yesterday</title>");
+        await cache.put("/assets/index-older.js", new Response('import("/assets/' + /index-[\\w-]+\\.js/.exec(html)[0] + '")', { headers: { "content-type": "text/javascript" } }));
+        await cache.put("/", new Response(old, { headers }));
+        window.isOld = true;
+        location.reload();
+      })()`);
+      await until(
+        `window.isOld === undefined && document.scripts[0]?.src.includes("older") === false`,
+      );
+      await until(`${kept}.then((html) => !html.includes("older"))`);
+      await until(
+        `caches.open("page").then((cache) => cache.match("/assets/index-older.js")).then((found) => found === undefined)`,
+      );
+    });
+  });
+
   it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
     const { page, until, send, shows, during } = await openPage("/new?project=none");
     await during(async () => {

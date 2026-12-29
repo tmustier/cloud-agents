@@ -6,7 +6,9 @@ import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import { api } from "./api.ts";
 import type { Models } from "./api.ts";
 import type { Approvals } from "./approvals.tsx";
+import { saveDrafts } from "./draft.ts";
 import { holdKeyboard } from "./keyboard.ts";
+import { signInAgain } from "./shell.ts";
 import { asWorking } from "./list-motion.ts";
 import {
   claimWarmStream,
@@ -14,6 +16,7 @@ import {
   isBootedChat,
   keep,
   kept,
+  noteSignedIn,
   storeAgents,
   storeApprovals,
   storedAgents,
@@ -25,6 +28,8 @@ import {
 
 // agent-default (not a user rule): 2026-12-22 — how often the list is read while the page shows.
 const LIST_MS = 5000;
+// agent-default (not a user rule): 2026-12-29 — a list that takes longer than this says that the connection is slow.
+const SLOW_MS = 6000;
 // agent-default (not a user rule): 2026-12-22 — how often a streaming answer is drawn.
 const DRAW_MS = 80;
 // agent-default (not a user rule): 2026-12-22 — the server pings a quiet stream, so this long without one is a dead link.
@@ -330,6 +335,8 @@ export function useAgents() {
   const [problem, setProblem] = useState<Problem>();
   const latest = useRef(0);
   const lastRead = useRef<number>(0);
+  const isAsking = useRef(false);
+  const hasFailed = useRef(false);
   const agentsJson = useRef<string | undefined>(
     agents === undefined ? undefined : JSON.stringify(agents),
   );
@@ -347,12 +354,35 @@ export function useAgents() {
   }, []);
   const refresh = useCallback(async () => {
     const request = ++latest.current;
+    const withAge = (problem: Problem): Problem => {
+      if (problem.signedOut || agentsJson.current === undefined) {
+        return problem;
+      }
+      const when =
+        lastRead.current === 0
+          ? "Showing the saved list."
+          : `List last updated ${new Date(lastRead.current).toLocaleString()}.`;
+      return { ...problem, text: `${problem.text} ${when}` };
+    };
+    isAsking.current = true;
+    const slow = setTimeout(() => {
+      if (request === latest.current) {
+        setProblem(
+          (previous) => previous ?? withAge({ text: "The connection is slow.", signedOut: false }),
+        );
+      }
+    }, SLOW_MS);
     try {
       const { agents: found, approvals: waiting } = await api.list();
       if (request !== latest.current) {
         return;
       }
       lastRead.current = Date.now();
+      noteSignedIn();
+      if (hasFailed.current) {
+        hasFailed.current = false;
+        saveDrafts();
+      }
       const nextAgentsJson = JSON.stringify(found);
       if (nextAgentsJson !== agentsJson.current) {
         agentsJson.current = nextAgentsJson;
@@ -383,14 +413,12 @@ export function useAgents() {
         approvalsJson.current = "[]";
         forgetAll();
       }
-      if (!problem.signedOut && agentsJson.current !== undefined) {
-        const when =
-          lastRead.current === 0
-            ? "Showing the saved list."
-            : `List last updated ${new Date(lastRead.current).toLocaleString()}.`;
-        setProblem({ ...problem, text: `${problem.text} ${when}` });
-      } else {
-        setProblem(problem);
+      hasFailed.current = true;
+      setProblem(withAge(problem));
+    } finally {
+      clearTimeout(slow);
+      if (request === latest.current) {
+        isAsking.current = false;
       }
     }
   }, []);
@@ -398,6 +426,7 @@ export function useAgents() {
     (id: string): ReplyHandle => {
       const at = Date.now();
       latest.current += 1;
+      isAsking.current = false;
       setReplying((previous) => {
         const current = previous.get(id);
         return new Map([...previous, [id, { count: (current?.count ?? 0) + 1, at }]]);
@@ -451,7 +480,8 @@ export function useAgents() {
   useEffect(() => {
     const first = wasBootedFresh() ? undefined : setTimeout(() => void refresh());
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") {
+      // On a slow connection the next answer would otherwise always be asked for before the last one came.
+      if (document.visibilityState === "visible" && !isAsking.current) {
         void refresh();
       }
     }, LIST_MS);
@@ -740,7 +770,7 @@ export function useSignInAgain(signedOut: boolean): void {
     const writing = document.activeElement?.closest("[contenteditable], input") ?? null;
     if (signedOut && writing === null && Date.now() - tried > SIGN_IN_AGAIN_MS) {
       sessionStorage.setItem("signed-in-at", String(Date.now()));
-      location.reload();
+      void signInAgain();
     }
   }, [signedOut]);
 }

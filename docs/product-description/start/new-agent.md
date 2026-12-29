@@ -76,7 +76,7 @@ Source: `web/new-agent.tsx`, `web/starting.ts`, `web/project-picker.tsx`, `web/l
 | Another wake | Other agents can wake | The newly made agent has its own work. |
 | Reload | The tab restores the draft | Retrying unchanged uses the same ID, not automatic resubmission. |
 | Hide and return | Drafts are saved on hide | The Worker can accept while hidden. |
-| Network loss | Cached choices may be visible | An ambiguous timeout leaves a retryable draft. |
+| Network loss | The last choices are on the device | On a phone the task waits in the list, “Waiting for a connection”, and starts by itself once there is one, also after the app was closed. On a wide screen an ambiguous timeout leaves a retryable draft. |
 | Sign-in ends | Reopen after signing in | Check the list before changing a failed request. |
 | Another device or member | The remote draft can be newer | Different tabs do not share a pending lock. |
 | Target changes | A deleted project can be refused | Later project edits do not reconfigure a submitted agent. |
