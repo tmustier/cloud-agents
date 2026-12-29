@@ -65,6 +65,8 @@ export type SandboxEvent =
       event: "sandbox_ready";
       instance: string;
       reason: WakeReason;
+      /** How long the machine waited for its requests to reach Egress before it let anything run. */
+      networkMs: number | undefined;
       projectMs: number | undefined;
       kbMs: number | undefined;
       /** What the knowledge base's load downloaded: 0 when the machine had the published image. */

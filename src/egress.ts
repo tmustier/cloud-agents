@@ -21,7 +21,7 @@ import { selectTunnel } from "./runner-network";
 import { logEgress } from "./egress-log";
 import { connectDestination, runnerDoName } from "./runner-protocol";
 import type { NetworkRoute } from "./runner-protocol";
-import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST } from "./sandbox";
+import { CREDENTIAL_HOSTS, ENVIRONMENT_HOST, NETWORK_CHECK_PATH } from "./sandbox";
 import { relayTunnel } from "./worker-tunnel";
 import {
   memoryKey,
@@ -369,6 +369,9 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   async #environment(url: URL, request: Request, agentId: string): Promise<Response> {
     if (url.protocol !== "https:" || isFromBrowser(request.headers)) {
       return new Response("Forbidden", { status: 403 });
+    }
+    if (url.pathname === NETWORK_CHECK_PATH) {
+      return new Response(null, { status: 204 });
     }
     if (url.pathname === "/choice") {
       const { target, owner, agentId: caller } = this.ctx.props;

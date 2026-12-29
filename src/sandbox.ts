@@ -105,6 +105,10 @@ const READY = "/run/sandbox-ready";
 const IMAGE = "/run/sandbox-image";
 const PI_ENV = "/usr/local/bin/pi-env";
 const AWAIT_READY = `while [ ! -e ${READY} ]; do sleep 0.2; done`;
+/** How long the machine waited for its requests to reach Egress, in ms. */
+const NETWORK_WAIT = "/run/sandbox-network-ms";
+// agent-default (not a user rule): 2026-12-29 — how long a new machine waits for its network before going on without it.
+const NETWORK_WAIT_S = 60;
 
 /** Hosts whose HTTPS the Worker intercepts to inject credentials without exposing tokens inside the sandbox. */
 export const CREDENTIAL_HOSTS: ReadonlyArray<string> = ["github.com", "api.github.com"];
@@ -114,6 +118,8 @@ export const CREDENTIAL_HOSTS: ReadonlyArray<string> = ["github.com", "api.githu
 export type KnowledgeBase = Pick<R2Bucket, "head" | "get">;
 
 export const ENVIRONMENT_HOST = "environment.cloud-agents.internal";
+/** Egress answers it at once, to say that the machine's requests reach it. */
+export const NETWORK_CHECK_PATH = "/network";
 
 /** Bash reads this file when it starts: what the project's scripts installed, then the owner's secrets. */
 const ENVIRONMENT = "/run/agent-environment";
@@ -136,6 +142,11 @@ else
   rm -f ${SECRETS} ${SECRETS}.new
   exit $code
 fi`;
+/**
+ * Cloudflare resets every connection a new machine makes, before any reaches Egress, for 5 to 30 s after some starts
+ * (about 1 in 200). Waiting here keeps the terminal, Chrome and the first command from starting without a network.
+ */
+const AWAIT_NETWORK = `begun=$(date +%s%3N); timeout ${NETWORK_WAIT_S} sh -c 'until curl -fso /dev/null --max-time 2 --cacert ${CA} https://${ENVIRONMENT_HOST}${NETWORK_CHECK_PATH}; do sleep 0.2; done'; echo $(($(date +%s%3N) - begun)) > ${NETWORK_WAIT}`;
 /** A terminal asks for them itself, as Pi opens new ones without the agent's object. */
 const TERMINAL_SECRETS = `if AGENT_SECRETS=$(${FETCH_SECRETS}); then eval "$AGENT_SECRETS"; else echo "Your secrets could not be loaded, so this terminal has none." >&2; fi
 export AGENT_SECRETS=1`;
@@ -1406,7 +1417,7 @@ export class Sandbox {
         const entrypoint = [
           "sh",
           "-c",
-          `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE} && touch ${READY}; ${SAMPLE_MEMORY} ${WAIT_FOREVER}`,
+          `${OVERCOMMIT}${route}cp ${CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null && echo '${image}' > ${IMAGE}; ${AWAIT_NETWORK}; touch ${READY}; ${SAMPLE_MEMORY} ${WAIT_FOREVER}`,
         ];
         this.#running = adaptive(this.#instance)
           ? larger(this.#instance, await this.#size.preferred())
@@ -1547,11 +1558,16 @@ export class Sandbox {
                 () => Date.now() - begun,
                 () => undefined,
               );
-        void Promise.all([project, kb]).then(([projectMs, kbLoad]) =>
+        const network = this.#read(`${AWAIT_READY}; cat ${NETWORK_WAIT}`).then(
+          (ms) => Number(ms) || undefined,
+          () => undefined,
+        );
+        void Promise.all([project, kb, network]).then(([projectMs, kbLoad, networkMs]) =>
           this.#record({
             event: "sandbox_ready",
             instance: this.#running,
             reason,
+            networkMs,
             projectMs,
             kbMs: kbLoad?.ms,
             kbBytes: kbLoad?.bytes,
