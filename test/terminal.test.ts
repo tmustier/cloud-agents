@@ -1,3 +1,4 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
 import { Connection, listTerminals, localDaemon } from "@earendil-works/pi-env";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { parseTerminalMessage, SandboxTerminal } from "../src/terminal";
@@ -334,3 +335,89 @@ it.runIf(process.platform === "linux")(
     }
   },
 );
+
+function daemon(stall?: string, reattach = false) {
+  const closed = vi.fn();
+  let connection: Connection | undefined;
+  const run = (drain: () => Promise<void>) => {
+    connection = new Connection({
+      transport: async (token, events) => ({
+        close: closed,
+        write: (bytes) => {
+          const request = Buffer.from(bytes);
+          const id = request.readUInt32BE(5);
+          const send = (kind: number, message: JsonObject, output = "") => {
+            const json = Buffer.from(JSON.stringify(message));
+            const payload = Buffer.from(output);
+            const header = Buffer.alloc(13);
+            header.writeUInt32BE(9 + json.length + payload.length, 0);
+            header[4] = kind;
+            header.writeUInt32BE(id, 5);
+            header.writeUInt32BE(json.length, 9);
+            events.data(Buffer.concat([header, json, payload]));
+          };
+          const op = request.toString("utf8", 13).match(/"op":"(\w+)"/)?.[1];
+          if (op === "hello") {
+            events.data(encode(`PI-ENV ${token}\n`));
+            send(2, { protocol: 1, features: ["keptPty"] });
+          } else if (op === undefined || op === stall) {
+            send(6, {});
+          } else if (op === "ptyList") {
+            send(2, { terminals: reattach ? [{ id: "kept", end: 0, exitCode: null }] : [] });
+          } else if (op === "pty" || op === "ptyAttach") {
+            send(4, { kind: "output", offset: 0 }, "$ ");
+            void drain().then(() =>
+              send(4, { kind: reattach ? "attached" : "started", pid: 42, kept: "kept" }),
+            );
+          }
+        },
+      }),
+    });
+    return connection;
+  };
+  return { run, closed, close: () => connection?.close() };
+}
+
+describe("daemon handshake", () => {
+  const size = { cols: 100, rows: 30, cwd: "/workspace" };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([false, true])(
+    "reads the next chunk even when output precedes the opening event (reattach %s)",
+    async (reattach) => {
+      const peer = daemon(undefined, reattach);
+      try {
+        const pending = openShell(peer.run, "test", reattach, size);
+        await settle();
+        await expect(Promise.race([pending, Promise.resolve("blocked")])).resolves.toMatchObject({
+          replay: [],
+        });
+        const shell = await pending;
+        expect((await shell.stdout.getReader().read()).value).toEqual(encode("$ "));
+      } finally {
+        await peer.close();
+      }
+    },
+  );
+
+  it.each(["ptyList", "pty", "ptyAttach"])(
+    "releases a daemon that pings without answering %s",
+    async (op) => {
+      const peer = daemon(op, op === "ptyAttach");
+      try {
+        const pending = openShell(peer.run, "test", true, size).catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(peer.closed).toHaveBeenCalledOnce();
+        expect(await pending).toBeInstanceOf(Error);
+      } finally {
+        await peer.close();
+      }
+    },
+  );
+});

@@ -1,6 +1,7 @@
 import { Button } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
+import { isIPhoneOrIPad } from "./home-screen.tsx";
 import { go, useAction } from "./hooks.ts";
 import { closeSearch } from "./palette.tsx";
 import { Notice } from "./notice.tsx";
@@ -14,7 +15,7 @@ const WORDS: Record<State, string> = {
   blocked:
     "Notifications are blocked for this page. Allow them in the browser's or the phone's settings, then come back.",
   install:
-    "On an iPhone or iPad, add this page to the Home Screen first (Share, then Add to Home Screen) and turn notifications on from there.",
+    "On an iPhone or iPad, only the app on your home screen can notify you. Press Add to home screen above, then turn notifications on in the app.",
   none: "This browser can't notify for a page.",
 };
 
@@ -30,7 +31,7 @@ function keyBytes(key: string): Uint8Array<ArrayBuffer> {
 
 async function stateNow(): Promise<State> {
   if (!isSupported()) {
-    return /iPhone|iPad/.test(navigator.userAgent) ? "install" : "none";
+    return isIPhoneOrIPad ? "install" : "none";
   }
   if (Notification.permission === "denied") {
     return "blocked";

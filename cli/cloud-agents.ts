@@ -836,8 +836,7 @@ async function main(argv: Array<string>): Promise<void> {
     }
     case "shell": {
       const { url, token } = loadConfig();
-      process.exitCode = await runShell(url, token, need(rest[0]));
-      return;
+      return process.exit(await runShell(url, token, need(rest[0])));
     }
     case "sql": {
       const query = rest.join(" ");

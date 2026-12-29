@@ -1,0 +1,110 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vite-plus/test";
+import { INVESTIGATE_FAILED_CHECK } from "../src/agent-rules";
+
+it("keeps a failing case when the next run passes, without recording test data or credentials", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "check-"));
+  const run = (code: number) =>
+    spawnSync(
+      process.execPath,
+      [
+        join(import.meta.dirname, "../scripts/check-run.ts"),
+        "node -e",
+        `
+      console.log("Sign in with token fictional-preview-token");
+      if (${code}) {
+        console.error("\\u001b[31m FAIL \\u001b[0m test/jobs.test.ts > restores job for private@example.org");
+        console.error("AssertionError: expected fictional-job-data");
+        console.error(" ❯ test/jobs.test.ts:32:9");
+      }
+      process.exitCode = ${code};
+    `,
+      ],
+      {
+        cwd,
+        env: {
+          ...process.env,
+          npm_lifecycle_event: "test:e2e",
+          CHECK_REVISION: "a".repeat(40),
+          CHECK_DIR: ".wrangler/checks",
+        },
+        encoding: "utf8",
+      },
+    );
+  try {
+    const first = run(7);
+    expect(first.status).toBe(7);
+    expect(first.stdout).toContain("fictional-preview-token");
+    expect(first.stderr).toContain(INVESTIGATE_FAILED_CHECK);
+    const retry = run(0);
+    expect(retry.status).toBe(0);
+    expect(retry.stderr).toContain("test/jobs.test.ts:32:9");
+    expect(retry.stderr).toContain(INVESTIGATE_FAILED_CHECK);
+    expect(retry.stderr).not.toMatch(/private|fictional/);
+    const log = readFileSync(join(cwd, ".wrangler/checks/test-e2e.log"), "utf8");
+    expect(log).toContain("a".repeat(40));
+    expect(log).toMatch(
+      /test:e2e .*failed \(7\).*test\/jobs.test.ts:32:9.*AssertionError\n.*test:e2e .*passed/,
+    );
+    expect(log).not.toMatch(/private|fictional|unrelated/);
+    expect(run(0).stderr).not.toContain(INVESTIGATE_FAILED_CHECK);
+  } finally {
+    rmSync(cwd, { recursive: true });
+  }
+});
+
+it.runIf(process.platform === "linux")(
+  "wakes the hourly checker on a recovered retry without reporting a break or losing the first failure",
+  () => {
+    const cwd = mkdtempSync(join(tmpdir(), "hourly-"));
+    try {
+      const result = spawnSync(
+        "bash",
+        [
+          "-ec",
+          `
+      root=$PWD
+      mkdir -p sample/clients/pi-roam sample/node_modules/.bin
+      node -p 'process.versions.node' > sample/.node-version
+      ln -s /bin/true sample/node_modules/.bin/vp
+      gh() {
+        case "$2" in
+          */commits/main) echo "$sha";;
+          */tarball/*) tar czf - -C "$root" sample;;
+          *) return 1;;
+        esac
+      }
+      npm() {
+        if [[ $1 == test ]]; then
+          npm_lifecycle_event=test node "$fixture/scripts/check-run.ts" 'if test -f tried; then exit 0; fi; touch tried; echo "FAIL test/jobs.test.ts"; exit 2'
+        fi
+      }
+      export -f gh npm
+      export root sha=$(printf 'b%.0s' {1..40})
+      bash "$fixture/scripts/check-main.sh"
+      bash "$fixture/scripts/check-main.sh"
+    `,
+        ],
+        {
+          cwd,
+          env: { ...process.env, fixture: join(import.meta.dirname, "..") },
+          encoding: "utf8",
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim().split("\n")).toHaveLength(1);
+      expect(result.stdout).toContain("Passed on retry: npm test");
+      const saved = (name: string) => readFileSync(join(cwd, ".wrangler/hourly", name), "utf8");
+      expect(saved("status")).toContain("passed");
+      expect(saved("checks/test.log")).toMatch(
+        /b{40} test failed \(2\) test\/jobs.test.ts\n.*b{40} test passed/,
+      );
+      expect(saved("latest.log")).toContain(INVESTIGATE_FAILED_CHECK);
+    } finally {
+      rmSync(cwd, { recursive: true });
+    }
+  },
+);
