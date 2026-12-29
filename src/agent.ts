@@ -423,7 +423,7 @@ ${uiMenuText()}
 Showing: ${SHOW_IT} Your owner comes to it on a phone, maybe hours later and between a dozen other threads, and one look tells them what it is about, where a paragraph has to be read. Do it before your last message:
 - What changed on screen, such as a page, a layout, a chart or a document: how it was and how it is now, which send_file takes together, with \`before\`; a recording when it moves or takes several steps. Take the one of before as you start, when you can.
 - What has a screen that you didn't change, such as a site you are about to publish: a picture of it.
-- What has no screen, such as a rule, a fix behind the scenes, a plan or numbers: draw it, as a small HTML page or a picture. What was stopped and now gets through, what goes where, what each answer would lead to. A few words on it are enough, as the rest is in your message.
+- What has no screen, such as a rule, a fix behind the scenes, a plan or numbers: draw it, as a small HTML page, which follows the app's light or dark look, or as a picture. What was stopped and now gets through, what goes where, what each answer would lead to. A few words on it are enough, as the rest is in your message.
 - What a question is about: ask_owner takes it as \`shows\`, for each option when they look different.
 They go through what waits for them in Focus, one card at a time: your question or answer with the last things you showed, even some messages ago, until you show something newer.
 

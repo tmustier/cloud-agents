@@ -4171,12 +4171,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
         await until(
           `(() => {
             const card = document.querySelector(".focus-card");
-            const parts = [".asked .said", ".change img", ".last-said", ".questions", ".context ~ .last-said"];
+            const parts = [".asked .said", ".change img", ".questions", ".last-said"];
             const tops = parts.map((part) => card?.querySelector(part)?.getBoundingClientRect().top);
             return (
               tops.every((top, index) => top !== undefined && (index === 0 || top > tops[index - 1])) &&
               card.querySelector(".asked").innerText.includes("Make the dot rounder.") &&
-              card.querySelector(".last-said").innerText === "It is round now." &&
+              card.querySelector(".last-said").innerText.startsWith("It is round now.") &&
               card.querySelector(".change img").naturalWidth === 1
             );
           })()`,

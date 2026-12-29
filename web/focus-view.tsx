@@ -433,16 +433,21 @@ function Approving({ agent, approval }: { agent: AgentRow; approval: Approval })
   );
 }
 
+/** What can be seen says at once what a question is about; its words are above it only when they are all there is. */
 function Asking({ agent, refresh }: { agent: AgentRow; refresh: Refresh }) {
   const { brief } = useBrief(agent);
-  const { lead, rest } = leadOf(brief?.answer ?? "");
+  const { before, asked, made, answer = "" } = brief ?? {};
   const isShown = (agent.asks ?? []).some(hasShown);
+  const { lead, rest } =
+    isShown || before !== undefined || made !== undefined
+      ? { lead: "", rest: answer }
+      : leadOf(answer);
   return (
     <>
       <div className="context">
-        {!isShown && <Sent agent={agent} made={brief?.before} />}
-        <Asked agent={agent} asked={brief?.asked} />
-        {!isShown && <Sent agent={agent} made={brief?.made} />}
+        {!isShown && <Sent agent={agent} made={before} />}
+        <Asked agent={agent} asked={asked} />
+        {!isShown && <Sent agent={agent} made={made} />}
         <Said agent={agent} text={lead} />
       </div>
       <Questions agent={agent} onAnswered={refresh} leaves />
