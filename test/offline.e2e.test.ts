@@ -94,6 +94,9 @@ const sorted = (ids: ReadonlyArray<unknown>) =>
 const drinkQuestion = (question: string) =>
   `/ask_owner ${JSON.stringify({ questions: [{ question, options: [{ label: "Tea" }, { label: "Coffee" }] }] })}`;
 
+const showLog = (data: JsonObject) =>
+  `/ui ${JSON.stringify({ kind: "file", id: "log", data: { path: "log.txt", ...data } })}`;
+
 describe("the Worker and its page, without containers and with a stand-in model", () => {
   const folder = mkdtempSync(join(tmpdir(), "cloud-agents-offline-"));
   const state = join(folder, "state");
@@ -3050,6 +3053,55 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("has on a phone the files an agent sent one press from its chat", async () => {
+    const id = await start('/send_file {"content":"First test","name":"results.txt"}');
+    await says(id, "assistant", "Uploaded file");
+    const phone = await openPage(`/a/${id}`, { width: 375, height: 812 });
+    await phone.during(async () => {
+      const views = `[...document.querySelectorAll(".tabs button")].filter((one) => one.checkVisibility())`;
+      const see = (name: string) =>
+        phone.until(`(() => {
+          const view = ${views}.find((one) => one.innerText === "${name}");
+          if (view?.ariaCurrent === "page") return true;
+          view?.click();
+          return false;
+        })()`);
+      await phone.until(`${views}.map((one) => one.innerText).join() === "Chat,Files,Desktop"`);
+      await see("Files");
+      await phone.until(`document.querySelector(".sent a")?.download === "results.txt"`);
+      await see("Chat");
+      await phone.until(`document.querySelector(".chat .made a")?.checkVisibility() === true`);
+    });
+  });
+
+  it("shows a file of the agent's workspace in the chat, the newest version of it only", async () => {
+    await onRunner("reads", async (cwd) => {
+      const lines = Array.from({ length: 40 }, (_, at) => `line ${at + 1}`);
+      writeFileSync(join(cwd, "log.txt"), lines.join("\n"));
+      const id = await start(showLog({ lines: "3-5" }), { target: "runner:reads", cwd });
+      await says(id, "assistant", "can read it in the conversation");
+      const page = await openPage(`/a/${id}`);
+      await page.during(async () => {
+        await page.until(`document.querySelector(".view .diff")?.innerText.includes("line 5")`);
+        await page.until(`document.querySelector(".view-head").innerText.includes("Lines 3–5")`);
+        await worker.api("POST", `/agents/${id}/messages`, {
+          text: showLog({ note: "All of it." }),
+        });
+        await page.until(`document.querySelector(".view-earlier") !== null`);
+        await page.until(`document.querySelector(".view figcaption")?.innerText === "All of it."`);
+        await page.press(".view-more");
+        await page.until(`document.querySelector(".view .diff").innerText.includes("line 40")`);
+      });
+      const refused = await start(showLog({ path: "none.txt" }), { target: "runner:reads", cwd });
+      await says(refused, "assistant", "Could not read none.txt");
+      const noDesktop = await start('/ui {"kind":"desktop","data":{}}', {
+        target: "runner:reads",
+        cwd,
+      });
+      await says(noDesktop, "assistant", "which has no desktop to show");
+    });
+  });
+
   it("shows the email a draft's number stands for, and sends it unless the press is taken back", async () => {
     const task = [
       '/tool_search {"query":"superhuman draft email"}',
@@ -3552,7 +3604,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       expect((await mobile.page.run('document.querySelector(".topics-line")')).value).toBe(null);
       await mobile.press('button[aria-label="More"]');
       await mobile.until(`(() => {
-        const topics = [...document.querySelectorAll(".sheet-row")].find((one) => one.innerText.includes("1 needs you"));
+        const topics = [...document.querySelectorAll(".chat-sheet .setup-line")].find((one) => one.innerText.includes("1 needs you"));
         topics?.click();
         return topics !== undefined;
       })()`);
@@ -5223,15 +5275,19 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const phone = { width: 375, height: 812 };
     const first = await openPage(`/a/${claude}`, phone);
     await first.during(async () => {
-      await first.until(`document.querySelector(".ring")?.innerText === "60"`);
+      await first.until(
+        `document.querySelector(".ring")?.ariaDescription.includes("60% of Claude left") === true`,
+      );
     });
     const second = await openPage(`/a/${gpt}`, phone);
     await second.during(async () => {
-      await second.until(`document.querySelector(".ring")?.innerText === "12"`);
+      await second.until(`document.querySelector(".ring circle + circle") !== null`);
       await second.press(".ring");
       await second.until(
-        `document.querySelector(".plan")?.innerText.includes("12% left") === true`,
+        `document.querySelector(".chat-sheet")?.innerText.includes("12% left") === true`,
       );
+      await second.page.run(`document.querySelector(".scrim").click()`);
+      await second.until(`document.querySelector(".chat-sheet") === null`);
       await second.press('.tools [aria-label="Archive"]');
       await second.until(`location.pathname === "/"`);
     });
@@ -5403,11 +5459,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await press('button[aria-label="More"]');
       await until(`(() => {
-        const rows = [...document.querySelectorAll(".sheet-row")];
-        const act = rows.find((one) => one.innerText.startsWith("Compact"));
-        if (rows.length > 0 && act === undefined && document.querySelectorAll(".sheet").length === 1) {
-          rows.find((one) => one.innerText.trim() === "More")?.click();
-        }
+        const act = [...document.querySelectorAll(".chat-sheet button")].find((one) => one.innerText === "Compact");
         act?.click();
         return act !== undefined;
       })()`);

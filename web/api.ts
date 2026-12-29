@@ -2,7 +2,8 @@ import type { ApprovalPrompt, ApprovalOutcome } from "../src/approvals.ts";
 import type { WorkspaceMember as Member } from "../src/members.ts";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import type { AgentChanges } from "../src/changes.ts";
+import type { DesktopChannel } from "../clients/pi-roam/desktop-session.ts";
+import type { AgentFiles } from "../src/changes.ts";
 import type {
   ConnectResult,
   ConnectorAccount,
@@ -344,7 +345,7 @@ export const api = {
       taskId,
       ...(reason !== undefined && { reason }),
     }),
-  changes: (id: string) => read<AgentChanges>(`/agents/${id}/changes`),
+  changes: (id: string) => read<AgentFiles>(`/agents/${id}/changes`),
   usageOf: (id: string) => read<AgentUsage>(`/agents/${id}/usage`),
   bills: (month?: string) => read<Bills>(`/bills${month === undefined ? "" : `?month=${month}`}`),
   /** What a subscription costs a month, in dollars; null takes the price away. */
@@ -529,3 +530,11 @@ export const api = {
   removeSecret: (name: string, repo: string | undefined) =>
     remove(`/secrets/${name}${ofRepo(repo)}`),
 };
+
+/** Starts an agent's desktop if need be, and opens one of its sockets. */
+export async function desktopSocket(id: string, channel: DesktopChannel): Promise<WebSocket> {
+  await api.startDesktop(id);
+  const url = new URL(`/api/agents/${id}/desktop/${channel}`, location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return new WebSocket(url);
+}

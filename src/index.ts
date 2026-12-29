@@ -44,6 +44,7 @@ import { JOB_NAME } from "./job-spec";
 import { readCustomProvider } from "./own-providers";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
+import type { AgentFiles } from "./changes";
 import { answerSecrets } from "./secrets-api";
 import type { AgentRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import {
@@ -1417,7 +1418,11 @@ async function answerApi(
         return json(await agent.usage());
       }
       if (request.method === "GET" && action === "changes") {
-        return json(await agent.changes());
+        const [changes, sent] = await Promise.all([
+          agent.changes(),
+          reached.control.sentFiles(agentRecord.owner, id),
+        ]);
+        return json({ ...changes, sent } satisfies AgentFiles);
       }
       if (request.method === "GET" && action === "entries") {
         const raw = parts[3] ?? url.searchParams.get("through") ?? "";

@@ -1,29 +1,33 @@
+import { RefreshIcon } from "@earendil-works/elanor-icons-react/refresh";
 import { useEffect, useMemo, useState } from "react";
 import { Loading } from "./cloud.tsx";
 import { PanelHead } from "./panel.tsx";
-import type { AgentChanges, ChangedFile } from "../src/changes.ts";
+import type { AgentChanges, AgentFiles, ChangedFile, SentFile } from "../src/changes.ts";
 import { ago } from "./agent-list.tsx";
-import { api } from "./api.ts";
+import { api, fileUrl } from "./api.ts";
 import { Diff } from "./diff.tsx";
 import type { CommentDraft } from "./diff.tsx";
-import { problemOf, useShown } from "./hooks.ts";
+import { problemOf, useNow, useShown } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
+import { FilesIcon } from "./icons.tsx";
 import type { LineComment } from "./line-comment.ts";
 import { Notice } from "./notice.tsx";
+import { PictureStrip } from "./pictures.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — a longer diff starts closed.
 const OPEN_CHARS = 8000;
 
+const NOTHING = "No files yet. What the agent changes or sends you is here.";
 const EMPTY = {
-  live: "No changed files in this agent’s workspace.",
-  saved: "No changed files in this agent’s workspace.",
-  none: "No changes recorded from a sandbox yet.",
-  runner: "This agent works on one of your own machines, so its files are there.",
+  live: NOTHING,
+  saved: NOTHING,
+  none: NOTHING,
+  runner: "This agent works on one of your own machines, so the files it changes are there.",
 };
 
 // agent-default (not a user rule): 2026-12-27 — recent diffs kept in memory while a new reading arrives.
 const MAX_CACHED_CHANGES = 20;
-const changesCache = new Map<string, AgentChanges>();
+const changesCache = new Map<string, AgentFiles>();
 
 /** Read once `isWanted`, and then again whenever `when` changes. */
 export function useChanges(id: string, when: string, isWanted: boolean) {
@@ -102,38 +106,45 @@ export function changedCount(changes: AgentChanges | undefined): number {
   return filesOf(changes).length + (changes !== undefined && "more" in changes ? changes.more : 0);
 }
 
-/** How much the agent changed, and the way to see it. */
+/** What the agent sent, and what it changed. */
 export function Changes({
-  id,
-  name,
+  shared,
   read,
   onComment,
 }: {
-  id: string;
-  name: string | undefined;
+  /** Another member's agent, through whom its files are read. */
+  shared: string | undefined;
   read: ReturnType<typeof useChanges>;
   /** Told which file, seen from the agent's folder, and which of its lines. */
   onComment: ((path: string, comment: LineComment) => void) | undefined;
 }) {
   const { changes, problem, pending, refresh, drafts } = read;
   const age = changes && "capturedAt" in changes ? ago(changes.capturedAt) : undefined;
+  const readAt =
+    age === undefined
+      ? ""
+      : ` (${changes?.state === "saved" ? "saved" : "read"} ${age}${age === "now" ? "" : " ago"})`;
   return (
-    <section className="changes" aria-label="Changes">
-      <PanelHead agent={id} title={name ? `Changes · ${name}` : "Changes"}>
-        {age !== undefined && (
-          <span className="quiet">
-            {changes?.state === "saved" ? "Saved" : "Read"} {age}
-            {age === "now" ? "" : " ago"}
-          </span>
-        )}
-        <button type="button" className="plain" disabled={pending} onClick={refresh}>
-          {pending ? "Reading…" : "Refresh"}
+    <section className="changes" aria-label="Files">
+      <PanelHead title="Files">
+        <button
+          type="button"
+          className="icon"
+          aria-label="Read again"
+          title={`Read again${readAt}`}
+          disabled={pending}
+          onClick={refresh}
+        >
+          <RefreshIcon />
         </button>
       </PanelHead>
       <div className="scroll files">
         <Notice problem={problem} />
         {changes === undefined && problem === undefined && <Loading />}
-        {changes !== undefined && changedCount(changes) === 0 && (
+        {changes !== undefined && changes.sent.length > 0 && (
+          <SentFiles files={changes.sent} shared={shared} />
+        )}
+        {changes !== undefined && changes.sent.length === 0 && changedCount(changes) === 0 && (
           <p className="quiet">{EMPTY[changes.state]}</p>
         )}
         {changes !== undefined &&
@@ -143,7 +154,7 @@ export function Changes({
               <h2>
                 {repo.path === ""
                   ? "Files outside a repository"
-                  : repo.path.replace(/^\.$/, "Workspace")}
+                  : repo.path.replace(/^\.$/, "Changed")}
                 {repo.branch !== undefined && ` · ${repo.branch}`}
               </h2>
               {repo.files.map((file) => (
@@ -164,6 +175,45 @@ export function Changes({
         )}
       </div>
     </section>
+  );
+}
+
+const EXTENSION = /\.([a-z0-9]{1,5})$/i;
+
+const sizeText = (bytes: number): string =>
+  bytes < 1_000_000
+    ? `${Math.max(1, Math.round(bytes / 1000))} KB`
+    : `${(bytes / 1_000_000).toFixed(1)} MB`;
+
+/** What the agent sent, the newest first: its pictures, then a line for each other file. */
+function SentFiles({
+  files,
+  shared,
+}: {
+  files: ReadonlyArray<SentFile>;
+  shared: string | undefined;
+}) {
+  const now = useNow();
+  const pictures = files.filter(({ contentType }) => contentType.startsWith("image/"));
+  const others = files.filter((file) => !pictures.includes(file));
+  return (
+    <div className="sent">
+      <h2>Sent</h2>
+      <PictureStrip
+        shots={pictures.map(({ id, name }) => ({ src: fileUrl(id, shared), alt: name }))}
+      />
+      {others.map(({ id, name, size, createdAt }) => (
+        <a key={id} href={fileUrl(id, shared)} download={name}>
+          <FilesIcon />
+          <span className="name">{name.replace(EXTENSION, "")}</span>
+          <span className="quiet">
+            {[EXTENSION.exec(name)?.[1]?.toUpperCase(), sizeText(size), ago(createdAt, now)]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </a>
+      ))}
+    </div>
   );
 }
 
