@@ -35,10 +35,10 @@ A result closes Search. “Searching…”, “Nothing found.” or a server pro
 | Keys | What they do when offered |
 | --- | --- |
 | ? | Show Keys: Move, Answer, Tidy. |
-| J / K, Ctrl+Alt+↓ / ↑ | Next / previous rendered agent. |
+| J / K, Ctrl+Alt+↓ / ↑ | Next / previous rendered agent; on Focus, the next / previous card. |
 | N, Alt+Enter | New agent. With an available queue, Alt+Enter in a written message queues it instead. |
 | Alt+Shift+Enter | Start in this owned chat’s project, including explicitly no project. |
-| C / R | Show or hide changed files / focus the message box. |
+| C / R | Show or hide changed files / focus the message box, or on Focus open the card’s reply. |
 | 1–9 / Enter | Pick an answer / send selected answers. Enter on a focused button belongs to it. |
 | Y / D | Approve / refuse an offered decision. |
 | E, Ctrl or ⌘+Shift+E | Archive. |

@@ -5442,6 +5442,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
             );
           })()`,
         );
+        await press(".focus-card .change button:has(img)");
+        await until(`document.querySelector("[role=dialog] img") !== null`);
+        await press('[role=dialog] button[aria-label="Close"]');
+        await until(`document.querySelector("[role=dialog]") === null`);
         await press(".focus-card .option");
         await says(id, "user", "Release the dot?\n→ Yes");
       });
@@ -5662,7 +5666,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       );
       await until(`document.body?.innerText.includes("Claude Opus")`);
       await until(
-        `(async () => { ${cache} return html.includes("older") === false && (await cache.match("/assets/index-older.js")) === undefined; })()`,
+        `(async () => { ${cache} return html.includes("index-older") === false && (await cache.match("/assets/index-older.js")) === undefined; })()`,
       );
     };
     await during(async () => {
@@ -6161,15 +6165,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       height: 844,
     });
     const card = `document.querySelector(".focus-card")`;
-    const strip = `document.querySelector(".start-new > button")`;
     const plus = `document.querySelector(".focus .hold-new .new")`;
     await during(async () => {
       await until(`location.pathname === "/focus" && ${card} !== null`);
-      await until(`${card}.getBoundingClientRect().bottom <= ${strip}.getBoundingClientRect().top`);
+      await until(`${card}.getBoundingClientRect().bottom <= ${plus}.getBoundingClientRect().top`);
       if (PICTURES !== undefined) {
         writeFileSync(join(PICTURES, "focus-new.png"), await page.picture());
       }
-      await press(".start-new > button");
+      await press(".focus .hold-new .new");
       await until(`location.pathname === "/new"`);
       await press('.chat[aria-label="New agent"] button[aria-label="Back"]');
       await until(`location.pathname === "/focus"`);
@@ -6209,6 +6212,89 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await page.run(`document.querySelector('a[data-agent="${id}"]').click()`);
       await shows("Water the garden?");
     });
+  });
+
+  it("flips between the cards of Focus without settling them, and sends a reply from one", async () => {
+    const told = await start("Count the pears");
+    await says(told, "assistant", "You said: Count the pears");
+    const asks = await start(
+      `/ask_owner ${JSON.stringify({ questions: [{ question: "Prune the vine?" }] })}`,
+    );
+    await says(asks, "assistant", "It returned: Asked");
+    const { page, until, press, write, shows, during } = await openPage("/focus", {
+      width: 390,
+      height: 844,
+    });
+    const isOn = (text: string, place: string) =>
+      until(
+        `document.querySelectorAll(".focus-card:not([inert])").length === 1 && document.querySelector(".focus-card:not([inert])").innerText.includes(${JSON.stringify(text)}) && document.querySelector(".pager [role=status]").ariaLabel === "${place}"`,
+      );
+    const swipe = async (from: number, to: number) => {
+      const { value: y } = await page.run(
+        `document.querySelector(".focus-card .who").getBoundingClientRect().top + 10`,
+      );
+      await page.touch("touchStart", from, Number(y));
+      for (const part of [0.25, 0.5, 0.75, 1]) {
+        await page.touch("touchMove", from + (to - from) * part, Number(y));
+      }
+      await page.touch("touchEnd");
+    };
+    await during(async () => {
+      await page.enableTouch();
+      await isOn("Prune the vine?", "1 of 2");
+      await swipe(320, 80);
+      await isOn("Count the pears", "2 of 2");
+      await swipe(320, 80);
+      await isOn("Count the pears", "2 of 2");
+      await swipe(80, 320);
+      await isOn("Prune the vine?", "1 of 2");
+      expect((await page.run(`document.querySelector("main").dataset.menu`)).value).toBeUndefined();
+      await press('.pager [aria-label="Next card"]');
+      await isOn("Count the pears", "2 of 2");
+      expect((await rows("/agents")).filter(({ later }) => later !== undefined)).toEqual([]);
+
+      await press(".reply-line");
+      await write("And the plums");
+      await until(`document.querySelector(".focus-card footer") === null`);
+      await until(
+        `getComputedStyle(document.querySelector(".focus .hold-new")).visibility === "hidden"`,
+      );
+      if (PICTURES !== undefined) {
+        writeFileSync(join(PICTURES, "focus-reply.png"), await page.picture());
+      }
+      await page.run(
+        `document.querySelector(".focus-card .who").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))`,
+      );
+      await until(`document.querySelector(".reply-line")?.innerText === "And the plums"`);
+      await press(".reply-line");
+      await press('.reply-box button[aria-label="Send"]');
+      await says(told, "user", "And the plums");
+      await until(`location.pathname === "/focus"`);
+      await shows("Prune the vine?");
+      await says(told, "assistant", "You said: And the plums");
+
+      await isOn("Prune the vine?", "2 of 2");
+      await swipe(80, 320);
+      await isOn("And the plums", "1 of 2");
+      await swipe(80, 320);
+      await until(`document.querySelector("main").dataset.menu === "open"`);
+      await page.run(`document.querySelector(".place-shade").click()`);
+      await until(`document.querySelector("main").dataset.menu === undefined`);
+
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.fetch = (input, init) =>
+          String(input).endsWith("/messages") && init?.method === "POST"
+            ? Promise.resolve(Response.json({ error: "No room." }, { status: 503 }))
+            : ask(input, init);
+      })()`);
+      await press(".reply-line");
+      await write("And the figs");
+      await press('.reply-box button[aria-label="Send"]');
+      await shows("wasn’t sent: No room. It’s back on its card.");
+      await until(`document.querySelector(".reply-line")?.innerText === "And the figs"`);
+    });
+    expect(JSON.stringify(await rows(`/agents/${asks}/transcript`))).not.toContain("plums");
   });
 
   it("goes back to a phone's list as a new agent is sent, shows it there at once, and says so if it didn't start", async () => {

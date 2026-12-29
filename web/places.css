@@ -277,18 +277,29 @@ main > .place {
   inline-size: 40px;
 }
 
-.to-go {
+.pager {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 6px;
-  margin-inline-start: auto;
-  padding-inline: 8px;
+  align-self: center;
   color: var(--quiet);
   font-size: var(--text-dense);
   font-variant-numeric: tabular-nums;
 }
 
-.to-go > i {
+.pager > .icon:disabled {
+  opacity: 0.3;
+}
+
+.pager > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-inline-size: 56px;
+}
+
+.pager i {
   inline-size: 8px;
   block-size: 8px;
   border-radius: var(--round-full);
@@ -296,7 +307,7 @@ main > .place {
   opacity: 0.45;
 }
 
-.to-go > i[data-now] {
+.pager i[data-now] {
   background: var(--asks);
   opacity: 1;
 }
@@ -394,16 +405,6 @@ main > .place {
   margin-block-start: 14px;
 }
 
-.put-off {
-  position: absolute;
-  z-index: 0;
-  inset: auto 28px calc(96px + env(safe-area-inset-bottom)) auto;
-  color: var(--quiet);
-  font-size: var(--text-dense);
-  font-weight: 600;
-  opacity: var(--off, 0);
-}
-
 .focus-card {
   position: relative;
   z-index: 1;
@@ -414,13 +415,11 @@ main > .place {
   border-radius: var(--round-card);
   --under-card: light-dark(#fffaf5, #212440);
   background: var(--under-card);
-  transition:
-    translate 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    rotate 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: translate 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .focus-card:not([inert]) {
+  .focus-card:not([inert], [data-came]) {
     animation: card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
@@ -716,6 +715,38 @@ main > .place {
   margin-block-start: 0;
 }
 
+.reply-line {
+  flex: none;
+  min-block-size: 44px;
+  margin: 8px 12px 0;
+  padding-inline: 16px;
+  overflow: hidden;
+  border: var(--line);
+  border-radius: var(--round-full);
+  color: var(--quiet);
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reply-line[data-begun] {
+  color: var(--semantic-color-text-primary);
+}
+
+.reply-box {
+  flex: none;
+  margin-block-start: 8px;
+
+  .box {
+    padding-block-end: 12px;
+  }
+
+  .call,
+  .footer {
+    display: none;
+  }
+}
+
 .focus-card > footer {
   display: flex;
   flex: none;
@@ -994,44 +1025,33 @@ main > .place {
   }
 
   .deck {
-    padding-block: calc(56px + env(safe-area-inset-top)) var(--start-new);
+    padding-block: calc(56px + env(safe-area-inset-top)) var(--under-deck);
     transition: padding-block-end 0s 400ms;
   }
 
   .focus {
-    --start-new: calc(82px + env(safe-area-inset-bottom));
+    --under-deck: calc(84px + env(safe-area-inset-bottom));
   }
 
-  .put-off {
-    inset-block-end: calc(82px + var(--start-new));
-  }
-
-  .start-new > button {
+  .pager {
     position: absolute;
-    inset: auto 12px calc(12px + env(safe-area-inset-bottom));
-    min-block-size: 64px;
-    padding-inline: 20px 84px;
-    border: var(--line);
-    border-radius: var(--round-full);
-    background: light-dark(#fffaf5, #212440);
-    color: var(--quiet);
-    text-align: start;
+    inset: auto auto calc(16px + env(safe-area-inset-bottom)) 8px;
+    min-block-size: 56px;
   }
 
-  .start-new {
+  .focus > :is(.pager, .hold-new) {
     transition: visibility 0s 400ms;
   }
 
   /* A phone closes its keyboard on the way to a press, which would miss a card that moved at once. */
   .focus:has(.focus-card :is(input, textarea, [contenteditable="true"]):focus) {
-    --start-new: 14px;
+    --under-deck: 14px;
 
-    .deck,
-    .start-new {
+    > :is(.deck, .pager, .hold-new) {
       transition: none;
     }
 
-    .start-new {
+    > :is(.pager, .hold-new) {
       visibility: hidden;
     }
   }
@@ -1054,6 +1074,9 @@ main > .place {
 
   .deck {
     justify-content: center;
-    padding-block-end: 8vh;
+  }
+
+  .pager {
+    margin-block-end: 4vh;
   }
 }
