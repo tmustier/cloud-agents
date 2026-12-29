@@ -55,6 +55,9 @@ const RETRY_LOST_MS = 5 * 60_000;
 const KEPT_RUNS = 200;
 // agent-default (not a user rule): 2026-12-24 — a kept disk starts again from empty this often, so nothing piles up on it.
 const DISK_LIFE_MS = 7 * 24 * 60 * 60_000;
+// agent-default (not a user rule): 2026-12-29 — how long saving a disk waits for Cloudflare to finish saving the last one.
+const SAVE_WAIT_MS = 2 * 60_000;
+const SAVE_RETRY_MS = 2000;
 const TAIL_BYTES = 4000;
 const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 
@@ -454,13 +457,14 @@ export class Job extends DurableObject<Env> {
     await this.#prune();
   }
 
-  /** A failure only costs the next run its head start. */
+  /** A failure only costs the next run its head start: it starts empty, not from an older disk. */
   async #saveDisk(run: ActiveRun): Promise<void> {
+    this.ctx.storage.kv.delete("disk");
     const image = this.#container().images["jobs"];
     const startedAt = Date.now();
     try {
       await this.#read(["sync"]);
-      const { id } = await this.#container().snapshotContainer({ name: `job-${startedAt}` });
+      const { id } = await this.#snapshot(`job-${startedAt}`);
       if (image !== undefined) {
         const saved: SavedDisk = {
           snapshot: id,
@@ -474,6 +478,25 @@ export class Job extends DurableObject<Env> {
       }
     } catch (error) {
       this.#report("job_disk_not_saved", { run: run.id, error: formatError(error) });
+    }
+  }
+
+  async #snapshot(name: string): Promise<ContainerSnapshot> {
+    const since = Date.now();
+    for (;;) {
+      try {
+        return await this.#container().snapshotContainer({ name });
+      } catch (error) {
+        // Cloudflare refuses a snapshot while it finishes the container's last one, after the call that made it returned.
+        const busy =
+          error instanceof Error && error.message.includes("snapshot is already in progress");
+        if (!busy || Date.now() - since >= SAVE_WAIT_MS) {
+          throw error;
+        }
+        await new Promise((resolve) => {
+          setTimeout(resolve, SAVE_RETRY_MS);
+        });
+      }
     }
   }
 

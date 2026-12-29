@@ -495,13 +495,28 @@ async function answerApi(
       });
     }
     if (parts[0] === "revision" && request.method === "GET" && parts.length === 1) {
-      const [owners, people, sessions, speech] = await Promise.all([
+      // A new object can still start on the code from before a deploy, up to a minute after the others have the new code,
+      // and is reset when the new code reaches it. Objects made for this answer show whether new ones start on it yet.
+      // agent-default (not a user rule): 2026-12-29 — three of them.
+      const fresh = Array.from({ length: 3 }, () =>
+        revisionOf(exports.Speech.get(exports.Speech.newUniqueId())),
+      );
+      const [owners, people, sessions, speech, ...made] = await Promise.all([
         revisionOf(control),
         revisionOf(directory),
         revisionOf(exports.Sessions.getByName(owner)),
         revisionOf(exports.Speech.getByName("default")),
+        ...fresh,
       ]);
-      return json({ worker: REVISION, control: owners, directory: people, sessions, speech });
+      const late = made.find((revision) => revision !== REVISION);
+      return json({
+        worker: REVISION,
+        control: owners,
+        directory: people,
+        sessions,
+        speech,
+        new: late ?? REVISION,
+      });
     }
     if (parts[0] === "whoami" && request.method === "GET" && parts.length === 1) {
       const user = await directory.user(owner);

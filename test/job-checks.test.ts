@@ -29,6 +29,10 @@ function job() {
     exit: "",
     images: { jobs: "registry.example/jobs@sha256:1" },
     start: vi.fn(),
+    snapshotContainer: vi.fn(async ({ name }: { name: string }) => ({
+      id: `snap-${name}`,
+      size: 1,
+    })),
     destroy: vi.fn(async () => {
       container.running = false;
     }),
@@ -69,6 +73,7 @@ function job() {
   const object = new Job(fake<DurableObjectState>(ctx), fake<Env>(env));
   const spec = parseJobSpec("probe", {
     command: "echo ok",
+    keepDisk: true,
     schedule: { everyMinutes: 10_000 },
     size: { vcpu: 1, memoryMib: 1024, diskMb: 2000 },
     maxMinutes: 5,
@@ -81,7 +86,21 @@ function job() {
     stop: () => stops.resolve(),
     nextLook: () => (alarms.at(-1) ?? 0) - Date.now(),
     configure: () => object.configure("owner", spec),
+    disk: () => kv.get("disk"),
   };
+}
+
+/** Starts a run and has it end with `exit`. */
+async function runToEnd(
+  { object, container }: ReturnType<typeof job>,
+  exit: string,
+  look: () => Promise<void> = () => object.alarm(),
+) {
+  await object.runNow();
+  container.running = true;
+  container.exit = exit;
+  vi.advanceTimersByTime(2000);
+  await look();
 }
 
 describe("looking at a job's run", () => {
@@ -140,5 +159,49 @@ describe("looking at a job's run", () => {
     vi.advanceTimersByTime(2000);
     await object.alarm();
     expect(object.status()?.runs[0]).toMatchObject({ outcome: "lost" });
+  });
+});
+
+describe("keeping a job's disk", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
+    vi.setSystemTime(1_800_000_000_000);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("waits for Cloudflare to finish saving the last disk before saving the next", async () => {
+    const it = job();
+    await it.configure();
+    await runToEnd(it, "0\n");
+    expect(it.disk()).toMatchObject({ snapshot: expect.stringMatching(/^snap-/) });
+    it.container.snapshotContainer.mockRejectedValueOnce(
+      new Error(
+        "A snapshot is already in progress for this container. Wait for it to finish before starting another.",
+      ),
+    );
+    await runToEnd(it, "0\n", async () => {
+      const looked = it.object.alarm();
+      await vi.advanceTimersByTimeAsync(2000);
+      await looked;
+    });
+    expect(it.container.snapshotContainer).toHaveBeenCalledTimes(3);
+    expect(it.object.status()?.runs[0]).toMatchObject({ outcome: "done" });
+    const second = it.container.snapshotContainer.mock.results[2]?.value;
+    expect(it.disk()).toMatchObject({ snapshot: (await second)?.id });
+  });
+
+  it("starts the next run empty, not from an older disk, when its disk could not be saved", async () => {
+    const it = job();
+    await it.configure();
+    await runToEnd(it, "0\n");
+    expect(it.disk()).toBeDefined();
+    it.container.snapshotContainer.mockRejectedValueOnce(new Error("out of space"));
+    await runToEnd(it, "0\n");
+    expect(it.object.status()?.runs[0]).toMatchObject({ outcome: "done" });
+    expect(it.disk()).toBeUndefined();
   });
 });
