@@ -149,6 +149,56 @@ const readLimits = async (): Promise<Limits> => {
   return latest;
 };
 
+/** What is left of a model provider's subscription by its scarcest window, once it is known; read again whenever `readAgain` changes. */
+export function usePlan(provider: string, readAgain: unknown) {
+  const { value = latest, refresh } = useRead(readLimits);
+  const now = useMinute();
+  useEffect(() => void refresh(), [readAgain, now, refresh]);
+  const limits = limitsLeft(value?.plans[provider], now);
+  return limits === undefined
+    ? undefined
+    : { limits, now, left: scarcest(limits), name: FAMILIES.get(provider) ?? provider };
+}
+
+export type Plan = NonNullable<ReturnType<typeof usePlan>>;
+
+/** For `data-low`, which colours an `Arc`. */
+export const lowOf = (left: number) =>
+  left < NEARLY_OUT ? "out" : left < LOW ? "soon" : undefined;
+
+/** `left`, from 0 to 1, as a part of a circle. */
+export function Arc({ left }: { left: number }) {
+  return (
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <circle cx="16" cy="16" r="14" />
+      <circle
+        cx="16"
+        cy="16"
+        r="14"
+        pathLength="100"
+        strokeDasharray={`${Math.max(left * 100, 0.01)} 100`}
+      />
+    </svg>
+  );
+}
+
+/** A line of a chat's sheet for a subscription, by its scarcest window. */
+export function PlanLine({ plan: { limits, left, name } }: { plan: Plan }) {
+  const [first] = limits.windows.toSorted((a, b) => shareLeft(a) - shareLeft(b));
+  return (
+    <div className="setup-line" data-low={lowOf(left)}>
+      <span className="ring">
+        <Arc left={left} />
+      </span>
+      <span className="gist">{percentText(left)} left</span>
+      <span className="from">
+        of {name}
+        {first !== undefined && first.used > 0 && `, ${resetText(first)}`}
+      </span>
+    </div>
+  );
+}
+
 /** How much is left of the subscription a chat's model runs on, by its scarcest window, which a press spells out. */
 export function PlanRing({
   provider,
@@ -163,35 +213,22 @@ export function PlanRing({
   context: string;
   onUsage: () => void;
 }) {
-  const { value = latest, refresh } = useRead(readLimits);
-  const now = useMinute();
-  useEffect(() => void refresh(), [readAgain, now, refresh]);
-  const limits = limitsLeft(value?.plans[provider], now);
-  if (limits === undefined) {
+  const plan = usePlan(provider, readAgain);
+  if (plan === undefined) {
     return null;
   }
-  const left = scarcest(limits);
+  const { limits, now, left, name } = plan;
   const percent = Math.round(left * 100);
-  const name = FAMILIES.get(provider) ?? provider;
   return (
     <Popover.Root>
       <Popover.Trigger
         className="icon ring"
         aria-label={`${percentText(left)} of ${name} left`}
         title={`${percentText(left)} of ${name} left`}
-        data-low={left < NEARLY_OUT ? "out" : left < LOW ? "soon" : undefined}
+        data-low={lowOf(left)}
         data-full={percent === 100 || undefined}
       >
-        <svg viewBox="0 0 32 32" aria-hidden="true">
-          <circle cx="16" cy="16" r="14" />
-          <circle
-            cx="16"
-            cy="16"
-            r="14"
-            pathLength="100"
-            strokeDasharray={`${Math.max(left * 100, 0.01)} 100`}
-          />
-        </svg>
+        <Arc left={left} />
         <span>{percent}</span>
       </Popover.Trigger>
       <Popover.Portal>

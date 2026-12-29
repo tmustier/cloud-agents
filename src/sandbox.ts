@@ -683,6 +683,21 @@ export class Sandbox {
     return token.trim();
   }
 
+  /** What the desktop shows now, as a PNG. */
+  async desktopPicture(): Promise<Uint8Array> {
+    await this.startDesktop();
+    const proc = await this.#container.exec(["grim", "-"], {
+      env: SHELL_ENV,
+    });
+    const { exitCode, stdout, stderr } = await proc.output();
+    if (exitCode !== 0) {
+      throw new Error(
+        new TextDecoder().decode(stderr).trim() || "The desktop could not be pictured",
+      );
+    }
+    return new Uint8Array(stdout);
+  }
+
   /** Types a secret into a page of the sandbox's Chrome, or checks that it could; what to tell the agent. */
   async typeSecret({
     site,

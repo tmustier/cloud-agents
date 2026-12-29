@@ -1,14 +1,14 @@
-# Changes
+# Files and changes
 
 ## Summary
 
-Changes shows a reading of **this agent’s workspace**, not a running count in the chat header. It is not a pull request or the combined work of a family. Reading it needs read access. A line comment is part of a message, so only someone who can write gets the field.
+Files shows what the agent **sent its owner**, the newest first, and then a reading of what changed in **this agent’s workspace**, not a running count in the chat header. It is not a pull request or the combined work of a family. Reading it needs read access. A line comment is part of a message, so only someone who can write gets the field.
 
-Source: `web/chat.tsx`, `web/changes.tsx`, `src/changes.py`, `src/sharing.ts`.
+Source: `web/chat.tsx`, `web/changes.tsx`, `src/changes.py`, `src/control.ts` (`sentFiles`), `src/sharing.ts`.
 
 ## The simple case
 
-In “Rain alerts”, open More → “Changes” on a phone, or “Show changed files” on desktop. Open `src/alerts.ts`, press the line numbered 3, type “Why an hour?” and press “Add to message”. On a phone the chat returns with a chip labelled “alerts.ts:3 Why an hour?”. On a large screen the chat was already beside the file. Nothing has been sent. Delete the chip to take the comment back, or add another instruction and send.
+In “Rain alerts”, press “Files” in the bar on a phone, or its button on desktop. Open `src/alerts.ts`, press the line numbered 3, type “Why an hour?” and press “Add to message”. On a phone the chat returns with a chip labelled “alerts.ts:3 Why an hour?”. On a large screen the chat was already beside the file. Nothing has been sent. Delete the chip to take the comment back, or add another instruction and send.
 
 Source: `web/panel.tsx`, `web/chat.tsx`, `web/diff.tsx`, `web/draft.ts`.
 
@@ -20,8 +20,8 @@ stateDiagram-v2
     Reading --> Files: snapshot
     Reading --> Empty: none or runner
     Reading --> Notice: failure, keep previous reading
-    Notice --> Reading: Refresh
-    Files --> Reading: new run state or Refresh
+    Notice --> Reading: read again
+    Files --> Reading: new run state or read again
     Files --> Comment: press a line with permission
     Comment --> Files: Cancel
     Comment --> Draft: Add to message
@@ -31,17 +31,17 @@ stateDiagram-v2
 
 ### Starting
 
-The address ends in `/changes`. Below 1200 px the panel covers the chat and has a back arrow and “Changes · *name*”, truncated when space runs out. At 860–1199 the list still shows. From 1200 px the panel shares a column with tabs for other available views, including Desktop. “Close” returns that space to the chat. The wide preference can reopen Changes for another agent that has changed files.
+The address ends in `/changes`. Below 1200 px the panel covers the chat and has a back arrow and “Chat”, “Files” and “Desktop”. At 860–1199 the list still shows. From 1200 px the panel shares a column with tabs for other available views, including Desktop. “Close” returns that space to the chat. The wide preference can reopen Changes for another agent that has changed files.
 
-The page can show a recent reading while it fetches another. “Read” identifies a snapshot from the running sandbox; “Saved” identifies an earlier one. Both include an age. Use “Refresh” for another reading. It says “Reading…” during the request. A failed request leaves the previous files visible with the notice, if there were any.
+“Sent” has the pictures an agent sent in a strip, which open in the viewer, and a line for each other file with its kind, size and age, which downloads it. It leaves out what went to another agent and what a map or a picture of the desktop is made of. The page can show a recent reading while it fetches another. The round arrow reads again, and its title says how old the reading is: “read” from the running sandbox, or “saved” earlier. A failed request leaves the previous files visible with the notice, if there were any.
 
 ### Ending at once
 
-An empty snapshot says “No changed files in this agent’s workspace.” A missing one says “No changes recorded from a sandbox yet.” A runner says “This agent works on one of your own machines, so its files are there.” None of those messages says what a child agent did.
+With nothing sent and nothing changed it says “No files yet. What the agent changes or sends you is here.” A runner says “This agent works on one of your own machines, so the files it changes are there.” None of those messages says what a child agent did.
 
 ### Becoming a run
 
-No run starts until the message is sent. Repositories have a path or “Workspace” and, when known, a branch. Loose files are under “Files outside a repository”. File headers show paths (old → new on rename), status and line counts. Long diffs start folded. Some files show only “Not a text file.”, “This diff is too long to show here.” or “No change to its text.” Additional files beyond the reading’s limit are counted, not listed.
+No run starts until the message is sent. Repositories have a path, or “Changed” for the workspace itself, and, when known, a branch. Loose files are under “Outside a repository”, or “Changed” where there is no repository. File headers show paths (old → new on rename), status and line counts. Long diffs start folded. Some files show only “Not a text file.”, “This diff is too long to show here.” or “No change to its text.” Additional files beyond the reading’s limit are counted, not listed.
 
 ### While the agent works
 
@@ -75,7 +75,7 @@ Source: `web/changes.tsx`, `web/diff.tsx`, `web/line-comment.ts`, `web/draft.ts`
 | The agent is woken by something else | The run starting reads the changes again; an open field follows or becomes stale. | Not applicable. A schedule's script that runs without waking the agent can change files with no new reading. |
 | Reload | The direct route reopens Changes. Fields and fold choices are lost. | The run continues. |
 | The page is hidden or closed and shown again | Foregrounding refreshes the open panel. | A closed tab loses the field. |
-| The network is lost | Last snapshot stays with an error and Refresh. | Returning online triggers a read. |
+| The network is lost | Last snapshot stays with an error. | Returning online triggers a read. |
 | The sign-in runs out | A read fails with "You're signed out." and a "Sign in" button in the Changes screen; the page's own reload follows from the list ([navigation](../foundations/navigation.md#sign-in)). | The same. |
 | Second device or tab, or another member | Each has its own opened files and fields. | Same workspace, separate readings. |
 | The target changes underneath | Archived, restored, renamed, moved: no effect on the reading. Stopped as a whole agent: the sandbox is shut down after its files are saved; the next reading is *saved*. Sandbox replaced: the next live reading is of the restored backup, so work since the last backup is gone from Changes too, with nothing to say why. File changed underneath an open field: stale, as above. | The same. |
@@ -91,7 +91,7 @@ Source: `web/changes.tsx`, `web/diff.tsx`, `web/line-comment.ts`, `web/draft.ts`
 
 **Archived agents.** A saved snapshot can still be read. Sending a comment is sending a message, not just editing the snapshot.
 
-**Offline and reconnection.** The latest reading may remain under a notice. Reconnect or press Refresh.
+**Offline and reconnection.** The latest reading may remain under a notice. Reconnect or read again.
 
 **Other devices and members.** A typed field is not shared. Added chips are part of the writer’s draft.
 

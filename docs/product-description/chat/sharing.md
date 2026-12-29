@@ -8,7 +8,7 @@ Source: `src/sharing.ts`, `web/sharing.tsx`, `web/workspace.ts`.
 
 ## The simple case
 
-Open More → “Share with the workspace”. “Who can open this agent” starts on the saved choice. Select “Workspace can prompt”. The dialog says “Everyone in the workspace can ask shared agents to read your other agents and run commands with your sign-ins, connections and secrets, at your cost.” Press “Let the workspace prompt”. A member now sees the agent in “Shared with you” and can send a message. The owner’s menu now says “Shared: workspace can prompt”.
+Open More → “Share with the workspace”, or “Private” on a phone. “Who can open this agent” starts on the saved choice. Select “Workspace can prompt”. The dialog says “Everyone in the workspace can ask shared agents to read your other agents and run commands with your sign-ins, connections and secrets, at your cost.” Press “Let the workspace prompt”. A member now sees the agent in “Shared with you” and can send a message. The owner’s menu now says “Shared: workspace can prompt”.
 
 Source: `web/chat.tsx`, `web/sharing.tsx`, `web/workspace.ts`.
 
@@ -51,9 +51,9 @@ Source: `src/index.ts`, `src/sharing.ts`, `src/agent.ts`, `web/chat.tsx`, `test/
 | Surface | Read | Prompt |
 | --- | --- | --- |
 | Conversation | Read-only note naming the owner and, when known, model; no quote-to-composer or editable live answer | Message box for the owner’s agent. On wide screens its placeholder mentions the owner’s sign-ins and budget, and the footer names the model. |
-| More | Changes and cost breakdown, no owner settings | Same; the phone sheet explains whose sign-ins and money pay for the work. |
+| More | Context and cost breakdown, no owner settings | Same; the phone sheet explains whose sign-ins and money pay for the work. |
 | Project | The agent’s repository can appear, but the owner’s project name and ID are absent from the shared row, phone sheet and search. | Same, even for another admin. |
-| Changes | Expand files, select and copy code | Also add a comment to the member’s message. |
+| Files | Expand files, select and copy code | Also add a comment to the member’s message. |
 | List | Owner’s name and a shared row, not the owner’s approval buttons | Same, even when this member prompted. |
 
 Source: `web/agent-list.tsx`, `web/chat.tsx`, `web/sharing.tsx`, `web/diff.tsx`.

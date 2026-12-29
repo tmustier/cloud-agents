@@ -248,15 +248,9 @@ button {
   margin-inline-start: auto;
 }
 
-.changes .bar h1,
 .title {
   flex: 1;
   min-inline-size: 0;
-}
-
-.changes .bar > .quiet {
-  padding-inline-end: 12px;
-  font-size: var(--text-dense);
 }
 
 .title {
@@ -317,7 +311,7 @@ p.under {
 }
 
 .bar > h1:first-child,
-.bar > .only-narrow + h1 {
+.bar > .icon + h1 {
   flex: 1;
 }
 
@@ -385,7 +379,7 @@ p.under {
   grid-area: 1 / 1;
 }
 
-.ring svg {
+.ring svg:has(circle) {
   inline-size: 30px;
   block-size: 30px;
   rotate: -90deg;
@@ -400,6 +394,11 @@ p.under {
 .ring circle + circle {
   stroke: currentColor;
   stroke-linecap: round;
+}
+
+/* The dots of More, within what is left. */
+.ring svg + svg {
+  inline-size: 20px;
 }
 
 .ring[data-full] span {
@@ -1411,6 +1410,144 @@ a.sub:active {
 
 .live-page[data-drawn="false"] {
   visibility: hidden;
+}
+
+/* What the agent shows of its machine: its desktop, or a file. */
+.view {
+  max-inline-size: 720px;
+  margin: 0;
+  overflow: hidden;
+  border: var(--line);
+  border-radius: var(--round-card);
+}
+
+.view-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 14px;
+  font-size: var(--text-dense);
+  text-align: start;
+}
+
+button.view-head:active,
+.view-more:active,
+.view-earlier:active {
+  background: var(--pressed);
+}
+
+.view-head > svg,
+.view-earlier > svg {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--quiet);
+}
+
+.view-head > .name,
+.view-earlier > .name {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.view-head > .name {
+  max-inline-size: 60%;
+  line-height: 44px;
+}
+
+.view-head > .name ~ svg {
+  margin-inline: auto -4px;
+}
+
+.view-head > .live {
+  color: var(--semantic-color-text-positive);
+}
+
+.view-screen {
+  position: relative;
+  flex: none;
+  inline-size: calc(100% + 28px);
+  margin-inline: -14px;
+  background: var(--fill);
+}
+
+.view-screen > :is(img, canvas) {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+}
+
+.view-screen > img {
+  aspect-ratio: 16 / 10;
+  object-fit: contain;
+}
+
+.view-screen > canvas {
+  position: absolute;
+  inset: 0;
+  block-size: 100%;
+  object-fit: contain;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.view-screen > canvas[data-live] {
+  opacity: 1;
+}
+
+.view > figcaption {
+  padding: 10px 14px 12px;
+  border-block-start: var(--line);
+  font-size: var(--text-dense);
+  overflow-wrap: anywhere;
+}
+
+.view-text {
+  border-block-start: var(--line);
+}
+
+.view-text > .diff > [data-kind="hunk"]:first-child {
+  display: none;
+}
+
+.view-text > .answer {
+  --answer-title: var(--text-body);
+  --answer-text: var(--text-dense);
+
+  padding: 12px 14px;
+  font-size: var(--text-dense);
+}
+
+.view-text[data-cut] {
+  mask-image: linear-gradient(#000 calc(100% - 48px), transparent);
+}
+
+.view-more {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 44px;
+  color: var(--quiet);
+  font-size: var(--text-dense);
+}
+
+.view-earlier {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-inline-size: 720px;
+  min-block-size: 44px;
+  padding-inline: 14px;
+  border: var(--line);
+  border-radius: var(--round-card);
+  font-size: var(--text-dense);
+  text-align: start;
 }
 
 .map-view {
@@ -5300,6 +5437,11 @@ dialog.later {
   margin-inline-start: -4px;
 }
 
+/* From nothing upwards: shrinking to fit would shave a hair off the name beside it, which then ends in dots. */
+.setup-line > .from {
+  flex: 1 1 0;
+}
+
 .setup-line > svg {
   flex: none;
   inline-size: 20px;
@@ -5937,6 +6079,70 @@ button.number {
     pointer-events: auto;
   }
 
+  /* The ways to see an agent stay where they are as one gives way to another. */
+  .beside-slot .bar {
+    justify-content: space-between;
+    block-size: calc(60px + env(safe-area-inset-top));
+    padding-inline: 12px;
+    border: 0;
+  }
+
+  .beside-slot .bar > :is(.icon, .tools:not(:empty)) {
+    border: 0.5px solid var(--glass-edge);
+    background: var(--glass);
+  }
+
+  .bar > .tabs {
+    flex: none;
+    gap: 0;
+    margin-inline: clamp(4px, 3vw, 12px) auto;
+    padding: 4px;
+    border: 0.5px solid var(--glass-edge);
+    border-radius: var(--round-full);
+    background: var(--glass);
+  }
+
+  .chat > .bar > .tabs {
+    backdrop-filter: blur(20px) saturate(1.6);
+    box-shadow:
+      inset 0 0.5px 0 var(--glass-edge),
+      0 4px 16px rgb(0 0 0 / 0.12);
+    pointer-events: auto;
+  }
+
+  .bar > .tabs button {
+    position: relative;
+    min-block-size: 36px;
+    padding-inline: clamp(8px, 3vw, 14px);
+    font-weight: 500;
+  }
+
+  .bar > .tabs button[aria-current] {
+    background: var(--semantic-color-background-fill-secondary-active);
+  }
+
+  @media (width < 370px) {
+    .bar > .tabs {
+      margin-inline-start: 4px;
+      padding: 3px;
+    }
+
+    .bar > .tabs button {
+      padding-inline: 5px;
+      font-size: var(--text-label);
+    }
+
+    .chat > .bar :is(.icon, .tools > .icon) {
+      inline-size: 40px;
+    }
+  }
+
+  .bar > .tabs button::after {
+    position: absolute;
+    inset: -4px 0;
+    content: "";
+  }
+
   .list > .bar {
     min-block-size: calc(60px + env(safe-area-inset-top));
     padding-inline: 20px 12px;
@@ -6394,57 +6600,65 @@ button.number {
   margin-block-start: 2px;
 }
 
-.sheet-rows {
-  margin-block-start: 24px;
-}
-
-.sheet-row,
-.sheet-row[data-variant] {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  inline-size: calc(100% + 24px);
-  max-inline-size: none;
-  block-size: auto;
-  min-block-size: 52px;
-  margin-inline: -12px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--round-card);
+.sheet.chat-sheet .name > button {
   font: inherit;
   text-align: start;
 }
 
-.sheet-row:is(:active, [data-popup-open]) {
-  background: var(--pressed);
+.sheet.chat-sheet .name svg {
+  inline-size: 18px;
+  block-size: 18px;
+  margin-inline-start: 4px;
+  vertical-align: -2px;
+  color: var(--quiet);
 }
 
-.sheet-row > svg {
+.chat-sheet .setup {
+  margin-block-start: 16px;
+}
+
+.chat-sheet .name + .setup {
+  margin-block-start: 20px;
+}
+
+.setup-line > .ring {
+  display: grid;
   flex: none;
-  inline-size: 22px;
-  block-size: 22px;
-  color: var(--quiet);
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
 }
 
-.sheet-row > .what {
-  flex: 1;
+.setup-line > .ring svg {
+  inline-size: 18px;
+  block-size: 18px;
 }
 
-.sheet-row > .value {
-  flex: 0 1 auto;
-  min-inline-size: 0;
-  overflow: hidden;
-  color: var(--quiet);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.setup-line > .ring circle {
+  stroke-width: 4;
 }
 
-.modes-below [role="option"] {
+.setup-line[data-low="soon"] circle + circle {
+  stroke: var(--semantic-color-text-warning);
+}
+
+.setup-line[data-low="out"] circle + circle {
+  stroke: var(--semantic-color-text-negative);
+}
+
+.setup-line > .line-act {
+  flex: none;
   min-block-size: 44px;
+  margin-inline: auto -4px;
+  padding-inline: 8px;
+  border-radius: var(--round-small);
+  color: var(--accent-text);
+  font-size: var(--text-dense);
+  font-weight: 500;
 }
 
-.modes-below [role="option"] > :last-child {
-  align-self: center;
+.setup-line > .line-act:active {
+  background: var(--pressed);
 }
 
 .topic-group {
@@ -6480,25 +6694,6 @@ button.number {
 .topic-group .quiet {
   font-size: var(--text-dense);
   line-height: 20px;
-}
-
-.work-links {
-  display: flex;
-  gap: 24px;
-}
-
-.work-links > button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-block-size: 44px;
-  color: var(--quiet);
-  font-size: var(--text-dense);
-}
-
-.work-links svg {
-  inline-size: 16px;
-  block-size: 16px;
 }
 
 .grab {
@@ -6538,8 +6733,8 @@ button.number {
 }
 
 .menu button[data-kind="stop"],
-.sheet-row[data-kind="stop"],
-.sheet-row[data-kind="stop"] > svg {
+.setup-line[data-kind="stop"],
+.setup-line[data-kind="stop"] > svg {
   color: var(--semantic-color-text-negative);
 }
 
@@ -6724,6 +6919,44 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   color: var(--semantic-color-text-primary);
 }
 
+.sent {
+  margin-block-end: 16px;
+}
+
+.sent > .strip {
+  padding: 0 16px 8px;
+}
+
+.sent > a {
+  padding-inline: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.sent > a > svg {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--quiet);
+}
+
+.sent > a > .name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sent > a > .quiet {
+  flex: none;
+  font-size: var(--text-label);
+}
+
 .keys section {
   margin-block-start: 14px;
 }
@@ -6759,10 +6992,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   position: relative;
 }
 
-.desktop h1 {
-  flex: 1;
-}
-
 .desktop .screen {
   position: relative;
   flex: 1;
@@ -6792,10 +7021,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   transform: scale(1.25);
 }
 
-.desktop .bar button[aria-pressed="true"] {
-  color: var(--accent-text);
-}
-
 .desktop-keys {
   display: flex;
   gap: 6px;
@@ -6822,6 +7047,13 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   font: inherit;
   font-size: var(--text-dense);
   cursor: pointer;
+}
+
+.desktop-keys svg {
+  display: block;
+  inline-size: 20px;
+  block-size: 20px;
+  margin-block: -2px;
 }
 
 .desktop-keys button[aria-pressed="true"] {
@@ -6861,10 +7093,6 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   .desktop .note {
     opacity: 0;
   }
-}
-
-.portal h1 {
-  flex: 1;
 }
 
 .portal {

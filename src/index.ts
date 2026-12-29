@@ -1,4 +1,4 @@
-import { queryDuringRollout } from "./session-queries";
+import { queryDuringRollout, missingMethod } from "./session-queries";
 import { dictate, liveCall } from "./voice";
 import { parseVoiceLanguage, roomName } from "./speech";
 import { profileName } from "./chrome-profile";
@@ -44,6 +44,7 @@ import { JOB_NAME } from "./job-spec";
 import { readCustomProvider } from "./own-providers";
 import { formatError, isJsonObject, parseCredential, parseJsonObject } from "./parse";
 import { formatFleetTree, isMessageSource } from "./protocol";
+import type { AgentFiles, SentFile } from "./changes";
 import { answerSecrets } from "./secrets-api";
 import type { AgentRecord, FileRef, FirstMessage, MessageEnvelope } from "./protocol";
 import {
@@ -1417,7 +1418,19 @@ async function answerApi(
         return json(await agent.usage());
       }
       if (request.method === "GET" && action === "changes") {
-        return json(await agent.changes());
+        const [changes, sent] = await Promise.all([
+          agent.changes(),
+          // For the hour in which a busy Control can still run the release before it had this.
+          reached.control
+            .sentFiles(agentRecord.owner, id)
+            .catch((error: unknown): Array<SentFile> => {
+              if (missingMethod(error, "sentFiles")) {
+                return [];
+              }
+              throw error;
+            }),
+        ]);
+        return json({ ...changes, sent } satisfies AgentFiles);
       }
       if (request.method === "GET" && action === "entries") {
         const raw = parts[3] ?? url.searchParams.get("through") ?? "";
