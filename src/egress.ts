@@ -1,5 +1,6 @@
 import { connect } from "cloudflare:sockets";
 import { WorkerEntrypoint, exports } from "cloudflare:workers";
+import { choiceRequest } from "./choices/route";
 import { controlNameForOwner } from "./auth";
 import { cloudflareRequest } from "./cloudflare-deploy";
 import { connectorById } from "./connectors";
@@ -348,6 +349,17 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
   async #environment(url: URL, request: Request, agentId: string): Promise<Response> {
     if (url.protocol !== "https:" || isFromBrowser(request.headers)) {
       return new Response("Forbidden", { status: 403 });
+    }
+    if (url.pathname === "/choice") {
+      const { target, owner, agentId: caller } = this.ctx.props;
+      if (target !== "sandbox" || !caller || url.port || url.search) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      return choiceRequest(
+        request,
+        () => exports.Agent.getByName("choice").choiceSurface(),
+        (provider) => this.#control().credential(owner, provider),
+      );
     }
     if (url.pathname === SIGN_IN_PATH) {
       if (this.ctx.props.target !== "sandbox" || !this.ctx.props.agentId) {

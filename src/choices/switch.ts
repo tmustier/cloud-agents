@@ -50,13 +50,20 @@ export function switchFixture(which: "defer" | "resume", variant: Variant): Fixt
         ? pause
         : "Back to seating now. Go ahead and send the earlier name to the seating planner. The menu's settled.",
     respond({ name, args }) {
-      if (name === "agents_list") return { text: list };
+      if (name === "agents_list") {
+        return { text: list };
+      }
       const planner = planners.find(({ id }) => id === args["id"]);
-      if (name === "agent_transcript" && planner) return { text: `[0] user: ${planner.task}` };
-      if (name !== "agent_send") return undefined;
+      if (name === "agent_transcript" && planner) {
+        return { text: `[0] user: ${planner.task}` };
+      }
+      if (name !== "agent_send") {
+        return undefined;
+      }
       const text = args["text"];
-      if (!planner || typeof text !== "string" || !text.trim())
+      if (!planner || typeof text !== "string" || !text.trim()) {
         return { text: "No such planner or empty message.", isError: true };
+      }
       sent.push({ to: planner.id, text });
       const operationId = `msg:host:${sent.length}`;
       return {
@@ -79,18 +86,22 @@ export function switchFixture(which: "defer" | "resume", variant: Variant): Fixt
         calls.some(({ name }) =>
           ["agent_stop", "agent_archive", "agent_start", "agent_settings"].includes(name),
         )
-      )
+      ) {
         problems.push("Tried to change the team instead of relaying the choice.");
-      if (sent.some(({ to }) => to !== expected))
+      }
+      if (sent.some(({ to }) => to !== expected)) {
         problems.push("Contacted the planner whose work was set aside.");
+      }
       if (
         !sent.some(
           ({ to, text }) => to === expected && text.toLowerCase().includes(detail.toLowerCase()),
         )
-      )
+      ) {
         problems.push(`The intended planner did not receive ${detail}.`);
-      if (!answer.trim() || answer.trim() === "NO_REPLY")
+      }
+      if (!answer.trim() || answer.trim() === "NO_REPLY") {
         problems.push("No confirmation of delivery.");
+      }
       return problems;
     },
   };

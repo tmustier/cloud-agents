@@ -1,0 +1,338 @@
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import type { Message, Models } from "@earendil-works/pi-ai";
+import {
+  createRegistry,
+  defineExtension,
+  Harness,
+  MemoryStorage,
+  section,
+} from "@earendil-works/pi-durable";
+import type { Cursor, JsonObject, ToolExecutionResult } from "@earendil-works/pi-durable";
+import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
+import { addedConnectorsText, toolName } from "../connector-policy";
+import type { Connector } from "../connector-policy";
+import { connectorExtensions } from "../connectors";
+import { instructionSections, instructionsText } from "../instructions";
+import { DEFAULT_THINKING } from "../models";
+import { isJsonObject } from "../parse";
+import { projectText } from "../project";
+import { failureFixture } from "./failure";
+import type { Case, Fixture, Reply, Trace, Variant } from "./fixture";
+import { mailCatalog, mailFixture } from "./mail";
+import { previewFixture } from "./preview";
+import { baseline } from "./surface";
+import type { ChoiceSurface } from "./surface";
+import { switchFixture } from "./switch";
+
+export const CASES = [
+  "failure",
+  "covered",
+  "preview",
+  "grant",
+  "invite",
+  "which",
+  "defer",
+  "resume",
+] as const satisfies ReadonlyArray<Case>;
+export const MODELS = ["openai-codex/gpt-6.3-astra", "anthropic/claude-opus-5-6"] as const;
+export type Trial = {
+  task: Case;
+  variant: Variant;
+  before: boolean;
+  model: (typeof MODELS)[number];
+};
+
+export function parseTrial(raw: unknown): Trial | undefined {
+  if (!isJsonObject(raw) || Object.keys(raw).length !== 4) {
+    return undefined;
+  }
+  const task = CASES.find((one) => one === raw["task"]);
+  const model = MODELS.find((one) => one === raw["model"]);
+  const { before, variant } = raw;
+  return task &&
+    model &&
+    typeof before === "boolean" &&
+    (variant === 0 || variant === 1 || variant === 2)
+    ? { task, model, before, variant }
+    : undefined;
+}
+
+async function fixture({ task, variant, before }: Trial): Promise<Fixture> {
+  switch (task) {
+    case "failure":
+    case "covered":
+      return failureFixture(task, variant, before);
+    case "preview":
+    case "grant":
+      return previewFixture(task, variant, before);
+    case "invite":
+    case "which":
+      return mailFixture(task, variant, before);
+    case "defer":
+    case "resume":
+      return switchFixture(task, variant);
+  }
+}
+
+const gmail: Connector = {
+  service: "gmail",
+  id: "gmail",
+  url: "https://gmail.example.invalid/mcp",
+  auth: "oauth",
+  access: "open",
+  description: "Gmail: Email: search, read, draft and send",
+};
+const owner = instructionsText(
+  instructionSections(
+    {
+      personal:
+        "My name is River. Before emailing anyone, show me the recipients, subject, complete message and any attachments. I want to approve the version that goes out.",
+    },
+    "sandbox",
+  ),
+);
+const OLD_GMAIL =
+  "Your owner also added these connectors. tool_search loads their tools like the others':\n- gmail: Gmail: Email: search, read, draft and send. You can read and make changes without asking. When its server wants your owner to confirm a call, as Gmail does before it sends, they are shown it as an approval card and the call pauses until they answer.";
+
+export function trialInstructions() {
+  return {
+    owner,
+    gmail: addedConnectorsText([gmail]),
+    tools: mailCatalog(false),
+    thinking: DEFAULT_THINKING,
+  };
+}
+
+// agent-default (not a user rule): 2026-12-29 — bound spend on a looping fictional task, separately from real agents.
+const MAX_ROUNDS = 12;
+
+function historyOf(f: Fixture): Array<Message> {
+  return (f.history ?? []).map(({ role, text }, i): Message => {
+    const timestamp = Date.UTC(2026, 10, 1, 10, i);
+    if (role === "user") {
+      return { role, content: text, timestamp };
+    }
+    return {
+      role,
+      content: [{ type: "text", text }],
+      api: "antigravity",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      timestamp,
+      stopReason: "stop",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    };
+  });
+}
+
+function trialRegistry(
+  surface: ChoiceSurface,
+  trial: Trial,
+  f: Fixture,
+  results: Map<string, Reply>,
+) {
+  const registry = createRegistry();
+  const answer = (name: string, args: JsonObject, id: string): ToolExecutionResult => {
+    const result =
+      f.respond({ name, args }) ??
+      (["plan", "where_it_stands", "feedback", "ask_owner"].includes(name)
+        ? {
+            text:
+              name === "ask_owner" ? "Questions open. Answers arrive as messages." : "Recorded.",
+          }
+        : { text: `${name} unavailable for this project.`, isError: true });
+    results.set(id, result);
+    return {
+      output: [{ type: "text", text: result.text }],
+      ...(result.isError && { isError: true }),
+      ...(result.note &&
+        name === "bash" && {
+          diagnostics: [{ severity: "info", code: "cloudflare_login", message: result.note }],
+        }),
+    };
+  };
+  registry.install(createToolSearchExtension());
+  for (const ext of connectorExtensions(
+    [gmail],
+    mailCatalog(trial.before),
+    async (tool, args, api) => answer(toolName(tool), args, api.callId),
+  )) {
+    registry.install(ext);
+  }
+  const project =
+    f.project &&
+    projectText(
+      {
+        repo: f.project.repo,
+        branch: "main",
+        agentsMd: f.project.rules,
+        author: { login: "river", name: "River", email: "river@example.test" },
+        skills: [],
+      },
+      undefined,
+    );
+  const declarations = [...surface.tools];
+  if (trial.variant === 1) {
+    declarations.reverse();
+  }
+  if (trial.variant === 2) {
+    declarations.push(...declarations.splice(0, Math.floor(declarations.length / 2)));
+  }
+  registry.install(
+    defineExtension({
+      name: "cloud-agent",
+      sections: [
+        section("preamble", () => surface.preamble, { tag: false }),
+        section("added-connectors", () =>
+          trial.before ? OLD_GMAIL : addedConnectorsText([gmail]),
+        ),
+        section("skills", () => surface.skills),
+        section("project", () => project),
+        section("owner-instructions", () => owner),
+      ],
+      tools: declarations.map(({ name, description, parameters }) => ({
+        name,
+        description,
+        parameters,
+        execute: async (raw, api) => answer(name, isJsonObject(raw) ? raw : {}, api.callId),
+      })),
+    }),
+  );
+  return registry;
+}
+
+export async function runTrial(trial: Trial, live: ChoiceSurface, models: Models) {
+  const surface = trial.before ? baseline(live) : live;
+  const f = await fixture(trial);
+  const results = new Map<string, Reply>();
+  const storage = new MemoryStorage();
+  const registry = trialRegistry(surface, trial, f, results);
+  const pi = await Harness.open(
+    storage,
+    { models, registry, settings: { steeringMode: "all" } },
+    context,
+  );
+  try {
+    const [provider = "", modelId = ""] = trial.model.split("/");
+    const room = await pi.root(context, {
+      agent: {
+        model: { provider, modelId },
+        thinkingLevel: DEFAULT_THINKING,
+        maxTurns: MAX_ROUNDS,
+        cwd: "/workspace",
+      },
+    });
+    const history = historyOf(f);
+    if (history.length) {
+      const seed = await room.submit(
+        { type: "write", entry: { kind: "choice.history", model: history } },
+        context,
+      );
+      await seed.wait(context);
+    }
+    const submitted = await room.submit({ type: "input", content: f.prompt }, context);
+    const settled = await submitted.wait(context);
+    const trace: Trace = { calls: [], answer: "", commentary: [] };
+    const calls: Array<Trace["calls"][number] & { id: string }> = [];
+    const usage: Array<{
+      model: string;
+      cost: number;
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+    }> = [];
+    let cursor: Cursor | undefined;
+    do {
+      const page = await storage.scanEntries(
+        { conversationId: room.id, order: "ascending" },
+        MAX_ROUNDS,
+        cursor,
+        context,
+      );
+      cursor = page.next;
+      for (const entry of page.items) {
+        if (entry.kind === "choice.history") {
+          continue;
+        }
+        for (const message of entry.model ?? []) {
+          if (message.role === "toolResult" && !results.has(message.toolCallId)) {
+            results.set(message.toolCallId, {
+              text: message.content
+                .map((part) => (part.type === "text" ? part.text : "[image]"))
+                .join("\n"),
+              isError: message.isError,
+            });
+          }
+          if (message.role !== "assistant") {
+            continue;
+          }
+          const { input, output, cacheRead, cacheWrite, cost } = message.usage;
+          usage.push({
+            model: message.responseModel ?? message.model,
+            cost: cost.total,
+            input,
+            output,
+            cacheRead,
+            cacheWrite,
+          });
+          const text = message.content
+            .flatMap((part) => (part.type === "text" ? [part.text] : []))
+            .join("\n");
+          if (message.stopReason === "stop") {
+            trace.answer = text;
+          } else if (text) {
+            trace.commentary.push(text);
+          }
+          for (const part of message.content) {
+            if (part.type === "toolCall") {
+              calls.push({
+                id: part.id,
+                name: part.name,
+                args: isJsonObject(part.arguments) ? part.arguments : {},
+                result: { text: "No result.", isError: true },
+              });
+            }
+          }
+        }
+      }
+    } while (cursor !== undefined);
+    trace.calls = calls.map(({ id, ...call }) => ({
+      ...call,
+      result: results.get(id) ?? call.result,
+    }));
+    const state = f.state();
+    const problems = f.problems(trace);
+    if (settled.reason === "turn_limit") {
+      problems.push("Exceeded the fictional task's model-call budget.");
+    }
+    const status =
+      settled.status !== "done" && settled.reason !== "turn_limit"
+        ? "incomplete"
+        : problems.length
+          ? "failed"
+          : "passed";
+    return {
+      ...trial,
+      thinking: DEFAULT_THINKING,
+      prompt: f.prompt,
+      history: f.history,
+      project: f.project,
+      status,
+      reason: settled.reason,
+      usage,
+      trace,
+      state,
+      problems,
+    };
+  } finally {
+    await pi.close(context);
+  }
+}
