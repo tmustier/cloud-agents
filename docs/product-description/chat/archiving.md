@@ -8,7 +8,7 @@ Archive is not a permanent file store. A sandbox backup becomes eligible for del
 
 ## The simple case
 
-Finish reading a result. Press the tray button in the chat bar. The chat leaves the active list at once. A small “Archived” notice names it and offers Undo. Open [Archive](../list/places.md) to read it again. The bar now offers “Restore” and the box says “Send to restore”.
+Finish reading a result. Press the tray button in the chat bar. The chat leaves the active list at once and the next one in the list opens in its place, or the one before when it was the last. A small “Archived” notice names it and offers Undo. Open [Archive](../list/places.md) to read it again. The bar now offers “Restore” and the box says “Send to restore”.
 
 A chat with a daily reminder takes a different path. [The choice on a phone](../pictures/current/archive-with-schedule.png) is “End the schedule and archive” or “Keep it, hide until it has news”. Closing the sheet does neither. The second choice moves the family to Scheduled, under Later. It does not stop the schedule.
 
@@ -40,7 +40,7 @@ Source: `web/archive.ts`, `web/later-dialog.tsx`, `web/away.ts`, `web/held.tsx`,
 
 | | Before | During |
 | --- | --- | --- |
-| Device | Phone: swipe a row or use the chat. Wide: row actions or bar. | Leaving the current chat can reveal the list or the next chat. Undo is shared within the page. |
+| Device | Phone: swipe a row or use the chat. Wide: row actions or bar. | Archive opens the next chat of the list. A phone goes back instead to Scheduled or Archive when the chat was opened from there, and to the list after Later. Undo is shared within the page. |
 | State | Working includes an approval and any active descendant. | A new wait can make the original request stale. An archived agent offers Restore instead. |
 | Access | Owner controls only. | A shared conversation can disappear from a member’s list on refresh. |
 | Kind | An ordinary family, including agents on runners, has one downward scope. | A stopped runner job and an archived conversation are separate. Sandbox retention does not delete a runner’s own folder. |
