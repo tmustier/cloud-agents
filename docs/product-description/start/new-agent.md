@@ -20,7 +20,7 @@ The card shows Project, Model and available thinking and speed choices. Project 
 
 On a phone a tap on the bottom-right + opens the form. Holding it for 260 ms or sliding 28 px by touch reveals project choices. From the thumb upwards: recent projects, others known to this device and “No project”. On a supporting phone a tick can mark the menu opening and each new project the finger passes. On iOS a finger that stays still may not feel the tick until it moves. Lift level with a name to choose it. Lift on the + to leave the choices open for a tap. The arrow keys move among them. Press the cross, press outside or use Escape to close. Screenshots and calls start from the form. 
 
-Pulling the + to the left on a phone starts an agent by voice, without leaving the list. The + stretches into a bar and a sleeping cloud comes up behind it. Held there for 400 ms, and once the microphone records, the cloud wakes with a tick and the words so far show above it, under the project's name: the one picked in the list's bar, else the one last asked in. Let go, and the cloud flies to the new agent's row and is its working mark; the task is what the whole recording says. Letting go before the cloud wakes, or after sliding back, starts nothing. Silence starts nothing and says so. When the start fails, or the phone breaks the touch off, the words go to the New agent draft; a recording that cannot be turned into words can be saved there. It uses the model picked last.
+Pulling the + to the left on a phone starts an agent by voice, without leaving the list. The + stretches into a bar and a sleeping cloud comes up behind it. Held there for 500 ms, and once the microphone records, the cloud wakes with a tick and the words so far show above it, under the project's name: the one picked in the list's bar, else the one last asked in. Let go, and the cloud flies to the new agent's row and is its working mark; the task is what the whole recording says. Letting go before the cloud wakes, or after sliding back, starts nothing. Silence starts nothing and says so. When the start fails, or the phone breaks the touch off, the words go to the New agent draft; a recording that cannot be turned into words can be saved there. It uses the model picked last.
 
 With no known projects a tap still works. A row swipe hides the whole control.
 
@@ -80,7 +80,7 @@ Source: `web/new-agent.tsx`, `web/starting.ts`, `web/project-picker.tsx`, `web/l
 | Another wake | Other agents can wake | The newly made agent has its own work. |
 | Reload | The tab restores the draft | Retrying unchanged uses the same ID, not automatic resubmission. |
 | Hide and return | Drafts are saved on hide | The Worker can accept while hidden. |
-| Network loss | Cached choices may be visible | An ambiguous timeout leaves a retryable draft. |
+| Network loss | The last choices are on the device | On a phone the task waits in the list, “Waiting for a connection”, and starts by itself once there is one, also after the app was closed. On a wide screen an ambiguous timeout leaves a retryable draft. |
 | Sign-in ends | Reopen after signing in | Check the list before changing a failed request. |
 | Another device or member | The remote draft can be newer | Different tabs do not share a pending lock. |
 | Target changes | A deleted project can be refused | Later project edits do not reconfigure a submitted agent. |

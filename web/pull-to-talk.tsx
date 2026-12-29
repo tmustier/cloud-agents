@@ -10,6 +10,7 @@ import { problemOf, useReducedMotion } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { NewIcon } from "./icons.tsx";
 import { lastChoice } from "./last-choice.ts";
+import { wasTakenBack } from "./outbox.ts";
 import { PullMotion } from "./pull-motion.ts";
 import type { PullPhase } from "./pull-motion.ts";
 import { wav } from "./record.ts";
@@ -22,7 +23,7 @@ import { beginStart } from "./starting.ts";
 const WAKES_PX = 76;
 const NODS_PX = 52;
 // agent-default (not a user rule): 2026-12-29 — how long it is held there first, so that a brush past the + starts nothing.
-const ARMING_MS = 400;
+const ARMING_MS = 500;
 // agent-default (not a user rule): 2026-12-29 — a microphone that takes this long was asking the person first, which ends the touch on an iPhone.
 const ASKED_MS = 1000;
 const WAVES = 46;
@@ -168,16 +169,12 @@ export function usePullToTalk({
         return;
       }
       const choice = lastChoice(models);
-      const shown = flushSync(() =>
-        beginStart(
-          {
-            task: heard === "" ? "…" : heard,
-            model: choice.model,
-            ...(projectId !== undefined && { project: { id: projectId, name: projectName } }),
-          },
-          true,
-        ),
-      );
+      const row = {
+        task: heard === "" ? "…" : heard,
+        model: choice.model,
+        ...(projectId !== undefined && { project: { id: projectId, name: projectName } }),
+      };
+      const shown = flushSync(() => beginStart(row, true));
       enter("off");
       one.motion.letGo();
       void one.motion.fly(
@@ -186,19 +183,22 @@ export function usePullToTalk({
             `.list a[data-agent="${CSS.escape(shown.agent() ?? shown.id)}"] .sign`,
           ) ?? undefined,
       );
-      void start({ abort, hearing, choice, shown });
+      void start({ abort, hearing, choice, row, shown });
     };
 
     const start = async ({
       abort,
       hearing,
       choice,
+      row,
       shown,
     }: NonNullable<Session["arming"]> & {
       choice: ReturnType<typeof lastChoice>;
+      row: Parameters<typeof beginStart>[0];
       shown: ReturnType<typeof beginStart>;
     }) => {
       let said: string | undefined;
+      const key = crypto.randomUUID();
       try {
         await startAgent(
           shown,
@@ -212,12 +212,20 @@ export function usePullToTalk({
               task: said,
               files: [],
               ...choice,
-              requestId: crypto.randomUUID(),
+              requestId: key,
               ...(projectId !== undefined && { project: projectId }),
               sendsDraft: false,
             };
           },
-          { asksAgain: true },
+          {
+            held: {
+              key,
+              now: () => ({
+                row: { ...row, task: said ?? row.task },
+                written: said === undefined ? [] : [said],
+              }),
+            },
+          },
         );
         void onStarted();
       } catch (error) {
@@ -231,6 +239,9 @@ export function usePullToTalk({
           return;
         }
         returnToDraft("new", [said]);
+        if (wasTakenBack(error)) {
+          return;
+        }
         report({
           text: `The new agent didn’t start: ${text} What you said is in New agent.`,
           signedOut,

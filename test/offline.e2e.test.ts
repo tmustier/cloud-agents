@@ -3672,6 +3672,126 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("opens without a connection as it last was, and sends what was written there once there is one again", async () => {
+    const id = await start("Remember the milk");
+    await says(id, "assistant", "You said: Remember the milk");
+    // One whose answer was read would go to Done, which is folded.
+    await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+    const { page, until, press, send, shows, during } = await openPage(`/a/${id}`, {
+      width: 390,
+      height: 844,
+    });
+    const port = Number(new URL(worker.url).port);
+    /** As a phone does with an app it has ended: only what is on the device is still there. */
+    const openAgain = async () => {
+      await page.run("sessionStorage.clear(); window.isOld = true; location.reload()");
+      await until("window.isOld === undefined && document.readyState === 'complete'");
+    };
+    await during(async () => {
+      await shows("You said: Remember the milk");
+      await press(".chat .bar .only-narrow");
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await press('button[aria-label="Back"]');
+      await until(`${rowNamed("Remember the milk")} !== undefined`);
+      await until(
+        `caches.open("page").then((cache) => cache.match("/")).then((found) => found !== undefined)`,
+      );
+      await until(`Object.keys(localStorage).some((name) => name === "kept/chat/${id}")`);
+      await until(`localStorage.getItem("kept/places/1") !== null`);
+      try {
+        await worker.stop();
+        await openAgain();
+        await until(`${rowNamed("Remember the milk")} !== undefined`);
+        await shows("Showing the saved list.");
+
+        await press(`a[data-agent="${id}"]`);
+        await shows("You said: Remember the milk");
+        await send("And the bread");
+        await shows("Waiting for a connection");
+        await send("And a typo");
+        await until(`document.querySelectorAll(".said[data-leaving]").length === 2`);
+        await until(
+          `[...document.querySelectorAll(".said[data-leaving]")].some((one) => one.innerText.includes("typo") && (one.querySelector("button").click(), true))`,
+        );
+        await until(`${BOX}.textContent === "And a typo"`);
+        await page.run(
+          `(${BOX}.focus(), document.execCommand("selectAll"), document.execCommand("delete"))`,
+        );
+        await page.type("Half a thought");
+
+        await press(".chat .bar .only-narrow");
+        await press('button[aria-label="New agent"]');
+        await send("Buy eggs");
+        await until(`${rowNamed("Buy eggs")}?.innerText.includes("Waiting for a connection")`);
+
+        await openAgain();
+        await until(`${rowNamed("Buy eggs")}?.innerText.includes("Waiting for a connection")`);
+        await page.run(`${rowNamed("Buy eggs")}.querySelector("a").click()`);
+        await until(
+          `[...document.querySelectorAll(".said button")].some((one) => one.textContent === "Edit" && (one.click(), true))`,
+        );
+        await until(`location.pathname === "/new" && ${BOX}?.textContent === "Buy eggs"`);
+        await press('button[aria-label="Send"]');
+        await until(`${rowNamed("Buy eggs")}?.innerText.includes("Waiting for a connection")`);
+        await press(`a[data-agent="${id}"]`);
+        await shows("And the bread");
+        await until(`${BOX}.textContent === "Half a thought"`);
+      } finally {
+        worker = await startOffline({ port, state, build });
+      }
+      await says(id, "assistant", "You said: And the bread");
+      await until(`document.querySelector(".said[data-leaving]") === null`);
+      await vi.waitFor(async () => {
+        expect((await rows("/agents")).filter(({ task }) => task === "Buy eggs")).toHaveLength(1);
+      }, WAIT);
+      const said = await rows(`/agents/${id}/transcript`);
+      expect(
+        said.filter(({ role, text }) => role === "user" && String(text).includes("bread")),
+      ).toHaveLength(1);
+      expect(said.some(({ text }) => String(text).includes("typo"))).toBe(false);
+      await until(`!Object.keys(localStorage).some((name) => name.startsWith("unsent/"))`);
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("Half a thought");
+    });
+  });
+
+  it("loads the page of a newer release once all of it is on the device, and never half a one", async () => {
+    const { page, until, shows, during } = await openPage("/new?project=none");
+    const cache = `const cache = await caches.open("page"); const html = await (await cache.match("/"))?.text();`;
+    /** Has the device keep an older page, whose script is there or not, and opens that. */
+    const openOlder = async (hasScript: boolean) => {
+      // This page's own look for a newer one is over once the service worker, which takes one at a time, has answered.
+      await page.run("navigator.serviceWorker.ready.then(() => fetch('/')).then(() => {})");
+      await until("navigator.serviceWorker.controller !== null");
+      await page.run(`(async () => {
+        ${cache}
+        const script = /\\/assets\\/index-[\\w-]+\\.js/.exec(html)[0];
+        const says = (type) => ({ headers: { "content-type": type } });
+        if (${hasScript}) {
+          const code = \`sessionStorage.setItem("ran", "older"); import("\${script}")\`;
+          await cache.put("/assets/index-older.js", new Response(code, says("text/javascript")));
+        }
+        await cache.put("/", new Response(html.replaceAll(script, "/assets/index-older.js"), says("text/html")));
+        window.isOld = true;
+        location.reload();
+      })()`);
+      await until(
+        `window.isOld === undefined && document.scripts[0]?.src.includes("older") === false`,
+      );
+      await shows("Claude Opus");
+      await until(
+        `(async () => { ${cache} return html.includes("older") === false && (await cache.match("/assets/index-older.js")) === undefined; })()`,
+      );
+    };
+    await during(async () => {
+      await shows("Claude Opus");
+      await openOlder(false);
+      expect((await page.run(`sessionStorage.getItem("ran")`)).value).toBeNull();
+      await openOlder(true);
+      expect((await page.run(`sessionStorage.getItem("ran")`)).value).toBe("older");
+    });
+  });
+
   it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
     const { page, until, send, shows, during } = await openPage("/new?project=none");
     await during(async () => {
@@ -3905,13 +4025,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const row = `document.querySelector(".list > .bar .filters")`;
     const chosen = `${row}.querySelector("[aria-pressed=true]")`;
     const atStart = `${chosen} !== null && Math.abs(${chosen}.getBoundingClientRect().left - ${row}.getBoundingClientRect().left - 20) <= 1`;
+    /** As quick a flick for the page on a machine that is busy. */
     const flick = async (from: number, to: number, y: number) => {
-      await page.touch("touchStart", from, y);
+      const began = Date.now();
+      await page.touch("touchStart", from, y, began);
       for (let part = 1; part <= 5; part += 1) {
-        await page.touch("touchMove", from + ((to - from) * part) / 5, y);
+        await page.touch("touchMove", from + ((to - from) * part) / 5, y, began + part * 10);
       }
-      await page.touch("touchEnd");
+      await page.touch("touchEnd", undefined, undefined, began + 60);
     };
+    /** Holds the row where it is a little after the next finger lifts, still on its way, until a project is pressed. */
+    const holdOnTheWay = () =>
+      page.run(`(() => {
+        const row = ${row};
+        const ask = window.requestAnimationFrame.bind(window);
+        const cancel = window.cancelAnimationFrame.bind(window);
+        const held = new Map();
+        let liftedAt = Infinity;
+        window.isHeld = false;
+        window.requestAnimationFrame = (run) => {
+          const id = ask((now) => {
+            window.isHeld ||= row.scrollLeft > liftedAt;
+            if (window.isHeld) {
+              held.set(id, run);
+            } else {
+              run(now);
+            }
+          });
+          return id;
+        };
+        window.cancelAnimationFrame = (id) => {
+          held.delete(id);
+          cancel(id);
+        };
+        window.addEventListener("pointerup", () => (liftedAt = row.scrollLeft), { capture: true, once: true });
+        row.addEventListener("click", () => {
+          window.requestAnimationFrame = ask;
+          window.cancelAnimationFrame = cancel;
+          window.isHeld = false;
+          liftedAt = Infinity;
+          held.forEach((run) => ask(run));
+        }, { capture: true, once: true });
+      })()`);
     await during(async () => {
       await page.enableTouch();
       await until(`${row}?.querySelectorAll("button").length >= 6`);
@@ -3933,12 +4088,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
           window.presses += 1;
           const { left, right } = target.getBoundingClientRect();
           Object.assign(window.landings.at(-1) ?? {}, { still: row.scrollLeft, left, right });
-        }, { capture: true });
+        });
       })()`);
 
+      await holdOnTheWay();
       await flick(220, 60, y);
-      await until(`${row}.scrollLeft > 120`);
-      const { value: left } = await page.run(`${row}.scrollLeft`);
+      await until("window.isHeld");
+      const { value: heldAt } = await page.run(`${row}.scrollLeft`);
       await page.touch("touchStart", 150, y);
       await page.touch("touchEnd");
       await until(`${chosen} !== null`);
@@ -3946,9 +4102,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const { at, x, still, left, right } = window.landings.at(-1);
         return { at, still, near: left - 5 <= x && x <= right + 5, presses: window.presses };
       })()`);
-      expect(landed).toMatchObject({ near: true, presses: 1 });
-      expect(isJsonObject(landed) && landed["at"] === landed["still"]).toBe(true);
-      expect(isJsonObject(landed) && Number(landed["at"]) > Number(left)).toBe(true);
+      expect(landed).toEqual({ at: heldAt, still: heldAt, near: true, presses: 1 });
       await until(atStart);
 
       await flick(150, 330, y);

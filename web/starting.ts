@@ -3,7 +3,12 @@ import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { withoutImageMarks } from "../src/image-marks.ts";
 
 /** `requestId` is what the list will have the agent under, once the page has made it. */
-export type Start = { readonly row: AgentRow; readonly requestId?: string };
+export type Start = {
+  readonly row: AgentRow;
+  readonly requestId?: string;
+  /** Why it is not on its way yet, and by which key it can be taken back. */
+  readonly waits?: { readonly why: string; readonly key: string };
+};
 
 /** The first ids of agents whose task was spoken to the cloud, which marks their rows from the start. */
 const spoken = new Set<string>();
@@ -78,6 +83,8 @@ export function beginStart(
       ),
     asked: (requestId: string) =>
       show(starts.map((one) => (one.row.id === id ? { ...one, requestId } : one))),
+    waits: (why: string, key: string) =>
+      show(starts.map((one) => (one.row.id === id ? { ...one, waits: { why, key } } : one))),
     confirm: (agent: string) => confirm(id, agent),
     fail: () => show(starts.filter((one) => one.row.id !== id)),
     /** The agent, once the Worker's answer or the list has named it. */
@@ -126,6 +133,10 @@ export function useWithStarting(
     [listed, starting],
   );
 }
+
+/** Why the agent under `id` waits to be started, if it does. */
+export const useStartWaits = (id: string): Start["waits"] =>
+  useSyncExternalStore(listen, () => starts.find(({ row }) => row.id === id)?.waits);
 
 /** Where the address of a chat that was still starting leads by now; undefined while it starts, and for any other chat. */
 export function useStartedPath(id: string | undefined): string | undefined {
