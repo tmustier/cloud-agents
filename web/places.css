@@ -527,6 +527,16 @@ main > .place {
   gap: 4px;
 }
 
+/* The picture says what the question is about, and why it is asked can wait until it was seen. */
+.focus-card .question:has(.views) > p:not(.view-note) {
+  order: 1;
+  margin-block: 8px 0;
+}
+
+.context:has(+ .card-morph .views) .clipped:not([data-state="whole"]) {
+  max-block-size: 2.6lh;
+}
+
 .focus-card .questions .options {
   gap: 6px;
   margin-block-start: 12px;

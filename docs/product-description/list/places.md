@@ -27,13 +27,20 @@ From 860 px there is no menu. Focus, Scheduled and Archive are links above the l
 | Card | When | What it shows | What can be pressed |
 | --- | --- | --- | --- |
 | Tool call | An approval waits | The owner’s message, the call | Approve, Don’t, or what to change |
-| Questions | Explicit questions are open | The owner’s message, what was sent, the answer’s first paragraph, the questions, the rest of the answer | The same answers as in chat, and Skip |
+| Questions | Explicit questions are open | The owner’s message, the questions with what they show, why they are asked, the answer | The same answers as in chat, and Skip |
 | Said | Its answer asks something without options | The owner’s message, what was sent, the answer | Reply, Got it, Archive |
 | Failure | A run failed | The owner’s message, the error | Try again |
 | Missed run | A schedule did not start | The job, when it was due | Run it now, Pause it |
 | Result | Something unread, after all of the above | The owner’s message, what was sent, the answer | Got it, Archive |
 
-A card can be judged without its thread. The owner’s message is their last one, however much work came after it, with its pictures beside it and cut to a few lines. What was sent is every picture, before and after, page, map and file of the last run that sent something since then; a press shows it whole, and a page can be tried there. What is picked in such a page waits in the thread’s message box, behind “Reply with your pick”. Questions that bring pictures of their own show only those. The answer is the last one to a person: what the agent told another agent after it is left out. A helper’s card has the message of the agent that asked it.
+A card can be judged without its thread, by a look where there is something to look at.
+
+- **The owner’s message** is their last one, however much work came after it, with its pictures beside it and cut to its first lines. A helper’s card has the message of the agent that asked it.
+- **What was sent** is every picture, before and after, page, map and file of the last run that sent something since then. When nothing since then can be seen, what was shown up to three messages earlier stands above the owner’s message, so that “Release it” still has the drawing it is about. Of an answered question that is what was chosen. A press shows it whole, and a page can be tried there. What is picked in such a page waits in the thread’s message box, behind “Reply with your pick”.
+- **A question’s own picture** stands right under it, and why it is asked under the options. The answer is below that. It has its first paragraph above the question only when there is nothing to see at all.
+- **The answer** is the last one to a person: what the agent told another agent after it is left out.
+
+Agents are told to show something with every result and question, and to draw what has no screen.
 
 Every card has “Later”, and “Open thread” or “Reply”, which opens it too. Sliding a card left puts its family off until the next morning at 08:00. An answer, a deferral and an archive can be undone; Undo brings the card back to the front. A card that comes in while another is being read does not replace it. Two helpers of one family that ask give two cards.
 

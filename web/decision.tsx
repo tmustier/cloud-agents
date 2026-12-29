@@ -14,6 +14,8 @@ import { leavesOf } from "./shown.ts";
 const PAGE = { width: 390, least: 480, most: 844 };
 // agent-default (not a user rule): 2026-12-29 — how high the pictures of a question are, between these as there is room.
 const HIGH = { least: 150, most: 420 };
+// agent-default (not a user rule): 2026-12-29 — in Focus nothing else shows what a question is about, so its picture stays large enough to make out and the last of the options may be under the edge.
+const LEAST_IN_FOCUS = 230;
 // agent-default (not a user rule): 2026-12-29 — a longer picture shows its top, or nobody could make it out.
 const NARROWEST = 0.45;
 // agent-default (not a user rule): 2026-12-29 — a picture that would take less than this share of the width when shown whole is scrolled instead.
@@ -221,15 +223,25 @@ function fit(element: HTMLElement | null): void {
       ? card.offsetHeight + aboveOf(card)
       : inFocus.offsetHeight - what.clientHeight + endOf(card, what) + CLOUD;
   const high = free - others + element.offsetHeight;
-  const px = `${Math.round(Math.min(Math.max(high, HIGH.least), HIGH.most))}px`;
+  const least = inFocus === null ? HIGH.least : LEAST_IN_FOCUS;
+  const px = `${Math.round(Math.min(Math.max(high, least), HIGH.most))}px`;
   if (element.style.getPropertyValue("--high") !== px) {
     element.style.setProperty("--high", px);
   }
 }
 
-/** How far down `what` the `card` ends: the rest of the answer is under it. */
-const endOf = (card: Element, what: Element) =>
-  card.getBoundingClientRect().bottom - what.getBoundingClientRect().top + what.scrollTop;
+/** How far down `what` the last button of the `card` ends: why it is asked and the rest of the answer are under that. */
+function endOf(card: Element, what: Element): number {
+  const last = [...card.querySelectorAll("button")].at(-1) ?? card;
+  const why = card.querySelector(".question > p:not(.view-note)");
+  const isAfterWhy = last.closest(".question") === null;
+  return (
+    last.getBoundingClientRect().bottom -
+    (isAfterWhy ? (why?.getBoundingClientRect().height ?? 0) : 0) -
+    what.getBoundingClientRect().top +
+    what.scrollTop
+  );
+}
 
 /** What a card in Focus leaves for the cloud that sits on it. */
 const CLOUD = 84;

@@ -2,6 +2,7 @@ import { filesIn, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
 import type { Made } from "../clients/pi-roam/chat-model.ts";
 import { isLivePage } from "./live-page.ts";
 import { MAP_VIEW_TYPE } from "./map-view.ts";
+import { DESKTOP_VIEW_TYPE } from "./work-views.ts";
 import { IDLE } from "./timeline.ts";
 import type { TimelineEntry } from "./timeline.ts";
 
@@ -34,7 +35,7 @@ export const madeIn = (entries: ReadonlyArray<TimelineEntry>): Made | undefined 
 const canBeSeen = ({ contentType }: { contentType: string }) =>
   /^(?:image|video)\//.test(contentType) ||
   isLivePage(contentType) ||
-  contentType === MAP_VIEW_TYPE;
+  [MAP_VIEW_TYPE, DESKTOP_VIEW_TYPE].includes(contentType);
 
 function showsAnything(entries: ReadonlyArray<TimelineEntry>): boolean {
   const made = madeIn(entries);
