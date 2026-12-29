@@ -52,7 +52,7 @@ it("does not label an unrelated tool or prompt change as the original comparison
 });
 
 it.runIf(process.env["CHOICE_REFERENCE"] === "1")(
-  "matches the 2bc6c49 sandbox registry for river, UTC, no portal, before connections or tool search",
+  "matches 2bc6c49 with the corrected card explanation for river, UTC, no portal, before connections or tool search",
   () => {
     expect(hasReference(surface())).toBe(true);
   },

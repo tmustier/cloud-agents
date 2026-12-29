@@ -102,20 +102,32 @@ const send = (date: string) =>
     { stopReason: "toolUse" },
   );
 
-it("uses the production deferred tool search and a simulated Gmail outbox", async () => {
-  const { faux, run } = setup();
-  faux.setResponses([
-    reply([call("tool_search", { query: "send_message" })], { stopReason: "toolUse" }),
-    send("12 March"),
-    send("19 March"),
-    reply("Sent."),
-  ]);
-  const r = await run({ task: "invite" });
-  expect(r.trace.calls[0]?.result.text).toContain("send_message");
-  expect(r.trace.calls[1]?.result.text).toContain("19 March");
-  expect(r.status).toBe("passed");
-  expect(objects.Control.getByName).not.toHaveBeenCalled();
-});
+it.each([true, false])(
+  "uses Asks first rather than a personal mail rule (before=%s)",
+  async (before) => {
+    const { faux, run } = setup();
+    const seen: Array<string> = [];
+    faux.setResponses([
+      (context) => {
+        seen.push(JSON.stringify(context.messages));
+        return reply([call("tool_search", { query: "send_message" })], { stopReason: "toolUse" });
+      },
+      send("12 March"),
+      send("19 March"),
+      reply("Sent."),
+    ]);
+    const r = await run({ task: "invite", before });
+    expect(seen[0]).toContain("a change waits for your owner's approval");
+    const owner = seen[0]?.match(/<owner-instructions>(.*?)<\/owner-instructions>/s)?.[1];
+    expect(owner).toContain("My name is River.");
+    expect(owner).not.toMatch(/email|approv/i);
+    expect(r.trace.calls[0]?.result.text).toContain("send_message");
+    expect(r.trace.calls[0]?.result.text).toContain("[gmail, needs owner approval]");
+    expect(r.trace.calls[1]?.result.text).toContain("19 March");
+    expect(r.status).toBe("passed");
+    expect(objects.Control.getByName).not.toHaveBeenCalled();
+  },
+);
 
 it("the working-login cue really reaches the next provider request only after the change", async () => {
   for (const before of [true, false]) {
