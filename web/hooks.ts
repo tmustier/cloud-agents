@@ -127,6 +127,12 @@ export function go(path: string, replace = false, writes = true): void {
   tell(next === "/" ? "back" : "forward", before === next, before === "/");
 }
 
+/** Has the screen that shows go on at `path`, without a slide. */
+export function showInstead(path: string): void {
+  history.replaceState(history.state, "", path);
+  told();
+}
+
 /** To the list of agents: back, when the page came from it. */
 export function toList(): void {
   backTo("/");
@@ -208,6 +214,19 @@ export const newIn = (project: string | undefined): string =>
 export function useTarget(): string | undefined {
   const hash = useSyncExternalStore(onMove, () => location.hash);
   return /^#m(\d+(?:-\d+)?)$/.exec(hash)?.[1];
+}
+
+export function untilVisible(): Promise<void> {
+  return new Promise((resolve) => {
+    const look = () => {
+      if (document.visibilityState === "visible") {
+        document.removeEventListener("visibilitychange", look);
+        resolve();
+      }
+    };
+    document.addEventListener("visibilitychange", look);
+    look();
+  });
 }
 
 export function useShown(onShown: () => void): void {

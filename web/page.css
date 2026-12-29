@@ -4927,7 +4927,7 @@ dialog.later {
   inset: auto 28px 100% auto;
   inline-size: 104px;
   block-size: 120px;
-  overflow: hidden;
+  overflow: visible clip;
   pointer-events: none;
 }
 
@@ -4936,16 +4936,19 @@ dialog.later {
   inset-block-start: 100%;
   inline-size: 100%;
   overflow: visible;
-  translate: 0 -70%;
-  transition: translate 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  translate: var(--moved, 0) -70%;
+  rotate: calc(var(--look-x, 0) * 9deg);
+  transition:
+    translate 420ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    rotate 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .peeking[data-off] > svg {
-  translate: 0 -112%;
+  translate: var(--moved, 0) -112%;
 }
 
 .peeking .look {
-  translate: calc(var(--look-x, 0) * 3px) calc(var(--look-y, 1) * 3px);
+  translate: calc(var(--look-x, 0) * 10px) calc(var(--look-y, 1) * 4px);
   transition: translate 160ms ease-out;
 }
 
@@ -5085,6 +5088,12 @@ dialog.later {
   .peeking > svg,
   .peeking .look {
     transition: none;
+  }
+
+  .peeking > svg {
+    --moved: 0;
+
+    rotate: none;
   }
 }
 

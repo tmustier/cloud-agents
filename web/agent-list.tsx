@@ -76,6 +76,7 @@ import {
 } from "./sections.ts";
 import type { InProject, Kept, SectionName } from "./sections.ts";
 import { childOrder, startedWords } from "./started.ts";
+import { isStarting, rowIdOf } from "./starting.ts";
 import { followSwipes } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
 
@@ -273,7 +274,7 @@ export function AgentList({
       const folded = folds.has(name);
       counts.set(name, nodes.length + resting.length);
       for (const node of [...nodes, ...resting]) {
-        nextMeta.set(node.agent.id, { section: name, mark: signOf(node), folded });
+        nextMeta.set(rowIdOf(node.agent.id), { section: name, mark: signOf(node), folded });
       }
     }
     return { meta: nextMeta, sectionCounts: counts };
@@ -286,13 +287,18 @@ export function AgentList({
     const previous = knownIds.current;
     const current = new Set(agents.map((agent) => agent.id));
     knownIds.current = current;
-    if (previous !== undefined && selected !== undefined && !previous.has(selected)) {
+    const isNew = (id: string) => previous?.has(id) === false;
+    const arrived =
+      agents.find(({ id }) => isStarting(id) && isNew(id))?.id ??
+      (selected !== undefined && isNew(selected) ? selected : undefined);
+    if (arrived !== undefined) {
       const row = swipes.scroller.current?.querySelector<HTMLElement>(
-        `a[data-agent="${CSS.escape(selected)}"]`,
+        `a[data-agent="${CSS.escape(arrived)}"]`,
       );
-      row?.scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+      const isStill = reducedMotion || !isInSight;
+      row?.scrollIntoView({ block: "nearest", behavior: isStill ? "auto" : "smooth" });
     }
-  }, [agents, selected, reducedMotion, swipes.scroller]);
+  }, [agents, selected, reducedMotion, isInSight, swipes.scroller]);
   const aheadTargets = useMemo(() => {
     const rank = (agent: AgentRow): number => {
       if (agent.needsYou !== undefined) {
@@ -310,7 +316,9 @@ export function AgentList({
       return 4;
     };
     return (agents ?? [])
-      .filter((agent) => agent.archivedAt === undefined && agent.id !== selected)
+      .filter(
+        (agent) => agent.archivedAt === undefined && agent.id !== selected && !isStarting(agent.id),
+      )
       .toSorted((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
       .slice(0, MOST_AHEAD)
       .map((agent) => `${agent.id}:${agent.updatedAt}`)
@@ -406,7 +414,7 @@ export function AgentList({
           sectionCounts={sectionCounts}
           approvalsKey={approvalsKey}
           filterKey={filterKey}
-          selected={selected}
+          selected={selected === undefined ? undefined : rowIdOf(selected)}
           reducedMotion={reducedMotion}
           layoutVersion={layoutVersion}
         >
@@ -641,7 +649,7 @@ function useRowSwipes(agents: ReadonlyArray<AgentRow>, refresh: () => Promise<vo
         );
     };
     const actsOf = (agent: AgentRow): Array<RowAct> =>
-      agent.access !== undefined
+      agent.access !== undefined || isStarting(agent.id)
         ? []
         : [
             ...(agent.archivedAt !== undefined || ancestorsOf(agents, agent.id).length > 0
@@ -1161,7 +1169,7 @@ function Rows({ nodes, ...of }: RowsOf & { nodes: ReadonlyArray<AgentNode> }) {
   return (
     <ul>
       {nodes.map((node) => (
-        <Item key={node.agent.id} node={node} {...of} />
+        <Item key={rowIdOf(node.agent.id)} node={node} {...of} />
       ))}
     </ul>
   );
@@ -1173,6 +1181,7 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
   const { section, selected, now, onLayoutChange } = of;
   const { swiped, actsOf, justClosed, changes } = useContext(SwipedContext);
   const change = changes.get(agent.id);
+  const warm = isStarting(agent.id) ? undefined : () => warmStream(agent.id);
   const key = `started/${markOf(agent.id)}`;
   const below = children.flatMap(familyOf);
   const inPlay = below.filter(isInPlay);
@@ -1182,7 +1191,7 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
   const shows = expanded && (inPlay.length > 0 || below.some((row) => row.id === selected));
   return (
     <li
-      data-flip-id={isBelow ? undefined : `agent:${agent.id}`}
+      data-flip-id={isBelow ? undefined : `agent:${rowIdOf(agent.id)}`}
       data-flip-section={isBelow ? undefined : section}
       data-flip-mark={isBelow ? undefined : signOf(node)}
     >
@@ -1197,8 +1206,8 @@ function Item({ node, isBelow = false, isAway = false, ...of }: RowsOf & { node:
           href={`/a/${agent.id}`}
           data-agent={agent.id}
           aria-current={agent.id === selected ? "page" : undefined}
-          onPointerDown={() => warmStream(agent.id)}
-          onPointerEnter={() => warmStream(agent.id)}
+          onPointerDown={warm}
+          onPointerEnter={warm}
           onClick={(event) => {
             if (justClosed()) {
               event.preventDefault();
@@ -1326,6 +1335,8 @@ function Row({
         <span className="state">
           <time>{due === undefined ? "when new" : dueWords(due, now)}</time>
         </span>
+      ) : isStarting(agent.id) ? (
+        <span className="state quiet">Sending…</span>
       ) : (
         <NodeSign node={node} now={now} />
       )}

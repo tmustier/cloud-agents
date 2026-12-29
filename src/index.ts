@@ -242,7 +242,7 @@ async function serveWeb(request: Request, env: Env, web: WebRequest): Promise<Re
   const answer = assetAnswer(
     await env.ASSETS.fetch(request),
     web.kind,
-    new URL(request.url).pathname.startsWith("/assets/"),
+    new URL(request.url).pathname,
     env.PORTAL_DOMAIN,
   );
   return boot === undefined ? answer : withBoot(answer, boot);

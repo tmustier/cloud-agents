@@ -56,6 +56,9 @@ const question = (name: string) =>
 /** Ends the selector of a thing to press: a person can't press the copy of a row or heading that fades out of the list. */
 const LIVE = ":not([inert] *)";
 
+const rowNamed = (text: string) =>
+  `[...document.querySelectorAll(".list .row")].find((one) => one.querySelector(".name")?.textContent === ${JSON.stringify(text)})`;
+
 /**
  * `expression` once Done, which starts folded, is open: an agent whose answer was read goes there, sooner or later
  * depending on when the Worker hears that it was read.
@@ -2202,6 +2205,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/credentials/slack-bot");
   });
 
+  it("shows each connection and each service to add with its logo", async () => {
+    const { page, during, until, press } = await openPage("/", { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector('.list .bar') !== null`);
+      await page.run(`(() => {
+        const real = window.fetch;
+        const ready = {state:"ready", auth:"oauth", access:"write", tools:12, offered:12, approval:2};
+        window.fetch = async (path, init) => path === "/api/connectors"
+          ? Response.json([
+              ...["gmail", "granola", "linear", "monaco", "notion", "superhuman"].map((id) => ({...ready, id})),
+              {...ready, id:"gmail-alt", service:"gmail", account:"alt"},
+            ])
+          : real(path, init);
+        history.pushState({}, "", "/settings/connections");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      })()`);
+      const logos = async (within: string) => {
+        await until(`document.querySelector('${within} img.logo, ${within} span.logo') !== null`);
+        await until(
+          `[...document.querySelectorAll('${within} img.logo')].every((one) => one.complete)`,
+        );
+        if (PICTURES !== undefined) {
+          writeFileSync(join(PICTURES, `logos-in${within}.png`), await page.picture());
+        }
+        const { value } = await page.run(`({
+          letters: [...document.querySelectorAll('${within} span.logo')].map((one) => one.textContent),
+          shown: [...document.querySelectorAll('${within} img.logo')].filter((one) => one.naturalWidth > 0).length,
+        })`);
+        return value;
+      };
+      expect(await logos(".settings")).toEqual({ letters: [], shown: 7 });
+      await press(`${connection("Add app")} .item-head`);
+      expect(await logos(".directory")).toEqual({ letters: [], shown: 12 });
+    });
+  });
+
   it("distinguishes rejected sign-ins from transient and unknown connection failures", async () => {
     const { page, during, until, press } = await openPage("/", { width: 390, height: 844 });
     await during(async () => {
@@ -3623,92 +3662,97 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("stays in the list when a new agent was swiped away before it started, and says there if it didn't", async () => {
+  it("goes back to a phone's list as a new agent is sent, shows it there at once, and says so if it didn't start", async () => {
+    for (let index = 0; index < 14; index += 1) {
+      await start(`Filler ${index}`);
+    }
     const { page, until, press, write, send, shows, during } = await openPage("/", {
       width: 390,
-      height: 844,
+      height: 600,
     });
-    /** Has the finger at `x` do `type`; the swipe back starts in the space over the box. */
-    const finger = (type: string, x: number) =>
-      page.run(`(() => {
-        window.held ??= document.querySelector(".chat .scroll");
-        const touch = new Touch({ identifier: 1, target: window.held, clientX: ${x}, clientY: 400 });
-        const touches = ${type === "touchend"} ? [] : [touch];
-        window.held.dispatchEvent(new TouchEvent(${JSON.stringify(type)}, { touches, changedTouches: [touch], bubbles: true, cancelable: true }));
-        if (${type === "touchend"}) window.held = undefined;
-      })()`);
-    const drag = async () => {
-      await finger("touchstart", 60);
-      await finger("touchmove", 120);
-      await finger("touchmove", 300);
-    };
     const isList = `location.pathname === "/" && document.querySelector(".chat") === null`;
-    /** Lets the start that waits go on, or fail, and waits until the page is done with it. */
-    const goOn = async (how: "answer" | "refuse") => {
-      await until("window.starts.length === 1");
+    const rowSays = (text: string, says: boolean) =>
+      until(`${rowNamed(text)}?.innerText.includes("Sending…") === ${says}`);
+    /** Lets the oldest start that waits go on, be refused, or lose its answer. */
+    const goOn = async (how: "answer" | "refuse" | "lose") => {
+      await until("window.starts.length > 0");
       await page.run(`window.starts.shift()(${JSON.stringify(how)})`);
-      await setTimeout(1500);
+    };
+    const open = async () => {
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
     };
     await during(async () => {
       await until(`document.querySelector('button[aria-label="New agent"]') !== null`);
       await page.run(`(() => {
         const ask = window.fetch;
         window.starts = [];
+        window.asked = [];
         window.fetch = async (input, init) => {
           if (String(input) !== "/api/agents" || init?.method !== "POST") return ask(input, init);
+          window.asked.push(JSON.parse(init.body).requestId);
           const how = await new Promise((resolve) => window.starts.push(resolve));
-          return how === "answer" ? ask(input, init) : Response.json({ error: "No room." }, { status: 503 });
+          if (how === "refuse") return Response.json({ error: "No room." }, { status: 503 });
+          const answer = await ask(input, init);
+          if (how === "lose") throw new TypeError("lost");
+          return answer;
         };
       })()`);
-      await press('button[aria-label="New agent"]');
-      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
-      await send("Left behind");
-      await drag();
-      await finger("touchend", 300);
+      await open();
+      await send("Left behind slowly");
       await until(isList);
+      await rowSays("Left behind slowly", true);
+      expect(
+        (
+          await page.run(`(() => {
+            const { top, bottom } = ${rowNamed("Left behind slowly")}.getBoundingClientRect();
+            return top >= 0 && bottom <= innerHeight;
+          })()`)
+        ).value,
+      ).toBe(true);
 
-      await press('button[aria-label="New agent"]');
+      await open();
       await until(`${BOX}?.textContent === ""`);
       await write("Next one");
       await goOn("answer");
+      await setTimeout(1500);
       expect((await page.run("location.pathname")).value).toBe("/new");
       expect((await page.run(`${BOX}.textContent`)).value).toBe("Next one");
       await press('button[aria-label="Back"]');
       await until(isList);
-      await shows("Left behind");
+      await rowSays("Left behind slowly", false);
 
-      await press('button[aria-label="New agent"]');
+      await open();
       await until(`${BOX}?.textContent === "Next one"`);
-      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
       await press('button[aria-label="Send"]');
-      await drag();
-      await goOn("answer");
-      expect((await page.run("location.pathname")).value).toBe("/new");
-      await finger("touchend", 300);
       await until(isList);
-      await setTimeout(500);
-      expect((await page.run(isList)).value).toBe(true);
-
-      await press('button[aria-label="New agent"]');
-      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
-      await send("Shown after all");
-      await drag();
+      await rowSays("Next one", true);
+      await page.run(`${rowNamed("Next one")}.querySelector("a").click()`);
+      await until(`location.pathname.startsWith("/a/starting-")`);
       await goOn("answer");
-      await finger("touchmove", 65);
-      await finger("touchend", 65);
-      await until(`location.pathname.startsWith("/a/")`);
-      await shows("You said: Shown after all");
+      await until(
+        `location.pathname.startsWith("/a/") && !location.pathname.startsWith("/a/starting-")`,
+      );
+      await shows("You said: Next one");
       await press(".chat .bar .only-narrow");
       await until(isList);
 
-      await press('button[aria-label="New agent"]');
-      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await open();
+      await send("Answer lost");
+      await until(isList);
+      await goOn("lose");
+      await goOn("answer");
+      await rowSays("Answer lost", false);
+      expect((await page.run("asked.at(-1) === asked.at(-2)")).value).toBe(true);
+      expect((await rows("/agents")).filter(({ task }) => task === "Answer lost")).toHaveLength(1);
+
+      await open();
       await send("Refused");
-      await press('button[aria-label="Back"]');
       await until(isList);
       await goOn("refuse");
       await shows("The new agent didn’t start: No room.");
-      await press('button[aria-label="New agent"]');
+      await until(`${rowNamed("Refused")} === undefined`);
+      await open();
       await until(`${BOX}?.textContent === "Refused"`);
     });
   });
