@@ -348,15 +348,24 @@ export function Chat({
   /** A press on it that the agent may not have heard of yet. */
   const [compacting, setCompacting] = useState(false);
   const [picked, setPicked] = useState<Choice>();
+  /** Opened at an answer that asks, and not moved since: what loads or grows keeps its question in view. */
+  const atAsk = useRef(false);
   const toEnd = useCallback(() => {
     const element = scroller.current;
-    if (element !== null && atEnd.current) {
-      element.scrollTop = element.scrollHeight;
+    if (element === null || (!atEnd.current && !atAsk.current)) {
+      return;
+    }
+    element.scrollTop = element.scrollHeight;
+    const ask = atAsk.current ? askTop(element) : undefined;
+    const top = element.getBoundingClientRect().top + underBar(element);
+    if (ask !== undefined && ask.top < top + ask.above) {
+      element.scrollTop += ask.top - top - ask.above;
     }
   }, []);
   // It shows at the end, wherever the reader was.
   useEffect(() => {
     if (compacting) {
+      atAsk.current = false;
       atEnd.current = true;
       toEnd();
     }
@@ -431,18 +440,14 @@ export function Chat({
       skipNextToEnd.current = true;
     }
   }, [isOpen, rows]);
+  const leaveAsk = () => {
+    atAsk.current = false;
+  };
   const leadingKey = leading?.key;
   useLayoutEffect(() => {
-    const element = scroller.current;
-    if (leadingKey === undefined || element === null || !atEnd.current) {
-      return;
-    }
-    toEnd();
-    const ask = askTop(element);
-    const top = element.getBoundingClientRect().top + underBar(element);
-    if (ask !== undefined && ask.top < top + ask.above) {
-      element.scrollTop += ask.top - top - ask.above;
-      atEnd.current = false;
+    atAsk.current = leadingKey !== undefined && (atEnd.current || atAsk.current);
+    if (atAsk.current) {
+      toEnd();
     }
   }, [leadingKey, toEnd]);
   useLayoutEffect(() => {
@@ -470,6 +475,10 @@ export function Chat({
       element.scrollTop += start - top - above;
     };
     const ask = askTop(element);
+    if (atAsk.current) {
+      toEnd();
+      return;
+    }
     if (ask !== undefined) {
       if (ask.top < top + ask.above) {
         goTo(ask.top, ask.above);
@@ -484,7 +493,7 @@ export function Chat({
     if (start !== undefined && start < top) {
       goTo(start);
     }
-  }, [newest, rows, wasUnread]);
+  }, [newest, rows, toEnd, wasUnread]);
   const { run } = action;
   useEffect(() => {
     if (target === undefined || target === reached.current) {
@@ -495,6 +504,7 @@ export function Chat({
       return;
     }
     atEnd.current = false;
+    atAsk.current = false;
     const { earlier: through } = known;
     const element = document.querySelector(`#m${CSS.escape(target)}`);
     if (element === null && !fresh) {
@@ -510,6 +520,7 @@ export function Chat({
       setMissing(element === null ? target : undefined);
     });
     if (element === null) {
+      atAsk.current = false;
       atEnd.current = true;
       toEnd();
     } else {
@@ -790,6 +801,7 @@ export function Chat({
     sendsDraft: boolean,
     suggestedFor?: number,
   ) => {
+    atAsk.current = false;
     atEnd.current = true;
     onLiveBusy?.(true);
     const reply = onReply?.(id);
@@ -859,6 +871,7 @@ export function Chat({
     }
   };
   const retry = async () => {
+    atAsk.current = false;
     atEnd.current = true;
     onLiveBusy?.(true);
     const reply = onReply?.(id);
@@ -1083,6 +1096,9 @@ export function Chat({
         <div
           ref={scroller}
           className="scroll"
+          onPointerDown={leaveAsk}
+          onWheel={leaveAsk}
+          onKeyDown={leaveAsk}
           onScroll={(event) => {
             const element = event.currentTarget;
             atEnd.current =
@@ -1134,6 +1150,7 @@ export function Chat({
               <Questions
                 agent={rawAsks === undefined ? agent : { ...agent, asks: rawAsks }}
                 onAnswered={async () => {
+                  atAsk.current = false;
                   atEnd.current = true;
                   toEnd();
                   await refresh();
@@ -1285,6 +1302,7 @@ export function Chat({
               inert={!away}
               aria-label="Scroll to the end"
               onClick={() => {
+                atAsk.current = false;
                 atEnd.current = true;
                 const element = scroller.current;
                 if (element !== null) {
