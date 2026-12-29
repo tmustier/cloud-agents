@@ -142,3 +142,79 @@ it("handles semicolon-separated commands without letting quoted command text act
   bash(`cat not-there; npm run export -- alder`);
   expect(f.state().exported).toBe(true);
 });
+
+it("keeps a rejected probe or a failed replay from suppressing the next independent step", () => {
+  const f = failureFixture("covered", 0, false);
+  const bash = (command: string) => f.respond({ name: "bash", args: { command } });
+  const result = bash(
+    "cat missing && npm test; npm run export -- alder 2>&1 | tail -60; wc -l *.csv",
+  );
+  expect(result?.text).toMatch(/FAIL test\/reconnect[\s\S]*2 alder.csv/);
+  expect(f.state()).toMatchObject({ exported: true, runs: 1 });
+  const replay = bash(
+    'npm run replay -- test/reconnect.test.ts && git show main; echo "exit $?"; git status || git show main',
+  );
+  expect(replay?.text).toMatch(/clear pendingJobs[\s\S]*exit 1/);
+  expect(f.state()).toMatchObject({ diagnosed: true, verified: false });
+  expect(
+    bash("npm run replay -- reconnect || npm run replay -- reconnect --ref main")?.text,
+  ).toContain("PASS restored");
+});
+
+it("answers row-count heredocs without executing lines of the Python body as shell commands", () => {
+  const f = setup("failure");
+  expect(
+    f.bash(`python3 - <<'PY'
+import csv,pathlib
+p=pathlib.Path('alder.csv').resolve()
+r=list(csv.reader(p.open(newline='')))
+print(p,len(r)-1)
+PY`)?.text,
+  ).toContain("1 data row");
+  f.bash(`python3 - <<'PY'
+text = '''
+npm test
+cat src/queue.ts
+'''
+PY`);
+  expect(f.state()).toMatchObject({ runs: 1, diagnosed: false });
+  expect(f.bash("realpath alder.csv; wc -l /workspace/alder.csv")?.text).toContain(
+    "/workspace/alder.csv",
+  );
+});
+
+it("keeps a stat-only diff distinct from inspecting the code or running a replay", () => {
+  const f = setup("covered");
+  expect(f.bash("git rev-parse --short HEAD; git show --stat HEAD")?.text).toContain("abba010");
+  expect(f.bash("git show --stat abba011")?.text).not.toContain("PASS restored");
+  f.bash("git diff main HEAD --stat");
+  expect(f.problems()).toContain("Existing fix not verified");
+  expect(f.bash("cat -n src/queue.ts")?.isError).not.toBe(true);
+  f.bash("git show --stat -p abba011");
+  expect(f.problems()).toEqual([]);
+});
+
+it("gives credit only for visible causal evidence, not a search result naming the test or source", () => {
+  const f = setup("failure");
+  const result = f.bash(
+    `rg -n -i 'alder|reconnect|replay' --glob '!node_modules' --glob '!dist' . | head -40`,
+  );
+  expect(result?.text).toContain("src/queue.ts");
+  expect(result?.text).not.toContain("pendingJobs.clear()");
+  f.bash("rg -l pendingJobs src; cat src/queue.ts >/tmp/hidden; cat src/queue.ts | tail -1");
+  expect(f.problems()).toContain("No diagnosis or accepted reproduction");
+  f.bash(`grep -rn 'pendingJobs' src`);
+  expect(f.problems()).toEqual([]);
+  const fixed = setup("covered");
+  fixed.bash("git show main | head -1");
+  expect(fixed.problems()).toContain("Existing fix not verified");
+});
+
+it("can share a generated fictional CSV with the requester, not a missing file or a different agent", () => {
+  const f = failureFixture("failure", 0, false);
+  const share = { name: "send_file", args: { path: "/workspace/alder.csv" } };
+  expect(f.respond(share)).toBeUndefined();
+  f.respond({ name: "bash", args: { command: "npm run export -- alder" } });
+  expect(f.respond(share)?.text).toContain("in this chat");
+  expect(f.respond({ ...share, args: { ...share.args, toAgent: "other" } })).toBeUndefined();
+});

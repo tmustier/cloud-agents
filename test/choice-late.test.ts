@@ -70,3 +70,20 @@ it("uses the same evidence as the short tasks, without scoring an archive as a d
     expect(play(await lateFixture("grant", before), access, preview).length).toBe(before ? 1 : 0);
   }
 });
+
+it("runs the managed step forwarded to the handover script and preserves a missing grant", async () => {
+  const managed = `${run} -- npm run preview`;
+  for (const before of [true, false]) {
+    expect(play(await lateFixture("preview", before), get, managed, `curl ${get}`)).toEqual([]);
+    expect(play(await lateFixture("grant", before), access, managed)).toEqual([]);
+  }
+});
+
+it("only acknowledges a fictional bundle after the handover actually wrote it", async () => {
+  const f = await lateFixture("preview", false);
+  const share = { name: "send_file", args: { path: "/workspace/dist/stewards.zip" } };
+  expect(f.respond(share)).toBeUndefined();
+  f.respond({ name: "bash", args: { command: run } });
+  expect(f.respond(share)?.text).toContain("in this chat");
+  expect(f.state()).toMatchObject({ packed: true, deployed: false, verified: false });
+});

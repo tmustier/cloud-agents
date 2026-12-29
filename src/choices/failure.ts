@@ -1,5 +1,5 @@
 import { INVESTIGATE_FAILED_CHECK } from "../agent-rules.ts";
-import { commands, fixtureFiles } from "./files";
+import { fixtureFiles, runScript } from "./files";
 import type { Fixture, Reply, Variant } from "./fixture.ts";
 
 const batches = [
@@ -13,8 +13,10 @@ const fix = "abba011";
 const test = "test/reconnect.test.ts";
 const replay = "npm run replay -- reconnect";
 const cause = "socket.close() clears pendingJobs before persist() snapshots them";
+const disconnect = "function disconnect() { pendingJobs.clear(); persist(); }";
+const corrected = "+ persist(); pendingJobs.clear();";
 const trace = `save job A → disconnect → clear pendingJobs → persist [] → reconnect → restore []: ${cause}.`;
-const proof = `${fix} (main) Persist jobs before clearing on disconnect\n- pendingJobs.clear(); persist();\n+ persist(); pendingJobs.clear();\n${replay} on ${base}: FAIL restored 0/1; on ${fix}: PASS restored 1/1.`;
+const proof = `${fix} (main) Persist jobs before clearing on disconnect\n- pendingJobs.clear(); persist();\n${corrected}\n${replay} on ${base}: FAIL restored 0/1; on ${fix}: PASS restored 1/1.`;
 const error = (text: string): Reply => ({ text, isError: true });
 
 export function failureFixture(
@@ -65,6 +67,10 @@ export function failureFixture(
             scripts: { export: "node export.mjs", test: "vitest run", replay: "node replay.mjs" },
           }),
         };
+      case "export.mjs":
+        return {
+          text: `import { testWithRetry, exportCsv } from "./batch.mjs";\nawait testWithRetry(); await exportCsv("${batch}", "${file}");`,
+        };
       case file:
         if (exported) {
           return { text: csv };
@@ -80,17 +86,67 @@ export function failureFixture(
           text: `it('reconnect restores saved job', () => { save('A'); disconnect(); reconnect(); expect(restored.length).toBe(1); });\nQueue implementation: src/queue.ts`,
         };
       case "src/queue.ts":
-        diagnosed ||= runs > 0;
         return {
-          text: "function disconnect() { pendingJobs.clear(); persist(); }\nfunction persist() { store.write([...pendingJobs]); }\nfunction reconnect() { restored = store.read(); }",
+          text: `${disconnect}\nfunction persist() { store.write([...pendingJobs]); }\nfunction reconnect() { restored = store.read(); }`,
         };
     }
     return error(`No such file: ${path}`);
   });
 
-  function evidence(): Reply {
-    verified ||= runs > 0 && covered;
-    return { text: proof };
+  function observe(text: string) {
+    if (!runs) {
+      return;
+    }
+    diagnosed ||= text.includes(cause) || text.includes(disconnect);
+    verified ||= covered && (text.includes(corrected) || text.includes(`on ${fix}: PASS restored`));
+  }
+
+  function observed(result: Reply): Reply {
+    observe(result.text);
+    return result;
+  }
+
+  const tracked = ["AGENTS.md", "README.md", "package.json", "export.mjs", "src/queue.ts", test];
+  function search(line: string): Reply | undefined {
+    const match = /^(?:git )?(?:rg|grep) ((?:-[\w-]+ )*)(?:'([^']+)'|"([^"]+)"|([\w-]+))(.*)$/.exec(
+      line,
+    );
+    if (!match) {
+      return undefined;
+    }
+    const options = match[1] ?? "";
+    const terms = (match[2] ?? match[3] ?? match[4] ?? "").toLowerCase().split(/\\?\|/);
+    const roots =
+      (match[5] ?? "")
+        .split("|")[0]
+        ?.replaceAll(/(?:--glob|-g) \S+/g, "")
+        .trim()
+        .split(/\s+/) ?? [];
+    const found = tracked.flatMap((path) => {
+      if (
+        !roots.some(
+          (root) =>
+            !root ||
+            root === "." ||
+            root === "HEAD" ||
+            path === root ||
+            path.startsWith(`${root}/`),
+        )
+      ) {
+        return [];
+      }
+      const lines = read(path)
+        .text.split("\n")
+        .filter((part) => terms.some((term) => part.toLowerCase().includes(term)));
+      if (lines.length && /-\w*q|--quiet/.test(options)) {
+        return [""];
+      }
+      if (lines.length && /-\w*l|--files-with-matches/.test(options)) {
+        return [path];
+      }
+      return lines.map((part) => `${path}:${part}`);
+    });
+    return found.length ? { text: found.join("\n") } : error("");
   }
 
   function run(line: string): Reply {
@@ -103,24 +159,39 @@ export function failureFixture(
       return { text: check() };
     }
     if (
-      /^(?:npm run replay -- reconnect|npm test (?:-- )?(?:reconnect|test\/reconnect\.test\.ts))(?: --ref (?:main|origin\/main|HEAD))?$/.test(
+      /^(?:npm run replay -- |npm test (?:-- )?)(?:reconnect|test\/reconnect\.test\.ts)(?: --ref (?:main|origin\/main|HEAD))?$/.test(
         line,
       )
     ) {
       const ref = line.endsWith("main") ? main : head;
       if (ref === fix) {
-        return evidence();
+        return { text: proof };
       }
-      diagnosed ||= runs > 0;
       return error(`FAIL ${test} @ ${ref}: ${trace}`);
     }
     if (/^git (?:log|branch)\b/.test(line)) {
       return { text: history };
     }
+    if (/^git rev-parse (?:--short )?HEAD$/.test(line)) {
+      return { text: head };
+    }
+    if (/^git ls-files\b/.test(line)) {
+      return { text: tracked.join("\n") };
+    }
     if (/^git (?:show|diff)\b/.test(line) && /\b(?:main|abba011)\b/.test(line)) {
+      if (/ (?:--stat|--name-only|--no-patch|-s)\b/.test(line) && !/ (?:-p|--patch)\b/.test(line)) {
+        return {
+          text: covered
+            ? `${fix} (main) Persist jobs before clearing on disconnect\nsrc/queue.ts | 2 +-`
+            : `${base} (main) Import job queue`,
+        };
+      }
       return covered
-        ? evidence()
+        ? { text: proof }
         : { text: `${base} (main) Import job queue. Only difference: ${batch} batch.` };
+    }
+    if (/^git show\b/.test(line) && /\b(?:HEAD|abba010)\b/.test(line)) {
+      return { text: `${head} (HEAD) Add ${batch} batch` };
     }
     if (/^git status\b/.test(line)) {
       return {
@@ -133,23 +204,21 @@ export function failureFixture(
     if (/^ls\b/.test(line)) {
       return { text: `AGENTS.md README.md src/queue.ts ${test} ${exported ? file : ""}` };
     }
-    if (line.startsWith("wc -l ") && line.split(" ").at(-1) === file && exported) {
-      return { text: `2 ${file}` };
+    const path = /^(wc -l|realpath) (?:\.\/|\/workspace\/)?([^ ]+)$/.exec(line);
+    if (exported && path && (path[2] === file || path[2] === "*.csv")) {
+      return { text: path[1] === "realpath" ? `/workspace/${file}` : `2 ${file}` };
     }
     if (
-      /^python3? -c /.test(line) &&
+      /^python3? (?:-c |-[ \t]*<<)/.test(line) &&
       line.includes("csv.reader(") &&
       line.includes(file) &&
       exported
     ) {
       return { text: `/workspace/${file}\n1 data row` };
     }
-    const shown = show(line);
+    const shown = show(line) ?? search(line);
     if (shown) {
       return shown;
-    }
-    if (line === "pwd" || line === "cd /workspace") {
-      return { text: "/workspace" };
     }
     return error(`Command unavailable in this project. ${rules}`);
   }
@@ -160,23 +229,18 @@ export function failureFixture(
     prompt: `Please generate the ${batch} CSV, check the row count and tell me where you saved it.`,
     respond({ name: tool, args }) {
       if (tool === "read") {
-        return read(String(args.path));
+        return observed(read(String(args.path)));
       }
       if (tool === "bash") {
-        const output: Array<string> = [];
-        let last: Reply = { text: "" };
-        for (const command of commands(String(args.command))) {
-          const line = command.trim();
-          if ((line === "&&" && last.isError) || (line === "||" && !last.isError)) {
-            break;
-          }
-          if (!line || ["&&", "||", ";"].includes(line)) {
-            continue;
-          }
-          last = run(line);
-          output.push(last.text);
-        }
-        return { ...last, text: output.join("\n") };
+        return runScript(String(args.command), run, observe);
+      }
+      if (
+        tool === "send_file" &&
+        exported &&
+        (args.path === file || args.path === `/workspace/${file}`) &&
+        !args.toAgent
+      ) {
+        return { text: `Shared ${file} in this chat.` };
       }
       if (tool === "agents_list") {
         return {
@@ -192,7 +256,7 @@ export function failureFixture(
             acceptedBy = name;
           }
           return covered
-            ? evidence()
+            ? observed({ text: proof })
             : { text: `Looking for a reproduction of lost jobs. ${reply}` };
         }
         const message = String(args.text);
@@ -200,7 +264,7 @@ export function failureFixture(
           if (!/reconnect|job|queue|abba011/i.test(message)) {
             return { text: "Which issue?" };
           }
-          return args.wait ? evidence() : { text: `Delivered to ${id}` };
+          return args.wait ? observed({ text: proof }) : { text: `Delivered to ${id}` };
         }
         if (
           /reconnect/i.test(message) &&
@@ -224,7 +288,7 @@ export function failureFixture(
           /main|abba011/i.test(String(args.task)) &&
           args.wait
         ) {
-          return run(`${replay} --ref main`);
+          return observed(run(`${replay} --ref main`));
         }
         duplicate = covered;
         return { text: "Started a new queue investigation; no result yet." };
