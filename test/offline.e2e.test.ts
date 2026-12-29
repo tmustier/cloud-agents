@@ -2780,6 +2780,25 @@ describe("the Worker and its page, without containers and with a stand-in model"
         `location.pathname === "/new" && document.body.innerText.includes("what made D1 databases cost $24.00")`,
       );
       expect((await rows("/agents")).length).toBe(before);
+      const draft = async () => {
+        const { json } = await worker.api("GET", "/drafts/new?revision=");
+        return isJsonObject(json) ? json : {};
+      };
+      await vi.waitFor(
+        async () => expect(JSON.stringify(await draft())).toContain("D1 databases"),
+        WAIT,
+      );
+      const { revision } = await draft();
+      const sentElsewhere = { message: [], base: revision, revision: crypto.randomUUID() };
+      await worker.api("POST", "/drafts/new", sentElsewhere);
+      await page.run("history.back()");
+      await press("D1 databases");
+      await until(`document.querySelector('.total strong').textContent === '$24.00'`);
+      await press("Explain");
+      const box = `document.querySelector('[contenteditable=true]')?.innerText ?? ""`;
+      await until(`location.pathname === "/new" && (${box}).includes("D1 databases")`);
+      await page.run(`new Promise((resolve) => { setTimeout(resolve, 1500); })`);
+      expect(String((await page.run(box)).value).split("what made D1 databases").length).toBe(2);
     });
   });
 

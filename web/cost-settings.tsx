@@ -206,7 +206,11 @@ function SleepForm({
       save={() => save(sleep)}
       onSaved={onSaved}
       beside={
-        <button type="button" className="plain" onClick={() => askInNew(backTest(kept, sleep))}>
+        <button
+          type="button"
+          className="plain"
+          onClick={() => void askInNew(backTest(kept, sleep))}
+        >
           Test on past days
         </button>
       }

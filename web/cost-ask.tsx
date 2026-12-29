@@ -1,5 +1,5 @@
 import { Button } from "@earendil-works/elanor-react";
-import { storedDraft, storeDraft } from "./draft.ts";
+import { newerDraft, storedDraft, storeDraft } from "./draft.ts";
 import { costText } from "./figure-text.ts";
 import { go } from "./hooks.ts";
 
@@ -36,7 +36,9 @@ const SOURCE = (): string =>
   `The figures are from my Cost page, ${location.origin}/cost. src/cloudflare-costs.ts and src/github-costs.ts in cloud-agents show where they come from.`;
 
 /** Opens New agent with `text` in its box, after what is there already. */
-export function askInNew(text: string): void {
+export async function askInNew(text: string): Promise<void> {
+  // What this tab holds may have been sent from another device since. Without a connection, it is all there is.
+  await newerDraft("new").catch(() => undefined);
   const written = storedDraft("new");
   if (!written.some((part) => typeof part === "string" && part.includes(text))) {
     storeDraft("new", written.length === 0 ? [text] : [...written, `\n\n${text}`]);
@@ -57,7 +59,7 @@ export function CostAsk({ what, when, cost }: Asked) {
             key={label}
             hierarchy="secondary"
             onClick={() =>
-              askInNew(
+              void askInNew(
                 `${text({ what: what ?? "our cloud and API use", when, cost })}\n\n${SOURCE()}`,
               )
             }
