@@ -101,6 +101,22 @@ describe("the sessions database", () => {
     ]);
   });
 
+  it("writes only the agents that changed since the last copy", () => {
+    const sql = nodeSql();
+    const store = new SessionStore(sql);
+    const changes = () =>
+      Number(sql.exec<{ n: number }>("SELECT total_changes() AS n").toArray()[0]?.n);
+    store.setAgents([agent("a", 1), agent("b", 1)]);
+    const before = changes();
+    store.setAgents([agent("a", 1), agent("b", 1)]);
+    expect(changes()).toBe(before);
+    store.setAgents([agent("a", 1), agent("b", 2, "running")]);
+    expect(changes()).toBe(before + 1);
+    expect(sql.exec("SELECT status, updated_at FROM agents WHERE agent_id='b'").toArray()).toEqual([
+      { status: "running", updated_at: 2 },
+    ]);
+  });
+
   it("has a row for each message, with when it happened, its model, tokens, cost and how long it took", () => {
     const { messages, toolCalls } = rowsOf([
       said(1, 1000, "Count the files"),

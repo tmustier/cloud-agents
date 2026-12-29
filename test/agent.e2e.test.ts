@@ -459,10 +459,13 @@ describe.concurrent("ephemeral deployment e2e", () => {
   async function deleteDeployment() {
     const keys: Array<string> = [];
     try {
-      for (const id of await listedIds("/agents?all=1")) {
+      const ids = await listedIds("/agents?all=1");
+      for (const id of ids) {
         const folder = `workspaces/${OWNER}/${id}`;
         keys.push(`${folder}/workspace.tar.zst`, `${folder}/workspace-2.tar.zst`);
       }
+      // Deleting the Worker leaves its sandboxes billing until Cloudflare's inactivity timeout, about 20 minutes.
+      await Promise.allSettled(ids.map((id) => api("POST", `/agents/${id}/stop-sandbox`)));
       for (const id of await listedIds("/files")) {
         expect((await api("DELETE", `/files/${id}`)).status).toBe(200);
       }

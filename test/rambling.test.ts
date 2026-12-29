@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-ai/providers/faux";
 import { Harness, MemoryStorage, createRegistry } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { REPEATED_ITSELF, providerWithoutRepeating } from "../src/repeating.ts";
+import { REPEATED_ITSELF, providerWithoutRambling } from "../src/rambling.ts";
 
 const faux = () =>
   fauxProvider({
@@ -17,11 +17,11 @@ const faux = () =>
     models: [{ id: "big", contextWindow: 1_000_000, maxTokens: 128_000 }],
   });
 
-async function reply(message: AssistantMessage) {
+async function reply(message: AssistantMessage, asked = "Go on") {
   const { provider, getModel, setResponses } = faux();
   setResponses([message]);
   let signal: AbortSignal | undefined;
-  const guarded = providerWithoutRepeating({
+  const guarded = providerWithoutRambling({
     ...provider,
     streamSimple: (model, context, options) => {
       signal = options?.signal;
@@ -30,7 +30,9 @@ async function reply(message: AssistantMessage) {
   });
   const models = createModels();
   models.setProvider(guarded);
-  const said = await models.completeSimple(getModel(), { messages: [] });
+  const said = await models.completeSimple(getModel(), {
+    messages: [{ role: "user", content: asked, timestamp: 0 }],
+  });
   return { said, isStopped: signal?.aborted };
 }
 
@@ -72,7 +74,7 @@ describe("a model that only repeats itself", () => {
   it("is asked again, without what it repeated", async () => {
     const { provider, getModel, setResponses } = faux();
     const models = createModels();
-    models.setProvider(providerWithoutRepeating(provider));
+    models.setProvider(providerWithoutRambling(provider));
     const pi = await Harness.open(
       new MemoryStorage(),
       {
@@ -98,5 +100,44 @@ describe("a model that only repeats itself", () => {
       { role: "user" },
       { stopReason: "stop", content: [{ text: "It is out of Focus now." }] },
     ]);
+  });
+});
+
+describe("a model that was woken and has nothing to say", () => {
+  const WOKEN = "[source=agent author=Tests requester=1]\n\nAll green.";
+
+  it.each([
+    "NO_REPLY\n  mammoth?",
+    "NO_REPLY localctx<|endoftext|>",
+    "NO_REPLY\u2063",
+    LOOPS["a mark after NO_REPLY"],
+  ])("keeps no stray word after it", async (text) => {
+    const { said } = await reply(
+      fauxAssistantMessage([fauxThinking("Noted."), { type: "text", text }]),
+      WOKEN,
+    );
+    expect(said).toMatchObject({
+      stopReason: "stop",
+      content: [{ thinking: "Noted." }, { text: "NO_REPLY" }],
+    });
+  });
+
+  it("keeps the rest when its owner asked, when it says something else, and when it calls a tool", async () => {
+    const means = "NO_REPLY means that an agent has nothing to say.";
+    expect((await reply(fauxAssistantMessage(means), "What is it?")).said.content).toMatchObject([
+      { text: means },
+    ]);
+    const other = "NO_REPLYING is no word.";
+    expect((await reply(fauxAssistantMessage(other), WOKEN)).said.content).toMatchObject([
+      { text: other },
+    ]);
+    const calls = fauxAssistantMessage(
+      [{ type: "text", text: "NO_REPLY yet" }, fauxToolCall("bash", {})],
+      { stopReason: "toolUse" },
+    );
+    expect((await reply(calls, WOKEN)).said).toMatchObject({
+      stopReason: "toolUse",
+      content: [{ text: "NO_REPLY yet" }, { name: "bash" }],
+    });
   });
 });

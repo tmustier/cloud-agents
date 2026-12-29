@@ -1663,7 +1663,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(parent, "assistant", 'Child agent "Scout"');
     const child = (await rows("/agents")).find((row) => row["parentId"] === parent);
     const id = String(child?.["id"]);
-    await says(id, "assistant", "invented-commit");
+    await says(id, "assistant", "NO_REPLY");
+    const said = (await rows(`/agents/${id}/transcript`)).filter(
+      (line) => line["role"] === "assistant",
+    );
+    expect(said).toMatchObject([{ text: "NO_REPLY" }]);
     await worker.api("POST", `/agents/${parent}/messages`, {
       text: `/agent_send ${JSON.stringify({ id, text: "What actually shipped?" })}`,
     });
@@ -2735,6 +2739,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
     await says(id, "assistant", "You said: Go on");
     await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
+  });
+
+  it("has a stand-in model that stays at work for as long as a message says", async () => {
+    const id = await start("Look busy\n/work 5");
+    await setTimeout(3000);
+    expect(await listing(id)).toMatchObject({ status: "running" });
+    await says(id, "assistant", "You said: Look busy");
   });
 
   it("names an agent by what it is for once its first run says so, and leaves the name otherwise", async () => {

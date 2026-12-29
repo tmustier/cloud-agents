@@ -265,6 +265,7 @@ export class SessionStore {
     );
   }
 
+  /** Rewrites only the agents that changed: every query copies first, and Cloudflare bills each row written. */
   setAgents(records: ReadonlyArray<AgentRecord>): void {
     for (const agent of records) {
       this.#sql.exec(
@@ -273,7 +274,13 @@ export class SessionStore {
          ON CONFLICT (agent_id) DO UPDATE SET name = excluded.name, task = excluded.task, model = excluded.model,
            status = excluded.status, parent_id = excluded.parent_id, project = excluded.project, repo = excluded.repo,
            updated_at = excluded.updated_at, archived_at = excluded.archived_at, cost = excluded.cost,
-           target = excluded.target, sandbox = excluded.sandbox`,
+           target = excluded.target, sandbox = excluded.sandbox
+         WHERE agents.name IS NOT excluded.name OR agents.task IS NOT excluded.task OR
+           agents.model IS NOT excluded.model OR agents.status IS NOT excluded.status OR
+           agents.parent_id IS NOT excluded.parent_id OR agents.project IS NOT excluded.project OR
+           agents.repo IS NOT excluded.repo OR agents.updated_at IS NOT excluded.updated_at OR
+           agents.archived_at IS NOT excluded.archived_at OR agents.cost IS NOT excluded.cost OR
+           agents.target IS NOT excluded.target OR agents.sandbox IS NOT excluded.sandbox`,
         agent.id,
         agent.name,
         agent.task,

@@ -217,7 +217,8 @@ import {
 import { slackEscape } from "./slack";
 import { replyQueue } from "./replies";
 import type { PendingReplyRow } from "./replies";
-import { providerWithoutRepeating } from "./repeating";
+import { providerWithoutRambling } from "./rambling";
+import { withoutLongRuns } from "./repeats";
 import { removeTurnLimits } from "./turn-limit";
 import { formatError, isJsonObject, parseJsonObject } from "./parse";
 import { missingMethod, queryDuringRollout } from "./session-queries";
@@ -999,6 +1000,20 @@ export class Agent extends DurableObject<Env> {
                   );
                 },
               }),
+              hook(ToolTask, {
+                // A call that a tool made is read by code, which needs the output as it is.
+                afterTool: (call, result) =>
+                  call.parent === undefined && result.output !== undefined
+                    ? {
+                        ...result,
+                        output: result.output.map((item) =>
+                          item.type === "text"
+                            ? { ...item, text: withoutLongRuns(item.text) }
+                            : item,
+                        ),
+                      }
+                    : undefined,
+              }),
               hook(CompactionTask, {
                 // The CLI keeps its own memory, and must not be asked to write a summary of Pi's.
                 beforeCompact: async ({ messages, reason }, api, context) => {
@@ -1038,7 +1053,7 @@ export class Agent extends DurableObject<Env> {
             providerWithImages(
               providerWithoutSteps(
                 providerWithBriefSummaries(
-                  providerWithoutRepeating(providerWithModes(provider, selected)),
+                  providerWithoutRambling(providerWithModes(provider, selected)),
                 ),
               ),
               images,
