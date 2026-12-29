@@ -5,7 +5,7 @@ import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { CopyButton, FileCard, IconButton, Popover } from "@earendil-works/elanor-react";
+import { Chip, CopyButton, FileCard, IconButton, Popover } from "@earendil-works/elanor-react";
 import {
   createContext,
   Fragment,
@@ -57,16 +57,22 @@ import { Tracks } from "./tracks.tsx";
 import { isLivePage } from "../src/live-page.ts";
 import { uiViewKind } from "../src/ui-views.ts";
 import { LivePage } from "./live-page.tsx";
-import { Pictures, PictureStrip, Recording } from "./pictures.tsx";
+import { takeBack } from "./outbox.ts";
+import { open, Pictures, PictureStrip, Recording } from "./pictures.tsx";
 
 const MapView = lazy(() => import("./map-view.tsx").then((m) => ({ default: m.MapView })));
 import type { Shot } from "./pictures.tsx";
 import { revealed } from "./reveal.ts";
+import { marksOf, piecesOf, withoutLoneMarks } from "./marked-words.ts";
+import type { FileMarks } from "./marked-words.ts";
 import { withoutPictureMarks } from "./sending.ts";
+import type { Sending } from "./sending.ts";
+import { localUrl, useUploads } from "./uploads.ts";
 import { childOrder, startedWords } from "./started.ts";
 
 const NONE: ReadonlyArray<AgentLanding> = [];
 const NO_REACTIONS: ReadonlyArray<string> = [];
+const NO_FILES: ReadonlyArray<TimelineFile> = [];
 
 type Whole = (entries: ReadonlyArray<number>) => Promise<Array<TimelineEntry>>;
 
@@ -107,6 +113,7 @@ export const ChatRow = memo(function ChatRow({
           agent={agent}
           linked={row.key === target}
           text={row.images > 0 ? withoutPictureMarks(rest) : rest}
+          files={row.files}
           isAgents={row.agent !== undefined}
           note={noteOf(
             row.agent === undefined ? (
@@ -490,6 +497,7 @@ export function Said({
   isLeaving = false,
   isAgents = false,
   text,
+  files = NO_FILES,
   note,
   at,
   reactions = NO_REACTIONS,
@@ -503,6 +511,8 @@ export function Said({
   /** Another agent wrote it, not a person. */
   isAgents?: boolean;
   text: string;
+  /** What it brought, which `text` has marks for. */
+  files?: ReadonlyArray<TimelineFile>;
   note?: ReactNode;
   at?: number | undefined;
   /** The emojis the agent answered it with. */
@@ -511,6 +521,7 @@ export function Said({
 }) {
   const [showsActs, setShowsActs] = useState(false);
   const [atFirst] = useState(reactions);
+  const marks = marksOf(files);
   return (
     <div
       className="said"
@@ -534,8 +545,14 @@ export function Said({
           <Answer text={text} writing={false} />
         </Clipped>
       ) : (
-        quotesOf(withSpokenQuote(text)).map(({ quoted, words }, index) =>
-          quoted ? <blockquote key={index}>{words}</blockquote> : <p key={index}>{words}</p>,
+        quotesOf(withoutLoneMarks(withSpokenQuote(text), marks)).map(({ quoted, words }, index) =>
+          quoted ? (
+            <blockquote key={index}>{words}</blockquote>
+          ) : (
+            <p key={index}>
+              <MarkedWords agent={agent} words={words} marks={marks} />
+            </p>
+          ),
         )
       )}
       {(at !== undefined || (isLeaving && note !== undefined)) && (
@@ -659,6 +676,72 @@ function Clock({ at }: { at: number }) {
   );
 }
 
+/** A message on its way to the agent. */
+export function Leaving({ agent, one }: { agent: string; one: Sending }) {
+  const uploads = useUploads();
+  const { text, brings = NO_FILES, key, waits } = one;
+  const isUploading = brings.some(({ id }) => uploads.get(id)?.state === "going");
+  const note =
+    waits === undefined ? (
+      isUploading ? (
+        "Uploading…"
+      ) : (
+        "Sending…"
+      )
+    ) : (
+      <>
+        {waits}{" "}
+        <button type="button" className="link" onClick={() => takeBack(key)}>
+          Edit
+        </button>
+      </>
+    );
+  return (
+    <Said text={text} files={brings} note={note} isLeaving>
+      <Files agent={agent} files={brings} />
+    </Said>
+  );
+}
+
+/** Words with the pictures and files that stand between them. */
+function MarkedWords({
+  agent,
+  words,
+  marks,
+}: {
+  agent: string | undefined;
+  words: string;
+  marks: FileMarks;
+}) {
+  const urlOf = useFileUrl(agent);
+  return piecesOf(words, marks).map((piece, index) => {
+    if (typeof piece === "string") {
+      return piece;
+    }
+    return piece.contentType.startsWith("image/") ? (
+      <Chip.Root
+        key={index}
+        className="file-chip"
+        variant="soft"
+        render={<button type="button" aria-haspopup="dialog" onClick={open} />}
+        aria-label={`View ${piece.name}`}
+      >
+        <span className="chip-picture">
+          <img src={urlOf(piece)} alt={piece.name} />
+        </span>
+        <Chip.Label>Photo</Chip.Label>
+      </Chip.Root>
+    ) : (
+      <Chip.Root key={index} className="file-chip" variant="soft">
+        <Chip.Icon>
+          <DraftIcon />
+        </Chip.Icon>
+        <Chip.Label>{piece.name}</Chip.Label>
+      </Chip.Root>
+    );
+  });
+}
+
 /** The files and pictures a message came with. */
 function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "message" }> }) {
   const pictures = Array.from({ length: row.images }, (_, index) =>
@@ -672,14 +755,17 @@ function Brought({ agent, row }: { agent: string; row: Extract<Row, { kind: "mes
   );
 }
 
-/** Where the files in `agent`'s conversation are read: by way of the agent when it is another member's. */
-function useFileUrl(agent: string): (file: TimelineFile) => string {
+/**
+ * Where the files in `agent`'s conversation are read: on this device when they were picked here, and otherwise by way
+ * of the agent when it is another member's.
+ */
+function useFileUrl(agent: string | undefined): (file: TimelineFile) => string {
   const shared = useSharedAgent(agent);
-  return (file) => fileUrl(file.id, shared);
+  return (file) => localUrl(file.id) ?? fileUrl(file.id, shared);
 }
 
 /** `agent` when it is another member's, through whom its files are read. */
-function useSharedAgent(agent: string): string | undefined {
+function useSharedAgent(agent: string | undefined): string | undefined {
   const isShared = useContext(AgentsContext).find((one) => one.id === agent)?.access !== undefined;
   return isShared ? agent : undefined;
 }

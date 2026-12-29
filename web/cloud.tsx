@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { useReducedMotion } from "./hooks.ts";
 
-type Mood = "open" | "glad" | "asleep";
+export type Mood = "open" | "glad" | "asleep";
 
 const LIDS: Record<Exclude<Mood, "open">, string> = {
   glad: "M34.5 51q5.5-10 11 0M54.5 51q5.5-10 11 0",
@@ -44,8 +44,8 @@ export function Loading({ what }: { what?: string }) {
   );
 }
 
-/** The cloud of the app's icon, which `public/icon.svg`, `icon.png` and `index.html` draw the same. */
-function Cloud({ mood }: { mood: Mood }) {
+/** The cloud of the app's icon. `public/icon.svg`, `icon.png` and `index.html` draw it glancing up to its side. */
+export function Cloud({ mood }: { mood: Mood }) {
   return (
     <svg viewBox="15 19 71 60" aria-hidden="true">
       <g fill="var(--cloud)">
@@ -57,8 +57,12 @@ function Cloud({ mood }: { mood: Mood }) {
       <g className="look">
         {mood === "open" ? (
           <g className="blink" fill="var(--cloud-eyes)">
-            <circle cx="40" cy="48" r="5" />
-            <circle cx="60" cy="48" r="5" />
+            <ellipse cx="40" cy="48" rx="5.6" ry="6.8" />
+            <ellipse cx="60" cy="48" rx="5.6" ry="6.8" />
+            <g fill="var(--cloud)">
+              <circle cx="41.8" cy="45.5" r="2" />
+              <circle cx="61.8" cy="45.5" r="2" />
+            </g>
           </g>
         ) : (
           <path

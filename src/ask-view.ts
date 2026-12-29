@@ -19,6 +19,112 @@ export type AskView = {
 export const DRAFT_IDS: ReadonlyArray<string> = ["draft_id", "draftId"];
 const SAID = new Set([...HEAD.map(([key]) => key), "body"]);
 
+function bodyOf(letter: JsonObject): string | undefined {
+  const text = letter["body"] ?? letter["forwardText"];
+  const html = letter["htmlBody"];
+  if (typeof html === "string" && html !== "") {
+    return plain(html);
+  }
+  return text === undefined
+    ? undefined
+    : letter["mail"] === "gmail"
+      ? words(text)
+      : plain(words(text));
+}
+
+function attachmentList(value: JsonObject[string]): string {
+  return (Array.isArray(value) ? value : [value])
+    .map((file) => {
+      const info = isJsonObject(file) ? file : {};
+      const name =
+        info["filename"] ?? info["name"] ?? (typeof file === "string" ? file : "Unnamed file");
+      const size = info["sizeBytes"] ?? info["size_bytes"] ?? info["size"];
+      const bytes =
+        size === undefined || size === null || size === ""
+          ? "size unknown"
+          : /^\d+$/.test(words(size))
+            ? `${words(size)} ${Number(size) === 1 ? "byte" : "bytes"}`
+            : words(size);
+      const content = info["contentId"];
+      // agent-default (not a user rule): 2026-12-29 — the card shows a short version label; the approval covers the whole attachment.
+      const version =
+        typeof content === "string" ? content.slice(0, 8) : (info["id"] ?? info["attachmentId"]);
+      const details = [
+        words(name),
+        bytes,
+        info["inline"] === true && "inline",
+        "contents not shown",
+      ];
+      if (version) {
+        details.push(`ref ${words(version)}`);
+      }
+      return details.filter(Boolean).join(" · ");
+    })
+    .join("\n");
+}
+
+function mailFields(draft: JsonObject | undefined, args: JsonObject) {
+  if (draft?.["mail"] === undefined) {
+    return [];
+  }
+  const fields: Array<{ name: string; value: string }> = [];
+  const add = (name: string, value: JsonObject[string] | undefined) => {
+    if (value !== undefined && words(value) !== "") {
+      fields.push({ name, value: words(value) });
+    }
+  };
+  add("Connection", draft["connection"]);
+  if (args["acting_email"] === undefined && draft["from"] !== draft["acting_email"]) {
+    add("Account", draft["acting_email"]);
+  }
+  if (draft["attachmentIds"] !== undefined) {
+    add("Attachment IDs", attachmentList(draft["attachmentIds"]));
+  }
+  const text = args["body"] ?? args["forwardText"] ?? draft["body"];
+  const html = args["htmlBody"] ?? draft["htmlBody"];
+  if (typeof html === "string" && html && text !== plain(html)) {
+    add("Plain text alternative", text);
+  }
+  const original = draft["forwarded"];
+  if (isJsonObject(original)) {
+    add("Forwarded from", original["sender"]);
+    add("Originally to", original["toRecipients"]);
+    add("Original Cc", original["ccRecipients"]);
+    add("Sent", original["date"]);
+    if (original["attachments"] !== undefined) {
+      add("Forwarded attachments", attachmentList(original["attachments"]));
+    }
+    if (original["attachmentIds"] !== undefined) {
+      add("Forwarded attachment IDs", attachmentList(original["attachmentIds"]));
+    }
+    if (
+      typeof original["htmlBody"] === "string" &&
+      original["htmlBody"] !== "" &&
+      plain(original["htmlBody"]) !== original["plaintextBody"]
+    ) {
+      add("Forwarded plain text", original["plaintextBody"]);
+    }
+  }
+  return fields;
+}
+
+function completeBody(letter: JsonObject): string {
+  const original = letter["forwarded"];
+  const quoted = letter["quoted_content"] ?? letter["quoted_body"];
+  return [
+    bodyOf(letter),
+    ...(isJsonObject(original)
+      ? [
+          "Forwarded message:",
+          bodyOf({ ...original, mail: "gmail", body: original["plaintextBody"] ?? "" }),
+        ]
+      : []),
+    ...(quoted === undefined ? [] : [plain(words(quoted))]),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 /**
  * `args` is all the call says; `draft` is the saved draft it names, as the service last returned it. Every argument is
  * shown, known or not.
@@ -29,14 +135,23 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
   }
   const [service, name] = tool.includes("__") ? tool.split("__", 2) : [undefined, tool];
   const isSending = /^send_(draft|e?mail|message)$/.test(name ?? "");
-  const letter = { ...draft, ...args };
-  const isLetter = letter["to"] !== undefined && letter["body"] !== undefined;
+  const letter: JsonObject = {
+    ...draft,
+    ...args,
+    ...(draft?.["attachmentInfo"] !== undefined && { attachments: draft["attachmentInfo"] }),
+    ...(draft?.["mail"] === "gmail" && draft["to"] !== undefined && { to: draft["to"] }),
+  };
+  const isLetter =
+    draft?.["mail"] !== undefined || (letter["to"] !== undefined && letter["body"] !== undefined);
   const isSeen = draft?.["body"] !== undefined;
   const isUnseen = DRAFT_IDS.some((key) => args[key] !== undefined) && !isSeen;
   const asked = isJsonObject(draft?.["question"]) ? draft["question"] : {};
-  const message = typeof asked["message"] === "string" ? asked["message"].trim() : "";
+  const message = typeof asked["message"] === "string" ? asked["message"] : "";
   const others = Object.entries(args).filter(
-    ([key]) => !(isLetter && SAID.has(key)) && !(isSeen && DRAFT_IDS.includes(key)),
+    ([key]) =>
+      !(isLetter && SAID.has(key)) &&
+      !(isSeen && DRAFT_IDS.includes(key)) &&
+      !(draft?.["mail"] !== undefined && ["htmlBody", "forwardText"].includes(key)),
   );
   const title = isSending
     ? name === "send_message"
@@ -47,9 +162,15 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
     title,
     fields: [
       ...(isLetter ? HEAD : []).flatMap(([key, label]) => {
-        const value = letter[key] === undefined ? "" : words(letter[key]);
+        const value =
+          letter[key] === undefined
+            ? ""
+            : key === "attachments" && draft?.["mail"] !== undefined
+              ? attachmentList(letter[key])
+              : words(letter[key]);
         return value === "" ? [] : [{ name: label, value }];
       }),
+      ...mailFields(draft, args),
       ...others.map(([key, value]) => ({ name: sentence(key), value: words(value) })),
       ...(typeof asked["answers"] === "string" && asked["answers"] !== ""
         ? [{ name: `${sentence(service ?? "The service")} asks`, value: asked["answers"] }]
@@ -57,10 +178,15 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
     ],
   };
   if (isLetter) {
-    view.body = plain(words(letter["body"] ?? ""));
+    view.body = completeBody(letter);
   }
-  if (message !== "" && !repeats(message, view.body)) {
-    view.body = [message, view.body].filter((part) => part !== undefined).join("\n\n");
+  if (message !== "" && !isSaidByCard(message, args, draft)) {
+    view.body =
+      draft?.["mail"] !== undefined && view.body !== undefined
+        ? `${sentence(service ?? "The service")} says:\n${message}\n\nOriginally requested:\n${view.body}`
+        : [message, view.body].filter((part) => part !== undefined).join("\n\n");
+  } else if (asked["revised"] === true) {
+    view.warning = "The email changed after your approval. This is the new version.";
   } else if (isUnseen) {
     view.warning =
       "The text of this draft can’t be shown here. Read it in your drafts before you approve.";
@@ -71,43 +197,70 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
   return view;
 }
 
-const flat = (text: string) =>
-  text.normalize("NFKC").replaceAll(/[\s\\\u200B-\u200D\u2060\uFEFF]+/g, "");
+const GMAIL_NOTE =
+  /\n\n\*Note: This preview shows full links for your review\.(?: The email will use clickable text\.)?\*$/;
 
-/** Whether a service's question only says again what the letter says, in which Gmail breaks up addresses and links. */
-function repeats(message: string, body: string | undefined): boolean {
-  return body !== undefined && body !== "" && flat(message).includes(flat(body));
-}
+// Gmail breaks addresses and links for display and escapes Markdown punctuation.
+const shown = (value: string) =>
+  value
+    .replaceAll("＠", "@")
+    .replaceAll(".\u2060", ".")
+    .replaceAll(/\\([+*_`[\]()!#.-])/g, "$1");
+const listed = (value: string) =>
+  value === ""
+    ? []
+    : value
+        .split(/[,;]/)
+        .map((part) => part.trim())
+        .toSorted();
+const same = (preview: string, original: string) =>
+  preview === original || shown(preview) === original;
 
-const GMAIL_NOTE = /\s*\*Note: This preview shows full links for your review\.[^*]*\*\s*$/;
-
-const listed = (value: string): string => value.split(/[,;]/).map(flat).toSorted().join(",");
-
-/**
- * Whether a service's question only says again what the card for `args` and `draft` said, so that a yes to the card answers
- * it too. Gmail puts headings above the text. A reply's subject is not in its arguments, but follows from the message
- * they name.
- */
+/** Whether the confirmation shows the same letter, not just a substring of it. */
 export function isSaidByCard(message: string, args: JsonObject, draft?: JsonObject): boolean {
   const letter = { ...draft, ...args };
-  const parts = /^([\s\S]*?)^Body:[^\S\n]*\n([\s\S]*)$/m.exec(message);
-  const [, headings, text] = parts ?? [];
-  if (headings === undefined || text === undefined || letter["body"] === undefined) {
+  const [, headings, text] =
+    /^([\s\S]*?)^Body:[^\S\n]*\n([\s\S]*)$/m.exec(message.replaceAll("\r\n", "\n")) ?? [];
+  if (
+    headings === undefined ||
+    text === undefined ||
+    (bodyOf(letter) === undefined && !isJsonObject(letter["forwarded"]))
+  ) {
     return false;
   }
-  const lines = headings.split("\n").filter((line) => line.trim() !== "");
+  const body = completeBody(letter).replaceAll("\r\n", "\n");
+  if (!same(text, body) && !same(text.replace(GMAIL_NOTE, ""), body)) {
+    return false;
+  }
+  const seen = new Map<string, string>();
+  for (const line of headings.split("\n").filter((line) => line.trim() !== "")) {
+    const [, name, value] =
+      /^(From|To|Cc|Bcc|Subject|Attachments): ?(.*?)(?:  )?$/.exec(line) ?? [];
+    if (name === undefined || value === undefined || seen.has(name)) {
+      return false;
+    }
+    seen.set(name, value);
+  }
+  if (!same(seen.get("Subject") ?? "", words(letter["subject"] ?? ""))) {
+    return false;
+  }
+  if (
+    seen.has("Attachments") &&
+    !same(seen.get("Attachments") ?? "", words(letter["attachments"] ?? ""))
+  ) {
+    return false;
+  }
   return (
-    lines.some((line) => line.startsWith("To:")) &&
-    flat(text.replace(GMAIL_NOTE, "")) === flat(plain(words(letter["body"]))) &&
-    lines.every((line) => {
-      const [, name = "", value = ""] = /^(From|To|Cc|Bcc|Subject):(.*)$/.exec(line) ?? [];
-      const said = letter[name.toLowerCase()];
-      if (name === "Subject") {
-        return said === undefined
-          ? args["messageId"] !== undefined
-          : flat(value) === flat(words(said));
+    ["To", "Cc", "Bcc"].some((key) => seen.get(key)) &&
+    ["To", "Cc", "Bcc", "From"].every((key) => {
+      if (key === "From" && !seen.has(key)) {
+        return true;
       }
-      return name !== "" && said !== undefined && listed(value) === listed(words(said));
+      const addresses = listed(words(letter[key.toLowerCase()] ?? ""));
+      const actual = listed(shown(seen.get(key) ?? ""));
+      return (
+        addresses.length === actual.length && addresses.every((address, i) => address === actual[i])
+      );
     })
   );
 }
@@ -131,16 +284,30 @@ export function gmailDraft(result: string): JsonObject | undefined {
   } catch {
     return undefined;
   }
-  const { id, plaintextBody, subject, sender, viewUrl } = said;
-  if (typeof id !== "string" || typeof plaintextBody !== "string") {
+  const {
+    id,
+    plaintextBody,
+    subject,
+    sender,
+    viewUrl,
+    toRecipients,
+    ccRecipients,
+    bccRecipients,
+    ...fields
+  } = said;
+  if (
+    typeof id !== "string" ||
+    (typeof plaintextBody !== "string" && typeof fields["htmlBody"] !== "string")
+  ) {
     return undefined;
   }
   return {
+    ...fields,
     draft_id: id,
-    body: plaintextBody,
-    to: said["toRecipients"] ?? [],
-    cc: said["ccRecipients"] ?? [],
-    bcc: said["bccRecipients"] ?? [],
+    body: plaintextBody ?? "",
+    to: toRecipients ?? [],
+    cc: ccRecipients ?? [],
+    bcc: bccRecipients ?? [],
     subject: subject ?? "",
     ...(sender !== undefined && { from: sender }),
     ...(viewUrl !== undefined && { open_url: viewUrl }),

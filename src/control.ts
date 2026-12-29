@@ -1157,10 +1157,11 @@ export class Control extends DurableObject<Env> {
   approvedCard(agentId: string, taskId: string, key: string): { draftJson?: string } | undefined {
     const row = this.ctx.storage.sql
       .exec<{ decision: string | null; draft: string | null }>(
-        "SELECT decision, draft FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ?",
+        "SELECT decision, draft FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ? AND withdrawn_at IS NULL AND until > ?",
         agentId,
         taskId,
         key,
+        Date.now(),
       )
       .toArray()[0];
     if (row === undefined || row.decision === null) {

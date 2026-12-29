@@ -42,6 +42,7 @@ const TOOLS: Array<JsonObject> = [
       properties: { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } },
     },
   },
+  { name: "get_draft", description: "Get an email draft", inputSchema: { type: "object" } },
   {
     name: "send_draft",
     description: "Send a draft of an email",
@@ -56,6 +57,8 @@ const TOOLS: Array<JsonObject> = [
 const accounts: Array<JsonObject> = [{ accountEmail: "ada@example.com", isPrimary: true }];
 let sent = 0;
 let drafted = 0;
+const drafts = new Map<string, JsonObject>();
+export const superhumanOutbox: Array<JsonObject> = [];
 
 /** Stands in for Superhuman's MCP server and its OAuth sign-in, which takes any code. */
 export async function answerSuperhuman(request: Request): Promise<Response> {
@@ -137,11 +140,24 @@ function resultOf(method: string, params: JsonObject): JsonObject | undefined {
 function answerTo(tool: string, args: JsonObject): string {
   switch (tool) {
     case "send_email":
+      superhumanOutbox.push(args);
       return `Sent email ${++sent} to ${String(args["to"])}`;
-    case "create_or_update_draft":
-      return JSON.stringify({ draft: { ...args, draft_id: `draft${++drafted}` } });
-    case "send_draft":
+    case "create_or_update_draft": {
+      const id = String(args["draft_id"] ?? `draft${++drafted}`);
+      const draft = { ...args, draft_id: id };
+      drafts.set(id, draft);
+      return JSON.stringify({ draft });
+    }
+    case "get_draft":
+      return JSON.stringify({ draft: drafts.get(String(args["draft_id"])) });
+    case "send_draft": {
+      const draft = drafts.get(String(args["draft_id"]));
+      if (!draft) {
+        return "No such draft";
+      }
+      superhumanOutbox.push(draft);
       return `Sent ${String(args["draft_id"])}`;
+    }
     case "list_accounts":
       return JSON.stringify({ accounts });
     case "add_account":

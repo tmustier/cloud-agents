@@ -106,6 +106,8 @@ Nothing goes to GitHub, a project file or a notification. Agents are asked to om
 
 **Google** (Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Contacts) goes straight to [Google's own MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers), through an OAuth app of yours. Settings leads you through making it, once for each Google account.
 
+**Sending email** through Gmail or Superhuman still waits for your approval with Full access. One approval covers the same confirmation from Gmail, not a changed message or a new warning. For saved drafts the agent checks the current version before sending. This does not lock the draft against edits at the service.
+
 You can also add any MCP server by its address (`cloud-agents connectors add`). Whether one of its tools only reads is what that server says, so add only servers you trust.
 
 ### Sharing and members

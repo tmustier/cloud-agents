@@ -34,6 +34,7 @@ import { isBack, isPutOffIn } from "../clients/pi-roam/later.ts";
 import { moveOf } from "../clients/pi-roam/whose-move.ts";
 import { receiptOf, runWords, toldRun } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
+import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import {
   Loading,
@@ -47,6 +48,7 @@ import { archivePlan } from "./archive.ts";
 import type { Approvals } from "./approvals.tsx";
 import { markOf } from "./device.ts";
 import { ticks } from "./haptics.ts";
+import { AddToHomeScreen } from "./home-screen.tsx";
 import { HoldNew } from "./hold-new.tsx";
 import { useDragNew } from "./drag-new.ts";
 import { go, newIn, problemOf, useNarrow, useReducedMotion } from "./hooks.ts";
@@ -78,7 +80,7 @@ import {
 } from "./sections.ts";
 import type { InProject, Kept, SectionName } from "./sections.ts";
 import { childOrder, startedWords } from "./started.ts";
-import { isStarting, rowIdOf } from "./starting.ts";
+import { isSpoken, isStarting, rowIdOf, useStartWaits } from "./starting.ts";
 import { followSwipes } from "./swipe.ts";
 import { nameIn, useWorkspace } from "./workspace.ts";
 
@@ -210,6 +212,7 @@ function keepRowsInView(notice: HTMLDivElement | null) {
 export function AgentList({
   agents: incomingAgents,
   approvals: incomingApprovals,
+  models,
   problem,
   selected,
   isInSight,
@@ -220,6 +223,7 @@ export function AgentList({
 }: {
   agents: ReadonlyArray<AgentRow> | undefined;
   approvals: Approvals;
+  models: Models | undefined;
   problem: Problem | undefined;
   selected: string | undefined;
   /** Whether nothing lies over it, as a chat does on a phone. */
@@ -458,7 +462,14 @@ export function AgentList({
       </div>
       {isAllClear && <SunnyCloud />}
       {swipes.narrow && swipes.context.swiped === undefined && (
-        <HoldNew label={startLabel} recent={projects} onPress={pressNew} />
+        <HoldNew
+          label={startLabel}
+          recent={projects}
+          project={project}
+          models={models}
+          onPress={pressNew}
+          onStarted={refresh}
+        />
       )}
     </section>
   );
@@ -506,6 +517,7 @@ function ListMenu({
             >
               Usage
             </Popover.Close>
+            <AddToHomeScreen />
             <Notifications />
             <Popover.Close
               className="menu-item"
@@ -1303,6 +1315,7 @@ function Row({
   isAway: boolean;
 }) {
   const { agent } = node;
+  const waits = useStartWaits(agent.id);
   const workspace = useWorkspace();
   const whose = agent.access === undefined ? undefined : nameIn(workspace, agent.owner);
   const { state } = moveOf(agent);
@@ -1334,11 +1347,12 @@ function Row({
       ? undefined
       : familyOf(node).find(({ unread }) => unread === true);
   const parts = [
+    ...(waits === undefined ? [] : [waits.why]),
     ...(news === undefined ? [] : [`New from ${news.name}`]),
     ...(comesBack ? ["Back, as you asked"] : []),
     ...said,
   ];
-  const says = kind !== undefined || comesBack || news !== undefined;
+  const says = kind !== undefined || comesBack || news !== undefined || waits !== undefined;
   const title = [agent.name, agent.project?.name, whose, landed?.label, ...parts]
     .filter(Boolean)
     .join(" · ");
@@ -1356,7 +1370,9 @@ function Row({
         <span className="state">
           <time>{due === undefined ? "when new" : dueWords(due, now)}</time>
         </span>
-      ) : isStarting(agent.id) ? (
+      ) : waits !== undefined ? (
+        <span className="state quiet">Waiting</span>
+      ) : isStarting(agent.id) && !isSpoken(agent.id) ? (
         <span className="state quiet">Sending…</span>
       ) : (
         <NodeSign node={node} now={now} />

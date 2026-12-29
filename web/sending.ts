@@ -1,6 +1,14 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+import type { TimelineFile } from "../src/timeline.ts";
 
-export type Sending = { key: string; text: string };
+/** A message on its way, with the files it brings, by ids that `localUrl` knows. */
+export type Sending = {
+  key: string;
+  text: string;
+  brings?: ReadonlyArray<TimelineFile> | undefined;
+  /** Why it is not on its way yet. */
+  waits?: string;
+};
 
 // agent-default (not a user rule): 2026-12-26 — how long a delivered message may stay beside the chat's own copy of it.
 const DELIVERED_MS = 4000;
@@ -56,7 +64,48 @@ export async function stopNow<T>(
   );
 }
 
-export async function sendInOrder(id: string, one: Sending, deliver: () => Promise<void>) {
+type Deliver = (waits: (why: string) => void) => Promise<void>;
+
+/** Those behind one that waits wait for the same. */
+function withWaits(sending: ReadonlyArray<Sending>): ReadonlyArray<Sending> {
+  let why: string | undefined;
+  return sending.map((one) => {
+    why = one.waits ?? why;
+    return one.waits === why || why === undefined ? one : { ...one, waits: why };
+  });
+}
+
+/** What `work` gives, or why `signal` was aborted before. */
+export async function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  const settled = new AbortController();
+  const aborted = new Promise<never>((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { signal: settled.signal });
+  });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    settled.abort();
+  }
+}
+
+/** Delivers after what was sent to `id` before. `signal` takes it back, also while it is not its turn yet. */
+export async function sendInOrder(
+  id: string,
+  one: Sending,
+  deliver: Deliver,
+  signal = new AbortController().signal,
+) {
+  function wait(waits: string | undefined) {
+    const now = inFlight.get(id) ?? empty;
+    inFlight.set(
+      id,
+      now.map((item) =>
+        item.key === one.key ? { ...one, ...(waits !== undefined && { waits }) } : item,
+      ),
+    );
+    changes.dispatchEvent(new Event("change"));
+  }
   function update(add: boolean) {
     const rest = (inFlight.get(id) ?? empty).filter((item) => item.key !== one.key);
     if (add) {
@@ -74,7 +123,14 @@ export async function sendInOrder(id: string, one: Sending, deliver: () => Promi
   keys.add(one.key);
   update(true);
   try {
-    await track(id, afterSends(id).then(deliver));
+    await track(
+      id,
+      unlessAborted(
+        afterSends(id).then(() => (signal.aborted ? undefined : deliver(wait))),
+        signal,
+      ),
+    );
+    wait(undefined);
     setTimeout(() => update(false), DELIVERED_MS);
   } catch (error) {
     update(false);
@@ -89,7 +145,7 @@ export async function sendInOrder(id: string, one: Sending, deliver: () => Promi
 
 export function useSending(id: string) {
   const sending = useSyncExternalStore(listen, () => inFlight.get(id) ?? empty);
-  const send = (key: string, text: string, deliver: () => Promise<void>) =>
-    sendInOrder(id, { key, text }, deliver);
-  return { sending, send };
+  const send = (one: Sending, deliver: Deliver, signal?: AbortSignal) =>
+    sendInOrder(id, one, deliver, signal);
+  return { sending: useMemo(() => withWaits(sending), [sending]), send };
 }

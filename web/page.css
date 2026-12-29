@@ -473,6 +473,16 @@ p.under {
   margin: 0;
 }
 
+.notify p > svg {
+  inline-size: 1.3em;
+  block-size: 1.3em;
+  vertical-align: -0.2em;
+}
+
+.notify p > a {
+  color: inherit;
+}
+
 /* What scrolls keeps its layers to itself, below the buttons that float over it. */
 .list > .scroll {
   scrollbar-gutter: stable;
@@ -3411,6 +3421,10 @@ a.sub:active {
   grid-area: 1 / 2;
 }
 
+.said > :not(p, blockquote, .quiet) + :is(p, blockquote) {
+  margin-block-start: 8px;
+}
+
 .said > p {
   line-height: 1.4;
   white-space: pre-wrap;
@@ -4491,6 +4505,92 @@ a.sub:active {
 
 .field > .send[data-holding] {
   transform: scale(0.92);
+}
+
+.file-chip {
+  block-size: 28px;
+  max-inline-size: min(100%, 16em);
+  margin-block: 2px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.file-chip[data-semantic="negative"]:not([data-selected]) {
+  --chip-fill: var(--semantic-color-background-fill-ghost-negative-active);
+}
+
+.file-chip:has(> .chip-picture) {
+  padding-inline-start: 4px;
+}
+
+.chip-picture {
+  position: relative;
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+button.chip-picture {
+  cursor: pointer;
+}
+
+.chip-picture > img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: var(--round-small);
+  object-fit: cover;
+}
+
+.file-chip:has([role="progressbar"]) .chip-picture > img {
+  opacity: 0.5;
+}
+
+.chip-retry {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--semantic-color-text-negative);
+  font: inherit;
+  font-size: var(--text-dense);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.file-chip button::after {
+  position: absolute;
+  inset: -6px -2px;
+  content: "";
+}
+
+.file-chip > button:last-child::after {
+  inset-inline-end: -6px;
+}
+
+.chat:has(> .drop-files) {
+  position: relative;
+}
+
+.drop-files {
+  position: absolute;
+  z-index: 4;
+  inset: 8px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: var(--round-card);
+  background: color-mix(in srgb, var(--semantic-color-background-canvas) 80%, transparent);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* A frame would take the files that are dragged over it. */
+:root:has(.drop-files) iframe {
+  pointer-events: none;
 }
 
 .send-menu {
@@ -6078,7 +6178,7 @@ button.number {
   position: absolute;
   z-index: 10;
   inset: 0;
-  background: color-mix(in srgb, var(--semantic-color-background-canvas) 95%, transparent);
+  background: var(--semantic-color-background-scrim);
   opacity: 0;
   pointer-events: none;
   touch-action: none;
@@ -6090,131 +6190,49 @@ button.number {
   pointer-events: auto;
 }
 
-/* The padding leaves room for shadows, which a box that scrolls cuts off. */
 .hold-new ul {
   position: absolute;
   z-index: 11;
-  inset: auto 0 calc(8px + env(safe-area-inset-bottom));
+  inset: auto 16px calc(84px + env(safe-area-inset-bottom)) auto;
   display: flex;
   flex-direction: column-reverse;
-  max-block-size: calc(100% - 112px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  padding: 8px 16px;
+  min-inline-size: 208px;
+  max-inline-size: calc(100% - 32px);
+  max-block-size: calc(100% - 100px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 6px;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  pointer-events: none;
+  border-radius: var(--round-card);
+  background: linear-gradient(var(--fill), var(--fill)), var(--semantic-color-background-canvas);
+  box-shadow: var(--semantic-shadow-popup);
   scrollbar-width: none;
 }
 
-/* The first row is level with the +, and its name stands beside it. */
 .hold-new li {
-  position: relative;
-  display: flex;
   flex: none;
-  justify-content: flex-end;
-  padding: 2px 0;
-}
-
-.hold-new li:first-child {
-  padding: 5px 68px 5px 0;
 }
 
 .hold-new li button {
-  flex: none;
-  max-inline-size: 180px;
+  inline-size: 100%;
   min-block-size: 46px;
-  padding: 0 16px;
+  padding: 0 14px;
   overflow: hidden;
-  border-radius: var(--round-full);
-  background: linear-gradient(var(--fill), var(--fill)), var(--semantic-color-background-canvas);
-  box-shadow: var(--semantic-shadow-popup);
+  border-radius: var(--round-small);
   color: var(--semantic-color-text-primary);
-  font-size: var(--text-dense);
-  font-weight: 500;
-  pointer-events: auto;
+  font-size: var(--text-body);
+  text-align: start;
   text-overflow: ellipsis;
-  transform-origin: right;
-  transition:
-    scale 100ms,
-    opacity 120ms;
   white-space: nowrap;
-}
-
-.hold-new li:first-child button {
-  max-inline-size: 112px;
-}
-
-/* In one column over all rows, however long their names, so that a thumb finds them without looking. */
-.hold-new li [data-way] {
-  position: absolute;
-  inset-inline-end: 188px;
-  display: grid;
-  place-items: center;
-  inline-size: 46px;
-  padding: 0;
-  opacity: 0;
-  pointer-events: none;
-  transform-origin: center;
-}
-
-.hold-new li [data-way="call"] {
-  inset-inline-end: 244px;
-}
-
-.hold-new [data-way] svg {
-  inline-size: 21px;
-  block-size: 21px;
-}
-
-.hold-new :is([data-near], [data-stays] li) [data-way] {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.hold-new .picked {
-  position: absolute;
-  z-index: 11;
-  inset: calc(20px + env(safe-area-inset-top)) 20px auto;
-  display: grid;
-  gap: 4px;
-  color: var(--quiet);
-  pointer-events: none;
-}
-
-.hold-new .picked span {
-  font-size: var(--text-dense);
-}
-
-.hold-new .picked b {
-  color: var(--semantic-color-text-primary);
-  font-size: var(--text-title);
-}
-
-/* iOS opens its menu of pictures where this is. */
-.hold-new input[type="file"] {
-  position: fixed;
-  inline-size: 1px;
-  block-size: 1px;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .hold-new li button:is([data-over], :active) {
   background: var(--accent);
   color: var(--on-accent);
-  scale: 1.05;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hold-new li button:not([data-way]) {
-    animation: rise-to-thumb 180ms ease-out backwards;
-  }
-
-  .hold-new li:nth-child(2) button:not([data-way]) {
-    animation-delay: 15ms;
-  }
-
-  .hold-new li:nth-child(n + 3) button:not([data-way]) {
-    animation-delay: 30ms;
+  .hold-new ul {
+    animation: rise-to-thumb 160ms ease-out backwards;
   }
 }
 
@@ -6223,6 +6241,147 @@ button.number {
     opacity: 0;
     translate: 0 14px;
   }
+}
+
+.pull {
+  position: absolute;
+  z-index: 12;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pull-dim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    var(--semantic-color-background-canvas) 62%,
+    color-mix(in srgb, var(--semantic-color-background-canvas) 72%, transparent)
+  );
+  opacity: 0;
+}
+
+.pull-words {
+  position: absolute;
+  inset: auto 22px calc(196px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-block-size: calc(100% - 220px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: hidden;
+  opacity: 0;
+  transform-origin: 0 100%;
+}
+
+.pull-words > span {
+  color: var(--quiet);
+  font-size: var(--text-dense);
+  margin-block-end: 8px;
+}
+
+.pull-words > p {
+  margin: 0;
+  min-block-size: 32px;
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: 1.3;
+  transition: opacity 160ms;
+}
+
+.pull-words > p[data-waits] {
+  color: var(--quiet);
+}
+
+.pull[data-phase="back"] .pull-words > p {
+  opacity: 0.3;
+}
+
+/* The cloud comes up from behind the bar, until it flies. */
+.pull-sky {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 0 calc(44px + env(safe-area-inset-bottom)));
+}
+
+.pull-sky[data-free] {
+  clip-path: none;
+}
+
+.pull-cloud {
+  position: absolute;
+  inset: auto auto calc(16px + env(safe-area-inset-bottom)) 0;
+  inline-size: 116px;
+  block-size: 98px;
+  visibility: hidden;
+  will-change: transform;
+}
+
+.pull-cloud > svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+.pull-bar {
+  position: absolute;
+  inset: auto 16px calc(16px + env(safe-area-inset-bottom)) auto;
+  inline-size: 56px;
+  block-size: 56px;
+  overflow: hidden;
+  border-radius: var(--round-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--semantic-shadow-popup);
+}
+
+.pull-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  opacity: 0;
+  scale: 0 1;
+  transform-origin: 0 50%;
+}
+
+.pull[data-phase="arming"] .pull-bar::before {
+  opacity: 0.22;
+  scale: 1 1;
+  transition: scale 400ms linear;
+}
+
+.pull[data-phase="listening"] .pull-bar::before {
+  scale: 1 1;
+  transition: opacity 240ms ease-out;
+}
+
+.pull-bar > svg {
+  position: absolute;
+  inset: 0 0 0 auto;
+  inline-size: 24px;
+  margin: 16px;
+}
+
+.pull-wave {
+  position: absolute;
+  inset: 0 20px 0 60px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.pull-wave > i {
+  flex: none;
+  inline-size: 3px;
+  block-size: 26px;
+  border-radius: var(--round-full);
+  background: currentColor;
+  scale: 1 0.12;
 }
 
 .scrim {

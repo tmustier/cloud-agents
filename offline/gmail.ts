@@ -19,13 +19,25 @@ const TOOLS: Array<JsonObject> = [
     annotations: { readOnlyHint: true },
   },
   { name: "create_draft", description: "Creates a draft", inputSchema: { type: "object" } },
+  { name: "update_draft", description: "Edits a draft", inputSchema: { type: "object" } },
+  { name: "get_message", description: "Gets an email", inputSchema: { type: "object" } },
+  { name: "reply", description: "Replies to an email", inputSchema: { type: "object" } },
+  { name: "forward", description: "Forwards an email", inputSchema: { type: "object" } },
   { name: "send_message", description: "Sends an email", inputSchema: { type: "object" } },
 ];
 
 /** The first token given is spent at once, so that the next call has to renew it. */
 let renewed = 0;
 /** The questions whether to send that still wait for their answer; each takes one, as Google's do. */
-const asked = new Set<string>();
+const asked = new Map<string, string>();
+export const gmailCalls: Array<JsonObject> = [];
+let draft: JsonObject = {
+  id: "r-1",
+  sender: "ada@example.com",
+  toRecipients: ["venue@example.com"],
+  subject: "Saturday",
+  plaintextBody: "See you there",
+};
 
 /** Stands in for Google's Gmail server, which lists its tools to anyone, and for the sign-in of `offline-app`. */
 export async function answerGmail(request: Request): Promise<Response> {
@@ -109,17 +121,31 @@ export async function answerGmail(request: Request): Promise<Response> {
       headers: { "www-authenticate": `Bearer resource_metadata="${metadata}"` },
     });
   }
+  const args = isJsonObject(params["arguments"]) ? params["arguments"] : {};
+  if (params["name"] === "get_message") {
+    return Response.json(
+      completed(
+        id,
+        JSON.stringify({
+          id: "m-1",
+          sender: "host@example.com",
+          subject: "Food",
+          plaintextBody: "Bring biscuits",
+          attachments: [{ filename: "menu.txt", id: "menu" }],
+        }),
+      ),
+    );
+  }
+  if (params["name"] === "update_draft") {
+    draft = { ...draft, ...args };
+  }
   if (params["name"] === "get_draft") {
-    const draft = {
-      id: "r-1",
-      sender: "ada@example.com",
-      toRecipients: ["venue@example.com"],
-      subject: "Saturday",
-      plaintextBody: "See you there",
-    };
     return Response.json(completed(id, JSON.stringify(draft)));
   }
-  if (params["name"] === "send_message") {
+  const name = String(params["name"]);
+  const mail = args["draftId"] ? draft : args;
+  const warning = args["subject"] === "Visitors";
+  if (name === "send_message" && (args["draftId"] || warning)) {
     const meta = isJsonObject(params["_meta"]) ? params["_meta"] : {};
     const able = meta["io.modelcontextprotocol/clientCapabilities"];
     if (!isJsonObject(able) || able["elicitation"] === undefined) {
@@ -136,10 +162,11 @@ export async function answerGmail(request: Request): Promise<Response> {
     if (
       said["action"] !== "accept" ||
       chosen !== "ALLOW_ONCE" ||
-      !asked.delete(String(params["requestState"]))
+      asked.get(String(params["requestState"])) !== JSON.stringify(mail)
     ) {
       const requestState = `asked-${crypto.randomUUID()}`;
-      asked.add(requestState);
+      asked.set(requestState, JSON.stringify(mail));
+      gmailCalls.push({ name, mail, action: "ask", requestState });
       const result = {
         resultType: "input_required",
         requestState,
@@ -148,8 +175,9 @@ export async function answerGmail(request: Request): Promise<Response> {
             method: "elicitation/create",
             params: {
               mode: "form",
-              message:
-                "To: venue＠example.\u2060com  \n\nSubject: Saturday  \n\nBody:  \nSee you there\n\n*Note: This preview shows full links for your review.*",
+              message: warning
+                ? "External recipient!\nTo: venue@example.com\nSubject: Visitors\nBody:\nSee you there"
+                : `To: venue＠example.\u2060com  \n\nSubject: Saturday  \n\nBody:  \n${String(mail["plaintextBody"])}\n\n*Note: This preview shows full links for your review.*`,
               requestedSchema: {
                 type: "object",
                 properties: {
@@ -173,6 +201,10 @@ export async function answerGmail(request: Request): Promise<Response> {
       };
       return Response.json({ jsonrpc: "2.0", id, result });
     }
+    asked.delete(String(params["requestState"]));
+  }
+  if (["send_message", "forward", "reply"].includes(name)) {
+    gmailCalls.push({ name, mail, action: "sent", requestState: params["requestState"] ?? null });
   }
   const text = `Gmail did ${String(params["name"])}`;
   return Response.json(completed(id, text));

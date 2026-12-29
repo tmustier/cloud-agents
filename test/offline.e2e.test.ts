@@ -283,6 +283,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
       }
     }
     await says(id, "assistant", "simultaneous@example.com");
+    expect(
+      (await rows("/offline/superhuman")).filter((row) => row["to"] === "simultaneous@example.com"),
+    ).toHaveLength(1);
     const row = (await rows("/approvals?all=1")).find((one) => one["agentId"] === id);
     expect(row?.["deliveredAt"]).toBeTypeOf("number");
     expect(row?.["withdrawnAt"]).toBeUndefined();
@@ -445,7 +448,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await rows("/connectors")).map((row) => row["id"])).not.toContain("post");
   });
 
-  it("signs in to Gmail through an app of its owner's, once for each account", async () => {
+  const gmailCalls = () => rows("/offline/gmail");
+
+  it("signs in to Gmail for each account and sends only the version approved in open and write mode", async () => {
     const setUp = async (id: string, body: JsonObject, of: JsonObject) => {
       await worker.api("PUT", `/connectors/${id}`, { service: "gmail", ...body });
       const { json } = await worker.api("POST", `/connectors/${id}`, of);
@@ -478,7 +483,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await vi.waitFor(async () => {
       expect(await rows("/connectors")).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ id: "gmail", state: "ready", service: "gmail", approval: 1 }),
+          expect.objectContaining({ id: "gmail", state: "ready", service: "gmail", approval: 3 }),
           expect.objectContaining({ id: "gmail-work", state: "ready", account: "Work" }),
         ]),
       );
@@ -501,18 +506,26 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await asked(sent)).toMatchObject({
       tool: "gmail__send_message",
       arguments: { draftId: "r-1" },
-      draft: {
-        subject: "Saturday",
-        question: {
-          answers: "Allow cloud-agents to use send_message for this recipient? Allow once",
-        },
-      },
+      draft: { subject: "Saturday", body: "See you there", connection: "gmail" },
     });
     if (PICTURES !== undefined) {
       const { page, until } = await openPage(`/a/${sent}`);
       await until(`document.querySelector(".chat .approval") !== null`);
+      await page.run(
+        "document.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).forEach(a => a.finish())",
+      );
       writeFileSync(join(PICTURES, "gmail-asks.png"), await page.picture());
       await page.close();
+      const settings = await openPage("/settings/connections", { width: 390, height: 844 });
+      await settings.press(`${connection("Gmail")} .item-head`);
+      await settings.until(
+        `document.querySelector('[aria-label="What agents may do there"]') !== null`,
+      );
+      await settings.page.run(
+        "document.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).forEach(a => a.finish())",
+      );
+      writeFileSync(join(PICTURES, "gmail-setting.png"), await settings.page.picture());
+      await settings.page.close();
     }
     await decide(sent, { allow: true });
     await says(sent, "assistant", "Gmail did send_message");
@@ -522,12 +535,168 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await decide(once, { allow: true });
     await says(once, "assistant", "Gmail did send_message");
 
+    expect((await gmailCalls()).map((row) => row["action"])).toEqual([
+      "ask",
+      "sent",
+      "ask",
+      "sent",
+    ]);
+    const call = (tool: string, args: JsonObject) =>
+      start(`/tool_search {"query":"gmail ${tool}"}\n/gmail__${tool} ${JSON.stringify(args)}`);
+    const original = {
+      to: ["venue@example.com"],
+      subject: "Meet",
+      body: "Come Friday",
+      attachments: [{ filename: "details.txt", content: "YWJj" }],
+    };
+    const keptBack = await call("send_message", original);
+    expect((await asked(keptBack))["arguments"]).toEqual(original);
+    if (PICTURES !== undefined) {
+      const { page, until } = await openPage(`/a/${keptBack}`, { width: 390, height: 844 });
+      await until(`document.querySelector(".chat .approval") !== null`);
+      await page.run(
+        "document.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).forEach(a => a.finish())",
+      );
+      writeFileSync(join(PICTURES, "gmail-attached.png"), await page.picture());
+      await page.close();
+    }
+    expect(await gmailCalls()).toHaveLength(4);
+    await decide(keptBack, { allow: false, reason: "Make it Sunday" });
+    await says(keptBack, "assistant", "Make it Sunday");
+    const corrected = { ...original, body: "Come Sunday" };
+    const changed = await call("send_message", corrected);
+    expect((await asked(changed))["arguments"]).toEqual(corrected);
+    expect(await gmailCalls()).toHaveLength(4);
+    await decide(changed, { allow: true });
+    await says(changed, "assistant", "Gmail did send_message");
+    expect((await gmailCalls()).slice(4)).toMatchObject([{ action: "sent", mail: corrected }]);
+
+    const reply = await call("reply", { messageId: "m-1", body: "I will" });
+    expect((await asked(reply))["draft"]).toMatchObject({
+      to: ["host@example.com"],
+      subject: "Re: Food",
+    });
+    await decide(reply, { allow: true });
+    await says(reply, "assistant", "Gmail did reply");
+    expect((await gmailCalls()).at(-1)).toMatchObject({
+      name: "reply",
+      mail: { messageId: "m-1", body: "I will", to: ["host@example.com"] },
+    });
+    const forward = await call("forward", {
+      messageId: "m-1",
+      to: ["team@example.com"],
+      forwardText: "Message from the host",
+    });
+    expect((await asked(forward))["draft"]).toMatchObject({
+      subject: "Fwd: Food",
+      forwarded: { plaintextBody: "Bring biscuits", attachments: [{ filename: "menu.txt" }] },
+    });
+    await decide(forward, { allow: false });
+    await says(forward, "assistant", "refused");
+    expect(await gmailCalls()).toHaveLength(6);
+
+    const visitors = { to: ["venue@example.com"], subject: "Visitors", body: "See you there" };
+    for (const allow of [false, true]) {
+      const visitor = await call("send_message", visitors);
+      const first = await asked(visitor);
+      await decide(visitor, { allow: true });
+      const extra = await asked(visitor);
+      expect(extra["key"]).not.toBe(first["key"]);
+      expect(extra["draft"]).toMatchObject({
+        question: { message: expect.stringContaining("External recipient!") },
+      });
+      const prompt = (await gmailCalls()).at(-1);
+      expect(prompt).toMatchObject({ action: "ask", mail: visitors });
+      await decide(visitor, { allow });
+      await says(visitor, "assistant", allow ? "Gmail did send_message" : "refused");
+      expect((await gmailCalls()).at(-1)).toMatchObject({
+        action: allow ? "sent" : "ask",
+        requestState: prompt?.["requestState"],
+      });
+    }
+    expect((await gmailCalls()).slice(6).map((row) => row["action"])).toEqual([
+      "ask",
+      "ask",
+      "sent",
+    ]);
+
+    const editing = await start(send);
+    const initial = await asked(editing);
+    const edit = async (fileId: string) => {
+      const update = await call("update_draft", {
+        draftId: "r-1",
+        attachments: [{ filename: "plan.txt", id: fileId }],
+      });
+      await says(update, "assistant", "Gmail did update_draft");
+      await decide(editing, { allow: true });
+      const fresh = await asked(editing);
+      expect(fresh["draft"]).toMatchObject({ attachments: [{ filename: "plan.txt", id: fileId }] });
+      expect(await gmailCalls()).toHaveLength(9);
+      return fresh["key"];
+    };
+    const versions = [
+      initial["key"],
+      await edit("file-1"),
+      await edit("file-2"),
+      await edit("file-1"),
+    ];
+    expect(new Set(versions).size).toBe(4);
+    await expect(
+      worker.api("POST", `/approvals/${String(initial["key"])}`, {
+        agentId: editing,
+        taskId: initial["taskId"],
+        allow: true,
+      }),
+    ).rejects.toThrow("No pending approval");
+    await decide(editing, { allow: true });
+    await says(editing, "assistant", "Gmail did send_message");
+    expect((await gmailCalls()).slice(9)).toMatchObject([
+      { action: "ask" },
+      { action: "sent", mail: { attachments: [{ id: "file-1" }] } },
+    ]);
+
     await worker.api("PUT", "/connectors/gmail", { access: "read" });
     const { json: tools } = await worker.api("GET", "/connectors/tools");
     expect(tools).toContain("gmail.list_labels");
     expect(tools).not.toContain("gmail.create_draft");
     await worker.api("DELETE", "/connectors/gmail");
     await worker.api("DELETE", "/connectors/gmail-work");
+  });
+
+  it("checks a Superhuman draft in the mailbox again before sending it", async () => {
+    const draft = {
+      draft_id: "party",
+      to: "venue@example.com",
+      subject: "Party",
+      body: "Saturday",
+    };
+    const update = (body: string) =>
+      `/superhuman__create_or_update_draft ${JSON.stringify({ ...draft, body })}`;
+    const search = '/tool_search {"query":"superhuman email draft"}';
+    const id = await start(
+      [search, update(draft.body), '/superhuman__send_draft {"draft_id":"party"}'].join("\n"),
+    );
+    const first = await asked(id);
+    expect(first["draft"]).toMatchObject(draft);
+    const edited = await start([search, update("Sunday")].join("\n"));
+    await says(edited, "assistant", "Sunday");
+    const consent = (card: JsonObject) =>
+      worker.api("POST", `/approvals/${String(card["key"])}`, {
+        agentId: id,
+        taskId: card["taskId"],
+        allow: true,
+      });
+    await consent(first);
+    const next = await asked(id);
+    expect(next["draft"]).toMatchObject({ ...draft, body: "Sunday", question: { revised: true } });
+    expect(first["key"]).not.toBe(next["key"]);
+    const sent = async () =>
+      (await rows("/offline/superhuman")).filter((row) => row["draft_id"] === draft.draft_id);
+    expect(await sent()).toEqual([]);
+    await expect(consent(first)).rejects.toThrow("No pending approval");
+    await consent(next);
+    await says(id, "assistant", "Sent party");
+    expect(await sent()).toEqual([{ ...draft, body: "Sunday" }]);
   });
 
   it("adds an account to Superhuman", async () => {
@@ -3568,6 +3737,126 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("opens without a connection as it last was, and sends what was written there once there is one again", async () => {
+    const id = await start("Remember the milk");
+    await says(id, "assistant", "You said: Remember the milk");
+    // One whose answer was read would go to Done, which is folded.
+    await worker.api("POST", `/agents/${id}/pin`, { pinned: true });
+    const { page, until, press, send, shows, during } = await openPage(`/a/${id}`, {
+      width: 390,
+      height: 844,
+    });
+    const port = Number(new URL(worker.url).port);
+    /** As a phone does with an app it has ended: only what is on the device is still there. */
+    const openAgain = async () => {
+      await page.run("sessionStorage.clear(); window.isOld = true; location.reload()");
+      await until("window.isOld === undefined && document.readyState === 'complete'");
+    };
+    await during(async () => {
+      await shows("You said: Remember the milk");
+      await press(".chat .bar .only-narrow");
+      await press('button[aria-label="New agent"]');
+      await until(`document.querySelector('.start [aria-label="Model"]') !== null`);
+      await press('button[aria-label="Back"]');
+      await until(`${rowNamed("Remember the milk")} !== undefined`);
+      await until(
+        `caches.open("page").then((cache) => cache.match("/")).then((found) => found !== undefined)`,
+      );
+      await until(`Object.keys(localStorage).some((name) => name === "kept/chat/${id}")`);
+      await until(`localStorage.getItem("kept/places/1") !== null`);
+      try {
+        await worker.stop();
+        await openAgain();
+        await until(`${rowNamed("Remember the milk")} !== undefined`);
+        await shows("Showing the saved list.");
+
+        await press(`a[data-agent="${id}"]`);
+        await shows("You said: Remember the milk");
+        await send("And the bread");
+        await shows("Waiting for a connection");
+        await send("And a typo");
+        await until(`document.querySelectorAll(".said[data-leaving]").length === 2`);
+        await until(
+          `[...document.querySelectorAll(".said[data-leaving]")].some((one) => one.innerText.includes("typo") && (one.querySelector("button").click(), true))`,
+        );
+        await until(`${BOX}.textContent === "And a typo"`);
+        await page.run(
+          `(${BOX}.focus(), document.execCommand("selectAll"), document.execCommand("delete"))`,
+        );
+        await page.type("Half a thought");
+
+        await press(".chat .bar .only-narrow");
+        await press('button[aria-label="New agent"]');
+        await send("Buy eggs");
+        await until(`${rowNamed("Buy eggs")}?.innerText.includes("Waiting for a connection")`);
+
+        await openAgain();
+        await until(`${rowNamed("Buy eggs")}?.innerText.includes("Waiting for a connection")`);
+        await page.run(`${rowNamed("Buy eggs")}.querySelector("a").click()`);
+        await until(
+          `[...document.querySelectorAll(".said button")].some((one) => one.textContent === "Edit" && (one.click(), true))`,
+        );
+        await until(`location.pathname === "/new" && ${BOX}?.textContent === "Buy eggs"`);
+        await press('button[aria-label="Send"]');
+        await until(`${rowNamed("Buy eggs")}?.innerText.includes("Waiting for a connection")`);
+        await press(`a[data-agent="${id}"]`);
+        await shows("And the bread");
+        await until(`${BOX}.textContent === "Half a thought"`);
+      } finally {
+        worker = await startOffline({ port, state, build });
+      }
+      await says(id, "assistant", "You said: And the bread");
+      await until(`document.querySelector(".said[data-leaving]") === null`);
+      await vi.waitFor(async () => {
+        expect((await rows("/agents")).filter(({ task }) => task === "Buy eggs")).toHaveLength(1);
+      }, WAIT);
+      const said = await rows(`/agents/${id}/transcript`);
+      expect(
+        said.filter(({ role, text }) => role === "user" && String(text).includes("bread")),
+      ).toHaveLength(1);
+      expect(said.some(({ text }) => String(text).includes("typo"))).toBe(false);
+      await until(`!Object.keys(localStorage).some((name) => name.startsWith("unsent/"))`);
+      expect((await page.run(`${BOX}.textContent`)).value).toBe("Half a thought");
+    });
+  });
+
+  it("loads the page of a newer release once all of it is on the device, and never half a one", async () => {
+    const { page, until, shows, during } = await openPage("/new?project=none");
+    const cache = `const cache = await caches.open("page"); const html = await (await cache.match("/"))?.text();`;
+    /** Has the device keep an older page, whose script is there or not, and opens that. */
+    const openOlder = async (hasScript: boolean) => {
+      // This page's own look for a newer one is over once the service worker, which takes one at a time, has answered.
+      await page.run("navigator.serviceWorker.ready.then(() => fetch('/')).then(() => {})");
+      await until("navigator.serviceWorker.controller !== null");
+      await page.run(`(async () => {
+        ${cache}
+        const script = /\\/assets\\/index-[\\w-]+\\.js/.exec(html)[0];
+        const says = (type) => ({ headers: { "content-type": type } });
+        if (${hasScript}) {
+          const code = \`sessionStorage.setItem("ran", "older"); import("\${script}")\`;
+          await cache.put("/assets/index-older.js", new Response(code, says("text/javascript")));
+        }
+        await cache.put("/", new Response(html.replaceAll(script, "/assets/index-older.js"), says("text/html")));
+        window.isOld = true;
+        location.reload();
+      })()`);
+      await until(
+        `window.isOld === undefined && document.scripts[0]?.src.includes("older") === false`,
+      );
+      await shows("Claude Opus");
+      await until(
+        `(async () => { ${cache} return html.includes("older") === false && (await cache.match("/assets/index-older.js")) === undefined; })()`,
+      );
+    };
+    await during(async () => {
+      await shows("Claude Opus");
+      await openOlder(false);
+      expect((await page.run(`sessionStorage.getItem("ran")`)).value).toBeNull();
+      await openOlder(true);
+      expect((await page.run(`sessionStorage.getItem("ran")`)).value).toBe("older");
+    });
+  });
+
   it("doesn't bring back an accepted new task when the tab reloads before the reply", async () => {
     const { page, until, send, shows, during } = await openPage("/new?project=none");
     await during(async () => {
@@ -3781,35 +4070,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await touch("pointermove", plus, -14);
       await touch("pointerup", plus, -14);
       await until(`location.pathname === "/new" && location.search === ""`);
-
-      await back();
-      const way = (name: string) => `${item}.parentElement.querySelector('[data-way="${name}"]')`;
-      await touch("pointerdown", plus);
-      await until(`${item} !== undefined`);
-      await touch("pointermove", way("screenshot"));
-      await until(`${way("screenshot")}.dataset.over === ""`);
-      await touch("pointerup", way("screenshot"));
-      await until(`document.querySelector(".hold-new [data-stays]") !== null`);
-      await page.run(`(() => {
-        const input = document.querySelector('.hold-new input[type="file"]');
-        const picked = new DataTransfer();
-        picked.items.add(new File(["a picture"], "IMG_7.svg", { type: "image/svg+xml" }));
-        input.files = picked.files;
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-      })()`);
-      await until(`location.search.startsWith("?project=")`);
-      await until(`${BOX}?.textContent.includes("IMG_7.svg") === true`);
-
-      await page.run(
-        "navigator.mediaDevices.getUserMedia = () => new Promise(() => {}); history.back()",
-      );
-      await until(`location.pathname === "/" && ${isShut}`);
-      await touch("pointerdown", plus);
-      await until(`${item} !== undefined`);
-      await touch("pointermove", way("call"));
-      await touch("pointerup", way("call"));
-      await until(`location.search.startsWith("?project=")`);
-      await until(`document.querySelector(".chat")?.innerText.includes("Hang up") === true`);
     });
   });
 
@@ -3830,13 +4090,48 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const row = `document.querySelector(".list > .bar .filters")`;
     const chosen = `${row}.querySelector("[aria-pressed=true]")`;
     const atStart = `${chosen} !== null && Math.abs(${chosen}.getBoundingClientRect().left - ${row}.getBoundingClientRect().left - 20) <= 1`;
+    /** As quick a flick for the page on a machine that is busy. */
     const flick = async (from: number, to: number, y: number) => {
-      await page.touch("touchStart", from, y);
+      const began = Date.now();
+      await page.touch("touchStart", from, y, began);
       for (let part = 1; part <= 5; part += 1) {
-        await page.touch("touchMove", from + ((to - from) * part) / 5, y);
+        await page.touch("touchMove", from + ((to - from) * part) / 5, y, began + part * 10);
       }
-      await page.touch("touchEnd");
+      await page.touch("touchEnd", undefined, undefined, began + 60);
     };
+    /** Holds the row where it is a little after the next finger lifts, still on its way, until a project is pressed. */
+    const holdOnTheWay = () =>
+      page.run(`(() => {
+        const row = ${row};
+        const ask = window.requestAnimationFrame.bind(window);
+        const cancel = window.cancelAnimationFrame.bind(window);
+        const held = new Map();
+        let liftedAt = Infinity;
+        window.isHeld = false;
+        window.requestAnimationFrame = (run) => {
+          const id = ask((now) => {
+            window.isHeld ||= row.scrollLeft > liftedAt;
+            if (window.isHeld) {
+              held.set(id, run);
+            } else {
+              run(now);
+            }
+          });
+          return id;
+        };
+        window.cancelAnimationFrame = (id) => {
+          held.delete(id);
+          cancel(id);
+        };
+        window.addEventListener("pointerup", () => (liftedAt = row.scrollLeft), { capture: true, once: true });
+        row.addEventListener("click", () => {
+          window.requestAnimationFrame = ask;
+          window.cancelAnimationFrame = cancel;
+          window.isHeld = false;
+          liftedAt = Infinity;
+          held.forEach((run) => ask(run));
+        }, { capture: true, once: true });
+      })()`);
     await during(async () => {
       await page.enableTouch();
       await until(`${row}?.querySelectorAll("button").length >= 6`);
@@ -3858,12 +4153,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
           window.presses += 1;
           const { left, right } = target.getBoundingClientRect();
           Object.assign(window.landings.at(-1) ?? {}, { still: row.scrollLeft, left, right });
-        }, { capture: true });
+        });
       })()`);
 
+      await holdOnTheWay();
       await flick(220, 60, y);
-      await until(`${row}.scrollLeft > 120`);
-      const { value: left } = await page.run(`${row}.scrollLeft`);
+      await until("window.isHeld");
+      const { value: heldAt } = await page.run(`${row}.scrollLeft`);
       await page.touch("touchStart", 150, y);
       await page.touch("touchEnd");
       await until(`${chosen} !== null`);
@@ -3871,9 +4167,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
         const { at, x, still, left, right } = window.landings.at(-1);
         return { at, still, near: left - 5 <= x && x <= right + 5, presses: window.presses };
       })()`);
-      expect(landed).toMatchObject({ near: true, presses: 1 });
-      expect(isJsonObject(landed) && landed["at"] === landed["still"]).toBe(true);
-      expect(isJsonObject(landed) && Number(landed["at"]) > Number(left)).toBe(true);
+      expect(landed).toEqual({ at: heldAt, still: heldAt, near: true, presses: 1 });
       await until(atStart);
 
       await flick(150, 330, y);
@@ -3895,6 +4189,101 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(
         `${chosen} === null && ${row}.style.getPropertyValue("--room-end") === "0px" && Math.abs(${row}.getBoundingClientRect().right - ${last}.getBoundingClientRect().right - 16) <= 1`,
       );
+    });
+  });
+
+  it("starts a new agent with what is said while a phone's + is pulled to the left and held", async () => {
+    const { json: shed } = await worker.api("POST", "/projects", { name: "Shed" });
+    const project = isJsonObject(shed) ? shed["id"] : undefined;
+    await start("Paint the door", project === undefined ? {} : { project });
+    const { page, until, shows, during } = await openPage("/", { width: 390, height: 844 });
+    const touch = (kind: string, left = 0) =>
+      page.run(`(() => {
+        const plus = document.querySelector(".hold-new .new");
+        const { x, y } = plus.getBoundingClientRect();
+        plus.dispatchEvent(new PointerEvent(${JSON.stringify(kind)}, {
+          clientX: x + 28 - ${left}, clientY: y + 28, pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, bubbles: true,
+        }));
+      })()`);
+    const is = (phase: string) =>
+      until(`document.querySelector(".pull")?.dataset.phase === "${phase}"`);
+    const isGone = () =>
+      until(
+        `document.querySelector(".pull") === null && window.mics.every((one) => one.readyState === "ended")`,
+      );
+    const pull = async () => {
+      await touch("pointerdown");
+      await touch("pointermove", 60);
+      await is("pulled");
+      await touch("pointermove", 200);
+    };
+    await during(async () => {
+      await until(`${rowNamed("Paint the door")} !== undefined`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.says = "Oil the hinges slowly";
+        window.asked = [];
+        window.mics = [];
+        window.fetch = async (input, init) => {
+          if (String(input).endsWith("/voice/transcribe")) {
+            return window.says === "" ? new Response("", { status: 422 }) : new Response(window.says);
+          }
+          if (String(input) === "/api/agents" && init?.method === "POST") {
+            window.asked.push(JSON.parse(init.body));
+            if (window.refuses) return Response.json({ error: "No room." }, { status: 503 });
+          }
+          return ask(input, init);
+        };
+        const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (of) => {
+          const stream = await open(of);
+          window.mics.push(...stream.getTracks());
+          return stream;
+        };
+      })()`);
+
+      await pull();
+      await touch("pointerup", 200);
+      await isGone();
+      expect((await page.run("window.asked.length")).value).toBe(0);
+
+      await pull();
+      await is("arming");
+      await is("listening");
+      await touch("pointermove", 20);
+      await is("back");
+      await touch("pointerup", 20);
+      await isGone();
+      expect((await page.run("window.asked.length")).value).toBe(0);
+
+      await pull();
+      await is("listening");
+      await touch("pointerup", 200);
+      await until(`${rowNamed("Oil the hinges slowly")}?.querySelector(".sign .busy") !== null`);
+      await until("window.asked.length === 1");
+      expect((await page.run("window.asked[0]")).value).toMatchObject({
+        task: "Oil the hinges slowly",
+        project,
+      });
+      await isGone();
+      expect((await page.run("location.pathname")).value).toBe("/");
+
+      await page.run('window.says = ""');
+      await pull();
+      await is("listening");
+      await touch("pointerup", 200);
+      await shows("I didn’t hear anything, so no agent started.");
+      await isGone();
+
+      await page.run('window.says = "Mend the roof"; window.refuses = true');
+      await pull();
+      await is("listening");
+      await touch("pointerup", 200);
+      await shows("The new agent didn’t start: No room. What you said is in New agent.");
+      await until(`${rowNamed("Mend the roof")} === undefined`);
+      await isGone();
+      await page.run(`document.querySelector(".hold-new .new").click()`);
+      await until(`${BOX}?.textContent === "Mend the roof"`);
     });
   });
 
@@ -4025,6 +4414,81 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     const said = await rows(`/agents/${id}/transcript`);
     expect(said.filter(({ role }) => role === "user")).toHaveLength(1);
+  });
+
+  it("shows pictures in the message box where they stand, and sends them once they are uploaded", async () => {
+    const id = await start("Wait for pictures");
+    await says(id, "assistant", "You said: Wait for pictures");
+    const { page, until, write, press, during } = await openPage(`/a/${id}`, {
+      width: 390,
+      height: 844,
+    });
+    const drop = (name: string) =>
+      page.run(`(() => {
+        const bytes = Uint8Array.from(atob("${DOT.toString("base64")}"), (one) => one.charCodeAt(0));
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([bytes], ${JSON.stringify(name)}, { type: "image/png" }));
+        const at = document.querySelector(".rows");
+        for (const kind of ["dragover", "drop"]) {
+          at.dispatchEvent(new DragEvent(kind, { bubbles: true, cancelable: true, dataTransfer }));
+        }
+      })()`);
+    const chips = (count: number, inside = "") =>
+      until(`document.querySelectorAll(".field .file-chip${inside}").length === ${count}`);
+    await during(async () => {
+      await until(`${BOX} !== null`);
+      await page.run(`(() => {
+        const post = XMLHttpRequest.prototype.send;
+        window.uploads = [];
+        XMLHttpRequest.prototype.send = function (body) {
+          window.uploads.push({
+            go: () => post.call(this, body),
+            fail: () => this.dispatchEvent(new Event("error")),
+          });
+        };
+      })()`);
+      const settle = (how: "go" | "fail") =>
+        until(`window.uploads.length > 0 && (window.uploads.shift().${how}(), true)`);
+
+      await write("Make ");
+      await drop("one.png");
+      await chips(1, " [role=progressbar]");
+      await page.type("look like ");
+      await drop("two.png");
+      await chips(2, " img");
+      await settle("go");
+      await settle("fail");
+      await until(`document.querySelector(".send").disabled`);
+      await press('[aria-label="Retry two.png"]');
+      await press(".send");
+      await chips(0);
+      await until(
+        `document.querySelectorAll(".said[data-leaving] .chip-picture img").length === 2 && document.querySelector(".said[data-leaving]").innerText.includes("Uploading…")`,
+      );
+      await settle("go");
+      await says(id, "user", "Make [Image 1] look like [Image 2]");
+      await until(
+        `document.querySelectorAll(".said:not([data-leaving]) .chip-picture img").length === 2`,
+      );
+
+      await drop("three.png");
+      await press('[aria-label="Remove three.png"]');
+      await chips(0);
+      await page.run("window.uploads.length = 0");
+      await write("Later ");
+      await drop("four.png");
+      await chips(1);
+      await press('[aria-label^="All agents"]');
+      await until(`location.pathname === "/" && ${BOX} === null`);
+      await settle("go");
+      await until(
+        `[...document.querySelectorAll("h2 button[aria-expanded=false]")].every((group) => (group.click(), true))`,
+      );
+      await press(`a[href="/a/${id}"]`);
+      await chips(1, ":not(:has([role=progressbar])) img");
+      await press(".send");
+      await says(id, "user", "Later [Image 1]");
+    });
   });
 
   it("gives text of several lines the whole message box, and keeps the setup of a new agent in sight above it", async () => {

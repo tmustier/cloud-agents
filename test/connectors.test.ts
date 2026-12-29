@@ -6,6 +6,7 @@ import {
   accountLinkIn,
   accountsIn,
   addedConnectorsText,
+  agentCatalog,
   CONNECTORS,
   connectorById,
   connectionFailure,
@@ -62,6 +63,40 @@ describe("connector gating", () => {
       gate(monaco, { name: "get_thing", annotations: { readOnlyHint: false } }),
     ).toBeUndefined();
     expect(gate(monaco, { name: "custom_query", annotations: { readOnlyHint: true } })).toBe("run");
+  });
+
+  it.each([
+    ["gmail", "send_message"],
+    ["gmail", "forward"],
+    ["gmail", "reply"],
+    ["superhuman", "send_draft"],
+    ["superhuman", "send_email"],
+  ])("gates %s %s even when open or labelled as a read", (service, name) => {
+    const connector = parseAddedConnector("work", { service, access: "open" });
+    const tool = { name, annotations: { readOnlyHint: true } };
+    expect(gate(connector, { name })).toBe("approve");
+    expect(gate(connector, tool)).toBe("approve");
+    expect(isRead(connector, tool)).toBe(false);
+    expect(gate(withAccess(connector, "read"), tool)).toBeUndefined();
+    expect(gate(withAccess(connector, "write"), tool)).toBe("approve");
+    const custom = parseAddedConnector("post", { url: connector.url, access: "open" });
+    expect(gate(custom, tool)).toBe("approve");
+  });
+
+  it("gates sends from a catalog returned by an older Control too", () => {
+    const work = parseAddedConnector("post", { service: "gmail", access: "open" });
+    const old = {
+      connector: work.id,
+      name: "reply",
+      gate: "run" as const,
+      read: true,
+      description: "",
+      inputSchemaJson: "{}",
+    };
+    expect(agentCatalog([old], [work])).toMatchObject([
+      { gate: "approve", read: false, mail: "gmail" },
+    ]);
+    expect(agentCatalog([old], [withAccess(work, "read")])).toEqual([]);
   });
 
   it("runs changes in Linear without approval, and marks them as not repeatable", () => {

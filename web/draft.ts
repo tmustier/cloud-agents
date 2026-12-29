@@ -1,13 +1,23 @@
 import type { ComposerValue } from "@earendil-works/elanor-react";
 import type { TimelineFile } from "../src/timeline.ts";
+import { fileMark, imageMark } from "../src/image-marks.ts";
 import { api } from "./api.ts";
+import { dropUnsent, leaveUnsentToTab, namesIn, putUnsent, unsentOf } from "./unsent.ts";
 
 /**
- * A chip in a message: an attached file, on its way until it has `file`, an answer quoted whole, a file the agent has, a
+ * A chip in a message: an attached file, which the server has once it has `file`, an answer quoted whole, a file the agent has, a
  * comment on a line it changed, or what was picked in a live page, whose `state` lets that page draw it again.
  */
 export type MessageChip =
-  | { kind: "file"; id: string; label: string; file?: TimelineFile; voice?: boolean }
+  | {
+      kind: "file";
+      id: string;
+      label: string;
+      /** The content type it was picked with. */
+      type?: string;
+      file?: TimelineFile;
+      voice?: boolean;
+    }
   | { kind: "quote"; id: string; label: string; text: string }
   | { kind: "path"; id: string; label: string; path: string }
   | { kind: "comment"; id: string; label: string; on: string; code: string; text: string }
@@ -15,13 +25,36 @@ export type MessageChip =
 
 export type Message = ComposerValue<MessageChip>;
 
+export type FileChip = Extract<MessageChip, { kind: "file" }>;
+
 export type Written = { text: string; files: Array<string> };
 
-/** What is sent: the words with quotes as Markdown, and the ids of the files. */
+export const fileChipsOf = (message: Message): Array<FileChip> =>
+  message.flatMap((part) => (typeof part !== "string" && part.kind === "file" ? [part] : []));
+
+/** The ids of those files of `message` that the server has. */
+export const uploadedIn = (message: Message): Array<string> =>
+  fileChipsOf(message).flatMap(({ file }) => (file === undefined ? [] : [file.id]));
+
+export const isPicture = ({ type, file }: FileChip): boolean =>
+  (file?.contentType ?? type ?? "").startsWith("image/");
+
+/** What is sent: the words with quotes as Markdown and marks where files are, and the ids of the files. */
 export function toSend(message: Message): Written {
   const files: Array<string> = [];
   let voice = false;
-  const text = message
+  let pictures = 0;
+  let isAfterMark = false;
+  const spaced = message.flatMap((part, index): Message => {
+    const previous = message[index - 1];
+    const isMark = typeof part !== "string" && part.kind === "file" && !part.voice;
+    const needsSpace = isMark
+      ? isAfterMark || (typeof previous === "string" && /\S$/.test(previous))
+      : isAfterMark && typeof part === "string" && /^[\p{L}\p{N}]/u.test(part);
+    isAfterMark = isMark;
+    return needsSpace ? [" ", part] : [part];
+  });
+  const text = spaced
     .map((part) => {
       if (typeof part === "string") {
         return part;
@@ -48,7 +81,11 @@ export function toSend(message: Message): Written {
         voice = true;
         return "";
       }
-      return part.label;
+      if (isPicture(part)) {
+        pictures += 1;
+        return imageMark(pictures);
+      }
+      return fileMark(part.label);
     })
     .join("")
     .replaceAll(/[ \u00a0]*\n{2,}[ \u00a0]*/g, "\n\n")
@@ -62,11 +99,6 @@ export const needsAudioModel = (message: Message, model: string | undefined): bo
   model !== AUDIO_MODEL &&
   message.some((part) => typeof part !== "string" && part.kind === "file" && part.voice === true);
 
-export const uploading = (message: Message): boolean =>
-  message.some(
-    (part) => typeof part !== "string" && part.kind === "file" && part.file === undefined,
-  );
-
 const flat = (messages: ReadonlyArray<Message>): Message =>
   messages.flatMap((message, index) => (index === 0 ? message : ["\n\n", ...message]));
 
@@ -77,8 +109,8 @@ export const before = (written: Message, now: Message): Message =>
 type Pending = { message: Message; key: string };
 
 /**
- * A draft as this tab keeps it. The Worker has it too once `isSaved`, and it alone keeps it when the tab is gone:
- * nothing written stays on the device. `pending` holds messages on the way, `leaving` those from an older release.
+ * A draft as this tab keeps it. The Worker has it too once `isSaved`, and it alone keeps it when the tab is gone; until
+ * then the device does. `pending` holds messages on the way, `leaving` those from an older release.
  */
 type Kept = {
   message: Message;
@@ -95,6 +127,7 @@ const SAVE_MS = 700;
 const MOST_AFTER_PAGE = 60_000;
 
 const PREFIX = "draft/";
+const UNSENT = "draft/";
 const flying = new Map<string, Set<string>>();
 const due = new Map<string, ReturnType<typeof setTimeout>>();
 const saving = new Map<string, Promise<void>>();
@@ -115,6 +148,21 @@ function write(key: string, kept: Kept | undefined): void {
     sessionStorage.removeItem(PREFIX + key);
   } else {
     sessionStorage.setItem(PREFIX + key, JSON.stringify(kept));
+  }
+  if (kept === undefined || kept.isSaved) {
+    dropUnsent(UNSENT + key);
+  } else {
+    const { pending: _, ...draft } = kept;
+    putUnsent(UNSENT + key, draft);
+  }
+}
+
+/** Takes in the drafts that the last page here could not give the Worker. */
+export function adoptUnsentDrafts(): void {
+  for (const [key, kept] of unsentOf<Kept>(UNSENT)) {
+    if (read(key) === undefined) {
+      write(key, kept);
+    }
   }
 }
 
@@ -193,21 +241,18 @@ function saveSoon(key: string): void {
   }
 }
 
-const withoutUploads = (message: Message): Message =>
-  message.filter(
-    (part) => typeof part === "string" || part.kind !== "file" || part.file !== undefined,
-  );
-
-/** Keeps what the box for `key` holds, without files still on their way: in this tab at once, on the Worker soon. */
+/** Keeps what the box for `key` holds: in this tab at once, on the Worker soon. */
 export function storeDraft(key: string, message: Message): void {
   const kept = read(key);
-  const next = withoutUploads(message);
   const leaving = isFlying(key) ? kept?.leaving : undefined;
-  if (JSON.stringify(kept?.message ?? []) === JSON.stringify(next) && kept?.leaving === leaving) {
+  if (
+    JSON.stringify(kept?.message ?? []) === JSON.stringify(message) &&
+    kept?.leaving === leaving
+  ) {
     return;
   }
   write(key, {
-    message: next,
+    message,
     revision: kept?.revision ?? "",
     edit: crypto.randomUUID(),
     isSaved: false,
@@ -215,6 +260,26 @@ export function storeDraft(key: string, message: Message): void {
     ...(kept?.pending !== undefined && { pending: kept.pending }),
   });
   saveSoon(key);
+}
+
+/** Says in the draft for `key`, and in what is sent from it, that the server has the file of the chip `id`. */
+export function placeFile(key: string, id: string, file: TimelineFile): void {
+  const place = (message: Message): Message =>
+    message.map((part) =>
+      typeof part !== "string" && part.kind === "file" && part.id === id
+        ? { ...part, label: file.name, file }
+        : part,
+    );
+  const kept = read(key);
+  if (kept?.pending !== undefined) {
+    write(key, {
+      ...kept,
+      pending: kept.pending.map((one) => ({ ...one, message: place(one.message) })),
+    });
+  }
+  if (kept !== undefined) {
+    storeDraft(key, place(kept.message));
+  }
 }
 
 /**
@@ -244,7 +309,8 @@ export function keepWhileSent(key: string, message: Message, id: string): () => 
   active.add(id);
   flying.set(key, active);
   const { leaving: _, ...kept } = read(key) ?? { message: [], isSaved: true };
-  write(key, { ...kept, pending: [...(kept.pending ?? []), { key: id, message }] });
+  const others = (kept.pending ?? []).filter((one) => one.key !== id);
+  write(key, { ...kept, pending: [...others, { key: id, message }] });
   return () => {
     active.delete(id);
     if (active.size === 0) {
@@ -367,11 +433,6 @@ export async function newerDraft(
   }
 }
 
-/** Every name `storage` has something under. */
-export function namesIn(storage: Storage): Array<string> {
-  return Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "");
-}
-
 const keysHere = (): Array<string> =>
   namesIn(sessionStorage).flatMap((name) =>
     name.startsWith(PREFIX) ? [name.slice(PREFIX.length)] : [],
@@ -379,6 +440,7 @@ const keysHere = (): Array<string> =>
 
 /** Forgets the drafts the Worker has. What it could not be given yet stays, for as long as this tab does. */
 export function forgetSavedDrafts(): void {
+  leaveUnsentToTab();
   counts.clear();
   reads.clear();
   for (const key of keysHere()) {

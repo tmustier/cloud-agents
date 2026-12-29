@@ -57,6 +57,7 @@ import { objectName } from "./object-name.ts";
 import {
   Approval,
   approvalExtension,
+  approvalVersion,
   approvalPrompts,
   resultTask,
   approvalReceipts,
@@ -128,10 +129,11 @@ import { callText, noteFromWatchdog, Watchdog } from "./watchdog";
 import type { RunningCall, WatchdogTiming, Work } from "./watchdog";
 import { parseWorkerName, workerIssuesUrl } from "./worker-watch";
 import { controlNameForOwner, searchNameForOwner } from "./auth";
-import { addedConnectorsText } from "./connector-policy";
+import { addedConnectorsText, agentCatalog } from "./connector-policy";
 import type { CatalogTool, Connector } from "./connector-policy";
-import { questionText, yesTo } from "./connector-question";
-import type { QuestionText } from "./connector-question";
+import { gmailOnce, questionText, yesTo } from "./connector-question";
+import type { ConnectorAnswer, ConnectorQuestion } from "./connector-question";
+import { mailArguments, mailSnapshot, sameMail } from "./mail";
 import { CONNECTORS, ConnectorProxyPool, connectorExtensions, toolName } from "./connectors";
 import type { AgentChanges, WorkspaceChanges } from "./changes";
 import type { SpawnAgentInput } from "./control";
@@ -748,7 +750,9 @@ export class Agent extends DurableObject<Env> {
         )) {
           this.registry.install(extension);
         }
-        const gated = new Set(catalog.filter((tool) => tool.gate === "approve").map(toolName));
+        const gated = new Map(
+          catalog.filter((tool) => tool.gate === "approve").map((tool) => [toolName(tool), tool]),
+        );
         const agentId = this.#selfId();
         this.registry.install(
           defineExtension({
@@ -801,15 +805,14 @@ export class Agent extends DurableObject<Env> {
               return !("problem" in typing) && typing.approve;
             },
             (task) => this.#approvalIdentity(owner, task),
-            async (ask, args) => {
-              const ctrl = await this.#control();
-              const draft = await this.#draftOf(ask.tool, args);
-              return ctrl.requestApproval(
-                agentId,
-                draft === undefined ? ask : { ...ask, draftJson: JSON.stringify(draft) },
-              );
-            },
+            async (ask) => (await this.#control()).requestApproval(agentId, ask),
             this.#approvalReceipts.remember,
+            (name, args) => {
+              const tool = gated.get(name);
+              return tool?.mail === undefined
+                ? this.#draftOf(name, args)
+                : mailSnapshot(this.connectors, tool, args);
+            },
           ),
         );
         const showStep = (step: string | undefined) =>
@@ -1212,7 +1215,9 @@ export class Agent extends DurableObject<Env> {
     for (const wait of CATALOG_RETRY_MS) {
       try {
         const control = this.#controlFor(owner);
-        return [await control.connectorCatalog(), await control.connectorList()];
+        const tools = await control.connectorCatalog();
+        const connectors = await control.connectorList();
+        return [agentCatalog(tools, connectors), connectors];
       } catch (error) {
         // oxlint-disable-next-line no-console -- Cloudflare Workers Observability ingests structured JSON from console.log.
         console.log(
@@ -4688,61 +4693,133 @@ export class Agent extends DurableObject<Env> {
     return { first: Number(live.run.first), running, partial };
   }
 
-  /** Runs a connector's tool. A question by its server goes to the owner as an approval, and the call sleeps until they answer. */
+  /** Resume a connector's challenge with its answer, not by attempting the original write again. */
   async #callConnector(
     tool: CatalogTool,
     args: JsonObject,
     api: ToolExecutionApi,
     context: Parameters<ToolRegistration["execute"]>[2],
   ): Promise<ToolExecutionResult | ToolPark> {
-    let outcome = await this.connectors.ask(tool.connector, tool.name, args, {
-      retryable: tool.read,
-    });
-    if (!("question" in outcome)) {
-      return { output: outcome.content, isError: outcome.isError };
-    }
-    const question = questionText(outcome.question);
-    const answer = yesTo(outcome.question);
-    if (answer === undefined) {
-      return notRun(
-        `${tool.connector} asks for more than a yes, which your owner can't fill in here, so it was not run: ${JSON.stringify(outcome.question.requests)}`,
-      );
-    }
     const name = toolName(tool);
-    const argumentsJson = JSON.stringify(args);
-    const key = await digest(name, `${argumentsJson}\n${JSON.stringify(question)}`);
-    const state = await api.readSignal(Approval, key, context);
-    if (state?.kind === "expired") {
-      return notRun(UNANSWERED);
+    const taskId = String(api.taskId);
+    let previous: string | undefined;
+    let answer: ConnectorAnswer | undefined;
+    if (api.wake !== undefined) {
+      if (api.wake.reason !== "signal") {
+        return notRun(UNANSWERED);
+      }
+      previous = api.wake.key;
+      const decision = await api.readSignal(Approval, previous, context);
+      if (decision?.kind !== "value") {
+        return notRun(UNANSWERED);
+      }
+      this.#approvalReceipts.remember(taskId, previous);
+      if (!decision.value.allow) {
+        return notRun(refusal(decision.value.reason));
+      }
+      const saved = api.checkpoint;
+      if (
+        !isJsonObject(saved) ||
+        saved["key"] !== previous ||
+        saved["mail"] !== (tool.mail ?? null)
+      ) {
+        return notRun("The original connector confirmation is no longer available. Nothing sent.");
+      }
+      const response = saved["answer"];
+      if (isJsonObject(response) && isJsonObject(response["inputResponses"])) {
+        answer = {
+          inputResponses: response["inputResponses"],
+          ...(typeof response["requestState"] === "string" && {
+            requestState: response["requestState"],
+          }),
+        };
+      } else if (response !== undefined || tool.mail === undefined) {
+        return notRun("The connector confirmation could not be restored. Nothing sent.");
+      }
     }
-    if (state !== undefined) {
-      this.#approvalReceipts.remember(String(api.taskId), key);
-    }
-    let decision: { allow: boolean; reason?: string | undefined } | undefined = state?.value;
-    if (decision === undefined && (await this.#isApproved(tool, args, question, api.taskId))) {
-      decision = { allow: true };
-    }
-    if (decision === undefined) {
-      const until = await api.memo(`approvals.until.${key}`, api.now() + APPROVAL_WAIT_MS, context);
+
+    const askAgain = async (
+      draft: JsonObject | undefined,
+      question?: ConnectorQuestion,
+    ): Promise<ToolExecutionResult | ToolPark> => {
       const owner = await this.#owner();
-      const draft = await this.#draftOf(name, args);
-      decision = await this.#controlFor(owner).requestApproval(this.#selfId(), {
+      const argumentsJson = JSON.stringify(args);
+      const key = await digest(name, JSON.stringify([previous, argumentsJson, draft, question]));
+      const until = api.now() + APPROVAL_WAIT_MS;
+      const card = {
+        ...draft,
+        question: question === undefined ? { revised: true } : questionText(question),
+      };
+      const existing = await this.#controlFor(owner).requestApproval(this.#selfId(), {
         ...(await this.#approvalIdentity(owner, api.taskId)),
-        taskId: String(api.taskId),
+        taskId,
         key,
         tool: name,
         argumentsJson,
-        draftJson: JSON.stringify({ ...draft, question }),
+        draftJson: JSON.stringify(card),
         until,
       });
-      if (decision === undefined) {
-        return { kind: "sleep", signals: [Approval.key(key)], until };
+      if (existing !== undefined) {
+        return notRun(
+          existing.allow
+            ? "This connector confirmation was already used."
+            : refusal(existing.reason),
+        );
+      }
+      return {
+        kind: "sleep",
+        signals: [Approval.key(key)],
+        until,
+        checkpoint: {
+          key,
+          mail: tool.mail ?? null,
+          ...(question !== undefined && { answer: yesTo(question) }),
+        },
+      };
+    };
+
+    let draft: JsonObject | undefined;
+    if (tool.mail !== undefined) {
+      previous ??= (await approvalVersion(api, context, name, args)).key;
+      const control = await this.#control();
+      const card = await control.approvedCard(this.#selfId(), taskId, previous);
+      if (card === undefined) {
+        return notRun("No approval for this email. Nothing sent.");
+      }
+      draft = await mailSnapshot(this.connectors, tool, args);
+      if (card.draftJson === undefined || !sameMail(parseJsonObject(card.draftJson), draft)) {
+        return askAgain(draft);
       }
     }
-    if (!decision.allow) {
-      return notRun(refusal(decision.reason));
+    const sending = draft === undefined ? args : mailArguments(tool, args, draft);
+    let outcome = await this.connectors.ask(tool.connector, tool.name, sending, {
+      retryable: tool.read && answer === undefined,
+      ...(answer !== undefined && { answer }),
+    });
+    if ("question" in outcome && answer === undefined) {
+      const { question } = outcome;
+      const once = yesTo(question);
+      if (once === undefined) {
+        return notRun(
+          `${tool.connector} asks for more than a yes, which your owner can't fill in here, so it was not run: ${JSON.stringify(question.requests)}`,
+        );
+      }
+      if (draft !== undefined) {
+        const current = await mailSnapshot(this.connectors, tool, args);
+        if (!sameMail(draft, current)) {
+          return askAgain(current);
+        }
+      }
+      if (
+        tool.mail !== "gmail" ||
+        draft === undefined ||
+        !gmailOnce(question, tool.name) ||
+        !isSaidByCard(questionText(question).message, sending, draft)
+      ) {
+        return askAgain(draft ?? (await this.#draftOf(name, args)), question);
+      }
+      outcome = await this.connectors.ask(tool.connector, tool.name, sending, { answer: once });
     }
-    outcome = await this.connectors.ask(tool.connector, tool.name, args, { answer });
     return "question" in outcome
       ? notRun(`${tool.connector} asked again after your owner said yes, so it may not have run.`)
       : { output: outcome.content, isError: outcome.isError };
@@ -4767,29 +4844,6 @@ export class Agent extends DurableObject<Env> {
       resultTaskId: resultTask(task, live?.nestedTools),
       ...(prompts !== undefined && { prompts }),
     };
-  }
-
-  /** Whether the owner's yes to this call, before it ran, was to all that its server asks now. */
-  async #isApproved(
-    tool: CatalogTool,
-    args: JsonObject,
-    question: QuestionText,
-    taskId: TaskId,
-  ): Promise<boolean> {
-    if (tool.gate !== "approve") {
-      return false;
-    }
-    const key = await digest(toolName(tool), JSON.stringify(args));
-    const control = await this.#control();
-    const card = await control.approvedCard(this.#selfId(), String(taskId), key);
-    return (
-      card !== undefined &&
-      isSaidByCard(
-        question.message,
-        args,
-        card.draftJson === undefined ? undefined : parseJsonObject(card.draftJson),
-      )
-    );
   }
 
   /** The draft that a call of `tool` names by its number, as the same service last returned it to this agent. */

@@ -1,7 +1,13 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 import { askView, gmailDraft, isSaidByCard } from "../src/ask-view.ts";
-import { questionIn, questionText, wantsToAsk, yesTo } from "../src/connector-question.ts";
+import {
+  gmailOnce,
+  questionIn,
+  questionText,
+  wantsToAsk,
+  yesTo,
+} from "../src/connector-question.ts";
 
 const asks = (requestedSchema: JsonObject, message = "Send it?") => ({
   resultType: "input_required",
@@ -85,7 +91,10 @@ describe("a question by a connector's server", () => {
     const draft = gmailDraft(
       '{"id":"r-1","subject":"Hi","toRecipients":["a@example.com"],"plaintextBody":"Hello"}',
     );
-    const asked = { message: "To: a＠example.\u2060com\n\nBody:\nHello", answers: "Allow? Once" };
+    const asked = {
+      message: "To: a＠example.\u2060com\n\nSubject: Hi\n\nBody:\nHello",
+      answers: "Allow? Once",
+    };
     expect(
       askView("gmail__send_message", { draftId: "r-1" }, { ...draft, question: asked }),
     ).toEqual({
@@ -104,6 +113,40 @@ describe("a question by a connector's server", () => {
     const unseen = askView("gmail__send_message", { draftId: "r-1" }, { question: asked });
     expect(unseen.body).toBe(asked.message);
     expect(unseen.fields[0]).toEqual({ name: "DraftId", value: "r-1" });
+  });
+
+  it("shares a yes only with a single known allow-once field and no new warning", () => {
+    const choice = {
+      title: "Allow cloud-agents to use reply for this recipient?",
+      type: "string",
+      enum: ["ALLOW_TOOL_ALWAYS", "ALLOW_ONCE"],
+    };
+    const schema = { properties: { approval_choice: choice }, required: ["approval_choice"] };
+    const first = question(schema);
+    expect(gmailOnce(first, "reply")).toBe(true);
+    expect(gmailOnce(first, "send_message")).toBe(false);
+    expect(
+      gmailOnce(
+        question({ ...schema, description: "Other recipients outside the company" }),
+        "reply",
+      ),
+    ).toBe(false);
+    expect(
+      gmailOnce(
+        question({
+          ...schema,
+          properties: { ...schema.properties, always: { type: "boolean" } },
+          required: ["approval_choice", "always"],
+        }),
+        "reply",
+      ),
+    ).toBe(false);
+    const warning = question({
+      ...schema,
+      properties: { approval_choice: { ...choice, description: "Also shares the thread" } },
+    });
+    expect(gmailOnce(warning, "reply")).toBe(false);
+    expect(questionText(warning).answers).toContain("Also shares the thread");
   });
 
   describe("after the owner approved the call", () => {
@@ -132,10 +175,35 @@ describe("a question by a connector's server", () => {
       expect(isSaidByCard("Send it?", letter)).toBe(false);
     });
 
-    it("takes a reply's subject from the message it answers, but not its recipients", () => {
+    it("does not collapse meaningful characters or hide an extra warning behind repeated text", () => {
+      const mail = { to: ["a@example.com"], subject: "Hi", body: "Pay 1 200" };
+      const headings = "To: a@example.com\nSubject: Hi";
+      const message = preview(mail.body, headings);
+      for (const changed of [
+        preview("Pay 1200", headings),
+        preview(String.raw`Pay 1\ 200`, headings),
+        preview("Pay 1 ２００", headings),
+        preview(mail.body, `${headings}\nTo: a@example.com`),
+        preview(mail.body, `${headings}\nBcc: b@example.com`),
+        preview(mail.body, `${headings}\nAttachments: receipt.txt`),
+        message.replace("The email will use clickable text.", "The email will cc your team."),
+      ]) {
+        expect(isSaidByCard(changed, mail)).toBe(false);
+      }
+      expect(isSaidByCard(message, { ...mail, cc: ["b@example.com"] })).toBe(false);
+      expect(isSaidByCard(message, { ...mail, bcc: ["c@example.com"] })).toBe(false);
+      const warning = `Goes outside the company.\n${message}`;
+      expect(
+        askView("gmail__send_message", mail, { question: { message: warning } }).body,
+      ).toContain(warning);
+    });
+
+    it("needs the reply subject and recipients on the card", () => {
       const reply = { messageId: "m-1", to: ["a@example.com"], body: "Yes" };
       const asked = preview("Yes", "To: a@example.com\n\nSubject: Re: Hi");
-      expect(isSaidByCard(asked, reply)).toBe(true);
+      expect(isSaidByCard(asked, reply)).toBe(false);
+      expect(isSaidByCard(asked, reply, { subject: "Re: Hi" })).toBe(true);
+      expect(isSaidByCard(asked, reply, { subject: "Re: Something else" })).toBe(false);
       expect(isSaidByCard(asked, { messageId: "m-1", body: "Yes" })).toBe(false);
     });
   });

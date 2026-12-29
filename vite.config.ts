@@ -5,6 +5,7 @@ import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { build } from "rolldown";
 import { defineConfig } from "vite-plus";
+import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
 
 function choiceInputs() {
@@ -70,6 +71,23 @@ const reader = {
   },
 };
 
+/** Names every built file in the page, for the service worker that keeps them all on the device. */
+const namedFiles: Plugin = {
+  name: "named-files",
+  apply: "build",
+  transformIndexHtml: {
+    order: "post",
+    handler: (_html, { bundle = {} }) => {
+      const files = Object.keys(bundle).flatMap((file) =>
+        file.startsWith("assets/") && !file.endsWith(".map") ? [`/${file}`] : [],
+      );
+      return [
+        { tag: "meta", attrs: { name: "files", content: files.join(" ") }, injectTo: "head" },
+      ];
+    },
+  },
+};
+
 export default defineConfig((run) => ({
   publicDir: "web/public",
   define: {
@@ -92,6 +110,7 @@ export default defineConfig((run) => ({
   ssr: { optimizeDeps: inDependencies },
   plugins: [
     reader,
+    namedFiles,
     ...(process.env["VITEST"] ? [] : [shortMinutes(), cloudflare(pluginOptions(run))]),
   ],
   fmt: {

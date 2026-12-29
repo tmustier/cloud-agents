@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentList } from "./agent-list.tsx";
 import type { Approvals } from "./approvals.tsx";
@@ -27,6 +28,7 @@ import type { LiveBusy } from "./list-motion.ts";
 import { liveCall } from "./live-call.ts";
 import {
   back,
+  go,
   showInstead,
   useAgents,
   useModels,
@@ -38,8 +40,10 @@ import { BackIcon } from "./icons.tsx";
 import { followKeyboard } from "./keyboard.ts";
 import { loadNewest, useNewest } from "./newest.ts";
 import { useNotificationPresses, useNotificationsWhileSignedIn } from "./notifications.tsx";
+import { hearRefusals, sendWhatWaits, takeBack } from "./outbox.ts";
 import { Palette } from "./palette.tsx";
-import { isStarting, useStartedPath, useWithStarting } from "./starting.ts";
+import { keepShell } from "./shell.ts";
+import { isStarting, useStartedPath, useStartWaits, useWithStarting } from "./starting.ts";
 import { useSwipeBack } from "./swipe-back.ts";
 
 const loadChat = () => import("./chat.tsx");
@@ -65,7 +69,7 @@ if (location.pathname.startsWith("/a/")) {
   void loadUsage();
 }
 
-function LoadingView({ title }: { title: string }) {
+function LoadingView({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <section className="chat" aria-label={title}>
       <header className="bar">
@@ -80,11 +84,50 @@ function LoadingView({ title }: { title: string }) {
         <h1>{title}</h1>
       </header>
       <div className="scroll">
-        <div className="pad">
-          <Loading />
-        </div>
+        {children ?? (
+          <div className="pad">
+            <Loading />
+          </div>
+        )}
       </div>
     </section>
+  );
+}
+
+/** An agent the Worker has not started yet, with what it is to do. */
+function StartingView({ id, task }: { id: string; task: string | undefined }) {
+  const waits = useStartWaits(id);
+  return (
+    <LoadingView title={task ?? "Starting agent…"}>
+      {task === undefined ? undefined : (
+        <div className="rows">
+          <div className="said" data-leaving="">
+            <p>{task}</p>
+            <div className="acts">
+              <span className="quiet">
+                {waits === undefined ? (
+                  "Sending…"
+                ) : (
+                  <>
+                    {waits.why}{" "}
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        takeBack(waits.key);
+                        go("/new", true);
+                      }}
+                    >
+                      Edit
+                    </button>
+                  </>
+                )}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+    </LoadingView>
   );
 }
 
@@ -165,6 +208,8 @@ function Page() {
   const models = useModels();
   useSignInAgain(problem?.signedOut === true);
   useNewest();
+  const { report } = useHeld();
+  useEffect(() => hearRefusals(report), [report]);
   const name = agents?.find((agent) => agent.id === route.id)?.name;
   useEffect(() => {
     document.title =
@@ -210,6 +255,7 @@ function Page() {
       <AgentList
         agents={agents}
         approvals={approvals}
+        models={models}
         problem={problem}
         selected={route.id}
         isInSight={!narrow || !isInside}
@@ -219,7 +265,7 @@ function Page() {
         onPrefetchSettings={() => void loadSettings()}
       />
       {route.id !== undefined && isStarting(route.id) ? (
-        <LoadingView title={name ?? "Starting agent…"} />
+        <StartingView id={route.id} task={name} />
       ) : route.id !== undefined ? (
         <Suspense fallback={<LoadingView title={name ?? "Agent"} />}>
           <Chat
@@ -267,6 +313,8 @@ function Page() {
 }
 
 tidyDevice();
+sendWhatWaits();
+keepShell();
 
 if (window.visualViewport !== null) {
   followKeyboard(window.visualViewport);

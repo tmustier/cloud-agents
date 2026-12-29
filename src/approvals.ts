@@ -1,11 +1,11 @@
 import { defineExtension, defineSignal, hook, ToolTask } from "@earendil-works/pi-durable";
-import type { EntryRecord, JsonObject, TaskId } from "@earendil-works/pi-durable";
+import type { EntryRecord, HookApi, JsonObject, TaskId } from "@earendil-works/pi-durable";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 import { askView } from "./ask-view.ts";
 import type { AskView } from "./ask-view.ts";
 import { isJsonObject, parseJsonObject } from "./parse";
 
-/** The owner's decision for a gated tool call, keyed by the digest of tool name and arguments. */
+/** The owner’s decision for one version of a gated tool call. */
 export const Approval = defineSignal({
   name: "approvals.decision",
   version: 1,
@@ -123,6 +123,35 @@ export type ApprovalRecord = ApprovalAsk & {
   withdrawnAt?: number;
 };
 
+type Preview = (tool: string, args: JsonObject) => Promise<JsonObject | undefined>;
+
+/** The same first card on each wake, even if the draft has since changed. */
+export async function approvalVersion(
+  api: Pick<HookApi, "memo">,
+  context: Parameters<HookApi["memo"]>[2],
+  tool: string,
+  args: JsonObject,
+  preview?: Preview,
+): Promise<{ key: string; draftJson?: string }> {
+  const argumentsJson = JSON.stringify(args);
+  const key = await digest(tool, argumentsJson);
+  const memo = `approvals.preview.${key}`;
+  const saved = await api.memo<{ key: string; draftJson: string }>(memo, context);
+  if (saved !== undefined) {
+    return saved;
+  }
+  if (preview === undefined || (await api.memo(`approvals.until.${key}`, context)) !== undefined) {
+    return { key };
+  }
+  const draft = await preview(tool, args);
+  if (draft === undefined) {
+    return { key };
+  }
+  const draftJson = JSON.stringify(draft);
+  const version = await digest(tool, `${argumentsJson}\n${draftJson}`);
+  return api.memo(memo, { key: version, draftJson }, context);
+}
+
 /**
  * Parks gated tool calls until the owner approves or refuses those exact arguments, or the wait expires.
  */
@@ -131,8 +160,9 @@ export function approvalExtension(
   identity: (
     task: TaskId,
   ) => Promise<Pick<ApprovalAsk, "owner" | "requester" | "prompts" | "resultTaskId">>,
-  ask: (request: ApprovalAsk, args: JsonObject) => Promise<ApprovalDecision | undefined>,
+  ask: (request: ApprovalAsk) => Promise<ApprovalDecision | undefined>,
   received: (taskId: string, key: string) => void,
+  preview?: Preview,
 ) {
   return defineExtension({
     name: "approvals",
@@ -144,17 +174,22 @@ export function approvalExtension(
             return undefined;
           }
           const argumentsJson = JSON.stringify(args);
-          const key = await digest(call.name, argumentsJson);
+          const version = await approvalVersion(api, context, call.name, args, preview);
+          const { key } = version;
           const until = await api.memo(`approvals.until.${key}`, api.now() + WAIT_MS, context);
           const state = await api.readSignal(Approval, key, context);
           if (state === undefined) {
             const who = await identity(api.taskId);
             // Runs again on every wake; Control deduplicates by (agent_id, task_id, key) and returns any committed decision.
             const taskId = String(api.taskId);
-            const existing = await ask(
-              { ...who, taskId, key, tool: call.name, argumentsJson, until },
-              args,
-            );
+            const existing = await ask({
+              ...who,
+              taskId,
+              ...version,
+              tool: call.name,
+              argumentsJson,
+              until,
+            });
             if (existing !== undefined) {
               return existing.allow ? undefined : { block: refusal(existing.reason) };
             }
