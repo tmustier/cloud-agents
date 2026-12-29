@@ -23,7 +23,7 @@ import { beginStart } from "./starting.ts";
 const WAKES_PX = 76;
 const NODS_PX = 52;
 // agent-default (not a user rule): 2026-12-29 — how long it is held there first, so that a brush past the + starts nothing.
-const ARMING_MS = 400;
+const ARMING_MS = 500;
 // agent-default (not a user rule): 2026-12-29 — a microphone that takes this long was asking the person first, which ends the touch on an iPhone.
 const ASKED_MS = 1000;
 const WAVES = 46;
