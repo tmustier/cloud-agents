@@ -1109,7 +1109,13 @@ describe("the Worker and its page, without containers and with a stand-in model"
     ).toMatchObject({
       rows: [[1]],
     });
-    await expect(sql("SELECT nonsense FROM nowhere")).rejects.toThrow("no such table");
+    const [before, after] = await Promise.all([
+      sql("SELECT 1"),
+      sql("SELECT 2"),
+      expect(sql("SELECT nonsense FROM nowhere")).rejects.toThrow("no such table"),
+    ]);
+    expect(before).toMatchObject({ rows: [[1]] });
+    expect(after).toMatchObject({ rows: [[2]] });
   });
 
   it("archives agents for another agent, but none that a schedule will wake", async () => {

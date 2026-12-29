@@ -1977,12 +1977,8 @@ export class Agent extends DurableObject<Env> {
           if (query.trim() === "") {
             return { output: [{ type: "text", text: "Give a query." }], isError: true };
           }
-          const owner = await this.#owner();
           try {
-            const { notCopied, ...result } = await exports.Sessions.getByName(owner).query(
-              owner,
-              query,
-            );
+            const { notCopied, ...result } = await (await this.#control()).querySessions(query);
             const note =
               notCopied.length === 0
                 ? ""
