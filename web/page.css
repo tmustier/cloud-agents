@@ -5838,6 +5838,7 @@ button.number {
     margin-inline-start: -20px;
     padding: 6px 16px 6px 20px;
     mask-image: linear-gradient(to right, transparent, #000 20px calc(100% - 20px), transparent);
+    touch-action: none;
   }
 
   .list > .bar .icon {
@@ -7174,6 +7175,15 @@ img.logo {
   overflow-x: auto;
   padding: 10px 20px 8px;
   scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.filters button:first-child {
+  margin-inline-start: var(--past-start, 0);
+}
+
+.filters button:last-child {
+  margin-inline-end: var(--past-end, 0);
 }
 
 .filters button[data-drop] {

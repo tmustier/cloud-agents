@@ -3786,6 +3786,76 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
+  it("presses a project a finger lands on while a phone's row of them still moves", async () => {
+    for (const name of [
+      "Orchard",
+      "Greenhouse",
+      "Beehives",
+      "Compost",
+      "Wheelbarrow",
+      "Toolshed",
+    ]) {
+      const { json: made } = await worker.api("POST", "/projects", { name });
+      const project = isJsonObject(made) ? made["id"] : undefined;
+      await start(`Look after ${name}`, project === undefined ? {} : { project });
+    }
+    const { page, until, during } = await openPage("/", { width: 390, height: 844 });
+    const row = `document.querySelector(".list > .bar .filters")`;
+    const chosen = `${row}.querySelector("[aria-pressed=true]")`;
+    const flick = async (from: number, to: number, y: number) => {
+      await page.touch("touchStart", from, y);
+      for (let part = 1; part <= 5; part += 1) {
+        await page.touch("touchMove", from + ((to - from) * part) / 5, y);
+      }
+      await page.touch("touchEnd");
+    };
+    await during(async () => {
+      await page.enableTouch();
+      await until(`${row}?.querySelectorAll("button").length >= 6`);
+      const { value: y } = await page.run(
+        `(({ top, height }) => top + height / 2)(${row}.getBoundingClientRect())`,
+      );
+      if (typeof y !== "number") {
+        throw new Error("Missing row");
+      }
+      await page.run(`(() => {
+        window.landings = [];
+        window.presses = 0;
+        const row = ${row};
+        row.addEventListener("pointerdown", ({ clientX }) => {
+          const at = row.scrollLeft;
+          window.landings.push({ at, x: clientX });
+        }, { capture: true });
+        row.addEventListener("click", () => (window.presses += 1));
+      })()`);
+
+      await flick(220, 60, y);
+      await until(`${row}.scrollLeft > 120`);
+      const { value: left } = await page.run(`${row}.scrollLeft`);
+      await page.touch("touchStart", 150, y);
+      await page.touch("touchEnd");
+      await until(`${chosen} !== null`);
+      const { value: landed } = await page.run(`(() => {
+        const { left, right } = ${chosen}.getBoundingClientRect();
+        const { at, x } = window.landings.at(-1);
+        return { at, still: ${row}.scrollLeft, near: left - 5 <= x && x <= right + 5, presses: window.presses };
+      })()`);
+      expect(landed).toMatchObject({ near: true, presses: 1 });
+      expect(isJsonObject(landed) && landed["at"] === landed["still"]).toBe(true);
+      expect(isJsonObject(landed) && Number(landed["at"]) > Number(left)).toBe(true);
+
+      await flick(150, 330, y);
+      await flick(60, 330, y);
+      await until(
+        `${row}.scrollLeft === 0 && ${row}.style.getPropertyValue("--past-start") === "0px"`,
+      );
+      expect((await page.run("window.presses")).value).toBe(1);
+      await page.touch("touchStart", 150, y);
+      await page.touch("touchEnd");
+      await until("window.presses === 2");
+    });
+  });
+
   it("goes back to a phone's list as a new agent is sent, shows it there at once, and says so if it didn't start", async () => {
     for (let index = 0; index < 14; index += 1) {
       await start(`Filler ${index}`);

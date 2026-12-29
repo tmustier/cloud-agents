@@ -62,6 +62,7 @@ import type { AgentMeta } from "./list-motion.ts";
 import { Notice } from "./notice.tsx";
 import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
+import { glidesUnderFinger } from "./row-glide.ts";
 import { jobsOf, jobsSummary } from "./scheduled.ts";
 import {
   dueOf,
@@ -557,6 +558,7 @@ function Projects({
   const freezeOrder = () => setOrder(displayed.map(({ id }) => projectKey(id)));
   return (
     <div
+      ref={glidesUnderFinger}
       className="filters"
       role="group"
       aria-label="Projects"
