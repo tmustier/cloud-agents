@@ -84,7 +84,7 @@ function Answer({
             onClick={() =>
               void action.run(async () => {
                 await sendPartElsewhere(saying, at, undefined, "new");
-                await refresh();
+                void refresh();
               })
             }
           >
@@ -124,7 +124,7 @@ type Placed = { part: SentPart; at: number };
 type GoalRow = PickRow & { to: string };
 
 const NEW: GoalRow = { key: "new", label: "A new thread", icon: <NewIcon />, to: "new" };
-const NONE: GoalRow = { key: "none", label: "Don’t send it", icon: <CloseIcon />, to: "none" };
+const NONE: GoalRow = { key: "none", label: "Take it back", icon: <CloseIcon />, to: "none" };
 
 function Change({
   saying,
@@ -198,7 +198,7 @@ function Change({
           void action
             .run(async () => {
               await sendPartElsewhere(saying, at, part.agent?.id, to);
-              await refresh();
+              void refresh();
             })
             .then((done) => done && close());
         }

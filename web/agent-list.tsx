@@ -238,7 +238,9 @@ export function AgentList({
     swipes.scroller,
     isSwiping,
   );
-  const { sections, now, saying, words } = useSections(agents, useKept(agents, selected));
+  const saying = useJustSent();
+  const words = useWordsSent(saying);
+  const { sections, now } = useSections(agents, useKept(agents, selected), words);
   const [folds, toggleFold] = useFolds();
   const [layoutVersion, setLayoutVersion] = useState(0);
   const bumpLayout = useCallback(() => setLayoutVersion((version) => version + 1), []);
@@ -838,7 +840,7 @@ function Group({
         <h2>
           <button type="button" aria-expanded={!folded} onClick={onToggle}>
             {heading}
-            <span className="count">{nodes.length + resting.length}</span>
+            {id !== "sent" && <span className="count">{nodes.length + resting.length}</span>}
             <ChevronIcon />
             {folded && (
               <span className="marks">
@@ -1057,19 +1059,21 @@ function useKept(
 /** The words that each agent in Just sent got. */
 const WordsContext = createContext<ReturnType<typeof useWordsSent>>(new Map());
 
-export function useSections(agents: ReadonlyArray<AgentRow> | undefined, kept: Kept | undefined) {
+export function useSections(
+  agents: ReadonlyArray<AgentRow> | undefined,
+  kept?: Kept,
+  sent?: ReturnType<typeof useWordsSent>,
+) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  const saying = useJustSent(now);
-  const words = useWordsSent(saying);
   const sections = useMemo(
-    () => sectionsOf(agents ?? [], now, kept, words),
-    [agents, now, kept, words],
+    () => sectionsOf(agents ?? [], now, kept, sent),
+    [agents, now, kept, sent],
   );
-  return { sections, now, saying, words };
+  return { sections, now };
 }
 
 /** How many agents `node`'s agent started: opens a row for each. */
@@ -1243,14 +1247,15 @@ function Row({ node, now, isSent }: { node: AgentNode; now: number; isSent: bool
       ? undefined
       : familyOf(node).find(({ unread }) => unread === true);
   const isJustSent = isSent && got !== undefined;
-  const parts = isJustSent
-    ? [`“${got.words}”`]
-    : [
-        ...(waits === undefined ? [] : [waits.why]),
-        ...(news === undefined ? [] : [`New from ${news.name}`]),
-        ...(comesBack ? ["Back, as you asked"] : []),
-        ...(goesOn === undefined ? said : [goesOn]),
-      ];
+  const parts =
+    isJustSent && kind === undefined
+      ? [`“${got.words}”`]
+      : [
+          ...(waits === undefined ? [] : [waits.why]),
+          ...(news === undefined ? [] : [`New from ${news.name}`]),
+          ...(comesBack ? ["Back, as you asked"] : []),
+          ...(goesOn === undefined ? said : [goesOn]),
+        ];
   const says =
     isJustSent ||
     kind !== undefined ||

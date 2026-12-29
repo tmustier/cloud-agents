@@ -60,7 +60,7 @@ function sectionOf(
     return "shared";
   }
   const family = familyOf(node);
-  if (sent.has(agent.id) && !needsOwner(node, now)) {
+  if (sent.has(agent.id)) {
     return "sent";
   }
   if (isPutOff(agent, family, now)) {

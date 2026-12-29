@@ -8,7 +8,6 @@ export type Saying = {
   key: string;
   /** The row that stands for all of it until it is sorted. */
   rowId: string;
-  at: number;
   parts: ReadonlyArray<SentPart>;
 };
 
@@ -18,9 +17,12 @@ const SHOWN_MS = 10 * 60_000;
 /** The last thing said without choosing where it goes. */
 let last: Saying | undefined;
 const changes = new EventTarget();
+let ends: ReturnType<typeof setTimeout> | undefined;
 
 function show(next: Saying | undefined): void {
   last = next;
+  clearTimeout(ends);
+  ends = next && setTimeout(show, SHOWN_MS, undefined);
   changes.dispatchEvent(new Event("change"));
 }
 
@@ -29,11 +31,8 @@ function listen(notify: () => void) {
   return () => changes.removeEventListener("change", notify);
 }
 
-/** What was sent and is still to be seen in the list at `now`. */
-export function useJustSent(now: number): Saying | undefined {
-  const saying = useSyncExternalStore(listen, () => last);
-  return saying === undefined || now - saying.at > SHOWN_MS ? undefined : saying;
-}
+/** What was sent and is still to be seen in the list. */
+export const useJustSent = (): Saying | undefined => useSyncExternalStore(listen, () => last);
 
 /** The agents that `saying` went to, each with the words it got; none for the row that waits to be sorted. */
 export function useWordsSent(
@@ -66,11 +65,11 @@ export async function sendSaying(
   refresh: () => Promise<void>,
 ): Promise<ReadonlyArray<SentPart> | undefined> {
   shown.asked(`${key}:0`);
-  show({ key, rowId: shown.id, at: Date.now(), parts: [] });
+  show({ key, rowId: shown.id, parts: [] });
   try {
     const parts = await ask();
     if (parts !== undefined && last?.key === key) {
-      show({ ...last, at: Date.now(), parts });
+      show({ ...last, parts });
     }
     await refresh();
     return parts;
@@ -93,7 +92,7 @@ export async function sendPartElsewhere(
 ): Promise<void> {
   const parts = await api.sendElsewhere(key, at, { to, from });
   if (last?.key === key) {
-    show({ ...last, at: Date.now(), parts });
+    show({ ...last, parts });
   }
 }
 

@@ -69,6 +69,13 @@ function microphoneProblem(error: unknown): Problem {
     : problemOf(error);
 }
 
+/** What was said, on its way. */
+type Going = NonNullable<Session["arming"]> & {
+  choice: ReturnType<typeof lastChoice>;
+  row: Parameters<typeof beginStart>[0];
+  shown: ReturnType<typeof beginStart>;
+};
+
 /** Says why nothing started, with what was said back in New agent. */
 function unsent(
   report: ReturnType<typeof useHeld>["report"],
@@ -117,6 +124,71 @@ export function usePullToTalk({
     },
     [],
   );
+
+  const sayIt = async ({ abort, hearing, choice, row, shown }: Going) => {
+    let said: string | undefined;
+    const key = crypto.randomUUID();
+    try {
+      await sendSaying(
+        key,
+        shown,
+        async () => {
+          said = await understand(hearing, abort.signal);
+          if (said === "") {
+            throw new Error("Nothing was heard.");
+          }
+          shown.say(said);
+          const body = { key, text: said, files: [], ...choice, sendsDraft: false };
+          hold({ kind: "say", key, written: [said], body, row: { ...row, task: said } });
+          return sendHeld(
+            key,
+            () => api.say(body),
+            (why) => shown.waits(why, key),
+          );
+        },
+        onStarted,
+      );
+    } catch (error) {
+      unsent(report, error, said, "That wasn’t sent");
+    }
+  };
+
+  const start = async ({ abort, hearing, choice, row, shown }: Going) => {
+    let said: string | undefined;
+    const key = crypto.randomUUID();
+    try {
+      await startAgent(
+        shown,
+        async () => {
+          said = await understand(hearing, abort.signal);
+          if (said === "") {
+            throw new Error("Nothing was heard.");
+          }
+          shown.say(said);
+          return {
+            task: said,
+            files: [],
+            ...choice,
+            requestId: key,
+            ...(projectId !== undefined && { project: projectId }),
+            sendsDraft: false,
+          };
+        },
+        {
+          held: {
+            key,
+            now: () => ({
+              row: { ...row, task: said ?? row.task },
+              written: said === undefined ? [] : [said],
+            }),
+          },
+        },
+      );
+      void onStarted();
+    } catch (error) {
+      unsent(report, error, said, "The new agent didn’t start");
+    }
+  };
 
   const begin = (): Pull => {
     session.current?.arming?.abort.abort();
@@ -213,81 +285,6 @@ export function usePullToTalk({
           ) ?? undefined,
       );
       void (isAny ? sayIt : start)({ abort, hearing, choice, row, shown });
-    };
-
-    const sayIt: typeof start = async ({ abort, hearing, choice, row, shown }) => {
-      let said: string | undefined;
-      const key = crypto.randomUUID();
-      try {
-        await sendSaying(
-          key,
-          shown,
-          async () => {
-            said = await understand(hearing, abort.signal);
-            if (said === "") {
-              throw new Error("Nothing was heard.");
-            }
-            shown.say(said);
-            const body = { key, text: said, files: [], ...choice, sendsDraft: false };
-            hold({ kind: "say", key, written: [said], body, row: { ...row, task: said } });
-            return sendHeld(
-              key,
-              () => api.say(body),
-              (why) => shown.waits(why, key),
-            );
-          },
-          onStarted,
-        );
-      } catch (error) {
-        unsent(report, error, said, "That wasn’t sent");
-      }
-    };
-
-    const start = async ({
-      abort,
-      hearing,
-      choice,
-      row,
-      shown,
-    }: NonNullable<Session["arming"]> & {
-      choice: ReturnType<typeof lastChoice>;
-      row: Parameters<typeof beginStart>[0];
-      shown: ReturnType<typeof beginStart>;
-    }) => {
-      let said: string | undefined;
-      const key = crypto.randomUUID();
-      try {
-        await startAgent(
-          shown,
-          async () => {
-            said = await understand(hearing, abort.signal);
-            if (said === "") {
-              throw new Error("Nothing was heard.");
-            }
-            shown.say(said);
-            return {
-              task: said,
-              files: [],
-              ...choice,
-              requestId: key,
-              ...(projectId !== undefined && { project: projectId }),
-              sendsDraft: false,
-            };
-          },
-          {
-            held: {
-              key,
-              now: () => ({
-                row: { ...row, task: said ?? row.task },
-                written: said === undefined ? [] : [said],
-              }),
-            },
-          },
-        );
-        void onStarted();
-      } catch (error) {
-        unsent(report, error, said, "The new agent didn’t start");
-      }
     };
 
     const keep = async ({ abort, hearing }: NonNullable<Session["arming"]>) => {

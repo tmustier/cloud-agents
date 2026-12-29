@@ -424,7 +424,7 @@ export function NewAgent({
             if (!wasTakenBack(error) && (screen.current === null || location.href !== from)) {
               const { text, signedOut } = problemOf(error);
               report({
-                text: `The new agent didn’t start: ${text} What you wrote is back in New agent.`,
+                text: `${place.kind === "any" ? "That wasn’t sent" : "The new agent didn’t start"}: ${text} What you wrote is back in New agent.`,
                 signedOut,
               });
             }
