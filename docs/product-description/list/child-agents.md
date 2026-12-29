@@ -24,7 +24,7 @@ The child gets a separate run. Direct messages to it go there, not to its parent
 
 ### While the agent works
 
-Family marks give priority to an explicit need over failure, then active work (including retry), unread, waiting and landed work. A missed schedule can displace a lesser mark. List children and the chat’s current family fold put requests, failures, working, retries, waiting, unread and completed children before unmarked ones, keeping creation order within a category. The turn itself preserves which calls were made.
+Family marks give priority to an explicit need over failure, then active work (including retry), unread, waiting and landed work. A missed schedule can displace a lesser mark. List children and the chat’s current family fold put requests, failures, working, retries, waiting, unread and completed children before unmarked ones, keeping creation order within a category. The turn itself preserves which calls were made. In a chat only its own agent juggles: a child under its turn and the line that counts the family have a plain icon, or the cloud of a child that asks, failed or missed a run. Opened folds of several children mark each as the list does.
 
 ### When it ends
 

@@ -1287,7 +1287,7 @@ p.under {
   vertical-align: -3px;
 }
 
-:is(.sign, .loading, .agent-plan) .small-cloud {
+:is(.sign, .loading) .small-cloud {
   margin-inline-end: 0;
 }
 
@@ -2028,6 +2028,15 @@ p.under {
 
 a.sub:active {
   background: var(--pressed);
+}
+
+.sub > .sign {
+  color: var(--quiet);
+}
+
+.sub > .sign > svg:not(.small-cloud) {
+  inline-size: 18px;
+  block-size: 18px;
 }
 
 .sub .name[data-unread="true"] {
@@ -4039,6 +4048,11 @@ button.view-head:active,
   scale: 0.8;
   border: 1.75px dashed currentColor;
   border-radius: var(--round-full);
+}
+
+.agent-plan [data-state="now"] > i {
+  border-style: solid;
+  background: radial-gradient(circle, currentColor 4px, transparent 4.5px);
 }
 
 .questions {

@@ -1,7 +1,6 @@
 import { Loading, BusyCloud } from "./cloud.tsx";
 import { withSpokenQuote } from "./voice-call.ts";
 import { ReadAloud } from "./read-aloud.tsx";
-import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree";
 import { DraftIcon } from "@earendil-works/elanor-icons-react/draft";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { ReplyIcon } from "@earendil-works/elanor-icons-react/reply";
@@ -41,7 +40,7 @@ import type { Answered } from "./answered.ts";
 import { ApprovalDetails } from "./approval-details.tsx";
 import { AgentLink } from "./agent-link.tsx";
 import { AgentsContext, answerComponents, linkAgents } from "./agent-mentions.tsx";
-import { ago, lineOf, MarkSign, NodeSign, PressingMark } from "./agent-list.tsx";
+import { ago, lineOf, MarkSign, NodeSign, StartedSign, StartedSigns } from "./agent-list.tsx";
 import { BeforeAfter } from "./before-after.tsx";
 import { Thumb } from "./decision.tsx";
 import { fileUrl, imageUrl, livePageUrl } from "./api.ts";
@@ -543,7 +542,7 @@ function StartedAgents({
     return { key: callId, name, node: found === undefined ? undefined : nodes.get(found.id) };
   });
   return lines.length === 1 ? (
-    <AgentLines lines={lines} />
+    <AgentLines lines={lines} isAlone />
   ) : (
     <Fold title={`Started ${lines.length} agents`}>
       <AgentLines lines={lines} />
@@ -562,11 +561,7 @@ export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
   return (
     <li>
       <Fold
-        sign={
-          <PressingMark nodes={children} now={now}>
-            <AccountTreeIcon />
-          </PressingMark>
-        }
+        sign={<StartedSigns nodes={children} now={now} />}
         title={startedWords(children.flatMap(familyOf))}
       >
         <AgentLines
@@ -577,13 +572,16 @@ export function Below({ started }: { started: ReadonlyArray<AgentNode> }) {
   );
 }
 
-/** A line for each agent: its mark, as in the list, its name, what it last did and when. */
+/** A line for each agent: its mark, as in the list unless it `isAlone` among what the chat says, its name, what it last did and when. */
 function AgentLines({
   lines,
+  isAlone = false,
 }: {
   lines: ReadonlyArray<{ key: string; name: string; node: AgentNode | undefined }>;
+  isAlone?: boolean;
 }) {
   const now = useNow();
+  const Sign = isAlone ? StartedSign : NodeSign;
   return (
     <ul className="subs">
       {lines.map(({ key, name, node }) => (
@@ -595,7 +593,7 @@ function AgentLines({
             </span>
           ) : (
             <AgentLink agent={node.agent.id} className="sub">
-              <NodeSign node={node} now={now} />
+              <Sign node={node} now={now} />
               <span className="name" data-unread={node.agent.unread}>
                 {node.agent.name}
               </span>

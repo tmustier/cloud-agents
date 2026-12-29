@@ -1,3 +1,4 @@
+import { AccountTreeIcon } from "@earendil-works/elanor-icons-react/account-tree";
 import { ArchiveIcon } from "@earendil-works/elanor-icons-react/archive";
 import { KeepIcon } from "@earendil-works/elanor-icons-react/keep";
 import { KeepOffIcon } from "@earendil-works/elanor-icons-react/keep-off";
@@ -15,7 +16,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { CSSProperties, ReactNode, RefObject } from "react";
+import type { CSSProperties, RefObject } from "react";
 import { isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
@@ -1024,17 +1025,25 @@ export function Marks({ nodes, now }: { nodes: ReadonlyArray<AgentNode>; now: nu
   ).flatMap((mark) => (marks.has(mark) ? [<MarkSign key={mark} mark={mark} />] : []));
 }
 
-/** The one of those marks that presses most, or `children` when there is none. */
-export function PressingMark({
-  nodes,
-  now,
-  children,
-}: {
-  nodes: ReadonlyArray<AgentNode>;
-  now: number;
-  children: ReactNode;
-}) {
-  return Marks({ nodes, now })[0] ?? children;
+const FOR_OWNER = ["needsYou", "failed", "missed"] as const satisfies ReadonlyArray<ShownMark>;
+
+/** The mark of what an agent started, in its chat: the cloud there is its own, so theirs show only what is for the owner. */
+export function StartedSign({ node, now }: { node: AgentNode; now: number }) {
+  const mark = markIn(node, now);
+  return mark === "none" || mark === "done" || FOR_OWNER.some((one) => one === mark) ? (
+    <MarkSign mark={mark} />
+  ) : (
+    <span className="sign" data-mark={mark} role="img" aria-label={MARK_WORDS[mark]}>
+      <AccountTreeIcon />
+    </span>
+  );
+}
+
+/** As StartedSign, for all of them on one line. */
+export function StartedSigns({ nodes, now }: { nodes: ReadonlyArray<AgentNode>; now: number }) {
+  const marks = new Set(nodes.map((node) => markIn(node, now)));
+  const mark = FOR_OWNER.find((one) => marks.has(one));
+  return mark === undefined ? <AccountTreeIcon /> : <MarkSign mark={mark} />;
 }
 
 /** The section of the agent on screen, as it was when it was opened, cleared once it moves out of it. */
