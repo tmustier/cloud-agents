@@ -1,7 +1,6 @@
 import { Button, Meter, Popover } from "@earendil-works/elanor-react";
 import { contextText, contextWords, costText, percentText, shareOf } from "./figure-text.ts";
 import type { Measures } from "./figure-text.ts";
-import { ChevronIcon } from "./icons.tsx";
 
 export type FigureValues = Measures & { onUsage: () => void };
 
@@ -18,18 +17,6 @@ function FigureList({ context, size, cached, spent }: FigureValues) {
       <dt>At API prices</dt>
       <dd>{costText(spent)}</dd>
     </dl>
-  );
-}
-
-/** How full the context is, as a row of a card that opens all of the figures. */
-export function FigureRow(values: FigureValues) {
-  const share = percentText(shareOf(values));
-  return (
-    <button type="button" className="item-head" onClick={values.onUsage}>
-      <span className="what">Context and cost</span>
-      <span className="value quiet">{share} full</span>
-      <ChevronIcon />
-    </button>
   );
 }
 

@@ -3022,11 +3022,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
     }, WAIT);
     const { page, press, shows, during, until } = await openPage(`/a/${id}`);
     await during(async () => {
-      await shows("1 for you · 1 for later");
+      await shows("1 needs you · 1 later");
       await press(".topics-line");
       await shows("Booked for 2.");
       expect((await page.run(`document.querySelectorAll(".topic > button").length`)).value).toBe(2);
-      await press('[aria-label="Go on with Hair"]');
+      await press('[aria-label="Reply about Hair"]');
       await until(`document.querySelector(".topics-list") === null`);
       await until(`${BOX}.innerText.startsWith("Back to Hair:")`);
 
@@ -3052,11 +3052,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       ).toBe(true);
       expect((await mobile.page.run('document.querySelector(".topics-line")')).value).toBe(null);
       await mobile.press('button[aria-label="More"]');
-      await mobile.until(
-        `document.querySelector('.sheet [aria-label="Where it stands"]')?.checkVisibility() === true`,
-      );
-      await mobile.press('.sheet [aria-label="Dinner tonight"] > button');
-      await mobile.press('[aria-label="Go on with Dinner tonight"]');
+      await mobile.until(`(() => {
+        const topics = [...document.querySelectorAll(".sheet-row")].find((one) => one.innerText.includes("1 needs you"));
+        topics?.click();
+        return topics !== undefined;
+      })()`);
+      await mobile.press('.topic-group[aria-label="Needs you"] > button');
       await mobile.until(`document.querySelector(".sheet") === null`);
       await mobile.until(`${BOX}.innerText.includes("Back to Dinner tonight:")`);
     });
@@ -4466,7 +4467,11 @@ describe("the Worker and its page, without containers and with a stand-in model"
       })()`);
       await press('button[aria-label="More"]');
       await until(`(() => {
-        const act = [...document.querySelectorAll(".sheet .item-head")].find((one) => one.innerText.startsWith("Compact"));
+        const rows = [...document.querySelectorAll(".sheet-row")];
+        const act = rows.find((one) => one.innerText.startsWith("Compact"));
+        if (rows.length > 0 && act === undefined && document.querySelectorAll(".sheet").length === 1) {
+          rows.find((one) => one.innerText.trim() === "More")?.click();
+        }
         act?.click();
         return act !== undefined;
       })()`);
