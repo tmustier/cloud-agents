@@ -27,7 +27,28 @@ secrets=".test-copy-$name.env"
 
 . scripts/test-cloudflare.sh
 
+workers_url() {
+  local subdomain
+  subdomain="$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+    "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+    | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).result.subdomain)')"
+  printf 'https://%s.%s.workers.dev' "$CLOUD_AGENTS_WORKER" "$subdomain"
+}
+
+# Deleting the Worker leaves its sandboxes billing until Cloudflare's inactivity timeout, about 20 minutes.
+stop_sandboxes() {
+  local url token
+  token="$(sed -n 's/^API_TOKEN=//p' "$secrets")"
+  url="$(workers_url)"
+  curl -fsS -H "authorization: Bearer $token" "$url/agents?all=1" \
+    | node -e 'for (const row of JSON.parse(require("fs").readFileSync(0))) console.log(row.id)' \
+    | xargs -r -P 16 -I{} curl -sS -o /dev/null -X POST -H "authorization: Bearer $token" "$url/agents/{}/stop-sandbox"
+}
+
 if [ "$delete" = true ]; then
+  if [ -f "$secrets" ]; then
+    stop_sandboxes || echo "Could not stop the copy's sandboxes first; they stop by themselves within about 20 minutes." >&2
+  fi
   ./node_modules/.bin/cf workers delete "$CLOUD_AGENTS_WORKER" --delete-containers --force
   rm -f "$secrets"
   exit 0
@@ -38,13 +59,11 @@ if [ ! -f "$secrets" ] || ! grep -q '^PROFILE_KEY=' "$secrets"; then
   printf 'PROFILE_KEY=%s\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')" >>"$secrets"
 fi
 scripts/deploy.sh --no-provision --secrets-file "$secrets"
-subdomain="$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
-  | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).result.subdomain)')"
+url="$(workers_url)"
 cat <<EOF
 
 $CLOUD_AGENTS_WORKER is deployed. To use it:
-  export CLOUD_AGENTS_URL=https://$CLOUD_AGENTS_WORKER.$subdomain.workers.dev
+  export CLOUD_AGENTS_URL=$url
   export CLOUD_AGENTS_TOKEN=\$(sed -n 's/^API_TOKEN=//p' $secrets)
 ${in_sandbox:+$in_sandbox$CLOUDFLARE_ACCOUNT_ID
 }  node cli/cloud-agents.ts whoami
