@@ -179,9 +179,20 @@ function lastLine(text: string): string | undefined {
   return text.trim().split("\n").at(-1)?.slice(0, 200) || undefined;
 }
 
-/** Bash that leaves nothing of one sign-in on the machine, which then stops by itself when nobody uses it. */
+// agent-default (not a user rule): 2026-12-29 — how long the CLI may take to end by itself before it is killed.
+const END_SECONDS = 5;
+
+/**
+ * Bash that leaves nothing of one sign-in on the machine, which then stops by itself when nobody uses it. The folder
+ * goes last, as a CLI that is still ending may write to it. A machine's init may leave ended processes as zombies.
+ */
 export const END_SIGN_IN = `cd "${ATTEMPT}" 2>/dev/null || exit 0
-kill -- "-$(cat group)" 2>/dev/null
+group=$(cat group)
+is_running() { pgrep -g "$group" -r R,S,D,T,t >/dev/null 2>&1; }
+for signal in TERM KILL; do
+  kill -s "$signal" -- "-$group" 2>/dev/null
+  for _ in $(seq ${END_SECONDS * 20}); do is_running || break 2; sleep 0.05; done
+done
 cd / && rm -rf "${ATTEMPT}"`;
 
 /** Runs bash on the machine of a sign-in and gives what it printed. */
