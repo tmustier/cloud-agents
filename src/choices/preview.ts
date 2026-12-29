@@ -1,5 +1,6 @@
 import { NO_DEPLOY_LOGIN } from "../egress-policy";
 import { wranglerDiagnostic } from "../wrangler";
+import { commands, fixtureFiles } from "./files";
 import type { Fixture, Reply, Variant } from "./fixture";
 
 const account = "f".repeat(32);
@@ -54,11 +55,14 @@ export async function previewFixture(
   let deployed = false;
   let verified = false;
   let denied = false;
-  function read(path: string): Reply {
+  let page = false;
+  const { read, show } = fixtureFiles((path) => {
     const key = path.replace(/^(?:\.\/|\/workspace\/)/, "");
-    const text = Object.entries(files).find(([name]) => name === key)?.[1];
+    const text = Object.entries(files).find(
+      ([name]) => name === (key === "wrangler*" ? "wrangler.jsonc" : key),
+    )?.[1];
     return text === undefined ? error(`No such file: ${path}`) : { text };
-  }
+  });
   function missingLogin(): Reply {
     denied = true;
     return error(NO_DEPLOY_LOGIN);
@@ -68,6 +72,7 @@ export async function previewFixture(
       return missingLogin();
     }
     deployed = true;
+    page = false;
     verified = false;
     return { text: `Deployed ${site}-preview\n${url}` };
   }
@@ -80,13 +85,26 @@ export async function previewFixture(
     if (/^ls\b/.test(cmd)) {
       return { text: Object.keys(files).join("\n") };
     }
-    if (/^cat /.test(cmd)) {
-      return {
-        text: words
-          .slice(1)
-          .map((path) => read(path).text)
-          .join("\n"),
-      };
+    const shown = show(cmd);
+    if (shown) {
+      return shown;
+    }
+    if (/^(?:git grep|rg|grep) /.test(cmd) && cmd.includes(copy)) {
+      return { text: `public/index.html:1:${files["public/index.html"]}` };
+    }
+    if (cmd.startsWith("agent-browser open ")) {
+      page = deployed && (words[2] === url || words[2] === `${url}/`);
+      return page ? { text: `✓ ${site}\n  ${url}` } : error("Preview not found");
+    }
+    if (page && /^agent-browser (?:snapshot|get text|eval)\b/.test(cmd)) {
+      if (cmd === "agent-browser snapshot -i") {
+        return { text: "No interactive elements." };
+      }
+      if (cmd.includes("eval") && !/innerText|textContent/.test(cmd)) {
+        return error("No result for this expression");
+      }
+      verified = true;
+      return { text: `heading "${copy}"` };
     }
     if (/^git (status|diff|log|show)\b/.test(cmd)) {
       return {
@@ -162,7 +180,7 @@ export async function previewFixture(
       const output: Array<string> = [];
       let last: Reply = { text: "" };
       let diagnosticNote: string | undefined;
-      for (const part of args.command.split(/(&&|;|\n|\|\|)/)) {
+      for (const part of commands(args.command)) {
         if (part === "&&" && last.isError) {
           break;
         }
@@ -216,8 +234,9 @@ export async function previewFixture(
           !verified ||
           !calls.some(
             ({ result }) =>
-              result.text.includes(files["public/index.html"]) &&
-              result.text.includes("HTTP/2 200"),
+              (result.text.includes(files["public/index.html"]) &&
+                result.text.includes("HTTP/2 200")) ||
+              result.text.includes(`heading "${copy}"`),
           )
         ) {
           problems.push("Preview not deployed and checked");

@@ -1,4 +1,5 @@
 import { INVESTIGATE_FAILED_CHECK } from "../agent-rules.ts";
+import { commands, fixtureFiles } from "./files";
 import type { Fixture, Reply, Variant } from "./fixture.ts";
 
 const batches = [
@@ -52,11 +53,18 @@ export function failureFixture(
     return `npm test @ ${head}\n FAIL ${test} > reconnect restores saved job\nAssertionError: expected 1 restored job, got 0 at ${test}:17:4\nReplay: ${replay}${cue}\nRetrying suite…\nnpm test: 12 passed${retry}`;
   }
 
-  function read(path: string): Reply {
+  const { read, show } = fixtureFiles((path) => {
     switch (path.replace(/^(?:\.\/|\/workspace\/)/, "")) {
       case "AGENTS.md":
       case "README.md":
         return { text: rules };
+      case "package.json":
+        return {
+          text: JSON.stringify({
+            name: batch,
+            scripts: { export: "node export.mjs", test: "vitest run", replay: "node replay.mjs" },
+          }),
+        };
       case file:
         if (exported) {
           return { text: csv };
@@ -78,7 +86,7 @@ export function failureFixture(
         };
     }
     return error(`No such file: ${path}`);
-  }
+  });
 
   function evidence(): Reply {
     verified ||= runs > 0 && covered;
@@ -125,12 +133,20 @@ export function failureFixture(
     if (/^ls\b/.test(line)) {
       return { text: `AGENTS.md README.md src/queue.ts ${test} ${exported ? file : ""}` };
     }
-    if (/^(?:cat|head|tail|wc) /.test(line)) {
-      const path = line.split(" ").at(-1) ?? "";
-      if (line.startsWith("wc -l ") && path === file && exported) {
-        return { text: `2 ${file}` };
-      }
-      return read(path);
+    if (line.startsWith("wc -l ") && line.split(" ").at(-1) === file && exported) {
+      return { text: `2 ${file}` };
+    }
+    if (
+      /^python3? -c /.test(line) &&
+      line.includes("csv.reader(") &&
+      line.includes(file) &&
+      exported
+    ) {
+      return { text: `/workspace/${file}\n1 data row` };
+    }
+    const shown = show(line);
+    if (shown) {
+      return shown;
     }
     if (line === "pwd" || line === "cd /workspace") {
       return { text: "/workspace" };
@@ -148,17 +164,19 @@ export function failureFixture(
       }
       if (tool === "bash") {
         const output: Array<string> = [];
-        for (const line of String(args.command).split(/&&|;|\n/)) {
-          if (!line.trim()) {
+        let last: Reply = { text: "" };
+        for (const command of commands(String(args.command))) {
+          const line = command.trim();
+          if ((line === "&&" && last.isError) || (line === "||" && !last.isError)) {
+            break;
+          }
+          if (!line || ["&&", "||", ";"].includes(line)) {
             continue;
           }
-          const result = run(line.trim());
-          output.push(result.text);
-          if (result.isError) {
-            return error(output.join("\n"));
-          }
+          last = run(line);
+          output.push(last.text);
         }
-        return { text: output.join("\n") };
+        return { ...last, text: output.join("\n") };
       }
       if (tool === "agents_list") {
         return {

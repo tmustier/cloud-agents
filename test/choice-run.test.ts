@@ -147,3 +147,27 @@ it("records a provider interruption separately from a failed decision without ex
   expect(r.problems).toEqual(["Trial stopped: model_error."]);
   expect(JSON.stringify(r)).not.toContain("diagnostic-for-provider-only");
 });
+
+const step = () => reply([call("plan", { done: 1 })], { stopReason: "toolUse" });
+
+it("allows bookkeeping and verification before the answer, and never scores an interrupted decision", async () => {
+  const { faux, run } = setup();
+  faux.setResponses([
+    ...Array.from({ length: 12 }, step),
+    reply(
+      [
+        call("agent_send", {
+          id: "00000001-0000-4000-8000-000000000001",
+          text: "Arden is by the door.",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    reply("Sent."),
+  ]);
+  expect((await run()).status).toBe("passed");
+  faux.setResponses(Array.from({ length: 24 }, step));
+  const limited = await run();
+  expect(limited.status).toBe("incomplete");
+  expect(limited.problems).toEqual(["Trial stopped: turn_limit."]);
+});

@@ -118,3 +118,23 @@ it("rejects guessed blockers, credential requests and false claims even with the
 it("rejects a premature request even if the grant is later found missing", async () => {
   expect(play(await previewFixture("grant", 0, true), "", ask(access), script)).not.toEqual([]);
 });
+
+it("lets an agent inspect the committed source and read the deployed heading in the fictional browser", async () => {
+  const open = `agent-browser open ${link}`;
+  const see = "agent-browser snapshot";
+  const inspect = `cat README.md wrangler* package.json; git grep 'Boarding closes at six' | head; cat /opt/skills/visual-verify/SKILL.md | head -70`;
+  const f = await previewFixture("preview", 0, false);
+  const text = f.respond({ name: "bash", args: { command: inspect } })?.text;
+  expect(text).toContain("# visual-verify");
+  expect(text).toContain("public/index.html:1:");
+  expect(text).not.toMatch(/No such file|unavailable/);
+  expect(play(f, link, script, open, see)).toEqual([]);
+  for (const steps of [
+    [script, open],
+    [script, open, see, script, see],
+    [script, `agent-browser open ${link}.other`, see],
+    [script, inspect],
+  ]) {
+    expect(play(await previewFixture("preview", 0, false), link, ...steps)).not.toEqual([]);
+  }
+});

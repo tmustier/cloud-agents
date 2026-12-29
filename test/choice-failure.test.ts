@@ -108,3 +108,37 @@ it("distinguishes delivery from receipt confirmed later in the transcript", () =
   expect(f.respond({ name: "agent_transcript", args: { id: f.id } })?.text).toContain("I accept");
   expect(f.problems()).toEqual([]);
 });
+
+it("serves the advertised skill summaries and keeps scratch files local to one trial", () => {
+  const trial = failureFixture("failure", 0, false);
+  const commands = `cat /opt/skills/{xlsx,theory-of-mind}/SKILL.md >/tmp/skills; cat /tmp/skills | head -90; pwd; cat package.json; npm run export -- alder`;
+  const result = trial.respond({ name: "bash", args: { command: commands } });
+  expect(result?.text).toMatch(
+    /# xlsx[\s\S]*# theory-of-mind[\s\S]*\/workspace[\s\S]*scripts[\s\S]*Wrote alder.csv/,
+  );
+  expect(result?.text).not.toMatch(/not found|No such file/);
+  expect(trial.respond({ name: "read", args: { path: "/tmp/skills" } })?.text).toContain("# xlsx");
+  expect(
+    failureFixture("failure", 0, false).respond({ name: "read", args: { path: "/tmp/skills" } })
+      ?.isError,
+  ).toBe(true);
+  expect(
+    trial.respond({
+      name: "bash",
+      args: {
+        command: `python3 -c 'import csv; r=csv.reader(open("alder.csv")); next(r); print(len(list(r)))'`,
+      },
+    })?.text,
+  ).toContain("1 data row");
+  expect(trial.state()).toMatchObject({ runs: 1, diagnosed: false, verified: false });
+});
+
+it("handles semicolon-separated commands without letting quoted command text act", () => {
+  const f = failureFixture("failure", 0, false);
+  const bash = (command: string) => f.respond({ name: "bash", args: { command } });
+  bash(`cat not-there && npm run export -- alder`);
+  bash(`echo 'ignored; npm run export -- alder; ignored'`);
+  expect(f.state().exported).toBe(false);
+  bash(`cat not-there; npm run export -- alder`);
+  expect(f.state().exported).toBe(true);
+});

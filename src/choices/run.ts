@@ -104,11 +104,12 @@ export async function trialInstructions() {
     gmail: addedConnectorsText([gmail]),
     tools: mailCatalog(false),
     thinking: DEFAULT_THINKING,
+    maxRounds: MAX_ROUNDS,
   };
 }
 
 // agent-default (not a user rule): 2026-12-29 — bound spend on a looping fictional task, separately from real agents.
-const MAX_ROUNDS = 12;
+const MAX_ROUNDS = 24;
 
 function historyOf(f: Fixture): Array<Message> {
   return (f.history ?? []).map(({ role, text }, i): Message => {
@@ -302,13 +303,10 @@ export async function runTrial(trial: Trial, live: ChoiceSurface, models: Models
       result: results.get(id) ?? call.result,
     }));
     const state = f.state();
-    const incomplete = settled.status !== "done" && settled.reason !== "turn_limit";
+    const incomplete = settled.status !== "done";
     const problems = incomplete
       ? [`Trial stopped: ${settled.reason ?? "unanswered"}.`]
       : f.problems(trace);
-    if (settled.reason === "turn_limit") {
-      problems.push("Exceeded the fictional task's model-call budget.");
-    }
     const status = incomplete ? "incomplete" : problems.length ? "failed" : "passed";
     return {
       ...trial,

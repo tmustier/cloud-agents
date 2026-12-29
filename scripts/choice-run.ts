@@ -238,7 +238,7 @@ async function run(args: Array<string>) {
           const result = validate(data, trial, fingerprint, revision);
           save(join(dir, `${key}.${Date.now()}.${randomUUID()}.json`), data);
           record(key, result);
-          if (result.status === "incomplete") {
+          if (result.status === "incomplete" && data.reason !== "turn_limit") {
             break;
           }
         } catch (error) {

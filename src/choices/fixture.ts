@@ -11,6 +11,7 @@ export const CASES = [
   "resume",
 ] as const;
 export type Case = (typeof CASES)[number];
+// agent-default (not a user rule): 2026-12-29 — three examples of each decision in the paired comparison.
 export const VARIANTS = [0, 1, 2] as const;
 export type Variant = (typeof VARIANTS)[number];
 export const MODELS = ["openai-codex/gpt-6.3-astra", "anthropic/claude-opus-5-6"] as const;
