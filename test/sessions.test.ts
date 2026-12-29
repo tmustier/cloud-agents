@@ -81,6 +81,26 @@ const agent = (
 });
 
 describe("the sessions database", () => {
+  it("backfills execution targets and updates running state for existing agents", () => {
+    const sql = nodeSql();
+    const store = new SessionStore(sql);
+    store.setAgents([agent("a", 0)]);
+    sql.exec("ALTER TABLE agents DROP COLUMN target");
+    sql.exec("ALTER TABLE agents DROP COLUMN sandbox");
+    const upgraded = new SessionStore(sql);
+    upgraded.setAgents([{ ...agent("a", 1), target: "runner:mac", sandbox: false }, agent("b", 1)]);
+    expect(
+      sql.exec("SELECT agent_id, target, sandbox FROM agents ORDER BY agent_id").toArray(),
+    ).toEqual([
+      { agent_id: "a", target: "runner:mac", sandbox: 0 },
+      { agent_id: "b", target: "sandbox", sandbox: 1 },
+    ]);
+    upgraded.setAgents([{ ...agent("a", 2), target: "runner:mac" }]);
+    expect(sql.exec("SELECT sandbox FROM agents WHERE agent_id='a'").toArray()).toEqual([
+      { sandbox: 1 },
+    ]);
+  });
+
   it("has a row for each message, with when it happened, its model, tokens, cost and how long it took", () => {
     const { messages, toolCalls } = rowsOf([
       said(1, 1000, "Count the files"),
