@@ -228,10 +228,22 @@ describe.concurrent("ephemeral deployment e2e", () => {
       headers.set("content-type", "application/json");
       init.body = JSON.stringify(body);
     }
-    const response = await fetch(`${workerUrl}${path}`, init).catch((error: unknown) => {
-      throw new Error(`${method} ${path} failed`, { cause: error });
-    });
-    const text = await response.text();
+    const ask = async () => {
+      const response = await fetch(`${workerUrl}${path}`, init).catch((error: unknown) => {
+        throw new Error(`${method} ${path} failed`, { cause: error });
+      });
+      return { response, text: await response.text() };
+    };
+    let { response, text } = await ask();
+    // A new workers.dev address isn't everywhere at Cloudflare at once. This page of its own says that the request did not reach the Worker.
+    for (const wait of PLATFORM_RETRY_MS) {
+      if (response.status !== 404 || !text.includes("Page not found")) {
+        break;
+      }
+      process.stderr.write(`\n${method} ${path}: the address is not known yet; asking again\n`);
+      await sleep(wait);
+      ({ response, text } = await ask());
+    }
     if (text === "") {
       return { status: response.status, json: undefined };
     }
@@ -343,11 +355,7 @@ describe.concurrent("ephemeral deployment e2e", () => {
     );
     const lent = await vi.waitUntil(
       async () => {
-        // A new workers.dev address can answer "Page not found" for a while after it has worked.
-        const { json } = await api("GET", "/credentials").catch((error: unknown) => {
-          process.stderr.write(`\n${String(error)}; asking again\n`);
-          return { json: undefined };
-        });
+        const { json } = await api("GET", "/credentials");
         return Array.isArray(json)
           ? json.filter(isJsonObject).find(({ provider }) => provider === "anthropic")
           : undefined;
