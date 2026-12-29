@@ -297,6 +297,7 @@ export function Views({
               className="view"
               style={style}
               aria-current={index === look}
+              aria-disabled={index === look && shows === undefined}
               aria-haspopup={index === look && shows !== undefined ? "dialog" : undefined}
               aria-label={index === look && shows !== undefined ? `${label}, full size` : label}
               onClick={() => {
