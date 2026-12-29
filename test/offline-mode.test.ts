@@ -10,6 +10,20 @@ import { offlineServers } from "./offline-servers.ts";
 const ROOT = join(import.meta.dirname, "..");
 
 describe("offline mode", () => {
+  it("rejects a second separator before it can hide a test filter", () => {
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      ["scripts/test-offline.mjs", "--", "-t", "email"],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        timeout: 10_000,
+      },
+    );
+    expect(status).toBe(1);
+    expect(stderr).toContain('npm run test:offline -- -t "email"');
+  });
+
   it("can't be built, so it can't be deployed", { timeout: 60_000 }, () => {
     expect(() => pluginOptions({ command: "build", mode: "offline" })).toThrow("development");
     expect(pluginOptions({ command: "build", mode: "production" })).toEqual({});

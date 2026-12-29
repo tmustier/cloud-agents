@@ -1573,21 +1573,20 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     await expect.poll(() => frames, { timeout: 60_000, interval: 200 }).toBeGreaterThan(0);
     socket.close();
 
-    // What the views are made of is no file it sent.
+    const poll = { timeout: 120_000, interval: POLL_MS };
     await expect
-      .poll(async () => (await api("GET", `/agents/${agentId}/changes`)).json, {
-        timeout: 120_000,
-        interval: 1000,
-      })
+      .poll(async () => (await api("GET", `/agents/${agentId}/changes`)).json, poll)
       .toMatchObject({ sent: [{ name: "note.txt" }] });
-    const { json: files } = await api("GET", `/files?agentId=${agentId}`);
-    const kept = Array.isArray(files) ? files.filter(isJsonObject) : [];
-    const types = kept.map((file) => file["contentType"]);
-    expect(types).toContain(FILE_VIEW_TYPE);
-    expect(types).toContain(DESKTOP_VIEW_TYPE);
-    const picture = kept.find((file) => file["contentType"] === "image/png");
-    expect(picture).toMatchObject({ partOf: expect.any(String) });
-    expect(Number(picture?.["size"])).toBeGreaterThan(1000);
+    await vi.waitFor(async () => {
+      const { json: files } = await api("GET", `/files?agentId=${agentId}`);
+      const kept = Array.isArray(files) ? files.filter(isJsonObject) : [];
+      const types = kept.map((file) => file["contentType"]);
+      expect(types).toContain(FILE_VIEW_TYPE);
+      expect(types).toContain(DESKTOP_VIEW_TYPE);
+      const picture = kept.find((file) => file["contentType"] === "image/png");
+      expect(picture).toMatchObject({ partOf: expect.any(String) });
+      expect(Number(picture?.["size"])).toBeGreaterThan(1000);
+    }, poll);
   });
 
   it("synthesizes speech and bridges a live voice room through the speech container", async ({
