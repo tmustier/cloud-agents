@@ -14,7 +14,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { CSSProperties, RefObject } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import { isAwaiting, signOf } from "../clients/pi-roam/agent-groups.ts";
 import type { Mark } from "../clients/pi-roam/agent-groups.ts";
 import { landedOf, landingsOf } from "../clients/pi-roam/agent-landing.ts";
@@ -1008,6 +1008,19 @@ export function Marks({ nodes, now }: { nodes: ReadonlyArray<AgentNode>; now: nu
   return (
     ["needsYou", "failed", "missed", "working", "retrying", "unread", "waiting"] as const
   ).flatMap((mark) => (marks.has(mark) ? [<MarkSign key={mark} mark={mark} />] : []));
+}
+
+/** The one of those marks that presses most, or `children` when there is none. */
+export function PressingMark({
+  nodes,
+  now,
+  children,
+}: {
+  nodes: ReadonlyArray<AgentNode>;
+  now: number;
+  children: ReactNode;
+}) {
+  return Marks({ nodes, now })[0] ?? children;
 }
 
 /** The section of the agent on screen, as it was when it was opened, cleared once it moves out of it. */

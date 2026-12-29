@@ -1360,11 +1360,9 @@ describe("the Worker and its page, without containers and with a stand-in model"
         trace.push({ action: "Steer", state: await active() });
         const chat = await openPage(`/a/${id}`, { width: 390, height: 844 });
         await chat.during(async () => {
+          await chat.until('document.querySelectorAll(".from-agent .agent-link").length === 2');
           await chat.until(
-            'document.querySelectorAll(".said[data-agents] .agent-link").length === 2',
-          );
-          await chat.until(
-            `/ · Queued until you approve or decline\\s+Include a summary/.test([...document.querySelectorAll(".said[data-agents]")].at(-1).innerText)`,
+            `/^Message from .* · Queued until you approve or decline\\s+Include a summary/.test([...document.querySelectorAll(".from-agent")].at(-1).innerText)`,
           );
         });
       }
@@ -2535,10 +2533,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await says(id, "assistant", "You said: Read what comes");
     await start(`/agent_send ${JSON.stringify({ id, text })}`);
     await says(id, "assistant", "npm run check");
-    const { page, until, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
+    const { page, until, press, during } = await openPage(`/a/${id}`, { width: 390, height: 844 });
     await during(async () => {
+      await until(
+        `document.querySelector(".from-agent .preview")?.innerText.startsWith("Plain https")`,
+      );
+      await press(".from-agent summary");
       for (const [place, body, title] of [
-        [".said[data-agents] .answer", 14, 17],
+        [".from-agent .answer", 14, 17],
         [".spoken:has(pre) .answer", 17, 22],
       ] as const) {
         await until(`document.querySelector(${JSON.stringify(`${place} pre code`)}) !== null`);
@@ -3466,10 +3468,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
     const { press, shows, during, until } = await openPage(`/a/${id}`);
     const button = (label: string) =>
       until(
-        `(() => { const one = [...document.querySelectorAll(".job .buttons button")].find((button) => button.innerText === ${JSON.stringify(label)} && !button.disabled); one?.click(); return one !== undefined; })()`,
+        `(() => { const one = [...document.querySelectorAll(".around .buttons button")].find((button) => button.innerText === ${JSON.stringify(label)} && !button.disabled); one?.click(); return one !== undefined; })()`,
       );
     await during(async () => {
-      await press(".job summary");
+      await press("summary:has(.job)");
       await shows("Has not run yet");
       await button("Pause");
       await button("Run now");
@@ -3489,7 +3491,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press(".toast button");
       await until(`document.querySelector(".job") !== null`);
       expect(await only()).toBeDefined();
-      await press(".job summary");
+      await press("summary:has(.job)");
       await button("End");
       await vi.waitFor(async () => expect(await only()).toBeUndefined(), WAIT);
     });
@@ -5576,12 +5578,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await press('.tools [aria-label="Archive"]');
       await shows("End the schedule and archive");
       await until(`(document.querySelector('dialog.later')?.close(),true)`);
-      await press('.awaited button.icon, .watches button[aria-label^="Stop the schedule"]');
+      await press(".around button.icon");
       await shows("Ended the schedule");
       await press(".toast button");
-      await until(
-        `!!document.querySelector('.awaited button.icon, .watches button[aria-label^="Stop the schedule"]')`,
-      );
+      await until(`!!document.querySelector('.around button.icon')`);
       await press('.tools [aria-label="Archive"]');
       await press("dialog.later button");
       await until(`location.pathname !== "/a/${id}"`);

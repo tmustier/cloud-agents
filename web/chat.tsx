@@ -38,6 +38,7 @@ import { AgentsContext } from "./agent-mentions.tsx";
 import type { Answered } from "./answered.ts";
 import {
   Below,
+  plainWords,
   ChatRow,
   Leaving,
   NodesContext,
@@ -112,7 +113,7 @@ import { ProfileDialog } from "./profile-dialog.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
 import { withArrived } from "./uploads.ts";
 import { hasOthers, nameIn, SHARING_CHOICES, useWorkspace } from "./workspace.ts";
-import { Awaited, WatchChips } from "./watch-chips.tsx";
+import { Waits } from "./waits.tsx";
 
 // agent-default (not a user rule): 2026-12-22 — this close to the end, new text keeps it in view.
 const AT_END = 60;
@@ -518,10 +519,7 @@ export function Chat({
     const chip = {
       kind: "quote" as const,
       id: `quote:${crypto.randomUUID()}`,
-      label: text
-        .replaceAll(/[\s#*`>|]+/g, " ")
-        .trim()
-        .slice(0, 80),
+      label: plainWords(text).slice(0, 80),
       text,
     };
     composer.current?.insert(chip, { space: true });
@@ -1136,19 +1134,22 @@ export function Chat({
             {workingPresence.mounted && (
               <div className="reveal" data-open={workingPresence.shown ? "" : undefined}>
                 <div className="reveal-inner">
-                  <p className="quiet">
-                    <BusyCloud /> {workingLabel}
+                  <p className="aside">
+                    <span className="sign">
+                      <BusyCloud />
+                    </span>
+                    {workingLabel}
                   </p>
                 </div>
               </div>
             )}
             {!isCompacting && live?.compactionFailure !== undefined && (
-              <p className="failed" role="alert">
+              <p className="aside failed" role="alert">
                 Couldn’t compact the conversation: {errorText(live.compactionFailure)}
               </p>
             )}
             {hasFailed && lastKind !== "error" && (
-              <p className="failed">
+              <p className="aside failed">
                 The run ended:{" "}
                 {errorText(live.failure?.detail ?? live.failure?.reason.replaceAll("_", " ") ?? "")}
               </p>
@@ -1168,14 +1169,6 @@ export function Chat({
                 )}
               </div>
             )}
-            {isMine && (
-              <Awaited
-                {...awaited}
-                disabled={action.pending}
-                onStop={endWatch}
-                onEnd={endSchedule}
-              />
-            )}
             <Notice
               problem={
                 missing !== undefined && missing === target
@@ -1183,26 +1176,32 @@ export function Chat({
                   : undefined
               }
             />
-            {isMine && (
-              <Standing
-                agent={id}
-                schedules={(agent?.schedules ?? []).filter((row) => !("once" in row.time))}
-                refresh={refresh}
-              />
-            )}
-            <Below started={nodes.get(id)?.children ?? []} />
-            {isMine && (
-              <WatchChips
-                watches={watches.filter((url) => !awaited.watches.includes(url))}
-                schedules={once.filter((row) => !awaited.schedules.includes(row))}
-                portals={agent?.portals ?? []}
-                disabled={action.pending}
-                onStop={endWatch}
-                onOpen={(port) => go(`/a/${id}/portal/${port}`)}
-                onClose={(port) => act(() => api.closePortal(id, port))}
-                onEnd={endSchedule}
-              />
-            )}
+            <ul className="around" aria-label="Waits, schedules and agents">
+              {isMine && (
+                <>
+                  <Waits
+                    isAtRest={(item) =>
+                      awaited.watches.includes(item) ||
+                      awaited.schedules.some(({ id: one }) => one === item)
+                    }
+                    watches={watches}
+                    schedules={once}
+                    portals={agent?.portals ?? []}
+                    disabled={action.pending}
+                    onStop={endWatch}
+                    onOpen={(port) => go(`/a/${id}/portal/${port}`)}
+                    onClose={(port) => act(() => api.closePortal(id, port))}
+                    onEnd={endSchedule}
+                  />
+                  <Standing
+                    agent={id}
+                    schedules={(agent?.schedules ?? []).filter((row) => !("once" in row.time))}
+                    refresh={refresh}
+                  />
+                </>
+              )}
+              <Below started={nodes.get(id)?.children ?? []} />
+            </ul>
             <div ref={end} className="end" />
           </div>
         </div>

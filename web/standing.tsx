@@ -1,3 +1,4 @@
+import { CalendarMonthIcon } from "@earendil-works/elanor-icons-react/calendar-month";
 import { Button } from "@earendil-works/elanor-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
@@ -11,9 +12,9 @@ import {
 import type { ScheduleRow } from "../clients/pi-roam/schedule-label.ts";
 import { api } from "./api.ts";
 import { useEndings } from "./endings.ts";
+import { Fold } from "./fold.tsx";
 import { usePresence } from "./held.tsx";
 import { useAction, useNow } from "./hooks.ts";
-import { ChevronIcon } from "./icons.tsx";
 import { Notice } from "./notice.tsx";
 
 const EXIT_MS = 200;
@@ -28,16 +29,7 @@ export function Standing({
   schedules: ReadonlyArray<ScheduleRow>;
   refresh: () => Promise<void>;
 }) {
-  if (schedules.length === 0) {
-    return null;
-  }
-  return (
-    <ul className="standing" aria-label="Schedules">
-      {schedules.map((row) => (
-        <JobItem key={row.id} agent={agent} row={row} refresh={refresh} />
-      ))}
-    </ul>
-  );
+  return schedules.map((row) => <JobItem key={row.id} agent={agent} row={row} refresh={refresh} />);
 }
 
 function JobItem({
@@ -75,22 +67,23 @@ function Job({
 }) {
   const now = useNow();
   const receipt = receiptOf(row, now);
-  const { isPaused = false } = row;
+  const { name, isPaused = false } = row;
+  const when = scheduleLabel(row, "en");
+  const off = isOff([row], now);
   return (
-    <details className="job" data-off={isOff([row], now) ? "" : undefined}>
-      <summary>
-        <span className="sign" aria-hidden="true" />
-        <span className="gist">
-          {row.name ?? scheduleLabel(row, "en")}
-          {row.name !== undefined && <span className="quiet"> · {scheduleLabel(row, "en")}</span>}
-          {(isPaused || receipt !== undefined) && (
-            <span className="quiet"> · {isPaused ? "paused" : receipt}</span>
-          )}
+    <Fold
+      sign={<CalendarMonthIcon />}
+      title={
+        <span className="job" data-off={off ? "" : undefined}>
+          <span className="name">{name ?? when}</span>
+          {isPaused && <span> · paused</span>}
+          {name !== undefined && <span> · {when}</span>}
+          {off && <span className="amiss">{receipt}</span>}
         </span>
-        <ChevronIcon />
-      </summary>
+      }
+    >
       <JobDetails agent={agent} row={row} refresh={refresh} />
-    </details>
+    </Fold>
   );
 }
 
@@ -152,21 +145,15 @@ export function JobDetails({
           </div>
         )}
       </dl>
-      <details className="script">
-        <summary>
-          <span className="gist">
-            {script === undefined ? "Instructions" : "Instructions and script"}
-          </span>
-          <ChevronIcon />
-        </summary>
-        <p>{message}</p>
+      <Fold title={script === undefined ? "Instructions" : "Instructions and script"}>
+        <p className="instructions">{message}</p>
         {script !== undefined && (
           <>
             <p className="quiet">The agent is woken only if this prints something or fails:</p>
             <pre className="code">{script}</pre>
           </>
         )}
-      </details>
+      </Fold>
       <Notice problem={problem} />
       <div className="buttons">
         <Button hierarchy="secondary" disabled={pending || isRunning} onClick={() => act("run")}>

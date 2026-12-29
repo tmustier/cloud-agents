@@ -386,7 +386,8 @@ const agents = [
         id: "s9",
         name: "Watch for weather-app security patches",
         time: { everyMinutes: 30 },
-        message: "Read what GitHub says about weather-app's packages, and update those with a hole.",
+        message:
+          "Read what GitHub says about weather-app's packages, and update those with a hole.",
         script: "node scripts/patches.mjs",
         maxMinutes: 10,
         nextAt: now + 5 * MINUTE,
