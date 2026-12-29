@@ -1299,10 +1299,13 @@ function goesOnWith(node: AgentNode, now: number): string | undefined {
   }
   const move = moveOf(agent);
   const row = agent.schedules?.find((one) => isOwnWork(agent, one));
-  if ((agent.watches ?? []).length > 0 || row === undefined) {
-    return moveLine(move);
-  }
-  return row.nextAt <= now ? "Looks again now" : `Looks again ${nextWords(row, now)}`;
+  const line =
+    (agent.watches ?? []).length > 0 || row === undefined
+      ? moveLine(move)
+      : row.nextAt <= now
+        ? "Looks again now"
+        : `Looks again ${nextWords(row, now)}`;
+  return agent.id === node.agent.id ? line : `${agent.name}: ${line}`;
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
