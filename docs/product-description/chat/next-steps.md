@@ -9,7 +9,7 @@ An agent can put a specific decision to its owner. This makes a **question**, wi
 | The agent’s `ask_owner`, one question | A card below the work, sometimes with a reason, choices, their consequences and “agent pick” | One choice answers, with five seconds to undo. “Something else…” starts a written answer instead. |
 | One whose options have something to look at | The options side by side, each a picture or a page, with what the one in the middle means under it | Swipe or press to look at another. Press the middle one to see it over the whole screen. “Choose this” answers, with five seconds to undo. The pencil answers with that option and more words. |
 | One with a picture for all of it | The picture above the choices | The same as without one. |
-| Several, of which one shows something | One after another in the same card: “1 of 3”, with a way back | Each choice or Skip goes on to the next. After the last they are sent together, and the skipped ones closed. |
+| Several, of which one shows something | One after another in the same card: “1 of 3”, with a way back | Each choice or Skip goes on to the next, which has the answers so far above it, each with “Change”. After the last they are sent together, and the skipped ones closed. |
 | Several questions | One group. Each has its own choices or a text field | Select or clear a choice. “Take the agent’s picks” fills unanswered questions with recommendations, if any. It does **not** send. |
 | The small model’s reading of an answer | A short row above the message box. The words are suggestions, not necessarily the agent’s | An arrow with “Yes” or “No” sends at once. Any other suggestion goes into the message box to edit or send. |
 | Finished work on a tracked branch | Archive can appear above the box | The same action as Archive in the header. See [Archiving](archiving.md). |
@@ -32,7 +32,8 @@ A question belongs to the answer that led to it. Once the agent has finished, th
 - **An option without a picture** says so in its place.
 - **None given.** A lone question then shows the last picture or page the agent sent since it was last woken, with its note. It is a guess at what the question is about.
 - **Over the whole screen** a page can be used, a long picture scrolls, and a press changes between all of a picture and its full width. Swipes and arrows change the option. Pulling the bar at the bottom down, its button and Escape go back. What a page offers as an answer still goes to the message box.
-- **The pencil** puts the option in the message box as a chip; what follows it is sent as “→ Drawer, but smaller”. In Focus, and among several questions, a text field opens in the card instead.
+- **The pencil** puts the option in the message box as a chip; what follows it is sent as “→ Drawer, but smaller”. In Focus, and among several questions, a text field opens in the card instead, under “Drawer, but…”. Words that name the option again are sent as written: “Drawer, but smaller” does not become “Drawer, but Drawer, but smaller”.
+- **Until they are sent,** the answers and what is being written are kept on the device: going back, opening the chat from Focus and a reload all show them as they were left.
 - **Afterwards** the held answer and the answer in the chat have a small picture of what was chosen. It opens all that could be chosen. A question that was skipped leaves its pictures in the chat.
 
 ## The interaction, event by event
@@ -99,10 +100,10 @@ Source: `web/shortcuts.ts`, `web/palette.tsx`, `web/questions.tsx`, `src/sharing
 | --- | --- |
 | Stop | Aborting a run clears its questions. A submitted answer may already be a queued message. A late answer cannot reopen a cleared question. |
 | Ordinary message | From the owner it supersedes the open questions on acceptance. It is not a decision about a [gated call](approvals.md). |
-| Back, another chat or palette | Leaving a chat can lose unsent choices or words. The countdown is page-wide. Undo also has a keyboard shortcut. |
+| Back, another chat or palette | Unsent choices and words are there again on return, in the chat and in Focus. The countdown is page-wide. Undo also has a keyboard shortcut. |
 | Run ends, fails, or another question arrives | A normal answer does not settle a question. The agent can explicitly replace the set. A failure can coexist with a question. |
 | A schedule, watch or child wakes it | A wake is not an answer. If the agent now has enough, it can withdraw the question. |
-| Reload, lock, hide, quit | Hiding dispatches holds early. A reload discards local editing. A hard kill can lose a press before dispatch. Pending server questions return with the list. |
+| Reload, lock, hide, quit | Hiding dispatches holds early. A reload keeps unsent choices and words. A hard kill can lose a press before dispatch. Pending server questions return with the list. |
 | No network, lost stream, sign-out | No new suggested replies while the chat is cut off. A failed answer can show a problem; a lost response may follow an accepted answer. Reopen to check. |
 | Another device or member | No shared draft of a card answer. Of two owner answers to the same question, one can be accepted. The other device can still show the old card until refreshed. |
 | Archive, move, restore | A move or rename does not answer a question. Stop-and-archive can end the run. Archived questions remain recorded but have no answer controls. Restore makes them available again without sending a message. |

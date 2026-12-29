@@ -320,6 +320,10 @@ describe("files in a draft", () => {
       "Which?\n→ Tabs, but smaller, please",
     );
     expect(drafts.toSend([chip, " but smaller"]).text).toBe("Which?\n→ Tabs, but smaller");
+    expect(drafts.toSend([chip, " Tabs, but smaller"]).text).toBe("Which?\n→ Tabs, but smaller");
+    expect(drafts.toSend([chip, picture("a"), "smaller"]).text).toBe(
+      "Which?\n→ Tabs\n\n[Image 1] smaller",
+    );
   });
 
   it("has a file that arrives after its chat was left, or after its message was sent", async () => {

@@ -271,7 +271,9 @@ export const nothingRunsOffTheSide = always(() => sticksOut.current.length === 0
 
 const hiddenAnswer = extract(({ document }) =>
   [...document.querySelectorAll(".questions .question")].some((question) => {
-    const input = question.querySelector<HTMLInputElement>(".own-words input");
+    const input = question.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      ".own-words :is(input, textarea)",
+    );
     if (input === null) {
       return false;
     }
