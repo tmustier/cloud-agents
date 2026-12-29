@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
+import { filesIn, rowsOf, withTurns } from "../clients/pi-roam/chat-model.ts";
 import type { Made, Row } from "../clients/pi-roam/chat-model.ts";
-import { sinceAsked } from "../src/since-asked.ts";
+import { madeIn, sinceAsked } from "../src/since-asked.ts";
 import type { SinceAsked } from "../src/since-asked.ts";
 import { IDLE } from "../src/timeline.ts";
+import { answeredIn } from "./answered.ts";
 import { api } from "./api.ts";
 import { fetchAhead, kept } from "./kept.ts";
+import { shownFor } from "./shown.ts";
 
 type Read = { since: SinceAsked; updatedAt: number };
 type About = Pick<AgentRow, "id" | "updatedAt" | "parentId">;
@@ -55,26 +57,45 @@ export function readSinceAsked(agent: About): Promise<void> {
   return read;
 }
 
+type Asked = Extract<Row, { kind: "message" }>;
+
 export type Brief = {
-  asked: Extract<Row, { kind: "message" }> | undefined;
+  /** What it showed before `asked`, when it has shown nothing since. */
+  before: Made | undefined;
+  asked: Asked | undefined;
   /** What it sent in the last run that sent something. */
   made: Made | undefined;
   answer: string | undefined;
 };
 
-export function briefOf({ asked, sent, answer }: SinceAsked): Brief {
-  const entries = [...(asked ? [asked] : []), ...sent, ...(answer ? [answer] : [])];
-  const rows = withTurns(
-    rowsOf(
-      entries.toSorted((one, other) => one.id - other.id),
-      IDLE,
-    ),
+/** `made`, with what its questions showed among its files: of an answered one, what was chosen. */
+function withShown(made: Made | undefined, asked: Asked | undefined): Made | undefined {
+  if (made === undefined) {
+    return undefined;
+  }
+  const { answered } = answeredIn(asked?.text ?? "");
+  const shown = made.asked.flatMap((one) => {
+    const answer = answered.find(({ question }) => question === one.question)?.answer;
+    const chosen = answer === undefined ? undefined : shownFor(one, answer);
+    return chosen === undefined ? filesIn(one) : [chosen.file];
+  });
+  const files = [...made.files, ...shown].filter(
+    ({ id }, index, all) => all.findIndex((one) => one.id === id) === index,
+  );
+  return { ...made, asked: [], files };
+}
+
+export function briefOf({ before, asked, sent, answer }: SinceAsked): Brief {
+  const spoken = withTurns(
+    rowsOf([...(asked ? [asked] : []), ...(answer ? [answer] : [])], IDLE),
     false,
   );
-  const said = rows.flatMap((row) => (row.kind === "answer" ? [row.text] : [])).join("\n\n");
+  const message = spoken.find((row) => row.kind === "message");
+  const said = spoken.flatMap((row) => (row.kind === "answer" ? [row.text] : [])).join("\n\n");
   return {
-    asked: rows.find((row) => row.kind === "message"),
-    made: rows.findLast((row) => row.kind === "made"),
+    before: withShown(madeIn(before), message),
+    asked: message,
+    made: withShown(madeIn(sent), message),
     answer: said === "" ? undefined : said,
   };
 }

@@ -239,6 +239,11 @@ main > .place {
   white-space: nowrap;
 }
 
+/* A card covers half of them. */
+.focus:not([data-clear]) .sky > span > span {
+  display: none;
+}
+
 .sky svg {
   inline-size: 46px;
   overflow: visible;

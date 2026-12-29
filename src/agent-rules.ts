@@ -23,3 +23,7 @@ export const MAP_PHOTOS_DEFAULT =
 // agent-rule (not a user rule): 2026-12-29 — the owner agreed that a passing retry or a failure on base still needs an investigator.
 export const INVESTIGATE_FAILED_CHECK =
   "A green retry or a failure on base still needs an explanation. Verify a fix, investigate, or get a named agent to accept the reproduction. For an unexplained failure, put the revision, case, rerun, investigator and progress in feedback.";
+
+// user-rule: 2026-12-29 — "wherever theg can show pics/video they should", of a question, a result and a fix that came without: "its relaly ahed for me to reorient myself but would be super simple with a visual"
+export const SHOW_IT =
+  "Wherever a picture or a recording can show it, show it: with every result and every question.";

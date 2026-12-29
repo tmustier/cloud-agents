@@ -30,6 +30,8 @@ const does = (id: number, name: string, output: string) => [
 const sends = (id: number, file: string) =>
   does(id, "send_file", `Uploaded file "${file}" (9 bytes, image/png). fileId=${file}-id`);
 
+const file = (name: string) => ({ id: name, name, contentType: "image/png", size: 9 });
+
 const read = async (entries: ReadonlyArray<TimelineEntry>, isHelper = false) => {
   let count = 0;
   const newestFirst = async function* () {
@@ -39,8 +41,15 @@ const read = async (entries: ReadonlyArray<TimelineEntry>, isHelper = false) => 
     }
   };
   const since = await sinceAsked(newestFirst(), isHelper);
-  const { asked, made, answer } = briefOf(since);
-  return { asked: asked?.text, files: made?.files.map(({ name }) => name), answer, count, since };
+  const { before, asked, made, answer } = briefOf(since);
+  return {
+    before: before?.files.map(({ name }) => name),
+    asked: asked?.text,
+    files: made?.files.map(({ name }) => name),
+    answer,
+    count,
+    since,
+  };
 };
 
 it("finds what was asked, sent and answered, however much work and talk with agents came after", async () => {
@@ -100,4 +109,56 @@ it("has no answer yet while a first run works, and no message where a schedule a
   });
   const alone = await read([asks(1, "Look for news", "schedule"), says(2, "None.")]);
   expect(alone).toMatchObject({ asked: undefined, answer: "None." });
+});
+
+it("keeps a drawing on the card through the replies to it, until something newer is shown", async () => {
+  const drawn = [
+    asks(1, "Draw it"),
+    ...sends(2, "drawing.png"),
+    says(4, "Drawn. Build it?"),
+    asks(5, "how does it start threads?"),
+    says(6, "By itself."),
+    asks(7, "Build it?\n→ Yes"),
+    ...does(8, "bash", "ok"),
+    says(10, "It is live."),
+  ];
+  expect(await read(drawn)).toMatchObject({
+    before: ["drawing.png"],
+    asked: "Build it?\n→ Yes",
+    files: undefined,
+    answer: "It is live.",
+  });
+  expect(await read([...drawn, asks(11, "Show me"), ...sends(12, "live.png")])).toMatchObject({
+    before: undefined,
+    files: ["live.png"],
+  });
+  const notes = does(8, "send_file", 'Uploaded file "a.txt" (9 bytes, text/plain). fileId=a');
+  expect(await read([...drawn.slice(0, 7), ...notes])).toMatchObject({
+    before: ["drawing.png"],
+    files: ["a.txt"],
+  });
+});
+
+it("doesn't bring back what was shown many messages ago", async () => {
+  const talk = [5, 7, 9, 11].flatMap((id) => [asks(id, "And?"), says(id + 1, "Yes.")]);
+  const seen = await read([asks(1, "Draw it"), ...sends(2, "old.png"), says(4, "Drawn."), ...talk]);
+  expect(seen).toMatchObject({ before: undefined, files: undefined });
+});
+
+it("shows what was chosen in an answered question", async () => {
+  const shown = {
+    question: "Which one?",
+    options: [
+      { label: "Bars", shows: file("bars.png") },
+      { label: "Line", shows: file("line.png") },
+    ],
+  };
+  const { before } = await read([
+    asks(1, "Draw it"),
+    ...does(2, "ask_owner", `Asked.\nShown: ${JSON.stringify(shown)}`),
+    says(4, "Two ways."),
+    asks(5, "Which one?\n→ Line"),
+    says(6, "The line is live."),
+  ]);
+  expect(before).toEqual(["line.png"]);
 });

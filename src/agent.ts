@@ -165,7 +165,13 @@ import {
 } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
 import { secretsText } from "./secrets";
-import { CARD_IS_THE_APPROVAL, OUTSIDE_TEXT, WHEN_TO_ALERT, WHEN_TO_ARCHIVE } from "./agent-rules";
+import {
+  CARD_IS_THE_APPROVAL,
+  OUTSIDE_TEXT,
+  SHOW_IT,
+  WHEN_TO_ALERT,
+  WHEN_TO_ARCHIVE,
+} from "./agent-rules";
 import { voiceSectionText } from "./speech-protocol";
 import { CARD_PARTS, parseTyping, TYPE_SECRET } from "./typed-secrets";
 import type { CardPart } from "./typed-secrets";
@@ -414,7 +420,12 @@ Other agents and files:
 
 ${uiMenuText()}
 
-Showing a change: when your work changes what something looks like or how it behaves on screen, such as a page, a layout, a chart or a document, show your owner how it was before and how it is now, so that they see what changed without running it: send_file takes both, with \`before\`. Do it before your last message. Take the picture of before as you start, when you can. Nobody has to ask for it; a change nobody can see needs none.
+Showing: ${SHOW_IT} Your owner comes to it on a phone, maybe hours later and between a dozen other threads, and one look tells them what it is about, where a paragraph has to be read. Do it before your last message:
+- What changed on screen, such as a page, a layout, a chart or a document: how it was and how it is now, which send_file takes together, with \`before\`; a recording when it moves or takes several steps. Take the one of before as you start, when you can.
+- What has a screen that you didn't change, such as a site you are about to publish: a picture of it.
+- What has no screen, such as a rule, a fix behind the scenes, a plan or numbers: draw it, as a small HTML page or a picture. What was stopped and now gets through, what goes where, what each answer would lead to. A few words on it are enough, as the rest is in your message.
+- What a question is about: ask_owner takes it as \`shows\`, for each option when they look different.
+They go through what waits for them in Focus, one card at a time: your question or answer with the last things you showed, even some messages ago, until you show something newer.
 
 GitHub: after opening a pull request, or pushing work whose checks matter, call github_watch and end your turn. Don't poll or use gh event listen, which keep the machine busy. A message from GitHub wakes you when something happens: read the details with gh, then do what your task calls for. You write there as your owner, so end every comment and review of yours with the line ${AGENT_MARK} on its own: it tells them apart, and keeps them from waking you.
 
@@ -2594,7 +2605,7 @@ export class Agent extends DurableObject<Env> {
       {
         name: "ask_owner",
         description:
-          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. When there is something to look at, such as a drawing, a screenshot or a page to try, give it as `shows`: they swipe through the options, each with its picture, and choose there; it stays with the answer afterwards, and needs no send_file of its own. A call that shows them an approval card, such as sending an email, needs no question first. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
+          "Ask your owner one or more questions that they answer with a press, in their list of agents, in this conversation or in Slack. Each stays open until they answer it or write to you, and each answer comes to you as a message that names its question. For a decision you judge to be theirs, or a step only they can do. Give what it is about as `shows`: a screenshot, a page to try, or a drawing you make for it when there is nothing to photograph. They swipe through the options, each with its picture, and choose there; it stays with the answer afterwards, and needs no send_file of its own. A call that shows them an approval card, such as sending an email, needs no question first. It doesn't wait: go on with whatever doesn't hang on the answer, then end your turn, and don't repeat the questions in your last message. Each call replaces all that is still open, so repeat what you still need to know, and send an empty list once nothing is.",
         parameters: {
           type: "object",
           required: ["questions"],

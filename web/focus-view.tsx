@@ -436,11 +436,13 @@ function Approving({ agent, approval }: { agent: AgentRow; approval: Approval })
 function Asking({ agent, refresh }: { agent: AgentRow; refresh: Refresh }) {
   const { brief } = useBrief(agent);
   const { lead, rest } = leadOf(brief?.answer ?? "");
+  const isShown = (agent.asks ?? []).some(hasShown);
   return (
     <>
       <div className="context">
+        {!isShown && <Sent agent={agent} made={brief?.before} />}
         <Asked agent={agent} asked={brief?.asked} />
-        {!(agent.asks ?? []).some(hasShown) && <Sent agent={agent} made={brief?.made} />}
+        {!isShown && <Sent agent={agent} made={brief?.made} />}
         <Said agent={agent} text={lead} />
       </div>
       <Questions agent={agent} onAnswered={refresh} leaves />
@@ -456,6 +458,7 @@ function Told({ agent }: { agent: AgentRow }) {
     <Loading />
   ) : (
     <>
+      <Sent agent={agent} made={brief?.before} />
       <Asked agent={agent} asked={brief?.asked} />
       <Sent agent={agent} made={brief?.made} />
       <Said agent={agent} text={brief?.answer ?? agent.activity} />
