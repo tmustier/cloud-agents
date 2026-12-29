@@ -226,6 +226,11 @@ export class SessionStore {
     }
   }
 
+  optimize(): void {
+    // SQLite's 0x10000 includes tables this connection has not queried yet; 0x02 refreshes missing or stale statistics.
+    this.#sql.exec("PRAGMA optimize(0x10002)").toArray();
+  }
+
   addSandboxEvent(
     agentId: string,
     at: number,

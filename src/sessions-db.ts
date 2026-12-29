@@ -114,6 +114,7 @@ export class Sessions extends DurableObject<Env> {
       }
     };
     await Promise.all(Array.from({ length: PARALLEL }, worker));
+    this.#store.optimize();
     return failed;
   }
 

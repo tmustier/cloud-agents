@@ -160,6 +160,32 @@ describe("the sessions database", () => {
     expect(plan[1]).toMatch(/\(agent_id=\? AND (?:tool_)?call_id=\?\)/);
   });
 
+  it("looks up individual results when comparing parallel calls and their retries", () => {
+    const sql = nodeSql();
+    const store = new SessionStore(sql);
+    sql.exec(`INSERT INTO tool_calls
+      WITH RECURSIVE seq(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM seq WHERE v<20000)
+      SELECT v/200, v/2, v, CASE v%2 WHEN 0 THEN 'bash' ELSE 'read' END, '{}', v FROM seq`);
+    sql.exec(`INSERT INTO messages (agent_id,entry,seq,kind,role,text,tool_call_id,at)
+      SELECT agent_id,at,1,'tool','tool_result','text',call_id,at FROM tool_calls`);
+    store.optimize();
+    const plan = sql
+      .exec<{ detail: string }>(`EXPLAIN QUERY PLAN
+      SELECT t.entry, sum(exists(
+        SELECT 1 FROM tool_calls rr JOIN messages r ON r.agent_id=rr.agent_id AND r.tool_call_id=rr.call_id
+        WHERE rr.agent_id=t.agent_id AND rr.entry>t.entry AND rr.arguments=t.arguments AND r.text LIKE '%image%'))
+      FROM tool_calls t JOIN messages m ON m.agent_id=t.agent_id AND m.tool_call_id=t.call_id
+      JOIN tool_calls b ON b.agent_id=t.agent_id AND b.entry=t.entry AND b.name='bash'
+      WHERE t.name='read' AND m.text LIKE '%ENOENT%' GROUP BY t.entry`)
+      .toArray()
+      .map(({ detail }) => detail);
+    for (const alias of ["m", "r"]) {
+      expect(plan).toContain(
+        `SEARCH ${alias} USING INDEX messages_call (agent_id=? AND tool_call_id=?)`,
+      );
+    }
+  });
+
   it("links each papercut to its own model call across pages, repeated copies and reused call IDs", () => {
     const sql = nodeSql();
     const store = new SessionStore(sql);
