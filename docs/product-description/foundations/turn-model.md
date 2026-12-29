@@ -62,7 +62,7 @@ Compose, send a steer, queue a follow-up, stop the run, decide a real card, chan
 | Interval | Meaning |
 | --- | --- |
 | 380 ms | Hold Send for the queue menu when offered. |
-| Five seconds | Local Undo for explicit answers, skips, refusal, archive, Later and ending a watch or schedule. Hiding the page can shorten it. |
+| Five seconds | Local Undo for explicit answers, skips, refusal without a change, archive, Later and ending a watch or schedule. Hiding the page can shorten it. |
 | Ten seconds | The page’s local approval Undo. Other clients need not hold their decisions. |
 | About 15 seconds | Time a qualifying result gives the page to report reading before an automatic alert is due. A failed tell retries from a minute, increasing to an hour. |
 | 24 hours | A parked approval’s lifetime, not a promise that the tool will execute. |

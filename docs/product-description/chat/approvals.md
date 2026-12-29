@@ -10,7 +10,7 @@ Source: `src/approvals.ts`, `src/agent.ts` (`approvalExtension`, `#callConnector
 
 The agent has written an email. A step in the conversation shows the call, and immediately after the work comes “Send this email?” with “To”, the address, the body, “Approve”, “Don’t” and “Until Tue 29 Dec, 18:58” in local time. On the list this sits in Needs you, introduced by the agent’s name (a link) and, if there is one, its project. Open that chat and the card moves there. No duplicate in the list beside it.
 
-Press Approve. The letter folds to “Approved · Send this email” with “Undo 10” counting down and a shrinking line. This is a local choice, **not** a delivery receipt. After the countdown the card goes away, the tool runs and its result appears in the conversation. The service can still say no. “Don’t” gives “Refused” and five seconds to undo instead.
+Press Approve. The letter folds to “Approved · Send this email” with “Undo 10” counting down and a shrinking line. This is a local choice, **not** a delivery receipt. After the countdown the card goes away, the tool runs and its result appears in the conversation. The service can still say no. “Don’t” gives “Refused” and five seconds to undo instead. “Send back with this change” is a message like any other: it goes to the agent at once, with nothing to undo.
 
 [While waiting](../pictures/current/while-approval.png) · [same chat after Stop](../pictures/current/after-stop.png), offline Worker at 402 × 780.
 
@@ -23,6 +23,7 @@ stateDiagram-v2
     [*] --> Waiting: call needs the owner
     Waiting --> Held: Approve or Don’t on page
     Held --> Waiting: Undo
+    Waiting --> Deciding: Send back with this change
     Held --> Deciding: countdown ends or tab hidden
     Waiting --> Deciding: Slack, CLI or Pi
     Deciding --> Waiting: no decision recorded
@@ -50,7 +51,7 @@ Source: `src/ask-view.ts`, `src/mail.ts` (`mailSnapshot`), `src/agent.ts` (`#cal
 
 ### Ending at once
 
-Reading the card, following its agent link or closing a draft window changes nothing. Undo before the countdown ends restores the question in this page. The field “Or say what to change” belongs to the card. Typing there replaces both decision buttons with “Send back with this change”. That refuses this version and sends the reason with it. It does not edit the recipient or grant permission for a replacement. Clear the field to get the original buttons back. Typing “yes” as a chat message is not a decision: like any message of the owner’s, it puts the card aside.
+Reading the card, following its agent link or closing a draft window changes nothing. Undo before the countdown ends restores the question in this page. The field “Or say what to change” belongs to the card. Typing there replaces both decision buttons with “Send back with this change”. That refuses this version and sends the reason with it, at once. If it can’t be sent, the card is back with the words still in it. It does not edit the recipient or grant permission for a replacement. Clear the field to get the original buttons back. Typing “yes” as a chat message is not a decision: like any message of the owner’s, it puts the card aside.
 
 The email on the card is its own editor. That goes for a connection with full access too, where only Gmail’s own question brings up a card; Gmail’s own preview of the email appears on it only when it says something else, and there an email to be signed by Gmail shows as Gmail lays it out, and can’t be edited. To, Cc, Bcc, Subject and the text are written in where they stand; “Cc” opens the rows for copies. While the cursor is in the text there is a bar for bold, italic, underline, a list and a link. It stays above the keyboard. An address pasted over chosen words makes them a link. Enter goes to the next line, and twice leaves the gap of a paragraph. Once something changed, the buttons say “Approve edits” and “Discard edits”, and Y no longer approves. An address that is none is refused on the card.
 
