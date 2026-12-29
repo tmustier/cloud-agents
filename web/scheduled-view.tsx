@@ -1,24 +1,26 @@
 import { Button } from "@earendil-works/elanor-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
-import { watchLabel } from "../clients/pi-roam/watch-label.ts";
+import { AgentLink } from "./agent-link.tsx";
 import { useEndings } from "./endings.ts";
 import { usePresence } from "./held.tsx";
-import { go, useAction, useNow } from "./hooks.ts";
+import { useAction, useNow } from "./hooks.ts";
 import { useBringBack } from "./away.ts";
-import { dueWords } from "./later.ts";
+import { ChevronIcon } from "./icons.tsx";
 import { PlaceBar } from "./menu.tsx";
 import { Notice } from "./notice.tsx";
-import { lastWords, nextWords, oftenWords, timelineOf } from "./scheduled.ts";
-import type { Job } from "./scheduled.ts";
+import { amissWords, timelineOf, titleOf, whenOf } from "./scheduled.ts";
+import type { Entry, Part } from "./scheduled.ts";
+import { Item } from "./settings-part.tsx";
 import { JobDetails } from "./standing.tsx";
 
 const EXIT_MS = 200;
 
 type Refresh = () => Promise<void>;
+type Of<Kind extends Entry["kind"]> = Extract<Entry, { kind: Kind }>;
 
-/** What starts by itself, by the day it is due: a line for each, which opens to what its owner can do about it. */
+/** What starts by itself: what repeats, by how often, and what is to come once. */
 export function ScheduledView({
   agents,
   refresh,
@@ -45,37 +47,8 @@ export function ScheduledView({
               shows here. So does a thread you put off until later.
             </p>
           )}
-          {parts.map(({ heading, entries }) => (
-            <section key={heading}>
-              <h2>{heading}</h2>
-              <ul>
-                {entries.map((entry) =>
-                  entry.kind === "job" ? (
-                    <JobLine
-                      key={`${entry.agent.id} ${entry.row.id}`}
-                      agent={entry.agent}
-                      row={entry.row}
-                      refresh={refresh}
-                    />
-                  ) : entry.kind === "watch" ? (
-                    <WatchLine
-                      key={`${entry.agent.id} ${entry.url}`}
-                      agent={entry.agent}
-                      url={entry.url}
-                      refresh={refresh}
-                    />
-                  ) : (
-                    <LaterLine
-                      key={`${entry.agent.id} later`}
-                      agent={entry.agent}
-                      at={entry.at}
-                      agents={agents}
-                      refresh={refresh}
-                    />
-                  ),
-                )}
-              </ul>
-            </section>
+          {parts.map((part) => (
+            <PartOf key={part.heading} part={part} agents={agents} refresh={refresh} />
           ))}
         </div>
       </div>
@@ -83,66 +56,136 @@ export function ScheduledView({
   );
 }
 
-/** A thread its owner put off. */
-function LaterLine({
-  agent,
-  at,
+function PartOf({
+  part: { heading, entries, isFolded },
   agents,
   refresh,
 }: {
-  agent: AgentRow;
-  at: number | undefined;
+  part: Part;
   agents: ReadonlyArray<AgentRow>;
   refresh: Refresh;
 }) {
   const now = useNow();
-  const bringBack = useBringBack(agents);
-  const { pending, problem, run } = useAction();
+  const [chosen, setChosen] = useState<boolean>();
+  const isOpen =
+    chosen ??
+    (!isFolded ||
+      entries.some((entry) => entry.kind === "job" && amissWords(entry.row, now) !== undefined));
+  const title = (
+    <>
+      {heading} <span className="count">{entries.length}</span>
+    </>
+  );
   return (
-    <li className="job-item">
-      <details className="job job-line">
-        <summary>
-          <b>{agent.name}</b>
-          <time>{at === undefined ? "when new" : dueWords(at, now)}</time>
-          <span className="quiet">
-            {at === undefined ? "You put it off until it has news" : "You put it off"}
-          </span>
-        </summary>
-        <Notice problem={problem} />
-        <div className="buttons">
-          <Button
-            hierarchy="secondary"
-            disabled={pending}
-            onClick={() =>
-              void run(async () => {
-                await bringBack.show(agent.id);
-                await refresh();
-              })
-            }
-          >
-            Bring back now
-          </Button>
-        </div>
-        <OpenChat agent={agent} />
-      </details>
-    </li>
+    <section className="settings-group" aria-label={heading}>
+      <h2>
+        {isFolded ? (
+          <button type="button" aria-expanded={isOpen} onClick={() => setChosen(!isOpen)}>
+            {title}
+            <ChevronIcon />
+          </button>
+        ) : (
+          title
+        )}
+      </h2>
+      {isOpen && (
+        <ul className="settings-card">
+          {entries.map((entry, index) => {
+            const when = whenOf(entry, now);
+            const before = heading === "Coming up" ? entries[index - 1] : undefined;
+            const isSameDay = before !== undefined && whenOf(before, now)?.days === when?.days;
+            return (
+              <Row
+                key={keyOf(entry)}
+                entry={entry}
+                when={
+                  when && (
+                    <time className="when">
+                      {when.time}
+                      {when.days !== undefined && (
+                        <span className={isSameDay ? "sr-only" : "quiet"}>{when.days}</span>
+                      )}
+                    </time>
+                  )
+                }
+                agents={agents}
+                refresh={refresh}
+              />
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 
-function OpenChat({ agent }: { agent: AgentRow }) {
+function keyOf(entry: Entry): string {
+  const of = entry.kind === "job" ? entry.row.id : entry.kind === "watch" ? entry.url : "later";
+  return `${entry.agent.id} ${of}`;
+}
+
+function Row({
+  entry,
+  when,
+  agents,
+  refresh,
+}: {
+  entry: Entry;
+  when: ReactNode;
+  agents: ReadonlyArray<AgentRow>;
+  refresh: Refresh;
+}) {
+  switch (entry.kind) {
+    case "job":
+      return <JobRow entry={entry} when={when} refresh={refresh} />;
+    case "watch":
+      return <WatchRow entry={entry} refresh={refresh} />;
+    case "later":
+      return <LaterRow entry={entry} when={when} agents={agents} refresh={refresh} />;
+  }
+}
+
+/** A thread its owner put off. */
+function LaterRow({
+  entry,
+  when,
+  agents,
+  refresh,
+}: {
+  entry: Of<"later">;
+  when: ReactNode;
+  agents: ReadonlyArray<AgentRow>;
+  refresh: Refresh;
+}) {
+  const { agent } = entry;
+  const { title, detail } = titleOf(entry);
+  const bringBack = useBringBack(agents);
+  const { pending, problem, run } = useAction();
   return (
-    <a
-      className="open-chat"
-      href={`/a/${agent.id}`}
-      onClick={(event) => {
-        if (!event.metaKey && !event.ctrlKey) {
-          event.preventDefault();
-          go(`/a/${agent.id}`);
-        }
-      }}
-    >
-      Open {agent.name}
-    </a>
+    <li>
+      <Item name={title} detail={detail} icon={when}>
+        {() => (
+          <>
+            <Notice problem={problem} />
+            <div className="buttons">
+              <Button
+                hierarchy="secondary"
+                disabled={pending}
+                onClick={() =>
+                  void run(async () => {
+                    await bringBack.show(agent.id);
+                    await refresh();
+                  })
+                }
+              >
+                Bring back now
+              </Button>
+            </div>
+            <AgentLink agent={agent.id}>Open thread</AgentLink>
+          </>
+        )}
+      </Item>
+    </li>
   );
 }
 
@@ -155,52 +198,58 @@ function Leaving({ isGone, children }: { isGone: boolean; children: ReactNode })
   ) : null;
 }
 
-function JobLine({ agent, row, refresh }: Job & { refresh: Refresh }) {
+function JobRow({ entry, when, refresh }: { entry: Of<"job">; when: ReactNode; refresh: Refresh }) {
   const now = useNow();
+  const { agent, row } = entry;
   const { keeps } = useEndings(agent.id, refresh);
-  const last = lastWords(row, now);
+  const { title, detail } = titleOf(entry);
+  const amiss = amissWords(row, now);
   return (
     <Leaving isGone={!keeps(row.id)}>
-      <details className="job job-line">
-        <summary>
-          <b>{row.name ?? agent.name}</b>
-          <time>{nextWords(row, now)}</time>
-          <span className="quiet">
-            {[
-              ...(row.name === undefined ? [] : [agent.name]),
-              oftenWords(row) ?? `Once · ${row.message}`,
-            ].join(" · ")}
-            {last !== undefined && (
-              <>
-                {" · "}
-                <span data-amiss={last.isAmiss ? "" : undefined}>{last.text}</span>
-              </>
-            )}
-          </span>
-        </summary>
-        <JobDetails agent={agent.id} row={row} refresh={refresh} />
-        <OpenChat agent={agent} />
-      </details>
+      <Item
+        name={title}
+        detail={
+          detail === undefined && amiss === undefined ? undefined : (
+            <>
+              {detail !== undefined && <span className="line">{detail}</span>}
+              {amiss !== undefined && <span data-amiss="">{amiss}</span>}
+            </>
+          )
+        }
+        value={row.isPaused === true ? "Paused" : undefined}
+        icon={when}
+      >
+        {() => (
+          <JobDetails
+            agent={agent.id}
+            row={row}
+            refresh={refresh}
+            thread={<AgentLink agent={agent.id}>{agent.name}</AgentLink>}
+          />
+        )}
+      </Item>
     </Leaving>
   );
 }
 
-function WatchLine({ agent, url, refresh }: { agent: AgentRow; url: string; refresh: Refresh }) {
+function WatchRow({ entry, refresh }: { entry: Of<"watch">; refresh: Refresh }) {
+  const { agent, url } = entry;
   const { keeps, endWatch } = useEndings(agent.id, refresh);
+  const { title, detail } = titleOf(entry);
   return (
     <Leaving isGone={!keeps(url)}>
-      <details className="job job-line">
-        <summary>
-          <b>{agent.name}</b>
-          <span className="quiet">Wakes when {watchLabel(url)} fails</span>
-        </summary>
-        <div className="buttons">
-          <Button hierarchy="secondary" onClick={() => endWatch(url)}>
-            Stop watching
-          </Button>
-        </div>
-        <OpenChat agent={agent} />
-      </details>
+      <Item name={title} detail={detail}>
+        {() => (
+          <>
+            <div className="buttons">
+              <Button hierarchy="secondary" onClick={() => endWatch(url)}>
+                Stop watching
+              </Button>
+            </div>
+            <AgentLink agent={agent.id}>Open thread</AgentLink>
+          </>
+        )}
+      </Item>
     </Leaving>
   );
 }

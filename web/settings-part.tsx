@@ -64,7 +64,7 @@ export function Item({
   children,
 }: {
   name: string;
-  detail?: string | undefined;
+  detail?: ReactNode;
   /** How it stands, in a word or two at the end of the row. */
   value?: string | undefined;
   /** Whether `value` is something to do yet, such as to sign in. */

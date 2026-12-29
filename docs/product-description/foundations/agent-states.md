@@ -50,7 +50,7 @@ A live family and its archived relatives are formed separately. Inside each tree
 | --- | --- | --- |
 | List | Family, winning mark, waiting or attention text, related children. Approval decisions can be inline. | A question preview is not a Yes/No action. Rows are not individual run receipts. |
 | Chat | Current agent’s stream, question cards, approvals, steps, results, stop and withdrawal history. | A queued steer has not necessarily been read. |
-| Scheduled | One row per job, including one-offs, with the latest receipt and controls. Worker watches appear too. | It is not the history of every occurrence. |
+| Scheduled | One row per job, including one-offs, with the latest receipt and controls inside. Worker watches appear too. | It is not the history of every occurrence. |
 | Slack | The thread’s own responses, commands and alerts. | A thread is not automatically subscribed to future page or scheduled turns. |
 | CLI | The agent’s move, live status and approval operations. | Reading command output is not a page read receipt. |
 | Pi | Session state, work, cloud placement and controls in its own UI. | Opening the session is not evidence its last answer was visible; Pi’s inbox is not the Worker’s fleet. |

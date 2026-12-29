@@ -1,5 +1,6 @@
 import { Button } from "@earendil-works/elanor-react";
 import { useState } from "react";
+import type { ReactNode } from "react";
 import {
   clockOf,
   isMissed,
@@ -98,10 +99,13 @@ export function JobDetails({
   agent,
   row,
   refresh,
+  thread,
 }: {
   agent: string;
   row: ScheduleRow;
   refresh: () => Promise<void>;
+  /** The way to its thread, where that is not on screen already. */
+  thread?: ReactNode;
 }) {
   const now = useNow();
   const { endSchedule } = useEndings(agent, refresh);
@@ -121,12 +125,9 @@ export function JobDetails({
       await refresh();
     });
   return (
-    <>
+    <div className="job-details">
+      <p className="gist-of-job">{message}</p>
       <dl>
-        <div>
-          <dt>Does</dt>
-          <dd className="does">{message}</dd>
-        </div>
         <div>
           <dt>Last</dt>
           <dd>
@@ -144,6 +145,12 @@ export function JobDetails({
           <dt>Next</dt>
           <dd>{nextWords(row, now)}</dd>
         </div>
+        {thread !== undefined && (
+          <div>
+            <dt>Thread</dt>
+            <dd>{thread}</dd>
+          </div>
+        )}
       </dl>
       <details className="script">
         <summary>
@@ -178,7 +185,7 @@ export function JobDetails({
           End
         </Button>
       </div>
-    </>
+    </div>
   );
 }
 
