@@ -420,6 +420,9 @@ type ReadRow = {
   problem: string | null;
 };
 
+const usageKey = ({ day, meter, subject }: { day: string; meter: string; subject: string }) =>
+  JSON.stringify([day, meter, subject]);
+
 /** Control's copy of what Cloudflare's analytics counted, by day, meter and agent or job. */
 export class CloudflareLedger {
   readonly #sql: Sql;
@@ -638,19 +641,44 @@ export class CloudflareLedger {
     return spent;
   }
 
+  /** Makes the rows of `meters` from `start` to `end` say what `found` adds up to, writing only rows that change. */
   #keep(meters: ReadonlyArray<MeterName>, start: string, end: string, found: Array<Reading>): void {
-    for (const meter of meters) {
-      this.#sql.exec(
-        "DELETE FROM cloudflare_usage WHERE meter = ? AND day >= ? AND day <= ?",
-        meter,
-        start,
-        end,
+    const totals = new Map<string, Reading>();
+    for (const reading of found) {
+      const key = usageKey(reading);
+      const total = totals.get(key);
+      totals.set(
+        key,
+        total === undefined ? reading : { ...total, quantity: total.quantity + reading.quantity },
       );
     }
-    for (const { day, meter, subject, quantity } of found) {
+    const kept = this.#sql
+      .exec<{ day: string; meter: string; subject: string; quantity: number }>(
+        `SELECT day, meter, subject, quantity FROM cloudflare_usage
+         WHERE meter IN (${meters.map(() => "?").join(", ")}) AND day >= ? AND day <= ?`,
+        ...meters,
+        start,
+        end,
+      )
+      .toArray();
+    for (const row of kept) {
+      const key = usageKey(row);
+      const total = totals.get(key);
+      if (total === undefined) {
+        this.#sql.exec(
+          "DELETE FROM cloudflare_usage WHERE day = ? AND meter = ? AND subject = ?",
+          row.day,
+          row.meter,
+          row.subject,
+        );
+      } else if (total.quantity === row.quantity) {
+        totals.delete(key);
+      }
+    }
+    for (const { day, meter, subject, quantity } of totals.values()) {
       this.#sql.exec(
         `INSERT INTO cloudflare_usage (day, meter, subject, quantity) VALUES (?, ?, ?, ?)
-         ON CONFLICT (day, meter, subject) DO UPDATE SET quantity = quantity + excluded.quantity`,
+         ON CONFLICT (day, meter, subject) DO UPDATE SET quantity = excluded.quantity`,
         day,
         meter,
         subject,
@@ -660,11 +688,13 @@ export class CloudflareLedger {
   }
 
   #name(rows: ReadonlyArray<JsonObject>): void {
+    const known = this.#names();
     for (const row of rows) {
       const dimensions = part(row, "dimensions");
       const id = text(dimensions["objectId"]);
       const name = text(dimensions["name"]);
-      if (id !== "" && name !== "") {
+      if (id !== "" && name !== "" && known.get(id) !== name) {
+        known.set(id, name);
         this.#sql.exec(
           "INSERT OR REPLACE INTO cloudflare_objects (object_id, name) VALUES (?, ?)",
           id,

@@ -75,7 +75,7 @@ import {
   writeSeenBelow,
   writeStep,
 } from "./agent-rows";
-import { writeEgress } from "./egress-rows";
+import { prepareEgressLog, writeEgress } from "./egress-rows";
 import {
   agentPage,
   deliverToOwner,
@@ -541,15 +541,7 @@ export class Control extends DurableObject<Env> {
 				channel TEXT NOT NULL, thread_ts TEXT NOT NULL, owner TEXT NOT NULL, agent_id TEXT NOT NULL,
 				created_at INTEGER NOT NULL,
 				PRIMARY KEY (channel, thread_ts))`);
-      this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS egress_logs (
-				id INTEGER PRIMARY KEY AUTOINCREMENT,
-				owner TEXT NOT NULL, agent_id TEXT NOT NULL, ts INTEGER NOT NULL,
-				method TEXT NOT NULL, scheme TEXT NOT NULL, host TEXT NOT NULL, path TEXT NOT NULL,
-				status INTEGER NOT NULL, allowed INTEGER NOT NULL, credential TEXT, duration_ms INTEGER NOT NULL)`);
-      ensureColumn(this.ctx.storage.sql, "egress_logs", "bytes", "INTEGER");
-      this.ctx.storage.sql.exec(
-        "CREATE INDEX IF NOT EXISTS idx_egress_owner_agent_ts ON egress_logs (owner, agent_id, ts DESC)",
-      );
+      prepareEgressLog(this.ctx.storage.sql);
       this.ctx.storage.sql.exec(
         "CREATE TABLE IF NOT EXISTS jobs (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL)",
       );

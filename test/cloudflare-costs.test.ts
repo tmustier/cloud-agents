@@ -379,3 +379,44 @@ it("names the dearest agents and jobs of a day, and briefs the agent that looks 
   expect(report).toContain("report only");
   expect(report).not.toMatch(/merge and release|changed and released/);
 });
+
+const twoObjectsOfA1 = (duration: number, more: Array<JsonObject> = []) => ({
+  durableObjectsPeriodicGroups: [
+    { dimensions: { date: "2026-12-25", name: "a1", objectId: "o-a1" }, sum: { duration } },
+    { dimensions: { date: "2026-12-25", name: "a1", objectId: "o-a1b" }, sum: { duration } },
+    ...more,
+  ],
+});
+
+it("writes on a reread only the figures that changed, once each however many rows made them", async () => {
+  const sql = nodeSql();
+  sql.exec("CREATE TABLE agents (id TEXT PRIMARY KEY, owner TEXT)");
+  const writes: Array<string> = [];
+  const book = new CloudflareLedger({
+    exec: (query, ...bindings) => {
+      if (/^\s*(INSERT|DELETE|UPDATE)/.test(query) && !query.includes("cloudflare_reads")) {
+        writes.push(query.trim().split(/\s+/).slice(0, 3).join(" "));
+      }
+      return sql.exec(query, ...bindings);
+    },
+  });
+  const gone = { dimensions: { date: "2026-12-26", name: "a2", objectId: "o-a2" } };
+  await book.read(
+    cloudflare(twoObjectsOfA1(10, [{ ...gone, sum: { duration: 5 } }])).ask,
+    "acct",
+    AGENTS,
+    NOW,
+  );
+  expect(writes.filter((write) => write.includes("cloudflare_usage"))).toHaveLength(2);
+  writes.length = 0;
+
+  await book.read(cloudflare(twoObjectsOfA1(10)).ask, "acct", AGENTS, NOW + 60_000);
+  expect(writes).toEqual(["DELETE FROM cloudflare_usage"]);
+  writes.length = 0;
+
+  await book.read(cloudflare(twoObjectsOfA1(20)).ask, "acct", AGENTS, NOW + 120_000);
+  expect(writes).toEqual(["INSERT INTO cloudflare_usage"]);
+  expect(
+    sql.exec("SELECT day, subject, quantity FROM cloudflare_usage ORDER BY day").toArray(),
+  ).toEqual([{ day: "2026-12-25", subject: "agent:a1", quantity: 40 }]);
+});
