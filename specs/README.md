@@ -17,6 +17,7 @@
 | A connector returns two 401s while its login is being refreshed                   | [Egress and Control](../test/connector-refresh.test.ts), with a simulated provider              |
 | Stop, a late watchdog verdict, or a repeated message                              | [Watchdog and Pi](../test/watchdog-stop.test.ts), [Worker](../test/offline.e2e.test.ts)         |
 | A terminal reconnects across a deploy or as the old shell expires                 | [Terminal](../test/terminal.test.ts), including a real Linux PTY across two daemons             |
+| An agent, Control and Sessions update in different orders                         | [Session queries](../test/session-queries.test.ts), including missing RPCs and CPU resets       |
 | A runner reconnects before the old socket closes                                  | [Runner](../test/runner-bridge.test.ts), including delayed callbacks and long UTF-8 reasons     |
 | A scheduled script, its output, the wake or a list update outlives its run        | [Schedules](../test/schedules.test.ts), [clock changes](../test/schedule.test.ts)               |
 | Two people or two posts arrive in a new thread                                    | [Slack routing](../test/slack-bridge.test.ts), plus signed replay in the offline Worker         |
