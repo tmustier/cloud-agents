@@ -5,6 +5,7 @@ type Turn = { text?: string; call?: { name: string; input: JsonObject } };
 
 const CALL = /^\/([\w-]+) (\{.*\})$/gm;
 const REACT = /^\/react (\S+)$/m;
+const WORK = /^\/work (\d+)$/m;
 const REFUSE = /^\/refuse (\{.*\})$/m;
 // agent-default (not a user rule): 2026-12-28 — slow enough to see an answer arrive, for a message that says "slowly".
 const SLOW_WORD_MS = 30;
@@ -15,6 +16,7 @@ const SLOW_WORD_MS = 30;
  * `/refuse {"times":3,"status":429}` has it refuse that many requests first, as Anthropic does over a rate limit, which
  * `"after":90` says lasts that many seconds more. `"summary":true` targets the summarizer, `"delay"` delays the refusal in milliseconds.
  * `"repeats":true` has it say one word over and over instead of refusing.
+ * `/work 600` has it think for that many seconds before it answers, which keeps an agent at work without a long message.
  * After `/quiet` it has nothing to say. `/react 👍` is all it says, or all it says before the first tool it calls.
  */
 export async function answerModel(request: Request): Promise<Response> {
@@ -39,7 +41,10 @@ export async function answerModel(request: Request): Promise<Response> {
     told(body) ??
     nextTurn(body["messages"], body["tools"]);
   const wordMs = /slowly/i.test(JSON.stringify(body["messages"])) ? SLOW_WORD_MS : 0;
-  return new Response(events(String(body["model"]), turn, wordMs), {
+  const work = Array.isArray(body["tools"])
+    ? WORK.exec(lastAsked(body["messages"]))?.[1]
+    : undefined;
+  return new Response(events(String(body["model"]), turn, wordMs, Number(work ?? 0)), {
     headers: {
       "content-type": "text/event-stream",
       "anthropic-ratelimit-unified-7d-utilization": "0.4",
@@ -253,7 +258,22 @@ function textOf(block: JsonObject): string {
   return typeof block["text"] === "string" ? block["text"] : "";
 }
 
-function events(model: string, { text, call }: Turn, wordMs: number): ReadableStream<Uint8Array> {
+/** The latest message, without what tools returned. */
+function lastAsked(messages: ReadonlyArray<unknown>): string {
+  return (
+    messages
+      .flatMap(blocks)
+      .map(textOf)
+      .findLast((text) => text !== "") ?? ""
+  );
+}
+
+function events(
+  model: string,
+  { text, call }: Turn,
+  wordMs: number,
+  workSeconds = 0,
+): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
   const encoder = new TextEncoder();
@@ -279,6 +299,10 @@ function events(model: string, { text, call }: Turn, wordMs: number): ReadableSt
     await send("message_start", {
       message: { id: `msg_${id}`, type: "message", role: "assistant", model, content: [], usage },
     });
+    for (let second = 0; second < workSeconds; second++) {
+      await send("ping", {});
+      await scheduler.wait(1000);
+    }
     const words = (text ?? "").match(/\s*\S+/g) ?? [];
     await block(
       0,
