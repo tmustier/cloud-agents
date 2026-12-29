@@ -47,7 +47,7 @@ Ready and Done use recent family activity or return time. Other active sections 
 
 ### When it ends
 
-A small cloud on each row says where its agent stands. An amber one with its paw up marks a request or missed run, a red one with crossed eyes a failure, a smiling blue one news. One that juggles is at work, one that squeezes itself between its paws compacts its conversation, an amber outline tries its model again, and a grey one asleep waits. A finished check is not shown on list rows. Bold is the row’s own unread or return state. A child’s news can instead say “New from …”. The line below the name is for attention, retry, return or child news, not every last message. It wraps to two lines. Rows show no project label. The strip still filters by project.
+A small cloud on each row says where its agent stands. An amber one with its paw up marks a request or missed run, a red one with crossed eyes a failure, a smiling blue one news. One that juggles is at work, an amber outline tries its model again, and a grey one asleep waits. A finished check is not shown on list rows. Bold is the row’s own unread or return state. A child’s news can instead say “New from …”. The line below the name is for attention, retry, return or child news, not every last message. It wraps to two lines. Rows show no project label. The strip still filters by project.
 
 Reading can hold the selected head in Ready or Working while its mark changes. That does not keep it in Needs you. An explicit unanswered card can still need the owner after reading; a plain read answer alone does not.
 

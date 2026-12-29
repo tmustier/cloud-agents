@@ -67,10 +67,43 @@ export type ImageStore = {
   read(id: string): Iterable<string>;
 };
 
-export class SqlImageStore implements ImageStore {
-  readonly #storage: DurableObjectStorage;
+/** A stored piece of an image, in the order pieces are kept. */
+export type ChunkKey = { imageId: string; seq: number };
 
-  constructor(storage: DurableObjectStorage) {
+type ChunkStorage = {
+  sql: {
+    exec(
+      query: string,
+      ...bindings: Array<SqlStorageValue | Uint8Array>
+    ): { toArray(): Array<Record<string, SqlStorageValue | Uint8Array>> };
+  };
+  transactionSync<T>(closure: () => T): T;
+};
+
+/** The bytes a piece of base64 stands for, when encoding them gives that piece back exactly; else the piece itself. */
+function packed(piece: string): Uint8Array | string {
+  const bytes = Buffer.from(piece, "base64");
+  return bytes.toString("base64") === piece ? new Uint8Array(bytes) : piece;
+}
+
+function unpacked(value: SqlStorageValue | Uint8Array): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("base64");
+  }
+  if (typeof value === "object" && value !== null) {
+    return Buffer.from(value).toString("base64");
+  }
+  throw new Error("A stored image piece is neither text nor bytes");
+}
+
+/** Keeps each piece as its bytes, a quarter smaller than its base64; pieces from before are base64 text. */
+export class SqlImageStore implements ImageStore {
+  readonly #storage: ChunkStorage;
+
+  constructor(storage: ChunkStorage) {
     this.#storage = storage;
     storage.sql.exec(
       `CREATE TABLE IF NOT EXISTS image_chunks (
@@ -86,7 +119,7 @@ export class SqlImageStore implements ImageStore {
           "INSERT OR IGNORE INTO image_chunks (image_id, seq, data) VALUES (?, ?, ?)",
           id,
           seq,
-          data.slice(seq * CHUNK, (seq + 1) * CHUNK),
+          packed(data.slice(seq * CHUNK, (seq + 1) * CHUNK)),
         );
       }
     });
@@ -95,17 +128,55 @@ export class SqlImageStore implements ImageStore {
   *read(id: string): Iterable<string> {
     for (let seq = 0; ; seq++) {
       const [chunk] = this.#storage.sql
-        .exec<{ data: string }>(
-          "SELECT data FROM image_chunks WHERE image_id = ? AND seq = ?",
-          id,
-          seq,
-        )
+        .exec("SELECT data FROM image_chunks WHERE image_id = ? AND seq = ?", id, seq)
         .toArray();
-      if (chunk === undefined) {
+      if (chunk?.["data"] === undefined) {
         return;
       }
-      yield chunk.data;
+      yield unpacked(chunk["data"]);
     }
+  }
+
+  /**
+   * Keeps up to `limit` pieces still held as base64 text, after `after`, as bytes. Answers the last piece it looked at,
+   * from which to go on, or `undefined` once none is left.
+   */
+  pack(limit: number, after: ChunkKey | undefined): ChunkKey | undefined {
+    return this.#storage.transactionSync(() => {
+      const rows = this.#storage.sql
+        .exec(
+          `SELECT image_id, seq FROM image_chunks
+           WHERE typeof(data) = 'text' AND (image_id, seq) > (?, ?) ORDER BY image_id, seq LIMIT ?`,
+          after?.imageId ?? "",
+          after?.seq ?? -1,
+          limit,
+        )
+        .toArray();
+      let last: ChunkKey | undefined;
+      for (const { image_id: imageId, seq } of rows) {
+        if (typeof imageId !== "string" || typeof seq !== "number") {
+          continue;
+        }
+        last = { imageId, seq };
+        const [row] = this.#storage.sql
+          .exec("SELECT data FROM image_chunks WHERE image_id = ? AND seq = ?", imageId, seq)
+          .toArray();
+        const data = row?.["data"];
+        if (typeof data !== "string") {
+          continue;
+        }
+        const bytes = packed(data);
+        if (typeof bytes !== "string") {
+          this.#storage.sql.exec(
+            "UPDATE image_chunks SET data = ? WHERE image_id = ? AND seq = ?",
+            bytes,
+            imageId,
+            seq,
+          );
+        }
+      }
+      return rows.length < limit ? undefined : last;
+    });
   }
 }
 

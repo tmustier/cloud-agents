@@ -6399,8 +6399,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
       { model: "anthropic/claude-haiku-4-5" },
     );
     await vi.waitFor(async () => expect(await listing(id)).toMatchObject({ status: "idle" }), WAIT);
-    // Open before, as the summary may take less time than a browser to start.
-    const { page, during, until } = await openPage(`/a/${id}`);
     await worker.api("POST", `/agents/${id}/messages`, { text: longWord(760_000) });
     await vi.waitFor(
       async () =>
@@ -6410,12 +6408,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
         }),
       WAIT,
     );
-    await during(async () => {
-      await until(
-        `document.querySelector('.list a[data-agent="${id}"] .sign[data-mark="compacting"]') !== null`,
-      );
-    });
-    await page.close();
     await vi.waitFor(async () => {
       const row = await listing(id);
       expect(row).toMatchObject({ status: "idle" });

@@ -133,7 +133,6 @@ import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./out
 import { withDoing } from "./doing";
 import { wranglerDiagnostic } from "./wrangler";
 import type { ChoiceSurface } from "./choices/surface";
-import { COMPACTING } from "../clients/pi-roam/agent-row.ts";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
 import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
@@ -181,6 +180,7 @@ import {
   withImageData,
   withStoredImages,
 } from "./images";
+import type { ChunkKey } from "./images";
 import { instructionSections, instructionsText } from "./instructions";
 import { secretsText } from "./secrets";
 import {
@@ -1104,7 +1104,7 @@ export class Agent extends DurableObject<Env> {
             this.#afterFailedRun.observe(changes);
             const compaction = changes.map(blockingCompaction).find((state) => state !== undefined);
             if (compaction !== undefined) {
-              showStep(compaction === "ended" ? this.#step : COMPACTING);
+              showStep(compaction === "ended" ? this.#step : "Compacting the conversation");
             }
           },
           end: () => {},
@@ -4871,6 +4871,11 @@ export class Agent extends DurableObject<Env> {
 
   async transcript(): Promise<Array<TranscriptLine>> {
     return (await this.harness.messages()).flatMap(render);
+  }
+
+  /** Keeps some of the image pieces this agent stored as base64 text as bytes instead; see `SqlImageStore.pack`. */
+  packImages(limit: number, after: ChunkKey | null): ChunkKey | null {
+    return new SqlImageStore(this.ctx.storage).pack(limit, after ?? undefined) ?? null;
   }
 
   /** The sessions database's rows for a page of this agent's transcript after entry `after`; none for one never set up. */
