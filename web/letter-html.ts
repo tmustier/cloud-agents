@@ -37,6 +37,9 @@ const isElement = (node: Node): node is Element => node.nodeType === Node.ELEMEN
 const isHtml = (node: Node): node is HTMLElement => isElement(node) && node.namespaceURI === XHTML;
 const parsed = (html: string): Document => new DOMParser().parseFromString(html, "text/html");
 
+const bareAddress = (link: string) =>
+  link.trim().replaceAll(/^(?:https?:\/\/|mailto:|tel:)|\/$/gi, "");
+
 const isPixel = (image: Element): boolean =>
   ["width", "height"].some((side) => Number(image.getAttribute(side) ?? 2) < 2);
 
@@ -96,6 +99,10 @@ export class LetterHtml {
     if (node.tagName === "A" && LINK.test(link)) {
       shown.setAttribute("href", link);
       shown.title = link;
+      shown.toggleAttribute(
+        "data-says-address",
+        bareAddress(node.textContent ?? "") === bareAddress(link),
+      );
     }
     shown.append(...[...node.childNodes].flatMap((child) => this.#shown(child)));
     return [shown];
@@ -171,6 +178,7 @@ export function pasted(html: string): string {
   }
   for (const element of box.querySelectorAll<HTMLElement>("[data-of]")) {
     delete element.dataset["of"];
+    delete element.dataset["saysAddress"];
   }
   return box.innerHTML;
 }

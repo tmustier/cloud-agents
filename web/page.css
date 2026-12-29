@@ -3629,6 +3629,13 @@ button.view-head:active,
   border-inline-start: 2px solid var(--fill);
 }
 
+/* Whoever approves an email sees where its links lead. What a page generates is not part of the email. */
+.letter a[href]:not([data-says-address])::after {
+  color: var(--quiet);
+  content: " (" attr(href) ")";
+  overflow-wrap: anywhere;
+}
+
 .letter-kept {
   color: var(--quiet);
 }
