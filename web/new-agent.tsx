@@ -6,7 +6,7 @@ import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
 import type { Models, ProfileRow, ProjectRow } from "./api.ts";
 import { PeekingCloud } from "./cloud.tsx";
-import type { Message, MessageChip } from "./draft.ts";
+import type { MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
 import { draftRevision, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
@@ -20,13 +20,13 @@ import { MessageBox } from "./message-box.tsx";
 import type { Sent } from "./message-box.tsx";
 import { lastChoice, rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
-import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
+import { hold, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
 import { ProfilePicker } from "./profile-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
+import { startAgent } from "./start-agent.ts";
 import { PictureViewer } from "./pictures.tsx";
-import { sendInOrder } from "./sending.ts";
 import { beginStart } from "./starting.ts";
 import { afterSwipe } from "./swipe-back.ts";
 import { namesIn } from "./unsent.ts";
@@ -158,8 +158,6 @@ export function NewAgent({
       active = false;
     };
   }, [attempt]);
-  // A call that began in the list goes on here, where the keyboard would hide half the page.
-  const [isCalling] = useState(() => liveCall.view() !== undefined);
   const inCall = useSyncExternalStore(liveCall.subscribe, () => liveCall.view() !== undefined);
   const leaves = useNarrow() && !inCall;
   const actions = useRef<ComposerActions<MessageChip>>(null);
@@ -238,65 +236,49 @@ export function NewAgent({
       ...(place.kind === "project" && { project: { id: place.id, name: place.name } }),
       ...(place.kind === "repository" && { repo: place.repo }),
     };
-    const shown = beginStart(row, key);
+    const shown = beginStart(row);
     const isLeft = sendsDraft && leaves;
     if (isLeft) {
       toList();
     }
-    const request = async () => {
-      const bodyWith = async (ids: Array<string>) => {
-        const input = { ...settings, files: ids };
-        if (!sendsDraft) {
-          return { ...input, requestId: key };
-        }
-        const bytes = new TextEncoder().encode(JSON.stringify(input));
-        const signature = Array.from(
-          new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-        ).join(".");
-        return {
-          ...input,
-          requestId: `new:${key}:${signature}`,
-          draftRevision: draftRevision("new"),
-        };
+    const kept = isLeft ? written : undefined;
+    const bodyWith = async (ids: Array<string>) => {
+      const input = { ...settings, files: ids };
+      if (!sendsDraft) {
+        return { ...input, requestId: key };
+      }
+      const bytes = new TextEncoder().encode(JSON.stringify(input));
+      const signature = Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      ).join(".");
+      return {
+        ...input,
+        requestId: `new:${key}:${signature}`,
+        draftRevision: draftRevision("new"),
       };
-      const holdNow = async (message: Message) => {
-        const body = await bodyWith(uploadedIn(message));
-        hold({ kind: "start", key, written: message, body, row });
-      };
-      const kept = isLeft ? written : undefined;
+    };
+    const asked = async () => {
       if (kept !== undefined) {
-        await holdNow(kept);
+        const body = await bodyWith(uploadedIn(kept));
+        hold({ kind: "start", key, written: kept, body, row });
       }
       const ids = (await files?.()) ?? [];
       await ready;
-      const body = await bodyWith(ids);
-      shown.asked(body.requestId);
-      const ask = () => api.start(body);
-      if (kept !== undefined) {
-        await holdNow(withArrived(kept));
-      }
-      const started = await (kept === undefined ? ask() : sendHeld(key, ask, shown.waits));
-      if (started === undefined) {
-        throw new Error("Another tab sent it.");
-      }
-      return started.id;
+      return bodyWith(ids);
     };
-    starting.current = request();
+    starting.current = startAgent(shown, asked, {
+      brings,
+      ...(kept !== undefined && {
+        held: { key, now: () => ({ row, written: withArrived(kept) }) },
+      }),
+    });
     try {
       const id = await starting.current;
-      shown.confirm(id);
       started?.(id);
-      void sendInOrder(id, { key: taskMessageId(id), text, brings }, () => Promise.resolve());
       void onStarted();
       return id;
     } catch (error) {
-      letGo(key);
       starting.current = undefined;
-      const listed = shown.agent();
-      if (listed !== undefined) {
-        return listed;
-      }
-      shown.fail();
       throw error;
     }
   };
@@ -380,7 +362,7 @@ export function NewAgent({
         received={checkedStarts ? received : undefined}
         model={choice?.model}
         placeholder="Describe a task"
-        focused={!isCalling}
+        focused
         sendsAtOnce={leaves}
         actionsRef={actions}
         send={async (message) => {

@@ -51,6 +51,8 @@ async function startChrome(): Promise<Browser> {
     [
       "--headless=new",
       "--no-sandbox",
+      "--use-fake-ui-for-media-stream",
+      "--use-fake-device-for-media-stream",
       "--no-first-run",
       "--remote-debugging-port=0",
       `--user-data-dir=${profile}`,

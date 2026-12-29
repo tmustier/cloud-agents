@@ -7,10 +7,21 @@ const PAGE = /^\/(?:$|new$|scheduled$|standing$|usage$|settings(?:\/[a-z]+)?$|a\
 const kept = async (path) =>
   (await caches.open(CACHE)).match(path, { ignoreSearch: true, ignoreVary: true });
 
+const filesOf = (html) => /<meta name="files" content="([^"]+)"/.exec(html)?.[1].split(" ");
+
+/** The page on the device, if every file it names is there too. */
+async function wholePage() {
+  const page = await kept("/");
+  const files = filesOf((await page?.clone().text()) ?? "");
+  const paths = new Set(
+    (await (await caches.open(CACHE)).keys()).map(({ url }) => new URL(url).pathname),
+  );
+  return files?.every((file) => paths.has(file)) ? page : undefined;
+}
+
 /** Keeps the page in `answer` with every file it names, or stays with the one there is. */
 async function keep(answer) {
-  const html = await answer.clone().text();
-  const files = /<meta name="files" content="([^"]+)"/.exec(html)?.[1].split(" ");
+  const files = filesOf(await answer.clone().text());
   if (files === undefined) {
     return;
   }
@@ -32,11 +43,17 @@ async function keep(answer) {
   }
 }
 
+/** One at a time, as each takes away the files that its page doesn't name. */
+let keeping = Promise.resolve();
+
 /** The newest page, once all of it is on the device. */
 async function newest(request) {
   const answer = await fetch(request);
   if (answer.ok) {
-    await keep(answer.clone());
+    const copy = answer.clone();
+    const work = keeping.then(() => keep(copy));
+    keeping = work.catch(() => {});
+    await work;
   }
   return answer;
 }
@@ -59,9 +76,12 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || origin !== self.location.origin) {
     return;
   }
-  if (request.mode === "navigate" ? PAGE.test(pathname) : pathname.startsWith("/assets/")) {
-    const path = request.mode === "navigate" ? "/" : pathname;
-    event.respondWith(kept(path).then((found) => found ?? fetch(request)));
+  if (request.mode === "navigate") {
+    if (PAGE.test(pathname)) {
+      event.respondWith(wholePage().then((page) => page ?? fetch(request)));
+    }
+  } else if (pathname.startsWith("/assets/")) {
+    event.respondWith(kept(pathname).then((found) => found ?? fetch(request)));
   } else if (pathname === "/") {
     event.respondWith(newest(request));
   }

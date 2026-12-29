@@ -9,7 +9,7 @@ import { sendInOrder, unlessAborted } from "./sending.ts";
 import { beginStart } from "./starting.ts";
 import { dropUnsent, hasUnsent, putUnsent, unsentOf } from "./unsent.ts";
 
-type Posted = { key: string; written: Message } & (
+export type Posted = { key: string; written: Message } & (
   | { kind: "message"; agent: string; body: Parameters<typeof api.send>[1] }
   | {
       kind: "start";
@@ -178,13 +178,13 @@ async function sendAgain(kept: Kept): Promise<void> {
   }
   const { body, row } = kept;
   const settle = keepWhileSent("new", written, key);
-  const shown = beginStart(row, key);
+  const shown = beginStart(row);
   shown.asked(body.requestId);
   try {
     const started = await sendHeld(
       key,
       async () => ((await isOwn(kept)) ? api.start(body) : undefined),
-      shown.waits,
+      (why) => shown.waits(why, key),
     );
     settle();
     if (started === undefined) {

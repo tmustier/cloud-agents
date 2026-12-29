@@ -3651,30 +3651,40 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
   });
 
-  it("opens the newest page after a release, all of which was on the device before", async () => {
-    const { page, until, during } = await openPage("/");
-    const kept = `caches.open("page").then((cache) => cache.match("/")).then((found) => found?.text())`;
-    await during(async () => {
-      await until(`${kept}.then((html) => html !== undefined)`);
+  it("loads the page of a newer release once all of it is on the device, and never half a one", async () => {
+    const { page, until, shows, during } = await openPage("/new?project=none");
+    const cache = `const cache = await caches.open("page"); const html = await (await cache.match("/"))?.text();`;
+    /** Has the device keep an older page, whose script is there or not, and opens that. */
+    const openOlder = async (hasScript: boolean) => {
+      // This page's own look for a newer one is over once the service worker, which takes one at a time, has answered.
+      await page.run("navigator.serviceWorker.ready.then(() => fetch('/')).then(() => {})");
+      await until("navigator.serviceWorker.controller !== null");
       await page.run(`(async () => {
-        const cache = await caches.open("page");
-        const html = await ${kept};
-        const headers = { "content-type": "text/html" };
-        const old = html
-          .replaceAll(/index-[\\w-]+\\.js/g, "index-older.js")
-          .replace("</title>", " of yesterday</title>");
-        await cache.put("/assets/index-older.js", new Response('import("/assets/' + /index-[\\w-]+\\.js/.exec(html)[0] + '")', { headers: { "content-type": "text/javascript" } }));
-        await cache.put("/", new Response(old, { headers }));
+        ${cache}
+        const script = /\\/assets\\/index-[\\w-]+\\.js/.exec(html)[0];
+        const says = (type) => ({ headers: { "content-type": type } });
+        if (${hasScript}) {
+          const code = \`sessionStorage.setItem("ran", "older"); import("\${script}")\`;
+          await cache.put("/assets/index-older.js", new Response(code, says("text/javascript")));
+        }
+        await cache.put("/", new Response(html.replaceAll(script, "/assets/index-older.js"), says("text/html")));
         window.isOld = true;
         location.reload();
       })()`);
       await until(
         `window.isOld === undefined && document.scripts[0]?.src.includes("older") === false`,
       );
-      await until(`${kept}.then((html) => !html.includes("older"))`);
+      await shows("Claude Opus");
       await until(
-        `caches.open("page").then((cache) => cache.match("/assets/index-older.js")).then((found) => found === undefined)`,
+        `(async () => { ${cache} return html.includes("older") === false && (await cache.match("/assets/index-older.js")) === undefined; })()`,
       );
+    };
+    await during(async () => {
+      await shows("Claude Opus");
+      await openOlder(false);
+      expect((await page.run(`sessionStorage.getItem("ran")`)).value).toBeNull();
+      await openOlder(true);
+      expect((await page.run(`sessionStorage.getItem("ran")`)).value).toBe("older");
     });
   });
 
@@ -3891,35 +3901,6 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await touch("pointermove", plus, -14);
       await touch("pointerup", plus, -14);
       await until(`location.pathname === "/new" && location.search === ""`);
-
-      await back();
-      const way = (name: string) => `${item}.parentElement.querySelector('[data-way="${name}"]')`;
-      await touch("pointerdown", plus);
-      await until(`${item} !== undefined`);
-      await touch("pointermove", way("screenshot"));
-      await until(`${way("screenshot")}.dataset.over === ""`);
-      await touch("pointerup", way("screenshot"));
-      await until(`document.querySelector(".hold-new [data-stays]") !== null`);
-      await page.run(`(() => {
-        const input = document.querySelector('.hold-new input[type="file"]');
-        const picked = new DataTransfer();
-        picked.items.add(new File(["a picture"], "IMG_7.svg", { type: "image/svg+xml" }));
-        input.files = picked.files;
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-      })()`);
-      await until(`location.search.startsWith("?project=")`);
-      await until(`${BOX}?.textContent.includes("IMG_7.svg") === true`);
-
-      await page.run(
-        "navigator.mediaDevices.getUserMedia = () => new Promise(() => {}); history.back()",
-      );
-      await until(`location.pathname === "/" && ${isShut}`);
-      await touch("pointerdown", plus);
-      await until(`${item} !== undefined`);
-      await touch("pointermove", way("call"));
-      await touch("pointerup", way("call"));
-      await until(`location.search.startsWith("?project=")`);
-      await until(`document.querySelector(".chat")?.innerText.includes("Hang up") === true`);
     });
   });
 
@@ -4005,6 +3986,101 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until(
         `${chosen} === null && ${row}.style.getPropertyValue("--room-end") === "0px" && Math.abs(${row}.getBoundingClientRect().right - ${last}.getBoundingClientRect().right - 16) <= 1`,
       );
+    });
+  });
+
+  it("starts a new agent with what is said while a phone's + is pulled to the left and held", async () => {
+    const { json: shed } = await worker.api("POST", "/projects", { name: "Shed" });
+    const project = isJsonObject(shed) ? shed["id"] : undefined;
+    await start("Paint the door", project === undefined ? {} : { project });
+    const { page, until, shows, during } = await openPage("/", { width: 390, height: 844 });
+    const touch = (kind: string, left = 0) =>
+      page.run(`(() => {
+        const plus = document.querySelector(".hold-new .new");
+        const { x, y } = plus.getBoundingClientRect();
+        plus.dispatchEvent(new PointerEvent(${JSON.stringify(kind)}, {
+          clientX: x + 28 - ${left}, clientY: y + 28, pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, bubbles: true,
+        }));
+      })()`);
+    const is = (phase: string) =>
+      until(`document.querySelector(".pull")?.dataset.phase === "${phase}"`);
+    const isGone = () =>
+      until(
+        `document.querySelector(".pull") === null && window.mics.every((one) => one.readyState === "ended")`,
+      );
+    const pull = async () => {
+      await touch("pointerdown");
+      await touch("pointermove", 60);
+      await is("pulled");
+      await touch("pointermove", 200);
+    };
+    await during(async () => {
+      await until(`${rowNamed("Paint the door")} !== undefined`);
+      await page.run(`(() => {
+        const ask = window.fetch;
+        window.says = "Oil the hinges slowly";
+        window.asked = [];
+        window.mics = [];
+        window.fetch = async (input, init) => {
+          if (String(input).endsWith("/voice/transcribe")) {
+            return window.says === "" ? new Response("", { status: 422 }) : new Response(window.says);
+          }
+          if (String(input) === "/api/agents" && init?.method === "POST") {
+            window.asked.push(JSON.parse(init.body));
+            if (window.refuses) return Response.json({ error: "No room." }, { status: 503 });
+          }
+          return ask(input, init);
+        };
+        const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (of) => {
+          const stream = await open(of);
+          window.mics.push(...stream.getTracks());
+          return stream;
+        };
+      })()`);
+
+      await pull();
+      await touch("pointerup", 200);
+      await isGone();
+      expect((await page.run("window.asked.length")).value).toBe(0);
+
+      await pull();
+      await is("arming");
+      await is("listening");
+      await touch("pointermove", 20);
+      await is("back");
+      await touch("pointerup", 20);
+      await isGone();
+      expect((await page.run("window.asked.length")).value).toBe(0);
+
+      await pull();
+      await is("listening");
+      await touch("pointerup", 200);
+      await until(`${rowNamed("Oil the hinges slowly")}?.querySelector(".sign .busy") !== null`);
+      await until("window.asked.length === 1");
+      expect((await page.run("window.asked[0]")).value).toMatchObject({
+        task: "Oil the hinges slowly",
+        project,
+      });
+      await isGone();
+      expect((await page.run("location.pathname")).value).toBe("/");
+
+      await page.run('window.says = ""');
+      await pull();
+      await is("listening");
+      await touch("pointerup", 200);
+      await shows("I didn’t hear anything, so no agent started.");
+      await isGone();
+
+      await page.run('window.says = "Mend the roof"; window.refuses = true');
+      await pull();
+      await is("listening");
+      await touch("pointerup", 200);
+      await shows("The new agent didn’t start: No room. What you said is in New agent.");
+      await until(`${rowNamed("Mend the roof")} === undefined`);
+      await isGone();
+      await page.run(`document.querySelector(".hold-new .new").click()`);
+      await until(`${BOX}?.textContent === "Mend the roof"`);
     });
   });
 
