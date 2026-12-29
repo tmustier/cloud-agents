@@ -101,7 +101,10 @@ function observed(messages: ReadonlyArray<unknown>): Turn | undefined {
   return { text: isStuck ? "STUCK: it makes the same call again and again" : "OK" };
 }
 
-/** What a model says of an ended run: that an answer with a question mark at its end asks, and that an open one stays open. */
+/**
+ * What a model says of an ended run: that an answer with a question mark at its end asks, and that an open one stays open.
+ * It names the agent only when its first message says "This is about …", as a model may leave the name out.
+ */
 function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
   const [asked = ""] = messages.flatMap(blocks).map(textOf);
   const answer = /<answer>\n([\s\S]*)\n<\/answer>/.exec(asked)?.[1];
@@ -110,7 +113,9 @@ function judged(messages: ReadonlyArray<unknown>): Turn | undefined {
     return undefined;
   }
   const replies = needsAnswer ? ["Yes", "No"] : [];
-  return { text: JSON.stringify({ status: answer, needsAnswer, replies, stillOpen: true }) };
+  const first = /<first_message>\n([\s\S]*)\n<\/first_message>/.exec(asked)?.[1];
+  const title = /^This is about (.+?)\./.exec(first ?? "")?.[1];
+  return { text: JSON.stringify({ title, status: answer, needsAnswer, replies, stillOpen: true }) };
 }
 
 /** What the model does next in a conversation given as Anthropic's `messages`. */

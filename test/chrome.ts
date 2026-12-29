@@ -27,6 +27,8 @@ export type ChromePage = {
   ) => Promise<void>;
   resize: (size: Size) => Promise<void>;
   picture: () => Promise<Buffer>;
+  /** What went wrong in the page so far, and where it went: an error can leave it blank, with nothing else to tell why. */
+  said: () => ReadonlyArray<string>;
   close: () => Promise<void>;
 };
 
@@ -34,6 +36,8 @@ type Size = { width: number; height: number };
 
 type Browser = {
   send: (method: string, params?: JsonObject, sessionId?: string) => Promise<JsonObject>;
+  /** Hears what Chrome tells by itself about the page of `sessionId`. */
+  hear: (sessionId: string, told: (method: string, params: JsonObject) => void) => void;
   close: () => Promise<void>;
 };
 
@@ -83,11 +87,17 @@ async function startChrome(): Promise<Browser> {
   });
   const socket = new WebSocket(address);
   const waiting = new Map<number, (message: JsonObject) => void>();
+  const hearing = new Map<string, (method: string, params: JsonObject) => void>();
   socket.addEventListener("message", ({ data }) => {
     const message: unknown = JSON.parse(String(data));
-    if (isJsonObject(message) && typeof message["id"] === "number") {
+    if (!isJsonObject(message)) {
+      return;
+    }
+    if (typeof message["id"] === "number") {
       waiting.get(message["id"])?.(message);
       waiting.delete(message["id"]);
+    } else if (isJsonObject(message["params"])) {
+      hearing.get(String(message["sessionId"]))?.(String(message["method"]), message["params"]);
     }
   });
   await new Promise<void>((resolve, reject) => {
@@ -110,6 +120,7 @@ async function startChrome(): Promise<Browser> {
       }
       return result;
     },
+    hear: (sessionId, told) => void hearing.set(sessionId, told),
     close: async () => {
       socket.close();
       chrome.kill();
@@ -130,6 +141,22 @@ const HURRIED = `(() => {
   }
 })()`;
 
+/** What an event of Chrome tells of an error in the page or of the page going elsewhere, if it is one. */
+function trouble(method: string, params: JsonObject): string | undefined {
+  if (method === "Runtime.exceptionThrown" && isJsonObject(params["exceptionDetails"])) {
+    const { exception, text } = params["exceptionDetails"];
+    return `error: ${String((isJsonObject(exception) && exception["description"]) || text)}`;
+  }
+  if (method === "Runtime.consoleAPICalled" && params["type"] === "error") {
+    const args = Array.isArray(params["args"]) ? params["args"].filter(isJsonObject) : [];
+    return `console: ${args.map((one) => String(one["value"] ?? one["description"])).join(" ")}`;
+  }
+  const { frame } = params;
+  return method === "Page.frameNavigated" && isJsonObject(frame) && !("parentId" in frame)
+    ? `loaded ${String(frame["url"])}`
+    : undefined;
+}
+
 /** Opens `url` in a window with cookies and storage of its own, in the one Chrome of the suite. */
 export async function openInChrome(url: string, size: Size): Promise<ChromePage> {
   shared ??= startChrome();
@@ -145,8 +172,16 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
     targetId: String(targetId),
     flatten: true,
   });
-  const send = (method: string, params: JsonObject = {}) =>
-    browser.send(method, params, String(attached["sessionId"]));
+  const sessionId = String(attached["sessionId"]);
+  const send = (method: string, params: JsonObject = {}) => browser.send(method, params, sessionId);
+  const opened = Date.now();
+  const said: Array<string> = [];
+  browser.hear(sessionId, (method, params) => {
+    const what = trouble(method, params);
+    if (what !== undefined) {
+      said.push(`${((Date.now() - opened) / 1000).toFixed(1)} s: ${what}`);
+    }
+  });
   const resize = async (to: Size) => {
     const metrics = { ...to, deviceScaleFactor: 1, mobile: false };
     await send("Emulation.setDeviceMetricsOverride", metrics);
@@ -154,6 +189,7 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
   // Windows of one Chrome take the focus from each other, and what is behind draws less often.
   await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await send("Page.enable");
+  await send("Runtime.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: HURRIED });
   await resize(size);
   await send("Page.navigate", { url });
@@ -201,6 +237,7 @@ export async function openInChrome(url: string, size: Size): Promise<ChromePage>
       const { data } = await send("Page.captureScreenshot");
       return Buffer.from(String(data), "base64");
     },
+    said: () => said,
     close: async () => {
       if (isClosed) {
         return;

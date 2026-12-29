@@ -1,6 +1,7 @@
 // Runs the offline tests side by side, each run with a Worker, a Chrome and data of its own, and taking the next test
 // that none has: npm run test:offline, or with what `vp test run` takes for some of them in one run, such as -- -t "email".
 import { spawn } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -10,6 +11,10 @@ import { buildOffline } from "../offline/built.ts";
 
 const some = process.argv.slice(2);
 const runs = some.length > 0 ? 1 : Number(process.env["OFFLINE_RUNS"] ?? availableParallelism());
+// A new order each time, so that a test which only passes after another one shows. The same for all runs, which take
+// the next test from it.
+const seed = process.env["OFFLINE_SEED"] ?? String(randomInt(1_000_000));
+console.log(`Order ${seed}: OFFLINE_SEED=${seed} runs the tests in it again`);
 const from = performance.now();
 const seconds = () => Math.round((performance.now() - from) / 1000);
 const taken = mkdtempSync(join(tmpdir(), "offline-taken-"));
@@ -28,7 +33,15 @@ const ends = await Promise.all(
   Array.from({ length: runs }, async () => {
     const run = spawn(
       join(import.meta.dirname, "../node_modules/.bin/vp"),
-      ["test", "run", "--test-timeout=60000", "--hook-timeout=240000", ...some],
+      [
+        "test",
+        "run",
+        "--test-timeout=60000",
+        "--hook-timeout=240000",
+        "--sequence.shuffle.tests",
+        `--sequence.seed=${seed}`,
+        ...some,
+      ],
       {
         cwd: join(import.meta.dirname, ".."),
         env: {
