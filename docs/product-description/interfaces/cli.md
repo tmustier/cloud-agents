@@ -44,7 +44,7 @@ The synopsis below groups related flags. `cloud-agents help` gives the full spel
 | `schedules <id> [--stop/--run/--pause/--resume <schedule>]` | List, end, run now, pause or resume one. | JSON from the Worker. |
 | `files` | "List files stored in R2" | `<id>⇥<created>⇥<size>B⇥<name>⇥from <agentId>` or "No files." (seen). |
 | `download <fileId> [outPath]` | "Download a file from R2 (prints to stdout if outPath omitted)" | The bytes, or "Saved *n* bytes to *path*". |
-| `egress [agentId] [--limit N]` | "Show sandbox HTTP/HTTPS and CONNECT egress log" | `<HH:MM:SS>⇥ALLOW\|BLOCK⇥<status>⇥<method>⇥<url>[ [auth:<name>]][ <n> bytes]⇥(<ms>ms)⇥agent:<first 8 of id>` or "No egress events logged." (seen). Default limit 100. |
+| `egress [agentId] [--limit N]` | "Show sandbox HTTP/HTTPS and CONNECT egress log, without package downloads that went through (npm, pip and similar registries)" | `<HH:MM:SS>⇥ALLOW\|BLOCK⇥<status>⇥<method>⇥<url>[ [auth:<name>]][ <n> bytes]⇥(<ms>ms)⇥agent:<first 8 of id>` or "No egress events logged." (seen). Default limit 100. |
 
 ### Approvals
 

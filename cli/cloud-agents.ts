@@ -160,7 +160,8 @@ const USAGE = `cloud-agents <command>
   jobs watches                  Show the last check and any outstanding alerts
   setups                        Repositories whose setup is kept for new agents, and since when
   setups rm <owner/name>        Forget one, so that the next agent sets it up on a clean machine
-  egress [agentId] [--limit N]  Show sandbox HTTP/HTTPS and CONNECT egress log
+  egress [agentId] [--limit N]  Show sandbox HTTP/HTTPS and CONNECT egress log, without package downloads
+                                that went through (npm, pip and similar registries)
   ls [--all] [--shared]         List agents as a fleet tree (--all includes archived ones, --shared those other
                                 members shared with the workspace)
   share <id> private|view|prompt
