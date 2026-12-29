@@ -1,6 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { expect, it, vi } from "vite-plus/test";
-import { askLines, askView, isSaidByCard } from "../src/ask-view.ts";
+import { addedTo, askLines, askView } from "../src/ask-view.ts";
 import type { CatalogTool } from "../src/connector-policy.ts";
 import { mailArguments, mailSnapshot, sameMail } from "../src/mail.ts";
 
@@ -53,7 +53,6 @@ it("loads all versions of the text and attachments, including undisplayed revisi
     "Bring a plate",
     "Menu (https://example.com/menu)",
     "plan.txt",
-    "file-1",
   ]) {
     expect(preview).toContain(text);
   }
@@ -74,7 +73,7 @@ it("loads all versions of the text and attachments, including undisplayed revisi
   }
 });
 
-it("matches a forward only if the quoted message is present in full", async () => {
+it("shows the whole quoted message of a forward, and only what the service adds to it", async () => {
   const message = { messageId: "m1", to: ["guest@example.com"], forwardText: "From the host" };
   const letter = await mailSnapshot(
     source({ ...draft, id: "m1" }),
@@ -83,10 +82,12 @@ it("matches a forward only if the quoted message is present in full", async () =
   );
   const view = askView("work__forward", message, letter);
   expect(view.body).toContain("Menu (https://example.com/menu)");
-  expect(askLines(view)).toContain("plan.txt · size unknown · contents not shown");
+  expect(askLines(view)).toContain("plan.txt");
   const heading = "To: guest@example.com\nSubject: Fwd: Picnic\nBody:\n";
-  expect(isSaidByCard(heading + message.forwardText, message, letter)).toBe(false);
-  expect(isSaidByCard(heading + String(view.body), message, letter)).toBe(true);
+  expect(addedTo(heading + String(view.body), message, letter)).toBe("");
+  expect(addedTo(`Leaves the company.\n${heading}${String(view.body)}`, message, letter)).toBe(
+    "Leaves the company.",
+  );
 });
 
 it("does not substitute a different draft, an old copy, or ignored message fields", async () => {
@@ -114,7 +115,7 @@ it("checks the requested Superhuman account and shows quoted text and live attac
   expect(service.call).toHaveBeenCalledWith("work", "get_draft", call, { retryable: true });
   const preview = askLines(askView("work__send_draft", call, letter));
   expect(preview).toContain("Old message");
-  expect(preview).toContain("list.txt · size unknown · contents not shown");
+  expect(preview).toContain("list.txt");
   await expect(
     mailSnapshot(service, superhuman, { ...call, acting_email: "other@example.com" }),
   ).rejects.toThrow("another account");
@@ -123,7 +124,7 @@ it("checks the requested Superhuman account and shows quoted text and live attac
   );
 });
 
-it("distinguishes different bytes under one name without putting base64 on the card", async () => {
+it("tells different bytes under one name apart without putting base64 on the card", async () => {
   const pool = source({});
   const attachment = async (content: string) => {
     const message = {
@@ -133,12 +134,12 @@ it("distinguishes different bytes under one name without putting base64 on the c
     };
     const letter = await mailSnapshot(pool, gmail, message);
     const shown = askLines(askView("work__send_message", message, letter));
-    expect(shown).toContain("list.txt · 4 bytes · contents not shown");
+    expect(shown).toContain("list.txt · 4 bytes");
     expect(shown).toContain("Read <code> as text");
     expect(shown).not.toContain(content);
-    return shown;
+    return letter;
   };
-  expect(await attachment("dGVzdA==")).not.toEqual(await attachment("YWJjZA=="));
+  expect(sameMail(await attachment("dGVzdA=="), await attachment("YWJjZA=="))).toBe(false);
 });
 
 it("gives an actionable error instead of approving unknown recipients, a missing source or an unseen signature", async () => {
@@ -234,7 +235,7 @@ it("shows an available size for saved files and marks unseen contents without sh
     args,
   );
   const card = askLines(askView("work__send_message", args, letter));
-  expect(card).toContain("brief.doc · 14500 bytes · contents not shown");
-  expect(card).toContain("small.txt · 1 byte · contents not shown");
+  expect(card).toContain("brief.doc · 14500 bytes");
+  expect(card).toContain("small.txt · 1 byte");
   expect(card).not.toContain("YQ");
 });

@@ -88,7 +88,7 @@ import { planText, readPlan } from "./plan";
 import type { Plan } from "./plan";
 import { readTopics, topicsText } from "./topics";
 import type { Topics } from "./topics";
-import { draftIn, gmailDraft, isSaidByCard } from "./ask-view.ts";
+import { addedTo, draftIn, gmailDraft } from "./ask-view.ts";
 import { contentTypeOf } from "./content-type";
 import { sameFileId } from "./file-id";
 import { pictureAnswer } from "./downloads";
@@ -5361,7 +5361,7 @@ export class Agent extends DurableObject<Env> {
         tool.mail !== "gmail" ||
         draft === undefined ||
         !gmailOnce(question, tool.name) ||
-        !isSaidByCard(questionText(question).message, sending, draft)
+        addedTo(questionText(question).message, sending, draft) !== ""
       ) {
         if (draft === undefined && tool.mail !== undefined) {
           try {

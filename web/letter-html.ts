@@ -98,11 +98,6 @@ export class LetterHtml {
     const link = node.getAttribute("href") ?? "";
     if (node.tagName === "A" && LINK.test(link)) {
       shown.setAttribute("href", link);
-      shown.title = link;
-      shown.toggleAttribute(
-        "data-says-address",
-        bareAddress(node.textContent ?? "") === bareAddress(link),
-      );
     }
     shown.append(...[...node.childNodes].flatMap((child) => this.#shown(child)));
     return [shown];
@@ -168,6 +163,75 @@ export class LetterHtml {
   }
 }
 
+const between = (one: Element, next: Element): Range => {
+  const range = document.createRange();
+  range.setStartAfter(one);
+  range.setEndBefore(next);
+  return range;
+};
+
+/** Whether `next` goes on with the link of `one`: a link over words of two styles is two elements. */
+const goesOn = (one: Element, next: Element | undefined): boolean => {
+  if (next === undefined || next.getAttribute("href") !== one.getAttribute("href")) {
+    return false;
+  }
+  const gap = between(one, next);
+  return gap.toString() === "" && gap.cloneContents().querySelector("br, div, li, p, td") === null;
+};
+
+const linksIn = (root: Element): Array<Element> => [...root.querySelectorAll("a[href]")];
+
+/** The whole link that `part` is of. */
+export function wholeLink(root: Element, part: Element): Range {
+  const links = linksIn(root);
+  let first = links.indexOf(part);
+  let last = first;
+  while (first > 0 && goesOn(links[first - 1] ?? part, links[first])) {
+    first -= 1;
+  }
+  while (goesOn(links[last] ?? part, links[last + 1])) {
+    last += 1;
+  }
+  const range = document.createRange();
+  range.setStart(links[first] ?? part, 0);
+  const end = links[last] ?? part;
+  range.setEnd(end, end.childNodes.length);
+  return range;
+}
+
+// agent-default (not a user rule): 2026-12-29 — a longer address shows by its site alone; the whole one shows with the cursor in the link.
+const SHORT_ADDRESS = 32;
+
+/** Where a link leads, in a few words: its site always, as a browser reads it. */
+export function leadsTo(link: string): string {
+  if (!/^https?:/i.test(link) || !URL.canParse(link)) {
+    return bareAddress(link);
+  }
+  const { host, pathname, search } = new URL(link);
+  const whole = `${host}${pathname === "/" ? "" : pathname}${search}`;
+  return whole.length > SHORT_ADDRESS ? `${host}/…` : whole;
+}
+
+/** Has each link in `root` say once where it leads, unless its words are the address. What is said is not part of the email. */
+export function tellLinks(root: Element): void {
+  const links = linksIn(root);
+  let words = "";
+  links.forEach((link, index) => {
+    words += link.textContent ?? "";
+    if (goesOn(link, links[index + 1])) {
+      link.removeAttribute("data-leads");
+      return;
+    }
+    const address = link.getAttribute("href") ?? "";
+    if (bareAddress(words) === bareAddress(address)) {
+      link.removeAttribute("data-leads");
+    } else if (link.getAttribute("data-leads") !== leadsTo(address)) {
+      link.setAttribute("data-leads", leadsTo(address));
+    }
+    words = "";
+  });
+}
+
 /** What was copied elsewhere, as far as an email takes it. */
 export function pasted(html: string): string {
   const letter = new LetterHtml({ html });
@@ -178,7 +242,6 @@ export function pasted(html: string): string {
   }
   for (const element of box.querySelectorAll<HTMLElement>("[data-of]")) {
     delete element.dataset["of"];
-    delete element.dataset["saysAddress"];
   }
   return box.innerHTML;
 }

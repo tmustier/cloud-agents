@@ -4,10 +4,10 @@ import { FormatListBulletedIcon } from "@earendil-works/elanor-icons-react/forma
 import { FormatUnderlinedIcon } from "@earendil-works/elanor-icons-react/format-underlined";
 import { LinkIcon } from "@earendil-works/elanor-icons-react/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ClipboardEvent, KeyboardEvent } from "react";
+import type { ClipboardEvent, KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { splitPeople } from "../src/mail-edit.ts";
 import type { EditableMail, MailEdit } from "../src/mail-edit.ts";
-import { LetterHtml, pasted } from "./letter-html.ts";
+import { LetterHtml, pasted, tellLinks, wholeLink } from "./letter-html.ts";
 import type { LetterText } from "./letter-html.ts";
 
 /** An email as it stands in the fields of its card. */
@@ -43,15 +43,23 @@ const rowsOf = (text: string): number => Math.max(1, Math.ceil(text.length / 28)
 export function LetterEditor({
   letter,
   title,
+  from,
+  attached,
   isCut,
   onOpen,
+  onWrite,
   onChange,
 }: {
   letter: Letter;
   title: string;
+  from: string | undefined;
+  /** A line for each file. */
+  attached: string | undefined;
   /** Whether only the beginning of its text shows, which opens at a touch. */
   isCut: boolean;
   onOpen: () => void;
+  /** Someone begins to write in one of its fields. */
+  onWrite: () => void;
   onChange: (letter: Letter) => void;
 }) {
   const [hasCopies, setCopies] = useState(letter.cc !== "" || letter.bcc !== "");
@@ -60,7 +68,17 @@ export function LetterEditor({
     latest.current = letter;
   }, [letter]);
   return (
-    <div className="letter-editor" role="group" aria-label={`Email: ${title}`}>
+    <div
+      className="letter-editor"
+      role="group"
+      aria-label={`Email: ${title}`}
+      onFocus={({ target }) => {
+        if (target.matches("textarea, [contenteditable]")) {
+          onWrite();
+        }
+      }}
+    >
+      <Fixed label="From" text={from} />
       {HEAD.map(([key, label]) =>
         letter[key] === undefined || ((key === "cc" || key === "bcc") && !hasCopies) ? null : (
           <div className="letter-line" key={key}>
@@ -98,6 +116,7 @@ export function LetterEditor({
           </div>
         ),
       )}
+      <Fixed label="Attached" text={attached} />
       {isCut ? (
         <button
           type="button"
@@ -114,6 +133,17 @@ export function LetterEditor({
   );
 }
 
+function Fixed({ label, text }: { label: string; text: string | undefined }) {
+  return text === undefined ? null : (
+    <div className="letter-line">
+      <div className="letter-fixed">
+        <span className="quiet">{label}</span>
+        <span>{text}</span>
+      </div>
+    </div>
+  );
+}
+
 const COMMANDS = [
   ["bold", "Bold", FormatBoldIcon],
   ["italic", "Italic", FormatItalicIcon],
@@ -124,10 +154,34 @@ const COMMANDS = [
 // Every browser has it, and nothing else formats a selection so that undo takes it back.
 const command = (name: string, value?: string) => document.execCommand(name, false, value);
 
+/** The selection stays where it is, and an iPhone's keyboard open. */
+const KEEPS_FOCUS = {
+  onPointerDown: (event: PointerEvent) => event.preventDefault(),
+  onMouseDown: (event: MouseEvent) => event.preventDefault(),
+};
+
 const isOn = (name: string) => document.queryCommandState(name);
 
-const linkAt = (node: Node | null): HTMLAnchorElement | null =>
-  (node?.nodeName === "A" ? node.firstChild : node)?.parentElement?.closest("a") ?? null;
+/** Shows which words get the address while the cursor is in its field, in browsers that can. */
+const showChosen = (range?: Range) => {
+  if (!("highlights" in CSS)) {
+    return;
+  }
+  if (range === undefined || range.collapsed) {
+    CSS.highlights.delete("linking");
+  } else {
+    CSS.highlights.set("linking", new Highlight(range));
+  }
+};
+
+const linkAt = (node: Node | null, offset: number): HTMLAnchorElement | null => {
+  const at = node?.childNodes[offset] ?? node;
+  return (at?.nodeName === "A" ? at.firstChild : at)?.parentElement?.closest("a") ?? null;
+};
+
+/** The link that `range` is in, or that it ends in, as a browser can put its start before one. */
+const linkIn = (range: Range): HTMLAnchorElement | null =>
+  linkAt(range.startContainer, range.startOffset) ?? linkAt(range.endContainer, range.endOffset);
 
 /** `example.com` as the address it stands for. */
 const addressOf = (text: string): string => {
@@ -182,11 +236,15 @@ function LetterBody({
   const range = useRef<Range>(undefined);
   const [isWriting, setWriting] = useState(false);
   const [on, setOn] = useState<ReadonlySet<string>>(new Set());
+  /** The address as it is typed. */
   const [link, setLink] = useState<string>();
+  /** Where the link leads that the cursor is in. */
+  const [address, setAddress] = useState<string>();
   useLayoutEffect(() => {
     const { current } = root;
     if (current !== null) {
       current.replaceChildren(...source.show());
+      tellLinks(current);
       untouched.current = JSON.stringify(source.read(current));
     }
   }, [source]);
@@ -215,12 +273,14 @@ function LetterBody({
     const follow = () => {
       const selection = remember();
       if (selection !== undefined) {
-        const isLink = linkAt(selection.anchorNode) !== null;
+        const present = linkIn(selection.getRangeAt(0));
+        const isLink = present !== null;
+        setAddress(present?.getAttribute("href") ?? undefined);
         // A link is underlined by itself.
         const names = COMMANDS.flatMap(([name]) =>
           isOn(name) && !(isLink && name === "underline") ? [name] : [],
         );
-        setOn(new Set([...names, ...(isLink ? ["link"] : [])]));
+        setOn(new Set(names));
       }
     };
     document.addEventListener("selectionchange", follow);
@@ -228,6 +288,7 @@ function LetterBody({
   }, [isWriting, remember]);
   const read = () => {
     if (root.current !== null) {
+      tellLinks(root.current);
       const now = source.read(root.current);
       onChange?.(JSON.stringify(now) === untouched.current ? source.text : now);
     }
@@ -240,22 +301,40 @@ function LetterBody({
       selection.addRange(range.current);
     }
   };
+  /** Chooses the whole link that the cursor is in. */
+  const chooseLink = () => {
+    const present = range.current === undefined ? null : linkIn(range.current);
+    if (present !== null && root.current !== null) {
+      range.current = wholeLink(root.current, present);
+    }
+    return present;
+  };
   const startLink = () => {
     remember();
-    const present = linkAt(range.current?.startContainer ?? null);
-    if (present !== null && range.current !== undefined) {
-      range.current.selectNodeContents(present);
-    }
+    const present = chooseLink();
+    showChosen(range.current);
     setLink(present?.getAttribute("href") ?? "");
   };
-  const setAddress = () => {
+  const stopLink = () => {
+    showChosen();
+    setLink(undefined);
+  };
+  const unlink = () => {
+    remember();
+    chooseLink();
+    goBack();
+    command("unlink");
+    setAddress(undefined);
+    read();
+  };
+  const makeLink = () => {
     goBack();
     const wanted = (link ?? "").trim();
     if (wanted === "") {
-      if (on.has("link")) {
-        command("unlink");
-      }
-    } else if (range.current?.collapsed === false) {
+      stopLink();
+      return;
+    }
+    if (range.current?.collapsed === false) {
       command("createLink", addressOf(wanted));
     } else {
       const made = document.createElement("a");
@@ -263,7 +342,8 @@ function LetterBody({
       made.textContent = wanted;
       command("insertHTML", made.outerHTML);
     }
-    setLink(undefined);
+    stopLink();
+    setAddress(addressOf(wanted));
     read();
   };
   const press = (event: KeyboardEvent) => {
@@ -309,15 +389,24 @@ function LetterBody({
       />
       {isWriting && link === undefined && (
         <div className="letter-tools" role="toolbar" aria-label="Formatting">
+          {address !== undefined && (
+            <div className="letter-address">
+              <span>{address}</span>
+              <button type="button" className="plain" {...KEEPS_FOCUS} onClick={startLink}>
+                Change
+              </button>
+              <button type="button" className="plain" {...KEEPS_FOCUS} onClick={unlink}>
+                Remove
+              </button>
+            </div>
+          )}
           {COMMANDS.map(([name, label, Icon]) => (
             <button
               key={name}
               type="button"
               aria-label={label}
               aria-pressed={on.has(name)}
-              // The selection stays where it is.
-              onPointerDown={(event) => event.preventDefault()}
-              onMouseDown={(event) => event.preventDefault()}
+              {...KEEPS_FOCUS}
               onClick={() => {
                 remember();
                 goBack();
@@ -331,9 +420,8 @@ function LetterBody({
           <button
             type="button"
             aria-label="Link"
-            aria-pressed={on.has("link")}
-            onPointerDown={(event) => event.preventDefault()}
-            onMouseDown={(event) => event.preventDefault()}
+            aria-pressed={address !== undefined}
+            {...KEEPS_FOCUS}
             onClick={startLink}
           >
             <LinkIcon />
@@ -345,7 +433,7 @@ function LetterBody({
           className="letter-tools"
           onSubmit={(event) => {
             event.preventDefault();
-            setAddress();
+            makeLink();
           }}
         >
           <input
@@ -356,25 +444,19 @@ function LetterBody({
             spellCheck={false}
             autoFocus
             aria-label="Link address"
-            placeholder="https://"
+            placeholder="Paste or type an address"
             value={link}
             onChange={(event) => setLink(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.stopPropagation();
-                setLink(undefined);
+                stopLink();
                 goBack();
               }
             }}
           />
-          <button
-            type="submit"
-            className="plain"
-            // The keyboard stays.
-            onPointerDown={(event) => event.preventDefault()}
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            {link.trim() !== "" ? "Set link" : on.has("link") ? "Remove link" : "Cancel"}
+          <button type="submit" className="plain" {...KEEPS_FOCUS}>
+            {link.trim() === "" ? "Cancel" : "Set link"}
           </button>
         </form>
       )}

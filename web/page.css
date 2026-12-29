@@ -3674,6 +3674,123 @@ button.view-head:active,
   min-block-size: 36px;
 }
 
+.approval .read-all {
+  margin-block: -14px -6px;
+  margin-inline-start: -12px;
+  color: var(--accent-text);
+}
+
+.approval-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 32px;
+
+  > h3 {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  > .icon {
+    margin-block: -8px;
+    margin-inline-end: -8px;
+    color: var(--quiet);
+  }
+}
+
+.approval-rest {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-inline-size: 0;
+}
+
+/* The browser's own look of a popover gives way: it is the card, as large as the screen above the keyboard. */
+.approval[data-full] {
+  --under-card: var(--semantic-color-background-canvas);
+
+  position: fixed;
+  inset: 0 0 auto;
+  gap: 0;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: none;
+  block-size: var(--page-height, 100dvh);
+  max-block-size: none;
+  margin: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: var(--under-card);
+  color: inherit;
+
+  > .approval-head {
+    flex: none;
+    padding: 8px 12px 8px 4px;
+    border-block-end: var(--line);
+
+    > .icon {
+      margin: 0;
+      color: inherit;
+    }
+  }
+
+  > .approval-rest {
+    flex: 1;
+    min-block-size: 0;
+    padding: 4px 16px 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+
+  .letter {
+    max-block-size: none;
+    overflow: visible;
+  }
+
+  .buttons {
+    padding-block-end: calc(env(safe-area-inset-bottom) + 24px);
+  }
+
+  .letter-editor {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+  }
+
+  .letter-editor:has(.letter-tools) {
+    min-block-size: calc(100% - 4px);
+  }
+
+  :is(.letter-body, .letter[contenteditable]) {
+    flex: 1 0 auto;
+  }
+
+  .letter-tools {
+    border-block: var(--line);
+  }
+
+  .letter[contenteditable] {
+    border-block-end: 0;
+  }
+}
+
+.approval::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+@media (width >= 860px) {
+  .approval[data-full] {
+    inset: 24px;
+    max-inline-size: 760px;
+    block-size: calc(100dvh - 48px);
+    margin: auto;
+    border: var(--line);
+    border-radius: var(--round-card);
+  }
+}
+
 .approval.held,
 .approval.held-leaving {
   position: relative;
@@ -3828,10 +3945,20 @@ button.view-head:active,
 }
 
 /* Whoever approves an email sees where its links lead. What a page generates is not part of the email. */
-.letter a[href]:not([data-says-address])::after {
+.letter a[data-leads]::after {
   color: var(--quiet);
-  content: " (" attr(href) ")";
+  font-style: normal;
+  font-weight: 400;
+  content: " (" attr(data-leads) ")";
   overflow-wrap: anywhere;
+}
+
+.letter a[href] {
+  color: var(--accent-text);
+}
+
+::highlight(linking) {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 .letter-kept {
@@ -3848,7 +3975,7 @@ button.view-head:active,
   border-block-start: var(--line);
 }
 
-.letter-line label {
+.letter-line :is(label, .letter-fixed) {
   display: flex;
   flex: 1;
   align-items: baseline;
@@ -3856,9 +3983,14 @@ button.view-head:active,
   min-inline-size: 0;
 }
 
-.letter-line label > span {
+.letter-line :is(label, .letter-fixed) > .quiet {
   flex: none;
-  min-inline-size: 4em;
+  min-inline-size: 4.8em;
+}
+
+.letter-fixed {
+  padding-block: 11px;
+  white-space: pre-wrap;
 }
 
 .letter-line .plain {
@@ -3880,7 +4012,7 @@ button.view-head:active,
   resize: none;
 }
 
-.letter-line label:focus-within > span {
+.letter-line label:focus-within > .quiet {
   color: var(--accent-text);
 }
 
@@ -3915,12 +4047,37 @@ button.view-head:active,
   );
 }
 
-:is(.scroll, .focus-card > .what):has(.letter-tools) {
+:is(.scroll, .focus-card > .what, .approval-rest):has(.letter-tools) {
   scroll-padding-block-end: 72px;
 }
 
 .chat:has(.letter-tools) .to-end {
   visibility: hidden;
+}
+
+.letter-tools:has(.letter-address) {
+  flex-wrap: wrap;
+}
+
+.letter-address {
+  display: flex;
+  flex: 1 0 100%;
+  gap: 4px;
+  align-items: center;
+  min-inline-size: 0;
+  border-block-end: var(--line);
+}
+
+.letter-address > span {
+  flex: 1;
+  max-block-size: 3lh;
+  min-inline-size: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.letter-tools .plain {
+  color: var(--accent-text);
 }
 
 .letter-tools button {
@@ -9189,7 +9346,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
   .fold > summary,
   .filters button,
   .group .sweep,
-  .approval > a,
+  .approval-rest > a,
   .approval .agent-link,
   .track a,
   .used th > :is(a, button) {
@@ -9205,7 +9362,7 @@ dialog button[data-hierarchy="secondary"]:not([data-icon-button]) {
     content: "";
   }
 
-  .approval > a::after,
+  .approval-rest > a::after,
   .approval .agent-link::after,
   .used th > :is(a, button)::after {
     position: absolute;

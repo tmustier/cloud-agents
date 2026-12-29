@@ -857,6 +857,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await field("Cc", "masha@example.com");
       await write("Sorry, we overslept.\n\nThomas");
       await chat.until(`!document.body.innerText.includes("is not an email address")`);
+      await chat.until(`document.querySelector(".approval").matches(":popover-open")`);
       await picture("edit-fields.png");
       await button("Approve edits");
       await chat.shows("Approved as you edited it");
@@ -874,7 +875,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await asked(agent);
       chat = await openPage(`/a/${agent}`, { width: 390, height: 844 });
       await chat.during(async () => {
-        await chat.until(`document.querySelector(".letter[contenteditable]") !== null`);
+        await chat.until(`(() => {
+          document.querySelector(".letter-opener")?.click();
+          return document.querySelector(".letter[contenteditable]") !== null;
+        })()`);
         await act();
         if (name !== "") {
           await picture(name);
@@ -982,11 +986,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       { filename: "menu.txt", mimeType: "text/plain", content: "SGVsbG8gbWVudQo=" },
       { filename: "menu.txt", mimeType: "text/plain", content: "U2Vjb25kIG1lbnUK" },
     ];
-    const withFiles = async (change: JsonObject = {}) => {
+    const withFiles = async (
+      change: JsonObject = {},
+      text: JsonObject = { body: "Hi Marco,\n\nThe menu for eight is attached." },
+    ) => {
       const writer = await gmailCall("create_draft", {
         to: ["marco@example.com"],
         subject: "The menu",
-        body: "Hi Marco,\n\nThe menu for eight is attached.",
+        ...text,
         attachments: files,
         ...change,
       });
@@ -1069,6 +1076,46 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect((await gmailCalls()).filter((row) => row["action"] === "sent")).toHaveLength(
       beforeList + 1,
     );
+    // A link over words of two styles is two in the HTML, and one to its reader.
+    const split = `<p>Hi</p><p><b>See <a href="https://example.com/a-long-way?to=the-menu&amp;for=two">our</a></b><a href="https://example.com/a-long-way?to=the-menu&amp;for=two"> menu</a></p>${"<p>More</p>".repeat(12)}`;
+    const one = await rewrite("send_message", { ...html, htmlBody: split }, async () => {
+      await chat.until(`document.querySelectorAll(".approval .letter a[data-leads]").length === 1`);
+      await chat.until(
+        `document.querySelector(".approval .letter a[data-leads]").dataset.leads === "example.com/…"`,
+      );
+      await select("our");
+      await chat.until(
+        `document.querySelector(".letter-address").innerText.includes("https://example.com/a-long-way?to=the-menu&for=two")`,
+      );
+      await chat.until(
+        `([...document.querySelectorAll(".letter-address button")].find((one) => one.innerText === "Remove").click(), true)`,
+      );
+    });
+    expect(one).toMatchObject({
+      args: { htmlBody: `<p>Hi</p><p><b>See our</b> menu</p>${"<p>More</p>".repeat(12)}` },
+    });
+    // Google saves each link as one through its own page, which is no new version to ask about.
+    const linked = await withFiles(
+      {},
+      {
+        htmlBody: '<p>See <a href="https://example.com/a?b=1&amp;c=2">the menu</a></p>',
+      },
+    );
+    const before = (await gmailCalls()).filter((row) => row["action"] === "sent").length;
+    const resaved = await rewrite("send_message", { draftId: linked }, async () => {
+      await chat.until(
+        `document.querySelector(".letter a").dataset.leads === "example.com/a?b=1&c=2"`,
+      );
+      await select("See");
+      await type("Here is");
+    });
+    expect(resaved).toMatchObject({
+      mail: {
+        files,
+        htmlBody: expect.stringContaining("www.google.com/url?q=https://example.com"),
+      },
+    });
+    expect((await gmailCalls()).filter((row) => row["action"] === "sent")).toHaveLength(before + 1);
     const openReply = await rewrite("reply", { messageId: "m-2", body: "Yes" }, () =>
       write("We will"),
     );

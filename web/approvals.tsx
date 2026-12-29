@@ -1,5 +1,8 @@
+import { KeyboardArrowDownIcon } from "@earendil-works/elanor-icons-react/keyboard-arrow-down";
+import { OpenInFullIcon } from "@earendil-works/elanor-icons-react/open-in-full";
 import { Button } from "@earendil-works/elanor-react";
 import { useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { moment } from "../clients/pi-roam/schedule-label.ts";
 import { askView } from "../src/ask-view.ts";
@@ -12,7 +15,7 @@ import type { Approval } from "./api.ts";
 import { callOf } from "./call-key.ts";
 import { ticks } from "./haptics.ts";
 import { HeldPress, prefersReducedMotion, useHeightMorph, useHeld } from "./held.tsx";
-import { problemOf } from "./hooks.ts";
+import { problemOf, useNarrow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
 import { KeyHint } from "./keys.tsx";
 import { editOf, LetterEditor, letterOf } from "./letter-editor.tsx";
@@ -104,6 +107,44 @@ export function ApprovalCards({
   );
 }
 
+/** Lets a card take the whole screen as it stands, with the cursor and what was written in it. */
+function useFullScreen(shell: RefObject<HTMLElement | null>) {
+  const card = useRef<HTMLElement>(null);
+  const [isFull, setFull] = useState(false);
+  const fill = () => {
+    const { current } = card;
+    if (current === null || isFull) {
+      return;
+    }
+    // What is around the card stays where it is.
+    shell.current?.style.setProperty("min-block-size", `${current.offsetHeight}px`);
+    current.setAttribute("popover", "manual");
+    current.showPopover();
+    setFull(true);
+    requestAnimationFrame(() => {
+      const chosen = document.getSelection()?.anchorNode ?? null;
+      if (chosen !== null && current.contains(document.activeElement)) {
+        (chosen.nodeType === Node.ELEMENT_NODE
+          ? current.querySelector(":focus")
+          : chosen.parentElement
+        )?.scrollIntoView({ block: "nearest" });
+      }
+    });
+  };
+  const shrink = () => {
+    const { current } = card;
+    if (current === null || !isFull) {
+      return;
+    }
+    current.querySelector<HTMLElement>(":focus")?.blur();
+    current.hidePopover();
+    current.removeAttribute("popover");
+    shell.current?.style.removeProperty("min-block-size");
+    setFull(false);
+  };
+  return { card, isFull, fill, shrink };
+}
+
 /** What an agent would do, drawn as what it is, with the buttons that let it or don't. */
 export function ApprovalCard({
   approval,
@@ -143,6 +184,9 @@ export function ApprovalCard({
   const [written, setWritten] = useState<Letter>();
   const [discards, setDiscards] = useState(0);
   const [refused, setRefused] = useState<Problem>();
+  const narrow = useNarrow();
+  const { card, isFull, fill, shrink } = useFullScreen(shell);
+  const isCut = isLong && !isFull && (narrow || !isOpen);
   const isFixed = losesFiles(approval.arguments, approval.draft);
   const decide = (allow: boolean) => {
     let edit: MailEdit | undefined;
@@ -155,6 +199,7 @@ export function ApprovalCard({
       }
     }
     setRefused(undefined);
+    shrink();
     press(key, {
       said: allow ? (edit === undefined ? "Approved" : "Approved as you edited it") : "Refused",
       ms: allow ? HOLD_MS.yes : HOLD_MS.no,
@@ -176,10 +221,12 @@ export function ApprovalCard({
       ? fields
       : fields.filter(
           ({ name }) =>
-            !["To", "Cc", "Bcc"].includes(name) &&
+            !["From", "To", "Cc", "Bcc", "Attached"].includes(name) &&
             (name !== "Subject" || editable.subject === undefined) &&
             (name !== "Plain text alternative" || written === undefined),
         );
+  const valueOf = (label: string) => fields.find(({ name }) => name === label)?.value;
+  const notice = <Notice problem={refused ?? problems.get(key)} />;
   useOffered(
     hasKeys
       ? [
@@ -194,8 +241,17 @@ export function ApprovalCard({
         <HeldPress press={held} about={title.replace(/\?$/, "")} onUndo={() => undo(key)} />
       ) : (
         <section
+          ref={card}
           className="approval"
           aria-label={title}
+          role={isFull ? "dialog" : undefined}
+          data-full={isFull ? "" : undefined}
+          onKeyDown={(event) => {
+            if (isFull && event.key === "Escape") {
+              event.stopPropagation();
+              shrink();
+            }
+          }}
           data-as-asked={written === undefined && wanted === "" ? "" : undefined}
         >
           {asker !== undefined && (
@@ -204,124 +260,168 @@ export function ApprovalCard({
               {asker.project !== undefined && ` in ${asker.project.name}`} asks
             </p>
           )}
-          <h3>{title}</h3>
-          {(shownFields.length > 0 || approval.prompts !== undefined) && (
-            <dl>
-              {approval.prompts !== undefined && (
-                <div>
-                  <dt>Asked by</dt>
-                  <dd>
-                    <PromptLinks agent={approval.agentId} prompts={approval.prompts} />
-                  </dd>
-                </div>
-              )}
-              {shownFields.map(({ name, value }) => (
-                <div key={name}>
-                  <dt>{name}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {editable !== undefined && (
-            <LetterEditor
-              key={discards}
-              title={title}
-              letter={written ?? letterOf(editable)}
-              isCut={isLong && !isOpen}
-              onOpen={() => setOpen(true)}
-              onChange={(next) => {
-                const isAsBefore = JSON.stringify(next) === JSON.stringify(letterOf(editable));
-                setWritten(isAsBefore ? undefined : next);
-                setRefused(undefined);
-              }}
-            />
-          )}
-          {editable !== undefined && quoted !== undefined && (isOpen || !isLong) && (
-            <div className="letter quoted" data-plain="">
-              {quoted}
-            </div>
-          )}
-          {editable !== undefined && says !== undefined && (
-            <>
-              <p className="quiet">
-                {approval.draft?.["mail"] === "gmail" ? "What Gmail says" : "What the service says"}
-              </p>
-              <div className="letter" data-plain="">
-                {says}
-              </div>
-            </>
-          )}
-          {editable === undefined && body !== undefined && (
-            <div className="letter" data-plain="" data-cut={isLong && !isOpen ? "" : undefined}>
-              {body}
-            </div>
-          )}
-          {isFixed && (
-            <p className="quiet">
-              To change it, open the draft: it has files that would be lost here, as there is no
-              copy of them. Approve then shows you the new version first.
-            </p>
-          )}
-          {isLong && asker !== undefined && written === undefined && (
-            <button
-              type="button"
-              className="plain"
-              aria-expanded={isOpen}
-              onClick={() => setOpen(!isOpen)}
-            >
-              {isOpen ? "Show less" : "Read all of it"}
-            </button>
-          )}
-          {warning !== undefined && <p className="warning">{warning}</p>}
-          {url !== undefined && (
-            <a href={url} target="_blank" rel="noreferrer">
-              Open the draft
-            </a>
-          )}
-          <Notice problem={refused ?? problems.get(key)} />
-          {written === undefined && (
-            <textarea
-              className="to-change"
-              rows={1}
-              aria-label={`What to change: ${title}`}
-              placeholder="Or say what to change"
-              value={change}
-              onChange={(event) => setChange(event.target.value)}
-            />
-          )}
-          <div className="buttons">
-            {written !== undefined ? (
-              <>
-                <Button ref={ticks} onClick={() => decide(true)}>
-                  Approve edits
-                </Button>
-                <Button
-                  hierarchy="secondary"
-                  onClick={() => {
-                    setWritten(undefined);
-                    setRefused(undefined);
-                    setDiscards(discards + 1);
-                  }}
-                >
-                  Discard edits
-                </Button>
-              </>
-            ) : wanted === "" ? (
-              <>
-                <Button ref={ticks} onClick={() => decide(true)}>
-                  Approve {hasKeys && <KeyHint name="approve" />}
-                </Button>
-                <Button ref={ticks} hierarchy="secondary" onClick={() => decide(false)}>
-                  Don’t {hasKeys && <KeyHint name="refuse" />}
-                </Button>
-              </>
-            ) : (
-              <Button ref={ticks} onClick={sendBack}>
-                Send back with this change
-              </Button>
+          <header className="approval-head">
+            {isFull && (
+              <button
+                type="button"
+                className="icon"
+                aria-label="Back to the small card"
+                onClick={shrink}
+              >
+                <KeyboardArrowDownIcon />
+              </button>
             )}
-            <span className="quiet">Until {moment(approval.until, "en")}</span>
+            <h3>{title}</h3>
+            {isFull
+              ? wanted === "" && (
+                  <Button ref={ticks} onClick={() => decide(true)}>
+                    {written === undefined ? "Approve" : "Approve edits"}
+                  </Button>
+                )
+              : body !== undefined && (
+                  <button type="button" className="icon" aria-label="Full screen" onClick={fill}>
+                    <OpenInFullIcon />
+                  </button>
+                )}
+          </header>
+          <div className="approval-rest">
+            {isFull && notice}
+            {(shownFields.length > 0 || approval.prompts !== undefined) && (
+              <dl>
+                {approval.prompts !== undefined && (
+                  <div>
+                    <dt>Asked by</dt>
+                    <dd>
+                      <PromptLinks agent={approval.agentId} prompts={approval.prompts} />
+                    </dd>
+                  </div>
+                )}
+                {shownFields.map(({ name, value }) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {editable !== undefined && (
+              <LetterEditor
+                key={discards}
+                title={title}
+                letter={written ?? letterOf(editable)}
+                from={valueOf("From")}
+                attached={valueOf("Attached")}
+                isCut={isCut}
+                onOpen={narrow ? fill : () => setOpen(true)}
+                onWrite={() => {
+                  if (narrow) {
+                    fill();
+                  }
+                }}
+                onChange={(next) => {
+                  const isAsBefore = JSON.stringify(next) === JSON.stringify(letterOf(editable));
+                  setWritten(isAsBefore ? undefined : next);
+                  setRefused(undefined);
+                }}
+              />
+            )}
+            {editable !== undefined && quoted !== undefined && !isCut && (
+              <div className="letter quoted" data-plain="">
+                {quoted}
+              </div>
+            )}
+            {editable !== undefined && says !== undefined && (
+              <>
+                <p className="quiet">
+                  {approval.draft?.["mail"] === "gmail"
+                    ? "What Gmail says"
+                    : "What the service says"}
+                </p>
+                <div className="letter" data-plain="">
+                  {says}
+                </div>
+              </>
+            )}
+            {editable === undefined && body !== undefined && (
+              <div className="letter" data-plain="" data-cut={isCut ? "" : undefined}>
+                {body}
+              </div>
+            )}
+            {isFixed && (
+              <p className="quiet">
+                To change it, open the draft: it has files that would be lost here, as there is no
+                copy of them. Approve then shows you the new version first.
+              </p>
+            )}
+            {isLong && narrow && !isFull && (
+              <button type="button" className="plain read-all" onClick={fill}>
+                {editable === undefined ? "Read all of it" : "Read all of it, or edit"}
+              </button>
+            )}
+            {isLong && !narrow && asker !== undefined && written === undefined && (
+              <button
+                type="button"
+                className="plain"
+                aria-expanded={isOpen}
+                onClick={() => setOpen(!isOpen)}
+              >
+                {isOpen ? "Show less" : "Read all of it"}
+              </button>
+            )}
+            {warning !== undefined && <p className="warning">{warning}</p>}
+            {url !== undefined && (
+              <a href={url} target="_blank" rel="noreferrer">
+                Open the draft
+              </a>
+            )}
+            {!isFull && notice}
+            {written === undefined && (
+              <textarea
+                className="to-change"
+                rows={1}
+                aria-label={`What to change: ${title}`}
+                placeholder="Or say what to change"
+                value={change}
+                onChange={(event) => setChange(event.target.value)}
+              />
+            )}
+            <div className="buttons">
+              {written !== undefined ? (
+                <>
+                  {!isFull && (
+                    <Button ref={ticks} onClick={() => decide(true)}>
+                      Approve edits
+                    </Button>
+                  )}
+                  <Button
+                    hierarchy="secondary"
+                    onClick={() => {
+                      setWritten(undefined);
+                      setRefused(undefined);
+                      setDiscards(discards + 1);
+                    }}
+                  >
+                    Discard edits
+                  </Button>
+                </>
+              ) : wanted === "" ? (
+                <>
+                  {!isFull && (
+                    <Button ref={ticks} onClick={() => decide(true)}>
+                      Approve {hasKeys && <KeyHint name="approve" />}
+                    </Button>
+                  )}
+                  <Button ref={ticks} hierarchy="secondary" onClick={() => decide(false)}>
+                    Don’t {hasKeys && <KeyHint name="refuse" />}
+                  </Button>
+                </>
+              ) : (
+                <Button ref={ticks} onClick={sendBack}>
+                  Send back with this change
+                </Button>
+              )}
+              <span className="quiet">Until {moment(approval.until, "en")}</span>
+            </div>
           </div>
         </section>
       )}

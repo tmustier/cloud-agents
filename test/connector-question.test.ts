@@ -1,6 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
-import { askView, gmailDraft, isSaidByCard } from "../src/ask-view.ts";
+import { addedTo, askView, gmailDraft, trueLinks } from "../src/ask-view.ts";
 import {
   gmailOnce,
   questionIn,
@@ -31,9 +31,6 @@ const preview = (
   headings = "To: b＠example.\u2060com, a＠example.\u2060com  \n\nSubject: Hi – you  ",
 ) =>
   `${headings}\n\nBody:  \n${text}\n\n*Note: This preview shows full links for your review. The email will use clickable text.*`;
-
-/** Gmail's confirmation of an email to one person. */
-const toOne = (body: string) => `To: a＠example.\u2060com  \n\nSubject: Hi  \n\nBody:  \n${body}`;
 
 describe("a question by a connector's server", () => {
   it("is told apart from an answer", () => {
@@ -152,121 +149,104 @@ describe("a question by a connector's server", () => {
     expect(questionText(warning).answers).toContain("Also shares the thread");
   });
 
-  describe("after the owner approved the call", () => {
+  describe("about an email that its card shows", () => {
     const letter = {
       to: ["a@example.com", "b@example.com"],
       subject: "Hi – you",
       body: "Hello\n\n+44 1",
     };
-    it("needs no second yes to the same email", () => {
-      expect(isSaidByCard(preview("Hello\n\n\\+44 1"), letter)).toBe(true);
-      expect(isSaidByCard(preview("Hello\n\n\\+44 1"), { draftId: "r-1" }, letter)).toBe(true);
-    });
+    const real = String.raw`To: alice＠example.${"\u2060"}com  ${"\n\n"}Subject: Test 3: edit me on the card  ${"\n\n"}Attachments: menu.txt  ${"\n\n"}Body:  ${"\n"}Hi Thomas,${"\n\n"}\- The formatting should stay${"\n"}\- See https://www.google.com/url?q=https://test.com`;
+    const listed = {
+      mail: "gmail",
+      from: "alice@example.com",
+      connection: "gmail",
+      to: ["alice@example.com"],
+      subject: "Test 3: edit me on the card",
+      attachments: [{ filename: "menu.txt" }],
+      body: "",
+      htmlBody:
+        '<p>Hi Thomas,</p><ul><li>The formatting should stay</li><li><b>See</b><a href="https://test.com"> this</a></li></ul>',
+    };
 
-    it("needs one to anything the card did not show", () => {
-      const same = "Hello\n\n+44 1";
-      expect(isSaidByCard(preview(`${same}\n\nMy signature`), letter)).toBe(false);
-      expect(isSaidByCard(preview(same, "To: c＠example.com\n\nSubject: Hi – you"), letter)).toBe(
-        false,
-      );
-      expect(isSaidByCard(preview(same, "Subject: Hi – you"), letter)).toBe(false);
-      expect(
-        isSaidByCard(preview(same, "To: a@example.com, b@example.com\nSubject: Yo"), letter),
-      ).toBe(false);
-      expect(isSaidByCard(`They are outside your company.\n${preview(same)}`, letter)).toBe(false);
-      expect(isSaidByCard(preview(same), { draftId: "r-1" })).toBe(false);
-      expect(isSaidByCard("Send it?", letter)).toBe(false);
-    });
-
-    it("knows an HTML letter by its words, however Gmail lays it out, and still shows what Gmail adds", () => {
-      const letter = {
-        to: ["a@example.com"],
-        subject: "Hi",
-        htmlBody:
-          '<p>See <b>you</b></p><ul><li>At <a href="https://a.example/x">ours</a></li></ul>',
-      };
-      expect(
-        isSaidByCard(toOne("See **you**\n\n* At [ours](https://a.\u2060example/x)"), letter),
-      ).toBe(true);
-      expect(isSaidByCard(toOne("See **you**\n\n* At ours"), letter)).toBe(false);
-      expect(isSaidByCard(toOne("See you at [ours](https://a.example/x). External!"), letter)).toBe(
-        false,
-      );
-    });
-
-    it("knows an HTML letter with a list, a link and an entity as Gmail lays it out", () => {
-      // The preview as Google sent it on 29 December 2026.
-      const real = String.raw`To: alice＠example.${"\u2060"}com  ${"\n\n"}Subject: Test 3: edit me on the card  ${"\n\n"}Attachments: menu.txt  ${"\n\n"}Body:  ${"\n"}Hi Thomas,${"\n\n"}Change this bold word on the card, then press Approve edits.${"\n\n"}\- The formatting should stay${"\n"}\- The file menu.txt should still be attached${"\n\n"}Your agent`;
-      const letter = {
-        mail: "gmail",
-        from: "alice@example.com",
-        connection: "gmail",
-        to: ["alice@example.com"],
-        subject: "Test 3: edit me on the card",
-        attachments: [{ filename: "menu.txt" }],
-        body: "",
-        htmlBody:
-          "<p>Hi Thomas,</p><p>Change <b>this bold word</b> on the card, then press Approve edits.</p><ul><li>The formatting should stay</li><li>The file menu.txt should still be attached</li></ul><p>Your agent</p>",
-      };
-      expect(isSaidByCard(real, { draftId: "r-1" }, letter)).toBe(true);
+    it("adds nothing with the email itself, however Gmail lays its text out", () => {
+      expect(addedTo(preview("Hello\n\n\\+44 1"), letter)).toBe("");
+      expect(addedTo(preview("Hello\n\n\\+44 1"), { draftId: "r-1" }, letter)).toBe("");
+      expect(addedTo(real, { draftId: "r-1" }, listed)).toBe("");
       const answers = "Allow cloud-agents to use send_message for this recipient? Allow once";
-      const ask = (message: string) =>
-        askView(
-          "gmail__send_message",
-          { draftId: "r-1" },
-          { ...letter, question: { message, answers } },
-        );
-      expect(ask(real).says).toBeUndefined();
-      expect(ask(real).fields.map(({ name }) => name)).toEqual([
-        "From",
-        "To",
-        "Subject",
-        "Attached",
-      ]);
-      expect(ask(`External recipient!\n${real}`).says).toContain("External recipient!");
-      expect(ask(`External recipient!\n${real}`).fields).toContainEqual({
-        name: "Gmail asks",
-        value: answers,
-      });
-      const typed = { ...letter, attachments: [], subject: "Hi", to: ["a@example.com"] };
-      expect(
-        isSaidByCard(toOne("1. We’re co-hosts\n2. Nº — é"), {
-          ...typed,
-          htmlBody: "<ol><li>We&rsquo;re co-hosts</li><li>Nº &#8212; &#xE9;</li></ol>",
-        }),
-      ).toBe(true);
+      const view = askView(
+        "gmail__send_message",
+        { draftId: "r-1" },
+        { ...listed, question: { message: real, answers } },
+      );
+      expect(view.says).toBeUndefined();
+      expect(view.title).toBe("Send this email?");
+      expect(view.fields.map(({ name }) => name)).toEqual(["From", "To", "Subject", "Attached"]);
     });
 
-    it("does not collapse meaningful characters or hide an extra warning behind repeated text", () => {
-      const mail = { to: ["a@example.com"], subject: "Hi", body: "Pay 1 200" };
-      const headings = "To: a@example.com\nSubject: Hi";
-      const message = preview(mail.body, headings);
-      for (const changed of [
-        preview("Pay 1200", headings),
-        preview(String.raw`Pay 1\ 200`, headings),
-        preview("Pay 1 ２００", headings),
-        preview(mail.body, `${headings}\nTo: a@example.com`),
-        preview(mail.body, `${headings}\nBcc: b@example.com`),
-        preview(mail.body, `${headings}\nAttachments: receipt.txt`),
-        message.replace("The email will use clickable text.", "The email will cc your team."),
-      ]) {
-        expect(isSaidByCard(changed, mail)).toBe(false);
-      }
-      expect(isSaidByCard(message, { ...mail, cc: ["b@example.com"] })).toBe(false);
-      expect(isSaidByCard(message, { ...mail, bcc: ["c@example.com"] })).toBe(false);
-      const warning = `Goes outside the company.\n${message}`;
+    it("adds what the card doesn't show, and that alone", () => {
+      const same = "Hello\n\n+44 1";
+      expect(addedTo(`They are outside your company.\n${preview(same)}`, letter)).toBe(
+        "They are outside your company.",
+      );
+      expect(addedTo(preview(same, "To: c＠example.com\n\nSubject: Hi – you"), letter)).toBe(
+        "To: c＠example.com",
+      );
+      expect(addedTo(preview(same, "Subject: Hi – you"), letter)).toBe(
+        "It doesn’t name To: a@example.com, b@example.com",
+      );
+      expect(addedTo(preview(same, "To: a@example.com, b@example.com\nSubject: Yo"), letter)).toBe(
+        "Subject: Yo",
+      );
       expect(
-        askView("gmail__send_message", mail, { question: { message: warning } }).body,
-      ).toContain(warning);
+        addedTo(
+          preview(same).replace("The email will use clickable text.", "It will cc your team."),
+          letter,
+        ),
+      ).toContain("It will cc your team.");
+      const headings = "To: a@example.com, b@example.com\nSubject: Hi – you";
+      for (const line of [
+        "To: a@example.com, b@example.com",
+        "Bcc: b@example.com",
+        "Attachments: receipt.txt",
+      ]) {
+        expect(addedTo(preview(same, `${headings}\n${line}`), letter)).toBe(line);
+      }
+      expect(addedTo(preview(same), { ...letter, cc: ["d@example.com"] })).toContain(
+        "Cc: d@example.com",
+      );
+    });
+
+    it("is shown whole where the card can't show the email", () => {
+      expect(addedTo(preview("Hello"), { draftId: "r-1" })).toBe(preview("Hello"));
+      expect(addedTo("Send it?", letter)).toBe("Send it?");
     });
 
     it("needs the reply subject and recipients on the card", () => {
       const reply = { messageId: "m-1", to: ["a@example.com"], body: "Yes" };
       const asked = preview("Yes", "To: a@example.com\n\nSubject: Re: Hi");
-      expect(isSaidByCard(asked, reply)).toBe(false);
-      expect(isSaidByCard(asked, reply, { subject: "Re: Hi" })).toBe(true);
-      expect(isSaidByCard(asked, reply, { subject: "Re: Something else" })).toBe(false);
-      expect(isSaidByCard(asked, { messageId: "m-1", body: "Yes" })).toBe(false);
+      expect(addedTo(asked, reply)).toBe("Subject: Re: Hi");
+      expect(addedTo(asked, reply, { subject: "Re: Hi" })).toBe("");
+      expect(addedTo(asked, reply, { subject: "Re: Something else" })).not.toBe("");
+      expect(addedTo(asked, { messageId: "m-1", body: "Yes" })).not.toBe("");
     });
+  });
+
+  it("shows where a link leads that Google saved as one through its own page", () => {
+    // As Google saved `https://test.com/a?b=1&c=2` on 29 December 2026.
+    const html =
+      '<a href="https://www.google.com/url?q=https://test.com/a?b%3D1%26c%3D2&amp;source=gmail&amp;ust=1798664979752000&amp;sa=E">this page</a>';
+    expect(trueLinks(html, true)).toBe('<a href="https://test.com/a?b=1&amp;c=2">this page</a>');
+    expect(
+      gmailDraft(
+        JSON.stringify({
+          id: "r-1",
+          plaintextBody:
+            "See https://www.google.com/url?q=https://test.com/a?b%3D1%26c%3D2&source=gmail&ust=1798665041414000&sa=E.",
+          htmlBody: html,
+        }),
+      ),
+    ).toMatchObject({ body: "See https://test.com/a?b=1&c=2.", htmlBody: trueLinks(html, true) });
+    const own = "https://www.google.com/url?q=https://test.com";
+    expect(trueLinks(own, false)).toBe(own);
   });
 });

@@ -509,7 +509,7 @@ main > .place {
 }
 
 .focus-card h2,
-.focus-card :is(.approval, .question) h3 {
+.focus-card :is(.approval:not([data-full]), .question) h3 {
   font-size: var(--text-title);
   font-weight: 650;
   line-height: 1.25;
@@ -520,7 +520,7 @@ main > .place {
   color: var(--quiet);
 }
 
-.focus-card :is(.approval, .questions) {
+.focus-card :is(.approval:not([data-full]), .questions) {
   padding: 0;
   border-radius: 0;
   background: none;

@@ -293,7 +293,7 @@ function useLeaving(ref: RefObject<HTMLElement | null>): void {
 }
 
 const NOT_FROM =
-  "input, textarea, pre, table, .slippy, .strip, .views, .map-view, .live-page, .code";
+  "input, textarea, [contenteditable='true'], [role='dialog'], pre, table, .slippy, .strip, .views, .map-view, .live-page, .code";
 
 /** Swipes a card to the left. */
 function usePutOffSwipe(ref: RefObject<HTMLElement | null>, onPutOff: () => void): void {

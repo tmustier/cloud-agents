@@ -45,24 +45,11 @@ function attachmentList(value: JsonObject[string]): string {
       const size = info["sizeBytes"] ?? info["size_bytes"] ?? info["size"];
       const bytes =
         size === undefined || size === null || size === ""
-          ? "size unknown"
+          ? false
           : /^\d+$/.test(words(size))
             ? `${words(size)} ${Number(size) === 1 ? "byte" : "bytes"}`
             : words(size);
-      const content = info["contentId"];
-      // agent-default (not a user rule): 2026-12-29 — the card shows a short version label; the approval covers the whole attachment.
-      const version =
-        typeof content === "string" ? content.slice(0, 8) : (info["id"] ?? info["attachmentId"]);
-      const details = [
-        words(name),
-        bytes,
-        info["inline"] === true && "inline",
-        "contents not shown",
-      ];
-      if (version) {
-        details.push(`ref ${words(version)}`);
-      }
-      return details.filter(Boolean).join(" · ");
+      return [words(name), bytes, info["inline"] === true && "inline"].filter(Boolean).join(" · ");
     })
     .join("\n");
 }
@@ -166,7 +153,7 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
       !(draft?.["mail"] !== undefined && ["htmlBody", "forwardText"].includes(key)),
   );
   const title = isSending
-    ? name === "send_message"
+    ? name === "send_message" && draft?.["mail"] === undefined
       ? "Send this message?"
       : "Send this email?"
     : `${sentence(name ?? tool)}${service === undefined ? "" : ` in ${sentence(service)}`}?`;
@@ -186,7 +173,7 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
       ...others.map(([key, value]) => ({ name: sentence(key), value: words(value) })),
       ...(typeof asked["answers"] === "string" &&
       asked["answers"] !== "" &&
-      !(GMAIL_ONCE.test(asked["answers"]) && isSaidByCard(message, args, draft))
+      !(isLetter && GMAIL_ONCE.test(asked["answers"]))
         ? [{ name: `${sentence(service ?? "The service")} asks`, value: asked["answers"] }]
         : []),
     ],
@@ -198,12 +185,10 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
       view.quoted = quoted;
     }
   }
-  if (message !== "" && !isSaidByCard(message, args, draft)) {
-    view.says = message;
-    view.body =
-      draft?.["mail"] !== undefined && view.body !== undefined
-        ? `${sentence(service ?? "The service")} says:\n${message}\n\nOriginally requested:\n${view.body}`
-        : [message, view.body].filter((part) => part !== undefined).join("\n\n");
+  const says = addedTo(message, args, draft);
+  if (says !== "") {
+    view.says = says;
+    view.body = [says, view.body].filter((part) => part !== undefined).join("\n\n");
   } else if (asked["revised"] === true) {
     view.warning = "The email changed after your approval. This is the new version.";
   } else if (isUnseen) {
@@ -220,8 +205,9 @@ export function askView(tool: string, args: JsonObject, draft?: JsonObject): Ask
 const GMAIL_ONCE =
   /^Allow cloud-agents to use \w+ for (?:this recipient|these recipients)\? Allow once$/;
 
-const GMAIL_NOTE =
-  /\n\n\*Note: This preview shows full links for your review\.(?: The email will use clickable text\.)?\*$/;
+const GMAIL_NOTE = /\n\n\*(Note: [^\n]*)\*$/;
+const KNOWN_NOTE =
+  /^Note: This preview shows full links for your review\.(?: The email will use clickable text\.)?$/;
 
 // Gmail breaks addresses and links for display and escapes Markdown punctuation.
 const shown = (value: string) =>
@@ -230,20 +216,12 @@ const shown = (value: string) =>
     .replaceAll(".\u2060", ".")
     .replaceAll(/\\([+*_`[\]()!#.-])/g, "$1");
 const listed = (value: string) =>
-  value === ""
-    ? []
-    : value
-        .split(/[,;]/)
-        .map((part) => part.trim())
-        .toSorted();
-const same = (preview: string, original: string) =>
-  preview === original || shown(preview) === original;
-
-/** Gmail lays an HTML letter out its own way, with Markdown's marks: only the characters that say something are left. */
-const said = (value: string) =>
-  shown(value)
-    .replaceAll(/^\s*\d+[.)]\s+/gm, "")
-    .replaceAll(/[\s*_#>|[\]()•\\~=+-]/g, "");
+  value
+    .split(/[,;]/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .toSorted()
+    .join("\n");
 
 const fileNames = (files: JsonObject[string] | undefined): string =>
   (Array.isArray(files) ? files : [])
@@ -251,8 +229,12 @@ const fileNames = (files: JsonObject[string] | undefined): string =>
     .toSorted()
     .join("\n");
 
-/** Whether the confirmation shows the same letter, not just a substring of it. */
-export function isSaidByCard(message: string, args: JsonObject, draft?: JsonObject): boolean {
+/**
+ * What a service's question says that the card with the email doesn't, such as a warning. Gmail's repeats the email it was
+ * asked to send, laid out its own way: that text is the call's own, so only who gets it, its subject and what stands around
+ * it are looked at.
+ */
+export function addedTo(message: string, args: JsonObject, draft?: JsonObject): string {
   const letter = { ...draft, ...args };
   const [, headings, text] =
     /^([\s\S]*?)^Body:[^\S\n]*\n([\s\S]*)$/m.exec(message.replaceAll("\r\n", "\n")) ?? [];
@@ -261,45 +243,39 @@ export function isSaidByCard(message: string, args: JsonObject, draft?: JsonObje
     text === undefined ||
     (bodyOf(letter) === undefined && !isJsonObject(letter["forwarded"]))
   ) {
-    return false;
+    return message;
   }
-  const body = completeBody(letter).replaceAll("\r\n", "\n");
-  const bare = text.replace(GMAIL_NOTE, "");
-  const isHtml = typeof letter["htmlBody"] === "string" && letter["htmlBody"] !== "";
-  if (!same(text, body) && !same(bare, body) && !(isHtml && said(bare) === said(body))) {
-    return false;
-  }
-  const seen = new Map<string, string>();
-  for (const line of headings.split("\n").filter((line) => line.trim() !== "")) {
-    const [, name, value] =
-      /^(From|To|Cc|Bcc|Subject|Attachments): ?(.*?)(?:  )?$/.exec(line) ?? [];
-    if (name === undefined || value === undefined || seen.has(name)) {
-      return false;
+  const people = (key: string) => listed(words(letter[key] ?? ""));
+  const onCard = new Map([
+    ["From", people("from")],
+    ["To", people("to")],
+    ["Cc", people("cc")],
+    ["Bcc", people("bcc")],
+    ["Subject", words(letter["subject"] ?? "")],
+    ["Attachments", fileNames(letter["attachments"])],
+  ]);
+  const seen = new Set<string>();
+  const added = headings.split("\n").filter((line) => {
+    const [, name = "", value = ""] = /^(\w+): ?(.*?)(?: {2})?$/.exec(line) ?? [];
+    const own = onCard.get(name);
+    if (own === undefined || seen.has(name)) {
+      return line.trim() !== "";
     }
-    seen.set(name, value);
+    seen.add(name);
+    return name === "Subject"
+      ? value !== own && shown(value) !== own
+      : listed(shown(value)) !== own;
+  });
+  for (const name of ["To", "Cc", "Bcc"]) {
+    if (!seen.has(name) && onCard.get(name) !== "") {
+      added.push(`It doesn’t name ${name}: ${words(letter[name.toLowerCase()] ?? "")}`);
+    }
   }
-  if (!same(seen.get("Subject") ?? "", words(letter["subject"] ?? ""))) {
-    return false;
+  const note = GMAIL_NOTE.exec(text)?.[1];
+  if (note !== undefined && !KNOWN_NOTE.test(note)) {
+    added.push(note);
   }
-  if (
-    seen.has("Attachments") &&
-    listed(shown(seen.get("Attachments") ?? "")).join("\n") !== fileNames(letter["attachments"])
-  ) {
-    return false;
-  }
-  return (
-    ["To", "Cc", "Bcc"].some((key) => seen.get(key)) &&
-    ["To", "Cc", "Bcc", "From"].every((key) => {
-      if (key === "From" && !seen.has(key)) {
-        return true;
-      }
-      const addresses = listed(words(letter[key.toLowerCase()] ?? ""));
-      const actual = listed(shown(seen.get(key) ?? ""));
-      return (
-        addresses.length === actual.length && addresses.every((address, i) => address === actual[i])
-      );
-    })
-  );
+  return added.join("\n").trim();
 }
 
 /** `view` as plain lines, for where there is no page. */
@@ -311,6 +287,23 @@ export function askLines({ fields, body, warning }: AskView): string {
   ]
     .join("\n")
     .trim();
+}
+
+const GOOGLE_LINK =
+  /https:\/\/www\.google\.com\/url\?q=([^\s"'<>&]+)&(?:amp;)?source=gmail&(?:amp;)?ust=\d+&(?:amp;)?sa=E/g;
+
+/** Google's Gmail server saves every link as one through its own page, and here is what it leads to. */
+export function trueLinks(text: string, isHtml: boolean): string {
+  return text.replaceAll(GOOGLE_LINK, (whole, wrapped: string) => {
+    try {
+      const link = decodeURIComponent(wrapped);
+      return isHtml
+        ? link.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
+        : link;
+    } catch {
+      return whole;
+    }
+  });
 }
 
 /** Gmail's own `get_draft` answer, under the names the other services use. */
@@ -338,10 +331,12 @@ export function gmailDraft(result: string): JsonObject | undefined {
   ) {
     return undefined;
   }
+  const { htmlBody } = fields;
   return {
     ...fields,
+    ...(typeof htmlBody === "string" && { htmlBody: trueLinks(htmlBody, true) }),
     draft_id: id,
-    body: plaintextBody ?? "",
+    body: typeof plaintextBody === "string" ? trueLinks(plaintextBody, false) : "",
     to: toRecipients ?? [],
     cc: ccRecipients ?? [],
     bcc: bccRecipients ?? [],

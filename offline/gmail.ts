@@ -61,6 +61,14 @@ const previewOf = (html: string) =>
     .replaceAll(/<br>|<\/(?:p|li|ul|div)>/g, "\n")
     .replaceAll(/<[^>]*>/g, "");
 
+/** Google's server has every link go through its own page, with the day it was saved. */
+const wrapped = (text: string, and: string) =>
+  text.replaceAll(
+    /https?:\/\/[^\s"'<>]+/g,
+    (link) =>
+      `https://www.google.com/url?q=${link.replaceAll("&amp;", "&").replaceAll("=", "%3D").replaceAll("&", "%26")}${["source=gmail", `ust=${Date.now()}000`, "sa=E"].map((part) => and + part).join("")}`,
+  );
+
 const addresses = (value: JsonObject[string] | undefined) =>
   Array.isArray(value)
     ? value.map(String).join(", ").replaceAll("@", "＠").replaceAll(".", ".\u2060")
@@ -213,9 +221,15 @@ export async function answerGmail(request: Request): Promise<Response> {
       id: own,
       messageId: `version-${versions}`,
       ...(attachments !== undefined && { files: attachments }),
-      ...(body !== undefined && { plaintextBody: body, htmlBody: laidOut(String(body)) }),
+      ...(body !== undefined && {
+        plaintextBody: wrapped(String(body), "&"),
+        htmlBody: laidOut(wrapped(String(body), "&amp;")),
+      }),
       // Google's gives a draft written in HTML without a plain text.
-      ...(htmlBody !== undefined && { htmlBody, plaintextBody: undefined }),
+      ...(htmlBody !== undefined && {
+        htmlBody: wrapped(String(htmlBody), "&amp;"),
+        plaintextBody: undefined,
+      }),
       ...(to !== undefined && { toRecipients: to }),
       ...(cc !== undefined && { ccRecipients: cc }),
       ...(bcc !== undefined && { bccRecipients: bcc }),
