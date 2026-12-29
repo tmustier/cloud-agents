@@ -11,6 +11,10 @@ it("starts with Node alone, which finds a file only by its whole name", () => {
 
 function run(args: Array<string>, reply: unknown = {}, input = "") {
   const mock = `globalThis.fetch=async(url,init)=>{ console.log(JSON.stringify({url,body:JSON.parse(init.body??"null")}));return Response.json(${JSON.stringify(reply)})}`;
+  return runWith(args, mock, input);
+}
+
+function runWith(args: Array<string>, mock: string, input = "") {
   return spawnSync(
     process.execPath,
     [
@@ -68,4 +72,44 @@ it("distinguishes identical calls and shows which decisions have reached the age
   expect(run(["refuse", "12345678/agent/1", "later"]).stdout).toContain(
     '"agentId":"agent","taskId":"1","allow":false,"reason":"later"',
   );
+});
+
+function shell(messages: Array<{ type: string; code?: number; reason?: string }>) {
+  const socket = `
+    Object.assign(process.stdin, {isTTY:true, setRawMode(raw) {console.log('raw=' + raw)}});
+    Object.assign(process.stdout, {isTTY:true, columns:100, rows:30});
+    const every = globalThis.setInterval;
+    globalThis.setInterval = (callback) => every(callback, 2);
+    globalThis.WebSocket = class extends EventTarget {
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      readyState = 1;
+      constructor() {
+        super();
+        setTimeout(() => process.exit(99), 500);
+        queueMicrotask(() => {
+          for (const frame of ${JSON.stringify(messages)}) {
+            this.dispatchEvent(new MessageEvent('message', {data:JSON.stringify(frame)}));
+          }
+          this.readyState = WebSocket.CLOSING;
+        });
+      }
+      send() {}
+      close() {}
+    }`;
+  return runWith(["shell", "agent"], socket);
+}
+
+it("leaves a shell whose socket stays closing, even before the first frame", () => {
+  const lost = shell([]);
+  expect(lost.status).toBe(1);
+  expect(lost.stderr).toContain("The connection was lost.");
+  const failed = shell([{ type: "failed", reason: "machine unavailable" }]);
+  expect(failed.status).toBe(1);
+  expect(failed.stderr).toContain("machine unavailable");
+  const exited = shell([{ type: "live" }, { type: "exit", code: 3 }]);
+  expect(exited.status).toBe(3);
+  expect(exited.stdout).toContain("raw=true\nraw=false");
+  expect(exited.stderr).not.toContain("lost");
 });
