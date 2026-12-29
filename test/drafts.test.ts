@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { isDraftKey, parseDraft } from "../src/drafts.ts";
+import type { TimelineFile } from "../src/timeline.ts";
 import { webRefusal } from "../src/web.ts";
 
 function storageOf(held: Map<string, string>) {
@@ -281,5 +282,39 @@ it("gives voice-only drafts a task and preserves an accompanying instruction", (
     text: "Summarise this",
     files: [file.id],
   });
-  expect(drafts.toSend([{ ...chip, voice: false }])).toEqual({ text: file.name, files: [file.id] });
+  expect(drafts.toSend([{ ...chip, voice: false }])).toEqual({
+    text: "[voice.wav]",
+    files: [file.id],
+  });
+});
+
+const picture = (id: string, file?: TimelineFile) => ({
+  kind: "file" as const,
+  id,
+  label: "image.png",
+  type: "image/png",
+  ...(file !== undefined && { file }),
+});
+
+describe("files in a draft", () => {
+  const arrived = { id: "kept", name: "image.jpg", contentType: "image/jpeg", size: 9 };
+
+  it("marks where each stands in the text, apart from the words beside it", () => {
+    const report = { kind: "file" as const, id: "c", label: "report.pdf", type: "application/pdf" };
+    expect(
+      drafts.toSend(["Make", picture("a"), "look like ", picture("b"), report, ", please"]).text,
+    ).toBe("Make [Image 1] look like [Image 2] [report.pdf], please");
+    expect(drafts.toSend([picture("a")]).text).toBe("[Image 1]");
+  });
+
+  it("has a file that arrives after its chat was left, or after its message was sent", async () => {
+    drafts.storeDraft("left", ["See ", picture("a")]);
+    const settle = drafts.keepWhileSent("left", ["Sent ", picture("b")], "key");
+    drafts.placeFile("left", "a", arrived);
+    drafts.placeFile("left", "b", arrived);
+    expect(drafts.toSend(drafts.storedDraft("left")).files).toEqual(["kept"]);
+    const kept: unknown = JSON.parse(sessionStorage.getItem("draft/left") ?? "null");
+    expect(kept).toMatchObject({ pending: [{ message: ["Sent ", { file: { id: "kept" } }] }] });
+    settle();
+  });
 });
