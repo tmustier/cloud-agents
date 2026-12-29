@@ -2,7 +2,8 @@ import type { PortalPlace } from "./portals";
 
 const PAGE =
   /^\/(?:$|new$|scheduled$|standing$|usage$|settings(?:\/[a-z]+)?$|a\/[\w-]{1,100}(?:\/(?:changes|desktop|portal\/\d{1,5}))?$)/;
-const FILE = /^\/(?:assets\/[\w.-]+|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js)$/;
+const FILE =
+  /^\/(?:assets\/[\w.-]+|connector-icons\/[\w-]+\.png|icon\.(?:png|svg)|manifest\.webmanifest|notifications\.js)$/;
 const PORTAL = /^\/portal\/([\w-]{1,100})\/(\d{1,5})$/;
 const API = "/api";
 
@@ -40,6 +41,15 @@ const SOCKETS = /^\/agents\/[\w-]{1,100}\/(?:desktop\/(?:stream|control)|voice\/
 
 // agent-default (not a user rule): 2026-12-22 — only for built files, whose names change with their content.
 const FILE_CACHE = "private, max-age=31536000, immutable";
+// agent-default (not a user rule): 2026-12-29 — services' logos, which keep their name when they change.
+const LOGO_CACHE = "private, max-age=86400";
+
+const cacheOf = (path: string): string =>
+  path.startsWith("/assets/")
+    ? FILE_CACHE
+    : path.startsWith("/connector-icons/")
+      ? LOGO_CACHE
+      : "no-store";
 
 const PAGE_HEADERS = {
   "content-security-policy": [
@@ -118,7 +128,7 @@ export function webRefusal(request: Request, inner: URL): string | undefined {
 export function assetAnswer(
   response: Response,
   kind: "page" | "file",
-  hashed = false,
+  path = "/",
   portalDomain = "",
 ): Response {
   const isPage = response.headers.get("content-type")?.startsWith("text/html") === true;
@@ -134,7 +144,7 @@ export function assetAnswer(
     "content-security-policy",
     `${PAGE_HEADERS["content-security-policy"]}; frame-src ${framed}`,
   );
-  headers.set("cache-control", hashed ? FILE_CACHE : "no-store");
+  headers.set("cache-control", cacheOf(path));
   return new Response(response.body, { status: response.status, headers });
 }
 

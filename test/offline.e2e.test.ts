@@ -2270,6 +2270,42 @@ describe("the Worker and its page, without containers and with a stand-in model"
     await worker.api("DELETE", "/credentials/slack-bot");
   });
 
+  it("shows each connection and each service to add with its logo", async () => {
+    const { page, during, until, press } = await openPage("/", { width: 390, height: 844 });
+    await during(async () => {
+      await until(`document.querySelector('.list .bar') !== null`);
+      await page.run(`(() => {
+        const real = window.fetch;
+        const ready = {state:"ready", auth:"oauth", access:"write", tools:12, offered:12, approval:2};
+        window.fetch = async (path, init) => path === "/api/connectors"
+          ? Response.json([
+              ...["gmail", "granola", "linear", "monaco", "notion", "superhuman"].map((id) => ({...ready, id})),
+              {...ready, id:"gmail-alt", service:"gmail", account:"alt"},
+            ])
+          : real(path, init);
+        history.pushState({}, "", "/settings/connections");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      })()`);
+      const logos = async (within: string) => {
+        await until(`document.querySelector('${within} img.logo, ${within} span.logo') !== null`);
+        await until(
+          `[...document.querySelectorAll('${within} img.logo')].every((one) => one.complete)`,
+        );
+        if (PICTURES !== undefined) {
+          writeFileSync(join(PICTURES, `logos-in${within}.png`), await page.picture());
+        }
+        const { value } = await page.run(`({
+          letters: [...document.querySelectorAll('${within} span.logo')].map((one) => one.textContent),
+          shown: [...document.querySelectorAll('${within} img.logo')].filter((one) => one.naturalWidth > 0).length,
+        })`);
+        return value;
+      };
+      expect(await logos(".settings")).toEqual({ letters: [], shown: 7 });
+      await press(`${connection("Add app")} .item-head`);
+      expect(await logos(".directory")).toEqual({ letters: [], shown: 12 });
+    });
+  });
+
   it("distinguishes rejected sign-ins from transient and unknown connection failures", async () => {
     const { page, during, until, press } = await openPage("/", { width: 390, height: 844 });
     await during(async () => {
