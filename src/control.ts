@@ -22,7 +22,7 @@ import { AgentProjects } from "./agent-projects";
 import type { AgentProject, ProjectChange } from "./agent-projects";
 import { ApprovalAlertJobs } from "./approval-alert-jobs";
 import type { ApprovalNotice } from "./approval-alert";
-import { approvalToDecide, onlyCall, viewOf, WHOLE_KEY } from "./approvals";
+import { approvalToDecide, changesOn, onlyCall, viewOf, WHOLE_KEY } from "./approvals";
 import type {
   ApprovalAsk,
   ApprovalDecision,
@@ -30,6 +30,8 @@ import type {
   ApprovalRecord,
   AskingCall,
 } from "./approvals";
+import { readMailEdit } from "./mail-edit";
+import type { MailEdit } from "./mail-edit";
 import { controlOwnerFromName, generateBearerToken, hashToken } from "./auth";
 import { CONNECTORS, Connectors, connectorById } from "./connectors";
 import { APPS } from "./connector-directory";
@@ -1332,7 +1334,11 @@ export class Control extends DurableObject<Env> {
   }
 
   /** What the card of a call that its owner approved showed next to its arguments; undefined unless they approved it. */
-  approvedCard(agentId: string, taskId: string, key: string): { draftJson?: string } | undefined {
+  approvedCard(
+    agentId: string,
+    taskId: string,
+    key: string,
+  ): { draftJson?: string; edit?: MailEdit } | undefined {
     const row = this.ctx.storage.sql
       .exec<{ decision: string | null; draft: string | null }>(
         "SELECT decision, draft FROM approvals WHERE agent_id = ? AND task_id = ? AND key = ? AND withdrawn_at IS NULL AND until > ?",
@@ -1345,10 +1351,14 @@ export class Control extends DurableObject<Env> {
     if (row === undefined || row.decision === null) {
       return undefined;
     }
-    if (parseDecision(row.decision)?.allow !== true) {
+    const decision = parseDecision(row.decision);
+    if (decision?.allow !== true) {
       return undefined;
     }
-    return row.draft === null ? {} : { draftJson: row.draft };
+    return {
+      ...(row.draft !== null && { draftJson: row.draft }),
+      ...(decision.edit !== undefined && { edit: decision.edit }),
+    };
   }
 
   approvals(pendingOnly: boolean): Array<ApprovalRecord> {
@@ -1445,7 +1455,7 @@ export class Control extends DurableObject<Env> {
           const decision = parseDecision(row.decision);
           return decision === undefined
             ? []
-            : [{ ...who, outcome: decision.allow ? "approved" : "refused", at: decision.at }];
+            : [{ ...who, outcome: outcomeOf(decision), at: decision.at }];
         }
         return row.until > now ? [] : [{ ...who, outcome: "expired", at: row.until }];
       });
@@ -1470,9 +1480,10 @@ export class Control extends DurableObject<Env> {
     reason?: string,
     of?: AskingCall,
     slackActor?: string,
+    edit?: MailEdit,
   ): DecidedApproval | { conflict: string } {
     try {
-      return this.#decide(prefix, allow, reason, of, slackActor);
+      return this.#decide(prefix, allow, reason, of, slackActor, edit);
     } catch (error) {
       if (error instanceof Error && error.name === "ApprovalConflict") {
         return { conflict: error.message };
@@ -1487,6 +1498,7 @@ export class Control extends DurableObject<Env> {
     reason?: string,
     of?: AskingCall,
     slackActor?: string,
+    edit?: MailEdit,
   ): DecidedApproval {
     const now = Date.now();
     const { agentId, taskId, key, tool, argumentsJson, draftJson, decision } = approvalToDecide(
@@ -1494,7 +1506,16 @@ export class Control extends DurableObject<Env> {
       { prefix, allow, of: of ?? this.#onlyCall(prefix) },
       now,
     );
-    const made = decision ?? { allow, at: now, ...(reason && { reason }) };
+    const changes =
+      edit === undefined || decision !== undefined
+        ? undefined
+        : changesOn({ tool, argumentsJson, ...(draftJson !== undefined && { draftJson }) }, edit);
+    const made = decision ?? {
+      allow,
+      at: now,
+      ...(reason && { reason }),
+      ...(changes !== undefined && { edit: changes }),
+    };
     if (decision === undefined) {
       this.ctx.storage.sql.exec(
         "UPDATE approvals SET decision = ?, slack_actor = ? WHERE agent_id = ? AND task_id = ? AND key = ?",
@@ -1516,6 +1537,25 @@ export class Control extends DurableObject<Env> {
       argumentsJson,
       ...(draftJson !== undefined && { draftJson }),
     };
+  }
+
+  /** Puts aside the calls of an agent that wait for its owner, who wrote to it instead. The agent still has to be told. */
+  overtakeApprovals(agentId: string): Array<Pick<ApprovalAsk, "taskId" | "key">> {
+    const made: ApprovalDecision = { allow: false, wrote: true, at: Date.now() };
+    const calls = this.ctx.storage.sql
+      .exec<Pick<ApprovalAsk, "taskId" | "key">>(
+        `UPDATE approvals SET decision = ? WHERE agent_id = ? AND decision IS NULL AND withdrawn_at IS NULL
+         AND until > ? RETURNING task_id AS taskId, key`,
+        JSON.stringify(made),
+        agentId,
+        made.at,
+      )
+      .toArray();
+    if (calls.length > 0) {
+      this.#slackCards.changed();
+      this.#syncAgentApprovalCount(agentId);
+    }
+    return calls;
   }
 
   markApprovalDelivered(agentId: string, taskId: string, key: string): void {
@@ -3991,5 +4031,19 @@ function parseDecision(raw: string): ApprovalDecision | undefined {
   if (typeof parsed["reason"] === "string") {
     decision.reason = parsed["reason"];
   }
+  if (parsed["wrote"] === true) {
+    decision.wrote = true;
+  }
+  const edit = readMailEdit(parsed["edit"]);
+  if (edit !== undefined) {
+    decision.edit = edit;
+  }
   return decision;
+}
+
+function outcomeOf({ allow, wrote, edit }: ApprovalDecision): ApprovalOutcome["outcome"] {
+  if (allow) {
+    return edit === undefined ? "approved" : "edited";
+  }
+  return wrote === true ? "overtaken" : "refused";
 }

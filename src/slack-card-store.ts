@@ -32,6 +32,7 @@ type Card = SlackCall & {
   delivered_at: number | null;
   withdrawn_at: number | null;
   allow: number | null;
+  wrote: number | null;
 };
 
 export class SlackCardStore {
@@ -69,7 +70,7 @@ export class SlackCardStore {
       .exec<Card>(
         `SELECT c.channel,c.ts,c.shown,c.agent_id AS agentId,c.task_id AS taskId,c.key,a.tool,a.arguments AS argumentsJson,a.draft,
       COALESCE(g.name,c.agent_id) AS agentName,a.slack_actor AS actor,a.until,a.delivered_at,a.withdrawn_at,
-      json_extract(a.decision,'$.allow') AS allow
+      json_extract(a.decision,'$.allow') AS allow,json_extract(a.decision,'$.wrote') AS wrote
       ${CARDS} LEFT JOIN agents g ON g.id=c.agent_id WHERE ${DUE}<=? ORDER BY ${DUE} LIMIT 1`,
         now,
       )
@@ -80,9 +81,10 @@ export class SlackCardStore {
     const { channel, ts, actor, agentName, allow } = row;
     const isDecision = allow !== null && row.withdrawn_at === null;
     if (!row.shown || !isDecision) {
-      const status: SlackResolution = isDecision
-        ? { allow: allow === 1, ...(actor && { actor }) }
-        : { ended: row.withdrawn_at === null ? "Expired" : "Withdrawn" };
+      const status: SlackResolution =
+        isDecision && !row.wrote
+          ? { allow: allow === 1, ...(actor && { actor }) }
+          : { ended: row.withdrawn_at === null && !row.wrote ? "Expired" : "Withdrawn" };
       const view = viewOf({ ...row, ...(row.draft !== null && { draftJson: row.draft }) });
       try {
         const botToken = await token();

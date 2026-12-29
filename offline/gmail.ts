@@ -182,7 +182,15 @@ export async function answerGmail(request: Request): Promise<Response> {
     return Response.json(completed(id, JSON.stringify({ id: draftId })));
   }
   if (name === "update_draft") {
-    draft = { ...draft, ...args };
+    const { draftId: _id, body, to, cc, bcc, ...rest } = args;
+    draft = {
+      ...draft,
+      ...rest,
+      ...(body !== undefined && { plaintextBody: body }),
+      ...(to !== undefined && { toRecipients: to }),
+      ...(cc !== undefined && { ccRecipients: cc }),
+      ...(bcc !== undefined && { bccRecipients: bcc }),
+    };
   }
   const saved = signed.get(String(args["draftId"])) ?? draft;
   if (name === "get_draft") {
@@ -224,7 +232,11 @@ export async function answerGmail(request: Request): Promise<Response> {
       const body =
         name === "forward"
           ? `${String(mail["forwardText"])}\n\nForwarded message:\n\nBring biscuits`
-          : String(mail["plaintextBody"] ?? mail["body"]);
+          : String(
+              mail["plaintextBody"] ??
+                mail["body"] ??
+                String(mail["htmlBody"]).replaceAll(/<[^>]*>/g, ""),
+            );
       const preview = [
         to && `To: ${to}`,
         cc && `Cc: ${cc}`,

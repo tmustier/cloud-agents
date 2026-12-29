@@ -23,6 +23,8 @@ import {
 import type { AuthPrincipal } from "./auth";
 import { isMonth, parsePrice } from "./bills";
 import { visibleMembers } from "./members";
+import { readMailEdit } from "./mail-edit";
+import type { MailEdit } from "./mail-edit";
 import { normalizeAllowedDomains } from "./egress-policy";
 import { MAX_INSTRUCTIONS } from "./instructions";
 import { answerCloudflare } from "./cloudflare-events";
@@ -948,7 +950,20 @@ async function answerApi(
         if (of instanceof Error) {
           return json({ error: of.message }, 400);
         }
-        const approval = await control.decide(keyPrefix, body["allow"], reason, of);
+        let edit: MailEdit | undefined;
+        try {
+          edit = body["allow"] ? readMailEdit(body["edit"]) : undefined;
+        } catch (error) {
+          return json({ error: formatError(error) }, 400);
+        }
+        const approval = await control.decide(
+          keyPrefix,
+          body["allow"],
+          reason,
+          of,
+          undefined,
+          edit,
+        );
         if ("conflict" in approval) {
           return json({ error: approval.conflict }, 409);
         }
@@ -1834,8 +1849,7 @@ async function answerApi(
         ) {
           return json({ error: "Expected message IDs." }, 400);
         }
-        await agent.abort(owner, onlyPending);
-        return json({ aborted: true });
+        return json({ aborted: true, withdrawn: await agent.abort(owner, onlyPending) });
       }
       if (request.method === "POST" && action === "retry") {
         return (await agent.retry())

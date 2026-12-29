@@ -29,6 +29,7 @@ import { DragStrip } from "./drag-strip.tsx";
 import { needsDragStrip } from "./haptics.ts";
 import type { ReplyHandle } from "./hooks.ts";
 import { api } from "./api.ts";
+import { callOf } from "./call-key.ts";
 import type { Models } from "./api.ts";
 import { ApprovalCards } from "./approvals.tsx";
 import { Questions } from "./questions.tsx";
@@ -74,7 +75,7 @@ import {
   useTimeline,
 } from "./hooks.ts";
 import { BackIcon, DesktopIcon, FilesIcon, MoreIcon } from "./icons.tsx";
-import { draftRevision, uploadedIn } from "./draft.ts";
+import { draftRevision, returnToDraft, toWrite, uploadedIn } from "./draft.ts";
 import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { providerIn } from "./model-families.ts";
@@ -202,7 +203,7 @@ export function Chat({
 }) {
   const agent = agents.find((one) => one.id === id);
   const { live, known, problem, earlier, fresh, isFromBefore } = useTimeline(id);
-  const { report } = useHeld();
+  const { report, presses, sendNow } = useHeld();
   const action = useAction(report);
   const narrow = useNarrow();
   const waitingForApproval = agent?.status === "waiting_approval";
@@ -276,9 +277,15 @@ export function Chat({
         const row = queuedRow(message, names, me);
         return row === undefined || row.kind === "call" || row.kind === "thought"
           ? []
-          : [{ row, steer: message.steer }];
+          : [
+              {
+                row,
+                steer: message.steer,
+                isByOwner: message.source === "user" && message.author === agent?.owner,
+              },
+            ];
       }),
-    [live?.queued, names, me],
+    [live?.queued, names, me, agent?.owner],
   );
   const { sending, send } = useSending(id);
   const received = useMemo(
@@ -567,12 +574,14 @@ export function Chat({
       await refresh();
     });
 
+  /** Ends the run. What the agent had not read comes back to the box. */
+  const abort = async (keys?: ReadonlyArray<string>) => {
+    for (const unread of (await api.abort(id, keys)).toReversed()) {
+      returnToDraft(id, toWrite(unread));
+    }
+  };
   const stop = async () => {
-    await stopNow(
-      id,
-      () => api.abort(id),
-      (keys) => api.abort(id, keys),
-    );
+    await stopNow(id, abort, abort);
     void refresh();
   };
 
@@ -729,11 +738,7 @@ export function Chat({
             name: "stop",
             label: stopLabel(plan.below),
             run: async () => {
-              const { stopped, ends, warnings } = await stopNow(
-                id,
-                () => api.stopTree(id),
-                (keys) => api.abort(id, keys),
-              );
+              const { stopped, ends, warnings } = await stopNow(id, () => api.stopTree(id), abort);
               const count = stopped?.length ?? plan.below + 1;
               const loss = lossOf(ends ?? plan.ends);
               const text = `${count === 1 ? "Stopped" : `Stopped ${count} agents`}${loss ? ` · Ended ${loss}` : ""}`;
@@ -806,6 +811,13 @@ export function Chat({
     atEnd.current = true;
     onLiveBusy?.(true);
     const reply = onReply?.(id);
+    // A yes that could still be taken back counts before the words that follow it.
+    const decided = Promise.all(
+      asked.waiting
+        .map(callOf)
+        .filter((call) => presses.has(call))
+        .map(sendNow),
+    );
     const bodyWith = (ids: Array<string>) => ({
       text,
       files: ids,
@@ -827,6 +839,7 @@ export function Chat({
       try {
         const ids = (await files?.()) ?? [];
         await ready;
+        await decided;
         const body = bodyWith(ids);
         const ask = () => api.send(id, body);
         if (written === undefined) {
@@ -1219,7 +1232,7 @@ export function Chat({
               </AgentsContext>
             )}
             <AgentsContext value={agents}>
-              {waiting.map(({ row, steer }) => (
+              {waiting.map(({ row, steer, isByOwner }) => (
                 <ChatRow
                   key={row.key}
                   row={row}
@@ -1232,7 +1245,7 @@ export function Chat({
                   waits={
                     !busy
                       ? "Waiting for the next message"
-                      : waitingForApproval
+                      : waitingForApproval && !(steer && isByOwner)
                         ? isMine
                           ? "Queued until you approve or decline"
                           : "Queued until the owner decides"
@@ -1406,7 +1419,7 @@ export function Chat({
                 agentId: id,
                 entries: known?.entries ?? [],
                 live,
-                send: (text, key) => post({ text, key }, false, false),
+                send: (text, key) => post({ text, key }, waitingForApproval && isMine, false),
                 stop: async () => {
                   await stop();
                 },
@@ -1414,10 +1427,8 @@ export function Chat({
               placeholder={
                 archived && isMine
                   ? "Send to restore"
-                  : waitingForApproval
-                    ? isMine
-                      ? "After you decide…"
-                      : "After approval…"
+                  : waitingForApproval && !isMine
+                    ? "After approval…"
                     : isMine
                       ? "Message this agent"
                       : narrow

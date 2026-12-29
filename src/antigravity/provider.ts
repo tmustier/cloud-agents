@@ -31,6 +31,8 @@ import {
   formatCallId,
   formatPlace,
   historyText,
+  roomBefore,
+  wordsOf,
   idOf,
   isOwnAccount,
   offeredTools,
@@ -350,11 +352,12 @@ async function post(
   }
   const level = options?.reasoning ?? "off";
   const effort = model.thinkingLevelMap?.[level];
+  const room = roomBefore([...lead, ...asked.map(wordsOf)]);
   const common = {
     tools: offeredTools(tools),
     instructions: instructionsOf(getCurrentSystemPrompt(context.messages)),
-    history: historyText(earlier),
-    missed: historyText(missed),
+    history: historyText(earlier, room),
+    missed: historyText(missed, room),
     ...(model.id !== DEFAULT_CHOICE && { model: model.id }),
     ...(typeof effort === "string" && { effort }),
   };

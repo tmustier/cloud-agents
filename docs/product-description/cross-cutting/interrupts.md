@@ -7,7 +7,7 @@ There are four different moments behind a tap: **editing**, **held here with Und
 | Action | Current run | Already submitted input | Next wake | Family and machine |
 | --- | --- | --- | --- | --- |
 | Undo a held press | No effect | Prevents that press from being sent | No effect | Local to this page. Not available for ordinary sends or the square. |
-| Square Stop | Interrupt this run | Retain unconsumed human messages as withdrawals, including their original author and files. No replay. | Schedules and watches survive. An explicitly kept wake can wait for the next message. | No child Stop or machine shutdown implied. |
+| Square Stop | Interrupt this run | Retain unconsumed human messages as withdrawals, including their original author and files. One’s own return to the message box. No replay. | Schedules and watches survive. An explicitly kept wake can wait for the next message. | No child Stop or machine shutdown implied. |
 | Stop in More | Stop from this agent down | Stop tools, withdraw pending calls and record unconsumed human messages | End watches and schedules | Includes children, portals and the machines being stopped. A result line can carry warnings. |
 | Hide until later | No change | No change | Still works. News or the chosen time can bring it back. | Applies to a family head. |
 | Archive | Ordinary Archive refuses live work; a separate choice can stop it first. | Deliberately marks the last answers read. Keeps entries. | Ends schedules, watches and portals | Takes descendants. Archived sandbox backups become eligible for deletion after a week. |
@@ -35,8 +35,8 @@ An approval is not an email recall. Once the service has acted, neither Stop nor
 
 ## One sequence to try
 
-1. Let an agent propose sending a draft. Type a correction in the ordinary box. The queue explains the approval still comes first.
-2. Stop the run. The waiting card disappears; the unconsumed correction remains as a withdrawal. A stale press from another tab must not send the draft.
+1. Let an agent propose sending a draft. Type a correction in the ordinary box. The card goes and the agent answers it.
+2. Let it propose again and hold Send to queue something behind it, then stop the run. The waiting card disappears; the queued words are back in the box, and remain as a withdrawal. A stale press from another tab must not send the draft.
 3. Ask again with the same arguments. The new call is distinct. Type the change **on this card**. It replaces Approve and Don’t with “Send back with this change”. Undo returns the card; letting it go through refuses the original call.
 4. If this agent is also watching a pull request, the square did not end that watch. Archive now names the consequence. Hide until news keeps the subscription.
 
