@@ -57,6 +57,17 @@ function fake<T>(parts: unknown): T {
 
 let agents = 0;
 
+const stored = new Map<string, string>();
+const files = {
+  get: async (key: string) => {
+    const kept = stored.get(key);
+    return kept === undefined ? null : { body: new Response(kept).body };
+  },
+  put: async (key: string, body: ReadableStream) => {
+    stored.set(key, await new Response(body).text());
+  },
+};
+
 async function putSignIn(headers: HeadersInit): Promise<number> {
   const url = "https://environment.cloud-agents.internal/antigravity";
   const request = new Request(url, { method: "PUT", headers, body: "files" });
@@ -82,7 +93,7 @@ async function send(
   };
   const egress = new Egress(
     fake<ExecutionContext<EgressProps>>(context),
-    fake<Env>({ OWNER: "ada", ACCOUNT_ID: "a", ...deployment }),
+    fake<Env>({ OWNER: "ada", ACCOUNT_ID: "a", FILES: files, ...deployment }),
   );
   const response = await egress.fetch(
     typeof url === "string" ? new Request(url, { headers }) : url,
@@ -115,6 +126,32 @@ describe("a sandbox's requests", () => {
     );
     expect(await putSignIn({ "X-Antigravity-Start": "older" })).toBe(403);
     expect(await putSignIn({})).toBe(403);
+  });
+
+  it("keeps what the Antigravity CLI remembers for the next machine of the same agent alone", async () => {
+    vi.stubGlobal(
+      "FixedLengthStream",
+      class extends TransformStream {
+        constructor(_length: number) {
+          super();
+        }
+      },
+    );
+    const url = "https://environment.cloud-agents.internal/antigravity/memory";
+    const memory = async (method: string, props: Partial<EgressProps>, body?: string) => {
+      const headers = { ...(body !== undefined && { "content-length": String(body.length) }) };
+      const request = new Request(url, { method, headers, ...(body !== undefined && { body }) });
+      const { response } = await send(request, {}, props);
+      return [response.status, await response.text()];
+    };
+    const own = { agentId: "one" };
+    expect(await memory("GET", own)).toEqual([404, "Nothing kept"]);
+    expect(await memory("PUT", own, "heron")).toEqual([204, ""]);
+    expect([...stored.keys()]).toEqual(["workspaces/ada/one/antigravity.tar.zst"]);
+    expect(await memory("GET", own)).toEqual([200, "heron"]);
+    expect(await memory("GET", { agentId: "two" })).toEqual([404, "Nothing kept"]);
+    expect(await memory("GET", { ...own, target: "github" })).toEqual([403, "Forbidden"]);
+    expect(await memory("DELETE", own)).toEqual([400, "Not a memory"]);
   });
 
   it("skips forwarding lookups on legacy interception bindings and explicit off bindings", async () => {

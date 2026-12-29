@@ -23,6 +23,7 @@ describe("the Antigravity bridge", () => {
       session: null,
       turn: null,
       options: null,
+      known: [],
     });
 
     const answer = await turn(
@@ -77,7 +78,7 @@ describe("the Antigravity bridge", () => {
       "acp",
       "--dangerously-skip-permissions",
       "--log-file",
-      join(dir, "bridge/agy-acp.log"),
+      join(dir, ".antigravity-bridge/agy-acp.log"),
     ]);
     expect(start?.params["proxy"]).toBe("http://127.0.0.1:7421");
 
@@ -304,6 +305,7 @@ describe("the Antigravity bridge", () => {
     expect(without(await first.untilEnd())[0]).toEqual({ type: "text", text: "You said: hi" });
     first.child.kill("SIGKILL");
     rmSync(join(dir, "sessions.json"));
+    rmSync(join(dir, ".gemini"), { recursive: true });
 
     const second = await bridge(dir);
     await second.turn("two", "and now?", { history: "User: hi\nAssistant: You said: hi" });

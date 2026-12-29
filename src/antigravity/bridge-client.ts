@@ -78,10 +78,15 @@ export type BridgeOption = {
   values: Array<{ value: string; name: string }>;
 };
 
+/** Where in the events of the bridge started as `epoch` the memory of the CLI's session ends. */
+export type Known = { epoch: string; seq: number };
+
 export type BridgeHealth = {
   turn: string | undefined;
   options: Array<BridgeOption>;
   contextWindow?: number;
+  /** What the session remembers of the starts before this one; undefined when the bridge can't tell. */
+  known?: ReadonlyArray<Known>;
 };
 
 /** The bridge did not answer, or not as its contract says. Asking again is safe: its requests change nothing twice. */
@@ -197,6 +202,14 @@ export function parseEvent(value: unknown): BridgeEvent | undefined {
   }
 }
 
+function parseKnown(value: unknown): Array<Known> {
+  return isJsonObject(value) &&
+    typeof value["epoch"] === "string" &&
+    typeof value["seq"] === "number"
+    ? [{ epoch: value["epoch"], seq: value["seq"] }]
+    : [];
+}
+
 function parseOptions(value: unknown): Array<BridgeOption> {
   return (Array.isArray(value) ? value : []).flatMap((option: unknown): Array<BridgeOption> => {
     if (!isJsonObject(option) || typeof option["id"] !== "string") {
@@ -256,11 +269,12 @@ export class Bridge {
   }
 
   async health(): Promise<BridgeHealth> {
-    const { turn, options, contextWindow } = await this.#ask("GET", "/health");
+    const { turn, options, contextWindow, known } = await this.#ask("GET", "/health");
     return {
       turn: stringIn(turn),
       options: parseOptions(options),
       ...(typeof contextWindow === "number" && contextWindow > 0 && { contextWindow }),
+      ...(Array.isArray(known) && { known: known.flatMap(parseKnown) }),
     };
   }
 

@@ -30,6 +30,7 @@ import {
   calledTool,
   formatCallId,
   formatPlace,
+  forgotten,
   historyText,
   roomBefore,
   wordsOf,
@@ -327,12 +328,13 @@ function whyEnded({ stop, error, code }: EndEvent): string {
 /** Posts what the CLI has not heard yet. Repeating it changes nothing, as each message has its own id. */
 async function post(
   bridge: Bridge,
-  { place, results, missed, asked, earlier }: Standing,
+  standing: Standing,
   model: Model<string>,
   context: TranscriptContext,
   options: SimpleStreamOptions | undefined,
   host: AntigravityHost,
 ) {
+  const { place, results, asked, earlier } = standing;
   const tools = getCurrentTools(context.messages);
   const here = place?.epoch === bridge.epoch ? place : undefined;
   const lead: Array<string> = [];
@@ -350,6 +352,8 @@ async function post(
       lead.push(`Your call of ${result.toolName} is over now. Its result:\n${text}`);
     }
   }
+  const known = here === undefined ? (await bridge.health()).known : undefined;
+  const missed = (known && forgotten(standing, known)) ?? standing.missed;
   const level = options?.reasoning ?? "off";
   const effort = model.thinkingLevelMap?.[level];
   const room = roomBefore([...lead, ...asked.map(wordsOf)]);

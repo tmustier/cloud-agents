@@ -22,6 +22,7 @@ import { LastingEnv, killCommand } from "./lasting-commands";
 import type { CommandRun } from "./lasting-commands";
 import type { EgressProps } from "./egress";
 import type { DaemonProcess } from "./machine";
+import { memoryKey } from "./antigravity/sign-in";
 import { formatError } from "./parse";
 import {
   AWAIT_CODE,
@@ -1286,10 +1287,13 @@ export class Sandbox {
       return false;
     }
     const saved = await this.#loadWorkspace();
-    const folder = `workspaces/${await this.#loadOwner()}/${this.#agentId}`;
+    const owner = await this.#loadOwner();
     await this.#saveWorkspaceRecord(undefined);
     this.#unsaved.set(false);
-    await this.#files.delete(backupKeys(folder));
+    await this.#files.delete([
+      ...backupKeys(`workspaces/${owner}/${this.#agentId}`),
+      memoryKey(owner, this.#agentId),
+    ]);
     if (saved !== undefined) {
       this.#tellAgent(
         `The files you had in ${SANDBOX_CWD} were deleted, as you had been archived for a while. What you pushed or sent is still there.`,

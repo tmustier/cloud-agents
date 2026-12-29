@@ -9,7 +9,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isJsonObject } from "../parse";
-import type { CallEvent, PromptBlock, ResultBlock, ToolEvent } from "./bridge-client";
+import type { CallEvent, Known, PromptBlock, ResultBlock, ToolEvent } from "./bridge-client";
 import { ANTIGRAVITY } from "./sign-in";
 
 /** The bridge's name for our tools' server (`MCP_SERVER` in bridge.mjs). */
@@ -104,6 +104,26 @@ export function standingOf(transcript: ReadonlyArray<Message>): Standing {
     asked,
     earlier: messages.filter((message) => !isAsked(message)),
   };
+}
+
+/**
+ * What was said after the end of the CLI's memory, which can be older than its last message here: the machine was
+ * replaced, and the copy it began with was made before. Undefined when it remembers its last message.
+ */
+export function forgotten(
+  { earlier }: Pick<Standing, "earlier">,
+  known: ReadonlyArray<Known>,
+): Array<Message> | undefined {
+  const places = earlier.map((message) =>
+    isOwn(message) ? parsePlace(message.responseId) : undefined,
+  );
+  const last = places.findLastIndex((place) => place !== undefined);
+  const remembered = places.findLastIndex(
+    (place) =>
+      place !== undefined &&
+      known.some(({ epoch, seq }) => epoch === place.epoch && place.seq <= seq),
+  );
+  return last === remembered ? undefined : earlier.slice(remembered + 1);
 }
 
 // The CLI (seen in 1.6.5) keeps the first 192,000 bytes of a user message, all its blocks and its own notes on it
