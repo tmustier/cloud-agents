@@ -5990,6 +5990,7 @@ button.number {
 
   .list > .scroll {
     padding-block-end: calc(88px + env(safe-area-inset-bottom));
+    scroll-padding-block-end: calc(88px + env(safe-area-inset-bottom));
   }
 
   html[data-nav="forward"][data-from-list] main[data-inside] > .list {
