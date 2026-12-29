@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if git rev-parse --verify --quiet origin/release >/dev/null; then
+  node scripts/check-rpc.ts || echo 'Check mixed-version compatibility before releasing.' >&2
+else
+  echo 'No origin/release here; skipped the Durable Object method comparison.' >&2
+fi
 if [[ ! -f .env && "${GH_TOKEN:-}" == added-by-egress ]]; then
   . scripts/test-cloudflare.sh
   settings="$(node scripts/live-settings.mjs)"

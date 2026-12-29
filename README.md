@@ -200,7 +200,9 @@ From a checkout, a production deploy refuses to run when it lacks commits from `
 
 ### Releasing while agents work
 
-No need to wait for agents to be idle. By default Cloudflare lets a busy Durable Object keep its old code for up to 5 minutes, then restarts it on the new code ([code updates](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)). The agent carries on. Its `bash` commands keep running (`src/lasting-commands.ts`), and so do its sandbox, schedules and jobs. A model answer cut off mid-way is asked for again. A tool call that changes something is not repeated; the agent is told it was interrupted.
+No need to wait for agents to be idle. Our `code_update_strategy` lets a busy Durable Object keep its old code for up to an hour, then restarts it on the new code ([code updates](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)). The agent carries on. Its `bash` commands keep running (`src/lasting-commands.ts`), and so do its sandbox, schedules and jobs. A model answer cut off mid-way is asked for again. A tool call that changes something is not repeated; the agent is told it was interrupted.
+
+Objects can update in either order. `npm run test:e2e` shows the result of `npm run check:rpc` when `origin/release` is available locally, without stopping the live tests. It compares public Durable Object method names against that ref, not signatures or behaviour. Removed methods fail the check because old callers can still need them. New methods are listed because new callers may meet old receivers: a fallback for the missing RPC or a separate release of the receiver covers that interval. To compare two commits directly: `npm run check:rpc -- <before> <after>`.
 
 So new code must read what the previous release stored, and work with the previous sandbox image until a sandbox next starts. Release an upgrade of `@earendil-works/pi-durable` on its own: an older version can't open what a newer one wrote, so it can't be rolled back.
 

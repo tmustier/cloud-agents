@@ -15,6 +15,7 @@
     "dev:pi": "node offline/pi.ts",
     "fmt": "vp fmt",
     "check": "cf workers types >/dev/null && vp check",
+    "check:rpc": "node scripts/check-rpc.ts",
     "check:specs": "everystate specs/SandboxLifecycle.tla && everystate specs/AgentOrchestration.tla",
     "check:clients": "cmp src/timeline.ts clients/pi-roam/timeline.ts && cd clients/pi-roam && npm run check && npm test",
     "test": "vp test run",
