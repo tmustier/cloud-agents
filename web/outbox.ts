@@ -1,6 +1,6 @@
 import type { AgentRow } from "../clients/pi-roam/agent-row.ts";
 import { api } from "./api.ts";
-import { keepWhileSent, returnToDraft } from "./draft.ts";
+import { fileChipsOf, keepWhileSent, returnToDraft } from "./draft.ts";
 import type { Message } from "./draft.ts";
 import { problemOf, untilVisible } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -41,13 +41,18 @@ export const isLost = (error: unknown): boolean =>
 /** Whether the person took the message back, which is no failure. */
 export const wasTakenBack = (error: unknown): boolean => named(error, "TakenBack");
 
+/** Forgets what `hold` has under `key`. */
+export function letGo(key: string): void {
+  dropUnsent(nameOf(key));
+  going.delete(key);
+}
+
 /** Gives up on a message that waits; what sent it puts its text back in the box. */
 export function takeBack(key: string): void {
   const reason = new Error("Taken back");
   reason.name = "TakenBack";
-  dropUnsent(nameOf(key));
   const taken = going.get(key);
-  going.delete(key);
+  letGo(key);
   taken?.abort(reason);
 }
 
@@ -145,6 +150,9 @@ async function isOwn(kept: Kept): Promise<boolean> {
   return true;
 }
 
+const filesOf = ({ written }: Kept) =>
+  fileChipsOf(written).flatMap(({ file }) => (file === undefined ? [] : [file]));
+
 async function sendAgain(kept: Kept): Promise<void> {
   const { key, written } = kept;
   if (kept.kind === "message") {
@@ -154,7 +162,7 @@ async function sendAgain(kept: Kept): Promise<void> {
     try {
       await sendInOrder(
         agent,
-        { key, text: body.text },
+        { key, text: body.text, brings: filesOf(kept) },
         async (waits) => {
           await sendHeld(key, ask, waits);
         },
@@ -203,6 +211,12 @@ export function hearRefusals(report: (problem: Problem) => void): void {
 export function sendWhatWaits(): void {
   const waiting = [...unsentOf<Kept>(KIND).values()].toSorted((a, b) => a.at - b.at);
   for (const kept of waiting) {
+    // A file goes with the page it was picked in.
+    if (filesOf(kept).length < fileChipsOf(kept.written).length) {
+      letGo(kept.key);
+      returnToDraft(kept.kind === "start" ? "new" : kept.agent, kept.written);
+      continue;
+    }
     sendAgain(kept).catch((error: unknown) => {
       if (!wasTakenBack(error)) {
         const { text, signedOut } = problemOf(error);

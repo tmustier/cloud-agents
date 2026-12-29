@@ -4,8 +4,9 @@ import { AddCommentIcon } from "@earendil-works/elanor-icons-react/add-comment";
 import { AttachFileIcon } from "@earendil-works/elanor-icons-react/attach-file";
 import { CheckCircleIcon } from "@earendil-works/elanor-icons-react/check-circle";
 import { ScheduleSendIcon } from "@earendil-works/elanor-icons-react/schedule-send";
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode, RefObject } from "react";
+import { createPortal } from "react-dom";
 import {
   before,
   copiesOf,
@@ -20,9 +21,11 @@ import {
   storedDraft,
   takeReturned,
   toSend,
-  uploading,
+  fileChipsOf,
 } from "./draft.ts";
-import type { Message, MessageChip, Written } from "./draft.ts";
+import type { Message, MessageChip } from "./draft.ts";
+import { FileChipView } from "./file-chip.tsx";
+import { useFileDrop } from "./file-drop.ts";
 import { handedOver, handOver } from "./handed.ts";
 import { ticks } from "./haptics.ts";
 import { problemOf, useAction } from "./hooks.ts";
@@ -38,7 +41,8 @@ import type { Command } from "./suggestions.tsx";
 import type { SpokenTask } from "./live-call.ts";
 import { useVoice } from "./voice.tsx";
 import type { SpeechChat } from "./voice.tsx";
-import { upload } from "./uploads.ts";
+import type { TimelineFile } from "../src/timeline.ts";
+import { arrivedIds, startUpload, stopUpload, sizeOf, useUploads, withArrived } from "./uploads.ts";
 
 const touch = window.matchMedia("(pointer: coarse)");
 
@@ -49,12 +53,38 @@ const HOLD_MS = 380;
 const HOLD_MOVE_PX = 10;
 const QUEUE_SHORTCUT = { key: "Enter", alt: true } as const;
 
-export type Sent = Written & { key: string; ready?: Promise<void>; written?: Message };
+export type Sent = {
+  text: string;
+  key: string;
+  /** What it brings, to show meanwhile, by the ids of the chips. */
+  brings?: ReadonlyArray<TimelineFile>;
+  /** The ids of its files, once they are all uploaded. */
+  files?: () => Promise<Array<string>>;
+  ready?: Promise<void>;
+  /** What was in the box. Without it nothing keeps the message for when there is a connection. */
+  written?: Message;
+};
 
 const chipsOf = (picked: ReadonlyArray<File>) =>
   picked.map((file) => ({
-    chip: { kind: "file" as const, id: crypto.randomUUID(), label: file.name },
+    chip: {
+      kind: "file" as const,
+      id: crypto.randomUUID(),
+      label: file.name,
+      type: file.type,
+    },
     file,
+  }));
+
+const saidIn = (message: Message): string =>
+  JSON.stringify([toSend(message).text, fileChipsOf(message).map(({ id }) => id)]);
+
+const shownOf = (message: Message): Array<TimelineFile> =>
+  fileChipsOf(message).map(({ id, label, type, file }) => ({
+    id: file?.id ?? id,
+    name: label,
+    contentType: file?.contentType ?? type ?? "",
+    size: file?.size ?? sizeOf(id),
   }));
 
 /** Keeps what is written until `send` succeeded; a second try carries the same `key`. */
@@ -102,14 +132,15 @@ export function MessageBox({
   answers?: LiveAnswers;
 }) {
   const [handed] = useState(() => chipsOf(draft === "new" ? handedOver() : []));
-  const [message, setMessage] = useState<Message>(() => [
+  const [written, setMessage] = useState<Message>(() => [
     ...storedDraft(draft),
     ...handed.map(({ chip }) => chip),
   ]);
+  const uploads = useUploads();
+  const message = useMemo(() => withArrived(written, uploads), [written, uploads]);
   const { pending, problem, run } = useAction();
   const [failed, setFailed] = useState<Problem>();
   const tried = useRef<{ said: string; key: string }>(undefined);
-  const ways = useRef(new Map<string, AbortController>());
   useEffect(() => storeDraft(draft, message), [draft, message]);
   const isTouched = useRef(false);
   const copies = useSyncExternalStore(
@@ -138,7 +169,7 @@ export function MessageBox({
       if (recovered) {
         setMessage(recovered.message);
         if (recovered.retry) {
-          tried.current = { key: recovered.retry, said: JSON.stringify(toSend(recovered.message)) };
+          tried.current = { key: recovered.retry, said: saidIn(recovered.message) };
         }
       }
     });
@@ -190,48 +221,29 @@ export function MessageBox({
     if (focused) {
       actionsRef.current?.focus();
     }
-    const going = ways.current;
-    return () => {
-      for (const way of going.values()) {
-        way.abort();
-      }
-    };
   }, [focused, actionsRef]);
 
-  const attach = async (chip: MessageChip, file: File) => {
-    const way = new AbortController();
-    ways.current.set(chip.id, way);
-    try {
-      const kept = await upload(file, way.signal, uploadTo);
-      setMessage((now) =>
-        now.map((part) =>
-          typeof part !== "string" && part.kind === "file" && part.id === chip.id
-            ? { ...part, label: kept.name, file: kept }
-            : part,
-        ),
-      );
-    } catch (error) {
-      if (!way.signal.aborted) {
-        if (chip.kind === "file" && chip.voice) {
-          voice.recover(file);
-        }
-        const problem = problemOf(error);
-        setFailed(
-          problem.text.includes(file.name)
-            ? problem
-            : { ...problem, text: `${file.name}: ${problem.text}` },
-        );
-        setMessage((now) => now.filter((part) => typeof part === "string" || part.id !== chip.id));
-      }
-    } finally {
-      ways.current.delete(chip.id);
-    }
+  const attach = ({ chip, file }: ReturnType<typeof chipsOf>[number]) =>
+    startUpload(chip.id, file, { draft, to: uploadTo });
+  const withoutChip = (id: string) => {
+    isTouched.current = true;
+    setMessage((now) => now.filter((part) => typeof part === "string" || part.id !== id));
   };
 
-  const { text, files } = toSend(message);
+  const { text } = toSend(message);
+  const chips = fileChipsOf(message);
+  const unsent = chips.filter(({ file }) => file === undefined);
+  const isUploading = unsent.some(({ id }) => uploads.get(id)?.state === "going");
+  const broken = unsent.filter(({ id }) => uploads.get(id)?.state !== "going");
+  const [whyBroken] = broken.map(({ id, label }): Problem => {
+    const upload = uploads.get(id);
+    return upload?.state === "failed"
+      ? upload.problem
+      : { text: `${label} didn’t upload. Remove it, or add it again.`, signedOut: false };
+  });
   const voice = useVoice({
     model,
-    pending: pending || uploading(message),
+    pending: pending || isUploading,
     task: onTask,
     speech,
     report: setFailed,
@@ -239,19 +251,31 @@ export function MessageBox({
       const chip =
         typeof result === "string"
           ? result
-          : { kind: "file" as const, voice: true, id: crypto.randomUUID(), label: result.name };
+          : {
+              kind: "file" as const,
+              voice: true,
+              id: crypto.randomUUID(),
+              label: result.name,
+              type: result.type,
+            };
       if (!actionsRef.current?.insert(chip, { space: true })) {
         throw new Error("Couldn’t insert recording.");
       }
       if (typeof chip !== "string" && typeof result !== "string") {
-        void attach(chip, result);
+        attach({ chip, file: result }).catch((error: unknown) => {
+          if (isOpen.current) {
+            voice.recover(result);
+            setFailed(problemOf(error));
+            withoutChip(chip.id);
+          }
+        });
       }
       actionsRef.current?.focus();
     },
   });
   const attachAll = (chips: ReturnType<typeof chipsOf>) => {
-    for (const { chip, file } of chips) {
-      void attach(chip, file);
+    for (const one of chips) {
+      attach(one).catch(() => {});
     }
   };
   const takeFiles = useEffectEvent(() => {
@@ -263,10 +287,12 @@ export function MessageBox({
   });
   useEffect(() => takeFiles(), []);
   const mismatch = needsAudioModel(message, model);
-  const waiting = uploading(message) || voice.recording || mismatch;
+  const waiting =
+    broken.length > 0 || unsent.some((chip) => chip.voice === true) || voice.recording || mismatch;
   const sendDisabled = pending || text === "" || waiting;
   const canQueue = queue !== undefined && !sendDisabled;
   const field = useRef<HTMLDivElement>(null);
+  const dropIn = useFileDrop(field, (files) => actionsRef.current?.attach(files));
   useRoomy(field);
   const [menuOpen, setMenuOpen] = useState(false);
   const [holding, setHolding] = useState(false);
@@ -289,25 +315,27 @@ export function MessageBox({
     }
     setMenuOpen(false);
     clearHold();
-    const said = JSON.stringify({ text, files });
+    const written = message;
+    const said = saidIn(written);
+    const files = () => arrivedIds(written);
+    const brings = shownOf(written);
     const key = tried.current?.said === said ? tried.current.key : crypto.randomUUID();
     tried.current = undefined;
     isTouched.current = true;
-    const written = message;
     if (!sendsAtOnce) {
       const sent = await run(async () => {
         const settle = keepWhileSent(draft, written, key);
         storeDraft(draft, []);
         const release = await holdDraft(draft);
         try {
-          await deliver({ text, files, key });
+          await deliver({ text, files, brings, key });
           settle();
         } catch (error) {
           settle();
           if (isOpen.current) {
-            storeDraft(draft, written);
+            storeDraft(draft, withArrived(written));
           } else {
-            returnToDraft(draft, written);
+            returnToDraft(draft, withArrived(written));
           }
           throw error;
         } finally {
@@ -328,7 +356,7 @@ export function MessageBox({
     const held = holdDraft(draft);
     storeDraft(draft, []);
     try {
-      await deliver({ text, files, key, written, ready: held.then(() => {}) });
+      await deliver({ text, files, brings, key, written, ready: held.then(() => {}) });
       settle();
     } catch (error) {
       if (latest.current?.has(key)) {
@@ -337,7 +365,7 @@ export function MessageBox({
       }
       tried.current = { said, key };
       settle();
-      returnToDraft(draft, written);
+      returnToDraft(draft, withArrived(written));
       setFailed(wasTakenBack(error) ? undefined : problemOf(error));
     } finally {
       const release = await held;
@@ -354,12 +382,25 @@ export function MessageBox({
         isTouched.current = true;
         setFailed(undefined);
         for (const chip of details.removedChips) {
-          ways.current.get(chip.id)?.abort();
+          stopUpload(chip.id);
         }
         setMessage(next);
       }}
       toText={(value) => toSend(value).text}
-      renderChip={(chip) => <MessageChipView chip={chip} />}
+      renderChip={(chip) =>
+        chip.kind === "file" ? (
+          <FileChipView
+            chip={chip}
+            to={uploadTo}
+            onRemove={() => {
+              stopUpload(chip.id);
+              withoutChip(chip.id);
+            }}
+          />
+        ) : (
+          <MessageChipView chip={chip} />
+        )
+      }
       chipDeletion="select"
       submitShortcut={touch.matches ? "mod-enter" : "enter"}
       readOnly={pending}
@@ -395,7 +436,7 @@ export function MessageBox({
     >
       <Composer.Panel className="box">
         <Composer.Header>
-          <Notice problem={problem ?? failed} />
+          <Notice problem={problem ?? failed ?? whyBroken} />
           {copies > (message.length === 0 ? 0 : 1) && (
             <div className="draft-copies quiet">
               <span>
@@ -404,7 +445,7 @@ export function MessageBox({
               <button
                 type="button"
                 className="link"
-                disabled={waiting || pending}
+                disabled={waiting || isUploading || pending}
                 onClick={() => void run(switchDraft)}
               >
                 {message.length === 0 ? "Open draft" : "Switch drafts"}
@@ -421,7 +462,7 @@ export function MessageBox({
           )}
           {voice.header}
         </Composer.Header>
-        <Composer.InputGroup ref={field} className="field">
+        <Composer.InputGroup ref={field} className="field" data-pictures="">
           <Suggestions listFiles={listFiles} commands={commands} actionsRef={actionsRef} />
           <Composer.Attach multiple />
           <Composer.Prompt aria-label={placeholder} placeholder={placeholder} maxRows={12} />
@@ -539,6 +580,13 @@ export function MessageBox({
             </Menu.Portal>
           </Menu.Root>
         </Composer.InputGroup>
+        {dropIn !== null &&
+          createPortal(
+            <div className="drop-files" aria-hidden="true">
+              Drop to attach
+            </div>,
+            dropIn,
+          )}
         <Composer.Footer className="footer">{footer}</Composer.Footer>
       </Composer.Panel>
     </Composer.Root>
@@ -546,13 +594,12 @@ export function MessageBox({
 }
 
 const CHIP_ICONS = {
-  file: <AttachFileIcon />,
   path: <AttachFileIcon />,
   comment: <AddCommentIcon />,
   answer: <CheckCircleIcon />,
 };
 
-function MessageChipView({ chip }: { chip: MessageChip }) {
+function MessageChipView({ chip }: { chip: Exclude<MessageChip, { kind: "file" }> }) {
   if (chip.kind === "quote") {
     return (
       <Chip.Root variant="soft" density="compact">
@@ -564,9 +611,6 @@ function MessageChipView({ chip }: { chip: MessageChip }) {
     <Chip.Root variant="soft" density="compact">
       <Chip.Icon>{CHIP_ICONS[chip.kind]}</Chip.Icon>
       <Chip.Label>{chip.label}</Chip.Label>
-      {chip.kind === "file" && chip.file === undefined && (
-        <Chip.Progress value={null} aria-label={`Uploading ${chip.label}`} />
-      )}
     </Chip.Root>
   );
 }

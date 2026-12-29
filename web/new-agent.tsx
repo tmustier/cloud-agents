@@ -6,9 +6,9 @@ import { taskMessageId } from "../src/protocol.ts";
 import { api } from "./api.ts";
 import type { Models, ProfileRow, ProjectRow } from "./api.ts";
 import { PeekingCloud } from "./cloud.tsx";
-import type { MessageChip } from "./draft.ts";
+import type { Message, MessageChip } from "./draft.ts";
 import { markOf } from "./device.ts";
-import { draftRevision } from "./draft.ts";
+import { draftRevision, uploadedIn } from "./draft.ts";
 import { useHeld } from "./held.tsx";
 import { back, go, problemOf, toList, useNarrow } from "./hooks.ts";
 import type { Problem } from "./hooks.ts";
@@ -20,15 +20,17 @@ import { MessageBox } from "./message-box.tsx";
 import type { Sent } from "./message-box.tsx";
 import { lastChoice, rememberChoice } from "./last-choice.ts";
 import { ModelPicker } from "./model-picker.tsx";
-import { hold, sendHeld, wasTakenBack } from "./outbox.ts";
+import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
 import type { Choice } from "./model-picker.tsx";
 import { ProfilePicker } from "./profile-picker.tsx";
 import { NOWHERE, placeKey, placesOf, ProjectPicker } from "./project-picker.tsx";
 import type { Place } from "./project-picker.tsx";
+import { PictureViewer } from "./pictures.tsx";
 import { sendInOrder } from "./sending.ts";
 import { beginStart } from "./starting.ts";
 import { afterSwipe } from "./swipe-back.ts";
 import { namesIn } from "./unsent.ts";
+import { withArrived } from "./uploads.ts";
 
 /** Where the device keeps which project or repository was picked last, without its name; the second from before projects had names. */
 const LAST_PLACE = /^last-(?:project|repository)\//;
@@ -210,7 +212,7 @@ export function NewAgent({
     });
   const starting = useRef<Promise<string>>(undefined);
   const start = async (
-    { text, files, key, ready, written }: Sent,
+    { text, files, brings, key, ready, written }: Sent,
     sendsDraft: boolean,
     started?: (id: string) => void,
   ) => {
@@ -222,9 +224,8 @@ export function NewAgent({
         `The ${choice === undefined ? "models" : "projects"} are still loading. Try again in a moment.`,
       );
     }
-    const input = {
+    const settings = {
       task: text,
-      files,
       sendsDraft,
       ...choice,
       ...(place.kind === "project" && { project: place.id }),
@@ -243,27 +244,38 @@ export function NewAgent({
       toList();
     }
     const request = async () => {
-      let requestId = key;
-      if (sendsDraft) {
+      const bodyWith = async (ids: Array<string>) => {
+        const input = { ...settings, files: ids };
+        if (!sendsDraft) {
+          return { ...input, requestId: key };
+        }
         const bytes = new TextEncoder().encode(JSON.stringify(input));
         const signature = Array.from(
           new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
         ).join(".");
-        requestId = `new:${key}:${signature}`;
+        return {
+          ...input,
+          requestId: `new:${key}:${signature}`,
+          draftRevision: draftRevision("new"),
+        };
+      };
+      const holdNow = async (message: Message) => {
+        const body = await bodyWith(uploadedIn(message));
+        hold({ kind: "start", key, written: message, body, row });
+      };
+      const kept = isLeft ? written : undefined;
+      if (kept !== undefined) {
+        await holdNow(kept);
       }
-      shown.asked(requestId);
-      const now = () => ({
-        ...input,
-        requestId,
-        ...(sendsDraft && { draftRevision: draftRevision("new") }),
-      });
-      const holdNow = (body = now()) =>
-        isLeft && written !== undefined && hold({ kind: "start", key, written, body, row });
-      holdNow();
+      const ids = (await files?.()) ?? [];
       await ready;
-      const body = now();
+      const body = await bodyWith(ids);
+      shown.asked(body.requestId);
       const ask = () => api.start(body);
-      const started = holdNow(body) === false ? await ask() : await sendHeld(key, ask, shown.waits);
+      if (kept !== undefined) {
+        await holdNow(withArrived(kept));
+      }
+      const started = await (kept === undefined ? ask() : sendHeld(key, ask, shown.waits));
       if (started === undefined) {
         throw new Error("Another tab sent it.");
       }
@@ -274,10 +286,11 @@ export function NewAgent({
       const id = await starting.current;
       shown.confirm(id);
       started?.(id);
-      void sendInOrder(id, { key: taskMessageId(id), text }, () => Promise.resolve());
+      void sendInOrder(id, { key: taskMessageId(id), text, brings }, () => Promise.resolve());
       void onStarted();
       return id;
     } catch (error) {
+      letGo(key);
       starting.current = undefined;
       const listed = shown.agent();
       if (listed !== undefined) {
@@ -405,12 +418,11 @@ export function NewAgent({
             return;
           }
           const from = location.href;
-          const id = await start({ text, files: [], key }, false, (started) =>
-            hear(taskMessageId(started)),
-          );
+          const id = await start({ text, key }, false, (started) => hear(taskMessageId(started)));
           show(id, from);
         }}
       />
+      <PictureViewer />
     </section>
   );
 }

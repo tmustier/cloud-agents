@@ -118,7 +118,7 @@ Source: `web/pictures.tsx` (`PictureViewer`, `open`, `Place`), `web/chat.tsx` (`
 
 In the person's bubble, above the quoted lines and the text, in this order whatever order they were attached in: pictures as a grid, recordings as players, other files as cards (name as a download link, size). A message that is only files is a bubble of only those. Seen: a picture, a recording and "spec with a very long file name that goes on and on and on.pdf" (cut with "…", "2.4 MB") above a quote and a sentence ([picture](../pictures/transcript/narrow-made-things-four-screens-between-fold-and-answer.png), first screen).
 
-A temporary “Sending…” bubble is text only. Once the Worker shows the message waiting, its files appear too. If Stop withdraws it, a “Withdrawn” record keeps the files with the original text and author. It is not a new prompt.
+A picture also stands small between the words, where its chip was in the message box; not in a message without words. A temporary bubble shows the same, with “Uploading…” and then “Sending…” below. If Stop withdraws it, a “Withdrawn” record keeps the files with the original text and author. It is not a new prompt.
 
 On touch, tapping a picture in a person's bubble opens the viewer without toggling the bubble’s link-and-time line.
 

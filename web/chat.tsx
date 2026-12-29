@@ -38,10 +38,10 @@ import type { Answered } from "./answered.ts";
 import {
   Below,
   ChatRow,
+  Leaving,
   NodesContext,
   nodesOf,
   Retrying,
-  Said,
   SupersededViewsContext,
 } from "./chat-rows.tsx";
 import { supersededUiViews } from "../src/ui-views.ts";
@@ -56,6 +56,7 @@ import {
   backTo,
   go,
   newIn,
+  problemOf,
   toList,
   useAction,
   useEndSeen,
@@ -66,7 +67,7 @@ import {
   useTimeline,
 } from "./hooks.ts";
 import { BackIcon, DesktopIcon, MoreIcon } from "./icons.tsx";
-import { draftRevision } from "./draft.ts";
+import { draftRevision, uploadedIn } from "./draft.ts";
 import type { Message, MessageChip } from "./draft.ts";
 import { figureLine, percentText, shareOf } from "./figure-text.ts";
 import { providerIn } from "./model-families.ts";
@@ -94,7 +95,7 @@ import { ChatSheet } from "./chat-sheet.tsx";
 import { useAskArchive, askLater } from "./later-dialog.tsx";
 import { withNews } from "./news.ts";
 import { Notice } from "./notice.tsx";
-import { hold, sendHeld, takeBack } from "./outbox.ts";
+import { hold, letGo, sendHeld, wasTakenBack } from "./outbox.ts";
 import { PanelContext, PanelHead } from "./panel.tsx";
 import type { PanelTab } from "./panel.tsx";
 import { pathAfter } from "./palette.tsx";
@@ -105,6 +106,7 @@ import { stopNow, useSending } from "./sending.ts";
 import { MoveDialog } from "./project-move.tsx";
 import { ProfileDialog } from "./profile-dialog.tsx";
 import { ReadOnly, ShareDialog, sharingLabel } from "./sharing.tsx";
+import { withArrived } from "./uploads.ts";
 import { hasOthers, nameIn, useWorkspace } from "./workspace.ts";
 import { Awaited, WatchChips } from "./watch-chips.tsx";
 
@@ -708,7 +710,7 @@ export function Chat({
   const family = agents.filter((one) => one.id === id || ancestorsOf(agents, one.id).includes(id));
   const isLanded = landedOf(landingsOf(family))?.over === true;
   const post = (
-    { text, files, key, ready, written }: Sent,
+    { text, files, brings, key, ready, written }: Sent,
     steer: boolean,
     sendsDraft: boolean,
     suggestedFor?: number,
@@ -716,26 +718,33 @@ export function Chat({
     atEnd.current = true;
     onLiveBusy?.(true);
     const reply = onReply?.(id);
-    const bodyNow = () => ({
+    const bodyWith = (ids: Array<string>) => ({
       text,
-      files,
+      files: ids,
       steer,
       id: key,
       sendsDraft,
       ...(sendsDraft && { draftRevision: draftRevision(id) }),
       ...(suggestedFor !== undefined && { suggestedFor }),
     });
-    const holdNow = (message: Message, body = bodyNow()) =>
-      hold({ kind: "message", key, agent: id, written: message, body });
+    const holdNow = (message: Message) =>
+      hold({
+        kind: "message",
+        key,
+        agent: id,
+        written: message,
+        body: bodyWith(uploadedIn(message)),
+      });
     const deliver = async (waits: (why: string) => void) => {
       try {
+        const ids = (await files?.()) ?? [];
         await ready;
-        const body = bodyNow();
+        const body = bodyWith(ids);
         const ask = () => api.send(id, body);
         if (written === undefined) {
           await ask();
         } else {
-          holdNow(written, body);
+          holdNow(withArrived(written));
           await sendHeld(key, ask, (why) => {
             waits(why);
             reply?.failed();
@@ -743,6 +752,7 @@ export function Chat({
           });
         }
       } catch (error) {
+        letGo(key);
         reply?.failed();
         onLiveBusy?.(reportedBusy);
         throw error;
@@ -753,7 +763,25 @@ export function Chat({
         reply.delivered();
       }
     };
-    return send(key, text, deliver, written === undefined ? undefined : holdNow(written));
+    return send(
+      { key, text, brings },
+      deliver,
+      written === undefined ? undefined : holdNow(written),
+    );
+  };
+  const orReport = async (sent: Promise<void>) => {
+    try {
+      await sent;
+    } catch (error) {
+      if (scroller.current === null && !wasTakenBack(error)) {
+        const { text, signedOut } = problemOf(error);
+        report({
+          text: `Your message to ${agent?.name ?? "an agent"} wasn’t sent: ${text} It’s back in that chat’s message box.`,
+          signedOut,
+        });
+      }
+      throw error;
+    }
   };
   const retry = async () => {
     atEnd.current = true;
@@ -1056,23 +1084,7 @@ export function Chat({
               ))}
             </AgentsContext>
             {onTheirWay.map((one) => (
-              <Said
-                key={`sending-${one.key}`}
-                text={one.text}
-                note={
-                  one.waits === undefined ? (
-                    "Sending…"
-                  ) : (
-                    <>
-                      {one.waits}{" "}
-                      <button type="button" className="link" onClick={() => takeBack(one.key)}>
-                        Edit
-                      </button>
-                    </>
-                  )
-                }
-                isLeaving
-              />
+              <Leaving key={`sending-${one.key}`} agent={id} one={one} />
             ))}
             {isRetrying && (
               <Retrying
@@ -1207,7 +1219,7 @@ export function Chat({
                 composer.current?.insert(text, { space: true });
                 composer.current?.focus();
               }}
-              send={(text, key) => post({ text, files: [], key }, true, false, agent?.saidThrough)}
+              send={(text, key) => post({ text, key }, true, false, agent?.saidThrough)}
             />
           )}
           {agent === undefined || problem?.text === "no such agent" ? null : access === "view" ? (
@@ -1222,7 +1234,7 @@ export function Chat({
                 const key = crypto.randomUUID();
                 const forget = hear(key);
                 try {
-                  await post({ text, files: [], key }, true, false);
+                  await post({ text, key }, true, false);
                 } catch (error) {
                   forget();
                   throw error;
@@ -1232,7 +1244,7 @@ export function Chat({
                 agentId: id,
                 entries: known?.entries ?? [],
                 live,
-                send: (text, key) => post({ text, files: [], key }, false, false),
+                send: (text, key) => post({ text, key }, false, false),
                 stop: async () => {
                   await stop();
                 },
@@ -1255,9 +1267,11 @@ export function Chat({
               answers={answers}
               commands={commands}
               actionsRef={composer}
-              send={(message) => post(message, true, true)}
+              send={(message) => orReport(post(message, true, true))}
               queue={
-                busy || onTheirWay.length > 0 ? (message) => post(message, false, true) : undefined
+                busy || onTheirWay.length > 0
+                  ? (message) => orReport(post(message, false, true))
+                  : undefined
               }
               sendsAtOnce
               onStop={busy ? stop : undefined}

@@ -63,6 +63,7 @@ import { Notice } from "./notice.tsx";
 import { Notifications } from "./notifications.tsx";
 import { openSearch, SearchTrigger } from "./palette.tsx";
 import { glidesUnderFinger } from "./row-glide.ts";
+import type { RowGlide } from "./row-glide.ts";
 import { jobsOf, jobsSummary } from "./scheduled.ts";
 import {
   dueOf,
@@ -527,7 +528,10 @@ const isOnlyOnCard = (node: AgentNode, onCards: ReadonlySet<string>): boolean =>
 
 const projectKey = (id: string | undefined) => id ?? "none";
 
-/** The projects agents are in: pressing one shows only its agents, and a + dragged onto it starts one there. */
+/**
+ * The projects agents are in: pressing one shows only its agents and brings it to the start of the row, and a + dragged
+ * onto it starts one there.
+ */
 function Projects({
   projects,
   picked,
@@ -555,10 +559,25 @@ function Projects({
     });
     return [...kept, ...byKey.values()];
   }, [projects, stabilized, order]);
+  const row = useRef<HTMLDivElement>(null);
+  const glide = useRef<RowGlide>(undefined);
+  useEffect(() => {
+    if (row.current === null) {
+      return undefined;
+    }
+    const gliding = glidesUnderFinger(row.current);
+    glide.current = gliding;
+    return gliding.stop;
+  }, []);
+  const pickedKey = picked && projectKey(picked.id);
+  useEffect(() => {
+    const button = row.current?.querySelector<HTMLElement>('button[aria-pressed="true"]');
+    glide.current?.keepAtStart(pickedKey === undefined ? undefined : (button ?? undefined));
+  }, [pickedKey]);
   const freezeOrder = () => setOrder(displayed.map(({ id }) => projectKey(id)));
   return (
     <div
-      ref={glidesUnderFinger}
+      ref={row}
       className="filters"
       role="group"
       aria-label="Projects"

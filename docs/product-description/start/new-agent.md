@@ -24,7 +24,7 @@ On a wide screen the + is in the bar. A list tap and a drag are distinct: 8 px w
 
 ### Ending at once
 
-Empty text, an upload still in progress, recording or a mismatched audio model can prevent send. A missing model provider points to Settings. A failed place lookup says which list failed, keeps any available data and offers “Try again”. An unresolved explicit destination requires choosing a project or “No project”, not a silent fallback to the previous one.
+Empty text, a file that failed to upload, recording or a mismatched audio model can prevent send. A missing model provider points to Settings. A failed place lookup says which list failed, keeps any available data and offers “Try again”. An unresolved explicit destination requires choosing a project or “No project”, not a silent fallback to the previous one.
 
 ### Becoming a run
 

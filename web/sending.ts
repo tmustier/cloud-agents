@@ -1,7 +1,14 @@
 import { useMemo, useSyncExternalStore } from "react";
+import type { TimelineFile } from "../src/timeline.ts";
 
-/** `waits` says why it is not on its way yet. */
-export type Sending = { key: string; text: string; waits?: string };
+/** A message on its way, with the files it brings, by ids that `localUrl` knows. */
+export type Sending = {
+  key: string;
+  text: string;
+  brings?: ReadonlyArray<TimelineFile> | undefined;
+  /** Why it is not on its way yet. */
+  waits?: string;
+};
 
 // agent-default (not a user rule): 2026-12-26 — how long a delivered message may stay beside the chat's own copy of it.
 const DELIVERED_MS = 4000;
@@ -138,7 +145,7 @@ export async function sendInOrder(
 
 export function useSending(id: string) {
   const sending = useSyncExternalStore(listen, () => inFlight.get(id) ?? empty);
-  const send = (key: string, text: string, deliver: Deliver, signal?: AbortSignal) =>
-    sendInOrder(id, { key, text }, deliver, signal);
+  const send = (one: Sending, deliver: Deliver, signal?: AbortSignal) =>
+    sendInOrder(id, one, deliver, signal);
   return { sending: useMemo(() => withWaits(sending), [sending]), send };
 }
