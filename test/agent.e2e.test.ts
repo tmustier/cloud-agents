@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -15,6 +15,7 @@ import testStorage from "../src/test-storage.json";
 import { applyTimelineEvent, readTimelineEvents } from "../src/timeline.ts";
 import type { Timeline, TimelineEvent } from "../src/timeline.ts";
 import { workerIssuesUrl } from "../src/worker-watch.ts";
+import { startLocalRunner } from "./local-runner.ts";
 
 const OWNER_SLACK_ID = "U0E2EOWNER";
 const SONNET = "anthropic/claude-sonnet-5-5";
@@ -1941,27 +1942,14 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
     }
     const runnerToken = reg.json["token"];
 
-    const daemon = spawn(
-      process.execPath,
-      [
-        join(ROOT, "cli", "cloud-agents.ts"),
-        "runner",
-        "start",
-        "e2e-mac",
-        "--token",
-        runnerToken,
-        "--cwd",
-        runnerDir,
-      ],
+    const { daemon, stop } = startLocalRunner(
+      ROOT,
+      ["e2e-mac", "--token", runnerToken, "--cwd", runnerDir],
       {
-        cwd: ROOT,
-        env: {
-          ...process.env,
-          CLOUD_AGENTS_URL: workerUrl,
-          PATH: `${runnerDir}:${process.env["PATH"]}`,
-          RUNNER_NODE: process.execPath,
-        },
-        stdio: ["ignore", "pipe", "pipe"],
+        ...process.env,
+        CLOUD_AGENTS_URL: workerUrl,
+        PATH: `${runnerDir}:${process.env["PATH"]}`,
+        RUNNER_NODE: process.execPath,
       },
     );
 
@@ -2043,7 +2031,7 @@ Each image is noise with a plain coloured band along its top. Look at /tmp/i/00.
       // Revoking the runner marks it revoked and severs the WebSocket.
       expect((await api("DELETE", "/runners/e2e-mac")).status).toBe(200);
     } finally {
-      daemon.kill("SIGTERM");
+      await stop();
       rmSync(runnerDir, { recursive: true, force: true });
     }
   });

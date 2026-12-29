@@ -1254,8 +1254,14 @@ describe("the Worker and its page, without containers and with a stand-in model"
       value: JSON.stringify(card),
       use: { kind: "typed", form: "card" },
     });
-    expect(kept.json).toMatchObject({ how: expect.stringContaining("Visa ending 4242") });
-    expect(JSON.stringify(await rows("/secrets"))).not.toContain("737");
+    const summary = {
+      name: "CARD",
+      use: { kind: "typed", form: "card", card: "Visa ending 4242" },
+      how: "Visa ending 4242, typed into payment forms; agents cannot read it",
+      updatedAt: expect.any(Number),
+    };
+    expect(kept.json).toEqual(summary);
+    expect((await rows("/secrets")).filter((row) => row["name"] === "CARD")).toEqual([summary]);
     const id = await start(
       '/type_secret {"secret":"PASSPORT","site":"shop.example","reason":"A$50 deposit"}',
     );
