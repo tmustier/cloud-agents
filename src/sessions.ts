@@ -176,7 +176,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS agents (
     agent_id TEXT PRIMARY KEY, name TEXT NOT NULL, task TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
     parent_id TEXT, project TEXT, repo TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-    archived_at INTEGER, cost REAL NOT NULL)`,
+    archived_at INTEGER, cost REAL NOT NULL, target TEXT, sandbox INTEGER)`,
   `CREATE TABLE IF NOT EXISTS messages (
     agent_id TEXT NOT NULL, entry INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, at INTEGER,
     role TEXT NOT NULL, source TEXT, author TEXT, model TEXT, text TEXT NOT NULL,
@@ -236,6 +236,18 @@ export class SessionStore {
     for (const statement of SCHEMA) {
       sql.exec(statement);
     }
+    const columns = sql.exec<{ name: string }>("PRAGMA table_info(agents)").toArray();
+    if (!columns.some(({ name }) => name === "target")) {
+      sql.exec("ALTER TABLE agents ADD COLUMN target TEXT");
+    }
+    if (!columns.some(({ name }) => name === "sandbox")) {
+      sql.exec("ALTER TABLE agents ADD COLUMN sandbox INTEGER");
+    }
+  }
+
+  optimize(): void {
+    // SQLite's 0x10000 includes tables this connection has not queried yet; 0x02 refreshes missing or stale statistics.
+    this.#sql.exec("PRAGMA optimize(0x10002)").toArray();
   }
 
   addSandboxEvent(
@@ -257,10 +269,11 @@ export class SessionStore {
     for (const agent of records) {
       this.#sql.exec(
         `INSERT INTO agents (agent_id, name, task, model, status, parent_id, project, repo, created_at, updated_at,
-           archived_at, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           archived_at, cost, target, sandbox) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (agent_id) DO UPDATE SET name = excluded.name, task = excluded.task, model = excluded.model,
            status = excluded.status, parent_id = excluded.parent_id, project = excluded.project, repo = excluded.repo,
-           updated_at = excluded.updated_at, archived_at = excluded.archived_at, cost = excluded.cost`,
+           updated_at = excluded.updated_at, archived_at = excluded.archived_at, cost = excluded.cost,
+           target = excluded.target, sandbox = excluded.sandbox`,
         agent.id,
         agent.name,
         agent.task,
@@ -273,6 +286,8 @@ export class SessionStore {
         agent.updatedAt,
         agent.archivedAt ?? null,
         agent.usageCost,
+        agent.target ?? "sandbox",
+        Number(agent.sandbox),
       );
     }
   }
