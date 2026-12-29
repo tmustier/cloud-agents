@@ -417,6 +417,8 @@ export class Sandbox {
   /** Tools that hold a connection they will use once the project is set up. */
   #waiting = 0;
   #epoch = 0;
+  /** The machine whose end would come as a surprise. */
+  #watched: symbol | undefined;
   #transition: Promise<void> | undefined;
   #saving:
     | { isRoutine: boolean; marks: number; work: Promise<WorkspaceSnapshotRecord | undefined> }
@@ -569,6 +571,7 @@ export class Sandbox {
   async keepAfterRestart(): Promise<void> {
     if (this.#container.running) {
       await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+      this.#watch();
       if (!this.#restoring.get()) {
         this.terminal.recover(this.#shellUntil);
         if (!this.#workedAt) {
@@ -1507,6 +1510,7 @@ export class Sandbox {
           restoreMs,
           launchMs: Date.now() - launching,
         });
+        this.#watch();
         if (isKeeping) {
           void this.#shareSetup(machine, image, setups.generation, snapshot);
         }
@@ -1553,6 +1557,27 @@ export class Sandbox {
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
     this.noteActivity();
+  }
+
+  /** Records a machine that ends by itself, which its next user would only notice by what is missing. */
+  #watch(): void {
+    const machine = Symbol();
+    this.#watched = machine;
+    void this.#container
+      .monitor()
+      .then(() => "it exited", formatError)
+      .then((reason) => {
+        if (this.#watched === machine && !this.#container.running) {
+          this.#watched = undefined;
+          this.#record({
+            event: "sandbox_stopped",
+            instance: this.#running,
+            ...this.#allocation(),
+            why: "lost",
+            reason,
+          });
+        }
+      });
   }
 
   #rememberActivity(): void {
@@ -1672,6 +1697,7 @@ export class Sandbox {
         await this.#transition.catch(() => {});
       }
       if (this.#container.running) {
+        this.#watched = undefined;
         await this.#container.destroy(reason);
         this.#record({
           event: "sandbox_stopped",

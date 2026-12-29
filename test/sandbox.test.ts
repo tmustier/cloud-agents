@@ -78,6 +78,7 @@ function setUp({
     unsaved: false,
     restoring: false,
     record: undefined as WorkspaceSnapshotRecord | undefined,
+    lose: (_reason: string) => {},
     packFails: false,
     unpackFails: false,
     hasChanged: true,
@@ -194,8 +195,17 @@ function setUp({
       state.running = true;
       state.files = snapshot ? state.snapshotFiles : "";
     },
-    destroy: async () => {
+    monitor: () => {
+      const { promise, reject } = Promise.withResolvers<void>();
+      state.lose = (reason) => {
+        state.running = false;
+        reject(new Error(reason));
+      };
+      return promise;
+    },
+    destroy: async (reason: string) => {
       await state.whileStopping();
+      state.lose(reason);
       state.running = false;
     },
     interceptAllOutboundHttp: async () => {},
@@ -892,6 +902,24 @@ describe("workspace backups", () => {
     expect(preferred).toBe("big");
     await next.ready();
     expect(state.instances.at(-1)).toEqual({ vcpu: 4, memoryMib: 6144, diskMb: 12_000 });
+  });
+
+  it("records why a machine ended by itself, and no such end for one that was stopped", async () => {
+    const { sandbox, state, restart } = setUp();
+    const ends = () => state.events.filter((event) => event.event === "sandbox_stopped");
+    await sandbox.ready();
+    await sandbox.stop();
+    await sandbox.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ends()).toMatchObject([{ why: "asked" }]);
+    state.lose("the host went away");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ends()).toMatchObject([{ why: "asked" }, { why: "lost", reason: "the host went away" }]);
+    await sandbox.ready();
+    await restart();
+    state.lose("again");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ends().at(-1)).toMatchObject({ why: "lost", reason: "again" });
   });
 
   it("starts big directly for a project that already needed it", async () => {
