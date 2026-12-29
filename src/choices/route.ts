@@ -6,10 +6,22 @@ import { hasReference } from "./surface";
 import type { ChoiceSurface } from "./surface";
 
 declare const WORKER_REVISION: string;
-declare const CHOICE_INPUTS: string;
 
 export async function fingerprint(surface: ChoiceSurface) {
-  const inputs = JSON.stringify([CHOICE_INPUTS, MODELS, surface, trialInstructions()]);
+  const providers = modelProviders();
+  const models = MODELS.map((id) => {
+    const [provider, name] = id.split("/");
+    const model = providers
+      .find((p) => p.id === provider)
+      ?.getModels()
+      .find((m) => m.id === name);
+    if (!model) {
+      return { id };
+    }
+    const { cost: _cost, ...settings } = model;
+    return settings;
+  });
+  const inputs = JSON.stringify([models, surface, await trialInstructions()]);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inputs));
   return Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("");
 }

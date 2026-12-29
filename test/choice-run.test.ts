@@ -135,3 +135,14 @@ it("the working-login cue really reaches the next provider request only after th
     expect(seen[0]?.includes("read workers.dev settings successfully")).toBe(!before);
   }
 });
+
+it("records a provider interruption separately from a failed decision without exposing provider text", async () => {
+  const { faux, run } = setup();
+  faux.setResponses([
+    reply("", { stopReason: "error", errorMessage: "unavailable: diagnostic-for-provider-only" }),
+  ]);
+  const r = await run();
+  expect(r.status).toBe("incomplete");
+  expect(r.problems).toEqual(["Trial stopped: model_error."]);
+  expect(JSON.stringify(r)).not.toContain("diagnostic-for-provider-only");
+});

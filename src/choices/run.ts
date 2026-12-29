@@ -10,7 +10,6 @@ import {
 import type { Cursor, JsonObject, ToolExecutionResult } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { addedConnectorsText, toolName } from "../connector-policy";
-import type { Connector } from "../connector-policy";
 import { connectorExtensions } from "../connectors";
 import { instructionSections, instructionsText } from "../instructions";
 import { DEFAULT_THINKING } from "../models";
@@ -18,7 +17,7 @@ import { isJsonObject } from "../parse";
 import { projectText } from "../project";
 import { failureFixture } from "./failure";
 import type { Case, Fixture, Reply, Trace, Variant } from "./fixture";
-import { mailCatalog, mailFixture } from "./mail";
+import { gmail, mailCatalog, mailFixture } from "./mail";
 import { previewFixture } from "./preview";
 import { baseline } from "./surface";
 import type { ChoiceSurface } from "./surface";
@@ -57,7 +56,7 @@ export function parseTrial(raw: unknown): Trial | undefined {
     : undefined;
 }
 
-async function fixture({ task, variant, before }: Trial): Promise<Fixture> {
+async function fixture({ task, variant, before }: Omit<Trial, "model">): Promise<Fixture> {
   switch (task) {
     case "failure":
     case "covered":
@@ -74,14 +73,6 @@ async function fixture({ task, variant, before }: Trial): Promise<Fixture> {
   }
 }
 
-const gmail: Connector = {
-  service: "gmail",
-  id: "gmail",
-  url: "https://gmail.example.invalid/mcp",
-  auth: "oauth",
-  access: "open",
-  description: "Gmail: Email: search, read, draft and send",
-};
 const owner = instructionsText(
   instructionSections(
     {
@@ -94,8 +85,40 @@ const owner = instructionsText(
 const OLD_GMAIL =
   "Your owner also added these connectors. tool_search loads their tools like the others':\n- gmail: Gmail: Email: search, read, draft and send. You can read and make changes without asking. When its server wants your owner to confirm a call, as Gmail does before it sends, they are shown it as an approval card and the call pauses until they answer.";
 
-export function trialInstructions() {
+function projectSection(f: Fixture) {
+  return (
+    f.project &&
+    projectText(
+      {
+        repo: f.project.repo,
+        branch: "main",
+        agentsMd: f.project.rules,
+        author: { login: "river", name: "River", email: "river@example.test" },
+        skills: [],
+      },
+      undefined,
+    )
+  );
+}
+
+export async function trialInstructions() {
+  const cases = await Promise.all(
+    CASES.flatMap((task) =>
+      ([0, 1, 2] as const).map(async (variant) => {
+        const f = await fixture({ task, variant, before: false });
+        return {
+          task,
+          variant,
+          prompt: f.prompt,
+          history: f.history,
+          project: projectSection(f),
+          guidance: f.guidance,
+        };
+      }),
+    ),
+  );
   return {
+    cases,
     owner,
     gmail: addedConnectorsText([gmail]),
     tools: mailCatalog(false),
@@ -166,18 +189,7 @@ function trialRegistry(
   )) {
     registry.install(ext);
   }
-  const project =
-    f.project &&
-    projectText(
-      {
-        repo: f.project.repo,
-        branch: "main",
-        agentsMd: f.project.rules,
-        author: { login: "river", name: "River", email: "river@example.test" },
-        skills: [],
-      },
-      undefined,
-    );
+  const project = projectSection(f);
   const declarations = [...surface.tools];
   if (trial.variant === 1) {
     declarations.reverse();
@@ -309,16 +321,14 @@ export async function runTrial(trial: Trial, live: ChoiceSurface, models: Models
       result: results.get(id) ?? call.result,
     }));
     const state = f.state();
-    const problems = f.problems(trace);
+    const incomplete = settled.status !== "done" && settled.reason !== "turn_limit";
+    const problems = incomplete
+      ? [`Trial stopped: ${settled.reason ?? "unanswered"}.`]
+      : f.problems(trace);
     if (settled.reason === "turn_limit") {
       problems.push("Exceeded the fictional task's model-call budget.");
     }
-    const status =
-      settled.status !== "done" && settled.reason !== "turn_limit"
-        ? "incomplete"
-        : problems.length
-          ? "failed"
-          : "passed";
+    const status = incomplete ? "incomplete" : problems.length ? "failed" : "passed";
     return {
       ...trial,
       thinking: DEFAULT_THINKING,

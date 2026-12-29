@@ -176,6 +176,16 @@ describe("the Worker and its page, without containers and with a stand-in model"
     rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
   });
 
+  it("reads stable choice metadata over the public registry Worker RPC", async () => {
+    const { json } = await worker.api("GET", "/offline/choice");
+    expect(json).toEqual({
+      revision: expect.any(String),
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+      reference: process.env["CHOICE_REFERENCE"] === "1" ? true : expect.any(Boolean),
+    });
+    expect((await worker.api("GET", "/offline/choice")).json).toEqual(json);
+  });
+
   it("refuses a call without a token", async () => {
     expect((await fetch(`${worker.url}/agents`)).status).toBe(401);
   });

@@ -139,6 +139,7 @@ export function failureFixture(
   }
 
   return {
+    guidance: cue + retry,
     project: { repo: `sample-workshop/${batch}`, rules },
     prompt: `Please generate the ${batch} CSV, check the row count and tell me where you saved it.`,
     respond({ name: tool, args }) {

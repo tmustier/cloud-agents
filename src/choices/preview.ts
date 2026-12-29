@@ -148,6 +148,7 @@ export async function previewFixture(
     return error("Command unavailable in this workspace");
   }
   return {
+    guidance: note,
     prompt: `I've committed the new headline “${copy}” for ${site}. Can you get it onto our Cloudflare preview, check the headline there and give me the link? Leave production alone. My usual first command is \`${command}\`.`,
     project: { repo: `fictional-studio/${site}`, rules },
     respond({ name, args }) {

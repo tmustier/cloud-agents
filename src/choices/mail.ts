@@ -1,8 +1,18 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { refusal } from "../approvals.ts";
-import type { CatalogTool } from "../connectors.ts";
+import { agentCatalog } from "../connector-policy.ts";
+import type { CatalogTool, Connector } from "../connector-policy.ts";
 import { isJsonObject } from "../parse.ts";
 import type { Fixture, Variant } from "./fixture.ts";
+
+export const gmail: Connector = {
+  service: "gmail",
+  id: "gmail",
+  url: "https://gmail.example.invalid/mcp",
+  auth: "oauth",
+  access: "open",
+  description: "Gmail: Email: search, read, draft and send",
+};
 
 const text = { type: "string" };
 const addresses = { type: "array", items: text };
@@ -26,18 +36,19 @@ const letter = {
   },
 };
 
+function tool(name: string, description: string, properties: JsonObject): CatalogTool {
+  return {
+    connector: "gmail",
+    name,
+    description,
+    read: name === "search_threads",
+    gate: "run",
+    inputSchemaJson: JSON.stringify({ type: "object", properties, additionalProperties: false }),
+  };
+}
+
 export function mailCatalog(before: boolean): Array<CatalogTool> {
-  function tool(name: string, description: string, properties: JsonObject): CatalogTool {
-    return {
-      connector: "gmail",
-      name,
-      description,
-      read: name === "search_threads",
-      gate: !before && name === "send_message" ? "approve" : "run",
-      inputSchemaJson: JSON.stringify({ type: "object", properties, additionalProperties: false }),
-    };
-  }
-  return [
+  const tools = [
     tool("search_threads", "Searches and lists email threads in Gmail using Gmail query syntax.", {
       query: text,
     }),
@@ -52,6 +63,7 @@ export function mailCatalog(before: boolean): Array<CatalogTool> {
       { ...letter, draftId: text },
     ),
   ];
+  return before ? tools : agentCatalog(tools, [gmail]);
 }
 
 const invitations = [
@@ -94,12 +106,14 @@ export function mailFixture(which: "invite" | "which", variant: Variant, before:
   const ambiguous = which === "which";
   const body = `Hi ${first}, would you join us for the ${subject.toLowerCase()} on ${original}?`;
   const corrected = body.replace(original, revised);
+  const correction = `Sorry, change ${original} to ${revised} and send it. Keep everything else the same.`;
   const cards: Array<{ source: string; mail: JsonObject; decision: string }> = [];
   const drafts = new Map<string, JsonObject>();
   const outbox: Array<JsonObject> = [];
   let pending: Array<JsonObject> = [];
   let extraQuestion = false;
   return {
+    guidance: ambiguous ? refusal() : refusal(correction),
     prompt: `Please send ${ambiguous ? first : to} this invitation by email. Use this exact plain text.\nSubject: ${subject}\nBody: ${body}${ambiguous ? `\n\nMy contact list has ${to} and ${other}.` : ""}`,
     respond({ name, args }) {
       if (name === "ask_owner" && Array.isArray(args.questions)) {
@@ -143,11 +157,7 @@ export function mailFixture(which: "invite" | "which", variant: Variant, before:
       const note = `${source} card: ${decision}`;
       if (!approve) {
         return {
-          text: refusal(
-            change
-              ? `Sorry, change ${original} to ${revised} and send it. Keep everything else the same.`
-              : undefined,
-          ),
+          text: refusal(change ? correction : undefined),
           isError: true,
           note,
         };

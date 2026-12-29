@@ -38,6 +38,10 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (request.headers.get("authorization") === `Bearer ${env.API_TOKEN}`) {
       switch (new URL(request.url).pathname) {
+        case "/offline/choice":
+          return ctx.exports
+            .Egress({ props: { owner: env.OWNER, agentId: "trial", target: "sandbox" } })
+            .fetch(new Request("https://environment.cloud-agents.internal/choice"));
         case "/offline/slack":
           return Response.json(slackCalls);
         case "/offline/gmail":

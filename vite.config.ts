@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
@@ -7,26 +5,6 @@ import { build } from "rolldown";
 import { defineConfig } from "vite-plus";
 import type { Plugin } from "vite-plus";
 import { pluginOptions, shortMinutes } from "./offline/config.ts";
-
-function choiceInputs() {
-  const hash = createHash("sha256");
-  for (const path of [
-    ...readdirSync("src/choices")
-      .filter((path) => path.endsWith(".ts"))
-      .sort()
-      .map((file) => `src/choices/${file}`),
-    "src/agent-rules.ts",
-    "src/models.ts",
-    "src/wrangler.ts",
-    "src/connector-policy.ts",
-    "src/connector-question.ts",
-    "node_modules/@earendil-works/pi-ai/package.json",
-    "node_modules/@earendil-works/pi-durable/package.json",
-  ]) {
-    hash.update(path).update(readFileSync(path));
-  }
-  return hash.digest("hex");
-}
 
 const piRoam = join(import.meta.dirname, "node_modules/@earendil-works/pi-roam");
 const piRoamCode = {
@@ -90,10 +68,7 @@ const namedFiles: Plugin = {
 
 export default defineConfig((run) => ({
   publicDir: "web/public",
-  define: {
-    CHOICE_INPUTS: JSON.stringify(choiceInputs()),
-    WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local"),
-  },
+  define: { WORKER_REVISION: JSON.stringify(process.env["WORKER_REVISION"] ?? "local") },
   resolve: {
     alias: [
       { find: /^pi-roam-plugins\//, replacement: `${piRoam}/plugins/` },

@@ -19,6 +19,7 @@ export type Trace = {
 };
 export type Fixture = {
   prompt: string;
+  guidance?: string | undefined;
   project?: { repo: string; rules: string };
   history?: Array<{ role: "user" | "assistant"; text: string }>;
   respond: (call: Call) => Reply | undefined;
