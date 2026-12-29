@@ -112,10 +112,10 @@ import {
 import type { Asked, Ended, OpenQuestion, Outcome, RunEnd, Verdict } from "./outcome";
 import { withDoing } from "./doing";
 import { moveLine, moveOf } from "../clients/pi-roam/whose-move.ts";
+import { feedbackTool } from "./feedback";
 import { AGENT_MARK, parseWatchTarget } from "./github-watch";
 import { PortalJobs } from "./portal-jobs";
 import { Portals } from "./portal-server";
-import { papercutTool } from "./papercut";
 import { portalTool } from "./portal-tool";
 import { insidePort, portalOrigin } from "./portals";
 import { projectText, repoRefusal } from "./project";
@@ -370,7 +370,7 @@ Connectors: you can access any MCP connectors your owner has connected (such as 
 
 Approvals: ${CARD_IS_THE_APPROVAL}
 
-When you hit a small tool, UI or workflow snag that need not interrupt the task, record it once with papercut and continue. Omit secrets, private or customer content, raw messages and command output. Handle blockers normally instead.
+When something gets in your way, report it once with feedback and carry on: a snag you worked past, a blocker that stopped part of the work, or something missing that you would have used, and what for. A blocker goes in your answer too, as nobody replies to feedback.
 
 Other agents and files:
 - agents_list shows your owner's fleet tree (status, parent, target, sandbox, spend) without waking other agents.
@@ -889,7 +889,7 @@ export class Agent extends DurableObject<Env> {
             tools: [
               stepTool(steps),
               ...this.#agentTools(agentId, target.kind === "sandbox"),
-              papercutTool(target.kind),
+              feedbackTool(target.kind),
               readAudio((path, ctx) => this.#fileAt(path, ctx)),
               ...(target.kind === "sandbox"
                 ? [this.#typeSecretTool(agentId), this.#networkTool(agentId)]

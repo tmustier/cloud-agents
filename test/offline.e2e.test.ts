@@ -1049,25 +1049,27 @@ describe("the Worker and its page, without containers and with a stand-in model"
     expect(await listed()).toContain(id);
   });
 
-  it("keeps only successful papercuts with their session metadata after archiving", async () => {
+  it("keeps only successful feedback with their session metadata after archiving", async () => {
     const id = await start(
       [
-        '/papercut {"note":"   ","surface":"gh"}',
-        '/papercut {"note":"A test api_key=not-a-real-key was printed.","surface":"logs"}',
-        '/papercut {"note":"Cannot find this setting.","surface":"mail","context":"user@example.org"}',
-        '/papercut {"note":"  Had to reopen the list to see the new label.  ","surface":"gh pr list","context":"Reviewing changes"}',
+        '/feedback {"kind":"snag","note":"   ","surface":"gh"}',
+        '/feedback {"kind":"snag","note":"A test api_key=not-a-real-key was printed.","surface":"logs"}',
+        '/feedback {"kind":"missing","note":"Cannot find this setting.","surface":"mail","wanted":"The address user@example.org"}',
+        '/feedback {"kind":"missing","note":"  Had to reopen the list to see the new label.  ","surface":"gh pr list","wanted":"A list that refreshes, to see when a review is done","context":"Reviewing changes"}',
       ].join("\n"),
       { model: "anthropic/claude-opus-5-5", thinking: "low" },
     );
-    await says(id, "assistant", "It returned: Recorded in papercuts.");
+    await says(id, "assistant", "It returned: Recorded.");
     await vi.waitFor(() => worker.api("POST", `/agents/${id}/archive`), WAIT);
-    const query = `SELECT surface, note, context, repo, target, revision IS NOT NULL, model, thinking,
-      speed, context_tokens, context_window > 0, at > 0 FROM papercuts WHERE agent_id = '${id}'`;
+    const query = `SELECT kind, surface, note, wanted, context, repo, target, revision IS NOT NULL, model, thinking,
+      speed, context_tokens, context_window > 0, at > 0 FROM feedback WHERE agent_id = '${id}'`;
     expect(await sql(query)).toMatchObject({
       rows: [
         [
+          "missing",
           "gh pr list",
           "Had to reopen the list to see the new label.",
+          "A list that refreshes, to see when a review is done",
           "Reviewing changes",
           null,
           "sandbox",
@@ -1083,7 +1085,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
     });
     expect(
       await sql(
-        `SELECT is_error FROM messages WHERE agent_id = '${id}' AND tool_name = 'papercut' ORDER BY entry`,
+        `SELECT is_error FROM messages WHERE agent_id = '${id}' AND tool_name = 'feedback' ORDER BY entry`,
       ),
     ).toMatchObject({ rows: [[1], [1], [1], [0]] });
   });
