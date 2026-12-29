@@ -20,6 +20,7 @@ import { parseSharing } from "./sharing";
 import type { Sharing } from "./sharing";
 import { AgentProjects } from "./agent-projects";
 import type { AgentProject, ProjectChange } from "./agent-projects";
+import { ImagePacking } from "./image-packing";
 import { ApprovalAlertJobs } from "./approval-alert-jobs";
 import type { ApprovalNotice } from "./approval-alert";
 import { approvalToDecide, changesOn, onlyCall, viewOf, WHOLE_KEY } from "./approvals";
@@ -318,6 +319,7 @@ export class Control extends DurableObject<Env> {
   readonly #jobWatches: JobWatches;
   readonly #approvalAlerts: ApprovalAlertJobs;
   readonly #slackCards: SlackCards;
+  readonly #imagePacking: ImagePacking;
   readonly #secrets: SecretStore;
   readonly #details: DetailsStore;
   readonly #sayings: SayingStore;
@@ -423,6 +425,9 @@ export class Control extends DurableObject<Env> {
       () => this.#resolveSlackBotToken(this.#owner()),
       (work) => ctx.waitUntil(work),
     );
+    this.#imagePacking = new ImagePacking(ctx.storage.sql, ctx.storage.kv, {
+      pack: (agentId, limit, after) => exports.Agent.getByName(agentId).packImages(limit, after),
+    });
     this.lifecycle = Lifecycle.install(this)
       .use(this.#approvalAlerts)
       .use(this.connectors.mcp)
@@ -430,7 +435,8 @@ export class Control extends DurableObject<Env> {
       .use(this.#runnerWatches)
       .use(this.#landings)
       .use(this.#jobWatches)
-      .use(this.#slackCards);
+      .use(this.#slackCards)
+      .use(this.#imagePacking);
     void ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS credentials (
 				owner TEXT NOT NULL, provider TEXT NOT NULL, credential TEXT NOT NULL, updated_at INTEGER NOT NULL,

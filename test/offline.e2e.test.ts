@@ -3746,6 +3746,10 @@ describe("the Worker and its page, without containers and with a stand-in model"
       Object.defineProperty(Notification, "permission", {
         get: () => sessionStorage.getItem("test-permission") ?? "default",
       });
+      window.badges = [];
+      navigator.setAppBadge = async (count) => {
+        if (Notification.permission === "granted") badges.push(count);
+      };
       Notification.requestPermission = async () => {
         sessionStorage.setItem("test-permission", "granted");
         return "granted";
@@ -3781,6 +3785,7 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await opened.until(`${offer} === null`);
       const { value } = await opened.page.run("sessionStorage.getItem('test-push')");
       expect(JSON.parse(String(value))).toMatchObject({ isQuiet: false });
+      await opened.until("badges.length === 1");
       await opened.page.run("location.reload()");
       await opened.until("document.querySelector('.focus .deck') !== null");
       await opened.until(settled);
@@ -3808,6 +3813,12 @@ describe("the Worker and its page, without containers and with a stand-in model"
       await until("badges.length === 1");
       await worker.api("POST", `/agents/${id}/archive`);
       await until("badges.length === 2 && badges[1] === badges[0] - 1");
+      await page.run(`(() => {
+        Object.defineProperty(document, "visibilityState", { get: () => "hidden", configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+        delete document.visibilityState;
+      })()`);
+      await until("badges.length === 3 && badges[2] === badges[1]");
     });
   });
 
