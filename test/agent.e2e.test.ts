@@ -416,6 +416,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
         FAST_STARTS: "on",
         E2E_INTERRUPT: "1",
         E2E_DEPLOY_ID: deployId,
+        // No test uses the knowledge base, which each sandbox would otherwise download, 492 MB on 29 December.
+        KNOWLEDGE_BASE: "off",
         CLOUDFLARE_API_TOKEN: cfToken,
         CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
         ...settings,
@@ -1112,7 +1114,8 @@ describe.concurrent("ephemeral deployment e2e", () => {
   it("streams a run as it happens, and serves the same entries afterwards", smoke, async () => {
     const started = await api("POST", "/agents", {
       ...QUICK,
-      task: "Run `for i in 1 2 3; do echo line-$i; sleep 1; done` in bash, then write a short paragraph about rivers.",
+      // The pause lets the stream connect before the paragraph is written, whose words it should see one by one.
+      task: "Run `for i in 1 2 3; do echo line-$i; sleep 3; done` in bash, then write a short paragraph about rivers.",
     });
     expect(started.status).toBe(201);
     if (!isJsonObject(started.json) || typeof started.json["id"] !== "string") {
@@ -1145,7 +1148,15 @@ describe.concurrent("ephemeral deployment e2e", () => {
       event.type === "update" ? (event.append ?? []) : [],
     );
     expect(events[0]?.type).toBe("snapshot");
-    expect(appends.some((append) => append.to === "partial")).toBe(true);
+    expect(
+      appends.some((append) => append.to === "partial"),
+      JSON.stringify(
+        events.map((event) => [
+          event.type,
+          ...(event.type === "update" ? (event.append ?? []).map((append) => append.to) : []),
+        ]),
+      ),
+    ).toBe(true);
     const parts = timeline?.entries.flatMap((entry) => entry.parts) ?? [];
     const result = parts.find((part) => part.type === "tool_result");
     expect(result?.type === "tool_result" && result.text).toContain("line-3");

@@ -124,6 +124,8 @@ export default defineConfig({
       TIME_ZONE: bindings.text(process.env["CLOUD_AGENTS_TIME_ZONE"] || "UTC"),
       // agent-default (not a user rule): 2026-12-26 — test copies' sandboxes are the smallest that runs the end-to-end tests.
       SANDBOX_INSTANCE: bindings.text(live ? "compact" : "basic"),
+      // "off" has a test copy's sandboxes load no knowledge base: the live tests use none, and each would download it.
+      KNOWLEDGE_BASE: bindings.text(live ? "" : (process.env["KNOWLEDGE_BASE"] ?? "")),
       ...storage,
     },
     exports: {
