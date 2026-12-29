@@ -347,7 +347,7 @@ async function post(
       here === undefined ||
       !(await bridge.postResult(`call-${call.seq}`, text, result.isError, content))
     ) {
-      lead.push(`Your call of ${result.toolName} ended after your turn did. Its result:\n${text}`);
+      lead.push(`Your call of ${result.toolName} is over now. Its result:\n${text}`);
     }
   }
   const level = options?.reasoning ?? "off";
